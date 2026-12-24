@@ -871,6 +871,21 @@ def test_a_compressed_node_gives_at_most_a_page():
     tracemalloc.stop()
 
 
+def test_what_an_unreached_folder_still_names_is_not_called_deleted_because_a_deleted_one_names_it_too():
+    """Folder 7 is named in a deleted folder and in folder 9, whose own entry is gone: what is in 7 may be live."""
+    o = "<"
+    nodes = [_dirent(o, 1, 1, 3, b"gone", dtype=4), _inode(o, 3, 1, 0, 0, b"", mode=0o40755),
+             _dirent(o, 1, 2, 0, b"gone", dtype=4), _dirent(o, 3, 1, 7, b"x", dtype=4),
+             _dirent(o, 7, 1, 8, b"f"), _inode(o, 8, 1, 1, 0, b"f")]
+    got = _by_path(_fs(o, *nodes, _dirent(o, 9, 1, 7, b"kept", dtype=4)))
+    assert not got["/(inode 9)/kept/f"].deleted and "/gone/x/f" not in got and got["/gone/x"].deleted
+    got = _by_path(_fs(o, *nodes))                                      # only the deleted one names it
+    assert got["/gone/x/f"].deleted and not any("(inode" in p for p in got)
+    # 7 and 9 name each other: still not said to be deleted, and still listed once
+    got = _by_path(_fs(o, *nodes, _dirent(o, 7, 2, 9, b"in", dtype=4), _dirent(o, 9, 1, 7, b"kept", dtype=4)))
+    assert [(p, e.deleted) for p, e in got.items() if p.endswith("/f")] == [("/(inode 9)/kept/f", False)]
+
+
 @pytest.mark.parametrize("order", ["<", ">"])
 def test_a_folders_times_are_its_newest_entrys_where_that_is_newer(order):
     """An entry's time counts only where its version is above the folder's inode node's, a deleting entry's too."""

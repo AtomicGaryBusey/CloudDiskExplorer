@@ -184,8 +184,9 @@ def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
     from cdexp import index as I
 
     source = Path(I.__file__).read_text(encoding="utf-8")
-    kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs",
-             "f2fs": "f2fs", "reiserfs": "reiserfs", "erofs": "erofs", "unix": "ext", "folder": "erofs", "vss": "ntfs"}
+    kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs", "unix": "ext",
+             "f2fs": "f2fs", "reiserfs": "reiserfs", "erofs": "erofs", "folder": "erofs", "apple": "hfs",
+             "optical": "iso9660", "vss": "ntfs"}
     versions = {key: getattr(I, f"{key.upper()}_READER") for key in kinds}
     assert set(re.findall(r'meta\.get\("(\w+)_reader"\)', source)) == set(kinds)
     for key, fs_type in kinds.items():
@@ -199,3 +200,15 @@ def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
             opened.db.execute("UPDATE meta SET value = 'older' WHERE key = ?", (f"{key}_reader",))
         assert not opened.complete, key
         opened.db.close()
+
+
+def test_ref_paths_gives_refs_past_64_bits_exactly_on_any_connection(tmp_path):
+    """index.ref_paths: a ref past 2^63 is exact also where the connection has no row factory to restore it."""
+    from cdexp.index import Index, ref_paths
+
+    index = Index(tmp_path / "i.sqlite")
+    crafted = (1 << 80) | 7
+    index._insert([("/", None, "", "dir", 0, 0x600 << 32, 0), ("/x", "/", "x", "dir", 0, crafted, 0)])
+    assert index.db.row_factory is None                        # not built yet: plain tuples
+    assert ref_paths(index.db, "kind = 'dir'") == {0x600 << 32: "/", crafted: "/x"}
+    index.db.close()

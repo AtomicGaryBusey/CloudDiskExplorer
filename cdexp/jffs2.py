@@ -772,8 +772,13 @@ class JFFS2:
         self._next_ref = DELETED_REF
         self._shown: set[int] = set()               # inodes given a name here (a hard link: each of its names)
         self._by_pino: dict[int, list[bytes]] = {}
-        for pino, name in self.dirents:
+        self._held_by: dict[int, set[int]] = {}     # the folders whose newest entry of some name is this inode
+        for (pino, name), (_version, ino, _type, _mctime) in self.dirents.items():
             self._by_pino.setdefault(pino, []).append(name)
+            if ino:
+                self._held_by.setdefault(ino, set()).add(pino)
+        self._postponed: dict[int, tuple] = {}      # folders a deleted one names and one not reached yet names too
+        self._reached_all = False
         # (folder, its inode, depth, its state): a live folder at its depth in the tree, a deleted one a level below its
         # parent, so a chain of deleted folders stops at MAX_DEPTH as the live walk does (the commit security review of
         # b1962f48)
@@ -790,8 +795,19 @@ class JFFS2:
         # those no other such folder names, so that a folder in one is listed inside it
         unreached = [pino for pino in self._by_pino if pino not in self._listed]
         inside = {i for pino in unreached for name in self._by_pino[pino] for i in self.named.get((pino, name), ())}
+        order = sorted(unreached, key=lambda pino: (pino in inside, pino))
         found = 0
-        for pino in sorted(unreached, key=lambda pino: (pino in inside, pino)):
+        # Those a deleted folder names as well come last, and are listed where a folder that is not known to be deleted
+        # names them, if one does; then under the deleted one
+        for pino in [p for p in order if p not in self._postponed] + [None] + [p for p in order if p in self._postponed]:
+            if pino is None:
+                self._reached_all = True
+                for entry, ino, depth, state in list(self._postponed.values()):
+                    if ino not in self._listed:
+                        self._listed.add(ino)
+                        if not self._names_of([(entry, ino, depth, state)], out, live):
+                            return
+                continue
             if pino in self._listed:
                 continue
             self._listed.add(pino)
@@ -846,7 +862,11 @@ class JFFS2:
             within = "" if state != "unreached" else f"; its folder, inode {pino}, is not reachable"
 
             def enter(entry: Entry, ino: int, state: str) -> None:
-                if ino in self._listed:
+                if ino in self._listed or ino in self._postponed and state == "deleted":
+                    return
+                if state == "deleted" and not self._reached_all and depth + 1 < MAX_DEPTH and any(
+                        p != pino and p not in self._listed for p in self._held_by.get(ino, ())):
+                    self._postponed[ino] = entry, ino, depth + 1, state
                     return
                 self._listed.add(ino)
                 if depth + 1 >= MAX_DEPTH:

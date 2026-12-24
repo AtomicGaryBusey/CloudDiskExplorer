@@ -47,6 +47,10 @@ class ParallelsError(Exception):
     pass
 
 
+class ParallelsReadError(ParallelsError, OSError):
+    """A cluster that cannot be read, met while the disk is."""
+
+
 def is_hdd_bundle(source: str) -> bool:
     """A local .hdd bundle folder, or a path or URL to its DiskDescriptor.xml."""
     if os.path.isdir(source):
@@ -113,7 +117,7 @@ class _Image:
             return left, None
         offset = (entry * self.multiplier + inside) * SECTOR
         if offset + SECTOR > self.end:
-            raise ParallelsError(f"{self.name}: cluster {index} at {entry * self.multiplier * SECTOR} is past the "
+            raise ParallelsReadError(f"{self.name}: cluster {index} at {entry * self.multiplier * SECTOR} is past the "
                                  f"end of the file")
         return left, offset
 

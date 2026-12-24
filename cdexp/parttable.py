@@ -1,7 +1,7 @@
-"""A disk's partition table as it is written: every MBR entry (the extended partition's container and each EBR down
-its chain included) or every GPT entry, before cdexp decides which are volumes. The volume list shows what was
-found; this shows what the table says, so a container, an empty slot with a type, or an entry past the disk's end is
-seen (the MCP server's round r1203, ask 13).
+"""A disk's partition table as it is written: every MBR entry (each extended partition's container and every EBR down
+its chain included) or every GPT entry, before cdexp decides which are volumes. The volume list shows what was found;
+this shows what the table says, so a container, an empty slot with a type, or an entry past the disk's end is seen
+(the MCP server's round r1203, ask 13). What the volume list would leave out, partsaid.py adds to it from here.
 
 Every count and offset comes from the disk: the EBR chain is followed with a record of where it has been and at most
 MAX_EBRS links; GPT entries are read up to MAX_GPT_ENTRIES. A GPT's checksums are checked (gptcheck.py): a primary that
@@ -17,6 +17,7 @@ from . import gptcheck
 
 SECTOR = 512
 MAX_EBRS = 256
+MAX_NOTES = 16
 MAX_GPT_ENTRIES = 1024
 EXTENDED = (0x05, 0x0F, 0x85)
 
@@ -29,6 +30,9 @@ def _mbr_entries(raw: bytes) -> list[tuple[int, int, int, int]]:
 def read(disk) -> dict:
     """{"scheme": "mbr", "gpt" or None, "entries": [...], "notes": [...]}: each entry as the table writes it."""
     out: dict = {"scheme": None, "entries": [], "notes": []}
+    from .unread import soft
+
+    disk = soft(disk)
     try:
         size = disk.size
         disk.seek(0)
@@ -40,10 +44,14 @@ def read(disk) -> dict:
     if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa":
         table = copies.backup or copies.primary
         if table is not None:
-            out["notes"].append(f"sector 0 holds no partition table; a GPT header is at byte {table.offset}")
+            out["notes"].append(("sector 0 could not be read" if disk.missed(0, SECTOR) else
+                                 "sector 0 holds no partition table") + f"; a GPT header is at byte {table.offset}")
             if table is copies.primary:
-                return _gpt(disk, mbr[table.offset:table.offset + 92], size, out, table.sector, copies)
+                disk.seek(table.offset)
+                return _gpt(disk, disk.read(92), size, out, table.sector, copies)
             _backup(copies, size, out)
+        elif disk.missed(0, SECTOR):
+            out["notes"].append("sector 0 could not be read: whether it holds a partition table is not known")
         return out
     whole = _volume_boot_sector(mbr)
     if any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
@@ -60,16 +68,7 @@ def read(disk) -> dict:
                 out["entries"].append(_entry("MBR", slot, boot, kind, first * SECTOR, count * SECTOR, size))
         _backup(copies, size, out)
         return out
-    out["scheme"] = "mbr"
-    extended_base = None
-    for slot, (boot, kind, first, count) in enumerate(_mbr_entries(mbr)):
-        if not kind and not first and not count:
-            continue
-        out["entries"].append(_entry("MBR", slot, boot, kind, first * SECTOR, count * SECTOR, size))
-        if kind in EXTENDED and extended_base is None:
-            extended_base = first
-    if extended_base is not None:
-        _ebrs(disk, extended_base, size, out)
+    walk(disk, mbr, size, out)
     if whole:
         # Sector 0 also reads as a file system's boot sector, whose boot code ends in 55 AA too (exFAT fills it with
         # F4: the MCP server's round r1204, a whole-disk exFAT USB drive read as four partitions of type 0xF4, all
@@ -87,6 +86,25 @@ def read(disk) -> dict:
             out["notes"].append(f"sector 0 reads as {whole} boot sector too, yet its MBR entries lie within the "
                                 f"disk: both readings are possible, and the entries are listed as an MBR's")
     return out
+
+
+def walk(disk, mbr: bytes, size: int, out: dict, sector: int = SECTOR) -> None:
+    """Add an MBR's own entries, then what each of its extended partitions' chains lists (a table should have one,
+    and Linux follows every one)."""
+    out["scheme"] = "mbr"
+    bases = []
+    for slot, (boot, kind, first, count) in enumerate(_mbr_entries(mbr)):
+        if not kind and not first and not count:
+            continue
+        out["entries"].append(_entry("MBR", slot, boot, kind, first * sector, count * sector, size))
+        if kind in EXTENDED and (first or count):
+            bases.append(first)
+    seen = {0}
+    for n, base in enumerate(bases):
+        before = len(out["entries"])
+        _ebrs(disk, base, size, out, sector, seen)
+        for entry in out["entries"][before:] if n else ():
+            entry["second_extended"] = True
 
 
 def _volume_boot_sector(sector: bytes) -> str | None:
@@ -113,37 +131,68 @@ def _entry(where: str, slot: int, boot: int, kind: int, start: int, length: int,
     return entry
 
 
-def _ebrs(disk, base: int, size: int, out: dict) -> None:
-    """Each EBR down the extended partition's chain: its logical partition's entry (relative to that EBR) and its
-    link to the next (relative to the extended partition's start)."""
-    seen: set[int] = set()
-    here = base
-    for n in range(MAX_EBRS):
+def _sensible(entries: list[tuple[int, int, int, int]]) -> bool:
+    """Whether a record with no 55 AA still reads as one: something in it, and every entry used with a boot flag a
+    table can have, a type and a length."""
+    used = [e for e in entries if any(e)]
+    return bool(used) and all(boot in (0, 0x80) and kind and count for boot, kind, _, count in used)
+
+
+def _ebrs(disk, base: int, size: int, out: dict, sector: int = SECTOR, seen: set[int] | None = None) -> None:
+    """Each EBR down one extended partition's chain, its four entries as written: a logical partition's place is
+    relative to that EBR, a link to the next EBR to the extended partition's start (`base`). `seen`: the EBRs read
+    already, sector 0 among them, which a second extended partition's chain must not read again."""
+    seen = {0} if seen is None else seen
+    todo = [(base, "")]
+    while todo:
+        here, linked = todo.pop(0)
         if here in seen:
-            out["notes"].append(f"the extended partition's chain comes back to sector {here}: followed once")
+            _note(out, f"the extended partition's chain comes back to sector {here}: followed once")
+            continue
+        if len(seen) > MAX_EBRS:
+            _note(out, f"more than {MAX_EBRS} EBRs: the rest are not listed")
             return
         seen.add(here)
+        if here * sector + SECTOR > size:
+            _note(out, (f"{linked} names" if linked else "the extended partition starts at") + f" sector {here}"
+                  ", past the disk's end: what its chain lists from there cannot be read")
+            continue
         try:
-            disk.seek(here * SECTOR)
+            disk.seek(here * sector)
             raw = disk.read(SECTOR)
         except Exception as exc:
-            out["notes"].append(f"EBR at sector {here} not read: {type(exc).__name__}")
-            return
-        if len(raw) < SECTOR or raw[510:512] != b"\x55\xaa":
-            out["notes"].append(f"no EBR signature at sector {here}")
-            return
-        entries = _mbr_entries(raw)
-        boot, kind, first, count = entries[0]
-        if kind or first or count:
-            out["entries"].append(_entry(f"EBR at sector {here}", 0, boot, kind, (here + first) * SECTOR,
-                                         count * SECTOR, size))
-        _, link_kind, link_first, link_count = entries[1]
-        if link_kind not in EXTENDED or not link_first:
-            return
-        out["entries"].append(_entry(f"EBR at sector {here}", 1, 0, link_kind, (base + link_first) * SECTOR,
-                                     link_count * SECTOR, size))
-        here = base + link_first
-    out["notes"].append(f"more than {MAX_EBRS} EBRs: the rest are not listed")
+            _note(out, f"EBR at sector {here} not read: {type(exc).__name__}")
+            continue
+        if len(raw) < SECTOR:
+            _note(out, f"EBR at sector {here} not read whole: what its chain lists from there is not known")
+            continue
+        entries, signed = _mbr_entries(raw), raw[510:512] == b"\x55\xaa"
+        if not signed:
+            sensible = _sensible(entries)
+            _note(out, f"no EBR signature at sector {here}: " + ("its entries are listed all the same" if sensible else
+                                                                "nothing there reads as partition entries"))
+            if not sensible:
+                continue
+        for slot, (boot, kind, first, count) in enumerate(entries):
+            if not (kind or first or count):
+                continue
+            link = kind in EXTENDED
+            if link and not first and not count:        # how HTC phones end the chain (partfix.py)
+                continue
+            entry = _entry(f"EBR at sector {here}", slot, boot, kind, ((base if link else here) + first) * sector,
+                           count * sector, size)
+            if not signed:
+                entry["no_signature"] = True
+            out["entries"].append(entry)
+            if link:
+                todo.append((base + first, f"a link in the EBR at sector {here}"))
+
+
+def _note(out: dict, text: str) -> None:
+    """Say `text` once; a crafted chain can give many, so those past MAX_NOTES are left at a word."""
+    room = MAX_NOTES - len(out["notes"])
+    if text not in out["notes"] and room >= 0:
+        out["notes"].append(text if room else "and more of the same kind")
 
 
 def _backup(copies, size: int, out: dict) -> None:

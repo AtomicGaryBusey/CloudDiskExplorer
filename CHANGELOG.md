@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Partition tables with odd or damaged entries (2026-12-23)
+
+- **Fixed, can hide evidence:** one partition entry that cannot be followed no longer hides the others. What was not listed
+  before is numbered after the volumes that were, so saved indexes and volume numbers keep their meaning.
+- **Fixed, can affect results:** BSD partitions are placed where they are on the disk. They were placed as if their slice began
+  at byte 0. The slice itself is listed too.
+- **Added:** a second extended partition's partitions, unused MBR entries that still name a place, and GPT entries at LBA 0
+  are listed and marked.
+- **Added:** descriptions say when a partition overlaps another, runs past the disk's end or ends before it starts, and when a
+  table counts in 4096-byte sectors.
+
 ### Indexes made by an earlier version (2026-12-23)
 
 - **Fixed:** in the development version since commit 68bb7822 of this day, a volume indexed by an earlier version did not
@@ -30,6 +41,7 @@ volume tried. These volumes are indexed again when next opened.
 - **Fixed, can hide evidence:** files named `.` or `..`, and second entries of one name, are listed with a note on UDF, JFFS2,
   ReiserFS, EROFS, F2FS and QNX.
 - **Fixed:** these readers bound repeated blocks, long paths and shared runs, and say when a limit is reached.
+- **Fixed:** on QNX and JFFS2, a folder still in use is no longer listed as deleted because a deleted folder names it too.
 
 ### Wrong clocks (2026-12-23)
 
@@ -51,8 +63,78 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### Windows event logs against Windows' own reader (2026-12-23)
+
+Compared with `wevtutil` on 141 logs of a Windows 11 computer: 256,400 records, none of their values wrong. Logs of Windows 7
+to 10 and Server, and logs of a running computer, were not compared.
+
+- **Fixed, can affect results:** a time that an event keeps in its own data as a SYSTEMTIME was moved by the examining computer's
+  time zone, in every version since 2026-10-22, v0.1.0 included. On a computer set to UTC it was right. **If you reported such
+  a time, look at it again.** Few events have one: LsaSrv 45058, Eventlog 108, LSA 200, Windows Filtering Platform
+  connections 2000 and 2001, BitLocker 805, 806 and 843, and VolumeSnapshot-Driver 106 among them. The time an event was
+  logged, and `clock-changes`, were not affected.
+- **Fixed, can affect results:** a GUID in an event's data had its first three parts in the wrong byte order.
+- **Fixed, can affect results:** SIDs with a large authority, ANSI strings and arrays of BOOL are read as Windows reads them.
+  Values an event holds twice, or lacks, are no longer mixed with another record's, and an event's own `Version` or `Level`
+  keeps its name (it was `Version_1`).
+- **Fixed, can hide evidence:** a damaged record header no longer ends its chunk, and lost records and chunks are counted.
+- **Fixed:** copies that an earlier use of a chunk left in it are counted, not listed as further records.
+
+### Disk images with a damaged area, and sources that do not answer (2026-12-23)
+
+- **Fixed, can hide evidence:** a disk image damaged in one place lists what the rest of it holds. A place that cannot be read is
+  named, with the reason, and a volume whose start is lost says that what it holds is not known.
+- **Fixed, can affect results:** a volume is no longer listed as "recognised but not read", or left out, when the disk's source
+  did not answer. The command stops with the source's error, and trying again opens the volume.
+
+### LVM and Linux RAID (2026-12-23)
+
+- **Known fault, can affect results:** LVM snapshots, striped volumes and thin volumes can be read wrong, with no warning. So can
+  Linux RAID arrays with a missing or out-of-date member. This version and all earlier ones have this fault. Until it is fixed,
+  check what you read from such volumes with another tool.
+- **Fixed, can hide evidence:** when LVM's own records cannot be followed, the partition says that its volumes are not all
+  listed, and why. They were missing with no word.
+
+### Btrfs volumes with a damaged tree (2026-12-23)
+
+- **Fixed, can hide evidence:** one damaged sector could keep a Btrfs volume from ever being listed: `cdexp info` did not end. The
+  released versions have this fault. A damaged tree is reported with the place of the damage.
+
+### FAT, exFAT, HFS+, APFS and ISO against the systems that write them (2026-12-23)
+
+- **Fixed, can hide evidence:** on FAT, a folder still in use was left out with all it held when a deleted entry named the same
+  first cluster. Every earlier version has this fault, v0.1.0 included. FAT volumes are indexed again when next opened.
+- **Fixed, can affect results:** an ISO 9660 image cut short listed a file past its end with the size left of it, and hashed it
+  with no warning. The file keeps its recorded size, and reading it is an error.
+- **Fixed, can affect results:** `owner` no longer names blocks as belonging to a short ext symbolic link or an inline file.
+- **Fixed:** APFS times before 1970 were shown as after 2262.
+- **Fixed:** some files of an HFS+ volume's root folder were listed but could not be read.
+- **Fixed:** an ISO image written by macOS opens when a name in it has an odd version number.
+- **Added:** a deleted FAT or exFAT file says when another deleted entry claims the same clusters, as its contents may be that
+  file's. Not every such file can be told: one written over by a file whose own entry is gone carries the general caution only.
+- **Added:** HFS+ files list their Finder information and the date they were added to their folder. A hard link in a tar or
+  RAR archive says when its member is stored after it.
+
+### Reused MFT records, and numbers past 64 bits (2026-12-23)
+
+- **Fixed, can affect results:** `logfile` no longer gives a row from before an MFT record's reuse the folder that has the
+  record now. Its path begins with `@RECORD`, as the earlier folder is not known.
+- **Fixed, can affect results:** `check-times` compares times outside 1677 to 2262 as recorded. A file dated 9999-12-31 was said
+  to have been changed outside NTFS.
+- **Fixed, can affect results:** on ReFS, `mlog` lists a file whose delete had to wait (open in a program, most likely) as
+  deleted. It was "name removed", after a second "create" that never happened.
+- **Fixed:** a ReFS folder ID past 2^63 (a crafted one) no longer ends `mlog`, and `journal` gives the paths below it.
+
 ### The Explorer tree and the systemd journal in the browser (2026-12-23)
 
+- **Fixed:** in contrast themes, pressed buttons, the keyboard focus, the open disk or folder, a job's progress and the current
+  row show.
+- **Fixed:** a warning in Properties or the file viewer has an icon that a screen reader reads as "Warning". Only its color said
+  so.
+- **Added:** Compare shows what hashing would read before it is run, and takes a largest file size. Check image can check a
+  sample of the chunks.
+- **Added:** ten more analyses offer correcting times by the logged clock changes, among them the change journal, event logs,
+  shortcuts and Prefetch.
 - **Added:** the systemd journal is in the Analyze menu, under Linux, with the command's options.
 - **Fixed:** Enter on a disk or a volume in the Explorer tree opens its tab, as a click does.
 - **Fixed:** a menu entry in the Explorer tree no longer also clicks its row: "Open in new tab" on a volume opened two tabs.
