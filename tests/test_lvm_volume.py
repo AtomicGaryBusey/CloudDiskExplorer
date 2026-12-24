@@ -74,3 +74,30 @@ def test_lv_note_flags_tampered_backing_claims():
     # ordinary volumes: visible user LV has no note; a hidden LV with no claim is flagged hidden
     assert _lvm_lv_note("lv-1", True, []) is None
     assert _lvm_lv_note("lvol0_pmspare", False, []) == "hidden (not marked VISIBLE in LVM metadata)"
+
+
+def test_lvm_metadata_that_cannot_be_followed_is_said_on_the_partition(tmp_path):
+    """What dissect raised on it was dropped, so the partition's logical volumes were missing with no word; most
+    partitions are no LVM physical volume and raise there too, and nothing is said of those."""
+    import struct
+
+    from cdexp.disk import holds_note, open_source, volumes
+
+    pv = _image("lvm")
+    assert pv.count(b"stripe_count = 1") >= 1
+    listed = []
+    for n, image in enumerate((pv, pv.replace(b"stripe_count = 1", b"stripe_count = z"))):
+        mbr = bytearray(512)
+        for at, (start, size) in enumerate([(2048, len(image) // 512), (2048 + len(image) // 512, 64)]):
+            struct.pack_into("<B3sB3sII", mbr, 446 + 16 * at, 0, b"\0" * 3, 0x8E, b"\0" * 3, start, size)
+        mbr[510:] = b"\x55\xaa"
+        path = tmp_path / f"{n}.img"
+        path.write_bytes(bytes(mbr).ljust(2048 * 512, b"\0") + image + bytes(64 * 512))
+        listed.append(volumes(open_source(str(path))))
+    good, bad = listed
+    assert [v.label for v in good] == ["0", "lvm:vg_test/lv_test", "1"]
+    assert not any("LVM physical volume" in v.description for v in good)
+    assert [v.label for v in bad] == ["0", "1"]
+    assert "LVM physical volume, its volumes not all listed: " in bad[0].description
+    assert "its volumes not all listed" in holds_note(bad[0]) and "at 0x" not in bad[0].description
+    assert "LVM physical volume" not in bad[1].description
