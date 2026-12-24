@@ -371,7 +371,8 @@ dissect.xfs read unwritten extents as zeros, checks its B+tree walks for level, 
 blocks, and reads directories in whole directory blocks (`sb_blocksize << sb_dirblklog`); `extfix.patch`, which
 checks ext4 extent trees and builds ext2/3 block maps as merged runs; and `fatfix.patch`, which stops a looping FAT
 cluster chain and shows lower-case 8.3 names as Windows does), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
-falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount),
+falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount; last of all, when nothing else
+is recognised, `mftmirror.open_by_copy` by the boot sector's copy at the volume's end),
 `dissect.extfs.ExtFS`, `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`,
 then FAT readers for floppies `FATFS` refuses (`floppy.bpbless_fat`: a DOS 1.x disk with no BIOS parameter
 block; `floppy.atari_fat`: an Atari ST disk), then HFS+ (`H+`, `HX` or `BD` at byte 1024, through

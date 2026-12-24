@@ -5749,6 +5749,14 @@ the sector just past the partition. On a BitLocker data volume it was also past 
 encrypted with the volume, so `check-volume` reads it through the volume key. All three places are
 tried.
 
+A volume whose own boot sector cannot be read, or holds zeros or something else, is opened by the copy in either of the
+first two places. The volume's description, the index build and the `boot` check say so, with the copy's place. Formatting a volume again
+leaves the old copy at its end, so this is done only where nothing else is recognised (no other file system, encryption,
+container, RAID or LVM member, or swap); what is listed may still be what an earlier format held.
+
+Where `$MFT` has damaged records, the checks go on without them. An index entry that names one is not reported, as there
+is nothing to compare it with, and `unowned` clusters may be those of its file.
+
 `--extract-bad DIR` writes each bad-cluster run to `DIR/badclus-LCN-COUNT.bin` with its MD5 and
 SHA-256.
 
@@ -7041,7 +7049,7 @@ The check is optional because it reads every directory's `$I30` index buffers, t
 and the allocated part of the journal: 110-185 MiB on a Windows Server system volume, about a minute
 from outside Azure (20 s once cached). Each check prints its coverage. The journal and the log only
 reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
-changed earlier is checked by `i30` alone. A file whose times were also changed through the API is
+changed earlier is checked by `i30` alone. MFT records that are damaged in an older copy are counted, not compared. A file whose times were also changed through the API is
 excused by `usn` and `logfile`, since that change explains a difference; `i30` still checks it.
 
 When neither the journal nor the log is left to compare with (no journal records, and no logged creation of any

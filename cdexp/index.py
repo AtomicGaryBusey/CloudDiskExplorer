@@ -971,6 +971,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
                 f"the record's number, with what names them as its folder: their names are not known")
     if from_mirror:
         log(f"warning: $MFT records {from_mirror} are damaged; what they say was read from $MFTMirr's copies")
+    if getattr(volume.fh, "cdexp_boot", None) is not None:
+        log(f"warning: {volume.fh.cdexp_note}")
     for part in getattr(fs, "cdexp_not_opened", ()):
         log(f"warning: not read, {part}")
     mirror = compare(volume.fh)
