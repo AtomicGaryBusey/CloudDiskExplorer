@@ -145,10 +145,12 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `clock-changes` | `large`, `wrong_since`, `logged_again`, `already_past_old`, `slow_since`, `stamped_early`, `past_old_by`, `events_in_window` | the order of boots, changes and other records in the logs |
 | `timeline --clock-corrected` | the corrected times (`clock-corrected` in the name); a time with only an estimate stays as recorded, the estimate in the name | `wrong_since`, on the inference that each change set the clock right |
 | `pcap` | `source`, `local_side`, `local_from` | the first packet of a conversation; addresses recorded for this machine |
-| `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms` | copies of a visit within a second; search URLs parsed |
+| `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms`, `search_url_count`, `search_copies` | copies of a visit within a second; search URLs parsed; visits of the same terms, engine and profile within 30 minutes of each other taken as one search |
 | `mail` | `from_owner` | the most frequent sender in Sent, or the store's file name |
 | `journal` lifecycles | `took_name_of`, `name_taken_by`, `deleted_as`, `file_now`, `wipe_renames` | a name reused in the same folder within 60 seconds; the name's suffix; quick renames to names of one length |
+| `journal` | `recycled` | the journal's renames into the bin; else the bin's own record of the item; else a bin record of the same path within 60 seconds of the delete (said as perhaps) |
 | `recycle-bin` | `purged`, `removed`, `removed_how`, `user` | the change journal matched on the bin's names; the bin folder's SID |
+| `recycle-bin` | `folder_was_empty` | contents now or in a shadow copy, the `$I` size, the change journal's records of its files after the move, `$LogFile`'s index entries; `yes` from the journal only |
 | `ext-deleted` | `likely_name`, `likely_from`, `likely_basis`, `likely_seen` | names in journal copies, by the rule `likely_basis` names |
 | `xfs-deleted` | `deleted` | the inode's change time: XFS records no deletion time |
 | `owner` | `mft_record`, `mft_record_is` | the offset in `$MFT` divided by the record size |

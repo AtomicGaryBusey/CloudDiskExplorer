@@ -2670,6 +2670,30 @@ volume`, or the shadow copy's label). A folder's `contents_type` is `folder`, no
 empty, and nothing beyond the records is read. On the Hacking Case it types and hashes Mr. Evil's four installers
 (Windows executables) from the volume.
 
+`folder_was_empty` says whether a recycled folder was empty when it was deleted, for a folder that is empty now or gone
+as much as for one that holds files. It starts with `no`, `yes` or `cannot be told`, and gives the basis:
+
+- `no`: it holds files now or in a shadow copy; its `$I` record gives a size above 0 (the size of everything in it);
+  the change journal has files deleted from it, or moved out of it, after it was recycled and not put there after; or
+  `$LogFile` has such an entry taken out of its index.
+- `yes`: only from the change journal. It must have the folder's move into the bin, and nothing taken out of it from
+  then to the folder's own deletion, or, for a folder still there and empty, to the journal's end.
+- `cannot be told`: with what there is. A `$I` size of 0 alone does not say it, as empty files and folders have no
+  bytes. Names the folder held at some time (its index's slack, deleted files' records) are given, but not when they
+  left it. `$LogFile` never gives a `yes`: its older records have gaps.
+
+The work has limits, and an answer that one of them leaves open is `cannot be told`, with which one: 10,000 recycled
+folders and 200,000 files in them followed in the journal, a `$LogFile` of 128 MiB, and 4 MiB of one folder's index.
+
+It is empty for a file, and for an item nothing on the volume says was a folder. The journal is read a second time
+only for a folder the sizes and contents do not settle. On the Data Leakage PC all five recycled folders are `no` by
+their sizes. With the sizes and shadow copies set aside, the journal alone gives `no` for the four recorded on the
+volume, naming 2, 4, 6 and 3 files. No image tested has a folder that was empty when recycled, so `yes` rests on
+built records.
+
+An item Windows 10 or later deleted from the bin is `purged`, though the journal has it first as a rename into
+`$Extend\$Deleted` (that read as moved out of the bin before 2026-12-23).
+
 A recycled folder's row gives `members`, its files on the volume (each `path` within the folder and `size`, at
 most 100), and `members_total`, how many there are; null for a file, or a folder not on the volume.
 
@@ -4494,7 +4518,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-urls | --search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -4525,10 +4549,40 @@ installed and its profile never used, which agrees with `launched`: Windows reco
 `TorBrowser-Data` folder is not looked for.
 `--kind` can be given more than once (`host`: Internet Explorer's `:Host:` records, one per site a day, which
 are not visits, given by default as kind `host` so a count of visits leaves them out); `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
-unless they say otherwise. `--search-once` gives one search row per terms in each database (compared casefolded,
-within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and `last_time` (the
-latest of their times), in place of one per page load of the results, which lists the address bar's search and the
-results page's, and every reload, as near-duplicates. A search made again days later is merged into the first too:
+unless they say otherwise.
+
+**One row per search.** One search on a web search engine leaves several URLs: the address bar's and the results page
+it became, further pages of results, the same terms among images or videos, reloads, going back. By default they are
+one `search` row. Rows are one search when all of these hold:
+
+- the terms are the same, upper and lower case alike and runs of spaces as one. Terms that differ are never put
+  together, even where one is the start of the other: `red shoes` and `red shoes size 9` are two searches.
+- the engine (`search_engine`) is the same: `Bing`, `Google` (its sites in every country), `Yahoo`, `DuckDuckGo`,
+  `MSN and Live Search`, `Ask`, `Baidu` or `Yandex`. For any other site whose search Chromium recorded, such as
+  YouTube, it is the site's host.
+- the browser and its profile are the same (its database; all of a user's `History.IE5` folders are one profile).
+- each visit is at most 30 minutes after the one before. So the same terms a day later are another search, and so are the
+  same terms 31 minutes after their last visit.
+
+The row is the first visit's, with `last_time` (the last visit's time), `times_seen` (how many visits it stands for),
+`search_url_count` (how many different URLs) and `search_copies` (Internet Explorer's copies of those visits, which
+`same_as` marks, over and above `times_seen`). `times_seen` is not how often the person searched: one search typed in
+Chrome's address bar is often two visits, a second apart. `state` says when the first visit was a reload or a step
+back (the search itself may be an earlier one), and when other visits have another state or another source of the
+terms than the first. A row with no time or no terms is never put with another. `--after` and `--before` are applied
+first, so a search that began before `--after` starts at its first visit in range. Of `index.dat` files, the search
+rows come after the last file's other rows, as one search can be in several. At most 200,000 search rows of a database are put
+together; more are listed singly, and a note says so. `summary.search_rows` and `summary.searches` count the rows
+before and after.
+
+`--search-urls` lists every visit's row instead, as versions before this option did. To see what one search
+stands for, give it with `--kind search`, `--after` the row's `time` and `--before` just past its `last_time`. On the four real
+images tested, 8 rows are 4 searches (the Hacking Case), 66 are 36 (the Data Leakage PC), 69 are 32 (a Windows 10 PC)
+and 18 are 3 (a Windows 7 PC).
+
+`--search-once` gives one search row per terms in each database, however far apart and whatever the engine (compared
+casefolded, within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and
+`last_time` (the latest of their times). A search made again days later is merged into the first too:
 `times_seen` and `last_time` say so. Internet Explorer's search rows that `same_as` marks as copies of one another
 `index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out. `--visits-once`
 lists each Internet Explorer visit once: the copies its daily and weekly MSHist files (or a WebCache's MSHist
@@ -4549,7 +4603,7 @@ guest: a field to sort and filter by, in whole seconds, as an estimate holds to 
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
-its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
+its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_engine`, `search_from` (where a search's terms come from: `the
 browser's keyword_search_terms table: the terms as typed`, or `decoded from the visit's URL: HOST's NAME parameter,
 in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts), `transition`, `visit_id`,
 `from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and
@@ -4573,8 +4627,8 @@ counts them, and a note names those that are not web sites.
   (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is
   its visit type (`LINK`, `TYPED`, `BOOKMARK`, `REDIRECT_PERMANENT`, ...). Safari's `history_visits` with
   `history_items`; `from_visit` is the visit that redirected to it.
-- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, one row per visit of the
-  search's URL, at that visit's time. The others keep no search table, so a visit to a search engine's results page
+- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, from each visit of the
+  search's URL, at that visit's time (one row per search, unless `--search-urls`: above). The others keep no search table, so a visit to a search engine's results page
   (Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex) gives a search row too, with the terms
   decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`. A
   URL's fragment is read before its query string: Google Instant keeps the search actually run there
@@ -5814,7 +5868,8 @@ CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-seq
 `attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
 the change for a service such as replication), `security_id`, `version`, `renamed_from` (on a RENAME_NEW_NAME record,
 the path its RENAME_OLD_NAME record gave the same file), `file_now` (on NTFS: whether the record's own file, its MFT
-segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file), and
+segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file),
+`took_name_of`, `name_taken_by`, `path_before_delete` and `path_now` (as under `--lifecycles`), `recycled` (below), and
 `rules` with `--rules`. `path` is the one the journal gives the file then, not today's, so two files can have one
 path: on the Africa DFIR 2021 Windows 10 desktop, Chrome made and deleted a placeholder `SDelete.zip` (1307-14) as the
 download started, then renamed the download (1179-10) to that name; `file_now` shows the first deleted, its record now
@@ -5824,6 +5879,37 @@ its new one in the same run.
 A name that starts with `=`, `+`, `-` or `@` is written with a `'` in front (see
 [Output conventions](#output-conventions)); in a bodyfile, `%` and `|` in names are written as `%25` and
 `%7C`, as for [`timeline`](#timeline).
+
+**Where the file is now.** `file_now` and `path_now` are about the record's own file, by MFT segment and sequence
+number, so a file that reused the segment is never taken for it. `path_now` is empty for a file that is gone.
+Junctions and symbolic links have it too.
+
+**The Recycle Bin.** Explorer deletes a file by renaming it into the bin, which writes no `FILE_DELETE`. That comes
+only when the bin is emptied, under the bin's name for the file (`$RABCDEF.txt`). So a list of `FILE_DELETE` records
+does not show when the user deleted the file, and a namesake's delete (a download's placeholder, an earlier copy) is
+easily taken for it. `recycled` says what a record has to do with a bin, and on what basis:
+
+- on a rename into a bin: `moved into the Recycle Bin from PATH`, by the journal's rename.
+- on a delete inside a bin: `deleted from the Recycle Bin, not from where it was kept`, with where it, or the recycled
+  folder it lay in, was moved from and when. The basis is the journal's rename or, where the journal no longer has it, the
+  bin's own record of the item (`$I...` or `INFO2`, a deleted one too, which is then said). With neither, it says that
+  nothing tells where the file was before.
+- on a delete outside a bin: `perhaps a move into the Recycle Bin, not certain`, when a record of the bin names the same
+  path (its drive letter is not compared) within 60 s of the delete, and the journal has no rename to that item's name
+  in the bin. The file may have been copied into the bin and the original deleted; a file made under the item's name is
+  named where the journal has one. It can also be another file of the same path. A file elsewhere on the volume that has the item's name does not
+  count as that rename: only its whole path in the bin does. Where a limit or a missing folder leaves something
+  untold, the row says so. No real image tested has such a row.
+- empty: neither the journal nor the bin's records tie the record to a bin. That does not say the user did not recycle
+  the file.
+
+`summary.moved_to_bin` counts the moves in the whole journal, before any filter, and a note says when a
+`--reason FILE_DELETE` list leaves them out. On the CFReDS Data Leakage PC, 33 deletes were from the bin, all of
+them with the rename, about 19 hours before. On the DFIR CTF 2021 Windows 10 image, the one file recycled is a rename
+at 18:22:17, and the only `FILE_DELETE` of its path, at 18:19:55, is another file's.
+
+`took_name_of` and `name_taken_by` need no option. They cost little: about a second of processor time in ten on the
+Data Leakage PC's 317,137 records.
 
 One change to a file is written as several records, each repeating the reasons so far; the last one
 adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.

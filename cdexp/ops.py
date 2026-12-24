@@ -118,7 +118,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 CORRECTED_COLUMNS = ["time_corrected", "clock_note", "time_estimated"]      # what --clock-corrected adds (clock_corrected)
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
                    "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by",
-                   "path_before_delete", "path_now"]
+                   "path_before_delete", "path_now", "recycled"]
 MAX_NAMED_FILES = 1_000_000     # files a journal name filter follows through their other names
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held by journal's first pass
@@ -171,7 +171,7 @@ ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_t
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
                    "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
-                   "contents_sha256", "contents_read_from", "members", "members_total", "other_names",
+                   "contents_sha256", "contents_read_from", "members", "members_total", "folder_was_empty", "other_names",
                    "record_file", "record_file_deleted", "note"]
 MAX_BIN_MEMBERS = 100           # a recycled folder's files given in its row (members_total counts them all)
 MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps
@@ -245,9 +245,9 @@ MAX_PCAP_AGENTS = 50            # distinct User-Agents in pcap's summary, by con
 _MSHIST_DATES = re.compile(r"(?i)MSHist01(\d{8})(\d{8})\b")   # an MSHist container's days: from, to (not held)
 IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
-                   "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
+                   "search_engine", "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time",
-                   "url_accounts", "url_kind"]
+                   "search_url_count", "search_copies", "url_accounts", "url_kind"]
 MAX_ACCOUNTS_COUNTED = 1000          # accounts URLs name, in the summary
 
 
