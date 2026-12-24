@@ -791,7 +791,7 @@ def run_case(case):
             if rng.random() < .015 and not work.held:
                 work.syncs.append(time.time_ns())
                 umount(MNT)
-                out["mounts"].append(rng.choice(options))
+                out["mounts"].append(case.get("mount") or rng.choice(options))
                 mount(source, MNT, kind, out["mounts"][-1])
                 work.epoch += 1
         out["finished_at"] = time.time_ns()
