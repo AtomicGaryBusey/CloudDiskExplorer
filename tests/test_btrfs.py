@@ -513,3 +513,170 @@ def test_no_zstandard_decoder_and_a_chunk_of_no_stripes_are_btrfs_errors(raised)
 
     with pytest.raises(btrfs.BtrfsError):
         btrfs._Reader(Inner()).read(10)
+
+
+# -- trees that cannot be walked: an error that says where, never an endless walk or a shorter list ----------------
+
+@pytest.fixture
+def budget(monkeypatch):
+    """The keys read of a tree's nodes and the steps down counted: past 20,000 (each case here needs a few hundred) a
+    walk has no end."""
+    from dissect.btrfs.tree import Cursor
+
+    count = [0]
+
+    def counted(real):
+        def call(self, *args):
+            count[0] += 1
+            assert count[0] < 20_000, "the walk does not end"
+            return real(self, *args)
+        return call
+
+    for name in ("_read_key", "push"):
+        monkeypatch.setattr(Cursor, name, counted(getattr(Cursor, name)))
+
+
+def _zeroed_sector() -> bytes:
+    """The plain image with one sector of its root tree zeroed: the root item of the top level is lost, so its tree's
+    root is address 0."""
+    data = bytearray(_image())
+    assert any(data[0x2533a00:0x2533c00])
+    data[0x2533a00:0x2533c00] = bytes(512)
+    return bytes(data)
+
+
+def test_one_zeroed_sector_of_the_root_tree_ends_with_an_error(budget):
+    with pytest.raises(BtrfsError, match="its root at logical address 0x0: no chunk of the volume holds"):
+        BtrfsFS(io.BytesIO(_zeroed_sector()))
+
+
+def test_info_on_the_zeroed_sector_ends(env):
+    """As a person meets it. The limit is no measure of speed (it takes a second): without it a walk that has no end
+    would hang the test run."""
+    import os
+    import subprocess
+    import sys
+
+    path = env / "zeroed.img"
+    path.write_bytes(_zeroed_sector())
+    ran = subprocess.run([sys.executable, "-m", "cdexp.cli", "info", str(path)], capture_output=True, text=True,
+                         timeout=120, env={**os.environ, "HOME": str(env), "XDG_CACHE_HOME": str(env / "c"),
+                                           "XDG_CONFIG_HOME": str(env / "g"), "PYTHONUTF8": "1"},
+                         cwd=Path(__file__).parent.parent)
+    assert "Btrfs, recognised by its superblock but not read: damaged Btrfs tree" in ran.stdout, ran.stderr
+
+
+def _node(at: int, level: int, items: list, *, count=None, says=None) -> bytes:
+    """A tree node as the kernel lays it out: `items` are (object ID, child's address), or object IDs in a leaf."""
+    import struct
+
+    head = bytes(48) + struct.pack("<QQ16sQQIB", at if says is None else says, 0, b"", 1, 5,
+                                   len(items) if count is None else count, level)
+    body = b"".join(struct.pack("<QBQQQ", item[0], 1, 0, item[1], 1) if level else
+                    struct.pack("<QBQII", item, 1, 0, 0, 0) for item in items)
+    return (head + body).ljust(4096, b"\0")
+
+
+def _tree(nodes: dict):
+    from types import SimpleNamespace
+
+    from dissect.btrfs import btrfs
+
+    chunks = SimpleNamespace(_chunk_offsets=[0x1000], chunks=[SimpleNamespace(offset=0x1000, length=0x100000)])
+    return btrfs.BTree(SimpleNamespace(node_size=4096, _logical_fh=chunks, _read_node=nodes.__getitem__),
+                       root_offset=0x1000)
+
+
+# seven levels, each of 20 pointers to the one node below: 20^7 leaves to a walk that does not notice
+_SHARED = {0x1000 * n: _node(0x1000 * n, 8 - n, [(100 * n + i, 0x1000 * (n + 1)) for i in range(20)])
+           for n in range(1, 8)}
+_BAD_TREES = {
+    "a node that points to itself": ({0x1000: _node(0x1000, 1, [(1, 0x1000)])}, "its level is 1, under"),
+    "a node that points above it": ({0x1000: _node(0x1000, 2, [(1, 0x2000)]),
+                                     0x2000: _node(0x2000, 1, [(1, 0x1000)])}, "its level is 2, under"),
+    "an empty leaf": ({0x1000: _node(0x1000, 1, [(1, 0x2000)]), 0x2000: _node(0x2000, 0, [])}, "it holds no items"),
+    "an empty root above leaves": ({0x1000: _node(0x1000, 1, [])}, "root at .* it holds no items"),
+    "more items than fit": ({0x1000: _node(0x1000, 0, [1, 2], count=0xFFFFFFFF)}, "counts 4294967295 items"),
+    "a level no tree has": ({0x1000: _node(0x1000, 9, [(1, 0x2000)])}, "its level is 9, more than 7"),
+    "another node's bytes": ({0x1000: _node(0x1000, 0, [1, 2], says=0x5000)}, "gives its address as 0x5000"),
+    "an address in no chunk": ({0x1000: _node(0x1000, 1, [(1, 0x900000)])}, "0x900000: no chunk"),
+    "a node not read whole": ({0x1000: _node(0x1000, 0, [1, 2])[:2000]}, "2000 of its 4096 bytes"),
+    "one leaf under two keys": ({0x1000: _node(0x1000, 1, [(1, 0x2000), (2, 0x2000)]),
+                                 0x2000: _node(0x2000, 0, [1, 3])}, "0x2000: its first key is less"),
+    "a leaf that starts before its key": ({0x1000: _node(0x1000, 1, [(1, 0x2000), (9, 0x3000)]),
+                                           0x2000: _node(0x2000, 0, [1, 3]), 0x3000: _node(0x3000, 0, [2, 10])},
+                                          "0x3000: its first key is less"),
+    "keys out of order": ({0x1000: _node(0x1000, 0, [1, 5, 0, 9])}, "its keys are out of order at item 2"),
+    "a last key out of order": ({0x1000: _node(0x1000, 0, [1, 5, 0])}, "its keys are out of order at item 2"),
+    "nodes shared at every level": ({**_SHARED, 0x8000: _node(0x8000, 0, [900, 5, 6])}, "keys are out of order"),
+}
+
+
+@pytest.mark.parametrize("case", _BAD_TREES)
+def test_a_damaged_tree_ends_with_an_error(case, budget):
+    from dissect.btrfs.exceptions import Error
+
+    nodes, said = _BAD_TREES[case]
+    met = []
+    with pytest.raises(Error, match=said):
+        for item, _ in _tree(nodes).cursor().walk():
+            met.append(item.key.objectid)
+    assert met == sorted(set(met))          # what came before the damage, and nothing of what does not fit
+    try:                                    # a search may miss the damage, but it ends
+        _tree(nodes).find(50)
+    except (Error, KeyError):
+        pass
+
+
+def test_a_read_that_fails_is_not_the_end_of_the_tree():
+    """dissect.btrfs takes any ValueError on the way to the next leaf for the end: the items after it were left out
+    without a word."""
+    from dissect.btrfs.exceptions import Error
+
+    class Nodes(dict):
+        def __getitem__(self, at):
+            if at == 0x3000:
+                raise ValueError("a read that failed")
+            return dict.__getitem__(self, at)
+
+    nodes = Nodes({0x1000: _node(0x1000, 1, [(1, 0x2000), (9, 0x3000)]), 0x2000: _node(0x2000, 0, [1, 3])})
+    with pytest.raises(Error, match="0x3000: a read that failed"):
+        list(_tree(nodes).cursor().walk())
+
+
+def test_a_sound_tree_and_an_empty_one_are_walked_whole(budget):
+    leaves = {0x1000 * n: _node(0x1000 * n, 0, [10 * n, 10 * n + 1]) for n in range(3, 9)}
+    nodes = {0x1000: _node(0x1000, 2, [(30, 0x9000), (60, 0xA000)]),
+             0x9000: _node(0x9000, 1, [(10 * n, 0x1000 * n) for n in (3, 4, 5)]),
+             0xA000: _node(0xA000, 1, [(10 * n, 0x1000 * n) for n in (6, 7, 8)]), **leaves}
+    want = [10 * n + i for n in range(3, 9) for i in (0, 1)]
+    assert [item.key.objectid for item, _ in _tree(nodes).cursor().walk()] == want
+    for n in want:
+        assert _tree(nodes).find(n)[0].key.objectid == n
+    for n in (1, 35, 55, 99):               # before the first, between leaves, between nodes, after the last
+        with pytest.raises(KeyError):
+            _tree(nodes).find(n)
+    empty = _tree({0x1000: _node(0x1000, 0, [])})
+    assert list(empty.cursor().walk()) == []
+    with pytest.raises(KeyError):
+        empty.find(1)
+
+
+def test_a_chunk_with_no_device_that_is_here_is_refused():
+    """dissect.btrfs lets a RAID1 chunk miss one device, and a chunk of one stripe then has none: its read looked
+    for a stripe that is here for ever."""
+    from types import SimpleNamespace
+
+    from dissect.btrfs import btrfs
+    from dissect.btrfs.c_btrfs import BTRFS_BLOCK_GROUP
+    from dissect.btrfs.exceptions import Error
+
+    stripe = SimpleNamespace(devid=77, dev_uuid=bytes(16), offset=0)
+    chunk = SimpleNamespace(type=BTRFS_BLOCK_GROUP.RAID1, num_stripes=1, stripe=[stripe], length=1 << 20,
+                            stripe_len=65536, sub_stripes=1)
+    chunks = btrfs.ChunkStream(SimpleNamespace(devices={1: io.BytesIO(bytes(1 << 20))}))
+    with pytest.raises(Error, match="none of its 1 stripes"):
+        chunks.add(0x100000, chunk)
+    stripe.devid = 1
+    chunks.add(0x100000, chunk)
+    assert len(chunks.chunks) == 1

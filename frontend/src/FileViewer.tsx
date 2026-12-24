@@ -15,6 +15,7 @@ import {
   Tab,
   TabList,
 } from "@fluentui/react-components";
+import { Warning16Regular } from "@fluentui/react-icons";
 import { ApiError, startDownload, viewFile, type Entry, type Viewed } from "./api";
 
 const TEXT = new Set(["txt", "log", "csv", "tsv", "json", "xml", "ini", "inf", "cfg", "conf", "md", "html", "htm",
@@ -138,6 +139,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                 </span>
                 {viewed.recovery && (viewed.recovery === "unknown" || viewed.recovery.inUse > 0) && (
                   <span data-testid="viewer-recovery" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    <Warning16Regular className="warn-icon" aria-label="Warning" />
                     {viewed.recovery === "unknown"
                       ? "Deleted file: whether its clusters still hold its own bytes is not known, so this may be a later file's data."
                       : `Deleted file: ${viewed.recovery.inUse} of its ${viewed.recovery.clusters} clusters are in use again, so this is most likely a later file's data, in whole or in part.`}

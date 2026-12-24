@@ -335,6 +335,22 @@ The description says what is odd about one:
 | `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
 | `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
 
+### Parts of the image that cannot be read
+
+A damaged part of an image (a changed entry in a qcow2, VHDX or VDI block table, a DMG chunk that does not decompress, a
+bad sector of a local drive) costs only what lies in it: the other volumes are listed and read. What could not be read
+is said where it matters, with its place on the disk and the reason, and is never read as zeros:
+
+| It says | What it means |
+|---|---|
+| `not all of the disk could be read: N bytes at byte X (REASON); what is there of its volumes is not known` | On the first volume of the list. A backup partition table, a VHD footer or the like may be there and is not in the list |
+| `not all of it could be read: ...` | The same of one volume, whose file system was found all the same: a RAID, LVM or ZFS label there would not be seen |
+| `what it holds is not known: ...` | The volume's first sectors could not be read. That is not "no file system" |
+| `no file system found in what could be read; ... could not` | The start was read and shows nothing known; the part named could not be asked |
+
+A source that does not answer (a network fault, an expired link) is not damage: the command stops with that error, or
+tries again, as elsewhere.
+
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,
 `auto` picks the largest one and the command stops with a message that tells you to unlock it. A
@@ -4242,7 +4258,7 @@ order, with a note).
 One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the 100 ns its FILETIME holds), `event_id`, `level` (1 Critical,
 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
 (when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
-as hex, 8-bit strings as Windows-1252, an assumption: the record does not name their code page), `decoded` (a driver's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged its event with (the code at
+as hex), `decoded` (a driver's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged its event with (the code at
 its byte 12 is the event's): its severity, the request and control code by name where known, the final status (a few
 by name, such as `STATUS_UNSUCCESSFUL`) and its dump data. A packet holding nothing past the event's code is not
 decoded: drivers log ordinary events this way, and its zeros (an IRP_MJ_CREATE, status 0) are not a request; on the
@@ -4262,7 +4278,8 @@ fields (also what found it, and an error only where its code is not 0), checked 
 protection's change from 0x1 to 0x0 in a 5007. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Those logon events (4624, 4625, 4634, 4647, 4648) also fill `account` (DOMAIN\\user: logged on, off or failed; for 4648 the account whose credentials were used), `logon_type` and `logon_address`, empty for every other event, so a filter on the account need not search `decoded`'s text: on the Windows 10 image, 643 of 741 logons are SYSTEM's service logons. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `linked_logon` (Windows can give one logon two sessions, one elevated and one not, as it does an administrator's, and logs a 4624 for each, so the logon has two rows: this names the other one's logon ID and record. Windows 10 and later write the other's ID in the event; on older Windows it is told from the next record having the same time, account, type and process, and the text says `likely`. Count such a pair as one logon; `summary.linked_logons` counts the rows shown that are in one. With a logon ID and no record, no record beside it matched: look for that logon ID first; `summary.linked_logons_unmatched` counts those), `chunk` (the 64 KiB chunk it was read from) and
 `recovered`.
 
-Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
+Records are decoded on [dissect.eventlog](https://github.com/fox-it/dissect.eventlog)'s reader of their binary XML's
+elements; cdexp reads the templates and values itself. Every chunk in the file is
 read, whatever the file header says, and each chunk's header and records are checked against their CRC32s:
 
 - a record in a chunk past the ones the file header counts, or whose record header is numbered at or past its next
@@ -4270,9 +4287,11 @@ read, whatever the file header says, and each chunk's header and records are che
   event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
   `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's other records are still
-  read, except those that use a template or a name the bad record holds, which may be its damaged part), or fewer records decoded than the chunk's record headers chain through,
-  is named in the notes, by chunk number and file offset, and reading carries on;
+- a chunk that fails a checksum, a record that cannot be decoded (the chunk's other records are still read, except
+  those that use a template or a name the bad record holds, which may be its damaged part) and a stretch with no whole
+  record in it (treated the same way) are named in the notes, by chunk number and file offset, and reading carries on.
+  Where fewer records were read than the chunk's own header counts, the note gives how many, and the first ten numbers.
+  A chunk the file header counts and that is all zeros, or has no chunk header, is said too;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
 **Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the
@@ -4305,8 +4324,14 @@ or not yet counted, are listed after the live ones with `recovered` saying so. T
 Microsoft's `EVENTLOGRECORD` documentation and Joachim Metz's libevt format description; on the CFReDS Hacking Case's
 three logs it returns what dissect.eventlog's own EVT reader does, record for record.
 
-Records in a chunk's free space after its last record (older, overwritten in part) and chunks elsewhere on the volume
-are not searched for.
+A chunk's free space can still hold whole records right after its last one. Windows writes a chunk over the one
+before it, so in an exported log these can be that chunk's last records a second time: exact copies are left out
+and counted in a note (earlier versions listed them twice). Any other is listed with `recovered` saying that it was
+left from an earlier use of the chunk, or that it follows on from the chunk's records and the chunk's header may be
+behind; its time and number may be another record's, as Windows can begin to write the next record there before it
+moves it to a new chunk. Where the log has that next record, the mixed one is left out and counted, as is one whose
+template or names were written over. Records further into the free space
+(older, overwritten in part) and chunks elsewhere on the volume are not searched for.
 
 `--ranges` gives one row per log instead of its records: `oldest_record` and `newest_record`, the lowest and highest
 record number the log holds, with `oldest_written` and `newest_written`, the time each was written (UTC). It decodes
@@ -4329,7 +4354,7 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   the header is marked so. `doubt` names, space-separated, why the numbers may not be the log's: `cut_short` (the
   file ends inside a chunk, or before the chunks its header counts), `last_record_header_missing` (a chunk's last
   record has no header where the chunk says: the newest may be later than given), `chunk_checksum_failed` (chunks
-  not counted), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
+  not counted), `chunk_header_missing` (chunks the file header counts are zeroed or written over), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
   nothing of the numbers, and are not among them.
 - Oldest and newest are by record number, not by time. Where the clock was set back, a record between them can be
   the log's latest, and the oldest can be written after the newest: the note says so, and the two times then do not
@@ -4342,6 +4367,39 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   seconds apart on the Hacking Case's first System record).
 - `time_created` and the other FILETIMEs in a record's data are read exactly. dissect.eventlog converts them through
   a float, which gave 10 of the two test logs' 25 event times a microsecond early and dropped the 100 ns digit.
+
+**How `data` names and writes a value.** A `<Data Name="x">` goes by its name, any other element by its path below
+`EventData` or `UserData` (`EventXML_Param1`), an attribute by its element's name and its own (`EventData_Name`). A
+name used again in the event gets `_1`, `_2` and so on, and an array's values are a list. A value the event leaves
+null is not listed. A name is the event's own even where a system field has the same one (`Version`, `Task`,
+`Level`): earlier versions called these `Version_1` and so on, and left out those whose names begin with `Security_`,
+`Provider_`, `Execution_`, `Correlation_` or `TimeCreated_`. Where the writer kept the event's message with it, that
+is `RenderingInfo_Message`, beside its other words (`RenderingInfo_Level`). A value is written as Windows does (`wevtutil qe
+/lf:true`) unless this says otherwise:
+
+- a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
+  order, so earlier versions gave each GUID of an event's data with its first three parts' bytes reversed.
+- an ANSI string as text (earlier versions gave most as hex). The log does not record its code page: it is read as
+  UTF-8 where it is valid UTF-8 (plain ASCII is), or else as Windows-1252, and a note counts those; Windows reads it in the code page of the
+  machine it is opened on. Binary data is hex, in small letters (Windows writes capitals).
+- a SYSTEMTIME as its own year to millisecond, with a `Z` as Windows writes it, though the type itself does not say
+  UTC or local. Earlier versions took it for the examining machine's local time and moved it to UTC. Fields that are
+  no date (all zeros) are given as they are; Windows shows 1601-01-01 for them.
+- a true or false value as its number, 1 or 0 (Windows writes `true` and `false`), and a float with every digit
+  that tells it from the next one (Windows rounds to 6 or 15); one that is no number as the text `nan`, `inf` or
+  `-inf`.
+- a FILETIME past the year 9999 (the largest one is often written for "never") as `past the year 9999: FILETIME N`;
+  Windows shows a year such as 0828 for it. Half a surrogate pair in a text, which is no character, as `\uD800`
+  (Windows: `_`), and control characters as they are (Windows: `_`), as is text after a NUL, which Windows leaves out.
+- an element or attribute whose own text stands beside a value (`x %1`) as its parts, each under the name (`a`,
+  `a_1`), in the order they are stored; Windows writes them as one text, not always in that order. A processing
+  instruction (`<?name text?>`) goes by its path and `?name`.
+- a value that cannot be read as its type (too few bytes, a type not known) as `<not read: type 0x08, bytes 0102>`,
+  counted in a note.
+- an event's own time that is no FILETIME up to the year 9999 (a text, say) as `TimeCreated_SystemTime` in `data`, with
+  `time_created` empty.
+
+An event whose template names a value the record does not have is not read, and said so.
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data

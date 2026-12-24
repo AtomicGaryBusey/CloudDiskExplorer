@@ -64,12 +64,12 @@ def find_end(fh) -> tuple[int, bytes] | None:
     Candidates are tried from the end. Checking one whose directory lies before the tail costs a read there, so
     only PROBES of those are tried: the last 64 KiB of a disk filled with fake records costs a few reads, not
     thousands."""
+    from ..unread import soft
+
+    fh = soft(fh)               # what a damaged sector in the tail leaves readable after it is still looked at
     try:
-        fh.seek(0, 2)
-        size = fh.tell()
-        start = max(0, size - 65557)
-        fh.seek(start)
-        tail = fh.read(size - start)
+        size = fh.seek(0, 2)
+        start, tail = fh.end(65557)
     except Exception:
         return None
     probes = [PROBES]

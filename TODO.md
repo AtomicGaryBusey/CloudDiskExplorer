@@ -378,6 +378,7 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
+- [ ] evtx: compare with wevtutil on logs of Windows 7, 10 and Server, and on a live log not closed cleanly.
 - [ ] ISO 9660: pycdlib refuses a whole disc for one bad field (a repeated folder name, a folder loop, two byte orders that
   differ), and an image cut just after its first file shows no volume. Needs a tolerant directory walk of our own.
 - [ ] ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.

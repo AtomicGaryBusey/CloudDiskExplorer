@@ -1,6 +1,7 @@
 """mlog._records' scan of the volume for MLog pages: read in large pieces, the same pages found as one read per page."""
 
 import struct
+import types
 from types import SimpleNamespace
 
 from cdexp.refs import mlog
@@ -103,3 +104,45 @@ def test_a_log_only_file_has_the_times_it_was_last_logged_with(monkeypatch):
     assert index_mod._refs_log_only(object(), {}, rows, ns, lambda m: None) == 1
     row = next(r for r in rows if r[0] == "/$LogOnly/after/reuse01.bin")
     assert (row[4], row[7:11]) == (30000, (ns(written),) * 4)
+
+
+def test_a_delete_that_waits_and_a_link_removed_are_told_apart(monkeypatch):
+    """A file whose delete must wait (a handle still open) has its own table re-keyed out of the folder's names and
+    its name row rewritten in one transaction (Windows 11 Dev Drive, 2026-12-23); the name's removal after it is the
+    delete. That rewrite was read as a second create, and the removal as a name removed: 2 of the 50 deleted files.
+    A second link re-keys the table too: with the file's other name still there, removing one is a name removed."""
+    from cdexp.refs import mlog
+
+    def name(text):
+        return struct.pack("<HH", 0x30, 0) + text.encode("utf-16-le")
+
+    files = {"g.bin": (0x800, 1), "h.bin": (0x801, 1), "h2.bin": (0x801, 1)}
+    ops = {}
+
+    def op(n, opcode, **kw):
+        ops[n] = mlog.Op(opcode, directory=0x700, **kw)
+        return n
+
+    def insert(n, text):
+        return op(n, 0x01, key=name(text), value=text.encode())
+
+    transactions = [
+        [insert(1, "g.bin")],                                                          # create
+        [op(2, 0x05, nested="g.bin"), insert(3, "g.bin")],                             # its delete waits
+        [op(4, 0x02, key=name("g.bin"))],                                              # the delete
+        [insert(5, "h.bin")],
+        [op(6, 0x05, nested="h.bin"), insert(7, "h.bin"), insert(8, "h2.bin")],        # a second link
+        [op(9, 0x02, key=name("h.bin"))],                                              # one name removed
+    ]
+    records = [(lsn, transaction) for lsn, transaction in enumerate(transactions, 1)]
+    monkeypatch.setattr(mlog, "_records", lambda store: records)
+    monkeypatch.setattr(mlog, "_entries", lambda rec: [struct.pack("<I", n) + bytes(0x2C - 4) +
+                                                       struct.pack("<I", int(i == 0)) for i, n in enumerate(rec)])
+    monkeypatch.setattr(mlog, "_decode", lambda raw: ops[struct.unpack_from("<I", raw)[0]])
+    entry = lambda directory, key, value, deleted: types.SimpleNamespace(   # noqa: E731
+        file_id=files[value.decode()], is_dir=False, created=1, modified=1, changed=1, accessed=1)
+    fs = types.SimpleNamespace(_entry=entry, store=types.SimpleNamespace(
+        boot=types.SimpleNamespace(major=3, minor=14), checkpoint=types.SimpleNamespace(log_lsn=0)))
+    events = [(e.lsn, e.action, e.path) for e in mlog.timeline(fs, {0x700: "/d"})]
+    assert events == [(1, "create", "/d/g.bin"), (3, "delete", "/d/g.bin"), (4, "create", "/d/h.bin"),
+                      (5, "hard link", "/d/h2.bin"), (6, "name removed", "/d/h.bin")]
