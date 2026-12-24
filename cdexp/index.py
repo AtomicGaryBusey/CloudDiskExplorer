@@ -136,8 +136,9 @@ REFS_READER = "2"
 MAX_LOG_DELETED = 100_000            # files deleted within the metadata log listed in the index (a crafted log is long)
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 # NTFS volumes with damaged MFT records: 1: what is left around one is listed, with its note, and the entries of a lost
-# folder are kept together. Indexes that counted no such record stay as they are
-NTFS_READER = "1"
+# folder are kept together. 2: the build's warnings are among the index's problems. Indexes that counted no such record
+# stay as they are
+NTFS_READER = "2"
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
 RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
@@ -657,6 +658,15 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
             builders["refs"] = _build_refs
         builder = builders.get(volume.fs_type, _build_walk)
         start = time.perf_counter()
+        warned, first, say = [], [], log
+
+        def log(message):
+            """What the build warns of is kept with the index too: the build's own output is seen once, by whoever
+            built it, and through the API by nobody."""
+            if str(message).startswith("warning: "):
+                warned.append(str(message)[len("warning: "):])
+            say(message)
+
         info = builder(volume, disk, index, log)
         if volume.fs_type in UNIX_WALKED:
             from . import notreplayed
@@ -664,12 +674,12 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
             note, verdict = notreplayed.for_index(volume)
             if note:             # first: a list cut short must not leave out that most of the files can be missing
                 log(f"note: {note}")
-                info["problems"] = json.dumps([note, *json.loads(info.get("problems") or "[]")])
+                first.append(note)
             info["journal_not_replayed"] = json.dumps(verdict)
         if getattr(volume.fh, "cdexp_boot", None) is not None:
             # opened by its boot sector's copy: kept, as what is listed can be what was here before a format, and first
             log(f"warning: {volume.fh.cdexp_note}")
-            info["problems"] = json.dumps([volume.fh.cdexp_note, *json.loads(info.get("problems") or "[]")])
+            first.insert(0, volume.fh.cdexp_note)
         info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
         place = getattr(volume, "place", getattr(volume, "offset", None))
         if isinstance(place, int):
@@ -682,6 +692,10 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
                 f"it is shown as {_INT64[1]}, so every size limit refuses them")
         for part in getattr(volume.fs, "cdexp_not_opened", None) or ():
             log(f"warning: not read, {part}")
+        # the reader's own last: they can be many (each link whose target is not read), and lists show the first 20
+        problems = list(dict.fromkeys([*first, *warned, *json.loads(info.get("problems") or "[]")]))
+        if problems:
+            info["problems"] = json.dumps(problems)
         index._finish(info)
     except BaseException:       # a build that fails or is cancelled closes its connection (a GUI job's
         index.db.close()        # would stay open, and on Windows keep the index file locked)
@@ -1059,10 +1073,10 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
             f"{'...' if len(corrupt) > 10 else ''})")
         if corrupt.unread:
-            log(f"warning: a part of {len(corrupt.unread)} of them cannot be read from the image"
+            log(f"warning: a part of {len(corrupt.unread)} damaged MFT records cannot be read from the image"
                 + (", or was not looked at: too many reads of $MFT failed" if corrupt.budget.spent else ""))
         if lost:
-            log(f"warning: {len(lost)} of them hold nothing that can be read: a file whose record it was is not "
+            log(f"warning: {len(lost)} MFT records hold nothing that can be read: a file whose record it was is not "
                 f"listed (segments {sorted(lost)[:10]}{'...' if len(lost) > 10 else ''})")
         if lost_folders:
             log(f"warning: {len(lost_folders)} folder(s) whose MFT record is damaged are listed under {ORPHAN_DIR} by "

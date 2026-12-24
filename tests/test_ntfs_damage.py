@@ -105,6 +105,10 @@ def test_a_lost_folder_record_costs_that_folder_alone(whole, tmp_path, how):
     assert (meta["lost_records"], meta["lost_folders"], meta["corrupt_records"]) == ("1", "1", "1")
     assert meta["unread_records"] == ("1" if how == "unreadable" else "0")
     assert f"hold nothing that can be read: a file whose record it was is not listed (segments [{whole['record']}])" in said
+    # kept with the index, for `info`, `ls`, an export's manifest and the API: only the build's own output said it
+    problems = idx.problems()
+    assert problems == [line[len("warning: "):] for line in said.splitlines() if line.startswith("warning: ")]
+    assert [p for p in problems if "1 folder(s) whose MFT record is damaged" in p] and len(problems) >= 3
 
 
 def test_a_free_record_of_zeros_is_no_loss(tmp_path):
@@ -118,6 +122,7 @@ def test_a_free_record_of_zeros_is_no_loss(tmp_path):
     data[MFT + free * 1024:MFT + free * 1024 + 1024] = bytes(1024)
     _, idx, said = _built(BadDisk(bytes(data)), tmp_path)
     assert idx.meta()["lost_records"] == "0" and "could not be parsed" not in said
+    assert idx.problems() == []
 
 
 @pytest.mark.parametrize("how", ["unreadable", "zeros"])
