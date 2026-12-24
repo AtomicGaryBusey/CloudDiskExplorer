@@ -1411,11 +1411,68 @@ class RemoteDisk(io.RawIOBase):
         super().close()
 
 
+def _doserrno():
+    """Windows: the C runtime's errno function for the Windows error of its last failed call on this thread (None
+    where there is none to ask). Looked up once, before any read, so that asking it after a failure calls nothing else
+    of the C runtime first."""
+    global _DOSERRNO
+    if _DOSERRNO is False:
+        try:
+            import ctypes
+
+            function = ctypes.CDLL("ucrtbase").__doserrno
+            function.restype = ctypes.POINTER(ctypes.c_ulong)
+            _DOSERRNO = function
+        except (OSError, AttributeError):
+            _DOSERRNO = None
+    return _DOSERRNO
+
+
+_DOSERRNO = False
+
+
+def _with_windows_error(exc: OSError, code) -> OSError:
+    """A read error through the C runtime (FileIO, os.read) with the Windows error number it was made from, as
+    winerror: the C runtime gives only the errno it maps that to, EACCES for 19-36 (a CRC error and a sector not found
+    among them) and EINVAL for most others, so a damaged sector read as access denied or as nothing in particular.
+    With no number (0, or none to ask), the error as it was."""
+    if not code or getattr(exc, "winerror", None):
+        return exc
+    new = OSError(exc.errno, exc.strerror, exc.filename, code)
+    new.__traceback__ = exc.__traceback__
+    return new
+
+
+def _numbered(read, *args):
+    """read(*args), its OSError given the Windows number the C runtime keeps, taken from it at once."""
+    try:
+        return read(*args)
+    except OSError as exc:
+        found = _doserrno()
+        error = _with_windows_error(exc, found()[0] if found is not None else 0)
+    raise error
+
+
 class LocalDisk(io.FileIO):
     """A local image file with the same small interface as RemoteDisk."""
 
+    if os.name == "nt":
+        # Each read error carries its Windows number, taken from the C runtime at once (unread.damage tells a damaged
+        # sector from a source gone by it). Raised outside the except clause, so that the C runtime's error is not
+        # chained to it
+        def read(self, size=-1):
+            return _numbered(super().read, size)
+
+        def readinto(self, buffer):
+            return _numbered(super().readinto, buffer)
+
+        def readall(self):
+            return _numbered(super().readall)
+
     def __init__(self, path):
         super().__init__(path, "rb")
+        if os.name == "nt":
+            _doserrno()                 # looked up now, not after a failure
         self.size = os.path.getsize(path)
         self.cache_path = None
         self.allocated = None
