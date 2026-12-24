@@ -1027,16 +1027,20 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
-        from .archive.tail import a_whole_zip_starts, starts_a_zip_without_its_end, tail_zip, volume_at_start
+        from .archive.tail import a_whole_zip_starts, second_zip, starts_a_zip_without_its_end, tail_zip, volume_at_start
 
         found, cut = locate(front), False
-        if found and found[0] == "zip" and starts_a_zip_without_its_end(front):
+        second = second_zip(front) if found and found[0] == "zip" else None
+        head = Soft(SubFile(disk, 0, second.before), seen.lost) if second else front    # what the first ZIP can be in
+        if found and found[0] == "zip" and starts_a_zip_without_its_end(head):
             under = volume_under(front)                 # one that is there is volume 0, and the ZIP beside it (below)
-            cut = not a_whole_zip_starts(front)
-            if not (under and (under.sure or under.kind)) and \
-                    (volume_at_start(front)[0] and not getattr(front, "cdexp_unknown", False)
-                     or table and cut and _from_gpt(seen, table)):
-                found = None                            # a ZIP written over the start of a disk: its volumes are listed
+            cut = not a_whole_zip_starts(head)
+            if not (under and (under.sure or under.kind)):
+                holds, said = volume_at_start(front)
+                if holds and not getattr(front, "cdexp_unknown", False):
+                    found, zipped, unread = None, second, said          # a ZIP written over the start of a disk: its volumes are listed
+                elif table and cut and _from_gpt(seen, table):
+                    found = None
         if found and found[0] in ("zip", "adf", "d64"):
             zipped = tail_zip(front)
             if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
@@ -1056,16 +1060,20 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             under = archive_beside(front, archive)
             if under and (under.sure or under.kind):
                 vol.label, vol.beside = f"0:{archive}", True
-                whole_zip = archive == "zip" and starts_a_zip_without_its_end(front) and not cut
+                whole_zip = archive == "zip" and starts_a_zip_without_its_end(head) and not cut
+                if second:                              # else its reader takes the last ZIP's directory for its own
+                    vol.size, vol.fh = second.before, SubFile(disk, 0, second.before)
                 over = f"{'a whole ' if whole_zip else ''}{what} lies over its start: volume {vol.label}"
                 said_beside += f" (the first bytes are an archive's too, volume {vol.label}: {what}; {CANNOT_TELL})"
                 vol.description += " beside volume 0"
                 beside.append(vol)
-                archive, zipped = None, tail_zip(front)
+                archive, zipped = None, second or tail_zip(front)
             else:
                 if under:
                     vol.description += f" ({under.what})" if under.unknown else \
                         f" (the disk starts with a volume too: {under.what}; {CANNOT_TELL})"
+                if second and second.whole and not cut:         # (else it can be a member of the first)
+                    vol.description += f" (another one: {second.said}; {second.copy_out})"
                 result.append(vol)
     if not partitions and not found_trees and not archive:
         # A raw CD image (BIN, MDF: 2352-byte sectors) holds its file system in the sectors' data bytes.
@@ -1132,10 +1140,11 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result[0].fh.cdexp_no_udf = bare        # the UDF found on it is the one listed beside it
         result[0].fh.cdexp_over = over          # for the note of a volume that only its boot sector's copy opens
     if zipped:
-        from .archive.tail import ZIP_LABEL
+        from .archive.tail import SECOND_LABEL, ZIP_LABEL
 
-        said_first += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {ZIP_LABEL})"
-        beside.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
+        zip_label = SECOND_LABEL if any(v.label == ZIP_LABEL for v in beside) else ZIP_LABEL
+        said_first += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {zip_label})"
+        beside.append(Volume(zip_label, zipped.start, zipped.end - zipped.start,
                              "zip archive near the end of the image: a file of volume 0, or what is left of one",
                              SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip",
                              beside=True))
@@ -1156,7 +1165,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         whole.aside = ((whole.offset, whole.size) == (0, usable) and any(not part.aside for part in rest.parts)
                        and not partsaid.holds_a_volume(seen, usable))
         for vol in result[1:]:      # a disc's other trees, and what is listed beside volume 0: the same bytes
-            if (vol.offset, vol.size) == (0, usable) and (vol.beside or vol.tree in TREE_NAMES):
+            if vol.offset == 0 and (vol.beside or vol.size == usable and vol.tree in TREE_NAMES):
                 vol.aside = whole.aside
     for i, part in enumerate(rest.parts, first):
         name = f" {part.name}" if part.name else ""

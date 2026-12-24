@@ -378,8 +378,6 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
-- [ ] **Can hide evidence:** a disk with a ZIP at its first byte and another ZIP near its end (any .docx in the last 64 KiB) is
-  listed as the archive alone, and its volume is not named: `tail_zip` and `start.whole_zip` take the two for one.
 - [ ] A record of the source's reliability in every result and export manifest (after the account of failed reads per run):
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
@@ -395,6 +393,8 @@ text) had these already. Left:
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
+- [ ] A LUKS2 volume whose first header is written over: its second header (16 KiB and up) is not looked for, so the disk is
+  given as empty, or as the archive that lies over it.
 - [ ] VHDX: bound the log replay's CRC work (a crafted 64 MiB log: about a day, by calculation).
 - [ ] Windows: make the git time limit hold with Git for Windows' `cmd\git.exe`, which starts a second git.
 - [ ] Damaged FAT: `cat` and export say when a file was read through the second FAT (only the index build counts it).

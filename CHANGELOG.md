@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Two ZIPs on one disk (2026-12-24)
+
+- **Fixed, could hide evidence:** a disk without a partition table whose first bytes are a ZIP's, with another ZIP (any Office
+  document) in its last 64 KiB, was listed as one ZIP archive, and its file system was not named. Now the file system is volume 0,
+  the first ZIP `0:zip` and the last one `0:zip-end`. Where cdexp finds no file system, volume 0 says that there is another ZIP.
+
 ### An ext volume with its journal replayed (2026-12-23)
 
 - **Added:** `LABEL@replayed`: an ext3 or ext4 volume as Linux would show it after it replayed the journal, computed in memory.

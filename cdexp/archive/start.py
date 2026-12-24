@@ -109,16 +109,14 @@ def archive_beside(fh, kind: str) -> Under | None:
 def whole_zip(fh) -> bool:
     """Whether the ZIP that `fh` ends with starts at its first byte."""
     from . import ArchiveError
-    from .zip import ZipFS, find_end
+    from .tail import from_its_end
 
     fh = Soft(hard(fh), Lost())
-    if find_end(fh) is None:
-        return False
     try:
-        zipped = ZipFS(fh)
-        return zipped.split or zipped.shift <= 0
+        zipped = from_its_end(fh)
+        return zipped is not None and zipped.shift <= 0
     except (ArchiveError, OSError, ValueError, struct.error):
-        return not fh.lost          # an encrypted file list: its end record is there
+        return not fh.lost          # its end record is there
 
 
 # -- the first bytes of disk images -----------------------------------------------------------------------------------

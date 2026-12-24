@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from ..unread import answered, soft
 
 ZIP_LABEL = "0:zip"
+SECOND_LABEL = "0:zip-end"      # the same ZIP where another one lies over the start of the volume, and is ZIP_LABEL
 STARTS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
 
@@ -20,6 +21,7 @@ class TailZip:
     start: int      # where its directory says it starts
     end: int        # the byte after its end record and comment
     whole: bool     # a ZIP does start there; else it is in pieces (a fragmented file) or partly written over
+    before: int = 0     # second_zip's: where what comes before it ends (its directory, when its start is elsewhere)
 
     @property
     def said(self) -> str:
@@ -54,6 +56,44 @@ def tail_zip(fh) -> TailZip | None:
         start = 0                   # a file list that is encrypted, or records that do not add up
     fh.seek(start)
     return TailZip(start, end, fh.read(4) in STARTS)
+
+
+def from_its_end(fh):
+    """The ZIP `fh` ends with, by its end records alone, or None. ZipFS takes a ZIP that `fh` starts with too for one cut
+    short, and the last ZIP for a member of it: here its `shift` stays what those records say. A file list that is
+    encrypted is not read. Raises where the records do not add up."""
+    from .zip import ZipFS, find_end
+
+    class FromItsEnd(ZipFS):
+        def _starts_with_a_member(self):
+            return False
+
+        def _central_directory(self):
+            return None
+
+    return FromItsEnd(fh) if find_end(fh) is not None else None
+
+
+@answered()
+def second_zip(fh) -> TailZip | None:
+    """The ZIP near the end of `fh` when `fh` starts with another one: that one's own directory is not the last. It can
+    be a member of the first, whose end is missing then, or a file of the volume whose start the first lies over."""
+    from . import ArchiveError
+
+    fh = soft(fh)
+    fh.seek(0)
+    if fh.read(4) not in STARTS:
+        return None
+    try:
+        zipped = from_its_end(fh)
+    except (ArchiveError, OSError, ValueError, struct.error):
+        return None
+    if zipped is None or zipped.shift <= 0 or not (zipped.count or zipped.cd_size):
+        return None                     # (an end record of no members can be the first ZIP's, partly written over)
+    fh.seek(zipped.shift)
+    whole = fh.read(4) in STARTS
+    return TailZip(zipped.shift, zipped.end_offset + 22 + zipped.comment_length, whole,
+                   zipped.shift if whole else zipped.cd_offset)
 
 
 def starts_a_zip_without_its_end(fh) -> bool:
