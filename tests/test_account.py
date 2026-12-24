@@ -437,17 +437,18 @@ def test_a_stopped_run_with_no_row_is_not_an_empty_one(failing):
     assert result.summary["source_failures"]["stopped_reason"] == "source-gone"
 
 
-def test_a_command_that_failed_is_not_called_incomplete(source, capsys, monkeypatch):
+@pytest.mark.parametrize("ends, wanted", [(SystemExit("nothing of the kind on this volume"), 1), (RuntimeError("no"), 2)])
+def test_a_command_that_failed_is_not_called_incomplete(source, capsys, monkeypatch, ends, wanted):
     _fail(source, "f3.txt")
 
     def fails(session, *args):
         fh, _, _ = files.open_entry(session.volume, session.entry("/f3.txt"))
         with contextlib.suppress(OSError):
             fh.read()
-        raise SystemExit("nothing of the kind on this volume")
+        raise ends
     monkeypatch.setattr(ops, "run_grep", fails)
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle")
-    assert status == 1 and not out and "INCOMPLETE" not in err
+    assert status == wanted and not out and "INCOMPLETE" not in err
     assert "the disk's source did not answer for /f3.txt, which may be why this failed" in err
 
 
