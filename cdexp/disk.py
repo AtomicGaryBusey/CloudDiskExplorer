@@ -524,7 +524,7 @@ def _lvm_volumes(pv_fh, pv_offset: int):
                 detail += f"; part of a multi-PV volume group — open with vg:DISK1+DISK2#{vg.name}/{name}"
             yield label, None, 0, None, f"{note}; {detail}" if note else detail
             continue
-        note = "; ".join([*([note] if note else []), *said]) or None
+        note = "; ".join([*([note] if note else []), *said, *vg.said]) or None
         yield label, None if offset is None else pv_offset + offset[1], fh.size, fh, note
 
 
@@ -954,7 +954,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                 lvm.lvm_partition = i
                 result.append(lvm)
         except Exception as exc:
-            soft(vol.fh).note(exc)
+            _lvm_not_listed(vol, exc)
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
         result.extend(_apfs_volumes(vol))
         result.extend(_zfs_volumes(vol))
@@ -1048,13 +1048,18 @@ def _whole_disk_lvm(whole: "Volume") -> list:
         for label, offset, size, fh, note in _lvm_volumes(whole.fh, 0):
             out.append(Volume(label, offset, size, "LVM logical volume" + (f" ({note})" if note else ""),
                               fh or SubFile(whole.fh, 0, 0)))
-    except RemoteError:
-        raise
     except Exception as exc:
-        soft(whole.fh).note(exc)
+        _lvm_not_listed(whole, exc)
     finally:
         whole.fh.seek(0)
     return out
+
+
+def _lvm_not_listed(vol: "Volume", exc: Exception) -> None:
+    """Keeps why the LVM volumes of a physical volume are not all listed: a damaged place as every other one, anything
+    else on the volume itself. A source that did not answer is raised."""
+    if not soft(vol.fh).note(exc):
+        vol.description += f" (an LVM physical volume; not all its volumes are listed: {exc or type(exc).__name__})"
 
 
 @answered()

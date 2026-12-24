@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from cdexp import cli, mdraid
+from cdexp.blob import RemoteError
 from cdexp.disk import volumes
 from cdexp.lvmread import (CacheStream, Group, JoinedStream, LvmDamage, LvmError, Pv, SnapshotStream, WriteCacheStream,
                            _Blocks, groups_of)
@@ -440,6 +441,102 @@ def test_a_cache_block_that_is_damaged_costs_what_it_may_hold(env):
     for at in (0, 65536):
         with pytest.raises(LvmDamage, match="whether the cache holds newer data for block . is not known"):
             damaged.readoffset(at, 512)
+
+
+def listed_as(path: str) -> dict:
+    disk = cli.open_any(path)
+    try:
+        return {vol.label: vol for vol in volumes(disk, detect=False)}
+    finally:
+        disk.close()
+
+
+@pytest.mark.parametrize("changes, words", [
+    ([('chunk_size = 8\norigin = "base"\ncow_store = "snap"', 'chunk_size = 8\norigin = ["base"]\ncow_store = "snap"')],
+     "snapshot0, which says what is a snapshot of what, is damaged"),
+    ([('chunk_size = 8\norigin = "base"\ncow_store = "snap"', 'chunk_size = 8\norigin = "base"\ncow_store = [1]')],
+     "snapshot0, which says what is a snapshot of what, is damaged"),
+])
+def test_a_damaged_snapshot_record_does_not_hide_the_volumes(env, changes, words):
+    """origin = ["base"]: a TypeError, and all the volumes were gone from the listing with no word."""
+    path = edited(env, "lvm-small-snapshot", *changes)
+    found = listed_as(path)
+    assert {"lvm:vg0/base", "lvm:vg0/snap", "lvm:vg0/full"} <= set(found)
+    assert words in found["lvm:vg0/base"].description
+    assert opened(of(path, "base"))[0] == linux("lvm-small-snapshot")
+
+
+def test_an_odd_error_costs_only_the_volume_it_comes_from(env, monkeypatch):
+    segment = Group._segment
+
+    def odd(self, name, *rest):
+        if name == "base":
+            raise RecursionError("too deep")
+        return segment(self, name, *rest)
+    monkeypatch.setattr(Group, "_segment", odd)
+    found = listed_as(members(env, "lvm-small-snapshot")[0])
+    assert "its metadata is damaged (too deep)" in found["lvm:vg0/base"].description
+    assert {"lvm:vg0/snap", "lvm:vg0/full"} <= set(found)
+
+
+def test_a_pool_that_lies_on_its_own_thin_volume_costs_only_itself(env):
+    """_thin began to count the depth anew: RecursionError, and no volume was listed."""
+    path = edited(env, "lvm-small-thin", ('pool = "pool_tdata"', 'pool = "t"'))
+    found = listed_as(path)
+    assert "lies on a volume of its own" in found["lvm:vg0/t"].description
+    assert found["lvm:vg0/pool_tdata"].size == 24 * 512 * 512
+
+
+def test_what_ends_the_listing_of_a_physical_volume_is_said_on_it(env, monkeypatch):
+    """note() answers False for what is no damage, and nobody asked: the volumes were missing and nothing said so."""
+    def broken(*_):
+        raise KeyError("a fault of cdexp's own")
+        yield
+
+    path, = members(env, "lvm-small-thin")
+    monkeypatch.setattr("cdexp.disk._lvm_volumes", broken)
+    assert "not all its volumes are listed: \"a fault of cdexp's own\"" in listed_as(path)["0"].description
+    from cdexp.disk import SubFile, Volume, _whole_disk_lvm
+
+    whole = Volume("whole", 0, 4096, "x", SubFile(io.BytesIO(bytes(4096)), 0, 4096))
+    assert _whole_disk_lvm(whole) == [] and "not all its volumes are listed" in whole.description
+
+
+@pytest.mark.parametrize("error", [RemoteError("the disk's source did not answer"), OSError(errno.ESTALE, "Stale")])
+def test_a_source_that_fails_at_the_label_is_raised(error):
+    from cdexp.disk import SubFile, Volume, _whole_disk_lvm
+
+    class Gone(io.BytesIO):
+        def read(self, *_):
+            raise error
+
+    with pytest.raises(OSError, match=str(error).split("] ")[-1]):
+        _whole_disk_lvm(Volume("whole", 0, 1 << 20, "x", SubFile(Gone(bytes(1 << 20)), 0, 1 << 20)))
+
+
+def test_what_a_snapshot_is_recorded_in_is_said_to_be_no_volume(env):
+    """snapshot0 stood as "segments of type 'snapshot' are not read" beside the snapshot that is read."""
+    found = listed_as(members(env, "lvm-small-snapshot")[0])
+    assert "it only says that snap is a snapshot of base, and is no volume itself" in found["lvm:vg0/snapshot0"].description
+
+
+def test_a_physical_volume_the_chosen_volume_does_not_use_cannot_stop_it(env):
+    """Its pe_start damaged, or its image cut short: neither is of any concern to a volume on the other disk."""
+    paths = members(env, "lvm-small-raid5")
+
+    def change_text(image):
+        text = current(image).decode()
+        at = text.index("pv2 {")
+        rewrite(image, (text[:at] + text[at:].replace("pe_start = 2048", 'pe_start = "x"', 1)).encode(), 512)
+    for path in paths:
+        image = bytearray(Path(path).read_bytes())
+        change_text(image)
+        Path(path).write_bytes(image)
+    assert opened("vg:" + "+".join(paths) + "#vg0/plain")[0] == linux("lvm-small-raid5", 0)
+    paths = members(env, "lvm-small-raid5")
+    with open(paths[2], "r+b") as f:
+        f.truncate(3 << 20)
+    assert "cut short" not in opened("vg:" + "+".join(paths) + "#vg0/plain")[1]
 
 
 def test_a_tree_of_1500_levels_is_said_to_be_too_deep():

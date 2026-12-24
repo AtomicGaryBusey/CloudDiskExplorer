@@ -220,14 +220,18 @@ class Group:
             for segment in self.segments(name, quiet=True):
                 kind = _kind(segment)
                 if kind == "snapshot":
-                    chunk = segment.get("chunk_size")
-                    if "merging_store" in segment:
-                        self.merging[segment.get("origin")] = (segment["merging_store"], chunk)
-                    if "cow_store" in segment:
-                        self.snapshots[segment["cow_store"]] = (segment.get("origin"), chunk)
+                    chunk, origin = segment.get("chunk_size"), segment.get("origin")
+                    cow, merging = segment.get("cow_store"), segment.get("merging_store")
+                    if not isinstance(origin, str) or not isinstance(merging if cow is None else cow, str):
+                        self.said.append(f"{name}, which says what is a snapshot of what, is damaged: a volume that is "
+                                         "one is shown as what its store holds")
+                        continue
+                    if isinstance(merging, str):
+                        self.merging[origin] = (merging, chunk)
+                    if isinstance(cow, str):
+                        self.snapshots[cow] = (origin, chunk)
                 elif kind in ("cache", "writecache") and isinstance(segment.get("origin"), str):
                     self.cached[segment["origin"]] = name
-        self._thin = lru_cache(16)(self._thin)
 
     def segments(self, name: str, quiet: bool = False) -> list[dict]:
         found = [part for part in self.lvs[name].values() if isinstance(part, dict)]
@@ -257,8 +261,10 @@ class Group:
         return self.pvs[areas[0][0]], self._pv_byte(areas[0][0], areas[0][1])
 
     def cut_short(self) -> str | None:
-        """What is said when an image ends before its physical volume's last extent does."""
+        """What is said when an image the volume opened last lies on ends before its physical volume's last extent."""
         for name, pv in self.pvs.items():
+            if name not in self._used:
+                continue
             count = self.meta["physical_volumes"][name].get("pe_count")
             missing = self._pv_byte(name, count) - end_of(pv.fh) if type(count) is int and count >= 0 else 0
             if missing > 0:
@@ -283,6 +289,8 @@ class Group:
         self._opens, self._used = 0, set()
         try:
             return self._open(name, 0, said), list(dict.fromkeys(said))
+        except BROKEN as exc:               # forged or damaged metadata costs the volume it is about, not the others
+            raise LvmError(f"its metadata is damaged ({exc or type(exc).__name__})") from exc
         except OSError as exc:              # its own metadata, a pool's or a cache's, is damaged or past the image's end
             if damage(exc) is None:
                 raise                       # the source did not answer
@@ -386,6 +394,9 @@ class Group:
             raise LvmError("a thin pool holds its volumes' data and is no volume itself")
         if kind == "cache-pool":
             raise LvmError("a cache pool is no volume itself")
+        if kind == "snapshot":
+            raise LvmError(f"it only says that {segment.get('cow_store') or segment.get('merging_store')} is a snapshot "
+                           f"of {segment.get('origin')}, and is no volume itself")
         raise LvmError(f"segments of type {kind!r} are not read")
 
     def _mirror(self, name: str, segment: dict, size: int, depth: int, said: list[str]):
@@ -507,19 +518,34 @@ class Group:
 
     # -- thin
 
-    def _thin(self, pool: str) -> ThinPool:
-        said: list[str] = []
-        for segment in self.segments(pool):
-            if _kind(segment) == "thin-pool":
-                return ThinPool(self._open(_text(segment, "metadata"), 1, said),
-                                self._open(_text(segment, "pool"), 1, said), said)
-        raise LvmError(f"{pool} is no thin pool")
+    def _thin(self, pool: str, depth: int) -> ThinPool:
+        """The pool, opened once for all its volumes."""
+        if pool not in self._pools:
+            said: list[str] = []
+            segment = next((segment for segment in self.segments(pool) if _kind(segment) == "thin-pool"), None)
+            if segment is None:
+                raise LvmError(f"{pool} is no thin pool")
+            before, self._used = self._used, set()
+            self._pools[pool] = None        # being opened: it may not lie on a volume of its own
+            try:
+                found = ThinPool(self._store(_text(segment, "metadata"), depth, said),
+                                 self._open(_text(segment, "pool"), depth, said), said)
+                found.used = self._used
+                self._pools[pool] = found
+            finally:
+                self._used = before
+                if self._pools[pool] is None:
+                    del self._pools[pool]
+        if self._pools[pool] is None:
+            raise LvmError(f"the thin pool {pool} lies on a volume of its own")
+        self._used |= self._pools[pool].used
+        return self._pools[pool]
 
     def _thin_volume(self, name: str, segment: dict, size: int, depth: int, said: list[str]):
         pool_name = _text(segment, "thin_pool")
         if pool_name not in self.lvs:
             raise LvmError(f"its thin pool {pool_name} is not in the group")
-        pool = self._thin(pool_name)
+        pool = self._thin(pool_name, depth)
         said += [what for what in pool.said if what not in said]
         origin = segment.get("external_origin")
         behind = None
@@ -601,7 +627,11 @@ def groups_of(pvs: list[Pv]) -> tuple[list[Group], list[Pv]]:
                 newest[pv.group["id"]] = pv
     groups, used = [], set()
     for best in newest.values():
-        group = Group(best.group, pvs)
+        try:
+            group = Group(best.group, pvs)
+        except BROKEN as exc:
+            best.problems.append(f"the volume group {best.group['name']} is damaged ({exc})")
+            continue
         for pv in pvs:
             behind = pv.group is not None and pv.group["id"] == group.id and best.group["seqno"] - pv.group["seqno"]
             if behind:
