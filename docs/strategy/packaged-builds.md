@@ -176,8 +176,9 @@ installed with pip or run from the source changes none of this.
 
 `tools/package.py linux --out DIR`, on Linux, makes `clouddiskexplorer-VERSION-linux-ARCH.tar.gz`: one folder that
 runs from wherever it is unpacked (`tar xzf FILE`, then `FOLDER/bin/cdexp`). It holds the same things as the macOS
-package, checked in the same ways, and the same folder always makes the same bytes. Neither package holds a note
-of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
+package, checked in the same ways, and the same folder always makes the same bytes. It holds no note of where or when
+it was built. The files that the macOS package installs hold none either, and two builds install the same bytes, but its
+wrapper, which Apple's tools make, holds the time of the build and the account name of who built it. On aarch64 it is 84 MB, 242 MB unpacked.
 
 - **The oldest system:** glibc 2.28 (Ubuntu 18.10, Debian 10, RHEL and AlmaLinux 8). The libraries are asked for by
   that baseline (`manylinux_2_28`): left to itself, the installer took the builds for the machine that made the
