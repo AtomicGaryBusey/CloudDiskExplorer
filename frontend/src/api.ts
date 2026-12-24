@@ -223,6 +223,10 @@ export interface VolumeInfo {
   /** How many problems the build of the index noted, and the first of them; absent when none. */
   problem_count?: number;
   problems?: string[];
+  /** Why there is no LABEL@replayed view of this volume, though its journal holds what is not in place. */
+  not_replayed?: string;
+  /** Of LABEL@replayed: the volume it was made of, and what it is (also its index's first problem). */
+  replayed?: { of: string; note: string };
   /** "bitlocker" or "luks" for an encrypted volume, "archive" for a password-protected archive, "apfs" for an encrypted
    *  APFS volume (FileVault), "zfs" for a ZFS dataset with native encryption, else null. */
   encryption: "bitlocker" | "luks" | "archive" | "apfs" | "zfs" | null;

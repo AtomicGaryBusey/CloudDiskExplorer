@@ -114,6 +114,10 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             );
             const locked = isLocked(v);
             const openable = !!v.fs_type && !locked;
+            // A replayed view's index says first what the view is, which its description here says already.
+            const own = v.replayed && v.problems?.[0] === v.replayed.note ? 1 : 0;
+            const problems = (v.problems ?? []).slice(own);
+            const problemCount = (v.problem_count ?? 0) - own;
             return (
               <Fragment key={v.label}>
                 <tr style={{ borderTop: "1px solid var(--colorNeutralStroke2)" }}>
@@ -168,23 +172,31 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
                     </div>
                   </td>
                 </tr>
+                {v.not_replayed && !v.indexed && (       // (an index has it among its problems, below)
+                  <tr>
+                    <td colSpan={6} style={{ padding: "0 0 8px" }} className="volume-not-replayed">
+                      The volume was not unmounted cleanly, or was in use when imaged: files can be missing or older here.
+                      There is no {printable(v.label)}@replayed view of it: {printable(v.not_replayed)}.
+                    </td>
+                  </tr>
+                )}
                 {/* A row of its own, as wide as the table: in the Index column it was a few words wide. */}
-                {!job && !!v.problem_count && (
+                {!job && problemCount > 0 && (
                   <tr>
                     <td colSpan={6} style={{ padding: "0 0 8px" }}>
-                      <details className="volume-problems" open={v.problem_count <= 3}>
+                      <details className="volume-problems" open={problemCount <= 3}>
                         <summary>
-                          {v.problem_count} problem{v.problem_count === 1 ? "" : "s"} noted when volume {printable(v.label)} was
+                          {problemCount} problem{problemCount === 1 ? "" : "s"} noted when volume {printable(v.label)} was
                           indexed
                         </summary>
                         <ul style={{ margin: "4px 0 0", paddingLeft: 16 }}>
-                          {(v.problems ?? []).map((problem, i) => (
+                          {problems.map((problem, i) => (
                             <li key={i}>{printable(problem)}</li>
                           ))}
                         </ul>
-                        {v.problem_count > (v.problems?.length ?? 0) && (
+                        {problemCount > problems.length && (
                           <div>
-                            and {v.problem_count - (v.problems?.length ?? 0)} more: `cdexp index` prints them all
+                            and {problemCount - problems.length} more: `cdexp index` prints them all
                           </div>
                         )}
                       </details>
