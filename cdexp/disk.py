@@ -1023,7 +1023,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         if found and found[0] == "zip" and starts_a_zip_without_its_end(front):
             under = volume_under(front)                 # one that is there is volume 0, and the ZIP beside it (below)
             cut = not a_whole_zip_starts(front)
-            if not (under and (under.sure or cut and under.kind)) and \
+            if not (under and (under.sure or under.kind)) and \
                     (volume_at_start(front)[0] and not getattr(front, "cdexp_unknown", False)
                      or table and cut and _from_gpt(seen, table)):
                 found = None                            # a ZIP written over the start of a disk: its volumes are listed

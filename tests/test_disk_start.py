@@ -722,3 +722,45 @@ def test_what_lies_beside_is_listed_after_a_gpt_copys_partitions(monkeypatch):
     data[32 * K:120000] = bytes(120000 - 32 * K)
     found = diskmod.volumes(_Unanswered(bytes(data)))
     assert [v.label for v in found] == ["0", "0:zip"] and "volume 0:zip" in found[0].description
+
+
+# -- a volume that only its boot sector's copy opens --------------------------------------------------------------------------
+
+def _copied(kind: str) -> bytes:
+    import test_fat_damage
+    from test_ntfs_boot_copy import _with_copy
+
+    if kind == "ntfs":
+        return bytes(_with_copy())
+    data = bytes(test_fat_damage._fat32() if kind == "fat" else test_fat_damage._image("exfat"))
+    return data[struct.unpack_from("<I", data, 454)[0] * 512:] if kind == "fat" else data
+
+
+@pytest.mark.parametrize("kind", ["ntfs", "fat", "exfat"])
+def test_a_leftover_in_sector_0_of_a_volume_with_a_copy(env, kind):
+    """Its boot sector gone, the volume can be what an archive was put over, or what the disk held before a later use:
+    an archive keeps volume 0, with the volume beside it. The start of a ZIP or of a disk image alone does not."""
+    from test_archive_forms import _lines, _pyzip
+
+    data, zipped = _copied(kind), _pyzip({"a.txt": _lines(40)})
+    for head, wanted in ((_tar()[:512], [("0", "archive"), (start.FS_LABEL, kind)]),
+                         (zipped, [("0", "archive"), (start.FS_LABEL, kind)]),
+                         (zipped[:250], [("0", kind), ("0:zip", "archive")]),
+                         (HEADS["a VHDX"], [("0", kind)]), (HEADS["a qcow image"], [("0", kind)]),
+                         (b"", [("0", kind)])):
+        image = env / "raw.img"
+        image.write_bytes(head.ljust(512, b"\0") + data[512:])
+        rows = _rows(image)
+        assert [row[:2] for row in rows] == wanted, head[:8]
+        assert "opened by the copy of" in "".join(row[-1] for row in rows)
+
+
+@pytest.mark.parametrize("kind", ["tar", "gzip"])
+def test_a_leftover_copy_at_the_end_is_not_the_volume(env, kind):
+    """The other way round: an ext4 made where an NTFS volume was, whose copy is still at the end."""
+    data = bytearray(_copied("ntfs"))
+    new = gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes())
+    data[:len(new)] = new
+    data[:1024] = STARTS[kind]()[:1024].ljust(1024, b"\0")
+    (env / "raw.img").write_bytes(data)
+    assert [row[:2] for row in _rows(env / "raw.img")] == [("0", "ext"), (f"0:{kind}", "archive")]
