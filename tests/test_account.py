@@ -14,6 +14,7 @@ import types
 import pytest
 
 from cdexp import account, blob, cli, disk, files, index, ops, unread
+from cdexp.gui import jobs
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
 FILE = 2 << 20          # each on its own megabytes: a request that fails takes what it was reading ahead with it
@@ -136,6 +137,8 @@ def test_files_in_a_row_end_the_run(source, capsys, monkeypatch):
     _fail(source, *(f"f{n}.txt" for n in range(1, 6)))
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
     assert status == 3 and "f0.txt" in out and "f7.txt" in out          # a damaged part of a source that is there
+    said = [line for line in err.splitlines() if line.endswith("in a row could not be read; the source answers")]
+    assert [line.split()[0] for line in said] == ["3", "4", "5"]         # as it happens
     monkeypatch.setattr(account, "MAX_IN_A_ROW", 5)
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
     assert status == 3 and "f0.txt" in out and "f7.txt" not in out
@@ -158,6 +161,97 @@ def test_the_gui_says_it_first_in_the_summary_the_notes_and_the_job(source, env,
     page = server.json("GET", f"/api/jobs/{job['id']}/result")
     assert page["summary"]["source_failures"] == job["source_failures"]
     assert page["summary"]["notes"][0].startswith("INCOMPLETE: 1 file was not read")
+
+
+def _attempts(source, name):
+    """How often the place of `name` that is not given was asked for."""
+    at = source.at[name] + (1 << 20)
+    return sum(1 for first, last in source.asked if first < at + 512 and at <= last)
+
+
+def test_only_the_first_files_in_a_row_are_waited_for(source, env, server, monkeypatch):
+    """25 files in a row, each waited for as an outage is, were three hours of a job."""
+    monkeypatch.setattr(blob, "PATIENT_WAITS", (0, 0, 0, 0))
+    server.json("POST", "/api/disks", {"name": "far", "url": source.url}, expect=201)
+    label = server.json("GET", "/api/disks/far")["volumes"][0]["label"]
+    server.json("GET", vol_url("far", label, "ls"))
+    bad = [1, 2, 3, 4, 5, 7]                # f6.txt is read well
+    _fail(source, *(f"f{n}.txt" for n in bad))
+    # fetched ahead of the read; read, with what follows it; and alone, that one again after each wait
+    short, patient = 1 + 1 + blob.RETRIES, blob.RETRIES + 1 + blob.RETRIES * (len(blob.PATIENT_WAITS) + 1)
+    for _ in range(2):                      # the next job starts anew
+        source.asked.clear()
+        job = server.json("POST", vol_url("far", label, "analysis/grep"), {"text": ["needle"]}, expect=202)["job"]
+        job = server.wait_job(job["id"])
+        assert [_attempts(source, f"f{n}.txt") for n in bad] == [patient] * 3 + [short] * 2 + [patient]
+        assert job["status"] == "done" and job["source_failures"]["files"] == 6
+        assert job["source_failures"]["paths"] == [f"/f{n}.txt" for n in bad]
+        assert "in a row could not be read" not in job["message"]
+        notes = server.json("GET", f"/api/jobs/{job['id']}/result")["summary"]["notes"]
+        assert any("6 read(s)" in note and "but 2, for files that came after others" in note for note in notes)
+
+
+class File:
+    """An open file on `disk`."""
+
+    def __init__(self, disk, at):
+        self.disk, self.at = disk, at
+
+    def read(self):
+        self.disk.seek(self.at)
+        return self.disk.read(512)
+
+
+def _read(run, far, source, name):
+    fh = File(far, source.at[name] + (1 << 20))
+    run.opened(fh, name)
+    with contextlib.suppress(OSError):
+        return fh.read()
+
+
+def test_files_in_a_row_are_of_one_run_and_said_while_they_last(source, monkeypatch):
+    monkeypatch.setattr(blob, "PATIENT_WAITS", (0, 0))
+    _fail(source, "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt")
+    short, patient = 1 + blob.RETRIES, 1 + blob.RETRIES * 3
+    said, job = [], jobs.Job("1", "analysis", "grep")
+    job.account.log = said.append
+    job.update("4 of 8 files")
+    far, other = (blob.RemoteDisk(source.url, page=65536, readahead=1 << 17, memory_pages=64) for _ in range(2))
+    run = account.Account(stops=True, outer=job.account)
+    messages = []
+    with account.use(run), blob.FAILED_REQUESTS.counted(patient=True):
+        far.seek(0)
+        far.read(1)
+        for name in ("f0.txt", "f1.txt", "f2.txt"):
+            messages.append(job.to_json()["message"])
+            _read(run, far, source, name)
+        messages.append(job.to_json()["message"])
+        source.asked.clear()
+        _read(run, far, source, "f3.txt")
+        assert _attempts(source, "f3.txt") == short
+
+        def another():                      # at the same time
+            two = account.Account(stops=True)
+            with account.use(two), blob.FAILED_REQUESTS.counted(patient=True):
+                other.seek(0)
+                other.read(1)
+                _read(two, other, source, "f4.txt")
+        source.asked.clear()
+        thread = threading.Thread(target=another)
+        thread.start()
+        thread.join()
+        assert _attempts(source, "f4.txt") == patient
+        far.seek(source.at["f4.txt"] + (1 << 20))       # a read for no file is waited for: more can rest on it
+        source.asked.clear()
+        with pytest.raises(blob.RemoteError):
+            far.read(1)
+        assert _attempts(source, "f4.txt") == patient
+        messages.append(job.to_json()["message"])
+        assert _read(run, far, source, "f5.txt") and _read(run, far, source, "f6.txt")
+        messages.append(job.to_json()["message"])
+    three, four = (f"{n} files in a row could not be read; the source answers" for n in (3, 4))
+    line = "4 of 8 files"
+    assert messages == [line] * 3 + [f"{line}. {three}", f"{line}. {four}", line] and said == [three, four]
 
 
 class Failing(blob.LocalDisk):
@@ -502,7 +596,9 @@ def test_a_copy_goes_on_past_a_bad_place(source, capsys, tmp_path, monkeypatch):
     assert status == 1 and [path for path, row in _manifest(tmp_path / "b").items() if not row[0]] == ["/f3.txt", "/f5.txt"]
 
 
-def test_a_copy_stops_when_the_source_is_gone(source, capsys, tmp_path):
+def test_a_copy_stops_when_the_source_is_gone(source, capsys, tmp_path, monkeypatch):
+    # one file after the other: what several requests ahead had fetched by then differed from run to run
+    monkeypatch.setattr(files, "prefetch_entries", lambda *args, **kwargs: None)
     source.after = (source.at["f2.txt"] + (3 << 19), lambda: setattr(source, "gone", True))
     status, _, err = _run(capsys, "cp", source.url, *(f"/{name}" for name in NAMES), "-o", str(tmp_path / "c"))
     rows = _manifest(tmp_path / "c")

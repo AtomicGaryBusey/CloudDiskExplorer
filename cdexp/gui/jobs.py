@@ -56,6 +56,8 @@ class Job:
         out = {"id": self.id, "kind": self.kind, "title": self.title, "progress": self.progress,
                "status": self.status, "message": self.message, "started": self.started,
                "finished": self.finished, "cancellable": self.kind in ("export", "analysis", "index"), **self.meta}
+        if self.status == "running" and self.account.progress:      # so that a person can decide to cancel
+            out["message"] = ". ".join(filter(None, (self.message, self.account.progress)))
         if self.waits is not None:
             # the job's time with no read waiting out an outage, while it runs too: a pace taken from `started`
             # counts the waits (asked by the cdexp MCP server, 2026-11-12)

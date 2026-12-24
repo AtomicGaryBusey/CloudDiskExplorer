@@ -9531,6 +9531,7 @@ def main(argv=None, prog: str = "cdexp"):
 
     failed_before = FAILED_REQUESTS.count
     run = account.Account()                 # of what the disk's source does not give this command
+    run.log = log
     blob.NOT_PINNED.clear()
     if getattr(args, "strict_source", False):
         os.environ["CDEXP_STRICT_SOURCE"] = "1"

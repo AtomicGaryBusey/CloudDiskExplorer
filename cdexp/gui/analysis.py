@@ -1336,8 +1336,11 @@ class Analyses:
                 result.summary["failed_reads"] = failures["requests"]
                 result.notes.insert(0, f"{failed} read(s) from the disk's source failed after every retry while this "
                                        "job ran (a server error, or the connection lost), each after waiting out an "
-                                       f"outage of up to {sum(blob.PATIENT_WAITS)} s: what they held is missing "
-                                       "from these results. failed_reads gives each one's byte range in the source's files"
+                                       f"outage of up to {sum(blob.PATIENT_WAITS)} s"
+                                       + (f" (but {failures['not_waited']}, for files that came after others the source "
+                                          "did not give though it answers)" if failures.get("not_waited") else "")
+                                       + ": what they held is missing from these results. failed_reads gives each one's "
+                                         "byte range in the source's files"
                                        + (f" (the first {len(failures['requests'])})"
                                           if len(failures["requests"]) < failed else "")
                                        + "; a note below names a file left out only where the analysis saw one. "

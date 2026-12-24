@@ -8748,8 +8748,9 @@ reads of the disk`). It goes on with the next file as long as the source is ther
 for a block it gave earlier, past everything it has kept. If that fails too, the source is gone: the analysis stops at
 once, since every read after it would wait out its retries as well, and keeps the rows it found before; the note says
 so, and that what comes after was not looked at. It also stops after 25 files in a row that could not be read though the
-source answers. What an analysis counts in all (its summary) is then left out, never given as 0. An analysis that needs what
-it could not read (a journal, a table of the file system) ends with the source's error and status `2` instead, never
+source answers; from the third on, each one is said as it happens (`4 files in a row could not be read; the source
+answers`), so that you can stop it yourself. What an analysis counts in all (its summary) is then left out, never given
+as 0. An analysis that needs what it could not read (a journal, a table of the file system) ends with the source's error and status `2` instead, never
 with "there is none". Where only something about a row could not be looked up (who a user is, whether a package is
 installed now, whether a deleted file's blocks are free), the row stays and that column, its note or a note of the
 analysis says `not read: the disk's source did not answer`; `installed_now` is empty then. With `-o FILE`, `FILE.provenance.json` has the same account as `source_failures`: the number of

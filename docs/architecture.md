@@ -287,7 +287,9 @@ the usable size is the footer's current size; otherwise the whole file.
 - What the source did not give is kept per run in `account.py`: `cli.main` opens one for the command, `account.analysis`
   one for each analysis within it, and a GUI job has its own. The readers of a source tell it of each read that got no
   answer, whoever catches the error after that. It says what is missing (the note, `source_failures`, status 3) and
-  ends a run whose source is gone. `unread.needed` marks what a whole result rests on: a read lost there ends the
+  ends a run whose source is gone, or gives nothing of 25 files in a row. The long waits of a GUI job
+  (`blob.PATIENT_WAITS`) are for a source that is away: `Account.patient` leaves them out after three such files in a
+  row, until one is read well. `unread.needed` marks what a whole result rests on: a read lost there ends the
   analysis with the source's error. Requests made ahead (`FAILED_REQUESTS.apart`) and ones made again and answered
   (`account.made_again`) are no loss.
 - `gptcheck.check` checks a GPT's two CRC-32s, which dissect does not. A primary that fails, or is gone, is read from

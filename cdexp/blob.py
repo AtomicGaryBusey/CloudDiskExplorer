@@ -28,6 +28,7 @@ import re
 import json
 import mmap
 import os
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -67,7 +68,8 @@ MAX_FAILURES_KEPT = 100     # each failed request named, up to this many per job
 # times again, before it is given up (about 4 minutes in all): a passing outage of the network or the server no longer
 # costs a job that has run for an hour the files it was reading then (the cdexp MCP server's round r1110: fat-orphans
 # and udf-history lost after 13 minutes, evtx 4 logs, prefetch 5 files). Requests outside a patient job (a listing, a
-# file opened by hand) fail as before, at once.
+# file opened by hand) fail as before, at once. So does a file after the first few in a row that the source, though it
+# answers, does not give (account.Account.patient): 25 such files would be three hours of waits.
 PATIENT_WAITS = (15, 30, 60, 120)
 # One request's timeouts, in seconds: to connect, and between bytes of the answer. A source that takes the connection
 # and never answers costs this much an attempt (a test shortens it: tests/test_outage_real.py).
@@ -122,13 +124,13 @@ class _Failures:
     def counted(self, patient: bool = False, stop: threading.Event | None = None, waiting=None,
                 budget: float | None = None):
         """The failures of the requests made in this block, from this thread or the threads it hands reads to:
-        {"count": N, "requests": [{"source", "offset", "length"}, ...], "recovered": N}. With `patient`, a request
-        that fails retryably waits out PATIENT_WAITS before it is given up; `recovered` counts the ones that then
-        succeeded. A set `stop` (the job's cancel) ends a wait at once; `waiting(text or None)` is told of each wait
-        and of its end; with `budget`, no wait is begun that would end more than that many seconds after the read's
+        {"count": N, "requests": [{"source", "offset", "length"}, ...], "recovered": N, "not_waited": N}. With `patient`,
+        a request that fails retryably waits out PATIENT_WAITS before it is given up; `recovered` counts the ones that
+        then succeeded, and `not_waited` the ones given up without those waits (account.Account.patient). A set
+        `stop` (the job's cancel) ends a wait at once; `waiting(text or None)` is told of each wait and of its end; with `budget`, no wait is begun that would end more than that many seconds after the read's
         first attempt."""
-        mine = {"count": 0, "requests": [], "recovered": 0, "patient": patient, "stop": stop, "waiting": waiting,
-                "budget": budget}
+        mine = {"count": 0, "requests": [], "recovered": 0, "not_waited": 0, "patient": patient, "stop": stop,
+                "waiting": waiting, "budget": budget}
         token = _JOB_FAILURES.set(mine)
         try:
             yield mine
@@ -973,6 +975,10 @@ class RemoteDisk(io.RawIOBase):
         mine = _JOB_FAILURES.get()
         waits = (PATIENT_WAITS if mine is not None and mine.get("patient") and not getattr(_probing, "on", False)
                  else ())
+        run = account.current()
+        left_out = bool(waits) and run is not None and not run.patient(sys._getframe())
+        if left_out:
+            waits = ()
         began = time.monotonic()
         told = False            # whether a wait was announced: it is taken back however the read ends
 
@@ -990,6 +996,9 @@ class RemoteDisk(io.RawIOBase):
                 stop = mine.get("stop") if mine is not None else None
                 wait = 0 if final else waits[round_]
                 budget = mine.get("budget") if mine is not None else None
+                if left_out and exc.retry:
+                    with FAILED_REQUESTS.lock:
+                        mine["not_waited"] += 1
                 late = budget is not None and time.monotonic() - began + wait > budget
                 if final or not exc.retry or late or (stop is not None and stop.is_set()):
                     if not final and exc.retry:        # cancelled, or out of time, during an outage: given up
@@ -1387,7 +1396,8 @@ class RemoteDisk(io.RawIOBase):
                 progress(done, total)
             if stop is not None and stop.is_set():
                 raise RemoteError("cancelled")          # (the job's own next step says so)
-        with FAILED_REQUESTS.apart():
+        run = account.current()         # after files in vain, the retries are the read's own: here they only cost time
+        with FAILED_REQUESTS.apart(once=run is not None and run.in_vain):
             try:
                 return self._prefetch(ranges, told)
             except (RemoteError, requests.RequestException):

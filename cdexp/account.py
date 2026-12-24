@@ -9,7 +9,9 @@ Damage of the disk itself is no such read (unread.damage): it is said with its p
 and the first note. It also ends a run whose source is gone. After a failed read, a block the source gave earlier is
 asked for again, past every cache: if that fails too, the run stops there and the rows found before are kept; if it is
 answered, the fault is the file's own, and the run goes on, but not past MAX_IN_A_ROW such files with none read well in
-between. `Stopped` is no Exception, as gui.jobs.Cancelled: an analysis passes over a file for any error of its own.
+between, and after PATIENT_FILES of them the long waits of a patient job (blob.PATIENT_WAITS) are left out until a file is
+read well: they are for a source that is away, not for a bad place. `Stopped` is no Exception, as gui.jobs.Cancelled: an
+analysis passes over a file for any error of its own.
 
 A volume's index can be short too: folders the source did not give when it was built (Index.unanswered). A run that
 rests on it says so in the same place, though every read of its own was answered.
@@ -28,6 +30,7 @@ import weakref
 MAX_PATHS = 100             # files named in source_failures; the count goes on
 MAX_NAMED = 3               # and in the note
 MAX_IN_A_ROW = 25           # files not read, one after the other, though the source answers: the run stops
+PATIENT_FILES = 3           # of them, the first ones: only these are waited for as a source that is away is
 MAX_HANDLES = 4096          # open files whose path is kept, the last ones opened
 MAX_FRAMES = 1000
 SAID = "INCOMPLETE: "
@@ -67,6 +70,9 @@ class Account:
         self.index_folders = 0              # folders the source did not give when the volume's index was built
         self.index_again = ""               # the command that builds that index again
         self.needed = 0                     # unread.needed blocks the run is in
+        self.progress = ""                  # said beside the run's progress, while file after file is not read
+        self.log = None                     # where a command prints that
+        self._answers = False               # whether the source answered when it was asked after the last failed read
         self._row: list[str] = []           # files not read, since one was read well
         self._last: str | None = None       # the file opened last
         self._handles: dict[int, tuple] = {}    # id(open file): (a weak reference to it, its path)
@@ -77,6 +83,7 @@ class Account:
         """`fh` is `path`'s contents, opened to be read. The file opened before it was read well if nothing failed."""
         if self._last is not None and self._last != path and self._last not in self._row:
             self._row.clear()
+            self.say_progress("")
         self._last = path
         try:
             kept = weakref.ref(fh)
@@ -103,6 +110,28 @@ class Account:
                 one.stopped, one.stopped_reason = words, reason
             one = one.outer
 
+    def say_progress(self, words: str) -> None:
+        """What the run's progress says beside its own lines, now; "" for nothing. The command or job it runs in too."""
+        one: Account | None = self
+        while one is not None:
+            if words and words != one.progress and one.log is not None:
+                one.log(words)
+            one.progress = words
+            one = one.outer
+
+    @property
+    def in_vain(self) -> bool:
+        """Whether PATIENT_FILES in a row, or more, were not given though the source answers: that is no outage."""
+        return self._answers and len(self._row) >= PATIENT_FILES
+
+    def patient(self, frame) -> bool:
+        """Whether the read made where `frame` is may be waited for as long as an outage lasts. Not for a file that
+        comes after others in vain."""
+        if not self.in_vain:
+            return True
+        path = self.path_of(frame)
+        return path is None or path in self._row[:PATIENT_FILES]
+
     def not_tried(self) -> str:
         """Why a file that comes after the end was not copied, for its row."""
         return "not tried: " + ("the disk's source is gone" if self.stopped_reason == GONE else
@@ -118,6 +147,8 @@ class Account:
         for path in list(self.files)[files:]:
             del self.files[path]
         del self._row[row:]
+        if len(self._row) < PATIENT_FILES and self.progress:
+            self.say_progress("")
 
     def failed(self, exc: OSError, path: str | None) -> None:
         self.reads += 1
@@ -276,12 +307,16 @@ def met(exc: OSError, reader=None) -> None:
     if not account.stopped:
         with use(None):                     # the question itself is no read of the run
             answers = reader.answers() if hasattr(reader, "answers") else None
+        account._answers = answers is True
         if answers is False:
             account.stop(GONE, "The source is gone: a block it gave earlier could not be read again either, so the run "
                                f"{STOPPED_THERE}")
         elif len(account._row) >= MAX_IN_A_ROW:
             account.stop(IN_A_ROW, f"{MAX_IN_A_ROW} files in a row could not be read, so the run {STOPPED_THERE}")
+        elif account._answers and len(account._row) >= PATIENT_FILES:
+            account.say_progress(f"{len(account._row)} files in a row could not be read; the source answers")
     if account.stopped:
+        account.say_progress("")
         raise Stopped(account.stopped) from exc
 
 
@@ -341,6 +376,7 @@ def _rows(account: Account, result, rows, args: tuple):
     finally:
         with use(account), contextlib.suppress(Stopped):
             getattr(rows, "close", lambda: None)()
+        account.say_progress("")
         _indexes(account, args)
         _none(account, result, given)
         account.tell(result)
@@ -363,6 +399,7 @@ def analysis(run):
         if not isinstance(result.rows, (list, tuple)):      # read as they are asked for: the account goes on
             result.rows = _rows(account, result, result.rows, args)
         else:
+            account.say_progress("")
             _none(account, result, len(result.rows))
         _indexes(account, args)
         account.tell(result)

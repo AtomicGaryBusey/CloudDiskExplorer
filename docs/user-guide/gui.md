@@ -712,8 +712,9 @@ hold names and paths from the evidence.
 
 If the first note begins with `INCOMPLETE:`, something of the disk was not read because its source did not answer (a
 server error, a lost connection or a network share that went away, after every retry). The note names the files, and
-says when the run was ended early: the rows are then those found before, and what comes after was not looked at. Run the
-analysis again. When the note says that folders were not read when the index was built, choose **Rebuild index** first,
+says when the run was ended early (its source is gone, or 25 files in a row could not be read though the source answers;
+Activities says so from the third on, and you can cancel it): the rows are then those found before, and what comes after
+was not looked at. Run the analysis again. When the note says that folders were not read when the index was built, choose **Rebuild index** first,
 since running it again would miss the same folders. An activity that failed or was cancelled can have lost reads too: the
 API's `source_failures` of the job has them. See [Exit status](cli.md#exit-status) for the same on the command line.
 
