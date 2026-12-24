@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from . import seeking
-from .damaged import around
+from .damaged import Budget, around
 from .names import decode_utf16
 from .unread import damage as damaged_place
 
@@ -31,7 +31,7 @@ ATTR_DIRECTORY = 0x10
 
 
 SECTOR = 512
-MAX_BAD_PLACES = 4096   # of one folder: a failing disk takes seconds over each
+MAX_FAILED = 1 << 14        # reads that may fail of a volume's folders, and as many of its allocation bitmap
 PASSED_OVER = b"\x01" + bytes(31)       # an entry readers pass over: of an unused type, not in use
 KNOWN = {0x81, 0x82, 0x83, 0x85, 0xA0, 0xA1, 0xA2}     # primary entries in use: the specification's, TexFAT's, Windows CE's
 
@@ -47,6 +47,11 @@ def _names_file(deleted: bool, secondaries: list[bytes]) -> bool:
         return False
     kinds = [s[0] for s in secondaries[1:] if s[0] & 0x7F == NAME]
     return bool(kinds) and (deleted or all(kind == 0xC1 for kind in kinds))
+
+
+def not_looked_at(at: int) -> str:
+    """What is said of a folder that the reads allowed to fail (damaged.Budget) did not reach the end of."""
+    return f"from byte {at} on it was not looked at: too many reads of this volume's folders failed"
 
 
 def gaps_said(gaps: list[tuple[int, int]]) -> str:
@@ -138,6 +143,7 @@ class ExFAT:
         self.label = ""
         self._bitmap_at: tuple[int, int] | None = None   # (first cluster, bytes) of the allocation bitmap
         self._bitmap: bytes | None = None
+        self._failing, self._bitmap_failing = Budget(MAX_FAILED), Budget(MAX_FAILED)
         self._bitmap_unread: list[tuple[int, int]] = []     # byte ranges of it that cannot be read
         self.cdexp_not_opened: list[str] = []               # what disk.detect_into says of a volume opened in part
         damage: list[str] = []
@@ -222,17 +228,17 @@ class ExFAT:
         clusters, why = self._folder_clusters(entry)
         if why:
             damage.append(why)
-        data, bad, room = bytearray(), [], MAX_BAD_PLACES
+        data, bad = bytearray(), []
         for cluster in clusters:
-            if room <= 0:
-                damage.append(f"it is read no further than byte {len(data)}: too many places of it cannot be read")
-                clusters = clusters[:len(data) // self.cluster_size]
-                break
             at = self.cluster_offset(cluster)
-            piece, lost = around(self.fh, at, self.cluster_size)
-            room -= len(lost)
+            piece, lost = around(self.fh, at, self.cluster_size, self._failing)
             bad += [(start - at + len(data), end - at + len(data)) for start, end in lost]
             data += piece
+            if self._failing.stopped is not None:
+                del data[len(data) - len(piece) + self._failing.stopped - at:]
+                bad = [(start, min(end, len(data))) for start, end in bad if start < len(data)]
+                damage.append(not_looked_at(len(data)))
+                break
         for start, end in bad:
             data[start:end] = PASSED_OVER * ((end - start) // ENTRY)
         if bad:
@@ -276,15 +282,23 @@ class ExFAT:
                 clusters = []
             data = bytearray()
             for at in clusters:             # what cannot be read of it is not said to be free (not_known)
-                piece, bad = around(self.fh, self.cluster_offset(at), self.cluster_size)
+                piece, bad = around(self.fh, self.cluster_offset(at), self.cluster_size, self._bitmap_failing)
                 for start, end in bad:
                     start, end = (n - self.cluster_offset(at) for n in (start, end))
                     piece = piece[:start] + b"\xff" * (end - start) + piece[end:]
                     self._bitmap_unread.append((len(data) + start, len(data) + end))
                 data += piece
+                if self._bitmap_failing.stopped is not None:        # the rest is not looked at, and so not known
+                    self._bitmap_unread.append((len(data), needed))
+                    data = data.ljust(needed, b"\xff")
+                    break
             self._bitmap = bytes(data[:needed])
         index = cluster - 2
         return 0 <= index < len(self._bitmap) * 8 and not self._bitmap[index // 8] >> (index % 8) & 1
+
+    @property
+    def bitmap_given_up(self) -> bool:
+        return self._bitmap_failing.spent
 
     def not_known(self, cluster: int) -> bool:
         """Whether the allocation bitmap's part for a cluster cannot be read."""

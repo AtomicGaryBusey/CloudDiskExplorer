@@ -330,6 +330,7 @@ def run_check_volume(session, opts, log) -> Result:
                 "badclus": f"{sum(c for _, c in bad)} bad cluster(s)",
                 "dirdata": f"{len(hidden_dirs)} directories with an unnamed $DATA attribute",
                 "allocation": f"{alloc.records} records; " + (f"{alloc.damaged} damaged; " if alloc.damaged else "") +
+                              ("too many reads of $MFT failed, and some of these were not looked at; " if alloc.given_up else "") +
                               f"{sum(c for _, c in unowned)} used cluster(s) no file owns; "
                               f"{len(alloc.over)} stream(s) allocated whole clusters beyond their size; $Boot "
                               f"{alloc.boot_allocated} bytes; cluster size {volume.fs.cluster_size} "

@@ -26,8 +26,9 @@ import errno
 
 from dissect.util.stream import RangeStream
 
-from . import seeking
-from .damaged import around, exact
+from . import damaged, seeking
+from .damaged import Budget, around, exact
+from .exfat import MAX_FAILED
 from .unread import SECTOR, damage
 
 _patched = False
@@ -57,8 +58,9 @@ class FatTable:
 
     def __init__(self, first, second, used: set):
         self.first, self.second, self.used, self.pos, self.size = first, second, used, 0, first.size
-        self.bad: set[int] = set()      # sectors known not to be readable: entries are read one by one, and a failing
-                                        # disk takes seconds to say so
+        self.bad: set[int] = set()      # sectors known not to be readable, of the first and of both: entries are read
+        self.lost: set[int] = set()     # one by one, and a failing disk takes seconds to say so
+        self.budget = Budget(damaged.MAX_FAILED)
 
     def tell(self) -> int:
         return self.pos
@@ -71,8 +73,7 @@ class FatTable:
         at = self.pos
         n = max(0, self.size - at) if n is None or n < 0 else n
         if self.bad and at // SECTOR in self.bad and (at + n - 1) // SECTOR == at // SECTOR:
-            data = exact(self.second, at, n)
-            self.used.add(("byte", at))
+            data = self._other(at, at + n)
         else:
             try:
                 self.first.seek(at)
@@ -85,16 +86,26 @@ class FatTable:
         return data
 
     def _around(self, at: int, n: int) -> bytes:
-        data, bad = around(self.first, at, n)
+        data, bad = around(self.first, at, n, self.budget)
         out = bytearray(data)
         for start, end in bad:
-            if self.second is None:
-                exact(self.first, start, end - start)       # the error, for the caller
-                raise OSError(errno.EIO, "a sector of the FAT cannot be read")
             self.bad.update(range(start // SECTOR, (end - 1) // SECTOR + 1))
-            out[start - at:end - at] = exact(self.second, start, end - start)
-            self.used.add(("byte", start))
+            out[start - at:end - at] = self._other(start, end)
         return bytes(out)
+
+    def _other(self, start: int, end: int) -> bytes:
+        """The second FAT's bytes. A place that neither has is asked for once."""
+        sectors = range(start // SECTOR, (end - 1) // SECTOR + 1)
+        if self.second is None or not self.lost.isdisjoint(sectors):
+            raise OSError(errno.EIO, f"the FAT cannot be read at byte {start} of it")
+        try:
+            data = exact(self.second, start, end - start)
+        except OSError as exc:
+            if damage(exc) is not None and len(sectors) == 1:
+                self.lost.update(sectors)
+            raise
+        self.used.add(("byte", start))
+        return data
 
 
 def folder_runs(fs, cluster: int) -> tuple[list[tuple[int, int]], str | None]:
@@ -226,6 +237,7 @@ def patch() -> None:
             second = RangeStream(fh, start + size, size)
             self.fat.cdexp_second = fat.FAT(FatTable(second, None, set()), self.type)
         self.fat.cdexp_from_second = set()          # clusters whose entry was taken from the second FAT
+        self.cdexp_failing = Budget(MAX_FAILED)     # of its folders
         self.fat.fh = FatTable(self.fat.fh, second, self.fat.cdexp_from_second)
 
     fat.FATFS.__init__ = fs_init_whole

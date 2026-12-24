@@ -1148,6 +1148,8 @@ A damaged part of a FAT or exFAT volume costs what lies in it, and the build say
 - **Folders.** What is in the damaged part is lost and the rest is listed, also after a sector of zeros, where Windows stops.
   A folder whose cluster chain breaks is listed up to the break. `ls` and the build's warning give the reason, with "in
   part".
+- **Reads that fail.** At most 16,384 may fail while a volume's folders are read, as a failing disk can take seconds over
+  each. After that a folder is listed up to its first bad place, and its note says that the rest was not looked at.
 - **exFAT checksums.** A live entry set whose checksum is wrong is listed, and its folder's note counts it.
 
 A sector of zeros at the end of a folder looks the same as a folder that ends there, so its loss is not said.
@@ -1208,6 +1210,8 @@ NTFS details:
   their paths when that record is lost. A file in use with no name left is listed as `/$Orphan/(MFT record N)`.
 - The first four records are read from `$MFTMirr` where `$MFT`'s copy is damaged. A volume whose `$Secure` or change
   journal cannot be looked up is opened without it, and the build says so.
+- An NTFS boot sector with no record in `$MFT` past those `$MFTMirr` has is not opened as a volume, as nothing could be
+  listed. Its description says so.
 - Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
   number) are placed under `/$Orphan`.
 - An extension record is merged into its base record only if the base is in use, has the sequence

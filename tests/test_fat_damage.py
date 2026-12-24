@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cdexp import exfat, exfatcheck, fatcheck, fatdeleted, files, index as indexmod
+from cdexp import damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix, files, index as indexmod
 from cdexp.blob import RemoteError
 from cdexp.disk import SubFile, volumes
 from cdexp.index import build_index
@@ -313,3 +313,71 @@ def test_a_request_that_fails_never_makes_a_listing_short(tmp_path, monkeypatch,
         short += 1
         assert found == rows or unread
     assert short
+
+
+class Counted(BadDisk):
+    failed = 0
+
+    def read(self, n=-1):
+        try:
+            return super().read(n)
+        except OSError:
+            self.failed += 1
+            raise
+
+
+@pytest.mark.parametrize("name, module, at, size, folder, first", [
+    ("exfat", exfat, MANY + 512, 3584, "/many", "/many/"),
+    ("fat", fatfix, _cluster(BIG[1]), 7 * 512, "/BIG", "/BIG/F13")])
+def test_reads_that_fail_are_charged_to_a_volume_not_to_a_place(tmp_path, monkeypatch, name, module, at, size, folder, first):
+    """The parts that cannot be read are joined, so one place of a large cluster was thousands of reads."""
+    data = _fat32() if name == "fat" else _image(name)
+    left = Counted(bytes(data), range(at, at + size))
+    all_tried = _built(left, tmp_path)[3].unreadable()[folder]
+    assert "not looked at" not in all_tried
+    monkeypatch.setattr(module, "MAX_FAILED", 4)
+    few = Counted(bytes(data), range(at, at + size))
+    _, rows, _, idx = _built(few, tmp_path)
+    assert few.failed < left.failed and few.failed <= 2 * (4 + 1) + 4           # the volume is opened twice
+    assert "it was not looked at: too many reads of this volume's folders failed" in idx.unreadable()[folder]
+    assert any(path.startswith(first) for path in rows)
+
+
+def test_a_piece_is_not_divided_past_the_budget():
+    disk = Counted(bytes(1 << 20), range(4096, 1 << 20))
+    budget = damaged.Budget(20)
+    data, bad = damaged.around(disk, 0, 1 << 20, budget)
+    assert disk.failed == 20 and budget.spent and len(data) == 1 << 20
+    assert bad == [(4096, 1 << 20)] and 4096 <= budget.stopped < 1 << 16
+    damaged.around(disk, 0, 512, budget)
+    assert budget.stopped is None and disk.failed == 20             # what can be read still is
+    assert damaged.around(disk, 0, 8192, budget)[1] == [(0, 8192)] and disk.failed == 21
+
+
+def test_a_bitmap_given_up_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(exfat, "MAX_FAILED", 1)
+    _, rows, _, _ = _built(_damaged(_image("exfat-deleted-dirs"), 0x20000, "unreadable"), tmp_path)
+    assert "was not looked at" in rows["/gone dir"]["ntfs"]
+
+
+def test_a_place_neither_fat_has_is_asked_for_once():
+    disk = Counted(bytes(_fat32()))
+    fs = next(v for v in volumes(disk) if v.fs_type).fs
+    asked = []
+
+    def gone(self, n=-1):
+        asked.append(n)
+        raise OSError(5, "bad")
+    for table in (fs.fat.fh.first, fs.fat.fh.second):
+        table.read = gone.__get__(table)
+        table._fh = SimpleNamespace(seek=lambda at: None, read=gone.__get__(table))
+    for cluster in range(20, 40):
+        with pytest.raises(OSError):
+            fs.fat.get(cluster)
+    assert len(asked) <= 4
+
+
+def test_a_first_fat_given_up_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(damaged, "MAX_FAILED", 1)
+    _, rows, said, _ = _built(_damaged(_fat32(), FAT1, "unreadable"), tmp_path)
+    assert "/BIG/F61" in rows and "a part of the first FAT was not looked at" in said

@@ -980,7 +980,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
             f"{'...' if len(corrupt) > 10 else ''})")
         if corrupt.unread:
-            log(f"warning: a part of {len(corrupt.unread)} of them cannot be read from the image")
+            log(f"warning: a part of {len(corrupt.unread)} of them cannot be read from the image"
+                + (", or was not looked at: too many reads of $MFT failed" if corrupt.budget.spent else ""))
         if lost:
             log(f"warning: {len(lost)} of them hold nothing that can be read: a file whose record it was is not "
                 f"listed (segments {sorted(lost)[:10]}{'...' if len(lost) > 10 else ''})")
@@ -1423,6 +1424,8 @@ def _exfat_deleted_state(fs, entry) -> dict:
         return found
     if fs.not_known(entry.first_cluster):
         found["contents"] = "not read: the allocation bitmap, which says what is free, cannot be read there"
+        if fs.bitmap_given_up:
+            found["contents"] += ", or was not looked at: too many reads of it failed"
         return found
     if entry.is_dir:
         free = len(fs.deleted_clusters(entry))
@@ -1871,7 +1874,7 @@ def _fat_entries(directory):
     runs, why = (None, None) if fixed_root or not directory.cluster else folder_runs(fs, directory.cluster)
     stream = directory.open() if runs is None else RunlistStream(
         fs.data_stream, runs, sum(count for _, count in runs) * fs.cluster_size, fs.cluster_size)
-    data, directory.cdexp_damage = fatdeleted.folder_bytes(stream, is_root)
+    data, directory.cdexp_damage = fatdeleted.folder_bytes(stream, is_root, fs.cdexp_failing)
     if why:
         directory.cdexp_damage.append(why)
     fh = io.BytesIO(data)
@@ -2031,6 +2034,9 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     second = getattr(getattr(getattr(root, "fs", None), "fat", None), "cdexp_from_second", None)
     if second:
         log(f"warning: {len(second)} entries of the first FAT cannot be read or lead nowhere: the second FAT's were used")
+        if root.fs.fat.fh.budget.spent:
+            log("warning: a part of the first FAT was not looked at, as too many reads of it failed: the second FAT's "
+                "entries were used there")
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")

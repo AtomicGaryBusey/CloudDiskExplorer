@@ -169,3 +169,48 @@ def test_an_index_entry_for_a_damaged_record_is_no_change_outside_ntfs(monkeypat
     monkeypatch.setattr(extendcheck, "_entries", lambda fs, path, name: [entry] if name == "$R" else None)
     assert extendcheck.check(_damaged_volume(record)[0], {}, lambda _: None)[1] == []
     assert extendcheck.check(_damaged_volume(1 << 20)[0], {}, lambda _: None)[1]    # the same entry, of a sound record
+
+
+def _no_records(mirror: bool) -> bytearray:
+    """ntfs-traps with zeros for the whole of $MFT; $MFTMirr's copy of its first records left, or not."""
+    data = bytearray(_image())
+    fs = mftmirror.open_ntfs(BadDisk(bytes(data)))[0]
+    for start, count in fs.mft.get(0).dataruns():
+        data[start * fs.cluster_size:(start + count) * fs.cluster_size] = bytes(count * fs.cluster_size)
+    if not mirror:
+        at = mftmirror.layout(BadDisk(bytes(data))).mirror
+        data[at:at + 4096] = bytes(4096)
+    return data
+
+
+@pytest.mark.parametrize("mirror, why", [(True, "$MFT holds no record, but for the first ones"),
+                                         (False, "neither copy of the record")])
+def test_a_volume_without_a_record_is_no_volume_and_said(mirror, why):
+    vol, = volumes(BadDisk(bytes(_no_records(mirror))))
+    assert vol.fs_type is None and vol.fs is None
+    assert f"an NTFS boot sector, but no volume opens by it: {why}" in vol.description
+
+
+def test_a_long_mft_whose_start_holds_nothing_is_opened_and_said(monkeypatch):
+    monkeypatch.setattr(mftmirror, "LOOKED_AT", 0)
+    vol, = volumes(BadDisk(bytes(_no_records(True))))
+    assert vol.fs_type == "ntfs" and "opened without any file" in vol.trouble
+
+
+def test_a_whole_boot_sector_is_not_called_damaged():
+    data = _with_copy()
+    geometry = mftmirror.layout(BadDisk(bytes(data)))
+    for at in (geometry.mft, geometry.mirror):
+        data[at:at + 4096] = bytes(4096)
+    vol, = volumes(BadDisk(bytes(data)))
+    assert vol.fs_type is None and "sector 0" not in vol.description and "neither copy" in vol.description
+
+
+def test_an_mft_given_up_says_so(tmp_path, monkeypatch):
+    disk = BadDisk(_image(), range(MFT + 40 * 1024, MFT + 41 * 1024))
+    monkeypatch.setattr(allocation, "MAX_TABLE", 2)
+    monkeypatch.setattr("cdexp.damaged.MAX_TABLE", 2)
+    volume, _, said = _built(disk, tmp_path)
+    assert "or was not looked at: too many reads of $MFT failed" in said
+    survey = allocation.survey(volume)
+    assert survey.given_up and survey.damaged

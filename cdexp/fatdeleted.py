@@ -29,8 +29,8 @@ import struct
 from datetime import datetime
 
 from . import bounded
-from .damaged import around
-from .exfat import gaps_said
+from .damaged import Budget, around
+from .exfat import MAX_FAILED, gaps_said, not_looked_at
 from .unread import damage
 
 DELETED = 0xE5
@@ -103,14 +103,20 @@ def _broken(slot: bytes) -> bool:
     return bool(slot[11] & 0xC0) or any(b < 0x20 for b in slot[1:11]) or slot[0] < 0x20 and slot[0] != 0x05
 
 
-def folder_bytes(stream, is_root: bool) -> tuple[bytes, list[str]]:
+def folder_bytes(stream, is_root: bool, budget: Budget | None = None) -> tuple[bytes, list[str]]:
     """(a live folder's bytes, what is damaged in them). A part that cannot be read holds slots readers pass over; so
     does a whole sector of zeros with entries after it, where the folder would end for a reader (and for Windows)."""
     size = min(stream.size, MAX_FOLDER)
-    data, bad = around(stream, 0, size)
+    budget = Budget(MAX_FAILED) if budget is None else budget
+    data, bad = around(stream, 0, size, budget)
+    if budget.stopped is not None:
+        data = data[:budget.stopped]
+        bad = [(start, min(end, len(data))) for start, end in bad if start < len(data)]
     data, said = bytearray(data[:len(data) // 32 * 32]), []
     if stream.size > size:
         said.append(f"only its first {MAX_FOLDER >> 20} MiB are read")
+    if budget.stopped is not None:
+        said.append(not_looked_at(budget.stopped))
     for start, end in bad:
         data[start:end] = NO_ENTRY * ((end - start) // 32)
     if bad:

@@ -22,7 +22,7 @@ import struct
 from dataclasses import dataclass, field
 
 from . import private
-from .damaged import around
+from .damaged import MAX_TABLE, Budget, around
 from .mftfast import apply_fixups
 from .mftmirror import boot_sector
 from .unread import damage
@@ -84,6 +84,7 @@ class Survey:
     records: int = 0
     unreadable: int = 0                            # in-use records whose attributes could not be decoded
     damaged: int = 0                               # records torn, or that cannot be read: what they owned is not known
+    given_up: bool = False                         # some of them were not looked at, as too many reads of $MFT failed
 
 
 def survey(volume, want_tails: bool = False) -> Survey:
@@ -96,7 +97,7 @@ def survey(volume, want_tails: bool = False) -> Survey:
         clusters = min(clusters, volume.size // cs)
     result = Survey(cs, clusters, bytearray((clusters + 7) // 8))
     owned = result.owned
-    size = fs._record_size
+    size, budget = fs._record_size, Budget(MAX_TABLE)
     mft = fs.mft.get(0).open()
     segment = 0
     while True:
@@ -106,10 +107,11 @@ def survey(volume, want_tails: bool = False) -> Survey:
         except OSError as exc:
             if damage(exc) is None:
                 raise
-            chunk, bad = around(mft, segment * size, size * 4096)
+            chunk, bad = around(mft, segment * size, size * 4096, budget)
             mft.seek(segment * size + len(chunk))
         if not chunk:
             break
+        result.given_up = budget.spent
         lost = {n for start, end in bad for n in range(start // size, -(-end // size))}
         for k in range(0, len(chunk) - size + 1, size):
             raw = bytearray(chunk[k:k + size])
