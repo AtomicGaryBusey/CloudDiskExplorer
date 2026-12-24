@@ -14,7 +14,8 @@ a checkpoint. It says what was observed, never a conclusion ("these bytes were r
 authentic"). It covers the file and, through the file, what the file names:
 
 - **An export manifest:** each copy's SHA-256 and SHA-384 are in the manifest, so sealing the manifest seals them.
-  Its notes already say what was not read, and the seal carries the counts (rows, copies, rows NOT EXPORTED).
+  Its notes already say what was not read, and the seal carries the counts (rows, rows NOT EXPORTED, copies that are not
+  whole files). `seal verify` counts the last from the manifest itself, so it says it of older seals too.
 - **A custody record:** the sampled or whole-disk hashes, the seed and frame, the cloud copy's identity.
 - **The case record at a checkpoint:** its line count, the last line's SHA-256 and the whole file's SHA-384, so
   every command recorded up to there is sealed. `case close` makes one.
@@ -29,7 +30,7 @@ fields:
 | `format` | `cdexp-seal/1` |
 | `kind` | `export-manifest`, `custody` or `case-checkpoint` |
 | `subject` | the file's name (no folder: a path of the examiner's machine stays out), size, SHA-256, SHA-384 |
-| `counts` | per kind: rows and copies; or lines and the last line's hash |
+| `counts` | per kind: `rows`, `not_exported` and `not_whole`; or lines and the last line's hash |
 | `case` | the case's name and its record's first line's hash, so a seal cannot be moved to another case |
 | `build` | the exact cdexp build that sealed it (`cdexp --version`) |
 | `sealed_at` | this computer's clock, UTC, said to be unattested |

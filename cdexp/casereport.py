@@ -150,8 +150,8 @@ def _check_export(export: dict, record_dir: Path) -> dict:
     out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
            "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
            "rows": [], "rows_total": 0, "rows_unlisted": 0, "copies_checked": 0, "copies_matching": 0,
-           "copies_missing": 0, "copies_differing": 0, "copies_sha384_checked": 0, "not_exported": 0, "complete": False,
-           "problem": None}
+           "copies_missing": 0, "copies_differing": 0, "copies_sha384_checked": 0, "not_exported": 0, "not_whole": 0,
+           "not_known_whole": 0, "complete": False, "problem": None}
     current = _sha256(manifest)
     out["current_sha256"] = current
     if current is None:
@@ -193,9 +193,14 @@ def _rehash_sentence(exports: list) -> str:
 
 
 def _check_row(row: dict, manifest: Path, out: dict) -> None:
-    """One manifest row: its copy re-hashed and counted; listed while under MAX_ROWS_LISTED."""
+    """One manifest row: its copy re-hashed and counted; listed while under MAX_ROWS_LISTED. A row whose copy is not
+    the whole file is listed past that too, for as many again: it is never one of those only counted."""
+    from . import files
+
+    partial, not_known = files.not_whole(row), files.not_known_whole(row)
+
     def listed(entry: dict) -> None:
-        if len(out["rows"]) < MAX_ROWS_LISTED:
+        if len(out["rows"]) < MAX_ROWS_LISTED or partial and out["not_whole"] <= MAX_ROWS_LISTED:
             out["rows"].append(entry)
         else:
             out["rows_unlisted"] += 1
@@ -224,10 +229,63 @@ def _check_row(row: dict, manifest: Path, out: dict) -> None:
     if kept384 and found is not None:
         out["copies_sha384_checked"] += 1
     out["copies_checked"] += 1
+    out["not_whole"] += bool(partial)
+    out["not_known_whole"] += bool(not_known)
     out[{"missing": "copies_missing", "matches": "copies_matching", "differs": "copies_differing"}[state]] += 1
     listed({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
             "size": row.get("size"), "sha256": row.get("sha256"), "extracted_at": row.get("extracted_at"),
-            "copy": state})
+            "copy": state, "not_whole": partial or None, "not_known_whole": not_known or None})
+
+
+_STATES = {"matches": "matches its manifest row", "differs": "DIFFERS from its manifest row", "missing": "not found"}
+
+
+def _copy_now(row: dict) -> str:
+    """A listed row's last cell: whether the copy is still what the manifest says, and, when it is not the whole file
+    it was copied from, that beside it: a hash that matches is then the hash of a part."""
+    state = _STATES.get(row["copy"], row["copy"])
+    if row.get("not_whole"):
+        return (f"{state}{', but' if row['copy'] == 'matches' else '; and'} **the copy is not the whole file: "
+                f"{_md(row['not_whole'])}**")
+    if row.get("not_known_whole"):
+        return f"{state}; whether it holds the file's own bytes is not known ({_md(row['not_known_whole'])})"
+    return state
+
+
+def _shown_rows(rows: list[dict], limit: int = 200) -> list[dict]:
+    """The rows a draft's table shows: the first `limit`, and every later one whose copy is not the whole file."""
+    return rows[:limit] + [row for row in rows[limit:] if row.get("not_whole")]
+
+
+def _copies(exports: list[dict]) -> dict:
+    """The copies of all exports, those not whole files and those not known to be: each manifest counted once, as it
+    is now (several exports into one folder share one, and each lists all its rows)."""
+    each = {x["manifest"]: x for x in exports}.values()
+    return {"copies": sum(x["copies_checked"] for x in each), "not_whole": sum(x["not_whole"] for x in each),
+            "not_known_whole": sum(x["not_known_whole"] for x in each),
+            "not_read": sum(1 for x in each if not x.get("complete"))}
+
+
+def warnings(data: dict) -> list[str]:
+    """What must not be missed in a draft before it is signed, for its top and for whoever writes or saves it: the
+    copies that are not whole files, those not known to be, and the exports whose copies it does not list."""
+    c = data["copies"]
+    out = []
+    if c["not_whole"]:
+        out.append(f"{c['not_whole']} of the {c['copies']} copies listed are not the whole files they were copied from")
+    partial = sum(1 for d in data["downloads"] if d["complete"] is False or d.get("not_whole"))
+    if partial:
+        out.append(f"{partial} of the {len(data['downloads'])} downloads listed are not whole")
+    if c["not_known_whole"]:
+        out.append(f"{c['not_known_whole']} of the {c['copies']} copies listed are of deleted files, and whether they hold "
+                   f"those files' own bytes is not known")
+    if c["not_read"]:
+        out.append(f"{c['not_read']} manifest(s) could not be read in full, so their copies may include others that are "
+                   f"not whole")
+    if data["exports_not_listed"]:
+        out.append(f"{len(data['exports_not_listed'])} export(s) made in the GUI are recorded without their manifest, so "
+                   f"their copies are not in this draft")
+    return out
 
 
 def draft(directory: Path) -> dict:
@@ -259,9 +317,13 @@ def draft(directory: Path) -> dict:
         if not functions:
             uncovered[name] += 1
     names = {f.id: f.name for f in validation.FUNCTIONS}
-    exports = [dict(_check_export(x, directory), command=e.get("command") or e.get("action"), at=e.get("ended") or e.get("at"),
+    actions = {e.get("start_seq"): e.get("action") for e in entries if e.get("event") == "gui" and e.get("job")}
+    exports = [dict(_check_export(x, directory), command=e.get("command") or e.get("action")
+                    or f"GUI {actions.get(e.get('start_seq')) or e.get('kind')}", at=e.get("ended") or e.get("at"),
                     build=e.get("build"))
-               for e in work for x in e.get("exports") or []]
+               for e in entries if e.get("event") in ("command", "gui", "gui job ended")
+               for x in (e.get("exports") if isinstance(e.get("exports"), list) else []) if isinstance(x, dict)]
+    downloads = _downloads(work)
     register = limits.register(with_caps=False)
     return {
         "draft": DRAFT,
@@ -291,7 +353,9 @@ def draft(directory: Path) -> dict:
         "not_covered_commands": sorted(uncovered),
         "limits": {"known": register["known"], "not_reported": register["not_reported"]},
         "exports": exports,
-        "downloads": _downloads(work),
+        "copies": _copies(exports),
+        "exports_not_listed": _exports_not_listed(entries),
+        "downloads": downloads,
         "notes": sum(1 for e in entries if e.get("event") == "note"),
         "bookmarks": _bookmarks(entries),
     }
@@ -306,7 +370,30 @@ def _bookmarks(entries: list[dict]) -> list[dict]:
         if e.get("event") != "bookmark" or not isinstance(item, dict):
             continue
         out.append({"seq": e.get("seq"), "at": e.get("at"), "written_by": e.get("written_by"),
-                    **{k: item.get(k) for k in ("disk", "volume", "path", "ref", "kind", "size", "deleted", "sha256")}})
+                    **{k: item.get(k) for k in ("disk", "volume", "path", "ref", "kind", "size", "deleted", "sha256",
+                                                 "sha256_note")}})
+    return out
+
+
+_GUI_EXPORTS = {"POST export", "POST analysis collect", "POST analysis carve"}
+
+
+def _exports_not_listed(entries: list[dict]) -> list[dict]:
+    """The GUI's exports whose job's end line does not say what manifest it wrote ([] is said of one that copied
+    nothing): those recorded before 2026-12-23, when it began to, one the GUI stopped during, and one whose folder was
+    moved meanwhile. Their copies are in
+    no table of the draft."""
+    ended = {e.get("start_seq"): e for e in entries if e.get("event") == "gui job ended"}
+    out = []
+    for e in entries:
+        body = e.get("body") if isinstance(e.get("body"), dict) else {}
+        folder = body.get("output") or body.get("out")
+        if e.get("event") != "gui" or e.get("action") not in _GUI_EXPORTS or not e.get("job") or not folder:
+            continue
+        end = ended.get(e.get("start_seq")) or {}
+        if not isinstance(end.get("exports"), list):
+            out.append({"action": e["action"], "at": e.get("at"), "disk": e.get("disk"), "volume": e.get("volume"),
+                        "output": folder, "ended": end.get("status"), "message": end.get("message")})
     return out
 
 
@@ -327,7 +414,7 @@ def _downloads(work: list[dict]) -> list[dict]:
         out.append({"action": e["action"], "at": e.get("at"), "build": e.get("build"), "disk": e.get("disk"),
                     "volume": e.get("volume") or q.get("volume"), "what": what, "stream": q.get("stream") or None,
                     "status": e.get("status"), "sha256": sent.get("sha256"), "size": sent.get("size"),
-                    "complete": sent.get("complete")})
+                    "complete": sent.get("complete"), "not_whole": sent.get("not_whole")})
     return out
 
 
@@ -385,7 +472,12 @@ def _md(value) -> str:
 def markdown(data: dict) -> str:
     r = data["record"]
     lines = [f"# Report sections drafted from the examination record: {_md(data['case'])}", "", f"> {data['draft']}",
-             "", "## The examination record", "",
+             ""]
+    noticed = warnings(data)
+    if noticed:
+        lines += ["**Before this draft is signed:**", ""] + [f"- **{said[0].upper()}{said[1:]}.**" for said in noticed] + [
+            "", "Each such copy is marked with why in the tables under \"Data copied\".", ""]
+    lines += ["## The examination record", "",
              f"- Record: {_md(r['path'])}, {r['lines']} lines; last line's SHA-256 {_md(r['last_hash'])}; the "
              f"whole record's SHA-384 {_md(r.get('record_sha384'))}. Compare these with the ones in your notes "
              f"(the SHA-384 equals the one `case close` gave only if no line was added since).",
@@ -430,7 +522,7 @@ def markdown(data: dict) -> str:
             line = b["seq"] + 1 if isinstance(b["seq"], int) else b["seq"]
             kind = _md(b["kind"]) + (" (deleted)" if b["deleted"] else "")
             lines.append(f"| {_md(line)} | {_md(b['at'])} | {_md(b['disk'])} | {_md(b['volume'])} | {_md(b['path'])} "
-                         f"| {kind} | {_md(b['size'])} | {_md(b['sha256'] or 'not taken')} "
+                         f"| {kind} | {_md(b['size'])} | {_md(b['sha256'] or 'not taken')}{' (' + _md(b['sha256_note']) + ')' if b.get('sha256_note') else ''} "
                          f"| {_md(b['written_by'] or 'the examiner')} |")
     lines.append("")
 
@@ -497,10 +589,21 @@ def markdown(data: dict) -> str:
               "3. SHA-256 is a cryptographic hash function (FIPS 180-4). No way is known to make other data with the "
               "SHA-256 of given data (second-preimage resistance), so, with the SHA-256 computed at copying kept in "
               "the manifest whose own SHA-256 the record holds, a copy whose SHA-256 is that value is taken to be the "
-              "same data.",
-              ""]
+              "same data."]
+    copies = data["copies"]
+    if copies["not_whole"]:
+        lines.append(f"4. {copies['not_whole']} of the {copies['copies']} copies listed below are not the whole files they "
+                     f"were copied from. Each is marked below with why. For these the SHA-256 is that of the data copied, "
+                     f"and is not the hash of the whole original file.")
+    lines.append("")
     if not data["exports"]:
         lines += ["The record names no export: there is no copied data to certify from it.", ""]
+    if data["exports_not_listed"]:
+        lines += ["**Exported in the GUI, and not listed or checked in this draft** (the record does not name their "
+                  "manifest: look at `cdexp-manifest.csv` in each folder before certifying any of its copies):", ""]
+        lines += [f"- {_md(e['at'])}, {_md(e['action'])}, {_md(e['disk'])}/{_md(e['volume'])}, into {_md(e['output'])}: "
+                  f"{_md(e['message'] or e['ended'] or 'no line says it ended')}" for e in data["exports_not_listed"]]
+        lines.append("")
     if data["downloads"]:
         lines += ["Downloaded through the GUI (no manifest: the program hashed the bytes it sent, but does not know "
                   "where the browser saved them; hash each saved copy and compare before certifying it):", "",
@@ -508,6 +611,8 @@ def markdown(data: dict) -> str:
         for d in data["downloads"][:200]:
             ended = ("yes" if d["complete"] else "**no: the copy is partial**" if d["complete"] is False else
                      "not recorded")
+            if d.get("not_whole"):
+                ended += f", **not the whole file: {_md(d['not_whole'])}**"
             if d["status"] not in (0, "0", 200, "200", "ok", None):
                 ended = f"**failed** ({_md(d['status'])})"
             lines.append(f"| {_md(d['at'])} | {_md(d['action'])} | {_md(d['disk'])} | {_md(d['volume'])} | "
@@ -532,14 +637,22 @@ def markdown(data: dict) -> str:
                   + ("" if x.get("complete") else f" **Not checked in full: {_md(x.get('problem') or 'not read')}; "
                                                     f"its copies are not certified by this draft.**")
                   + (f" **{x['not_exported']} file(s) the export could not copy** (manifest rows marked NOT EXPORTED)."
-                     if x.get("not_exported") else ""), ""]
+                     if x.get("not_exported") else "")
+                  + (f" **{x['not_whole']} of the {x['copies_checked']} copies are not the whole files they were copied "
+                     f"from**: each is marked below." if x["not_whole"] else "")
+                  + (f" Of {x['not_known_whole']} copies of deleted files it is not known whether they hold those files' "
+                     f"own bytes." if x["not_known_whole"] else ""), ""]
         if x["rows"]:
             lines += ["| Source | Volume | Path | Size | SHA-256 | Copy now |", "|---|---|---|---|---|---|"]
+            shown = _shown_rows(x["rows"])
             lines += [f"| {_md(row['source'])} | {_md(row['volume'])} | {_md(row['path'])} | {_md(row['size'])} | "
-                      f"{_md(row['sha256'])} | {row['copy']} |" for row in x["rows"][:200]]
-            if len(x["rows"]) + x.get("rows_unlisted", 0) > 200:
-                lines.append(f"| ... | | {len(x['rows']) + x.get('rows_unlisted', 0) - 200} more rows in the manifest, "
-                             f"each checked and counted above | | | |")
+                      f"{_md(row['sha256'])} | {_copy_now(row)} |" for row in shown]
+            more = len(x["rows"]) + x.get("rows_unlisted", 0) - len(shown)
+            unmarked = x["not_whole"] - sum(1 for row in shown if row.get("not_whole"))
+            if more:
+                lines.append(f"| ... | | {more} more rows in the manifest, each checked and counted above"
+                             + (f", **{unmarked} of them copies that are not the whole file** (the manifest says why)"
+                                if unmarked else "") + " | | | |")
             lines.append("")
     lines += ["[Signature, date, and the declaration under penalty of perjury that 28 U.S.C. 1746 or the "
               "jurisdiction's law requires.]", "",

@@ -241,6 +241,7 @@ A background index build or export.
 | `custody` | string | Finished `azure preserve`, `aws preserve` and `gcp preserve` jobs: the path of the chain-of-custody record |
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages |
 | `cut_short` | array of strings | Exports only, and only when there are any: up to 100 copies that were kept but are not whole files, since the archive they are in is cut short inside them, each with its manifest note (`/log.txt: CUT SHORT, not the whole file: ...`) |
+| `not_whole` | array of strings | Exports only, and only when there are any: up to 100 copies that are not the whole files they were copied from, each with why, as the manifest's `not_whole` column has it. Those in `cut_short` are among them, as is a deleted file whose clusters are in use again |
 | `incomplete`, `unreadable_dirs`, `unreadable_paths` | true, number, array of strings | Index builds that finished with gaps only: `status` is still `done`, but `unreadable_dirs` directories could not be listed (a remote read that kept failing after the retries, or damage), so what they hold is missing from the index; `unreadable_paths` names the first 20. Index again (`rebuild`) to try them again. |
 
 Index build progress comes from the build's own log lines. `progress` is set while a `N/M chunks`
@@ -390,7 +391,7 @@ these requests is recorded a second time as a `gui` line.
 | `DELETE /api/case/recent?dir=` | none | `200`, the list without that folder; the folder and its record are not touched. `400 bad_case`: no `dir` |
 | `POST /api/case/authority` | `{"text"}` (empty for none) | `200`, `GET /api/case`'s answer. `409 no_case` |
 | `GET /api/case/verify` | `dir` (default: the open case) | `200 {"record", "lines", "last_hash", "problems"}`. `404 no_record`, `409 no_case` with neither |
-| `GET /api/case/report` | `dir`, `format` (`md`, the default, or `json`) | `200 {"format", "verifies", "body", "name"}`: the draft as text, for the client to save. Nothing is written by the server |
+| `GET /api/case/report` | `dir`, `format` (`md`, the default, or `json`) | `200 {"format", "verifies", "body", "name", "warnings"}`: the draft as text, for the client to save. `warnings` is what stands at its top, as a list of sentences: the copies and downloads that are not whole files, those not known to be, the exports not checked; empty for none. Nothing is written by the server |
 | `GET /api/folders` | `path` (default: the home folder); `hidden=1` to list names that begin with a dot too (feature `folders-hidden`) | `200 {"path", "parent", "roots", "home", "folders", "cut", "has_record"}`: the names of the folders in one folder of the computer the server runs on (not files, not names starting with a dot, and on Windows not hidden system folders or junctions; at most 2,000, `cut` when there are more), `parent` null at a root, `roots` the drives on Windows, and whether an examination record is in it. `404 no_folder`, `403 no_access`, `400 bad_case` |
 | `POST /api/folders` | `{"path", "name"}` | `201`, the listing of `path` with `made`, the new folder's full path: one folder made inside `path`, private to the examiner as a case folder is (feature `folders-new`). `400 bad_name`: not one folder name (`/`, `\`, `:`, a control character, `.` or `..`, or over 255 characters); `400 bad_case`: `path` not a full path, or a file; `409 exists`: something is there already, never replaced |
 
@@ -1409,8 +1410,8 @@ The job then:
 
 It checks for cancellation before each file. Per-file failures are collected in `errors` and the
 export continues. On completion `message` is
-`Exported X of Y file(s) to FOLDER`, with `; N cut short, not the whole file(s) (first: ...)` appended if any copy is of
-a file whose archive is cut short inside it (all of them in `cut_short`), and `; N failed (first: ...)` if any failed.
+`Exported X of Y file(s) to FOLDER`, with `; N not the whole file(s) copied from (first: ...)` appended if any copy is
+not (up to 100 of them in `not_whole`; those whose archive is cut short inside them in `cut_short` too), and `; N failed (first: ...)` if any failed.
 
 Alternate data streams are exported with their files as `NAME[STREAM]` (unless `streams` is `false`), or alone with an
 item's `stream`.

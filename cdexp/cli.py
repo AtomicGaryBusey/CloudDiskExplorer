@@ -4781,14 +4781,15 @@ def _bookmark_item(args) -> dict:
         raise SystemExit("no case is open (cdexp case open DIR)")
     session = Session(args)
     row = session.entry(args.path)
-    sha256 = None
+    sha256, doubt = None, ""
     if args.hash:
         if row["kind"] != "file":
             raise SystemExit(f"{args.path} is a {row['kind']}: only a file's contents are hashed")
         from . import files
 
         sha256 = case.sha256_of(files.open_entry(session.volume, row)[0])
-    return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256)
+        doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256")
+    return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
 
 def _seal_passphrase(args, twice: bool = False) -> str:
@@ -4840,12 +4841,16 @@ def cmd_seal(args):
             if args.json:
                 print(json.dumps({"ok": result["ok"], "checks": [{"check": w, "held": h, "detail": d}
                                                                   for w, h, d in result["checks"]],
-                                  "statement": result.get("statement"), "timestamp": result.get("timestamp")},
+                                  "statement": result.get("statement"), "timestamp": result.get("timestamp"),
+                                  **({"not_whole": result["not_whole"]} if "not_whole" in result else {})},
                                  indent=1))
             else:
                 for what, held, detail in result["checks"]:
                     mark = "ok " if held else "-- " if held is None else "NOT"
                     print(f"{mark} {what}" + (f": {_printable(detail)}" if detail else ""))
+                if result.get("not_whole"):
+                    print(f"note: {result['not_whole']} of the manifest's copies are not the whole files they were copied "
+                          f"from (each one's row says why): the seal is of the manifest, and says nothing against that")
                 stamp = result["timestamp"]                   # the verifier's own findings, never the statement's
                 if stamp["present"] and stamp["established"]:
                     print(f"timestamp {_printable(stamp['time'] or '?')} by {_printable(stamp['authority'] or '?')}")
@@ -4899,7 +4904,8 @@ def cmd_case(args):
             with open(args.output, "x", encoding="utf-8") as fh:      # never over an earlier draft
                 fh.write(body + "\n")
             log(f"draft written to {args.output}" + ("" if data["record"]["verifies"] else
-                                                       "; the record does NOT verify (see the draft)"))
+                                                       "; the record does NOT verify (see the draft)")
+                + "".join(f"; {said}" for said in casereport.warnings(data)))
         else:
             print(body)
         return
@@ -4931,6 +4937,8 @@ def cmd_case(args):
                 head += f"  bookmark {shown('disk', item)} -v {shown('volume', item)} {shown('path', item)}"
                 if item.get("sha256"):
                     head += f"  sha256 {shown('sha256', item)}"
+                if item.get("sha256_note"):
+                    head += f" ({shown('sha256_note', item)})"
             if entry.get("written_by"):
                 head += f"  written by {shown('written_by')}"
             print(head)
@@ -5696,7 +5704,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if len(entries) > 1:
         log(f"prefetching {len(entries)} files")
         files.prefetch_entries(session.volume, session.disk, entries)
-    copied = cut = 0
+    copied = partial = 0
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
 
     def not_exported(entry, shown, reason):
@@ -5741,17 +5749,20 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             not_exported(entry, shown, f"{exc} (the partial copy was removed)")
             continue
         copied += 1
-        cut += bool(result.get("cut_short"))
         total += result["size"]
         times = manifest_times(entry, fs_type, zone)
-        write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
+        why = write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
                          result["sha256"], entry["deleted"], *times,
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
                          note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))],
-                  sha384=result.get("sha384"), recovery=files.deleted_clusters(session.volume, entry, stream),
-                  zeros=result.get("zeros"))
+                         sha384=result.get("sha384"), recovery=files.deleted_clusters(session.volume, entry, stream),
+                         zeros=result.get("zeros"), not_whole=result.get("not_whole", ""))
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
+        if why:
+            partial += 1
+            if not result.get("not_whole"):         # (else its note, above, has said it)
+                log(f"  note: {_printable(shown)}: {_printable(why)}")
         try:
             written = str(destination.relative_to(out_dir.resolve()))     # a renamed folder shows too (_CON\a.txt)
         except ValueError:
@@ -5778,9 +5789,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     manifest.close()
     seconds = time.perf_counter() - start
     log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
-    if cut:
-        log(f"warning: {cut} of them cut short, not the whole file(s): see the notes above (the manifest's notes say "
-            "CUT SHORT)")
+    if partial:
+        log(f"warning: {partial} of them not the whole file(s) copied from: see the notes above (each one's manifest row "
+            "says why)")
     if copied < len(targets):
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
@@ -9439,6 +9450,7 @@ def main(argv=None, prog: str = "cdexp"):
     from . import case
 
     files.EXPORTED.clear()
+    files.NOT_WHOLE.clear()
     OPENED.clear()
     open_before = {id(thing) for thing in LEFT_OPEN}   # a caller's own, opened before: not this command's
     status, start_seq = 2, None            # the examination record's (case.py): changed below as it ends
@@ -9498,7 +9510,7 @@ def main(argv=None, prog: str = "cdexp"):
         _warn_not_pinned(prog)
         _warn_failed_reads(prog, failed_before)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
-            exports = [case.manifest_summary(Path(p), n) for p, n in files.EXPORTED.items()]
+            exports = [case.manifest_summary(Path(p), n, files.NOT_WHOLE.get(p, 0)) for p, n in files.EXPORTED.items()]
             case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)
     if status:
         sys.exit(status)

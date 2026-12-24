@@ -164,7 +164,13 @@ def _carve(session, opts, log, job=None):
 
     opts.stop = job.cancel_requested if job is not None else None    # PhotoRec polled, and stopped on a cancel
     try:
-        return carve.run(session, opts, log, Path(opts.out))
+        result = carve.run(session, opts, log, Path(opts.out))
+        if job is not None:         # for the examination record (case.record_gui_job_end)
+            from ..case import manifest_summary
+
+            carved = result.summary.get("carved")
+            job.exports = [manifest_summary(Path(opts.out) / "cdexp-manifest.csv", carved)] if carved else []
+        return result
     except carve.CarveError as exc:
         if "the output folder changed" in str(exc):
             raise ApiError(409, scrub(str(exc)), "output_changed") from None
