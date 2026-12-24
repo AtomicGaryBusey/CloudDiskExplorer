@@ -669,3 +669,56 @@ def test_a_disk_image_whose_source_failed_is_not_said_to_be_none(env, monkeypatc
     monkeypatch.setattr(cli, "_open_container", failing)
     with pytest.raises(RemoteError, match="not known whether it is one"):
         cli.open_any(over)
+
+
+# -- marks of containers over a disk that is a disc and was partitioned ------------------------------------------------------
+
+MARKS = {"a pool of Storage Spaces": {0: b"SPACEDB "}, "MD 1.1": {0: b"\xfc\x4e\x2b\xa9\1\0\0\0"},
+         "MD 1.2": {4096: b"\xfc\x4e\x2b\xa9\1\0\0\0"}, "LVM": {512: b"LABELONE\1\0\0\0"},
+         "LUKS": {0: b"LUKS\xba\xbe\0\1"}, "LUKS 2": {0: b"LUKS\xba\xbe\0\2"}, "BitLocker": {3: b"-FVE-FS-"},
+         "ZFS": {131032: struct.pack("<Q", 0x0210DA7AB10C7A11)}, "APFS": {32: b"NXSB"},
+         "DDF": {-512: struct.pack(">I", 0xDE11DE11)}, "LDM": {6 * 512: b"PRIVHEAD"}, "swap": {4086: b"SWAPSPACE2"},
+         "nothing": {}}
+
+
+@pytest.mark.parametrize("name", list(MARKS))
+def test_a_mark_a_disc_and_a_gpt_copy_are_all_kept(name):
+    """Each may be read as the disk's use, or not: the list has the disc and the partitions, or says them."""
+    for zipped in (b"", _zipped()):
+        for iso in (b"", ISO[32 * K:120000]):
+            for gpt in (True, False):
+                data = bytearray(_gpt_disk(8 << 20))
+                data[:34 * 512] = bytes(34 * 512)
+                if not gpt:
+                    data[-33 * 512:] = bytes(33 * 512)
+                data[32 * K:32 * K + len(iso)] = iso
+                if zipped and gpt:                      # in the last 64 KiB, as a file of a partition
+                    data[-33 * 512 - len(zipped):-33 * 512] = zipped
+                elif zipped:
+                    data[-len(zipped):] = zipped
+                for at, mark in MARKS[name].items():
+                    at = at if at >= 0 else len(data) + at
+                    data[at:at + len(mark)] = mark
+                found = diskmod.volumes(_Unanswered(bytes(data)))
+                case = name, bool(zipped), bool(iso), gpt, [(v.label, v.description) for v in found]
+                assert not iso or any(v.tree == "rockridge" for v in found), case
+                assert not gpt or name == "DDF" or any(v.offset == 1 << 20 for v in found) or \
+                    "a GPT lists 1 partitions" in found[0].description, case
+                assert len({v.label for v in found}) == len(found), case
+
+
+def test_what_lies_beside_is_listed_after_a_gpt_copys_partitions(monkeypatch):
+    """Were volume 0 not taken for anything, its place goes to the partitions, not that of the disc or the ZIP."""
+    monkeypatch.setattr(diskmod, "_whole_disk_use", lambda _found: None)
+    data = bytearray(_gpt_disk(8 << 20))
+    data[:34 * 512] = bytes(34 * 512)
+    data[:8] = b"SPACEDB "
+    data[32 * K:120000] = ISO[32 * K:120000]
+    zipped = _zipped()
+    data[-33 * 512 - len(zipped):-33 * 512] = zipped
+    found = diskmod.volumes(_Unanswered(bytes(data)))
+    assert [(v.label, v.offset) for v in found[:2]] == [("0", 1 << 20), ("iso", 0)]
+    assert "an optical image's trees are here too" in found[0].description
+    data[32 * K:120000] = bytes(120000 - 32 * K)
+    found = diskmod.volumes(_Unanswered(bytes(data)))
+    assert [v.label for v in found] == ["0", "0:zip"] and "volume 0:zip" in found[0].description

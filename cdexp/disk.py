@@ -753,9 +753,12 @@ def _whole_disk_use(found: list) -> str | None:
     if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):
         return f"{kind or 'a file system'} on the whole disk"
     from .mdraid import is_md
+    from .spaces import is_member
 
     if is_md(whole.fh):
         return "a Linux MD RAID member"
+    if is_member(whole.fh):
+        return "a Storage Spaces member"
     return "an LVM physical volume" if _is_lvm_pv(whole.fh) else None
 
 
@@ -1034,18 +1037,21 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         if listed:
             read = gptcheck.said(copies) if copies.backup else f"read from a GPT at byte {table.offset}"
             result[0].description += _earlier_gpt(listed, "what the disk starts with", read)
-    if said_beside:
-        result[0].description += said_beside
+    said_first = said_beside
+    if result:
         result[0].fh.cdexp_no_udf = bare        # the UDF found on it is the one listed beside it
-        result.extend(beside)
     if zipped:
         from .archive.tail import ZIP_LABEL
 
-        result[0].description += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {ZIP_LABEL})"
-        result.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
+        said_first += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {ZIP_LABEL})"
+        beside.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
                              "zip archive near the end of the image: a file of volume 0, or what is left of one",
                              SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip",
                              beside=True))
+    if result:
+        result[0].description += said_first
+        result += beside
+        said_first, beside = "", []             # else the disk's partitions come first, from a GPT copy
     from . import disklabel, partsaid
 
     # What the table names and is not listed yet, after the volumes that are: a number is what an index hangs on
@@ -1098,6 +1104,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result.extend(_md_volumes(vol, SubFile(disk, part.offset, part.size)))
         result.extend(_ldm_volumes(vol, _type_text(part.type), SubFile(disk, 0, disk.size)))
 
+    if result:
+        result[0].description += said_first
+    result += beside
     if detect:
         for vol in result:
             _detect_listed(vol)
