@@ -22,6 +22,7 @@ from ..ops import (COMPAT_HAS_JOURNAL, EXT_DELETED_COLUMNS, EXT_JOURNAL_COLUMNS,
 WHILE_FREE = "(they may still have been overwritten while free)"
 FREE_NOW = f"free now {WHILE_FREE}"
 XFS_FREED_ENTRY = "perhaps an earlier file with this number"        # a name whose file is not known (xfs-log, xfs-deleted)
+EXT_SLACK_BASIS = "by the inode number only: a name can be an earlier file's with this number"     # ext-deleted's names_now
 FREE_USED_AGAIN = "free now, but used again later in the "         # log or journal (as metadata: ...)
 
 
@@ -2253,7 +2254,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                    "unread_bytes": unread_in_runs(session, runs) if runs else None, **kind, "sha256": digest,
                    "earlier_file": None,
                    "names_now": json.dumps(list(dict.fromkeys(now_names[number])), ensure_ascii=False)
-                   if now_names.get(number) else None, "earlier_files_count": len(others), "held_now_by": holder,
+                   if now_names.get(number) else None,
+                   "names_now_basis": EXT_SLACK_BASIS if now_names.get(number) else None, "earlier_files_count": len(others), "held_now_by": holder,
                    # with the inode number, which file a row is (the MCP server's round r1225)
                    "generation": now["generation"]}
             if others:      # the inodes with most earlier files, named in a note, so a churning path can be left out

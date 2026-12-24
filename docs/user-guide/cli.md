@@ -6227,7 +6227,7 @@ one before this inode's file: live in the last journal copy before this file was
 1177372 and 1177379 (gcc's temporaries) give `ofs-lib.c` and `ofs-lib.so`, the exploit's files, deleted at 11:04:43. Where the journal heard no name at all and one deleted
 entry in a live directory's slack names the inode (`names_now`, as `ls` shows it), that name is given, with
 `likely_basis` `only-name-in-slack-now` and `parent_dir` its directory: such an entry keeps no time, so an earlier
-file of the same inode number could have had it. `--name GLOB` (repeatable, any case) keeps only the inodes one of
+file of the same inode number could have had it. A row with `names_now` says so in `names_now_basis`. `--name GLOB` (repeatable, any case) keeps only the inodes one of
 whose names (`likely_name`, `names`, `names_now`) matches; the scan is the same. For example: on the OSDFCon 2019 webserver, `ofs-lib.c` and
 `ofs-lib.so` (the exploit's) are in `names` of inodes that gcc's temporaries reused a minute later. There this names
 90 files by the only-name rule (dpkg's `.dpkg-tmp` files, PHP's session files) and 9 by the creation time (gcc's and

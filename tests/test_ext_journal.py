@@ -783,6 +783,7 @@ def test_names_left_in_the_live_directories_slack(tmp_path):
     result = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None)
     row = next(r for r in list(result.rows) if r["inode"] == facts["inode"])
     assert json.loads(row["names_now"]) == ["/home/alice/notes.txt"]
+    assert row["names_now_basis"] == "by the inode number only: a name can be an earlier file's with this number"
     assert (row["likely_name"], row["likely_basis"], row["parent_dir"]) == (
         "notes.txt", "only-name-in-slack-now", "/home/alice")
     assert "keeps no time" in row["likely_from"]
