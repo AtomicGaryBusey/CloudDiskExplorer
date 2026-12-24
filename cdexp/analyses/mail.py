@@ -8,7 +8,11 @@ from .. import cli
 from .. import registry
 from collections import Counter
 import argparse
+import re
 from ..ops import (MAIL_COLUMNS, MAIL_DIFF_COLUMNS, MATCH_SECONDS, MAX_ADDRESS_TEXT, MAX_MAIL_DIFF_MESSAGES, MAX_OE_ACCOUNTS, MAX_STORES_SUMMARISED, OE_ACCOUNTS, OE_ADDRESS_VALUES, Result, UNREAD_MAIL, _mail_address, _ns_text, _search_person, _simple_result)
+
+
+MAPI_STORE = re.compile(r"mapi[0-9]{0,4}", re.IGNORECASE)     # an indexed Outlook item's store: mapi15, mapi16, ...
 
 
 def _oe_accounts(session, user: str | None, cache: dict, problems: list) -> tuple[set, str | None]:
@@ -52,36 +56,67 @@ def _oe_accounts(session, user: str | None, cache: dict, problems: list) -> tupl
 
 
 def _indexed_messages(session, log) -> dict:
-    """Outlook's messages in Windows Search's index on this volume (winsearch.DEFAULT; mapi15 items), each with the
-    attachment items under it: {"path": the database, "messages": [...]}, or no messages when there is none."""
+    """Outlook's messages in Windows Search's index on this volume: Windows.edb, or Windows 11's Windows.db (both, where
+    an upgrade left both; the items whose store is mapi15, mapi16, ...), each with its `database` and the attachment
+    items under it. {"path": the databases read, None where there is none, "messages": [...], "other": kinds counted,
+    "notes": which were looked at, and what of them was not read}."""
     from .. import files, winsearch
 
-    row = next((e for e in session.index.lookup_all(winsearch.DEFAULT, case_insensitive=session.case_insensitive)
-                if e["kind"] == "file" and not e["deleted"]), None)
-    if row is None:
-        return {"path": None, "messages": []}
-    log("reading Windows Search's index to cross-reference recovered messages")
-    messages, attached, other = [], {}, Counter()
+    messages, other, read, notes, gone = [], Counter(), [], [], []
+    for place in (winsearch.DEFAULT, winsearch.DEFAULT_SQLITE):
+        rows = [e for e in session.index.lookup_all(place, case_insensitive=session.case_insensitive)
+                if e["kind"] == "file"]
+        row = next((e for e in rows if not e["deleted"]), None)
+        if row is None:
+            gone += [cli._printable(e["path"]) for e in rows[:1]]
+            continue
+        path, attached, told, held = row["path"], {}, [], []
+        log(f"reading Windows Search's index ({cli._printable(path)}) to compare Outlook's messages with")
+        items = 0
+        try:
+            for item in winsearch.read_entry(files, session.volume, session.index, row, told):
+                items += 1
+                url = item["url"] or ""
+                if not MAPI_STORE.fullmatch(item["store"] or ""):
+                    continue
+                if "/at=" in url:
+                    attached.setdefault(url.split("/at=", 1)[0], []).append(item)
+                elif item["sent"] is not None or item["received"] is not None:
+                    held.append(item)
+                elif (item["item_type"] or "") != "Outlook Folder":
+                    # Outlook items of other kinds (appointments, contacts, tasks, notes): counted, as `mail` lists
+                    # messages only (the cdexp MCP server's round 31)
+                    other[cli._printable(item["item_type"] or "(no type)")[:80]] += 1
+        except Exception as exc:
+            told.append(f"{f'read only to its item {items}' if items else 'not read'}: "
+                        f"{cli._printable(str(exc))[:200]}")
+        for item in held:
+            item["attached"] = attached.get(item["url"] or "", [])
+            item["database"] = path
+        if items or not any(t.startswith("not read: ") for t in told):
+            read.append(path)
+            messages += held
+            notes.append(f"Windows Search's index looked at: {cli._printable(path)}, {items} item(s), {len(held)} of them "
+                         f"Outlook messages")
+        notes += [f"Windows Search's index {cli._printable(path)}: {cli._printable(t)}" for t in told]
+    if not notes:
+        notes.append("Windows Search's index: none found (Windows.edb, or Windows 11's Windows.db, in "
+                     + winsearch.DEFAULT.rsplit("/", 1)[0] + ")"
+                     + (f", but a deleted entry, not read here: {', '.join(gone)}" if gone else "")
+                     + ", so no message was compared with it")
+    return {"path": ", ".join(read) or None, "messages": messages, "other": dict(other.most_common(20)), "notes": notes}
+
+
+def _index_there(session) -> str | None:
+    """The paths of the volume's Windows Search databases, in words, or None."""
+    from .. import winsearch
+
     try:
-        fh, _, _ = files.open_entry(session.volume, row)
-        for item in winsearch.read(fh, []):
-            url = item["url"] or ""
-            if (item["store"] or "").lower() != "mapi15":
-                continue
-            if "/at=" in url:
-                attached.setdefault(url.split("/at=", 1)[0], []).append(item)
-            elif item["sent"] is not None or item["received"] is not None:
-                messages.append(item)
-            elif (item["item_type"] or "") != "Outlook Folder":
-                # Outlook items of other kinds (appointments, contacts, tasks, notes): counted, as `mail` lists
-                # messages only (the cdexp MCP server's round 31)
-                other[cli._printable(item["item_type"] or "(no type)")[:80]] += 1
-    except Exception as exc:
-        log(f"Windows Search's index could not be read: {cli._printable(str(exc))[:200]}")
-        return {"path": row["path"], "messages": [], "other": {}}
-    for item in messages:
-        item["attached"] = attached.get(item["url"] or "", [])
-    return {"path": row["path"], "messages": messages, "other": dict(other.most_common(20))}
+        return ", ".join(cli._printable(e["path"]) for place in (winsearch.DEFAULT, winsearch.DEFAULT_SQLITE)
+                         for e in session.index.lookup_all(place, case_insensitive=session.case_insensitive)[:1]
+                         if e["kind"] == "file" and not e["deleted"]) or None
+    except Exception:
+        return None
 
 
 def _indexed_only(session, outlook: dict, indexed: dict, log) -> list | None:
@@ -91,7 +126,9 @@ def _indexed_only(session, outlook: dict, indexed: dict, log) -> list | None:
         try:
             indexed.update(_indexed_messages(session, log))
         except Exception as exc:           # never at the cost of the messages
-            log(f"Windows Search's index not compared: {cli._printable(str(exc))[:200]}")
+            said = f"Windows Search's index not compared: {cli._printable(str(exc))[:200]}"
+            log(said)
+            indexed.update(path=None, messages=[], notes=[said])
             return None
     if not indexed.get("path"):
         return None
@@ -150,8 +187,9 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
         try:
             indexed.update(_indexed_messages(session, log))
         except Exception as exc:           # never at the cost of the messages: they are listed without it
-            log(f"Windows Search's index not cross-referenced: {cli._printable(str(exc))[:200]}")
-            indexed.update(path=None, messages=[])
+            said = f"Windows Search's index not cross-referenced: {cli._printable(str(exc))[:200]}"
+            log(said)
+            indexed.update(path=None, messages=[], notes=[said])
     window = MATCH_SECONDS * 1_000_000_000
 
     def near(a, b):
@@ -204,7 +242,7 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
             if filled:
                 m["filled_from_index"] = filled
             m["note"] = (m.get("note") or "") + (
-                f"; Windows Search's index ({indexed['path']}, item {item['doc_id']}, indexed "
+                f"; Windows Search's index ({item.get('database') or indexed['path']}, item {item['doc_id']}, indexed "
                 f"{_ns_text(item['indexed'])}) holds a message with this subject and the same "
                 f"{'sent' if sent else 'received'} time (within {MATCH_SECONDS} s): "
                 + ", ".join(filter(None, said))
@@ -493,7 +531,7 @@ def run_mail(session, opts, log) -> Result:
                         continue        # --message: an index-only row is listed only when it is the one asked for
                     if wanted:
                         matched.add(str(item.get("url")))
-                    yield _indexed_only_row(indexed["path"], item)
+                    yield _indexed_only_row(item.get("database") or indexed["path"], item)
                 if only:
                     result.notes.append(
                         f"Windows Search's index ({cli._printable(indexed['path'])}) holds {len(only)} Outlook "
@@ -507,7 +545,13 @@ def run_mail(session, opts, log) -> Result:
                         f"Windows Search's index also holds {sum(other.values())} Outlook item(s) of other kinds, "
                         f"which mail does not list and so cannot compare with the stores: "
                         + ", ".join(f"{kind} {n}" for kind, n in other.items())
-                        + ". `cdexp search-index --store mapi15` lists them")
+                        + ". `cdexp search-index` lists them")
+        if indexed:
+            result.summary["search_index"] = indexed.get("path")
+            result.notes.extend(indexed.get("notes") or [])
+        elif unasked := _index_there(session):
+            result.notes.append(f"Windows Search's index not looked at, as no Outlook message is listed to compare with it: "
+                                f"{unasked}. `cdexp search-index` lists the messages it holds")
         if wanted:     # after the index's rows, which can be asked for too
             result.summary["messages_asked"] = sorted(wanted)
             result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "

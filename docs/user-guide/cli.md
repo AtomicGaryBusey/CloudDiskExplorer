@@ -4736,7 +4736,8 @@ body with its links), "Watch out!" (spy to iaman, Inbox), and replies to "Last r
 and "Good job, buddy." (whose subnode block was written over), each with its recipients' addresses.
 
 When a message is recovered, `mail` also reads Windows Search's index on the same volume
-(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, as `search-index` does) and looks for an
+(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, and `Windows.db` there on Windows 11, as
+`search-index` does; both, where an upgrade left both) and looks for an
 Outlook message with the same subject and the same sent time (or received time), within 1 s. The note then names
 that item and what the index says of it: its folder when indexed, sender, recipients, attachments with their sizes,
 and its indexed text where the recovered body is gone. What the recovered message lost is filled from that item: `to`
@@ -4749,7 +4750,11 @@ When the volume holds Outlook stores and Windows Search's index, the Outlook mes
 in the stores (by subject and sent or received time) are listed too, last: messages indexed from a store since gone,
 or from parts of these stores not read. Each such row's `store` is the index's path, its `note` starts "only in
 Windows Search's index", `filled_from_index` is `every field (only in the index)`, and its fields are the index's (sender, recipients, folder as indexed, sent and received
-times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). On the
+times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). Notes
+name each index looked at, with its items and Outlook messages, and what of it was not read; or say that none was found,
+or that one is there and was not looked at because no Outlook message is listed to compare with it.
+`summary.search_index` is the path of the index read, empty for none; `indexed_only` is there only when one was. The
+reading of `Windows.db` is checked on databases built by the tests only, not on one Windows 11 wrote. On the
 Data Leakage PC that is one, "RE: Last request" from spy, sent 2015-03-24 13:33:45 UTC, indexed from the Inbox ("No
 problem. U can directly deliver storage devices..."), which the OST no longer holds; `search-index` gives all the index
 holds of it. With `--message`, every message of the stores is still compared, and an index-only row is listed only
