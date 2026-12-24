@@ -6004,7 +6004,7 @@ there are (the index has them as the checkpoint does, or not at all).
 | `unread_bytes` | how many of its bytes are not read (no block address for them) |
 | `state`, `node_id`, `parent_inode`, `copies`, `inode_block` | why it is listed, its node ID, its folder's, how many copies were found, and the block of the copy used |
 | `modified`, `changed`, `accessed`, `created` | the copy's times (`created` with extra attributes, as Android uses) |
-| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name. It begins `only zeros` where all of the data was read (for the SHA-256) and is zeros: F2FS discards a deleted file's blocks by default, and an SSD then gives zeros for them, whatever they held |
+| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name. It begins `only zeros` where all of the data was read (for the SHA-256) and is zeros: F2FS discards a deleted file's blocks by default, and an SSD then gives zeros for them, whatever they held. Of a compressed file it says how much is in compressed clusters, and `not read: ...` when one no longer decompresses: such a file has no `sha256` |
 | `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
 | `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |

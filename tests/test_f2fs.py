@@ -288,6 +288,22 @@ def test_a_damaged_cluster_is_an_error_not_wrong_bytes():
         fs.open(fs.entry(entry.ref)).read()
 
 
+@pytest.mark.parametrize("damage, said", [
+    (bytes(4096), "its blocks hold only zeros"),
+    (struct.pack("<I", 0), "it gives 0 bytes of the cluster's 16384"),
+    (struct.pack("<I", 9), "it gives 8 bytes of the cluster's 16384")])
+def test_a_cluster_that_ends_early_is_an_error_not_zeros(damage, said):
+    """Linux 6.8 gives an I/O error for each (tests/linuxvm: f2fs-cluster); LZ4 data that ended early read as zeros."""
+    data, entry, at = _compressed_copy()
+    if len(damage) == 4 and damage[0]:
+        data[at + 24] = 0x80                                  # a token of 8 literals, and its match's cut off
+    data[at:at + len(damage)] = damage
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    fs.entries()
+    with pytest.raises(F2fsError, match=said):
+        fs.open(fs.entry(entry.ref)).read()
+
+
 def test_lzo_streams_cannot_reach_outside_or_grow_past_the_cluster():
     from cdexp.f2fs import lzo1x
 

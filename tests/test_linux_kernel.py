@@ -515,6 +515,31 @@ def test_deleted_f2fs_files_whose_blocks_were_discarded_are_said_to_read_as_zero
     assert rows["/tiny"]["data"] == "inline: held in the inode copy"
 
 
+def test_a_deleted_compressed_f2fs_file_is_not_called_inline_and_one_that_no_longer_decompresses_is_said(
+        analysis, tmp_path, capsys):
+    from cdexp import cli
+    from cdexp.f2fs import BLOCK, F2fsFS, _Cluster
+
+    rows, data = analysis("f2fs-discarded", "f2fs-deleted")
+    row = next(r for r in rows if r["path"] == "/packed/lines")
+    text = b"".join(b"line %07d\n" % n for n in range(200_000 // 13 + 1))[:200_000]
+    assert row["sha256"] == hashlib.sha256(text).hexdigest() and row["live_overlap"] is False
+    assert row["data"] == ("200000 of 200000 bytes named by the inode copy and the nodes still its own (196608 in "
+                           "compressed clusters, whose blocks data_runs leave out)")
+    fs = F2fsFS(io.BytesIO(data))
+    item = next(i for i in fs.history() if i["nid"] == row["node_id"])
+    cluster = [p[3] for p in fs.history_pieces(item)[0] if isinstance(p[3], _Cluster)][3]
+    trimmed = bytearray(data)
+    for block in cluster.blocks:
+        trimmed[block * BLOCK:(block + 1) * BLOCK] = bytes(BLOCK)
+    (tmp_path / "trimmed.img").write_bytes(trimmed)
+    capsys.readouterr()
+    cli.main(["f2fs-deleted", str(tmp_path / "trimmed.img"), "--format", "json"])
+    rows = {r["path"]: r for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert len(rows) == 3 and rows["/packed/lines"]["sha256"] is None
+    assert "; not read: inode 5, the cluster at byte 49152: its blocks hold only zeros" in rows["/packed/lines"]["data"]
+
+
 def test_a_deleted_reiserfs_file_whose_blocks_are_zeros_is_said_to(analysis, tmp_path, capsys):
     from cdexp import cli
 

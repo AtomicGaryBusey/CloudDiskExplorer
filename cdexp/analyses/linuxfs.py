@@ -1150,7 +1150,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
     import stat as statmod
 
     from .. import filetype
-    from ..f2fs import F2fsFS
+    from ..f2fs import BLOCK, F2fsError, F2fsFS, _Cluster
 
     if session.volume.fs_type != "f2fs" or not isinstance(session.volume.fs, F2fsFS):
         raise SystemExit("f2fs-deleted works on F2FS volumes only")
@@ -1186,30 +1186,36 @@ def run_f2fs_deleted(session, opts, log) -> Result:
             pieces, notes = fs.history_pieces(item)
             size = ino["size"] if kind in ("file", "symlink") else 0
             runs, data_map, complete = _run_columns(pieces, size)
+            clusters = [p for p in pieces if isinstance(p[3], _Cluster)]
             if kind not in ("file", "symlink"):
                 data = None
-            elif pieces and pieces[0][3] is not None:
+            elif pieces and isinstance(pieces[0][3], bytes):
                 data = "inline: held in the inode copy"
             elif not size:
                 data = "empty"
             else:
-                held = sum(n for _, n in runs)
+                packed = sum(max(0, min(n, size - start)) for start, n, _, _ in clusters)
+                held = sum(n for _, n in runs) + packed
                 data = (f"{held} of {size} bytes named by the inode copy and the nodes still its own"
+                        + (f" ({packed} in compressed clusters, whose blocks data_runs leave out)" if packed else "")
                         + (f" ({len(notes)} node(s) freed or reused: their part is unknown)" if notes else ""))
                 unknown += bool(notes)
-            overlap = any(overlaps(a, n) for a, n in runs) if runs else None
-            again_by = reused_by(item) if runs else None
+            held_in = runs + [(b * BLOCK, BLOCK) for p in clusters for b in p[3].blocks]
+            overlap = any(overlaps(a, n) for a, n in held_in) if held_in else None
+            again_by = reused_by(item) if held_in else None
             kinds = {"file_type": None, "type_mismatch": None}
             digest = None
             if kind == "file" and size and pieces:
-                read = _pieces_reader(fs, pieces, size)
-                kinds = filetype.describe(item["name"], read, size)
                 # none where the bytes there are something else's, or part of the file is not known: as in ext-deleted.
                 # A live file's earlier version shares the blocks not written since: those are its own
                 other = again_by or overlap and item["state"].startswith("deleted")
-                if hashing and not (other or notes) and size <= budget["bytes"]:
-                    budget["bytes"] -= size
-                    digest, data = _hash_deleted(fs.read_pieces(pieces, size), data, bool(runs))
+                try:
+                    kinds = filetype.describe(item["name"], _pieces_reader(fs, pieces, size), size)
+                    if hashing and not (other or notes) and size <= budget["bytes"]:
+                        budget["bytes"] -= size
+                        digest, data = _hash_deleted(fs.read_pieces(pieces, size), data, bool(runs))
+                except F2fsError as exc:            # a compressed cluster whose blocks hold something else now, or zeros
+                    data += f"; not read: {exc}"
             parent = item["parent_path"]
             path = (f"{parent.rstrip('/')}/{item['name']}" if parent is not None
                     else f"(folder inode {ino['parent']})/{item['name']}")
