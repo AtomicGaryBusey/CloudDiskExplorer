@@ -1698,6 +1698,9 @@ shows. There is no such note when the volume was unmounted cleanly or has no jou
 is in place already, `volinfo` alone says that. With `data=journal`, ext4 logs contents too: the note then says that a
 file whose size and times are right can have older contents.
 
+To see such a volume as Linux would show it, keep the image as it is, mount a second copy of it in Linux, which replays
+the journal, and examine both: each can list files that the other does not.
+
 [`xfs-log`](#xfs-log) and [`ext-journal`](#ext-journal) list what the journal holds. Files listed here that Linux would
 no longer show after its replay are evidence and stay listed.
 

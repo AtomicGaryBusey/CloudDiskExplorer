@@ -29,6 +29,7 @@ import hashlib
 import struct
 
 from .bounded import Table
+from .unread import answered, unanswered
 
 MAX_BLOCKS = 1 << 18              # blocks and inodes compared, at most (each kept as two numbers)
 MAX_CHUNKS = 1 << 18              # 128-byte pieces compared by their contents (32 MiB of log)
@@ -73,8 +74,11 @@ def read(volume) -> Pending | None:
     if reader is None:
         return None
     try:
-        return reader(volume.fs)
+        with answered():                # also where a reader inside took the failed read for damage
+            return reader(volume.fs)
     except Exception as exc:            # a damaged journal: that is the answer, never the end of the caller's work
+        if unanswered(exc) is not None:     # the source is gone: nothing is known of the journal, and an index must
+            raise                           # not keep that as what the volume holds
         return Pending("unknown", f"it could not be read ({type(exc).__name__}: {str(exc)[:200]})")
 
 

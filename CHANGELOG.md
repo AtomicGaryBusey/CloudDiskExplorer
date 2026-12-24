@@ -5,6 +5,18 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Journals that were not replayed (2026-12-23)
+
+- **Fixed, can hide evidence:** cdexp said nothing when an XFS volume's log was not replayed. After a crash or a pulled plug most
+  files can be missing from the listing (on 65 of 100 test volumes at least 9 in 10). `volinfo` and the index now say so, with
+  figures. ext4's note has figures too.
+- **What to do** until cdexp can show such a volume replayed: keep the image as it is, mount a second copy of it in Linux, which
+  replays the journal, and examine both. Each can list files the other does not.
+- **Added:** problems noted while indexing are shown by `info` and the GUI's volume list, counted by `ls`, `find`, `cp` and
+  `collect`, and written in the export manifest.
+- **Fixed, can hide evidence:** `xfs-log` lost the record that goes round the log's end, and did not know freed blocks as cancelled.
+- **Changed:** ext and XFS volumes are indexed again when they are next opened.
+
 ### Crafted input that takes long, and packages (2026-12-23)
 
 - **Fixed:** `clock-changes` and browser history no longer take quadratic time on crafted input. Their results are the same.

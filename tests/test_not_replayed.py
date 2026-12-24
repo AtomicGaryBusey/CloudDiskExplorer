@@ -414,3 +414,36 @@ def test_the_volume_list_and_an_export_of_the_gui_say_it(cut_disk, tmp_path, ser
     with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as f:
         notes = [row["notes"] for row in csv.DictReader(f)]
     assert volume["problems"][0] in notes[0] and all("1 problem noted" in n for n in notes)
+
+
+@pytest.mark.parametrize("name", ["xfs-cut", "ext4-cut"])
+def test_a_source_that_does_not_answer_is_no_damaged_journal(name, monkeypatch):
+    """An index that kept "could not be read" would say it for good, of a volume that is whole. Damage stays a note."""
+    from cdexp.blob import RemoteError
+
+    volume = _open(name)
+
+    def fails(exc):
+        def read(_fs):
+            raise ValueError("a parser's own words") from exc
+        monkeypatch.setattr(N, "_xfs" if name.startswith("xfs") else "_ext", read)
+
+    fails(RemoteError("no answer"))
+    with pytest.raises(ValueError):
+        N.read(volume)
+    with pytest.raises(ValueError):
+        N.problems(volume)
+    fails(OSError(5, "Input/output error"))
+    assert N.read(volume).state == "unknown" and "could not be read" in N.problems(volume)[0]
+
+
+def test_a_failed_read_taken_for_damage_inside_is_not(monkeypatch):
+    from cdexp import unread
+    from cdexp.blob import RemoteError
+
+    def swallows(_fs):
+        unread.met(RemoteError("no answer"))
+        return N.Pending()
+    monkeypatch.setattr(N, "_xfs", swallows)
+    with pytest.raises(RemoteError):
+        N.read(_open("xfs-cut"))

@@ -379,6 +379,10 @@ text) had these already. Left:
 ## Left by the swarm's work of 2026-12-23
 
 - [ ] **High:** a second view of a volume with its journal replayed in memory (XFS, ext4), beside the view as it lies.
+  Design (ZGX, 2026-12-23): a volume of its own, `0@replayed`, only where something is pending, with its own index and its label in
+  every manifest row. Volume 0 stays the default. A map in memory (at most 262,144 blocks) from block to its last logged copy;
+  above that, or with a damaged or external log, no view and the reason. Order: ext, XFS v5, v4, fast commits. Test: the 340
+  volumes against Linux after its replay.
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
