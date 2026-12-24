@@ -5,16 +5,18 @@ read, the part is named with the reason, and nothing takes its place. The images
 import errno
 import gzip
 import io
+import json
 import lzma
 import plistlib
 import struct
 import tarfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from cdexp import cli, disk, gptcheck, qcow, udif, unread, vdi, vhdx
+from cdexp import cli, disk, diskcheck, gptcheck, qcow, udif, unread, vdi, vhdx
 from cdexp.blob import RemoteError
 from cdexp.unread import Lost, Soft
 from test_gptcheck import _gpt
@@ -272,6 +274,116 @@ def test_a_place_that_cannot_be_read_is_no_answer_about_the_others(name):
     make, at, (label, kind), said = ONE_OF_SEVERAL[name]
     volume = next(v for v in disk.volumes(Damaged(make(), at, at + 512)) if v.label == label)
     assert volume.fs_type == kind and said in volume.description, volume.description
+
+
+# -- check-disk ----------------------------------------------------------------------------------------------------
+
+def _check(source) -> tuple[dict, str, list]:
+    from cdexp import ops
+
+    result = ops.run_check_disk(source, SimpleNamespace(extract=None, extract_all=False), lambda _: None)
+    return json.loads("".join(result.render("json"))), \
+        "".join(result.render("txt")), result.notes
+
+
+@pytest.mark.parametrize("name", FORMATS)
+def test_check_disk_reads_what_is_not_damaged(name, tmp_path, env, capsys):  # noqa: F811
+    """`cdexp check-disk` ended at the error of the first damaged cluster."""
+    make, _, reason = FORMATS[name]
+    path = tmp_path / f"disk.{name}"
+    path.write_bytes(make(4 * MB - 1))
+    cli.main(["check-disk", str(path), "--json"])
+    report = json.loads(capsys.readouterr().out)
+    [row] = [r for r in report["regions"] if r["what"].startswith("not readable: ")]
+    size = 65536 if name == "qcow2" else MB
+    assert (row["offset"], row["length"], row["nonzero"], row["finding"]) == (4 * MB - size, size, None, True)
+    assert reason in row["what"] and "MBR" in [r["what"] for r in report["regions"]]
+    assert report["not readable"].startswith(f"1 region(s), {size} bytes") and report["unexplained"].startswith("1 " if name == "qcow2" else "0 ")
+    assert report["written outside partitions"] == sum(
+        r["length"] for r in report["regions"] if r is not row and r["what"] != "written, all zeros")
+    left = report["unpartitioned bytes"] - report["written outside partitions"] - size
+    assert report["outside partitions, the rest"].startswith(f"{left} bytes read as zeros")
+    cli.main(["check-disk", str(path)])
+    said = capsys.readouterr()
+    assert f"! {4 * MB - size:>16} +{size}" in said.out and "not readable: 1 region(s)" in said.out
+
+
+def _planted() -> bytes:
+    """The MBR disk with things written outside its partitions: a boot loader of 9 sectors, noise, a fill, a list."""
+    data = bytearray(DISKS["mbr"]())
+    core = bytearray(b"\x52" * 512)
+    core[500:512] = struct.pack("<QHH", 2, 8, 0x820)
+    data[512:1024] = core
+    data[1024:1024 + 8 * 512] = bytes(n % 251 + 1 for n in range(8 * 512))
+    data[64 * 512:80 * 512] = bytes(n * 7 % 253 + 1 for n in range(16 * 512))
+    data[100 * 512:110 * 512] = b"\xcc\x33" * 2560
+    return bytes(data)
+
+
+def _sectors(rows: list) -> dict:
+    return {at: r["what"] for r in rows for at in range(r["offset"], r["offset"] + r["length"], 512)
+            if r["what"] != "written, all zeros"}
+
+
+def test_check_disk_loses_only_the_damaged_sectors_wherever_they_are():
+    data = _planted()
+    sound, _, _ = _check(Damaged(data))
+    want, outside = _sectors(sound["regions"]), sound["unpartitioned bytes"]
+    assert "GRUB" in want[1024] and "unexplained" == want[64 * 512] and "short byte pattern" in want[100 * 512]
+    for start in (512, 1024, 3 * 512, 60 * 512, 64 * 512, 70 * 512, 79 * 512, 105 * 512, 200 * 512):
+        for length in (1, 512, 5 * 512):
+            lost = range(start, start + length, 512)
+            report, text, notes = _check(Damaged(data, start, start + length))
+            got = _sectors(report["regions"])
+            assert all(got[at] == "not readable: a damaged cluster" for at in lost), (start, length)
+            # with the boot loader's first sector its list of sectors is gone: the rest is data nothing explains
+            assert {at: what for at, what in got.items() if at not in lost} == \
+                {at: "unexplained" if start == 512 and "GRUB" in what else what for at, what in want.items()
+                 if at not in lost}, (start, length)
+            size = 512 * len(lost)
+            rest = report["outside partitions, the rest"].split()[0]
+            assert int(rest) + size + report["written outside partitions"] == outside == report["unpartitioned bytes"]
+            assert f"{size} bytes outside partitions" in text and any(f"{size} bytes" in note for note in notes)
+
+
+def test_check_disk_says_a_first_sector_that_cannot_be_read():
+    data = _planted()
+    first = disk.volumes(Damaged(data), detect=False)[0].offset
+    report, text, _ = _check(Damaged(data, first, first + 512))
+    assert report["not readable in a volume"] == f"512 bytes at byte {first} (a damaged cluster)" and \
+        "not readable in a volume: 512 bytes" in text and "not readable" not in report
+    report, _, notes = _check(Damaged(data, 0, 512))
+    assert "512 bytes at byte 0" in json.dumps(report) and any("could not" in n for n in notes)
+
+
+def test_a_large_missing_part_is_not_asked_for_sector_by_sector():
+    data = bytes(b"\x01" * (40 * MB))
+    image = Damaged(data, 5 * MB + 512, 30 * MB - 512)
+    reads = []
+    image.read = lambda n=-1: reads.append(n) or Damaged.read(image, n)
+    runs = [(start, end, bool(why)) for start, end, _, why in diskcheck._pieces(image, 0, len(data))]
+    assert sum(end - start for start, end, _ in runs) == len(data) and len(reads) < 3 * 2048 + 200
+    assert [r for r in runs if r[2]][0][0] == 5 * MB + 512 and [r for r in runs if r[2]][-1][1] == 30 * MB - 512
+    assert all(a[1] == b[0] for a, b in zip(runs, runs[1:]))
+
+
+def test_check_disk_scans_where_the_allocation_tables_are_damaged():
+    class Torn(Damaged):
+        def allocated_ranges(self):
+            raise qcow.QcowReadError("a damaged table")
+
+    data = _planted()
+    report, _, _ = _check(Torn(data))
+    assert _sectors(report["regions"]) == _sectors(_check(Damaged(data))[0]["regions"])
+    assert "not whole: a damaged table" in report["written ranges from"]
+    Torn.allocated_ranges = lambda self: (_ for _ in ()).throw(RemoteError("timed out"))
+    with pytest.raises(RemoteError):
+        _check(Torn(data))
+
+
+def test_check_disk_ends_at_a_source_that_does_not_answer():
+    with pytest.raises(RemoteError):
+        _check(Damaged(_planted(), 64 * 512, 65 * 512, RemoteError("timed out")))
 
 
 # -- a source that does not answer --------------------------------------------------------------------------------
