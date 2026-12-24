@@ -15,6 +15,8 @@
   another file (6 of 133 names on test XFS volumes).
 - **Fixed, can affect results:** `ext-deleted`: a long symlink's target is given only where its block still holds nothing else; a
   modification time that is only the 2038 limit is "not known"; the notes say that a size from the journal is as of the copy named.
+- **Fixed:** `cp -r` and `collect` no longer end before the first file when the disk's source does not give one place of what they
+  fetch ahead: the files that can be read are copied, and the others have their `NOT EXPORTED` rows.
 - **Fixed:** `crypto-inventory` checks a LUKS header's sizes before it reads by them: a crafted one read the whole volume to memory.
 - **Fixed:** `unlock` refuses a LUKS key slot with a key of more than 1 KiB. A crafted header with a very long one kept it busy: each
   piece of the key costs all of the slot's iterations again.
