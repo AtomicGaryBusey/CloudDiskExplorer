@@ -277,7 +277,7 @@ def _session(tmp_path, monkeypatch, contents, deleted=()):
     ix._finish({})
     monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(contents[row["path"]]), [], 1))
     return types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=types.SimpleNamespace(
-        fs_type="ext4", label="0", fs=None, is_contiguous=False))
+        fs_type="ext4", label="0", fs=None, offset=None, is_contiguous=False))
 
 
 def _run(session, **opts):
