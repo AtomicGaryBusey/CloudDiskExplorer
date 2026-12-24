@@ -136,6 +136,8 @@ to 10 and Server, and logs of a running computer, were not compared.
   `diff` says `cut short on side A` or `B`, also without `--hash`. The export's log and job message count such copies, and the
   case record no longer marks a view of one as complete.
 - **Fixed:** a range past what is there of a cut `.gz` ends with an error.
+- **Fixed, can affect results:** on Python 3.13.17 and 3.14.10, a tar file whose recorded size is not a number (a damaged or
+  crafted archive) had its contents read as headers. Files inside an inner tar could be listed as if they were in the outer one.
 
 ### Deleted ext files by file, account changes in the logs, and finding files by content (2026-12-23)
 

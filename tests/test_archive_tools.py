@@ -154,6 +154,8 @@ def test_tar_with_a_damaged_header_against_gnu_tar(tmp_path, seed):
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_zip_against_its_writers(tmp_path, seed):
+    if platform.system() != "Linux":     # before the tree: its longest path is more than Windows takes
+        pytest.skip("Linux only: zip, 7z and bsdtar")
     rng = random.Random(seed)
     root = tmp_path / "tree"
     paths = _tree(rng, root, whole_seconds=True)
