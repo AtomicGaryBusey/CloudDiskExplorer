@@ -26,6 +26,7 @@ import re
 import struct
 
 from . import xpress
+from .names import decode_utf16
 
 MAX_RECORDS = 2_000_000
 MAX_TEXT = 1 << 20              # characters of indexed text kept
@@ -60,12 +61,13 @@ def scrambled(raw: bytes) -> bytes:
 
 def _runs(data: bytes) -> str:
     """UTF-16 kept as runs of [count][high byte][count low bytes]."""
-    out, at = [], 0
-    while at + 2 <= len(data) and len(out) < MAX_TEXT:
+    out, at = bytearray(), 0
+    while at + 2 <= len(data) and len(out) < 2 * MAX_TEXT:
         count, high = data[at], data[at + 1]
-        out.extend(chr(high << 8 | low) for low in data[at + 2:at + 2 + count])
+        for low in data[at + 2:at + 2 + count]:
+            out += bytes((low, high))
         at += 2 + count
-    return "".join(out)
+    return decode_utf16(bytes(out))     # the units joined first: a character past U+FFFF is two of them
 
 
 def text(raw) -> str | None:

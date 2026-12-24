@@ -1289,9 +1289,20 @@ class Analyses:
                     job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
                 raise
             except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
-                raise ApiError(400, str(exc.code), "analysis_failed") from None
+                said = str(exc.code)
+                if failures["count"]:       # "there is none" of what could not be looked for is no answer
+                    said += (f" ({failures['count']} read(s) from the disk's source failed while it was looked for, so this "
+                             f"may be for want of them, not what the disk holds: run it again)")
+                raise ApiError(400, said, "analysis_failed") from None
             finally:
                 job.meta.pop("source_waiting", None)
+                # however the job ends: one that says "there is none" because it could not look, or was cancelled, had
+                # no sign of its failed reads in the API (the cdexp MCP server, 2026-12-23)
+                if failures["count"]:
+                    job.meta["read_failures"] = failures["count"]
+                    job.meta["failed_reads"] = failures["requests"]
+                if waits is not None and round(waits.waited(), 1):
+                    job.meta["outage_waited_seconds"] = round(waits.waited(), 1)
                 for session in getattr(job, "sessions", []):
                     session.close()
             result.notes[:0] = [n for session in getattr(job, "sessions", []) for n in session.notes]
@@ -1304,7 +1315,6 @@ class Analyses:
                 # the job's time includes its waits, so a pace taken from it would be too slow (asked by the MCP
                 # server, 2026-11-12): the seconds in which a read of this job was waiting out an outage
                 result.summary["outage_waited_seconds"] = waited
-                job.meta["outage_waited_seconds"] = waited
             if failures.get("recovered"):
                 result.summary["reads_recovered"] = failures["recovered"]
                 job.meta["reads_recovered"] = failures["recovered"]
@@ -1322,8 +1332,6 @@ class Analyses:
                                           if len(failures["requests"]) < failed else "")
                                        + "; a note below names a file left out only where the analysis saw one. "
                                          "Run it again")
-                job.meta["read_failures"] = failed
-                job.meta["failed_reads"] = failures["requests"]
             # event-log chunks with a record that could not be decoded (evtx.py says so per chunk, in every analysis
             # that reads a log): counted as a field, not left to a client to count the notes' words (the MCP server's
             # list of notes it matched by their words, 2026-12-19, item 7)

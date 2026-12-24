@@ -148,6 +148,29 @@ to 10 and Server, and logs of a running computer, were not compared.
 - **Added:** `find --type image` (or `pdf`, `archive`, `document`, ...) finds files by their contents, whatever they are named.
 - **Added:** `zipscan` gives each offset from the start of the volume too, and says what every offset counts from.
 
+### Registry names and values as Windows gives them (2026-12-23)
+
+Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts`, `system`, `execution`, `tasks`, `shellbags`.
+
+- **Fixed, can hide evidence:** registry text that begins with a Russian, Chinese, Japanese, Arabic or other letter past U+00FF was
+  garbled and cut short. It is read as Windows reads it.
+- **Fixed, can hide evidence:** a list of strings (REG_MULTI_SZ) ended at its first empty string, which hid pending file deletions.
+- **Fixed, can affect results:** a number with no data was shown as 0. It is an error now.
+- **Changed:** 16 or more bytes that are all printable ASCII are read as 8-bit text (from 8 bytes if their number is odd), and a
+  note gives the other reading.
+- **Added:** what a damaged hive has lost is said in every analysis that reads it, and by the key asked for. A hive whose first
+  block is damaged is opened with the copy in its transaction log, as Windows does. Crafted lists no longer hang.
+- **Fixed, can affect results:** `shellbags` showed a phone or camera whose name is not all ASCII with its name cut, or as a GUID.
+
+### Analyses whose source stops answering (2026-12-23)
+
+- **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
+  no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
+
+### Packages (2026-12-23)
+
+- **Fixed:** the macOS and Linux packages no longer hold the path or time of their build.
+
 ### Mail and documents that are not whole (2026-12-23)
 
 - **Fixed, can hide evidence:** `mail` cut the end off an Outlook Express message longer than about 16 KB. It is read whole.

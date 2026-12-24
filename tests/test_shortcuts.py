@@ -1184,6 +1184,20 @@ def test_a_phone_in_explorer_is_named_and_tied_to_its_usb_device():
     assert item.device == "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"          # usb's row: serial LMQ725K2C1B72A
 
 
+@pytest.mark.parametrize("name", ["\u0422\u0435\u043b\u0435\u0444\u043e\u043d", "\u624b\u673a", "Galaxy \u0410\u043d\u043d\u044b", "LG \U0001f4f1"])
+def test_a_phone_named_in_another_script_keeps_its_name(name):
+    """The name was looked for as a run of ASCII text: one in another script was left out, a mixed one cut short."""
+    old, new = "LG Q7\0".encode("utf-16-le"), (name + "\0").encode("utf-16-le")
+    at = PHONE_ITEM.index(old)
+    body = bytearray(PHONE_ITEM[:at] + new + PHONE_ITEM[at + len(old):-2])      # -2: the list's end
+    struct.pack_into("<H", body, 0, len(body))
+    struct.pack_into("<H", body, 4, struct.unpack_from("<H", PHONE_ITEM, 4)[0] + len(new) - len(old))
+    struct.pack_into("<I", body, 0x1E, len(new) // 2)
+    (item,) = list(shellitems.parse_shell_item_list(bytes(body) + b"\0\0"))
+    assert isinstance(item, shellitems.DELEGATE) and item.name == name
+    assert item.device == "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"
+
+
 def test_the_device_reaches_every_folder_below_it():
     root = hw.Key("UsrClass")
     bags = root.key("Local Settings").key("Software").key("Microsoft").key("Windows").key("Shell").key("BagMRU")

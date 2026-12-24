@@ -1918,6 +1918,13 @@ so the newest data can be only in a log. cdexp replays the logs in memory (the e
 - the new format (Windows 8.1 and later) from the hive's secondary sequence number on, entry by entry, each only if
   both of its Marvin32 hashes check, stopping at the first that does not follow.
 
+A note says when Windows would do otherwise as it loads the hive (checked on Windows 11): a hive whose sequence numbers
+match is loaded without its logs, though cdexp applies the entries that follow it; one whose numbers differ is loaded
+with the logs' entries even where they do not follow it. A dirty hive that no log completes is noted, and a hive whose
+base block is damaged is read with the copy its log starts with, as Windows does: the note names the hive that copy is
+of, since nothing left in the hive can tie the log to it. Every analysis that reads the hive gives these notes on
+damage, not only `reg`.
+
 Log entries that do not continue the hive's sequence are reported, not applied. On a real Windows image (Magnet
 Virtual Summit 2023, a dirty SYSTEM hive whose logs hold entries 3024 to 3059 against the hive's 2804), applying the
 logs anyway would have made the hive's newest key 14 minutes older (17:14 to 17:00 UTC): the logs were older than the
@@ -2422,7 +2429,32 @@ At or below a `JavaSoft\Prefs` key, each subkey and value also carries `java_nam
 `java_data`, where they differ from what is stored: the name and value as the Java program gave them (`feeder.ip/Range`
 is `feeder.ipRange`; decoded as OpenJDK's `WindowsPreferences` does). `name` and `data` stay as the hive stores them,
 and a name in Java's second encoding (`/!...`) is not decoded: a note counts those.
-Strings and numbers are printed as they are, binary data as hex. The hive is read with **dissect.regf**.
+Strings and numbers are printed as they are, binary data as hex. The hive's records are parsed with **dissect.regf**;
+names and values are decoded as Windows' registry API gives them, compared key by key on Windows 11
+([research log 89](../research-log.md)):
+
+- A string is UTF-16 up to its first NUL. What follows the NUL, half a surrogate pair (shown as `\uD83D`) and an odd
+  last byte are not in the text: the line says so, and `--json` has the value's bytes in `data_hex` and the reason in
+  `note`. A `REG_MULTI_SZ` keeps the empty strings between others, and one at its end
+  (`PendingFileRenameOperations` marks a deletion so); more NULs than that at the end are said in `note`.
+- Some programs write 8-bit text into a string value, which Windows then shows as other characters (`path` as `慰桴`).
+  Here cdexp differs from Windows: text of 16 or more bytes that are all printable ASCII is read as 8-bit; from 8 bytes
+  if its length is odd. (The NULs at the end are no part of the text, but count in the length; tabs and line ends are not
+  printable ASCII here.) The note then says that it was stored as 8-bit text and what a Windows program reads. Any other
+  value is what Windows shows, and from 4 bytes the note gives the 8-bit text that it "may be": two Chinese characters can
+  be four ASCII letters. `reg`, the API and every analysis give the same reading, and `data_hex` has the bytes in both
+  cases.
+- The default values under `SAM\Domains\...\Aliases\Members` hold group numbers, with their count where the type goes, so
+  one group's number says `REG_SZ` and is no text. A default value of that shape has a note with the numbers.
+- A number whose size is not its type's (an empty `REG_DWORD`) is an error with its bytes, never 0.
+- The key's default value has no name: it is shown as `(Default)`, with `"default": true` in `--json`. A value really
+  named `(Default)` has no such mark, and its line says what it is.
+- At most 10,000 subkeys and 10,000 values are listed; a note says when there are more.
+
+A damaged hive gives what can be read, and notes count the rest: subkeys and values whose records are lost, counts that
+do not agree with the lists (a count of 0 beside a list too), data shorter than its value says, cells marked free, a list that names another key's
+subkey (a loop), a hive cut short, and pages in no valid hive bin. A subkey out of its list's order is listed with a
+note: Windows 11 drops such a key as it loads the hive. A crafted key lists no more than the hive has room for. Where a key is not found, the message gives those notes too.
 
 A name in KEY is matched as Windows matches it, ignoring case, by looking through the subkeys themselves (not the
 list's hash or name hint, which a crafted or damaged hive can get wrong). Windows never writes two subkeys, or two
