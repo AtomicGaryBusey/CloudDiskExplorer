@@ -1200,7 +1200,8 @@ class DiskState:
             saved = self.store_key(label, key, save)
             self.remember(label, vol.encryption, fs_type)
         self.invalidate(label)
-        return {"unlocked": True, "encryption": vol.encryption, "fs_type": fs_type, "saved": saved}
+        return {"unlocked": True, "encryption": vol.encryption, "fs_type": fs_type, "saved": saved,
+                **({"header_note": vol.header_note} if vol.header_note else {})}
 
     def layout(self, nowait: bool = False) -> dict | None:
         """Disk summary and volume list (filesystem detection is cached after the first call). With `nowait`, the

@@ -545,6 +545,9 @@ volume, Cloud Disk Explorer looks for the second (16 KiB to 4 MiB from the volum
 be right. The volume is then `luks`, its description says by which header it is known, and `unlock` opens it as usual, if the
 key slots after the headers are still there. A volume formatted since is listed as the file system it holds now.
 
+Where both headers are there and one is damaged, `unlock` goes by the one that is whole and says so. Where both are whole, it goes by
+the newer, as Linux's `cryptsetup` does. `crypto-inventory` reads by the same header and has the same note.
+
 LVM support covers volume groups on a single physical volume. A linear logical volume in one
 segment gets an absolute disk offset, so the metadata prefetch described in
 [The index](#the-index) works for it. Other layouts (striped, several segments, several physical

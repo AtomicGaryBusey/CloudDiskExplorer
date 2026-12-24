@@ -681,12 +681,9 @@ def _aes_note(bits: int | None) -> str | None:
 
 
 def _luks(inv: Inventory, where: str, raw) -> None:
-    from dissect.fve.luks import LUKS
+    from .disk import open_luks
 
-    from .disk import check_luks_header
-
-    check_luks_header(raw)          # its sizes are read lengths for dissect: a crafted one reads the whole volume
-    luks = LUKS(raw)
+    luks = open_luks(raw)           # its sizes checked: they are read lengths, and a crafted one reads the whole volume
     if luks.cipher_name:                                # LUKS1: the header's cipher, mode and key size
         cipher = f"{luks.cipher_name}-{luks.cipher_mode}"
         bits = getattr(luks.header, "key_bytes", 0) * 8 or None
@@ -696,7 +693,8 @@ def _luks(inv: Inventory, where: str, raw) -> None:
         sizes = [k.key_size for k in luks.keyslots.values() if getattr(k, "key_size", None)]
         bits = sizes[0] * 8 if sizes else None
     aes_bits = bits // 2 if bits and "xts" in cipher else bits     # XTS's key is two AES keys
-    inv.add(where, "volume-encryption", f"LUKS {cipher}", bits, note=_aes_note(aes_bits),
+    inv.add(where, "volume-encryption", f"LUKS {cipher}", bits,
+            note="; ".join(filter(None, (luks.cdexp_note, _aes_note(aes_bits)))) or None,
             cls="symmetric" if cipher.startswith(("aes", "twofish", "serpent")) else classify(cipher))
     for number, slot in getattr(luks, "keyslots", {}).items():
         kdf = getattr(slot, "kdf", None)

@@ -382,8 +382,6 @@ text) had these already. Left:
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
   cache is said to have been read earlier. It costs no extra request.
-- [ ] LUKS2: where one of the two headers is damaged, or an older one lies at another place, `unlock` could go by the other as
-  cryptsetup does. dissect.fve takes the first place with the magic number, so it is refused with the reason or fails.
 - [ ] `xfs-log`: 180 contents on 51 of the random volumes (tests/linuxvm) were not the file's last state, with no flag. They may be
   earlier states, as a log gives: to be looked into. Also one ext2 deletion time off by 419,874 s (ext2:124).
 - [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks

@@ -203,7 +203,7 @@ class QcowDisk(io.RawIOBase):
         """The LUKS header qemu keeps in the image (the full disk encryption header extension names where), unlocked
         with the image's password: its volume key decrypts each data cluster, AES-XTS by 512-byte sector, the sector
         number from the cluster's place in the image file (qemu's crypt_physical_offset for LUKS)."""
-        from .disk import UnlockError, check_luks_costs, check_luks_header
+        from .disk import UnlockError, check_luks_costs, open_luks
 
         if not self.encrypted:
             raise QcowError("an encryption header in an image that is not encrypted")
@@ -219,11 +219,7 @@ class QcowDisk(io.RawIOBase):
             raise QcowLocked("an encrypted qcow2 image (LUKS): its password is needed (`cdexp unlock DISK -v image` "
                             "asks for it, or the GUI's Image password)")
         try:
-            from dissect.fve.luks import LUKS
-
-            header = io.BytesIO(region)
-            check_luks_header(header)
-            luks = LUKS(header)
+            luks = open_luks(io.BytesIO(region))
             check_luks_costs(luks.metadata)
             luks.unlock_with_passphrase(self.password)
         except UnlockError as exc:

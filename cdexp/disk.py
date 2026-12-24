@@ -41,6 +41,7 @@ class Volume:
     trouble: str | None = None       # why a container's or pool's volumes are not listed
     beside: bool = False             # listed beside the volume the disk starts with: opened by its label, never picked
     replay: object = field(default=None, repr=False)        # LABEL@replayed: what the view was made of (replayed.py)
+    header_note: str | None = None   # which of a LUKS2 volume's two headers it was unlocked by, where one is damaged
     aside: bool = False              # listed, but no partition in use has its bytes: check-disk still looks there
 
     @property
@@ -1504,30 +1505,71 @@ def detect_encryption(fh) -> str | None:
     return None
 
 
-def luks_by_second_header(fh) -> int | None:
-    """The byte of a LUKS2 volume's second header, where its first is not there: written over, or cleared. cryptsetup
-    keeps the two alike and opens the volume by either. Its own offset, size and checksum (SHA-256) have to be right.
-    Asked only where no file system is found: a volume formatted since can keep the old header."""
+def _luks2_header(fh, at: int, magic: bytes) -> bytes | None:
+    """The LUKS2 header (its binary part and JSON) at byte `at`, when it is whole: its magic number, version, own
+    offset, size and SHA-256 (the one hash cryptsetup writes) are right. None otherwise."""
     import hashlib
 
+    fh.seek(at)
+    head = fh.read(512)
+    if len(head) < 512 or head[:8] != magic + b"\0\2" or struct.unpack_from(">Q", head, 256)[0] != at \
+            or head[72:104].rstrip(b"\0") != b"sha256":
+        return None
+    size, = struct.unpack_from(">Q", head, 8)
+    if size not in LUKS2_HEADER_SIZES or at not in (0, size):
+        return None
+    fh.seek(at)
+    raw = fh.read(size)
+    said = raw[448:480]
+    whole = len(raw) == size and hashlib.sha256(raw[:448] + bytes(64) + raw[512:]).digest() == said
+    return raw if whole else None
+
+
+LUKS_FIRST, LUKS_SECOND = b"LUKS\xba\xbe", b"SKUL\xba\xbe"
+
+
+def luks_by_second_header(fh) -> int | None:
+    """The byte of a LUKS2 volume's second header, where its first is not there: written over, or cleared. cryptsetup
+    keeps the two alike and opens the volume by either. Asked only where no file system is found: a volume formatted
+    since can keep the old header."""
     fh = soft(fh)
     fh.seek(0)
-    if fh.read(6) == b"LUKS\xba\xbe":
+    if fh.read(6) == LUKS_FIRST:
         return None
-    for size in sorted(LUKS2_HEADER_SIZES):
-        fh.seek(size)
-        head = fh.read(512)
-        if len(head) < 512:
-            return None
-        if head[:8] != b"SKUL\xba\xbe\0\2" or struct.unpack_from(">Q", head, 8)[0] != size \
-                or struct.unpack_from(">Q", head, 256)[0] != size or head[72:104].rstrip(b"\0") != b"sha256":
-            continue
-        fh.seek(size)
-        raw = bytearray(fh.read(size))
-        said, raw[448:512] = bytes(raw[448:480]), bytes(64)
-        if len(raw) == size and hashlib.sha256(raw).digest() == said:
-            return size
-    return None
+    return next((size for size in sorted(LUKS2_HEADER_SIZES) if _luks2_header(fh, size, LUKS_SECOND)), None)
+
+
+@answered()
+def open_luks(fh):
+    """dissect's LUKS over `fh`, its header's sizes checked first. For LUKS2, by the header cryptsetup would take: of the
+    two that are whole the newer, or the one that is. `cdexp_note` on it says when the other is not whole. dissect
+    takes the first place with the second's magic number, whole or not, so it is given that one header alone."""
+    from dissect.fve.luks import LUKS
+
+    seen, note = soft(fh), None
+    first = _luks2_header(seen, 0, LUKS_FIRST)
+    if first:
+        chosen, second = first, _luks2_header(seen, len(first), LUKS_SECOND)
+        if second is None:
+            note = f"the second LUKS2 header, at byte {len(first)}, is not whole: read by the first"
+        elif struct.unpack_from(">Q", second, 16) > struct.unpack_from(">Q", first, 16):
+            chosen, note = second, "the first LUKS2 header is older than the second: read by the second, as cryptsetup does"
+    else:
+        chosen = next((raw for size in sorted(LUKS2_HEADER_SIZES) if (raw := _luks2_header(seen, size, LUKS_SECOND))), None)
+        if chosen:
+            seen.seek(0)
+            if seen.read(8) == LUKS_FIRST + b"\0\1":     # LUKS1 now: the header is an earlier use's
+                chosen = None
+            else:
+                note = f"the first LUKS2 header is not whole: read by the second, at byte {len(chosen)}"
+    if chosen is None:
+        check_luks_header(fh)
+        luks = LUKS(fh)
+    else:
+        luks = LUKS(io.BytesIO(bytes(len(chosen)) + LUKS_SECOND + chosen[6:]))
+        luks.fh = fh                    # the key slots and the data are read from the volume
+    luks.cdexp_note = note
+    return luks
 
 
 def encryption_left(fh) -> str | None:
@@ -1692,15 +1734,14 @@ def unlock(vol: Volume, key: dict) -> None:
                 raise UnlockError("the key did not unlock this BitLocker volume")
             vol.fh = bde.open()
         elif vol.encryption == "luks":
-            from dissect.fve.luks import LUKS
             from dissect.fve.luks.luks import CryptStream
 
             # A detached header (Azure Disk Encryption on Linux OS disks keeps it in
             # /luks/osluksheader on a separate boot partition) is passed in as bytes.
             header = key.get("header")
             header_fh = io.BytesIO(header) if header else vol.fh
-            check_luks_header(header_fh)
-            luks = LUKS(header_fh)
+            luks = open_luks(header_fh)
+            vol.header_note = luks.cdexp_note
             check_luks_costs(luks.metadata)
             if "passphrase" in key:
                 luks.unlock_with_passphrase(key["passphrase"])

@@ -9,6 +9,7 @@
 
 - **Fixed, can hide evidence:** a LUKS2 volume whose first header is written over or cleared was listed as empty. It is known and
   opened by its second header now, where no file system is found on the volume, and its description says so.
+- **Fixed:** a LUKS2 volume with one of its two headers damaged could not be unlocked. The whole one is used now, and this is said.
 - **Fixed, can affect results:** `ls` on ext and XFS: a deleted name found in a folder's blocks no longer shows its inode's size,
   link target or times as its own. They are in `inode_fields`, as the last file to hold that inode number left them, which can be
   another file (6 of 133 names on test XFS volumes).

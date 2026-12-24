@@ -205,7 +205,7 @@ def test_a_crafted_luks_header_is_refused_before_its_sizes_are_used(luks_image, 
     from cdexp.disk import check_luks_header, open_source
 
     data = bytearray(luks_image.read_bytes())
-    data[8:16] = bytes(8)                       # the first header's size
+    data[8:16] = data[16384 + 8:16384 + 16] = bytes(8)      # both headers' sizes
     image = tmp_path / "size-0.img"
     image.write_bytes(data)
     inv = cryptoinv.Inventory(None)
@@ -231,3 +231,75 @@ def test_a_second_luks_header_at_another_place_than_the_first_says_is_refused(lu
     data[16384 + 8:16384 + 16] = bytes(8)       # the decoy's size
     with pytest.raises(UnlockError, match="at byte 16384, and the first one says that its own is at byte 32768"):
         check_luks_header(io.BytesIO(bytes(data)))
+
+
+def _with_header(data, at, change):
+    """Change the 16 KiB LUKS2 header at `at` in place and make its checksum right again."""
+    raw = bytearray(data[at:at + 16384])
+    change(raw)
+    raw[448:512] = bytes(64)
+    raw[448:480] = hashlib.sha256(raw).digest()
+    data[at:at + 16384] = raw
+
+
+@pytest.mark.parametrize("damaged, said", [(0, "the first LUKS2 header is not whole: read by the second, at byte 16384"),
+                                           (16384, "the second LUKS2 header, at byte 16384, is not whole: read by the first"),
+                                           (None, None)])
+def test_a_luks2_volume_with_one_damaged_header_opens_by_the_other(luks_image, tmp_path, capsys, monkeypatch, damaged, said):
+    """dissect goes by the second header, whole or not: with a damaged one the right key did not unlock the volume."""
+    from cdexp import cli, cryptoinv
+    from cdexp.disk import open_source
+
+    monkeypatch.setenv("CDEXP_CONFIG_DIR", str(tmp_path / "config"))
+    data = bytearray(luks_image.read_bytes())
+    if damaged is not None:
+        data[damaged + 4096:damaged + 4600] = b"\xFF" * 504
+    image = tmp_path / "one.img"
+    image.write_bytes(data)
+    vol = get_volume(open_source(str(image)), "0", keys={"0": {"passphrase": PASSPHRASE}})
+    assert vol.fs_type == "ext" and vol.header_note == said
+    assert vol.fs.get("/luks-known.txt").open().read() == b"azvhd luks known content\n"
+    inv = cryptoinv.Inventory(None)
+    cryptoinv.disk_encryption(inv, open_source(str(image)))
+    assert inv.rows[0]["algorithm"] == "LUKS aes-xts-plain64" and inv.rows[0]["note"] == said
+
+
+def test_the_newer_of_two_whole_luks2_headers_is_taken_and_a_stray_one_is_not(luks_image):
+    from cdexp.disk import open_luks
+
+    def newer(raw):
+        raw[16:24] = (99).to_bytes(8, "big")
+        raw[24:29] = b"newer"
+
+    data = bytearray(luks_image.read_bytes())
+    _with_header(data, 16384, newer)
+    luks = open_luks(io.BytesIO(bytes(data)))
+    assert luks.label == "newer" and "older than the second" in luks.cdexp_note
+    data = bytearray(luks_image.read_bytes())
+    _with_header(data, 0, newer)
+    luks = open_luks(io.BytesIO(bytes(data)))
+    assert luks.label == "newer" and luks.cdexp_note is None
+    # one at a place that is not its own: an earlier use's, or crafted
+    data = _without_magic(luks_image)
+    data[32768:49152] = data[16384:32768]
+    data[16384:32768] = bytes(16384)
+    with pytest.raises(UnlockError):
+        open_luks(io.BytesIO(bytes(data)))
+
+
+def _without_magic(luks_image):
+    return bytearray(6) + bytearray(luks_image.read_bytes())[6:]
+
+
+def test_a_source_that_does_not_answer_is_not_a_damaged_luks_header(luks_image):
+    from cdexp.blob import RemoteError
+    from cdexp.disk import open_luks
+
+    class Gone(io.BytesIO):
+        def read(self, n=-1):
+            if self.tell() < 16384:
+                raise RemoteError("503 Service Unavailable")
+            return super().read(n)
+
+    with pytest.raises(RemoteError):
+        open_luks(Gone(luks_image.read_bytes()))

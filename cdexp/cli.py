@@ -6161,6 +6161,8 @@ def cmd_unlock(args):
         known[args.volume] = f"{vol.encryption}:{fs_type}"
         layout.write_text(json.dumps(known), encoding="utf-8")
     log(f"unlocked {vol.encryption} volume {args.volume}: {fs_type or 'no recognized filesystem'} inside")
+    if vol.header_note:
+        log(f"note: {vol.header_note}")
     log(f"key saved to {path} ({private.SAID})")
     disk.close()
 
