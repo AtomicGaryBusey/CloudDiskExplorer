@@ -2346,14 +2346,12 @@ names and values are decoded as Windows' registry API gives them, compared key b
   `note`. A `REG_MULTI_SZ` keeps the empty strings between others, and one at its end
   (`PendingFileRenameOperations` marks a deletion so); more NULs than that at the end are said in `note`.
 - Some programs write 8-bit text into a string value, which Windows then shows as other characters (`path` as `慰桴`).
-  A quarter of the common Chinese characters are two printable ASCII bytes, and none of 1,063,362 text values in 77
-  hives of Windows XP and 7 was 8-bit text, so a value of an even length with a UTF-16 NUL in it is always read as
-  UTF-16. Of the others, one that is printable ASCII throughout is given as that text, the one place where cdexp differs
-  from Windows: from 8 bytes where it does not end as UTF-16 does (a NUL but no UTF-16 one, or an odd length), and from
-  16 where it may (an even length and no NUL, or a UTF-16 NUL and one odd zero byte; pairs that would be Japanese kana
-  are not counted among the 16). The note then says that it was stored as 8-bit text and what a Windows program reads. A
-  `REG_MULTI_SZ` is judged as a whole. Otherwise the value is what Windows shows, and the note may give the text that it
-  "may be". `reg`, the API and every analysis give the same reading, and `data_hex` has the bytes in both cases.
+  Here cdexp differs from Windows: text of 16 or more bytes that are all printable ASCII is read as 8-bit; from 8 bytes
+  if its length is odd. (The NULs at the end are no part of the text, but count in the length; tabs and line ends are not
+  printable ASCII here.) The note then says that it was stored as 8-bit text and what a Windows program reads. Any other
+  value is what Windows shows, and from 4 bytes the note gives the 8-bit text that it "may be": two Chinese characters can
+  be four ASCII letters. `reg`, the API and every analysis give the same reading, and `data_hex` has the bytes in both
+  cases.
 - The default values under `SAM\Domains\...\Aliases\Members` hold group numbers, with their count where the type goes, so
   one group's number says `REG_SZ` and is no text. A default value of that shape has a note with the numbers.
 - A number whose size is not its type's (an empty `REG_DWORD`) is an error with its bytes, never 0.

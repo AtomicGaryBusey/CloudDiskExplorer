@@ -1875,25 +1875,28 @@ the older of two logs that follow on, whichever file holds it, and the newer one
 cdexp took the first file's, and lost the older entries. It now gives the same keys in all 21. None of 63,096 keys, some
 emptied through the API, had a count of 0 beside a list.
 
-**8-bit text in string values.** Programs can write it, and Windows then shows other characters. It is rare: in 77 real
-hives of Windows XP and 7, with 1,063,362 text values, none held any. Real UTF-16 that looks like it is not: of the 3,755
-characters of GB 2312's first level, 954 (25.4%) are two printable ASCII bytes in UTF-16, of the 2,965 kanji of JIS level
-1, 793 (26.7%), and of the 83 hiragana, 62; `用户`, `公用` and `打印机` are such bytes throughout. So the rule is made not to
-harm UTF-16: an even length with a UTF-16 NUL is UTF-16 whatever its bytes. A value is given as ASCII, with Windows'
-reading in a note, only where it is printable ASCII throughout and has either 8 bytes and an end that does not fit UTF-16
-(a NUL but no UTF-16 one, or an odd length), or 16 and an end that may (an even length and no NUL, or a UTF-16 NUL and one
-odd zero byte), kana not counted among the 16. If characters were random, one Chinese text of four in 240 would be 8 such
-bytes, and one of eight in 58,000 would be 16.
+**8-bit text in string values.** Programs write it, and Windows then shows other characters. Text of 16 or more bytes
+that are all printable ASCII is read as 8-bit; from 8 bytes if its length is odd. The value is then that text, with
+Windows' reading in a note; of any other string value that may be 8-bit text the note gives that text, from 4 bytes.
 
-The same hives gave the shapes the tests hold: 1,876 `REG_SZ` with no terminator; 94 with data after it; `大正_大_Taisho_T`,
-whose first five bytes are ASCII and the sixth zero, so that "ASCII up to the first zero byte" is no test;
-Winlogon's `ParseAutoexec`, `1`, its NUL and one stray byte; a text that starts with U+200E; and the default values under
-the SAM's `Aliases\Members`, whose type is the count of the group numbers they hold, so that one number says `REG_SZ`.
+The rule was measured twice. 77 real hives of Windows XP and 7, with 1,063,362 text values, held no 8-bit text at all,
+which spoke for reading every value with a UTF-16 NUL as UTF-16. All 282 hives of four Windows images (2,740,552 values)
+showed that to be wrong: Windows 10 itself stores 8-bit text, in its `PushNotifications` values, with an even length and
+a UTF-16 NUL (21, 185 and 187 bytes of text and three NULs). So the end of a value does not tell, and only the length of
+the text does. UTF-16 can be printable ASCII bytes by chance: of the 3,755 characters of GB 2312's first level 954 (25.4%)
+are, of the 2,965 kanji of JIS level 1, 793 (26.7%), and of the 83 hiragana, 62; `用户`, `公用` and `打印机` are throughout.
+Of 420,330 real Chinese and Japanese strings the rule misreads 20 when they have no NUL and 17 when they have one; the
+note then has the right text. Tabs and line ends do not count as printable: they are the high bytes of Hindi, Punjabi and
+Malayalam.
 
-What is still misread: UTF-16 whose characters are all such bytes, four or more of them, cut in the middle of its
-terminator, or with no terminator and one Latin letter or digit at the end; and eight or more with no terminator at all.
-The note then has the right text. The other way, 8-bit text of an even length with a UTF-16 NUL (padded with zeros, say)
-is shown as Windows shows it, mostly with nothing said.
+The hives also gave the shapes the tests hold: 1,876 `REG_SZ` with no terminator in the first 77; 94 with data after it;
+`大正_大_Taisho_T`, whose first five bytes are ASCII and the sixth zero, so that "ASCII up to the first zero byte" is no
+test; `InitialEraYear`, `元年`, whose bytes are `CQt^`; Winlogon's `ParseAutoexec`, `1`, its NUL and one stray byte; a text that
+starts with U+200E; WBEM's list of Autorecover MOFs, whose first string is empty, so that its 26,672 bytes were shown as
+an empty list; a list of a UTF-16 string and an 8-bit one, which has a note; and the default values under the SAM's
+`Aliases\Members`, whose type is the count of the group numbers they hold, so that one number says `REG_SZ`.
+
+A list of several 8-bit strings, and 8-bit text with a line break, stay as Windows shows them, with the text in the note.
 
 Not compared: old-format (`DIRT`) logs, which this Windows does not write.
 
