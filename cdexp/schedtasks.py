@@ -33,8 +33,8 @@ MAX_TASKS = 100_000
 MAX_TREE_KEYS = 200_000         # keys of the Tree looked at: a Windows 10 had 228 with a task
 MAX_TREE_TEXT = 32 << 20        # characters of the paths kept from it
 MAX_TREE_DEPTH = 32
-MAX_VALUE_BYTES = 256 << 20     # of the values of Tasks, and of Tree
-MAX_KEY_BYTES, MAX_KEY_VALUES = 1 << 20, 1000       # of one key: a security descriptor is 64 KiB at most
+MAX_VALUE_BYTES = 64 << 20      # of the values looked at, in Tasks and again in Tree
+MAX_VALUE = 128 << 10           # of one of them: a path has 32,767 characters at most
 MAX_ID = 100                    # characters kept of a Tree entry's Id: a GUID has 38
 FILETIME_EPOCH = 116_444_736_000_000_000
 
@@ -89,26 +89,56 @@ def parse_xml(raw: bytes) -> dict:
 
 class Entries(dict):
     """{path (lower case): what the registry holds}; `whole` is False where something of it was not read, so that a
-    path which is not here may still be in the registry."""
+    path which is not here may still be in the registry. `guids`: every Tasks key's name (lower case)."""
 
-    whole = True
+    def __init__(self):
+        super().__init__()
+        self.whole, self.guids = True, set()
 
 
 class _Reader:
-    """The values of a hive's task keys, within MAX_VALUE_BYTES for all of them: values can share one cell, so their sum
-    is not bounded by the hive's size."""
+    """The values asked for by name of a hive's task keys, within MAX_VALUE_BYTES for all that is looked at: values can
+    share one cell, so their sum is not bounded by the hive's size. The names are looked through first and only the
+    values wanted are read, so no other value, however large or many, can take their place."""
 
     def __init__(self, notes: list):
         self.notes, self.left = notes, MAX_VALUE_BYTES
 
-    def values(self, key):
-        """registry.values() of a key, or None once the budget is spent."""
-        if self.left < MAX_KEY_BYTES:
-            return None
-        self.left -= registry.HELD_EACH * min(key.cell.ValueList.Count, MAX_KEY_VALUES)
-        found = registry.values(key, self.notes, limit=MAX_KEY_VALUES, max_bytes=MAX_KEY_BYTES)
-        self.left -= found.held
+    def values(self, key, names, present: str = "") -> dict | None:
+        """{name: data} of those of `names` the key has, the first of each as Windows' search goes; Unread for one that is
+        there and was not read, as `present` never is: only that it is there is asked. None once the budget is spent."""
+        wanted, found, twice = {registry.fold(name): name for name in [*names, *filter(None, [present])]}, {}, set()
+        for value in key.values():
+            self.left -= registry.HELD_EACH + 2 * len(value.name or "")
+            if self.left < 0:
+                return None
+            name = wanted.get(registry.fold(value.name or ""))
+            if name in found:
+                twice.add(name)
+            elif name is not None:
+                found[name] = value
+        for name in sorted(twice):
+            self.notes.append(f"key {key.name[:100]!r}: several values {name!r}, whose names differ only in case or not at "
+                              f"all; the first is read, as Windows reads it")
+        for name, value in found.items():
+            found[name] = Unread
+            if name == present:
+                continue
+            if value.size > MAX_VALUE:
+                self.notes.append(f"key {key.name[:100]!r}: its value {name!r} is not read: {value.size} bytes")
+                continue
+            self.left -= value.size
+            if self.left < 0:
+                return None
+            try:
+                found[name] = value.value
+            except Exception:           # why is among the hive's notes
+                pass
         return found
+
+
+class Unread:
+    """In place of the data of a value that is there and could not be read."""
 
 
 def _damaged(key) -> bool:
@@ -146,15 +176,17 @@ def _walk_tree(top, tree: Entries, reader: _Reader) -> None:
                 held += len(here)
                 if looked > MAX_TREE_KEYS or held > MAX_TREE_TEXT:
                     return False
-                values = reader.values(sub)
+                values = reader.values(sub, ("Id", "Index"), "SD")
                 if values is None:
                     return False
+                damaged = _damaged(sub)                 # one of its values may be lost with its name
+                tree.whole = tree.whole and not damaged
                 if "Id" in values:
-                    index = values.get("Index")
+                    index, own = values.get("Index"), values["Id"]
                     # an SD that cannot be read is there all the same: the task is not hidden
-                    entry = {"path": here, "id": str(values["Id"])[:MAX_ID], "index": index if isinstance(index, int) else None,
-                             "sd": "SD" in values or any(registry.fold(v.name or "") == "SD" for v in
-                                                         itertools.islice(sub.values(), MAX_KEY_VALUES)),
+                    entry = {"path": here, "id": None if own is Unread else str(own)[:MAX_ID],
+                             "index": index if isinstance(index, int) else None,
+                             "sd": True if "SD" in values else None if damaged else False,
                              "written": registry.key_written_ns(sub)}
                     if here.lower() in tree:            # Windows opens the first of its parent's list
                         tree[here.lower()].setdefault("others", []).append(entry)
@@ -198,9 +230,11 @@ def registry_tasks(software, notes: list) -> tuple[Entries, Entries]:
     if len(keys) > MAX_TASKS:
         tasks.whole = False
         notes.append(f"more than {MAX_TASKS} keys in TaskCache\\Tasks: the rest are not read")
+    lost = Capped(8)
     for key in keys[:MAX_TASKS]:
+        tasks.guids.add(key.name.lower())
         try:
-            values = reader.values(key)
+            values = reader.values(key, ("Path", "Hash", "DynamicInfo"))
         except Exception:
             tasks.whole = False
             notes.append(f"TaskCache\\Tasks\\{key.name}: its values cannot be read")
@@ -211,8 +245,12 @@ def registry_tasks(software, notes: list) -> tuple[Entries, Entries]:
                          f"not read")
             break
         path = values.get("Path")
-        if isinstance(path, str) and path:
+        if not isinstance(path, str) or not path:
+            tasks.whole = False
+            lost.add(repr(key.name[:100]))
+        else:
             found = {"guid": key.name, "path": path, "hash": values.get("Hash"),
+                     "partly": _damaged(key) or Unread in values.values(),
                      **dynamic_info(values.get("DynamicInfo"))}
             if path.lower() in tasks:
                 # a second Tasks key naming the same path: kept beside the first, never in its place (the engineering
@@ -220,6 +258,9 @@ def registry_tasks(software, notes: list) -> tuple[Entries, Entries]:
                 tasks[path.lower()].setdefault("others", []).append(found)
             else:
                 tasks[path.lower()] = found
+    if lost.items:
+        notes.append(f"{len(lost) + lost.dropped} key(s) in TaskCache\\Tasks name no path that can be read ({lost.said()}): "
+                     f"which tasks they are is not known")
     try:
         top = registry.open_path(software, f"{TASK_CACHE}\\Tree", notes)
     except Exception:
@@ -234,7 +275,8 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
     """One row per task the files, the Tasks keys or the Tree entries know, with what they say and disagree on.
     `xml_files`: {path in the Tasks folder, as \\A\\B (lower case): (path, raw bytes)}."""
     tasks_whole, tree_whole = getattr(tasks, "whole", True), getattr(tree, "whole", True)
-    guids = {t["guid"].lower() for first in tasks.values() for t in [first, *first.get("others", [])]}
+    guids = {t["guid"].lower() for first in tasks.values() for t in [first, *first.get("others", [])]} | \
+        getattr(tasks, "guids", set())
     rows = []
     for key in sorted(set(xml_files) | set(tasks) | set(tree)):
         xml_path, raw = xml_files.get(key, (None, None))
@@ -251,19 +293,27 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
             except Exception as exc:
                 notes.append(f"its XML cannot be read: {str(exc)[:120]}")
         # not known where the task has no Tree entry that was read, though the Tree was not read whole
-        hidden = not entry["sd"] if entry is not None else None if task is not None and not tree_whole else False
+        hidden = (None if entry["sd"] is None else not entry["sd"]) if entry is not None else \
+            None if task is not None and not tree_whole else False
         if hidden:
             notes.append("hidden: its Tree entry has no SD value, so schtasks and the Task Scheduler do not list it")
+        elif hidden is None and entry is not None:
+            notes.append("whether it is hidden is not known: its Tree entry shows no SD value, but not all of its values could be "
+                         "read")
         elif hidden is None:
             notes.append("whether it is hidden is not known: no Tree entry of it was read, and the Tree could not be read whole")
         elif task is not None and entry is None:
             notes.append("registered, but it has no Tree entry, as every task of a sound registry has: the entry was removed, or the "
                          "task was put there by hand")
         if same := (entry or {}).get("others"):
-            notes.append(f"{len(same) + 1} Tree entries have this path (Ids {', '.join(e['id'] for e in [entry, *same][:8])}), "
-                         f"{sum(not e['sd'] for e in [entry, *same])} of them with no SD value: the first is read, as Windows does")
+            notes.append(f"{len(same) + 1} Tree entries have this path (Ids {', '.join(e['id'] or 'not read' for e in [entry, *same][:8])}), "
+                         f"{sum(e['sd'] is False for e in [entry, *same])} of them with no SD value: the first is read, as Windows does")
         # each said on its own: one never hides another (D-418)
-        if entry is not None and entry["id"].lower() not in guids:
+        if (task or {}).get("partly"):
+            notes.append("not all the values of its Tasks key could be read, so what it stores is not all here")
+        if entry is not None and entry["id"] is None:
+            notes.append("its Tree entry's Id cannot be read, so which task it names is not known")
+        elif entry is not None and entry["id"].lower() not in guids:
             notes.append("a Tree entry whose task is gone: a task removed, its name left" if tasks_whole else
                          "a Tree entry whose task is not among those read: the Tasks keys could not be read whole")
         elif entry is not None and task is not None and entry["id"].lower() not in {

@@ -12,7 +12,8 @@
 - **Fixed:** of two Tree keys with one path the last was read, so a second one could cover a hidden task. The first is read now, as
   Windows does, and the row's note names both.
 - **Changed:** `hidden` is empty, not false, for a task whose Tree entry was not read while part of the Tree could not be. A
-  registered task with no Tree entry at all has a note. A Windows 10 registry gives the same rows as before.
+  registered task with no Tree entry at all has a note, and so has one whose own values could not all be read. A Windows 10
+  registry gives the same rows as before.
 
 ### A FAT file that was read through the second FAT says so (2026-12-24)
 

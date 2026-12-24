@@ -183,22 +183,60 @@ def test_the_first_of_two_tree_keys_of_one_path_is_read():
     assert row["hidden"] is True and "2 Tree entries have this path (Ids {1}, {2}), 1 of them with no SD value" in row["note"]
 
 
-def test_the_values_of_the_task_keys_are_bounded(monkeypatch):
+def test_no_other_value_takes_the_place_of_a_task_keys_own(monkeypatch):
+    """The review of c8b13982: a thousand values, or one large one, before Id and Path left the task out unsaid."""
+    root = hw.Key("SOFTWARE")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    task, entry = cache.key("Tasks").key("{1}"), cache.key("Tree").key("Evil")
+    for key in (task, entry):
+        for n in range(1200):
+            key.value(f"pad{n}", hw.REG_DWORD, n)
+        key.value("big", hw.REG_BINARY, bytes(15000))
+    task.value("Path", hw.REG_SZ, "\\Evil")
+    entry.value("Id", hw.REG_SZ, "{1}")
+    monkeypatch.setattr(schedtasks, "MAX_VALUE", 14000)
+    tree, notes = _read(hw.hive(root))
+    row, = schedtasks.combine({}, _read.tasks, tree)
+    assert row["path"] == "\\Evil" and row["hidden"] is True and tree.whole and _read.tasks.whole and not notes
+
+
+def test_a_value_of_a_task_key_that_cannot_be_read_is_said(monkeypatch):
     def change(tree):
         tree.key("D").value("Id", hw.REG_SZ, "{" + "9" * 5000 + "}").value("SD", hw.REG_BINARY, bytes(9000))
-    monkeypatch.setattr(schedtasks, "MAX_KEY_BYTES", 12000)
+        tree.key("E").value("Id", hw.REG_SZ, "{" + "9" * 200)
+    monkeypatch.setattr(schedtasks, "MAX_VALUE", 8000)
     tree, notes = _read(_tree(change))
-    assert tree["\\d"]["id"] == "{" + "9" * 99 and tree["\\d"]["sd"] is True     # not read, and there all the same
-    assert "1 value(s) not read" in notes and tree.whole
-    monkeypatch.setattr(schedtasks, "MAX_VALUE_BYTES", 12500)
-    tree, notes = _read(_tree(change))
-    assert 0 < len(tree) < 7 and not tree.whole and "holds more than is read" in notes
-    monkeypatch.setattr(schedtasks, "MAX_VALUE_BYTES", 11000)
-    data = _software()
+    assert tree["\\d"]["id"] is None and tree["\\d"]["sd"] is True and tree["\\e"]["id"] == "{" + "9" * 99
+    assert "key 'D': its value 'Id' is not read: 10006 bytes" in notes and "'SD'" not in notes and tree.whole
+    row, = [r for r in schedtasks.combine({}, {}, tree) if r["path"] == "\\D"]
+    assert row["hidden"] is False and "Id cannot be read" in row["note"] and "is gone" not in row["note"]
+
+    # a Tasks key whose Path cannot be read: its GUID is known, so the Tree entry's task is not called gone
+    monkeypatch.setattr(schedtasks, "MAX_VALUE", 13)
+    tree, notes = _read(_software())
+    assert not _read.tasks and not _read.tasks.whole and "3 key(s) in TaskCache\\Tasks name no path that can be read" in notes
+    tree = {"\\x": {"path": "\\X", "id": "{11111111-0000-0000-0000-000000000001}", "sd": True},
+            "\\y": {"path": "\\Y", "id": "{2}", "sd": True}}
+    rows = {r["path"]: r["note"] or "" for r in schedtasks.combine({"\\z": ("\\Z", b"")}, _read.tasks, tree)}
+    assert "task" not in rows["\\X"] and "not among those read" in rows["\\Y"] and "not among those read" in rows["\\Z"]
+
+
+def test_a_task_key_that_lost_a_value_is_not_called_hidden():
+    data = _tree()
+    _, at = _lists(data)
+    values, = struct.unpack_from("<I", data, at[b"B"] + 40)      # its list of values: a second, which leads nowhere
+    struct.pack_into("<I", data, at[b"B"] + 36, 2)
+    struct.pack_into("<I", data, 4096 + values + 8, 0x7FFFFFF0)
     tree, notes = _read(data)
-    assert not _read.tasks and not _read.tasks.whole and "bytes of values read: the rest are not read" in notes
-    row, = schedtasks.combine({}, _read.tasks, {"\\x": {"path": "\\X", "id": "{1}", "sd": True}})
-    assert "not among those read" in row["note"]
+    row, = [r for r in schedtasks.combine({}, {}, tree) if r["path"] == "\\B"]
+    assert row["hidden"] is None and "not all of its values could be read" in row["note"] and not tree.whole
+
+
+def test_the_values_of_the_task_keys_are_bounded(monkeypatch):
+    monkeypatch.setattr(schedtasks, "MAX_VALUE_BYTES", 300)
+    tree, notes = _read(_software())
+    assert len(tree) == 1 and not tree.whole and "holds more than is read" in notes
+    assert len(_read.tasks) == 0 and not _read.tasks.whole and "bytes of values read: the rest are not read" in notes
 
 
 def test_what_the_limits_leave_of_the_tree_is_said(monkeypatch):
