@@ -303,6 +303,49 @@ def test_there_is_none_after_a_read_in_vain_is_the_sources_error(failing):
     assert isinstance(raised.value.__cause__, SystemExit)
 
 
+@pytest.mark.parametrize("in_rows", [False, True])
+def test_what_ended_a_run_after_a_read_in_vain_is_said_too(failing, in_rows):
+    """A file is passed over, and then a table of another one is damaged: the source's error is raised, and the damage,
+    which reading again would not mend, is not lost with it."""
+    def reads():
+        with contextlib.suppress(OSError):
+            disk.SubFile(failing, 0, 4096).read(512)
+        raise ValueError("table 7 of /b.db is damaged\x1b[2J")
+
+    def rows():
+        yield {"n": 1}
+        reads()
+
+    @account.analysis
+    def run():
+        return _result(rows()) if in_rows else reads()
+
+    failing.bad = [(0, 512)]
+    command = account.Account()
+    with account.use(command), pytest.raises(OSError, match="Stale file handle"):
+        list(run().rows)
+    assert command.summary()["later_error"].startswith("ValueError: table 7 of /b.db is damaged")
+    said = command.note(failed=True)
+    assert "for want of them or for a reason of its own: ValueError: table 7 of /b.db is damaged" in said
+    assert "\x1b" not in said and said.endswith("Run it again")
+
+
+@pytest.mark.parametrize("ends", [SystemExit(1), None])
+def test_the_sources_own_error_is_not_said_twice(failing, ends):
+    @account.analysis
+    def run():
+        try:
+            disk.SubFile(failing, 0, 4096).read(512)
+        except OSError as exc:
+            raise ends or ValueError("not a database") from exc
+
+    failing.bad = [(0, 512)]
+    command = account.Account()
+    with account.use(command), pytest.raises(OSError, match="Stale file handle"):
+        run()
+    assert "later_error" not in command.summary() and "What then" not in command.note(failed=True)
+
+
 def test_damage_is_no_failure_of_the_source(failing):
     class Damaged(Failing):
         def _some(self, n):

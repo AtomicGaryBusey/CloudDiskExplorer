@@ -33,6 +33,7 @@ MAX_IN_A_ROW = 25           # files not read, one after the other, though the so
 PATIENT_FILES = 3           # of them, the first ones: only these are waited for as a source that is away is
 MAX_HANDLES = 4096          # open files whose path is kept, the last ones opened
 MAX_FRAMES = 1000
+MAX_LATER = 500             # characters of Account.later
 SAID = "INCOMPLETE: "
 GONE, IN_A_ROW = "source-gone", "files-in-a-row"      # Account.stopped_reason: more may come
 EXIT_STATUS = 3             # a command that finished, with something the source did not give (cli.main)
@@ -63,6 +64,7 @@ class Account:
         self.stops, self.outer = stops, outer
         self.reads = 0                      # failed reads
         self.first: OSError | None = None   # the first one's error
+        self.later = ""                     # another error, which ended the run after it: `first` is raised in its place
         self.files: dict[str, bool] = {}    # each file a failed read was for, in order
         self.others = 0                     # failed reads that were for no file: the file system's own structures
         self.stopped = ""                   # why the run was ended early, in words
@@ -108,6 +110,22 @@ class Account:
         while one is not None:
             if not one.stopped:
                 one.stopped, one.stopped_reason = words, reason
+            one = one.outer
+
+    def ended_by(self, exc: BaseException) -> None:
+        """The run ends with `exc`, and its first failed read's error is raised in its place. `exc` may be for want of that
+        read, or be damage of the disk that has nothing to do with it: it is said too, in the command's last line."""
+        from . import unread
+        from .blob import scrub
+
+        if unread.unanswered(exc) is not None:      # the source's own error, whatever was made of it
+            return
+        if isinstance(exc, SystemExit) and not isinstance(exc.code, str):
+            return
+        words = str(exc) if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
+        one: Account | None = self
+        while one is not None:
+            one.later = one.later or scrub(words)[:MAX_LATER]
             one = one.outer
 
     def say_progress(self, words: str) -> None:
@@ -197,6 +215,8 @@ class Account:
         found = {"reads": self.reads, "files": len(self.files), "paths": list(self.files)[:MAX_PATHS]}
         if self.index_folders:
             found["index_folders"] = self.index_folders
+        if self.later:
+            found["later_error"] = self.later
         if self.stopped:
             found |= {"stopped": self.stopped, "stopped_reason": self.stopped_reason}
         return found
@@ -216,6 +236,8 @@ class Account:
     def note(self, failed: bool = False) -> str:
         """What is missing, in a sentence; "" when nothing is. `failed`: the command ended with an error, and has no
         output that could be incomplete."""
+        from .cli import _printable
+
         if not self.short:
             return ""
         count, missing = len(self.files), self._missing()
@@ -223,7 +245,9 @@ class Account:
             if not self.reads:
                 return ""
             return (f"the disk's source did not answer for {' and '.join(missing)}, which may be why this failed: "
-                    "what is said above may be for want of them, not what the disk holds. Run it again")
+                    "what is said above may be for want of them, not what the disk holds. "
+                    + (f"What then ended it, for want of them or for a reason of its own: {_printable(self.later)}. "
+                       if self.later else "") + "Run it again")
         said = []
         if count:
             said.append(f"{count} file{'s were' if count > 1 else ' was'} not read because the source did not answer: "
@@ -336,6 +360,7 @@ def _watched(account: Account):
         except (Exception, SystemExit) as exc:
             if account.first is None or exc is account.first or getattr(exc, "cdexp_whole", False):
                 raise
+            account.ended_by(exc)
             raise account.first from (None if exc.__cause__ is account.first else exc)
 
 

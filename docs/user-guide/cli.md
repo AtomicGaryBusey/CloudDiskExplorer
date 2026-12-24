@@ -8802,7 +8802,9 @@ built by an earlier version, and those of a few file systems, do not tell the tw
 always gave (`N directories could not be read when this index was built`), and the status stays `0`.
 
 A command that fails (`1` or `2`) after a read got no answer has no output that could be incomplete. Its last line says
-instead that the source did not answer, which may be why it failed.
+instead that the source did not answer, which may be why it failed. An analysis that ended with another error after such a
+read shows the source's error, and its last line gives the other one too (`What then ended it, ...`): it may be for want of
+that read, or be damage of the disk itself.
 
 An unexpected error is printed as one line, followed by a hint:
 
