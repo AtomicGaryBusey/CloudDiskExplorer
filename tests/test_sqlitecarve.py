@@ -2804,3 +2804,14 @@ def test_an_indexs_cell_that_could_be_a_tables_too_is_the_indexs():
 def test_an_overflow_number_past_the_files_pages_leads_nowhere():
     kept = sqlitecarve.Kept(size=12, data=bytes(3 * 4096), page=4096, count=3)
     assert [kept.following(n) for n in (3, 4, 24)] == [0, None, None]
+
+
+def test_which_rows_may_be_of_the_list_of_tables():
+    seven = sqlitecarve.parse_create("CREATE TABLE seven (a, b, c, d, e, f, g)")
+    record = dict(zip("abcde", ("table", "t", "t", 2, "CREATE TABLE t (")))
+
+    def said(**changed):
+        return bool(sqlitecarve._perhaps_schema({**record, "f": None, "g": None, **changed}, seven))
+    assert said() and said(a="index", e=None) and said(a=None)          # cut in its statement, and its type written over
+    assert not said(g="a value")                                        # a row of all its table's columns
+    assert not said(a="chair") and not said(a=None, e=None) and not said(e="CREATED by hand")
