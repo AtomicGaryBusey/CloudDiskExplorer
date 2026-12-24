@@ -35,13 +35,13 @@ if TYPE_CHECKING:
 SECTOR = 512
 MDA_MAGIC = b" LVM2 x[5A%r0N*>"
 MDA_HEADER = 512
-MAX_METADATA = 64 << 20         # a metadata area is 1 MiB unless someone asked for more
+MAX_METADATA = 64 << 20         # a metadata area is 1 MiB unless someone asked for more; a disk has two copies at most
 MAX_BYTE = 1 << 62
 MAX_OPENS = 4096                # volumes opened for one volume: a forged group can name two in each, 24 deep
-MAX_DEPTH = 24                  # a volume made of volumes: Linux goes 5 or 6 deep (thin on cache on RAID on integrity)
-
-
 MAX_ALL_OPENS = 1 << 18         # and for all the volumes of a group
+MAX_PARTS = 1 << 16             # segments opened for one volume: each volume named again brings all of its own
+MAX_ALL_PARTS = 1 << 18
+MAX_DEPTH = 24                  # a volume made of volumes: Linux goes 5 or 6 deep (thin on cache on RAID on integrity)
 
 
 class LvmError(Exception):
@@ -154,10 +154,13 @@ class Pv:
         self.group: dict | None = None
         self.split = False                      # two of its areas hold different metadata with the same number
         found = []
-        for offset, size in locations[1]:
+        texts: dict[tuple[int, int], str] = {}      # (length, checksum) of those read: a second copy is no news
+        self._left = 2 * MAX_METADATA               # to be read of them
+        for offset in dict.fromkeys(offset for offset, _ in locations[1]):
             try:
-                text = self._area(offset, size)
-                group = _group_of(text) if text is not None else None
+                have = len(texts)
+                text = self._area(offset, texts)
+                group = _group_of(text) if len(texts) > have else None
             except (LvmError, ValueError, struct.error, RecursionError) as exc:
                 self.problems.append(str(exc))
                 continue
@@ -174,8 +177,9 @@ class Pv:
                 self.split = True
         self.areas = len(locations[1])
 
-    def _area(self, offset: int, size: int) -> str | None:
-        """The text a metadata area points to; None when it holds none or is marked as ignored (it is then old)."""
+    def _area(self, offset: int, texts: dict[tuple[int, int], str]) -> str | None:
+        """The text a metadata area points to, put into `texts`; None when it holds none or is marked as ignored (it is
+        then old)."""
         head = _read_at(self._seen, offset, MDA_HEADER)
         if self._seen.missed(offset, MDA_HEADER):
             raise LvmError(f"a metadata area's header, at byte {offset} of the physical volume, could not be read")
@@ -187,6 +191,9 @@ class Pv:
             return None
         if start != offset or not MDA_HEADER <= at < whole or not 0 < length <= min(whole - MDA_HEADER, MAX_METADATA):
             raise LvmError("a metadata area points outside itself")
+        self._left -= length
+        if self._left < 0:
+            raise LvmError(f"more than {MAX_METADATA >> 19} MiB of metadata texts")
         first = min(length, whole - at)
         data = _read_at(self._seen, offset + at, first)
         if first < length:                          # a circular buffer: the rest begins after the header
@@ -195,7 +202,8 @@ class Pv:
             raise LvmError("a metadata text could not be read whole")
         if _crc(data) != checksum:
             raise LvmError("a metadata text does not match its checksum")
-        return data.decode("utf-8", "surrogateescape")
+        texts[length, checksum] = text = data.decode("utf-8", "surrogateescape")
+        return text
 
 
 def _group_of(text: str) -> dict:
@@ -234,7 +242,7 @@ class Group:
         self._doubts = {name: f"physical volume {name} says itself that it belongs to another volume group, "
                         f"{pv.group['name']}: what this one has there may have been overwritten since"
                         for name, pv in self.pvs.items() if pv.group is not None and pv.group["id"] != self.id}
-        self._opens = self._all_opens = 0
+        self._opens = self._all_opens = self._parts = self._all_parts = 0
         self._pools: dict[str, ThinPool | None] = {}
         self._used: set[str] = set()                # the physical volumes the volume being opened lies on
         self.lvs = {name: lv for name, lv in meta["logical_volumes"].items() if isinstance(lv, dict)}
@@ -314,7 +322,7 @@ class Group:
         if self.split:
             raise LvmError(self.split)
         said: list[str] = []
-        self._opens, self._used = 0, set()
+        self._opens, self._parts, self._used = 0, 0, set()
         try:
             return self._open(name, 0, said), list(dict.fromkeys(said))
         except BROKEN as exc:               # forged or damaged metadata costs the volume it is about, not the others
@@ -346,7 +354,13 @@ class Group:
             return SnapshotStream(self._open(name, depth + 1, said, raw=True),
                                   self._store(store, depth + 1, said), chunk, merging=True)
         parts, end, extents = [], 0, 0
-        for segment in self.segments(name):
+        segments = self.segments(name)
+        self._parts += len(segments)
+        self._all_parts += len(segments)
+        if self._parts > MAX_PARTS or self._all_parts > MAX_ALL_PARTS:
+            raise LvmError(f"more than {MAX_PARTS if self._parts > MAX_PARTS else MAX_ALL_PARTS} segments to open, for " +
+                           ("it alone" if self._parts > MAX_PARTS else "the volumes of the group together"))
+        for segment in segments:
             if segment["start_extent"] != extents:
                 raise LvmError(f"{name}: its segments do not follow each other")
             extents += segment["extent_count"]
@@ -860,9 +874,12 @@ class SnapshotStream(_BlockStream):
         if self._map is None:
             found = {}
             try:
-                for old, new in self._pairs():
+                most = -(-self.origin.size // self.block)       # each chunk of the origin is stored once
+                for count, (old, new) in enumerate(self._pairs()):
                     if not new:
                         break
+                    if count >= most:
+                        raise LvmError(f"the snapshot's store lists more than the {most} blocks the volume has")
                     found[old] = new
             except (LvmError, OSError) as exc:
                 _lose(self.lost, exc)
@@ -1056,10 +1073,13 @@ class CacheStream(_BlockStream):
     def where(self) -> dict[int, int | None]:
         """{block of the volume: block of the cache, None for one mapped twice}, read when first needed."""
         found: dict[int, int | None] = {}
-        most_here = (self.blocks.SIZE - 24) // 8
+        most_here, seen = (self.blocks.SIZE - 24) // 8, set()
         for index, place in self.blocks.items(self.root, self.lost):    # an array (dm-array.c): a tree of blocks of values
             number = int.from_bytes(place, "little")
             try:
+                if number in seen:
+                    raise LvmError(f"metadata block {number} is in the cache's list of blocks twice")
+                seen.add(number)
                 array = self.blocks.block(number, _Blocks.ARRAY)
                 _, most, entries, each, own = struct.unpack_from("<IIIIQ", array)
                 if own != number or each != 8 or not entries <= most <= most_here:

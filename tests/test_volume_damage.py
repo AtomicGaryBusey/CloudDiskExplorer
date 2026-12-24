@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cdexp import cli, mdraid
+from cdexp import cli, lvmread, mdraid
 from cdexp.blob import RemoteError
 from cdexp.disk import volumes
 from cdexp.lvmread import (CacheStream, Group, JoinedStream, LvmDamage, LvmError, Pv, SnapshotStream, WriteCacheStream,
@@ -833,3 +833,101 @@ def test_a_physical_volume_that_says_it_is_another_groups_now(env):
     assert "says itself that it belongs to another volume group, vg1" in opened(of(both, "tail"))[1]
     got, said = opened(of(both, "pv1"))
     assert got == linux("lvm-small-names-of-pvs") and "another volume group" not in said
+
+
+# ---------------------------------------------------------------- LVM: what is read of forged metadata is bounded
+
+def test_segments_are_counted_however_often_their_volume_is_named(env, monkeypatch):
+    """A volume of 40 segments named 40 times: 100 KiB of text could ask for millions."""
+    many = "\n".join(f"segment{n + 1} {{\nstart_extent = {n}\nextent_count = 1\ntype = \"striped\"\nstripe_count = 1\n"
+                     f"stripes = [\"pv0\", 0]\n}}" for n in range(40))
+    top = many.replace('"pv0"', '"inner"')
+    path = edited(env, "lvm-small-snapshot", (
+        "logical_volumes {", f"logical_volumes {{\ninner {{\nstatus = [\"READ\"]\nsegment_count = 40\n{many}\n}}\n"
+        f"top {{\nstatus = [\"READ\", \"VISIBLE\"]\nsegment_count = 40\n{top}\n}}\n"))
+    assert cli.open_any(of(path, "top")).size == 40 << 18
+    monkeypatch.setattr("cdexp.lvmread.MAX_PARTS", 1600)
+    with pytest.raises(SystemExit, match="more than 1600 segments to open, for it alone"):
+        cli.open_any(of(path, "top"))
+    monkeypatch.setattr("cdexp.lvmread.MAX_PARTS", 1 << 16)
+    monkeypatch.setattr("cdexp.lvmread.MAX_ALL_PARTS", 1600)
+    listed = listed_as(path)
+    assert "for the volumes of the group together" in listed["lvm:vg0/top"].description and listed["lvm:vg0/inner"].size
+
+
+def test_a_metadata_text_is_read_once(env, monkeypatch):
+    """The label can list one area many times, and areas can hold the same text (two copies are usual)."""
+    parsed = []
+    monkeypatch.setattr("cdexp.lvmread._group_of", lambda text, real=lvmread._group_of: parsed.append(1) or real(text))
+
+    def change(image):
+        monkeypatch.setattr("cdexp.lvmread.MAX_METADATA", len(current(image)))
+        second_area(image, current(image))
+        areas(image, *[(4096, 1 << 20)] * 3, (OTHER - PV, 1 << 16), (OTHER - PV, 1 << 16))
+
+    path = patched(env, "lvm-small-snapshot", change)
+    with open(path, "rb") as f:
+        f.seek(PV)
+        pv = Pv(io.BytesIO(f.read()))
+    assert len(parsed) == 1 and pv.group["name"] == "vg0" and not pv.problems
+
+
+def test_the_metadata_texts_of_a_disk_have_a_bound_together(env, monkeypatch):
+    """Two copies of the longest one, which is what LVM makes at most."""
+    size = []
+
+    def change(image):
+        text = current(image)
+        size.append(len(text))
+        for n in (1, 2):
+            second_area(image, text.replace(b"seqno = %d" % number(text), b"seqno = %d" % n), OTHER + n * 65536)
+        areas(image, *[(OTHER + n * 65536 - PV, 65536) for n in (1, 2)])
+
+    path = patched(env, "lvm-small-snapshot", change)
+    assert "metadata areas" not in listed_as(path)["lvm:vg0/base"].description
+    monkeypatch.setattr("cdexp.lvmread.MAX_METADATA", size[0])
+    base = listed_as(path)["lvm:vg0/base"]
+    assert "is not read: more than 0 MiB of metadata texts" in base.description and base.size
+
+
+def test_a_block_named_twice_by_a_caches_array_is_read_once():
+    """Every one of its entries was followed: thousands could name one block."""
+    size = 1 << 16
+    head = bytearray(4096)
+    struct.pack_into("<Q", head, 32, CacheStream.MAGIC)
+    struct.pack_into("<Q", head, 192, 1)
+    struct.pack_into("<III", head, 232, 64, 8, 64)
+    node = struct.pack("<IIQIIII", 0, 2, 1, 2, 8, 8, 0) + struct.pack("<8Q", 0, 1, *[0] * 6) + struct.pack("<2Q", 2, 2)
+    array = summed(struct.pack("<IIIIQ", 0, 8, 1, 8, 2) + struct.pack("<Q", 1 << 16 | 1), _Blocks.ARRAY)
+    cache = CacheStream(blank(b"o" * size), blank(summed(head, _Blocks.CACHE) + summed(node, _Blocks.NODE) + array),
+                        blank(b"c" * size), size, [])
+    assert cache.where == {1: 0} and "block 2 is in the cache's list of blocks twice" in cache.lost[0]
+
+
+def test_a_snapshots_list_is_no_longer_than_the_volume():
+    """Each block is stored once. A list with no end was read to the end of the store, however large that is."""
+    asked = []
+
+    class Store(io.RawIOBase):
+        pos = 0
+
+        def seek(self, at, whence=0):
+            self.pos = at if whence == 0 else 1 << 44
+            return self.pos
+
+        def read(self, n):
+            asked.append(self.pos)
+            assert len(asked) < 100
+            return struct.pack("<4I", SnapshotStream.MAGIC, 1, 1, 8) if self.pos == 0 else bytes([1] * n)
+
+    snapshot = SnapshotStream(blank(bytes(1 << 20)), Store(), 8)
+    assert snapshot.where and "lists more than the 256 blocks the volume has" in snapshot.lost[0]
+    assert len(asked) < 5
+    with pytest.raises(OSError, match="was changed since the snapshot is not known"):
+        snapshot.read(4096)
+
+
+def blank(data: bytes):
+    fh = io.BytesIO(data)
+    fh.size = len(data)
+    return fh

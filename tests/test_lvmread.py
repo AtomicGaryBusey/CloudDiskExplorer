@@ -337,8 +337,8 @@ def test_a_snapshot_shows_the_volume_as_it_was(env):  # noqa: F811
 
 
 def test_a_snapshot_store_that_is_damaged_is_refused_and_a_full_one_ends():
-    origin = io.BytesIO(bytes(8 * 4096))
-    origin.size = 8 * 4096
+    origin = io.BytesIO(bytes(256 * 4096))
+    origin.size = 256 * 4096
     for head in (struct.pack("<4I", 0x70416E53, 1, 2, 8), struct.pack("<4I", 0x70416E53, 1, 1, 7), b"x" * 16,
                  struct.pack("<4I", 0x70416E53, 1, 1, 0), b"abc"):
         with pytest.raises(LvmError):
@@ -346,8 +346,8 @@ def test_a_snapshot_store_that_is_damaged_is_refused_and_a_full_one_ends():
     store = struct.pack("<4I", 0x70416E53, 1, 1, 8).ljust(4096, b"\0")
     store += struct.pack("<2Q", 3, 2).ljust(4096, b"\1")            # an area of pairs with no end, then the store's
     data = SnapshotStream(origin, io.BytesIO(store + b"n" * 4096), 8)
-    assert data.read() == bytes(3 * 4096) + b"n" * 4096 + bytes(4 * 4096)
-    assert SnapshotStream(origin, io.BytesIO(bytes(8192)), 8).read() == bytes(8 * 4096)     # never activated
+    assert data.read() == bytes(3 * 4096) + b"n" * 4096 + bytes(252 * 4096)
+    assert SnapshotStream(origin, io.BytesIO(bytes(8192)), 8).read() == bytes(256 * 4096)   # never activated
 
 
 # ---------------------------------------------------------------- caches
