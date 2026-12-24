@@ -81,6 +81,7 @@ ATTR_NAMESPACES = {0: "user.", 0x02: "trusted.", 0x04: "security.", 0x08: "paren
 MAX_ATTRS = 1 << 12                              # attributes listed for one inode copy
 MAX_ATTR_VALUE = 64 << 10                        # XFS's own limit for one value
 BLF_CHUNK = 128
+BLF_CANCEL = 0x2                         # the block was freed: nothing of it is logged (0x4 is a user quota block)
 BLFT_SHIFT, BLFT_MASK = 11, 0x1F
 BLFT_NAMES = {1: "user quota", 2: "project quota", 3: "group quota", 4: "B+tree block", 5: "AGF", 6: "AGFL",
               7: "AGI", 8: "inode cluster", 9: "symbolic link block", 10: "directory block", 11: "directory data",
@@ -608,7 +609,7 @@ def buffer_item(regions: list, order: str) -> dict | None:
                 chunks[(w * 32 + bit) * BLF_CHUNK] = data[pos:pos + BLF_CHUNK]
                 pos += BLF_CHUNK
     return {"daddr": daddr, "length": bblen * BB, "type": (flags >> BLFT_SHIFT) & BLFT_MASK,
-            "cancelled": bool(flags & 0x4), "chunks": chunks}
+            "cancelled": bool(flags & BLF_CANCEL), "chunks": chunks}
 
 
 def directory_entries(chunks: dict, geo) -> tuple[int | None, list[dict]]:

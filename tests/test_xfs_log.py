@@ -146,6 +146,20 @@ def test_every_item_and_inode_core_as_xfs_logprint(images, name):
     assert len(items) > (50 if name == "v4" else 100) and not notes
 
 
+@pytest.mark.parametrize("name,cancelled", [("clean", 2), ("forks", 54), ("v4", 5)])
+def test_a_buffer_freed_is_cancelled(images, name, cancelled):
+    """XFS_BLF_CANCEL is 0x2, as xfs_logprint shows the same items: a buffer with that flag has no data logged, and all
+    others have. (0x4, which was read for it, is a user quota block.)"""
+    log, _geo, notes, fh = _log_of(images[name])
+    with fh:
+        found = []
+        for trans in L.transactions(log, list(log.records()), notes):
+            order = L.byte_order(trans)
+            found += [(L.buffer_item(regions, order)["cancelled"], len(regions) == 1) for regions in trans.items
+                      if L.item_type(regions, order) == L.LI_BUF]
+    assert all(cancel == empty for cancel, empty in found) and sum(cancel for cancel, _ in found) == cancelled
+
+
 def _rows(image, tmp_path, monkeypatch, **opts):
     monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
