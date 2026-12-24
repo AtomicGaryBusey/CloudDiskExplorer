@@ -428,3 +428,45 @@ def test_a_backup_gpt_that_cannot_be_read_is_not_said_to_be_missing():
     assert found.backup is None and found.primary.problems
     [volume] = disk.volumes(Damaged(bytes(data), len(data) - 512, len(data)))
     assert volume.offset == MB and SAID + str(len(data) - 512) in volume.description
+
+
+# -- an archive without its end, and one whose end cannot be read ---------------------------------------------------
+
+def _zip() -> bytes:
+    import zipfile
+
+    held = io.BytesIO()
+    with zipfile.ZipFile(held, "w") as z:
+        for name in ("a.txt", "b.txt"):
+            z.writestr(name, name * 1000)
+    return held.getvalue()
+
+
+def test_a_zip_whose_end_cannot_be_read_is_not_said_to_be_cut_short():
+    """A whole ZIP: its end is there, behind a damaged sector. One cut short says so."""
+    data = _zip()
+    cut = disk.volumes(Damaged(data[:-60]))[0]
+    cut.fs.members()
+    assert "the end of the archive is missing" in cut.fs.problems[0]
+    (vol,) = disk.volumes(Damaged(data, len(data) - 100, len(data)))
+    assert vol.fs is None and "a damaged cluster" in vol.fh.cdexp_unreadable
+
+
+def test_a_zips_end_that_got_no_answer_is_not_missing():
+    """Asked again it would be there: the archive was listed from its local headers as one cut short."""
+    from cdexp.archive import open_archive
+
+    data = _zip()
+    image = Damaged(data, len(data) - 30, len(data), RemoteError("timed out"))
+    image.once = True
+    with pytest.raises(RemoteError):
+        open_archive(image, "zip")
+    assert [m.stored for m in open_archive(image, "zip").members()] == ["a.txt", "b.txt"]
+
+
+def test_a_damaged_part_hides_no_zip_that_starts_the_disk():
+    """What cannot be read of a disk that starts as a ZIP is no volume there (nor is it a ZIP's end that is missing)."""
+    data = _zip() + bytes(2 * MB)
+    for at in (1024, 0x8000, 0x10000, len(data) - 512):
+        (vol,) = disk.volumes(Damaged(data, at, at + 512), detect=False)
+        assert vol.tree == "archive:zip", (at, vol.description)

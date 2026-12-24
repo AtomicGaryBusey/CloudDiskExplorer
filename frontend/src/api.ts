@@ -52,6 +52,8 @@ export interface Entry {
   /** JFFS2, deleted entries only: what it was read from (the inode whose nodes are still on the flash, the deleting
    * entry's version and time), or that only its name is left. */
   recovery_note?: string;
+  /** A member of an archive that is cut short inside it: how much of the file is there. */
+  cut_short?: string;
   /** A live entry's own note: a name "." or "..", a second entry of one name, a folder that could not be reached. */
   entry_note?: string;
   attribute_history?: { name: string | null; value: string | null; state: string }[];
@@ -909,6 +911,8 @@ export interface Viewed {
   /** Of a deleted file: how many clusters it was read from and how many are in use again now (a later file's), or
    *  "unknown". Null for a live file, and for one kept in no cluster. */
   recovery: { clusters: number; inUse: number } | "unknown" | null;
+  /** Of a member of an archive that is cut short inside it: how much of the file is there. "" for any other. */
+  cutShort: string;
 }
 
 /** X-Cdexp-Recovery: "2 1", or "unknown". Any other form reads as unknown, never as nothing to say. */
@@ -948,6 +952,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       cut: response.headers.get("X-Cdexp-View-Cut") === "1",
       openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
       recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
+      cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
     };
   };
   try {

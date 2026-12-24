@@ -121,9 +121,8 @@ def test_one_frame_trailing_data_or_a_cut_file_go_to_the_one_pass_reader():
     trailing = IndexedZstd(io.BytesIO(packed + b"not zstd"))
     assert trailing.frames is None and trailing.size == len(data) and trailing.trailing == len(b"not zstd")
     cut = IndexedZstd(io.BytesIO(packed[:len(packed) * 2 // 3]))
-    with pytest.raises(ArchiveError):
-        cut.size
-    assert cut.frames is None
+    assert 0 < cut.size < len(data) and cut.cut and not trailing.cut
+    assert cut.frames is None and cut.read() == data[:cut.size]
 
 
 def test_a_tar_zst_over_the_threshold_lists_and_reads_its_members_through_the_index(tmp_path, monkeypatch):

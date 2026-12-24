@@ -1571,6 +1571,9 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         # extra column as `recovery_note`
         note = getattr(e, "note", None) if volume.fs_type in RECOVERY_NOTE_FS else None
         extra = {"recovery_note": note} if note else {}
+        cut = (getattr(e, "info", None) or {}).get("cut") if volume.fs_type == "archive" else None
+        if cut:                             # a member the archive ends inside (files.cut_short)
+            extra["cut_short"] = cut
         history = getattr(e, "attribute_history", None)    # JFFS2: extended attributes since removed or replaced
         if history:
             extra["attribute_history"] = [{"name": h["name"], "state": h["state"], "value": None if h["value"] is None

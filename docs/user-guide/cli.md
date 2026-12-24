@@ -722,7 +722,8 @@ A ZIP is found from its end, so a file near the end of a disk with no partition 
 one. What the disk starts with decides. If that is a volume (a file system, a raw CD image, an encrypted volume, a
 RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
 without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
-never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`. On a disk with partitions or optical
+never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`.
+The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either. On a disk with partitions or optical
 trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
@@ -748,6 +749,29 @@ time zone and is shown as UTC; zip's NTFS extra field and pax records give full 
 taken from its NTFS extra field (0x000a), its extended timestamp (0x5455) or Info-ZIP's old Unix field (0x5855), all
 UTC, before its MS-DOS time, which is the writer's local clock: `stat` says which (`times from`), and the archive's
 description counts the members with only an MS-DOS time.
+
+A `.gz`, `.bz2`, `.xz` or `.zst` that is cut short (a copy that stopped, an image that ends inside it) is read as far
+as it goes, and marked as cut short, since what is there is not the whole file: its size in the listing is that of
+what is there (`ls -l` adds `[cut short]`, `tree` `(cut short)`), and `stat` has a `cut short` line. `cat` writes what
+there is and ends with an error (with `--offset` and `--length` too, once the range goes past what is there), so a
+hash of its output is not taken for the file's; `cp` and the GUI's export keep the copy, with `CUT SHORT, not the
+whole file` in the manifest's notes beside its size and hashes, and say so in their log and their last lines;
+`hashset`, `bookmark --hash` and the other commands that hash give no hash, and `hashset` names in a note the files it
+could not hash for this; `diff` says `cut short on side A` (or `B`) and compares no contents of such a file;
+`check-archive` calls it `bad`. So with a member of a tar, plain or compressed, that is cut inside it, whose size is
+the one the tar records. A file cut exactly between two joined streams cannot be told from a whole one, by cdexp or by
+gzip.
+
+A zip has its list of members (the central directory) at its end, so one that is cut short, or whose end is written
+over, has lost it. Its members are then listed from the local header in front of each one's data, and the volume's
+notes and `check-archive` say so, with what those headers cannot tell: which members were deleted or replaced before (an
+updated zip can still hold their data), attributes (a symbolic link is listed as a file), comments, and the system the
+zip was made on. `stat` has `listed from its local header` on each such member. What is left of the directory is used
+where it is there. The member the zip ends inside is marked `cut short` as above; when its size was only to come behind
+its data (a zip written to a pipe), the size shown is that of what is there. Members inside a zip stored in the cut one
+are not taken for its own; where that cannot be told, `stat` has a `caution`. bsdtar (from a pipe) and 7-Zip list a cut
+zip in the same way, `unzip` refuses it. A damaged record in the directory no longer hides the members after it: the
+listing goes on at the next record, and members the directory does not name any more come from their local headers.
 
 A damaged tar is listed as far as it can be. After a header that cannot be read the listing goes on at the next one,
 as GNU tar does ("Skipping to next header"); the volume's notes and `check-archive` say where, and what the damaged
@@ -5440,7 +5464,9 @@ Behavior:
 - **Errors.** A path given that is not in the volume stops the command before anything is copied: `not found:
   PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
-  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`. A copy that
+  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`; a member of an archive that is cut
+  short is not: its copy is kept, and the manifest says `CUT SHORT`, as do its `  note:` line and a last `warning: N of
+  them cut short` (see [Archives](#archives)). A copy that
   fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
   left at the name. A file that failed still has a manifest row: its `notes` begin `NOT EXPORTED:` with the reason,
   and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
@@ -5603,7 +5629,8 @@ name, method, CRC-32 or size that differs is a `warning`. Archive tools read one
 archive can show one name in a listing and extract another. A local header whose member the central directory does not
 list (deleted from the directory only, hidden, or of a zip that another was appended to) and bytes after the end of
 the archive (a 7z's too) are `warning` rows for `(archive)`, with the member's name and offset. Problems met while listing (a listing that
-stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member read through `bsdtar` or
+stopped early, Zip64 counts that disagree, a zip whose own list is lost or damaged) are `bad` rows for `(archive)`. A member the archive is cut short inside is
+`bad` too, whatever it holds: no checksum is said to match. A member read through `bsdtar` or
 7-Zip must match its stored CRC-32 too.
 
 The report lists the members that are not `ok` (`--all`: every member, with its recorded time) after a count by
@@ -7142,7 +7169,10 @@ time, MFT segment or inode number, or set of streams differs, and with `--hash` 
 differ (SHA-256)`): a file rewritten with the same size and a forged timestamp shows up only with `--hash`.
 With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
 `same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
-sizes already say they differ), or `unreadable on side A` (`B`, `both sides`); a file moved by its contents is
+sizes already say they differ), `unreadable on side A` (`B`, `both sides`), or `cut short on side A` (`B`, `both
+sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole. Without
+`--hash` too, a file cut short on one side only (or not at the same place on both) is **modified**, with that detail,
+though its size and time are those the archive records for the whole; a file moved by its contents is
 `same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents
 differ (SHA-256)` in its detail when they do: a file moved and then changed). Side A's copy is the file A had: for a
 file deleted in B (`--deleted`), A's live entry, not B's deleted one; a file made after A and moved before B has none

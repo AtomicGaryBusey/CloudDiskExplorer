@@ -1421,7 +1421,10 @@ class App:
             if row["kind"] != "file":
                 raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
             with fs_locked(state):
-                sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                try:
+                    sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                except files.CutShort as exc:
+                    raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
         item = case.bookmark_item(name, label, fs_type, row, sha256)
         return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
 
@@ -2536,6 +2539,16 @@ def _with_zone(rows: list, zone) -> list:
     return rows
 
 
+def _up_to_the_cut(chunks, at_cut):
+    """`chunks` as far as the file goes; at_cut() is called where its archive ends inside it."""
+    from .. import files
+
+    try:
+        yield from chunks
+    except files.CutShort:
+        at_cut()
+
+
 def _read_under(lock, chunks):
     """`chunks`, each read with `lock` held and handed on with it released: the caller writes it to a client
     without holding the volume's parser (the engineering review's D-814)."""
@@ -2793,6 +2806,7 @@ class Handler(BaseHTTPRequestHandler):
         # a forged ticket must not put a path of its sender's choosing in the record (commit review, 2026-11-21).
         self._authenticated = not public
         self._redeemed = None
+        self._cut_sent = False              # _stream sent all there is of a file that is cut short, not the file
         self._sent = None                   # what _stream sent: its sha256, size and whether it ended
         self._start = self._job = None      # this request's "gui started" line, and the job it started
         self._parts = parts
@@ -3138,7 +3152,8 @@ class Handler(BaseHTTPRequestHandler):
         bytes up to the viewer's cap (the setting viewer_max_bytes, 1 to 100 MiB), recorded in an open case as "GET
         view". A file over 100 MiB is refused (413 too_large_to_view): it is downloaded instead. The bytes go as a
         download's do, with what the viewer needs to say beside them: X-Cdexp-Size, X-Cdexp-View-Cap and
-        X-Cdexp-View-Cut ("1" when the file is longer than the cap). The browser shows them; nothing in them runs."""
+        X-Cdexp-View-Cut ("1" when the file is longer than the cap). The browser shows them; nothing in them runs.
+        A file whose archive is cut short inside it is shown as far as it goes, with X-Cdexp-Cut-Short."""
         from . import settings
 
         if query.get("variant") or "ticket" in query:
@@ -3204,6 +3219,12 @@ class Handler(BaseHTTPRequestHandler):
                 told["X-Cdexp-Slack"] = json.dumps(files.slack_layout(volume, entry, data, stream),
                                                    separators=(",", ":"))
                 chunks = iter([data])
+            cut = files.cut_short(entry)
+            if cut:                 # an archive's member that the archive ends inside
+                told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
+                if getattr(self, "_view_headers", None):
+                    # the viewer says so; a download is broken off there instead
+                    chunks = _up_to_the_cut(chunks, lambda: setattr(self, "_cut_sent", True))
             try:
                 first = next(chunks, b"")
             except Exception as exc:
@@ -3365,10 +3386,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if chunked else data)
                     digest.update(data)
                     size += len(data)
-            complete = True
+            complete = not self._cut_sent
             if chunked:
                 # every byte is sent; the line goes in the record before the chunk that tells the client so
-                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": True}
+                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": complete}
                 self._record_reply()
                 self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError):
