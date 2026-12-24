@@ -65,7 +65,7 @@ def test_what_is_counted_is_what_linux_writes_when_it_replays(name):
         assert any(s in wrote for s in range(at // 512, (at + length - 1) // 512 + 1)), (at, length)
     assert bool(found.fast_commits) == (name == "ext4-cut-fast")
     if name.startswith("xfs"):                                      # every inode of a file made, deleted, written over
-        assert found.inodes >= 4
+        assert found.inodes >= 4 and found.blocks >= 4              # and the AGF, the AGI and their B+trees
 
 
 @pytest.mark.parametrize("name", ["ext4-deleted", "ext4-metadata", "xfs-v4", "xfs-v5", "xfs-log", "xfs-grown"])
@@ -209,6 +209,32 @@ def test_a_fast_commit_counts_only_with_its_checksum_and_transaction():
         broken = bytearray(data)
         broken[change] ^= 0xFF
         assert N.read(_open("ext4-cut-fast", broken)).fast_commits == 0
+
+
+def test_a_fast_commit_of_an_earlier_transaction_does_not_count():
+    """Its checksum good, only the number in its tail another."""
+    from dissect.util import crc32c
+
+    data, volume = _raw("ext4-cut-fast"), _open("ext4-cut-fast")
+    journal = jbd2.Journal.open(volume.fs, [])
+    where = [b for start, count in volume.fs.get_inode(8).dataruns() for b in range(start, start + count)]
+    start = at = where[journal.last + 1] * journal.block_size
+    while struct.unpack_from("<H", data, at)[0] != N.FC_TAG_TAIL:
+        at += 4 + struct.unpack_from("<H", data, at + 2)[0]
+    for change, count in ((0, N.read(volume).fast_commits), (1, 0)):
+        struct.pack_into("<I", data, at + 4, struct.unpack_from("<I", data, at + 4)[0] + change)
+        struct.pack_into("<I", data, at + 8, N._raw_crc(crc32c, bytes(data[start:at + 8]), 0))
+        assert N.read(_open("ext4-cut-fast", data)).fast_commits == count
+
+
+def test_a_transaction_not_committed_in_the_xfs_log_is_not_counted():
+    found = N.Pending("pending")
+    state = N._XfsState(None, None, found)
+    for ordinal, committed in ((1, False), (2, True)):
+        state.open[ordinal] = [("buffer", (512 * ordinal, 512), {})]
+        state.held += 1
+        state.end(types.SimpleNamespace(ordinal=ordinal, committed=committed, header=object(), lsn=5))
+    assert found.transactions == 1 and list(state.buffers) == [(1024, 512)] and state.held == 0
 
 
 # -- the XFS log's head ---------------------------------------------------------------------------------------------
