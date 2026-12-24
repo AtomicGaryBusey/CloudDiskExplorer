@@ -83,6 +83,9 @@ export interface Entry {
   /** Only from the single-entry endpoint in an archive: what the archive records (compression, packed size,
    *  CRC-32, encryption, owner, ...) as [label, value] pairs, as `cdexp stat` prints them. */
   archive?: [string, string][];
+  /** Only from the single-entry endpoint: what of the contents ("") or of a stream lies on sectors the image's
+   *  acquisition could not read, in words. Empty where there is nothing to say. */
+  never_read?: { stream: string; bytes: number; said: string }[];
   /** Only from the single-entry endpoint: NTFS valid data length, when below the size. */
   valid_data_length?: number | null;
   /** Only from the single-entry endpoint, for a deduplicated NTFS file: its chunk store, and the byte ranges
@@ -911,6 +914,8 @@ export interface Viewed {
   recovery: { clusters: number; inUse: number } | "unknown" | null;
   /** Of a member of an archive that is cut short inside it: how much of the file is there. "" for any other. */
   cutShort: string;
+  /** How much of what was read lies on sectors the image's acquisition could not read, and where. "" for none. */
+  neverRead: string;
 }
 
 /** X-Cdexp-Recovery: "2 1", or "unknown". Any other form reads as unknown, never as nothing to say. */
@@ -951,6 +956,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
       recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
       cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
+      neverRead: decodeURIComponent(response.headers.get("X-Cdexp-Never-Read") ?? ""),
     };
   };
   try {

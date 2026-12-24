@@ -10,6 +10,7 @@ gets bytes. The two know nothing of each other.
 
 from __future__ import annotations
 
+import json
 from array import array
 from bisect import bisect_right
 from dataclasses import dataclass, field
@@ -79,6 +80,7 @@ class Gap:
     stored: bool = False        # counted in the file as it is stored (compressed), whose places are not the file's
     spots: list = field(default_factory=list)       # (offset in the file or None, offset on the disk, length)
     more: int = 0               # places past MAX_SPOTS
+    part: bool = False          # of a range of the file that was read, not of all of it
 
     def add(self, at: int | None, disk_at: int, length: int) -> None:
         self.bytes += length
@@ -98,25 +100,49 @@ class Gap:
         begins."""
         places = ", ".join((f"file bytes {at}-{at + n - 1} at " if at is not None else "") +
                            f"disk bytes {disk_at}-{disk_at + n - 1}" for at, disk_at, n in self.spots)
-        what = "the bytes it is stored in" if self.stored else f"its {self.of} bytes"
+        what = "the bytes it is stored in" if self.stored else f"the {self.of} bytes read" if self.part else \
+            f"its {self.of} bytes"
         return (f"{self.bytes} of {what} lie on sectors the acquisition could not read, so are not the evidence's: "
                 f"{places}" + (f", and {self.more} more places" if self.more else ""))
 
 
-def of_file(volume, disk, entry, stream: str = "", size: int | None = None, attr_type: int | None = None) -> Gap | None:
-    """What of a file's contents (or a stream's) nobody read, from where its data lies: none of it is read. None for
+def of_file(volume, disk, entry, stream: str = "", size: int | None = None, attr_type: int | None = None,
+            start: int = 0, length: int | None = None, raw: bool = False) -> Gap | None:
+    """What of a file's contents (or a stream's) nobody read, from where its data lies: none of it is read. With
+    `start` and `length`, of that range of it (of all it is stored in, where that cannot be told apart). None for
     nothing, for an image with no record, and where the file's place on the disk is not known (files.placed)."""
     record = recorded(disk)
     if not record:
         return None
     from . import files
 
-    found = files.placed(volume, entry, stream, size, attr_type)
+    found = files.placed(volume, entry, stream, size, attr_type, raw)
     if found is None:
         return None
     places, logical, size = found
-    gap = Gap(of=size, stored=not logical)
-    for at, disk_at, length in places:
-        for start, n in record.within(disk_at, length):
-            gap.add(at + start - disk_at if logical else None, start, n)
+    end = size if length is None else min(size, start + length)
+    gap = Gap(of=max(0, end - start), stored=not logical, part=start > 0 or end < size)
+    for at, disk_at, count in places:
+        if logical:             # the part of this place in the range
+            lo, hi = max(at, start), min(at + count, end)
+            at, disk_at, count = lo, disk_at + lo - at, hi - lo
+        for lost, n in record.within(disk_at, count):
+            gap.add(at + lost - disk_at if logical else None, lost, n)
     return gap if gap.bytes else None
+
+
+def of_entry(volume, disk, entry) -> list[tuple[str, Gap]]:
+    """The gaps of a file and of its alternate streams, as (stream name, "" for the contents; its Gap)."""
+    if entry["kind"] != "file" or not recorded(disk):
+        return []
+    found = [(name, of_file(volume, disk, entry, name)) for name in ("", *json.loads(entry["streams"] or "{}"))]
+    return [(name, gap) for name, gap in found if gap]
+
+
+def refuse_hash(volume, disk, entry) -> None:
+    """Raise files.NeverRead where a hash of the contents would not be the file's."""
+    gap = of_file(volume, disk, entry)
+    if gap:
+        from . import files
+
+        raise files.NeverRead(f"not hashed: {gap.said()}")

@@ -966,10 +966,11 @@ _RUNS_WITH_HOLES = {"ntfs", "ext", "xfs", "fat", "exfat"}
 
 
 def placed(volume: Volume, entry, stream: str = "", size: int | None = None,
-           attr_type: int | None = None) -> tuple[list[tuple[int, int, int]], bool, int] | None:
+           attr_type: int | None = None, raw: bool = False) -> tuple[list[tuple[int, int, int]], bool, int] | None:
     """Where a file's contents (or a stream's, of `size`) lie: ([(offset in the file, disk offset, length)], whether
     those offsets in the file are right, its size). They are not for a compressed file, whose runs hold its stored
-    bytes, nor where holes are left out of the runs. None where the place is not known, as fetch_ranges says."""
+    bytes, nor where holes are left out of the runs. `raw`: as `cat --raw` reads it, past the
+    valid data length too. None where the place is not known, as fetch_ranges says."""
     if size is None:
         size = (json.loads(entry["streams"] or "{}").get(stream) if stream else entry["size"]) or 0
     if not size and attr_type is None:
@@ -981,7 +982,7 @@ def placed(volume: Volume, entry, stream: str = "", size: int | None = None,
             runs = volume.fs.placed(volume.fs.entry(entry["ref"]))
             places = list(_placed_ranges(volume, runs, 1, 0, sum(count for _, count in runs)))
             return (places, False, size) if places else None
-        fh, runs, unit = open_entry(volume, entry, stream, attr_type)
+        fh, runs, unit = open_entry(volume, entry, stream, attr_type, raw=raw)
         if attr_type is not None:
             size = getattr(fh, "size", None) or 0
         if volume.fs_type == "fat":     # runs of the data area, not of the volume, as owner.py turns them into bytes

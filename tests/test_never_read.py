@@ -305,6 +305,83 @@ def test_the_guis_hashset_and_diff_say_it_too(server, env, bad):  # noqa: F811
     assert SAID in job["not_whole"][0] and "cut_short" not in job
 
 
+# One file
+
+def test_stat_and_cat_say_it(env, bad, capfdbinary):  # noqa: F811
+    image, whole, at = bad
+
+    def run(*argv):
+        capfdbinary.readouterr()
+        cli.main([*map(str, argv)])
+        out = capfdbinary.readouterr()
+        return out.out, out.err.decode()
+    place = f"file bytes 512-1023 at disk bytes {at + 512}-{at + 1023}"
+    line, = [n for n in run("stat", image, NOTES)[0].decode().splitlines() if n.startswith("not read")]
+    assert SAID in line and line.endswith(place)
+    assert b"not read" not in run("stat", whole, NOTES)[0]
+    data, err = run("cat", image, NOTES)
+    assert f"warning: {NOTES}: 512 of its {len(data)} bytes {SAID}: {place}" in err
+    assert "warning" not in run("cat", whole, NOTES)[1]
+    part, err = run("cat", image, NOTES, "--offset", "600", "--length", "100")
+    assert part == data[600:700] and f"100 of the 100 bytes read {SAID}: file bytes 600-699 at disk bytes {at + 600}-" in err
+    for clean in (("--length", "512"), ("--offset", "1024"), ("--tail", str(len(data) - 1024))):
+        assert "warning" not in run("cat", image, NOTES, *clean)[1], clean
+    assert "1 of the 2 bytes read" in run("cat", image, NOTES, "--offset", "1023", "--length", "2")[1]
+
+
+def test_raw_past_the_valid_data_length_and_a_stream_are_looked_at(env, monkeypatch):  # noqa: F811
+    """Of a file whose end was never written, only `cat --raw` reads the clusters there; and stat names a stream."""
+    unit, end = 4096, 3 * 4096
+    monkeypatch.setattr(files, "open_entry", lambda volume, entry, stream="", attr_type=None, raw=False:
+                        (io.BytesIO() if stream == "resident" else SimpleNamespace() if raw or stream else
+                         SimpleNamespace(valid=5000), [(100 if stream else 10, 3)], unit))
+    volume = SimpleNamespace(fs_type="ntfs", offset=1 << 20, is_contiguous=True)
+    disk = SimpleNamespace(size=1 << 30, sector_size=512, cdexp_never_read=None)
+    row = {"kind": "file", "size": end, "attributes": 0, "ref": 7, "streams": json.dumps({"ads": 600, "resident": 9})}
+    lost = (1 << 20) + 10 * unit + 8192
+    disk.cdexp_never_read = neverread.Record([(lost, 512)])
+    assert neverread.of_file(volume, disk, row) is None and neverread.of_entry(volume, disk, row) == []
+    assert neverread.of_file(volume, disk, row, raw=True).spots == [(8192, lost, 512)]
+    disk.cdexp_never_read = neverread.Record([((1 << 20) + 100 * unit + 512, 512)])
+    (name, gap), = neverread.of_entry(volume, disk, row)
+    assert (name, gap.bytes, gap.of) == ("ads", 88, 600)
+    assert neverread.of_entry(volume, disk, {**row, "kind": "dir"}) == []
+
+
+def test_a_bookmark_is_not_given_a_hash_that_is_not_the_files(server, env, bad, tmp_path):  # noqa: F811
+    from urllib.parse import quote, unquote
+
+    from cdexp import case
+
+    image, whole, at = bad
+    with pytest.raises(SystemExit, match="no case is open"):
+        cli.main(["case", "bookmark", str(image), NOTES, "--hash"])
+    cli.main(["case", "open", str(tmp_path / "case")])
+    try:
+        with pytest.raises(SystemExit, match=f"not hashed: 512 of its .* {SAID}"):
+            cli.main(["case", "bookmark", str(image), NOTES, "--hash"])
+        cli.main(["case", "bookmark", str(whole), NOTES, "--hash"])
+        cli.main(["case", "bookmark", str(image), NOTES])           # without a hash there is nothing to refuse
+        server.json("POST", "/api/disks", {"name": "bad", "url": str(image)}, expect=201)
+        label = server.json("GET", "/api/disks/bad")["volumes"][0]["label"]
+        refused = server.json("POST", vol_url("bad", label, "bookmark"), {"path": NOTES, "hash": True}, expect=502)
+        assert SAID in refused["error"] and refused["code"] == "read_failed"
+        gap, = server.json("GET", vol_url("bad", label, f"entry?path={quote(NOTES)}"))["never_read"]
+        assert (gap["stream"], gap["bytes"]) == ("", 512) and gap["said"].endswith(f"disk bytes {at + 512}-{at + 1023}")
+        for route, said in (("download", gap["said"]), ("view", gap["said"]), ("download&length=512", None),
+                            ("download&offset=512&length=1", f"1 of the 1 bytes read {SAID}: file bytes 512-512 at disk "
+                                                             f"bytes {at + 512}-{at + 512}")):
+            route, _, more = route.partition("&")
+            response, _ = server.request("GET", vol_url("bad", label, f"{route}?path={quote(NOTES)}&{more}"))
+            header = response.getheader("X-Cdexp-Never-Read")
+            assert response.status == 200 and (header and unquote(header)) == said, (route, more)
+    finally:
+        cli.main(["case", "close"])
+    lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
+    assert [bool(n["item"].get("sha256")) for n in lines if n["event"] == "bookmark"] == [True, False]
+    assert sum(SAID in json.dumps(n) and "not_whole" in json.dumps(n) for n in lines) == 3
+
+
 def test_the_recovery_commands_count_from_the_same_record():
     disk = SimpleNamespace(size=10_000, sector_size=512, unread_sectors=lambda o, n: [(2, 2), (3, 2), (19, 9)])
     session = SimpleNamespace(disk=disk, volume=SimpleNamespace(offset=1000, is_contiguous=True))

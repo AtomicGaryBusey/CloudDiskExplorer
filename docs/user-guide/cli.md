@@ -2556,6 +2556,10 @@ cdexp cat web01 "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
 cdexp cat web01 "@115912" > invoice.pdf
 ```
 
+When some of the bytes written lie on sectors the image's acquisition could not read, stderr says how many and where
+([Sectors nobody read](#the-manifest)): of the range, with `--offset`, `--length` or `--tail`. Not said of `--slack`,
+`--record-slack`, `--ea` and `--before-recall`.
+
 For evidence you intend to keep, use `cp`, which also records hashes.
 
 ### read
@@ -3290,7 +3294,11 @@ to install or import:
   are left out).
 
 A file that lies partly on sectors the image's acquisition could not read has no hashes, so it is in no set: its `note`
-says how many bytes and where (`--show all` lists it), and a note counts and names such files.
+says how many bytes and where (`--show all` lists it), and a note counts and names such files. **Still hashed, with
+nothing said**, on an image that records such sectors, because where the file lies on the disk is not known: every file
+on a volume put together from others (LVM, RAID, a storage space) or in a shadow copy, and one its file system stores
+compressed or packed with others (NTFS deduplication, SquashFS, most of btrfs, EROFS, F2FS and ReiserFS). On such an
+image, look at `info`'s list of the sectors before you rely on the hash of one of these.
 
 Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA-256), in either case.
 
@@ -5436,7 +5444,7 @@ manifest with no `not_whole` column (or a row an older build added to a newer on
 
 **Sectors nobody read.** An acquisition that met a bad sector put something in its place, mostly zeros, and an E01
 records which sectors those are ([info](#info) lists them). Each file is held against that record by where its data
-lies on the disk, so a copy, [hashset](#hashset) and `diff --hash` say when some of a file's bytes are not the
+lies on the disk, so a copy, [stat](#stat) (`not read`), [cat](#cat), [hashset](#hashset) and `diff --hash` say when some of a file's bytes are not the
 evidence's. AFF images (pages missing) and AFF4 images (unreadable data) keep such a record too. Not known, so not
 said: the place of a file on a volume that is not one range of the disk (LVM, RAID, a storage space, a shadow copy),
 of one its file system stores compressed or packed with others (NTFS deduplication, SquashFS, most of btrfs, EROFS, F2FS and ReiserFS), and a

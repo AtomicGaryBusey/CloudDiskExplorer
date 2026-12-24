@@ -141,6 +141,11 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                     {`Cut short, not the whole file: ${viewed.cutShort}.`}
                   </span>
                 )}
+                {viewed.neverRead && (
+                  <span data-testid="viewer-never-read" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    {`${viewed.neverRead}.`}
+                  </span>
+                )}
                 {viewed.recovery && (viewed.recovery === "unknown" || viewed.recovery.inUse > 0) && (
                   <span data-testid="viewer-recovery" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
                     {viewed.recovery === "unknown"

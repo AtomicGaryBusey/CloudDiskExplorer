@@ -48,7 +48,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, applesparse, cli, desktopini, files, optional, parallels, private, zoneofrecord
+from .. import __version__, applesparse, cli, desktopini, files, neverread, optional, parallels, private, zoneofrecord
 from ..index import build_index
 from .export import collect_targets, export
 from .analysis import CSV_BOM, Analyses, clean_stale_results
@@ -1422,9 +1422,10 @@ class App:
                 raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
             with fs_locked(state):
                 try:
+                    neverread.refuse_hash(state.open_volume(), state.disk_state.disk, row)
                     sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
                     doubt = files.recovery_said(files.deleted_clusters(state.open_volume(), row), "SHA-256")
-                except files.CutShort as exc:
+                except (files.CutShort, files.NeverRead) as exc:
                     raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
         item = case.bookmark_item(name, label, fs_type, row, sha256, doubt)
         return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
@@ -1470,6 +1471,16 @@ class App:
                 found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
             if found:
                 result["on"] = f"{found[0]}, inode {found[1]}"
+        except ApiError as exc:
+            if exc.code == "source_waiting":   # never an answer with its details silently missing
+                raise
+        except Exception:
+            pass  # details only
+        result["never_read"] = []           # what of it lies on sectors the acquisition could not read (as stat)
+        try:
+            with fs_locked(state):
+                result["never_read"] = [{"stream": name, "bytes": gap.bytes, "said": gap.said()} for name, gap in
+                                        neverread.of_entry(state.open_volume(), state.disk_state.disk, row)]
         except ApiError as exc:
             if exc.code == "source_waiting":   # never an answer with its details silently missing
                 raise
@@ -3238,6 +3249,13 @@ class Handler(BaseHTTPRequestHandler):
             if recovery is not None:        # a deleted file's bytes may be a later file's: said beside them
                 told["X-Cdexp-Recovery"] = recovery if isinstance(recovery, str) else "{} {}".format(*recovery)
                 self._not_whole = files.overwritten(recovery, "download")
+            if variant in ("", "raw", "dir-data"):
+                gap = neverread.of_file(volume, state.disk_state.disk, entry, stream, size,
+                                        files.DATA_ATTRIBUTE if variant == "dir-data" else None, start, length,
+                                        variant == "raw")
+                if gap:             # sectors the acquisition could not read, holding nothing of the evidence's
+                    told["X-Cdexp-Never-Read"] = quote(gap.said(), safe=" (),:'")
+                    self._not_whole = "; ".join(filter(None, [self._not_whole, gap.said()]))
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
