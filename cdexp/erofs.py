@@ -698,7 +698,7 @@ class ErofsFS:
                                 raise ErofsError(f"a link of {info['size']} bytes, over the {MAX_LINK} one has at most: "
                                                  f"not read")          # its index would be read whole
                             if kind == "symlink":
-                                link = self.read_all(info, MAX_LINK).decode("utf-8", "replace")
+                                link = self.read_all(info, MAX_LINK).decode("utf-8", "backslashreplace")
                         except ErofsError as exc:
                             self.problems.append(f"{child_path}: {exc}")
                         shared[child] = runs, link
