@@ -384,12 +384,9 @@ text) had these already. Left:
   cache is said to have been read earlier. It costs no extra request.
 - [ ] **Can affect results:** `ext-deleted` on an ext4 volume that was cut off gives some rows with another file's name, size and
   contents, with no word of it (tests/linuxvm run.py, ext4:134: 3 files).
-- [ ] **High:** a second view of a volume with its journal replayed in memory, for XFS and ext4's fast commits (ext3 and ext4
-  without them: done).
-  Design (ZGX, 2026-12-23): a volume of its own, `0@replayed`, only where something is pending, with its own index and its label in
-  every manifest row. Volume 0 stays the default. A map in memory (at most 262,144 blocks) from block to its last logged copy;
-  above that, or with a damaged or external log, no view and the reason. Order: ext, XFS v5, v4, fast commits. Test: the 340
-  volumes against Linux after its replay.
+- [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
+  them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
+- [ ] XFS: say that a block's own checksum is wrong. No reader here checks one in place, so a damaged block is not said.
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
