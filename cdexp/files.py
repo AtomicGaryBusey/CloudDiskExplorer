@@ -582,7 +582,8 @@ def ntfs_clusters_in_use(fs, record) -> dict | None:
     if not runs:
         return None
     total, used, whole = _clusters_marked(fs, runs)
-    state = ("free now: most likely still this file's contents, though nothing marks them its own" if not used else
+    state = ("free now: most likely still this file's contents, though nothing marks them its own, and a drive that "
+             "discards freed blocks (TRIM) gives zeros for them" if not used else
              f"{used} of {total} in use again now: those hold a later file's contents, not this one's"
              if used < total else "all in use again now: what is read there is a later file's, not this one's")
     if not whole:       # past the clusters looked up, or past the end of $Bitmap: "free now" would be a guess
@@ -645,8 +646,16 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
     return RECOVERY_UNKNOWN
 
 
-def recovery_said(recovery, what: str = "copy") -> str:
-    """deleted_clusters' answer in words, where what was read may be a later file's; "" where it need not be said."""
+def recovery_said(recovery, what: str = "copy", zeros=None) -> str:
+    """deleted_clusters' answer in words, where what was read may be a later file's, and what `zeros` (onlyzeros.Zeros)
+    saw of the bytes; "" where there is nothing to say."""
+    from .onlyzeros import said_of
+
+    said, blank = _reuse_said(recovery, what), said_of(zeros, recovery)
+    return f"{said}; {blank}" if said and blank else said or blank and f"deleted: {blank}"
+
+
+def _reuse_said(recovery, what: str) -> str:
     if recovery is None or not isinstance(recovery, str) and not recovery[1]:
         return ""
     if isinstance(recovery, str):       # not worked out, or another deleted entry claims the same clusters
@@ -1266,9 +1275,11 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
                       + (f"; {problem}" if problem else ""))
-    notes, cut = [], False
+    from . import onlyzeros
+
+    notes, cut, zeros = [], False, onlyzeros.of_entry(volume, entry, ads)
     try:
-        copy(stream(volume, disk, entry, size=size, ads=ads))
+        copy(onlyzeros.passing(stream(volume, disk, entry, size=size, ads=ads), zeros))
     except CutShort as exc:
         cut = True
         notes.append(f"CUT SHORT, not the whole file: the size and the hashes are of the {total} bytes that are there "
@@ -1308,7 +1319,8 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut}
+            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,
+            "zeros": zeros}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
@@ -1588,7 +1600,7 @@ def open_manifest(path, anchor=None, sources=None):
 
     key = str(Path(shown).resolve())
 
-    def write_row(row, sha384=None, recovery=None):
+    def write_row(row, sha384=None, recovery=None, zeros=None):
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
         values = list(row)[:len(ROW_COLUMNS)]
         values += [""] * (len(ROW_COLUMNS) - len(values))
@@ -1597,7 +1609,7 @@ def open_manifest(path, anchor=None, sources=None):
         if recovery is not None:                # a deleted file's copy, which may hold a later file's bytes
             count, used = (recovery, recovery) if isinstance(recovery, str) else recovery
             cells.update(clusters=count, clusters_in_use=used)
-            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery)]))
+            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery, zeros=zeros)]))
         if "notes" in columns:
             from .blob import not_pinned_lines
 

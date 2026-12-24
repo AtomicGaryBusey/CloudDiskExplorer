@@ -216,7 +216,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(destination),
                              entry["ref"], command,
                              "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))],
-                      sha384=result.get("sha384"), recovery=recovery)
+                      sha384=result.get("sha384"), recovery=recovery, zeros=result.get("zeros"))
             if stream:
                 manifest.flush()
                 continue

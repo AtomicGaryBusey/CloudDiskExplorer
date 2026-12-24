@@ -1090,6 +1090,26 @@ def _hashset_row(row: dict, item: dict) -> tuple[str, str]:
 MAX_CUT_NAMED = 10       # files cut short named in hashset's note
 
 
+def _hashset_deleted_note(recovery, blank: str) -> str:
+    """What a deleted file's hash is worth, from files.deleted_clusters' answer and onlyzeros.said_of's."""
+    from ..onlyzeros import ONLY_ZEROS
+
+    if recovery is None:
+        return "deleted: its contents are in no cluster, so not a later file's"
+    if isinstance(recovery, str):
+        said = "deleted: its clusters may have been reused, so this may not be the file's hash"
+    elif recovery[1]:
+        said = (f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most likely not the "
+                f"file's hash")
+    elif blank == ONLY_ZEROS:
+        said = "deleted: its clusters are free now"
+    else:
+        said = "deleted: its clusters are free now, so this is most likely the file's hash"
+    if blank == ONLY_ZEROS:
+        blank += ", so this is the hash of zeros, which may not be the file's: not matched with a set"
+    return f"{said}; {blank}" if blank else said
+
+
 def run_hashset(session, opts, log) -> Result:
     """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256, SHA-384) and looked up in hash sets
     (hashset.py): registered sets by name (opts.sets), and on the CLI set files given directly (opts.set_files, as
@@ -1099,7 +1119,7 @@ def run_hashset(session, opts, log) -> Result:
     import hashlib
     import re as _re
 
-    from .. import cli as _cli, files, hashset
+    from .. import cli as _cli, files, hashset, onlyzeros
 
     show = getattr(opts, "show", None) or "matches"
     if show not in HASHSET_SHOW:
@@ -1124,6 +1144,7 @@ def run_hashset(session, opts, log) -> Result:
     total = sum(row["size"] or 0 for row in entries if max_size is None or (row["size"] or 0) <= max_size)
     log(f"hashing {len(entries)} file(s), {total} bytes, against {len(sets)} hash set(s)")
     hashed: list[dict] = []
+    unproven: set[int] = set()           # rows (by place in `hashed`) whose hash is of zeros read for a deleted file
     cut: list[str] = []             # files not hashed because their archive is cut short inside them
     done = 0
     for n, row in enumerate(entries, 1):
@@ -1135,7 +1156,8 @@ def run_hashset(session, opts, log) -> Result:
         else:
             digests = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384())
             try:
-                for chunk in files.stream(session.volume, session.disk, row):
+                zeros = onlyzeros.of_entry(session.volume, row)
+                for chunk in onlyzeros.passing(files.stream(session.volume, session.disk, row), zeros):
                     for digest in digests:
                         digest.update(chunk)
                     done += len(chunk)
@@ -1144,13 +1166,9 @@ def run_hashset(session, opts, log) -> Result:
                     recovery = files.deleted_clusters(session.volume, row)
                     if isinstance(recovery, tuple):
                         item["clusters"], item["clusters_in_use"] = recovery
-                    item["note"] = (
-                        "deleted: its contents are in no cluster, so not a later file's" if recovery is None else
-                        "deleted: its clusters may have been reused, so this may not be the file's hash"
-                        if isinstance(recovery, str) else
-                        f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most "
-                        f"likely not the file's hash" if recovery[1] else
-                        "deleted: its clusters are free now, so this is most likely the file's hash")
+                    item["note"] = _hashset_deleted_note(recovery, blank := onlyzeros.said_of(zeros, recovery))
+                    if blank == onlyzeros.ONLY_ZEROS:
+                        unproven.add(n - 1)
             except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
                 item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
                 cut.append(row["path"])
@@ -1170,11 +1188,11 @@ def run_hashset(session, opts, log) -> Result:
             raise SystemExit(str(exc))
         notes += hash_set.notes
     counts = {"files": len(hashed), "hashed": sum(1 for h in hashed if h["md5"]), "known_good": 0, "known_bad": 0,
-              "conflicts": 0, "md5_only": 0, "unmatched": 0}
+              "conflicts": 0, "md5_only": 0, "unmatched": 0, "only_zeros": 0}
     result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
 
     def rows():
-        for item in hashed:
+        for place, item in enumerate(hashed):
             hits = {}                    # set name -> (set, how, algorithm, name): the set's best row for this file
             for algorithm in ("sha384", "sha256", "sha1", "md5"):
                 for hash_set, held in matched.get((algorithm, item[algorithm]), ()) if item[algorithm] else ():
@@ -1182,6 +1200,12 @@ def run_hashset(session, opts, log) -> Result:
                         how, by = _hashset_row(row, item)
                         if HASHSET_RANK[how] > HASHSET_RANK[hits.get(hash_set.name, (None, "none"))[1]]:
                             hits[hash_set.name] = (hash_set, how, by, name)
+            held_zeros = place in unproven and [s for s, how, _, _ in hits.values() if how != "conflict"]
+            if place in unproven:       # the hash of so many zeros names no file: listed where it would have matched
+                hits = {}
+                counts["only_zeros"] += 1
+            if held_zeros:
+                item["note"] += f" (the hash of these zeros is in {', '.join(s.name for s in held_zeros)})"
             bad = any(s.kind == "known-bad" and how in ("match", "md5-only") for s, how, _, _ in hits.values())
             good = any(s.kind == "known-good" and how == "match" for s, how, _, _ in hits.values())
             conflict = any(how == "conflict" for _, how, _, _ in hits.values())
@@ -1190,7 +1214,9 @@ def run_hashset(session, opts, log) -> Result:
                 "md5-only" if weak else None
             counts[{"known-bad": "known_bad", "known-good": "known_good", "conflict": "conflicts",
                     "md5-only": "md5_only"}.get(verdict, "unmatched")] += 1
-            if show == "matches" and not hits or show == "known-bad" and not bad or \
+            if held_zeros and (show == "matches" or show == "known-bad" and any(s.kind == show for s in held_zeros)):
+                pass
+            elif show == "matches" and not hits or show == "known-bad" and not bad or \
                     show == "not-known-good" and good and not bad:
                 continue
             said = "; ".join(f"{s.name} ({s.kind}, {HASHSET_SAID[how].format(by=by)}"
@@ -1205,6 +1231,10 @@ def run_hashset(session, opts, log) -> Result:
                             f"another of its hashes does not is another file's: a conflict, shown (a planted "
                             f"collision looks like this). A row with an MD5 alone is a lead, never set aside. A file "
                             f"a known-bad set holds is known-bad even if a known-good set holds it too")
+        if counts["only_zeros"]:
+            result.notes.append(f"{counts['only_zeros']} deleted file(s) read as only zeros: their clusters were discarded "
+                                f"(TRIM) or never written, or the files held zeros. Such a hash is of zeros and is matched "
+                                f"with no set; a row is shown where a set holds that hash, its verdict empty")
         if counts["conflicts"]:
             result.notes.append(f"{counts['conflicts']} file(s) share a weak hash (MD5 or SHA-1) with a set's row whose "
                                 f"other hashes differ: not the file the set names; look at them (verdict conflict)")

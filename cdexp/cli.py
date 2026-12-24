@@ -5359,9 +5359,14 @@ def cmd_cat(args):
         whole = attribute.seek(0, 2)
         getattr(attribute, "close", lambda: None)()
     start, length = _cat_range(args, whole)
+    from . import onlyzeros
+
+    zeros = onlyzeros.of_entry(session.volume, entry, ads) if (start, length) == (0, None) and attr_type is None and \
+        not args.raw and not args.before_recall else None
     try:
-        for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
-                                 raw=args.raw, before_recall=args.before_recall, start=start, length=length):
+        chunks = files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type, raw=args.raw,
+                              before_recall=args.before_recall, start=start, length=length)
+        for data in onlyzeros.passing(chunks, zeros):
             out.write(data)
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
@@ -5371,14 +5376,15 @@ def cmd_cat(args):
             raise SystemExit(f"cdexp cat: error: {type(exc).__name__}: {exc}; {note}") from None
         raise
     out.flush()
-    _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute")
+    _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute",
+                  zeros)
     log(str(session.disk.stats))
     session.close()
 
 
-def _log_recovery(session, entry, ads: str, variant: str = "") -> None:
+def _log_recovery(session, entry, ads: str, variant: str = "", zeros=None) -> None:
     """cat's line on stderr when what it wrote of a deleted file may be a later file's (files.deleted_clusters)."""
-    said = files.recovery_said(files.deleted_clusters(session.volume, entry, ads, variant), "output")
+    said = files.recovery_said(files.deleted_clusters(session.volume, entry, ads, variant), "output", zeros)
     if said:
         log(f"  note: {_printable(entry['path'])}: {said}")
 
@@ -5631,7 +5637,8 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          result["sha256"], entry["deleted"], *times,
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
                          note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))],
-                  sha384=result.get("sha384"), recovery=files.deleted_clusters(session.volume, entry, stream))
+                  sha384=result.get("sha384"), recovery=files.deleted_clusters(session.volume, entry, stream),
+                  zeros=result.get("zeros"))
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
         try:

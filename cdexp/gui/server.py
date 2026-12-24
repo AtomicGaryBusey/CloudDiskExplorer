@@ -3267,6 +3267,9 @@ class Handler(BaseHTTPRequestHandler):
             recovery = files.deleted_clusters(volume, entry, stream, variant)
             if recovery is not None:        # a deleted file's bytes may be a later file's: said beside them
                 told["X-Cdexp-Recovery"] = recovery if isinstance(recovery, str) else "{} {}".format(*recovery)
+                if (start, length) == (0, None) and (blank := self._only_zeros(volume, entry, stream, variant, first,
+                                                                               recovery, size)):
+                    told["X-Cdexp-Only-Zeros"] = blank
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
@@ -3280,6 +3283,20 @@ class Handler(BaseHTTPRequestHandler):
         self._stream("application/octet-stream", {"Content-Disposition": disposition,
                                                   "Cache-Control": "no-store", **told}, first,
                      _read_under(state.fs_lock, chunks))
+
+    @staticmethod
+    def _only_zeros(volume, entry, stream, variant, first, recovery, size) -> str | None:
+        """What the headers can say of a deleted file that reads as zeros, when only its `first` piece has been read: "whole",
+        or "first N" where there is more of it."""
+        from .. import onlyzeros
+
+        zeros = onlyzeros.of_entry(volume, entry, stream, variant)
+        if zeros is None:
+            return None
+        zeros.take(first)
+        if onlyzeros.said_of(zeros, recovery) != onlyzeros.ONLY_ZEROS:
+            return None
+        return "whole" if len(first) >= ((size if stream else entry["size"]) or 0) else f"first {len(first)}"
 
     @staticmethod
     def _reused_note(state, volume, entry) -> str | None:

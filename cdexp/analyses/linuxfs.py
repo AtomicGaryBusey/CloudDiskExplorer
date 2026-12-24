@@ -6,6 +6,7 @@ from .. import ops as _ops
 
 from .. import cli
 from .. import rawread
+from ..onlyzeros import ONLY_ZEROS, Zeros
 from collections import Counter
 import bisect
 import collections
@@ -15,11 +16,6 @@ import json
 import struct
 import uuid
 from ..ops import (COMPAT_HAS_JOURNAL, EXT_DELETED_COLUMNS, EXT_JOURNAL_COLUMNS, F2FS_DELETED_COLUMNS, JOURNAL_DEV, MAX_BITMAP_CHECKS, MAX_DIR_READ, MAX_HOLDER_LOOKUPS, MAX_NOW_NAME_BYTES, MAX_PARENT_DIRS, MAX_PARENT_RUNS, REISERFS_DELETED_COLUMNS, Result, XFS_ATTRIBUTE_BYTES, XFS_DELETED_COLUMNS, XFS_FTYPE_MODES, XFS_FTYPE_NAMES, XFS_HASH_MAX, XFS_LOG_COLUMNS, _counting_unread, _csv_line, _ext_layout, _jsonl, _ns_text, _run_columns, _simple_result, unread_in_runs, xfs_file_bytes)
-
-
-# Said of a deleted file whose blocks were all read as zeros, beside its SHA-256 (which is of those zeros): an SSD gives
-# zeros for what was trimmed: with fstrim's weekly run, every deleted file
-ONLY_ZEROS = "only zeros: its blocks were discarded (TRIM) or never written, or the file held zeros"
 
 
 def run_xfs_deleted(session, opts, log) -> Result:
@@ -130,7 +126,10 @@ def run_xfs_deleted(session, opts, log) -> Result:
                     found_type = filetype.identify(read, span * geo.block_size)
                     file_type = found_type["type"] if found_type else None
                     if hashing and span * geo.block_size <= XFS_HASH_MAX:
-                        digest = hashlib.sha256(read(0, span * geo.block_size)).hexdigest()
+                        data = read(0, span * geo.block_size)
+                        digest = hashlib.sha256(data).hexdigest()
+                        if _xfs_only_zeros(data, info["extents"]):
+                            said.append(ONLY_ZEROS)
                 except Exception as exc:
                     notes.append(f"inode {number}: its blocks not read ({str(exc)[:120]})")
             counts[state] += 1
@@ -162,6 +161,11 @@ def run_xfs_deleted(session, opts, log) -> Result:
         result.notes.extend(notes)
 
     return _simple_result("xfs-deleted", XFS_DELETED_COLUMNS, rows)
+
+
+def _xfs_only_zeros(data: bytes, extents) -> bool:
+    """Whether a deleted file's bytes are only zeros and some came from blocks that were written (not only holes)."""
+    return any(not unwritten for _fb, _fsb, _count, unwritten in extents) and bool(data) and data.count(0) == len(data)
 
 
 def _xfs_last_logged(session, wanted, notes, log) -> dict | None:
@@ -522,6 +526,7 @@ def run_xfs_log(session, opts, log) -> Result:
 
     free = None
     hashed: dict = {}
+    blank: set = set()                  # the keys of `hashed` whose bytes were only zeros
 
     def rows(result):
         nonlocal free
@@ -606,12 +611,16 @@ def run_xfs_log(session, opts, log) -> Result:
                     if hashing and row["blocks_state"] == "free" and 0 <= found["size"] <= XFS_HASH_MAX:
                         if key not in hashed:
                             try:
-                                hashed[key] = hashlib.sha256(L.read_extents(fs.fh, geo, extents,
-                                                                            found["size"])).hexdigest()
+                                data = L.read_extents(fs.fh, geo, extents, found["size"])
+                                hashed[key] = hashlib.sha256(data).hexdigest()
+                                if _xfs_only_zeros(data, extents):
+                                    blank.add(key)
                             except Exception as exc:
                                 hashed[key] = None
                                 notes.append(f"inode {ino}: its blocks not read ({str(exc)[:120]})")
                         row["sha256"] = hashed[key]
+                        if key in blank:
+                            row["blocks_state"] += f"; {ONLY_ZEROS}"
             elif kind == "directory block":
                 row.update(block=found["daddr"] * L.BB,
                            directory=path_of(found["owner"], generation_at(found["owner"], index, trans.ordinal)
@@ -996,11 +1005,11 @@ def _hash_deleted(chunks, data: str, in_blocks: bool) -> tuple[str, str]:
     """(SHA-256 of a deleted file's bytes, `data` with ONLY_ZEROS before it where blocks were read and all is zeros)."""
     import hashlib
 
-    sha, zeros = hashlib.sha256(), in_blocks
+    sha, zeros = hashlib.sha256(), Zeros()
     for chunk in chunks:
         sha.update(chunk)
-        zeros = zeros and chunk.count(0) == len(chunk)
-    return sha.hexdigest(), f"{ONLY_ZEROS}; {data}" if zeros else data
+        zeros.take(chunk)
+    return sha.hexdigest(), f"{ONLY_ZEROS}; {data}" if in_blocks and zeros.only else data
 
 
 def _live_overlap(entries):

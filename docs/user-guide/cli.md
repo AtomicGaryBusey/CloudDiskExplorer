@@ -3514,6 +3514,18 @@ file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`), `note`, 
 `clusters_in_use`: how many clusters its contents were read from and how many are in use again now, by a later file
 (empty where that cannot be told, or where its contents are in no cluster: `note` says which).
 
+<a id="only-zeros"></a>
+**A deleted file that reads as zeros** (feature `only-zeros`). A drive that is told a file's blocks are free (TRIM:
+Windows does it by default, Linux by `fstrim` or the `discard` option) gives zeros for them, whatever they held. Where
+all that was read of a deleted file's clusters is zeros, its `note` says `only zeros: its blocks were discarded (TRIM) or
+never written, or the file held zeros`: which of the three, the disk does not say. The row keeps its hashes, but they are
+those of so many zeros, so they are matched with no set: `verdict` and `sets` are empty. Such a row is still listed where
+a set holds the zeros' hash, with that set named in `note`, and the summary counts them all as `only_zeros`. Where only
+some clusters are zeros, `note` gives the count (`1 of its 2 clusters hold only zeros`) and draws nothing from it. The
+manifest's `notes`, `cat`, [`fat-orphans`](#fat-orphans), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted),
+[`xfs-log`](#xfs-log) and the other recoveries of deleted files use the same words. Nothing is said of a live file, or of
+a deleted one that is empty or kept in its MFT record, nor of the part of a file past its valid data length.
+
 A set's rows are matched whole (feature `hashset-rows`). A file matches a row when every hash the row has equals the
 file's; it is set aside as known-good only when that row has a SHA-384, SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,
 needs both to agree). A row whose MD5 or SHA-1 equals the file's while another of its hashes differs is another
@@ -5653,7 +5665,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
-| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |
+| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr. Where the copy is only zeros, or some of its clusters are, `notes` says so ([what that means](#only-zeros)); the copy is kept |
 
 Manifests written by earlier versions have no `notes`, `tool_version`, `sha384` or `clusters` columns; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
@@ -6254,7 +6266,7 @@ the current tree does not reach, with:
 | `removed` | The modified time and offset of the next version of that folder, the first that no longer names it: writing it is the removal (rm#3's five folders: one root version at 20:58:06Z). Empty when the folder's versions do not show it; `with its folder PATH: TIME (@OFFSET)` when its folder still named it to the end and that folder, or the nearest one above with a removal found, was removed then; a sentence when no later version was found |
 | `removal` | The same in plain words: "removed from its folder when the folder was written at T2; the version before, written at T1, still listed it as 'NAME'", or "went with its folder PATH, removed when the folder above that was written at T2 (inferred: ...)" (rm#3's 17 files), or "last listed as 'NAME' by its folder's version written at T1; no later version of the folder was found". Empty where the folder's versions do not show it. A time with none recorded is said so, in both this and `last_named`. |
 | `entry_offset` | The volume byte of the File Entry its row describes: `cat`, `stat`, `cp` and the API read the file as `@at:ENTRY_OFFSET` |
-| `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place |
+| `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place, and when all that was hashed is [only zeros](#only-zeros) |
 | `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
 | `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read). Unrecorded extents (allocated but not written, or sparse) are left out, so do not sum the lengths to place a byte in the file: use `data_map` |
 | `data_map`, `runs_complete` | each recorded run with its place in the file, `FILEOFF@VOLOFF+LEN` (an unrecorded extent never moves a later run), and whether the runs cover the whole file |

@@ -7,6 +7,7 @@ from .. import ops as _ops
 
 from .. import cli
 from .. import norows
+from .. import onlyzeros
 from .. import private
 from .. import rawread
 from collections import Counter
@@ -38,6 +39,12 @@ def _reading_progress(log, total: int, what: str, total_bytes: int | None = None
             of = f" of {total_bytes}" if total_bytes is not None else ""
             log(f"read {done} of {total} {what} (phase 2 of 2), {state['bytes']}{of} bytes")
     return tick
+
+
+def _with_zeros(contents: str, zeros, clusters: int | None = None) -> str:
+    """A recovered file's `contents`, with what onlyzeros.Zeros saw of its bytes as they were hashed."""
+    blank = zeros.said(clusters) if zeros is not None else ""
+    return f"{contents}; {blank}" if blank else contents
 
 
 def run_fat_orphans(session, opts, log) -> Result:
@@ -190,7 +197,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                 recovery = entry.recovery()
                 start = fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None
                 runs = [(start, entry.size)] if recovery["contents"] == fatdeleted.READABLE and start else []
-                kind, digest = {"file_type": None, "type_mismatch": None}, None
+                kind, digest, zeros = {"file_type": None, "type_mismatch": None}, None, None
                 ends = None if entry.is_directory() else "not checked: contents not read"
                 if runs:   # read where the entry says, as one contiguous run (an assumption: see contents)
                     read, pieces = filetype.runs_reader(fs.fh, runs, entry.size)
@@ -198,8 +205,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                     ends = filetype.end_check(read, entry.size)
                     ends_wrong[0] += ends.startswith("does not end")
                     if hashing:
-                        sha = hashlib.sha256()
-                        for data in pieces():
+                        sha, zeros = hashlib.sha256(), onlyzeros.Zeros(fs.cluster_size)
+                        for data in onlyzeros.passing(pieces(), zeros):
                             sha.update(data)
                             tick(done, len(data))
                         digest = sha.hexdigest()
@@ -216,7 +223,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                        "contents": f"directory of {sizes[entry.cluster]} entr"
                                    f"{'y' if sizes[entry.cluster] == 1 else 'ies'}, listed as the rows of "
                                    f"orphan@{entry.cluster}"
-                       if entry.is_directory() and entry.cluster in orphans else recovery["contents"],
+                       if entry.is_directory() and entry.cluster in orphans else
+                       _with_zeros(recovery["contents"], zeros, -(-entry.size // fs.cluster_size)),
                        "name_from": recovery["name_from"] + (f"; in {recovery['read_in']}" if entry.continued else ""),
                        # FAT's local times, no zone recorded: no Z, so no timeline reads them as UTC
                        "created": cli._time_local(_time(entry, "ctime")),
@@ -1364,7 +1372,7 @@ def run_udf_history(session, opts, log) -> Result:
         for done, item in enumerate(found, 1):
             tick(done)
             version = item.version
-            digest = target = None
+            digest = target = zeros = None
             kind = {"file_type": None, "type_mismatch": None}
             readable = not version.is_dir and item.contents.startswith("recorded")
             if readable:
@@ -1376,6 +1384,7 @@ def run_udf_history(session, opts, log) -> Result:
                     kind = filetype.describe(item.path, read, version.size)
             if readable and (hashing or extract is not None):
                 sha = hashlib.sha256()
+                zeros = onlyzeros.Zeros() if any(o is not None for o, _ in version.runs) else None
                 out = None
                 if extract is not None:
                     from ..files import safe_destination
@@ -1384,7 +1393,7 @@ def run_udf_history(session, opts, log) -> Result:
                     private.make_dirs(target.parent)
                     out = private.create(target)        # private on Windows too (D-301)
                 try:
-                    for data in udfhistory.chunks(fs, version):
+                    for data in onlyzeros.passing(udfhistory.chunks(fs, version), zeros):
                         sha.update(data)
                         tick(done, len(data))
                         if out is not None:
@@ -1416,7 +1425,7 @@ def run_udf_history(session, opts, log) -> Result:
                    "unique_id": item.unique_id, "entry_offset": version.offset,
                    "versions": item.versions, "version_times": _udf_version_times(item),
                    **_udf_removal(item),
-                   "contents": item.contents, "inside": inside(item),
+                   "contents": _with_zeros(item.contents, zeros), "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "data_map": data_map, "runs_complete": complete,
                    "unread_bytes": None if version.is_dir else unread_counted(version.runs),
