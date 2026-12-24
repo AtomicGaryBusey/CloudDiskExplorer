@@ -160,9 +160,9 @@ class Report:
 
 
 def unlocked(vol, key: str, header: bytes | None = None):
-    from cdexp.disk import detect_encryption, unlock
+    from cdexp.disk import encryption_left, unlock
 
-    vol.encryption = "luks" if header else detect_encryption(vol.fh)
+    vol.encryption = "luks" if header else encryption_left(vol.fh)
     if vol.encryption != "luks":
         raise ValueError("not seen as LUKS")
     unlock(vol, {"passphrase": key, **({"header": header} if header else {})})
@@ -267,8 +267,8 @@ def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
     for n, source in enumerate(sources + (paths if "-md1" in name else [])):
         disk = cli.open_any(source)
         for vol in volumes(disk, detect=False):
-            from cdexp.disk import detect_encryption
-            if case["info"].get("key") and detect_encryption(vol.fh) == "luks":
+            from cdexp.disk import encryption_left
+            if case["info"].get("key") and encryption_left(vol.fh) == "luks":
                 unlocked(vol, case["info"]["key"])
                 vol.description += " unlocked"
                 listed += [(n, inside) for inside in _whole_disk_lvm(vol)]      # what `info` names, its key saved
@@ -328,7 +328,7 @@ def compare_damage(report: Report, case: dict, paths: list[str]) -> None:
     """voldamage.py's cases, 4 KiB at a time, with where each of the two gives an error. What Linux does not start or
     gives other bytes for has to come with words; SILENT is what comes without."""
     from cdexp import cli
-    from cdexp.disk import detect_encryption, unlock, volumes
+    from cdexp.disk import encryption_left, unlock, volumes
 
     info, layer = case["info"], case["case"].split("-")[1]
     given = "+".join(paths[n] for n in info.get("given", range(len(paths))))
@@ -339,10 +339,11 @@ def compare_damage(report: Report, case: dict, paths: list[str]) -> None:
             if layer == "luks":
                 disk = Holed(paths[0], info["bad"]) if "bad" in info else cli.open_any(paths[0])
                 volume, = volumes(disk, detect=False)
-                volume.encryption = detect_encryption(volume.fh)
+                volume.encryption = encryption_left(volume.fh)
                 key = volcases.PASS if name in ("plain", "key 0") else "another 2"
                 unlock(volume, {"passphrase": key})
-                fh, said = volume.fh, [volume.description] if "bad" in info or "header" in volume.description else []
+                fh, said = volume.fh, [volume.description] if any(
+                    word in volume.description for word in ("header", "could be read")) else []
             else:
                 fh = cli.open_any(f"md:{given}" if layer == "md" else f"vg:{given}#{name}")
                 said = fh.said

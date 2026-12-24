@@ -58,7 +58,7 @@ are in dissect.volume's own suite (reused as `tests/fixtures/lvm*.bin.gz` alread
   device and 150 scattered reads against what cdexp reads from the member disks. 210 comparisons gave other bytes with no
   word at the first run, all from LVM and md; the notes above say what is right since. Not comparable: md linear (gone from
   Linux 6.8), a new RAID0 with metadata 0.90 (mdadm makes none any more), a RAID10 layout reshape.
-- **Damaged volumes compared with Linux 2026-12-23** (`tests/linuxvm/voldamage.py`, 37 cases): wrong checksums, failed
+- **Damaged volumes compared with Linux 2026-12-23** (`tests/linuxvm/voldamage.py`, 39 cases): wrong checksums, failed
   members, halves used apart, bad sectors. cdexp reads some volumes that Linux does not start, and says so each time.
 - LVM single-PV linear and striped/mirrored-within-one-PV assemble correctly (`tests/test_lvm_volume.py`, against
   dissect.volume's own images).

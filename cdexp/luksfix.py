@@ -72,15 +72,22 @@ def _copy(fh, at: int) -> tuple[int, bytes] | None:
 
 
 def doubt(fh) -> str | None:
-    """What to say of a LUKS2 volume neither of whose headers matches its checksum. dissect.fve reads it all the same."""
+    """What to say of a LUKS2 volume that cryptsetup does not open and cdexp does: neither of its headers matches its
+    checksum (dissect.fve reads it all the same), or the second cannot be read."""
     from .unread import soft
 
     fh = soft(fh)
     fh.seek(0)
     head = fh.read(8)
     fh.seek(0)
-    if head != LUKS2_MAGIC[0] + b"\0\2" or good_header(fh) is not None:
+    if head != LUKS2_MAGIC[0] + b"\0\2":
         return None
+    if header := good_header(fh):
+        fh.seek(len(header))                    # the second one's place
+        whole = len(fh.read(len(header))) == len(header)
+        fh.seek(0)
+        return None if whole else ("its second LUKS2 header cannot be read: it is opened by the first, which is whole; "
+                                   "cryptsetup does not open it so")
     return ("neither copy of its LUKS2 header matches its checksum: cryptsetup does not open it, and where the header "
             "says the data is may be wrong")
 

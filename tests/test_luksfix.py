@@ -277,6 +277,19 @@ def test_a_luks1_volume_has_no_second_header(tmp_path):
     assert encryption_left(io.BytesIO(data)) == "luks"
 
 
+def test_a_second_header_that_cannot_be_read_is_said(tmp_path):
+    """cryptsetup does not open the volume then ("ambiguous signatures"); the first header is whole and opens it."""
+    from test_volume_layers import _damaged
+
+    path, = members(tmp_path, "luks2-small")
+    for bad, said in (((0x4000, 0x5000), True), ((0x7000, 0x7200), True), ((0x100000, 0x100001), False)):
+        disk = _damaged([path], {0: bad})(path)
+        volume, = volumes(disk, detect=False)
+        volume.encryption = encryption_left(volume.fh)
+        unlock(volume, {"passphrase": PASS})
+        assert ("its second LUKS2 header cannot be read" in volume.description) == said
+
+
 def test_the_sizes_of_a_second_header_are_not_asked_of_a_luks1_volume(tmp_path, monkeypatch):
     """dissect.fve gives the version of the second one it finds: LUKS1's cipher name was read as a size, and refused."""
     from cdexp.disk import check_luks_header
