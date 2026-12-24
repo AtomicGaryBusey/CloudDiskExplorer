@@ -63,6 +63,26 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### Windows event logs against Windows' own reader (2026-12-23)
+
+Compared with `wevtutil` on 141 logs of a Windows 11 computer: 256,400 records, none of their values wrong. Logs of Windows 7
+to 10 and Server, and logs of a running computer, were not compared.
+
+- **Fixed, can affect results:** a SYSTEMTIME in an event's own data was taken for the examiner's local time and moved to UTC, so
+  it was wrong by the examiner's own time zone. The event's own time was not affected. **If you reported such a time, look at
+  it again.**
+- **Fixed, can affect results:** a GUID in an event's data had its first three parts in the wrong byte order.
+- **Fixed, can affect results:** SIDs with a large authority, ANSI strings and arrays of BOOL are read as Windows reads them.
+  Values an event holds twice, or lacks, are no longer mixed with another record's, and an event's own `Version` or `Level`
+  keeps its name (it was `Version_1`).
+- **Fixed, can hide evidence:** a damaged record header no longer ends its chunk, and lost records and chunks are counted.
+- **Fixed:** copies that an earlier use of a chunk left in it are counted, not listed as further records.
+
+### Btrfs volumes with a damaged tree (2026-12-23)
+
+- **Fixed, can hide evidence:** one damaged sector could keep a Btrfs volume from ever being listed: `cdexp info` did not end. The
+  released versions have this fault. A damaged tree is reported with the place of the damage.
+
 ### FAT, exFAT, HFS+, APFS and ISO against the systems that write them (2026-12-23)
 
 - **Fixed, can hide evidence:** on FAT, a folder still in use was left out with all it held when a deleted entry named the same
@@ -90,6 +110,10 @@ volume tried. These volumes are indexed again when next opened.
 
 ### The Explorer tree and the systemd journal in the browser (2026-12-23)
 
+- **Fixed:** in contrast themes, pressed buttons, the keyboard focus, the open disk or folder, a job's progress and the current
+  row show.
+- **Fixed:** a warning in Properties or the file viewer has an icon that a screen reader reads as "Warning". Only its color said
+  so.
 - **Added:** Compare shows what hashing would read before it is run, and takes a largest file size. Check image can check a
   sample of the chunks.
 - **Added:** ten more analyses offer correcting times by the logged clock changes, among them the change journal, event logs,
