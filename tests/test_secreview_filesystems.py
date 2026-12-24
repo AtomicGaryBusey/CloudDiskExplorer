@@ -9,7 +9,6 @@ import io
 import itertools
 import json
 import random
-import signal
 import stat
 import struct
 import time
@@ -18,7 +17,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from types import SimpleNamespace as NS
 
+import dissect.extfs.extfs
+import dissect.fat.fat
 import pytest
+from workcount import at_most
 
 from cdexp import allocation, apple, diskcheck, extfix, fatfix, files, index, lzx, mftfast, names, ops, targets
 from cdexp import udf, volcheck, wof, xfsfix
@@ -722,9 +724,8 @@ def test_the_boot_sectors_cluster_count_is_clamped_to_the_volume():
 def test_runs_claiming_the_whole_volume_are_marked_quickly():
     clusters = 1 << 24
     mft = _record(run=(1, clusters)) * 16
-    start = time.perf_counter()
-    s = allocation.survey(_ntfs(mft, total_sectors=clusters * 8, size=clusters * 4096))
-    assert time.perf_counter() - start < 2  # was about 1 s per record
+    with at_most(20_000, allocation):   # a count, not a time: marked bit by bit, 16 runs are 268 million steps
+        s = allocation.survey(_ntfs(mft, total_sectors=clusters * 8, size=clusters * 4096))
     assert s.owned[0] == 0xFE and s.owned[-1] == 0xFF and s.owned.count(0xFF) == len(s.owned) - 1
 
 
@@ -768,9 +769,7 @@ def _volume(size, filler=lambda start, n: b"\x5a" * n, total_sectors=8):
 
 def test_bad_cluster_runs_are_clipped_to_the_volume(tmp_path):
     volume = _volume(64 * 4096)
-    start = time.perf_counter()
     [row] = volcheck.extract_bad(volume, None, [(60, 10**9)], tmp_path / "bad")
-    assert time.perf_counter() - start < 2
     assert row["clusters"] == 4
     assert (tmp_path / "bad" / "badclus-60-4.bin").stat().st_size == 4 * 4096
 
@@ -910,29 +909,18 @@ class _View(io.RawIOBase):
         return len(piece)
 
 
-class _Hang(BaseException):
-    pass
-
-
 def _index(tmp_path, data: bytes):
     image = tmp_path / "crafted.img"
     image.write_bytes(data)
     disk = LocalDisk(str(image))
     volume = get_volume(disk, "0")
     messages = []
-    start = time.monotonic()
-    if hasattr(signal, "SIGALRM"):  # turn a hang into a failure
-        def _timeout(*_):  # a BaseException, so the walker's per-directory `except Exception` can't eat it
-            raise _Hang("index build did not finish in 30 s")
-        previous = signal.signal(signal.SIGALRM, _timeout)
-        signal.alarm(30)
-    try:
+    # a count of the walkers' lines, not a time: a chain or tree that loops is stopped where it is, on every system
+    # (SIGALRM is not on Windows, and a bound on the time looked at after the call never gets to fail)
+    fatfix.patch()
+    extfix.patch()
+    with at_most(60_000, dissect.fat.fat, dissect.extfs.extfs, fatfix, extfix):
         index = build_index(volume, disk, tmp_path / "index.sqlite", log=messages.append)
-    finally:
-        if hasattr(signal, "SIGALRM"):
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, previous)
-    assert time.monotonic() - start < 30
     return index, messages
 
 

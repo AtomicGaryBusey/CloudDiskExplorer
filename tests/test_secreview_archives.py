@@ -19,6 +19,7 @@ import zipfile
 import zlib
 
 import pytest
+from workcount import at_most
 
 from cdexp.archive import ArchiveError, external, locate, open_archive
 from cdexp.archive.check import check
@@ -492,9 +493,12 @@ def test_tar_sparse_map_is_listed_in_linear_time():
     data = header("pax", len(pax), tarfile.XHDTYPE) + block(pax) + header("sparse.bin", n, tarfile.REGTYPE) \
         + block(b"A" * n) + bytes(1024)
     fs = open_archive(io.BytesIO(data))
-    started = time.monotonic()
-    members = _bounded(fs.members, 30)
-    assert time.monotonic() - started < 3
+    from cdexp.archive import tar
+
+    def counted():                      # _bounded runs it in a thread of its own, so the count is taken there
+        with at_most(800_000, tar):       # a count, not a time: each run's offset summed again is n * n / 2 steps
+            return fs.members()
+    members = _bounded(counted, 30)
     sparse = members[0]
     assert len(sparse.runs) == n and sparse.runs[1][0] == sparse.runs[0][0] + 1
 
@@ -835,6 +839,8 @@ def test_an_external_tool_is_given_time_for_the_members_size_and_stopped_when_it
     assert code == 0 and out.read() == b"x" * 12_000        # 3 s of steady output: past 1.5 s, and not stopped
     out.close()
     silent = "import time\ntime.sleep(30)\n"
+    # clocks stay below: these are deadlines on a real child process. Stopped as they should be, the calls take about
+    # 2 and 3 s; 8 s is wide of that, and short of the 30 and 10 s the tools would run
     began = time.monotonic()
     with pytest.raises(ArchiveError, match="did not finish in time"):
         external._run("tool", [sys.executable, "-c", silent], fs, big)

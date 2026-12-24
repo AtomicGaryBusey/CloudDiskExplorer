@@ -17,6 +17,7 @@ import types
 from pathlib import Path
 
 import pytest
+from workcount import at_most
 
 from cdexp import cli, files, linuxlogs, linuxusers, ops, winsys
 from cdexp.index import Index
@@ -415,7 +416,6 @@ def test_gui_kind_and_features():
 
 
 def test_many_users_groups_and_rules_stay_linear(tmp_path, monkeypatch):
-    import time
 
     users, groups, rules = 5000, 2000, 5000
     passwd = "".join(f"u{i}:x:{1000 + i}:{1000 + i % groups}::/home/u{i}:/bin/bash\n" for i in range(users))
@@ -426,9 +426,17 @@ def test_many_users_groups_and_rules_stay_linear(tmp_path, monkeypatch):
     ix = _etc(tmp_path, monkeypatch, {"/etc/passwd": passwd.encode(), "/etc/shadow": b"",
                                       "/etc/group": group.encode(), "/etc/sudoers": sudoers.encode(),
                                       "/etc/extra": b""})
-    started = time.monotonic()
-    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
-    assert time.monotonic() - started < 30          # users x groups x members, and users x rules, took hours
+    looked = [0]                              # member lists read: once or so a group, not every group's for every user
+
+    class Group(dict):
+        def __getitem__(self, key):
+            looked[0] += key == "members"
+            assert looked[0] <= 20 * groups_n, "every group is looked through for every account"
+            return super().__getitem__(key)
+    groups_n, parse = groups, linuxusers.parse_group
+    monkeypatch.setattr(linuxusers, "parse_group", lambda text, notes: [Group(g) for g in parse(text, notes)])
+    with at_most(60_000_000, linuxusers):     # a count: users x groups x members, and users x rules, took hours
+        finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
     by_name = {u["name"]: u for u in finding["users"]}
     u = by_name["u1501"]                          # primary group g1501 (not in BIG); a member of every g listing it
     member = {f"g{g}" for g in range(groups) if any((g + k * 5) % users == 1501 for k in range(250))}
@@ -440,7 +448,6 @@ def test_many_users_groups_and_rules_stay_linear(tmp_path, monkeypatch):
 
 
 def test_exploding_aliases_finish_fast(tmp_path, monkeypatch):
-    import time
 
     # 300 aliases of 300 aliases of 300 names, and 3000 rules each naming 40 of the top ones (repeated, too)
     lines = [f"User_Alias T{a} = " + ", ".join(f"M{(a + b) % 300}" for b in range(300)) for a in range(300)]
@@ -448,9 +455,8 @@ def test_exploding_aliases_finish_fast(tmp_path, monkeypatch):
     lines += [", ".join(f"T{(r + k) % 300}" for k in range(40)) + ", T0, T0 ALL=(ALL) /bin/r" + str(r)
               for r in range(3000)]
     ix = _etc(tmp_path, monkeypatch, {"/etc/sudoers": ("\n".join(lines) + "\n").encode(), "/etc/extra": b""})
-    started = time.monotonic()
-    finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
-    assert time.monotonic() - started < 30
+    with at_most(18_000_000, linuxusers):     # a count: each alias's members are walked once, and within MAX_WORK
+        finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
     assert any("steps matching rules to names" in n or "expands to more than" in n for n in finding["notes"])
 
 
@@ -559,15 +565,22 @@ def test_large_groups_compared_at_once(tmp_path, monkeypatch):
     """The commit security review of f040280: a group of 100,000 members in group and group- was compared item by
     item (10^10 steps). Sets now; and no cap on the groups compared, which padding could reach before sudo."""
     (tmp_path / "p").mkdir()
-    import time
 
     members = ",".join(f"u{i}" for i in range(50_000))      # under the per-group cap
     group = f"big:x:5000:{members}\n"
     ix = _etc(tmp_path, monkeypatch, {"/etc/group": group.encode(), "/etc/passwd-": PASSWD.encode(),
                                       "/etc/group-": (f"big:x:5000:{members},gone\n" + "big2:x:5001:a\n").encode()})
-    started = time.perf_counter()
+    scanned = [0]                   # members gone through looking for one, item by item: none, with sets
+
+    class Members(list):
+        def __contains__(self, name):
+            scanned[0] += len(self)
+            assert scanned[0] <= 1_000_000, "a group's members are compared item by item"
+            return super().__contains__(name)
+    parse = linuxusers.parse_group
+    monkeypatch.setattr(linuxusers, "parse_group",
+                        lambda text, notes: [{**g, "members": Members(g["members"])} for g in parse(text, notes)])
     finding = linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
-    assert time.perf_counter() - started < 5
     changes = {c["group"]: c for c in finding["backup"]["group_changes"]}
     assert changes["big"]["left"] == ["gone"] and changes["big"]["joined"] == []
     # no cap stops it: a group sorted after a padded one is still compared (the review of 44c5890)

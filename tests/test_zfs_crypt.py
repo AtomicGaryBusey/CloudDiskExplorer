@@ -214,23 +214,25 @@ def test_plaintext_in_place_of_an_encrypted_block_is_refused(tank2):
         d.close()
 
 
-def test_an_unwrapped_key_is_kept_and_a_costly_one_not_tried(tank2):
+def test_an_unwrapped_key_is_kept_and_a_costly_one_not_tried(tank2, monkeypatch):
     """A listing opens an encrypted dataset again and again: its key is unwrapped once per key object and passphrase.
     A key object asking for more PBKDF2 iterations than this runs is refused before any are run."""
-    import time
 
     _read_at, _mos_, _enc, entries = _key_entries(tank2)
     crypt._UNWRAPPED.clear()
+    derived: list = []                 # PBKDF2 runs asked for: counted, not timed
+    pbkdf2 = hashlib.pbkdf2_hmac
+    monkeypatch.setattr(crypt.hashlib, "pbkdf2_hmac",
+                        lambda name, word, salt, count, length: derived.append(count) or pbkdf2(name, word, salt, min(count, 10**6), length))
     first = crypt.unwrap(entries, PASSPHRASE.encode())
-    began = time.perf_counter()
     again = crypt.unwrap(entries, PASSPHRASE.encode())
-    assert again is first and time.perf_counter() - began < 0.05
+    assert again is first and len(derived) == 1
     with pytest.raises(crypt.KeyError_, match="does not open"):
         crypt.unwrap(entries, b"another")                       # a different passphrase is not the kept one
-    began = time.perf_counter()
+    derived.clear()
     with pytest.raises(crypt.KeyError_, match="not tried"):
         crypt.unwrap({**entries, "pbkdf2iters": crypt.WRAPPING_ITERATIONS_MAX + 1}, PASSPHRASE.encode())
-    assert time.perf_counter() - began < 0.05
+    assert derived == []
 
 
 def test_a_pointer_claiming_another_type_or_level_is_refused(tank2):

@@ -12,6 +12,7 @@ import types
 import uuid
 
 import pytest
+from workcount import at_most
 
 import hivewriter as hw
 from cdexp import files, names, ops, registry, shellitems, shortcuts
@@ -929,14 +930,12 @@ def test_gui_kinds_and_features():
 def test_custom_destinations_count_every_marker(monkeypatch):
     """Every shortcut marker counts against the cap, parsed or not, and is checked in place before any copy (security
     review: a file of bare CLSIDs made one parse attempt, and one copy of up to 1 MiB, per 16 bytes)."""
-    import time
 
     monkeypatch.setattr(shortcuts, "MAX_SHORTCUTS", 1000)
     data = struct.pack("<4i", 2, 0, 0, 0) + shortcuts.LINK_CLSID * 200_000 + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
     problems: list[str] = []
-    began = time.monotonic()
-    assert shortcuts.read_custom(data, problems) == []
-    assert time.monotonic() - began < 5
+    with at_most(30_000, shortcuts):   # a count: 1,000 markers looked at of 200,000
+        assert shortcuts.read_custom(data, problems) == []
     assert any("more than 1000 shortcut markers" in p for p in problems)
 
 

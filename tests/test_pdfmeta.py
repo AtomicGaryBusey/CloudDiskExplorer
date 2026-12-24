@@ -124,26 +124,44 @@ def test_unbalanced_and_huge_literals_are_bounded():
     assert len(found.get("title") or "") <= pdfmeta.MAX_TEXT
 
 
+class _Counted(bytes):
+    """A file that counts the bytes searched with find or taken out of it by slices, and stops past a few times its
+    size: a count in place of a clock. A slice of all of it is itself."""
+    gone = 0
+
+    def _count(self, n):
+        self.gone += n
+        assert self.gone <= 4 * len(self), "the file is gone over again and again"
+
+    def __getitem__(self, at):
+        got = super().__getitem__(at)
+        if isinstance(at, slice):
+            if len(got) == len(self):
+                return self
+            self._count(len(got))
+        return got
+
+    def find(self, sub, start=0, end=None):
+        end = len(self) if end is None else min(end, len(self))
+        at = super().find(sub, start, end)
+        self._count(max(0, (end if at < 0 else at) - start))
+        return at
+
+
 def test_many_objects_with_no_end_are_cheap():
     """Each object header used to search up to 1 MiB ahead for its endobj."""
-    import time
 
-    data = b"%PDF-1.4\n" + b"1 0 obj << /A (x) >>\n" * 200_000
-    start = time.time()
+    data = _Counted(b"%PDF-1.4\n" + b"1 0 obj << /A (x) >>\n" * 200_000)
     pdfmeta.read(data)
-    assert time.time() - start < 5
 
 
 def test_overlapping_objects_and_open_xmp_tags_are_cheap():
     """The commit security review of 5a0e5b7: each object's body was kept as a slice (overlapping headers before one
     endobj copied up to 1 MiB each), and a lazy regex looked for the XMP packet."""
-    import time
 
     data = (b"%PDF-1.4\\n" + b"1 0 obj " * 120_000 + b" endobj\\n"
             + b"trailer << /Root 1 0 R >>\\n" + b"<x:xmpmeta " * 200_000)
-    start = time.time()
-    pdfmeta.read(data)
-    assert time.time() - start < 5
+    pdfmeta.read(_Counted(data))
 
 
 def test_an_update_that_packs_a_newer_info_wins_over_the_older_plain_one():
