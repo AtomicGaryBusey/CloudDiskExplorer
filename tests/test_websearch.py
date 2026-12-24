@@ -200,3 +200,14 @@ def test_two_users_internet_explorer_searches_are_two(tmp_path, monkeypatch):
     rows, _ = _run(tmp_path, monkeypatch, {f"{IE_HISTORY}/index.dat": [_search(0)], f"{other}/index.dat": [_search(5)]},
                    kind="index.dat")
     assert _said(rows) == [("Red shoes", "12:00:00", "12:00:00", 1, 1), ("Red shoes", "12:05:00", "12:05:00", 1, 1)]
+
+
+def test_a_webcaches_copy_of_a_search_is_no_visit_of_its_own(tmp_path, monkeypatch):
+    """Protected Mode's Low container and the Medium one hold one visit with one ModifiedTime, their AccessedTimes
+    apart: one search, seen once, with a copy; and with the copies left out, none."""
+    events = [_search(0, transition="History (partition L)", modified_ns=AT),
+              _search(20, transition="History (partition M)", modified_ns=AT)]
+    path = "/Users/a/AppData/Local/Microsoft/Windows/WebCache/WebCacheV01.dat"
+    for visits_once, copies in ((False, 1), (True, 0)):
+        rows, _ = _run(tmp_path, monkeypatch, {path: events}, kind="webcache", visits_once=visits_once)
+        assert [(r["times_seen"], r["search_copies"], r["last_time"][11:19]) for r in rows] == [(1, copies, "12:00:00")]
