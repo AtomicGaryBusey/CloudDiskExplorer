@@ -23,7 +23,7 @@ from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
 from .unread import answered
-from .winpath import sqlite_path
+from .winpath import sqlite_path, sqlite_uri
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -106,7 +106,8 @@ OPTICAL_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
-UNIX_READER = "3"
+# 4: what the journal holds that is not in place, among the index's problems (notreplayed.py)
+UNIX_READER = "4"
 UNIX_WALKED = ("ext", "xfs")
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
@@ -336,6 +337,12 @@ class Index:
     def meta(self) -> dict:
         return dict(self.db.execute("SELECT key, value FROM meta"))
 
+    def problems(self) -> list[str]:
+        """What the build noted as not read, odd, or not as the system that wrote the volume would show it (the
+        reader's problems, and a journal not replayed): `info`, the GUI's volume list and an export's manifest say it,
+        `ls` and `find` that there is some."""
+        return meta_problems(self.meta())
+
     def unreadable(self) -> dict:
         """{path: why} of the directories the build could not list (the first MAX_UNREADABLE_KEPT; meta's
         unreadable_dirs counts them all): what they held is missing from the index."""
@@ -557,6 +564,36 @@ def open_index(path: Path) -> Index:
     return index
 
 
+def meta_problems(meta: dict) -> list[str]:
+    try:
+        found = json.loads(meta.get("problems") or "[]")
+    except ValueError:
+        return []
+    return [str(problem) for problem in found] if isinstance(found, list) else []
+
+
+def recorded_problems(path: Path, volume) -> list[str]:
+    """The problems a finished index of `volume` recorded, read from its file; [] where there is no such index.
+    Nothing is built or written."""
+    from types import SimpleNamespace
+
+    if not path.exists():
+        return []
+    try:
+        db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
+        try:
+            if not Index.complete.fget(SimpleNamespace(db=db)):
+                return []
+            meta = dict(db.execute("SELECT key, value FROM meta"))
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    place = getattr(volume, "place", getattr(volume, "offset", None))
+    moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
+    return [] if meta.get("volume") != volume.label or moved or other_kind(meta, volume) else meta_problems(meta)
+
+
 def other_kind(meta: dict, volume) -> bool:
     """Whether an index was built when its volume was taken for something else: an archive that is a file system now
     (a ZIP near the end of an image hid the image's file system before 2026-12-23) or the reverse, or another file
@@ -589,6 +626,14 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         builder = builders.get(volume.fs_type, _build_walk)
         start = time.perf_counter()
         info = builder(volume, disk, index, log)
+        if volume.fs_type in UNIX_WALKED:
+            from . import notreplayed
+
+            said = notreplayed.problems(volume)
+            for problem in said:
+                log(f"note: {problem}")
+            if said:
+                info["problems"] = json.dumps([*json.loads(info.get("problems") or "[]"), *said])
         info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
         place = getattr(volume, "place", getattr(volume, "offset", None))
         if isinstance(place, int):

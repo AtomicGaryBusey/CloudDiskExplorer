@@ -1570,6 +1570,7 @@ volumes:
 | `written` | Only for Azure page blobs: bytes in written page ranges, and the number of ranges |
 | `cache` | Only for remote disks: the cache directory |
 | `volumes` | One line per volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
+| `note:` (indented, under a volume) | A problem noted when the volume was indexed: something that could not be read or is odd, or a [journal that was not replayed](#a-journal-that-was-not-replayed). The first 20, then how many more there are. `ls`, `find`, `cp` and `collect` say on stderr how many there are, and an export's manifest has them in its `notes` |
 
 `KIND` is the filesystem (for example `ntfs`, `refs 3.4`, `ext`, `xfs`, `fat`, `exfat`, `hfs`, `apfs`,
 `udf`, `iso9660`, or `archive` for an archive or a disk read as a file tree), `-` if none was recognized, or for
@@ -1646,8 +1647,8 @@ Serial numbers are shown as Windows shows them: on NTFS, FAT32 and exFAT volumes
 | FAT12/16/32 | The subtype, decided by the cluster count as Microsoft's specification says (not by the boot sector's type string, which is shown too); the OEM name; the serial number (`XXXX-XXXX`, as `dir` shows it); the boot sector's label and the root directory's label, which is the one Windows shows, each also as its 11 bytes in hex (`boot_sector_label_hex`, `label_hex`: what the text can hide, such as rm#2's `IAMAN $_@`), and when the label entry was written (`label_written_local`, the writer's wall clock: formatting writes it, so it is often the format's time, as rm#2's 2015-03-24 17:02:36); the geometry; the hidden sectors; on FAT32 the FSInfo free count, the backup boot sector, and whether the FATs are mirrored (`fat_mirroring`; `active_fat` when not: cdexp reads the first FAT, and a note says when another is the current one); where the FAT, the root directory (FAT12/16) and the data area start, in bytes (`fat_offset`, `root_directory_offset`, `data_area_offset`: cluster N starts at `data_area_offset + (N - 2) × bytes_per_cluster`) |
 | exFAT | Serial number, label, revision, the volume flags (dirty, media failure), percent in use, the partition offset it records, whether the boot region's checksum checks, and whether cdexp could read an allocation bitmap (`allocation_bitmap`: without one, a deleted contiguous file is read with no free check, and says so); where the FAT and the cluster heap start, in bytes (`fat_offset`, `fat_length_bytes`, `cluster_heap_offset`: cluster N starts at `cluster_heap_offset + (N - 2) × bytes_per_cluster`) |
 | NTFS | Serial number (as `vol` shows it, and the full 64 bits as `fsutil fsinfo ntfsinfo` does); `$Volume`'s label, NTFS version and flags (dirty, modified by chkdsk, ...); the geometry; `$MFT` and `$MFTMirr` clusters; hidden sectors; whether the backup boot sector in the last sector matches |
-| ext2/3/4 | UUID, label, the directory it was last mounted on, when it was created, last mounted, last written and checked, mount count, state, `clean_unmount` (false where the superblock records no clean unmount, so its free counts can lag), the creating OS, the feature flags, lifetime writes, and the errors the kernel recorded; the block size and count, `free_blocks` (and `free_bytes`), `reserved_blocks` and `free_inodes` as the superblock gives them, which Linux writes at unmount (a note when the volume was not unmounted cleanly: they can be behind its block groups') |
-| XFS | UUID, label, version, block size |
+| ext2/3/4 | UUID, label, the directory it was last mounted on, when it was created, last mounted, last written and checked, mount count, state, `clean_unmount` (false where the superblock records no clean unmount, so its free counts can lag), the creating OS, the feature flags, lifetime writes, and the errors the kernel recorded; the block size and count, `free_blocks` (and `free_bytes`), `reserved_blocks` and `free_inodes` as the superblock gives them, which Linux writes at unmount (a note when the volume was not unmounted cleanly: they can be behind its block groups'); `journal_clean` (false when Linux would replay the journal at its next mount, null where that is not known), and then `journal_transactions_to_replay` and `journal_blocks_not_in_place`: what the journal holds that the volume does not have yet (see the notes below) |
+| XFS | UUID, label, version, block size; `journal_clean` (false when Linux would replay the log at its next mount, null where that is not known), and then `journal_transactions_to_replay` and `journal_blocks_not_in_place`, `journal_inodes_not_in_place`: what the log holds that the volume does not have yet (see the notes below) |
 | UDF | The logical volume label, the volume and volume set identifiers, the logical volume information (often an owner or organization), the implementation and application that wrote it (with the OS class they record), when, and **the UTC offset recorded with each time**; from the integrity descriptor, the last writer, whether it was closed, the file and directory counts it recorded (`files`, `directories`, with `counts_from` saying so) and UDF revisions; the live tree's own counts beside them (`live_files`, `live_directories`, the root counted), with a note when they differ: on rm#3's disc the descriptor records 0 files with 3 live; its partitions (`partitions`: number, first block, blocks), with a note when one runs past the end of the image: on a write-once disc (one with a VAT) that is blank media, never recorded, as on rm#3's CD-R (a 736 MB partition, a 107 MB image); otherwise the image is short, or the disc was still open |
 | ISO 9660 | System, volume, volume set, publisher, data preparer and application identifiers (also Joliet's), and the creation, modification, expiration and effective dates with their recorded UTC offsets |
 | HFS+ | Label, the Volume UUID macOS shows (derived from the volume ID as macOS does), who last mounted it (Mac OS X, fsck, Linux), attributes, the creation date (which HFS+ keeps in local time, without an offset) and the modification, backup and check dates, counts |
@@ -1668,7 +1669,7 @@ Below the fields, notes say what disagrees or needs care:
   the boot sector was edited after formatting;
 - a FAT root directory label that differs from the boot sector's, deleted label entries, and a type string that
   disagrees with the cluster count;
-- dirty flags (NTFS, exFAT), a journal that needs recovery (ext), an open UDF integrity descriptor, an HFS+ volume not
+- dirty flags (NTFS, exFAT), a journal or log not replayed (ext, XFS; [below](#a-journal-that-was-not-replayed)), an open UDF integrity descriptor, an HFS+ volume not
   unmounted cleanly: the volume was in use, or not shut down, when it was imaged;
 - for a volume read at an offset (`-v at:OFFSET`), the partitions the table lists over it
   (`listed_partitions_over_it`, `bytes_under_listed_partitions`): where they may have written over it, as on rm#2,
@@ -1682,6 +1683,31 @@ cdexp volinfo usb01
 cdexp volinfo -v 1 --json web01
 cdexp volinfo -v at:32256 usb01      # a file system the partition table does not list
 ```
+
+#### A journal that was not replayed
+
+ext3, ext4 and XFS write each change of metadata to a journal first and to its place later. After a crash, a pulled
+plug or an image taken while the volume was in use, Linux replays the journal at the next mount. cdexp reads the
+volume as it lies and never writes to it, so what is only in the journal is not in the listing: a file can be missing,
+still be listed though it was deleted or renamed, or have an older size, times or contents than Linux would show. On
+XFS this can be most of the files: it keeps much more in its log.
+
+`volinfo` says so in a note, with the number of transactions Linux would replay and of blocks (on XFS inodes too) whose
+newest copy in the journal differs from the volume. The index keeps the same note among its problems, which `info`
+shows. There is no such note when the volume was unmounted cleanly or has no journal; when all that would be replayed
+is in place already, `volinfo` alone says that. With `data=journal`, ext4 logs contents too: the note then says that a
+file whose size and times are right can have older contents.
+
+[`xfs-log`](#xfs-log) and [`ext-journal`](#ext-journal) list what the journal holds. Files listed here that Linux would
+no longer show after its replay are evidence and stay listed.
+
+Limits: ext4's fast commits are counted, not compared. On XFS, quota changes and operations left half done (such as
+freeing a deleted file's blocks) are not counted. Whether a journal on another device holds changes is said to be not
+known. ext's journal checksums are not checked, except those of fast commits. A damaged log is said to be damaged, and
+the figures can then be too low.
+
+Checked against Linux 6.8 on random volumes cut off while mounted, by the sectors its replay wrote
+(`tests/linuxvm`).
 
 ### index
 
@@ -1704,7 +1730,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
-| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them |
+| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
@@ -5749,7 +5775,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `output` | Absolute path of the output file; for an export into a folder held open by its identity (the GUI API's `output_identity`, which the MCP server uses), the path below that folder, with "output is relative to the output folder held open" and the folder's device and inode in `notes` |
 | `ref` | MFT segment or inode number; on exFAT and FAT the directory entry offset |
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
-| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
+| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output). Where the volume's index has problems (see [`info`](#info)), the first row an export writes ends with them (the first 20), and every other row with their number |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
 | `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |
@@ -6637,15 +6663,20 @@ allocation group's inode B+tree and lists those that still hold extent records: 
 XFS records no deletion time, and this is the last change it recorded, near the removal of the last name or
 the inode's free; which of them is not checked), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
 is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
-`export_range`), and `blocks_state`, from the free space B+tree: `free` (not reused since, or reused and freed
-again), `free, but reused before` (the log shows another file on them since: they are free now, and may hold its
-data), `partly free` or `reused`. For a `free` one, `file_type` and `blocks_sha256` (of its whole blocks; the
-file's own hash needs its size) are read from its data, unless `--no-hash`.
+`export_range`), and `blocks_state`, from the free space B+tree and the log, in `xfs-log`'s words: `free now (they may
+still have been overwritten while free)`, `free now, but used again later in the log (as metadata: ...)`, `used again
+later in the log (inode N, generation G)` (free now, but another file had them since), `partly free` or `reused`. For
+the two that begin `free now`, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
+of what the blocks hold now, which may not be the file's, unless `--no-hash`.
 
-`names` comes from the entries XFS leaves in block, leaf and node directories: a freed entry keeps its name and the
-low 32 bits of its inode number (the whole number when it is inside a larger freed region), matched to the deleted
-inode. A short-form directory (inside its inode) is compacted when an entry goes, so those names are lost. A
-deleted name whose inode was used again is listed on its own row.
+`names` comes from the log, where it still has the file's name, and from the entries XFS leaves in block, leaf and node
+directories: a freed entry keeps its name and the low 32 bits of its inode number (the whole number when it is inside a
+larger freed region), but nothing of which file had the number then. So `generation` (the file's, as `xfs-log` gives it:
+XFS adds one each time it frees an inode) tells the files of one number apart, and the log says which had the name. A
+name the log has for another file of that number is on a row of its own, whose `note` says so; one the log has for no
+file has `(a freed entry: perhaps an earlier file with this number)` after it. A short-form directory (inside its inode)
+is compacted when an entry goes, so those names are only in the log. A deleted name whose inode was used again is listed
+on its own row. A name from the log has its folder's path at the time; one only left in a folder has the folder's path now.
 
 What is left depends on the inode having been written in place with its extents before it was freed: a file that
 lived a while (past a log checkpoint, a remount) keeps them; one made and deleted within moments may only be in the
@@ -6658,9 +6689,10 @@ The list left in the inode is the one last written in place. It can be older tha
 an earlier file's that had the inode number, when the file was made and deleted between two writes of its inode. So
 each is checked against the log (`xfs-log`), and `note` says when the file's last size there is more than the extents
 reach. Where the log still holds a later list for the same file, `extents` is that
-one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. `note`
-also says when several names were left for the inode number, as some may be of earlier files. In 60 random file systems
-made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files called `free` had another file's data
+one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. On
+a volume copied or cut off while mounted, `note` says when the log, not replayed yet, has a later file with the inode
+number: the row is then of a file before that one. In 60 random file systems
+made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files whose blocks were called free had another file's data
 before this check; after it, none without a note.
 
 ### xfs-log
@@ -6680,7 +6712,12 @@ the ring, those before the tail too, and lists its items oldest first. One row p
   target in `link`, a short-form directory's `entries`, `attributes` (extended attributes, `NAMESPACE.NAME=VALUE`, a
   value as text or `0x` and its hex; all of them, uncut, in `attributes_json`), and `names`, from the directory entries in the log that point at this inode and
   generation. A folder's path goes with its generation too: a deleted folder whose inode number another folder has
-  now is named from its own entries in the log, not given the new folder's path. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
+  now is named from its own entries in the log, not given the new folder's path. A name's path is its folder's at the
+  last moment the log shows the file still had that name, and `directory` is the folder's at the time of the row: a
+  folder renamed since has another path now. Where the log does not say what a folder was called then, the path has
+  `(directory inode N, now PATH: where it was then is not known)` in its place. A name the log does not tie to this very file has `(a freed entry: perhaps an earlier file with
+  this number)` after it: the entry was of a file deleted or renamed by then, and the inode number may have been
+  another file's before. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
   another file (generation N: PATH)` (the live file that holds the number now, from the volume's index), `free`, or `no inode there on the volume (its chunk not written in place)`.
   A file of many extents keeps them in a B+tree, whose root is in the inode and whose other blocks are logged on
   their own: they are read from the log's copies as they were by that inode copy's transaction, and from the volume
@@ -6689,13 +6726,20 @@ the ring, those before the tail too, and lists its items oldest first. One row p
   hold a later file's tree. Attributes kept in blocks of their own are read the same way (`attributes_from`): every
   leaf, with its local values and the remote values' blocks.
 - `directory block`: the directory entries found in the logged parts of a directory block, as
-  `name -> inode`; a freed entry is marked and keeps only the low 32 bits of its inode number.
+  `name -> inode`; a freed entry is marked, and most keep only the low 32 bits of the inode number (`(freed: low 32
+  bits)`). One inside a larger free region is marked `(freed)`: it has its whole number, and looks live by itself.
 - `extents freed`: an extent free intent, the blocks a transaction was about to free.
 
-For an inode copy of a file no longer there, `blocks_state` says whether its blocks are free now (the free space
-B+tree), or `used again later in the log` by another file; for free ones `sha256` is of the file's own bytes (the
-size is in the copy), unless `--no-hash`. That is how a file made and deleted before its inode was ever written in
-place, which `xfs-deleted` cannot find, comes back with its name, size, times and data.
+For an inode copy of a file no longer there, `blocks_state` says whether its blocks are `free now (they may still have
+been overwritten while free)` (the free space B+tree), `free now, but used again later in the log (as metadata: ...)`, or
+`used again later in the log (inode N, generation G)` by another file. For the two that begin `free now`, `sha256` is of
+what the blocks hold now, to the copy's size, unless `--no-hash`: the file's own bytes only if nothing else was written
+there, which is less likely where they were metadata since (that may never have been written in place). Blocks another
+file had since, or has now, get no hash. The log does not show every such use:
+a file made and deleted between two commits leaves nothing in it. A copy is the file as it was then, so a file changed
+just before it was deleted can have had more, or other, data than its last copy says. With those limits, a file made
+and deleted before its inode was ever written in place, which `xfs-deleted` cannot find, comes back with its name,
+size, times and data.
 
 `lsn` is the log's order (`CYCLE:BLOCK`); `state` is `committed` or `not committed`, with `checksum wrong` when a
 record's CRC32C does not match. A transaction whose first record was overwritten is skipped: where its items begin is
@@ -6808,7 +6852,7 @@ one before this inode's file: live in the last journal copy before this file was
 1177372 and 1177379 (gcc's temporaries) give `ofs-lib.c` and `ofs-lib.so`, the exploit's files, deleted at 11:04:43. Where the journal heard no name at all and one deleted
 entry in a live directory's slack names the inode (`names_now`, as `ls` shows it), that name is given, with
 `likely_basis` `only-name-in-slack-now` and `parent_dir` its directory: such an entry keeps no time, so an earlier
-file of the same inode number could have had it. `--name GLOB` (repeatable, any case) keeps only the inodes one of
+file of the same inode number could have had it. A row with `names_now` says so in `names_now_basis`. `--name GLOB` (repeatable, any case) keeps only the inodes one of
 whose names (`likely_name`, `names`, `names_now`) matches; the scan is the same. For example: on the OSDFCon 2019 webserver, `ofs-lib.c` and
 `ofs-lib.so` (the exploit's) are in `names` of inodes that gcc's temporaries reused a minute later. There this names
 90 files by the only-name rule (dpkg's `.dpkg-tmp` files, PHP's session files) and 9 by the creation time (gcc's and
@@ -6824,14 +6868,17 @@ latest copy from an intact transaction that is the same file (the same `i_genera
 extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
 (sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
 in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
-file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were.
+file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were. Where it shows them as
+metadata only since, `recovery` says `free now, but used again later in the journal (as metadata: ...)`.
 A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
 file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
 soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and
 `recovery` counts them. Where all of a file's data reads as zeros, `recovery` begins `only zeros`: an SSD gives zeros
 for blocks that were discarded (`fstrim`, or the `discard` mount option), whatever they held. A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
-`sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
+`sha256` (`--no-hash` skips reading the data). `sha256` is of what the blocks hold now, with `recovery` saying what is
+known of them; it is not given where another file had any of them since, or any is in use now (`data_runs` still are),
+unless the journal holds that block's data. Data held in an inode gets `data_runs` too: the ranges of the inode
 (or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are
 in use now, `held_now_by` names the live file or folder that holds the first of them: what is read there is that
 file's data. It is empty when the volume is not indexed, or no indexed file holds the block (feature

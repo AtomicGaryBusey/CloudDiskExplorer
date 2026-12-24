@@ -130,6 +130,19 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
                 <td className="col-desc" style={{ padding: "6px 12px 6px 0" }}>{printable(v.description)}</td>
                 <td style={{ padding: "6px 12px 6px 0" }}>
                   {job ? <Spinner size="extra-tiny" label="Indexing…" /> : v.indexed ? "Ready" : openable ? "Not built" : "—"}
+                  {!job && !!v.problem_count && (
+                    <details className="volume-problems">
+                      <summary>{v.problem_count} problem{v.problem_count === 1 ? "" : "s"} noted</summary>
+                      <ul style={{ margin: "4px 0 0", paddingLeft: 16, maxWidth: 480 }}>
+                        {(v.problems ?? []).map((problem, i) => (
+                          <li key={i}>{printable(problem)}</li>
+                        ))}
+                      </ul>
+                      {v.problem_count > (v.problems?.length ?? 0) && (
+                        <div>and {v.problem_count - (v.problems?.length ?? 0)} more</div>
+                      )}
+                    </details>
+                  )}
                 </td>
                 <td style={{ padding: "6px 0" }}>
                   {/* A flex box inside the cell, not on it: a cell made flex leaves the table's layout and is

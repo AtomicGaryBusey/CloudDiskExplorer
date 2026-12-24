@@ -187,6 +187,7 @@ def test_reallocated_blocks_are_said_to_be_in_use(monkeypatch):
     data[fs._read_group_desc(0).bg_block_bitmap_lo * facts["bs"] + bit // 8] |= 1 << bit % 8
     row = _run(data, "ext-deleted")[0][0]
     assert row["recovery"].startswith("reallocated") or row["recovery"].startswith("partly reallocated")
+    assert row["sha256"] is None and row["data_runs"]       # another file's bytes get no hash; where they are, is said
     # whose the first block in use is now, by owner's extent table (the MCP server's round r1219: in use, but whose
     # not said); a deleted holder is not named, and none at all is said so
     from cdexp import owner
@@ -782,6 +783,7 @@ def test_names_left_in_the_live_directories_slack(tmp_path):
     result = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None)
     row = next(r for r in list(result.rows) if r["inode"] == facts["inode"])
     assert json.loads(row["names_now"]) == ["/home/alice/notes.txt"]
+    assert row["names_now_basis"] == "by the inode number only: a name can be an earlier file's with this number"
     assert (row["likely_name"], row["likely_basis"], row["parent_dir"]) == (
         "notes.txt", "only-name-in-slack-now", "/home/alice")
     assert "keeps no time" in row["likely_from"]

@@ -81,6 +81,7 @@ ATTR_NAMESPACES = {0: "user.", 0x02: "trusted.", 0x04: "security.", 0x08: "paren
 MAX_ATTRS = 1 << 12                              # attributes listed for one inode copy
 MAX_ATTR_VALUE = 64 << 10                        # XFS's own limit for one value
 BLF_CHUNK = 128
+BLF_CANCEL = 0x2                         # the block was freed: nothing of it is logged (0x4 is a user quota block)
 BLFT_SHIFT, BLFT_MASK = 11, 0x1F
 BLFT_NAMES = {1: "user quota", 2: "project quota", 3: "group quota", 4: "B+tree block", 5: "AGF", 6: "AGFL",
               7: "AGI", 8: "inode cluster", 9: "symbolic link block", 10: "directory block", 11: "directory data",
@@ -130,12 +131,13 @@ class Log:
             return self.read(start * BB, count * BB)
         return self.read(start * BB, (self.blocks - start) * BB) + self.read(0, (start + count - self.blocks) * BB)
 
-    def records(self):
-        """Each record header of the log, in the order of its blocks. A data block's first word is always the cycle
-        stamp, so the magic is looked for in every block, inside records too: a newer record written over part of
-        an older one is found."""
-        for window in range(0, self.blocks, self.WINDOW // BB):
-            count = min(self.WINDOW // BB, self.blocks - window)
+    def records(self, start: int = 0, blocks: int | None = None):
+        """Each record header of the log (of `blocks` blocks from `start` on), in the order of its blocks. A data
+        block's first word is always the cycle stamp, so the magic is looked for in every block, inside records too:
+        a newer record written over part of an older one is found."""
+        end = self.blocks if blocks is None else min(self.blocks, start + blocks)
+        for window in range(start, end, self.WINDOW // BB):
+            count = min(self.WINDOW // BB, end - window)
             raw = self.read(window * BB, count * BB)
             at = raw.find(b"\xfe\xed\xba\xbe")
             while at >= 0:
@@ -174,12 +176,16 @@ class Log:
         # the next record's header, whose first word is never a stamp. Each header checked over all it claims made
         # a log of nothing but headers take 6 seconds for each MiB
         whole, step, count = bytearray(), 4, rec.xheads + rec.nblocks
+        # the part of a record that goes on at the log's start is stamped with the next cycle (xlog_split_iclog)
+        after = (rec.cycle + 1) & 0xFFFFFFFF
+        after += after == REC_MAGIC
         while len(whole) < count * BB:
             have = len(whole) // BB
             whole += self.blocks_at(rec.block + have, min(step, count - have))
             step *= 4
             for i in range(max(have, 1), len(whole) // BB):
-                if whole[i * BB:i * BB + 4] != rec.cycle.to_bytes(4, "big"):
+                past_end = rec.block % self.blocks + i >= self.blocks
+                if whole[i * BB:i * BB + 4] != (after if past_end else rec.cycle).to_bytes(4, "big"):
                     rec.state = "partly overwritten"
                     return b""
             if len(whole) // BB < min(have + step // 4, count):
@@ -607,14 +613,16 @@ def buffer_item(regions: list, order: str) -> dict | None:
                 chunks[(w * 32 + bit) * BLF_CHUNK] = data[pos:pos + BLF_CHUNK]
                 pos += BLF_CHUNK
     return {"daddr": daddr, "length": bblen * BB, "type": (flags >> BLFT_SHIFT) & BLFT_MASK,
-            "cancelled": bool(flags & 0x4), "chunks": chunks}
+            "cancelled": bool(flags & BLF_CANCEL), "chunks": chunks}
 
 
 def directory_entries(chunks: dict, geo) -> tuple[int | None, list[dict]]:
     """The owner (from a v5 header, if logged) and the entries found in a directory buffer's logged chunks: {offset,
     name, inode, state: live or freed (then inode is its low 32 bits only, unless whole), ftype: its file type (v5,
     kept when it is freed), else None}. An entry is taken only
-    where its tag (its last two bytes) is its own offset and it lies wholly in logged bytes."""
+    where its tag (its last two bytes) is its own offset and it lies wholly in logged bytes. When free regions are
+    joined, only the first one's start is marked, and the last two bytes of the whole give that start: an entry
+    inside looks live by itself, and is freed (`whole`: with its inode number as it was)."""
     owner = None
     first = chunks.get(0)
     if first and first[:4] in (b"XDB3", b"XDD3"):
@@ -628,15 +636,40 @@ def directory_entries(chunks: dict, geo) -> tuple[int | None, list[dict]]:
         if start - BLF_CHUNK in chunks:
             continue                                   # inside a run begun earlier
         run = b"".join(chunks[o] for o in range(start, run_end, BLF_CHUNK))
-        q = max(start, head)
+        q, free_to, here = max(start, head), 0, len(out)
         while q + 16 <= run_end:
             found = _entry(run, q - start, q, geo)
+            if run[q - start:q - start + 2] == b"\xff\xff":
+                free_to = max(free_to, q + struct.unpack_from(">H", run, q - start + 2)[0])
             if found:
+                if found["state"] == "live" and q < free_to:
+                    found.update(state="freed", whole=True)
                 out.append(found)
                 q += found.pop("size")
-            else:
-                q += 8
+                continue
+            if head <= _region_start(run, q - start, geo) < start:      # a free region begun before the logged bytes
+                for entry in out[here:]:
+                    if entry["state"] == "live":
+                        entry.update(state="freed", whole=True)
+            q += 8
     return owner, out
+
+
+def _region_start(run: bytes, rel: int, geo) -> int:
+    """The start the last two bytes of what looks like an entry give, where they are not its own offset: that of the
+    free region it is the end of; -1 when it does not look like one."""
+    if run[rel:rel + 2] == b"\xff\xff":
+        size, = struct.unpack_from(">H", run, rel + 2)
+    else:
+        namelen = run[rel + 8]
+        size = (8 + 1 + namelen + (1 if geo.ftype else 0) + 2 + 7) // 8 * 8
+        name = run[rel + 9:rel + 9 + namelen]
+        if not namelen or b"\0" in name or b"/" in name or not geo.inode_valid(struct.unpack_from(">Q", run, rel)[0]):
+            return -1
+    if size < 16 or size % 8 or rel + size > len(run):
+        return -1
+    tag, = struct.unpack_from(">H", run, rel + size - 2)
+    return -1 if tag % 8 else tag
 
 
 def _entry(run: bytes, rel: int, offset: int, geo) -> dict | None:

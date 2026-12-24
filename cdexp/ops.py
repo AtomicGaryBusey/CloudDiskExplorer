@@ -425,7 +425,7 @@ BIOME_COLUMNS = ["stream", "owner", "time", "end", "app", "event", "detail", "st
 
 
 XFS_DELETED_COLUMNS = ["inode", "names", "deleted", "modified", "accessed", "created", "blocks", "size_up_to",
-                       "extents", "blocks_state", "file_type", "blocks_sha256", "note"]
+                       "extents", "blocks_state", "file_type", "blocks_sha256", "note", "generation"]
 XFS_HASH_MAX = 256 << 20
 
 
@@ -1068,7 +1068,7 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
                        "earlier_file",
                        "names_now", "earlier_files_count", "orphan_next_inode", "held_now_by", "generation",
-                       "modified_from", "file_key", "file_key_note", "file_copies"]
+                       "modified_from", "file_key", "file_key_note", "file_copies", "names_now_basis"]
 MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies

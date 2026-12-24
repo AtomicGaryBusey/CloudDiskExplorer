@@ -455,11 +455,29 @@ def _ext(volume, fields: dict, notes: list) -> None:
         if error_count:
             fields.update(error_count=error_count, first_error=_unix(first_error), last_error=_unix(last_error))
             notes.append(f"the kernel recorded {error_count} file system errors")
-    if incompat & 0x4:
-        notes.append("the journal needs recovery: the volume was not unmounted cleanly (or was in use when imaged); "
-                     "files changed in the last transactions may be read as they were before them")
+    _not_replayed(volume, fields, notes)
     if not state & 1:
         notes.append("the superblock does not record a clean unmount")
+
+
+def _not_replayed(volume, fields: dict, notes: list) -> None:
+    """What the journal holds that is not in place (notreplayed.py), in figures and a note; fields for ext and XFS
+    alike, None where not known, and none at all on a volume without a journal."""
+    from . import notreplayed
+
+    found = notreplayed.read(volume)
+    if found is None:
+        return
+    known = found.state != "unknown"
+    fields["journal_clean"] = found.state == "clean" if known else None
+    if found.state != "clean":
+        fields["journal_transactions_to_replay"] = found.transactions if known else None
+        fields["journal_blocks_not_in_place"] = found.blocks if known else None
+        if volume.fs_type == "xfs":
+            fields["journal_inodes_not_in_place"] = found.inodes if known else None
+    note, _problem = notreplayed.describe(volume, found)
+    if note:
+        notes.append(note)
 
 
 # -- XFS -----------------------------------------------------------------------------------------
@@ -474,6 +492,7 @@ def _xfs(volume, fields: dict, notes: list) -> None:
     _c_text(fields, "label", sb[108:120])
     fields["uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
     fields.update(version=version & 0xF, block_size=block, blocks=blocks)
+    _not_replayed(volume, fields, notes)
 
 
 # -- UDF -----------------------------------------------------------------------------------------

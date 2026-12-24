@@ -26,7 +26,7 @@ from .blob import RemoteError, redact, scrub
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem, encryption_of,
                    find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, open_index, other_kind
+from .index import build_index, open_index, other_kind, recorded_problems
 
 APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
@@ -1358,13 +1358,10 @@ class Session:
 
     @property
     def index_path(self) -> Path:
-        if self.disk.cache_path is not None:
-            base = self.disk.cache_path
-        else:
-            key = hashlib.sha256((_local_identity(self.source) + _chain_identity(self.disk)).encode())
-            base = CACHE / f"local-{key.hexdigest()[:24]}"
-            base.mkdir(parents=True, exist_ok=True)
-        return base / index_file_name(self.volume.label)
+        path = _index_path(self.source, self.disk, self.volume.label)
+        if self.disk.cache_path is None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     @property
     def index(self):
@@ -2534,6 +2531,36 @@ def _place_at(text: str) -> str:
     return text
 
 
+MAX_PROBLEMS_SHOWN = 20             # of an index's problems, in `info` and the API's volume list
+
+
+def _index_path(source, disk, label: str) -> Path:
+    """Where the index of the volume `label` is kept, if there is one; no folder is made."""
+    base = disk.cache_path
+    if base is None:
+        key = hashlib.sha256((_local_identity(source) + _chain_identity(disk)).encode())
+        base = CACHE / f"local-{key.hexdigest()[:24]}"
+    return base / index_file_name(label)
+
+
+def problem_lines(problems: list[str]) -> list[str]:
+    """An index's problems as `info` lists them: the first MAX_PROBLEMS_SHOWN, and how many more there are."""
+    lines = [f"note: {_printable(problem)}" for problem in problems[:MAX_PROBLEMS_SHOWN]]
+    if len(problems) > MAX_PROBLEMS_SHOWN:
+        lines.append(f"and {len(problems) - MAX_PROBLEMS_SHOWN} more notes (`cdexp index` prints them all)")
+    return lines
+
+
+def _say_problems(session) -> None:
+    """One line on stderr when the index has problems, never the problems themselves: a listing read without them
+    can be taken for all the volume held, as the system that wrote it would show it."""
+    count = len(session.index.problems())
+    if count:
+        log(f"note: volume {_printable(session.volume.label)}: {count} problem{'s' if count > 1 else ''} noted when it "
+            f"was indexed, which can bear on what is listed or copied: `cdexp info {_describe(session.disk_name)}` "
+            f"gives {'them' if count > 1 else 'it'}")
+
+
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
@@ -2615,6 +2642,8 @@ def cmd_info(args):
             kind = f"refs {vol.fs.version}"
             where += f"  ({vol.fs.describe()})"
         _out(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
+        for line in problem_lines(recorded_problems(_index_path(session.source, disk, vol.label), vol)):
+            _out(f"      {line}")
     # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:
         try:
@@ -2676,6 +2705,7 @@ def _listed_time(row, key: str, fs_type, zone, mode: str, mac_volume: bool = Fal
 def cmd_ls(args):
     session = Session(args)
     entry = session.entry(args.path)
+    _say_problems(session)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
     slack_note = None
     if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type in SLACK_FS:
@@ -3427,6 +3457,7 @@ def cmd_find(args):
     if times and session.volume.fs_type in ("fat", "exfat"):
         log("note: FAT times (and exFAT times recorded without an offset) are the writer's local time, compared here "
             "as if UTC")
+    _say_problems(session)
     keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
@@ -5583,8 +5614,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if private.keeps_access_lists(files.io_path(out_dir)) is False:
         log(f"warning: {_printable(str(out_dir))} is on a volume without access lists (FAT or exFAT?): the exported "
             "files are readable by every user of this computer")
+    _say_problems(session)
     manifest_path = out_dir / "cdexp-manifest.csv"
-    manifest, write_row = files.open_manifest(manifest_path)
+    manifest, write_row = files.open_manifest(manifest_path, problems=session.index.problems())
 
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
