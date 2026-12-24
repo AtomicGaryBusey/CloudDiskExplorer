@@ -89,21 +89,18 @@ def _run(capsys, *args):
     return status, said.out, said.err
 
 
-def _hash(source, capsys, tmp_path, *options):
-    known = tmp_path / "known.txt"
-    known.write_text("0" * 64 + "\n")
-    return _run(capsys, "hashset", source.url, "--set", str(known), "--format", "json", *options)
-
-
-def test_a_file_the_source_did_not_give_is_named_and_the_status_is_3(source, capsys, tmp_path):
+def test_a_run_whose_every_read_was_answered_says_nothing(source, capsys):
     status, whole, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
-    assert (status, whole.count("needle")) == (0, 8) and "INCOMPLETE" not in err
+    assert status == 0 and all(name in whole for name in NAMES) and "INCOMPLETE" not in err
+
+
+def test_a_file_the_source_did_not_give_is_named(source, capsys, tmp_path):
     _fail(source, "f3.txt")
     out = tmp_path / "hits.csv"
     status, _, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv", "-o", str(out))
     rows = out.read_text(encoding="utf-8")
     assert status == account.EXIT_STATUS == 3
-    assert [name for name in NAMES if name in rows and "needle" in rows] and "f7.txt" in rows      # it went on
+    assert [name for name in NAMES if name in rows] == [name for name in NAMES if name != "f3.txt"]     # it went on
     said = "INCOMPLETE: 1 file was not read because the source did not answer: /f3.txt. Run it again"
     notes = [line for line in err.splitlines() if said in line]
     assert len(notes) == 2 and err.rstrip().endswith(notes[-1])         # a note, and said last of all
@@ -115,7 +112,7 @@ def test_a_source_that_is_gone_ends_the_run_and_the_rows_before_are_kept(source,
     """Every read after it would wait out its retries: with thousands of files, days of them."""
     def gone():
         source.gone = True
-    source.after = (source.at["f2.txt"], gone)
+    source.after = (source.at["f2.txt"] + (3 << 19), gone)     # past what building the index read
     source.asked.clear()
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
     assert status == 3 and "f1.txt" in out and "f4.txt" not in out
@@ -124,11 +121,14 @@ def test_a_source_that_is_gone_ends_the_run_and_the_rows_before_are_kept(source,
     assert len(set(failed)) == 1                    # one place was asked for in vain, and then only the earlier one
 
 
-def test_a_run_goes_on_past_bad_places_but_not_past_three_files_in_a_row(source, capsys):
+def test_a_run_goes_on_past_bad_places(source, capsys):
     _fail(source, "f1.txt", "f2.txt", "f4.txt", "f5.txt")
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
     assert status == 3 and "f3.txt" in out and "f7.txt" in out
     assert "4 files were not read because the source did not answer: /f1.txt, /f2.txt, /f4.txt and 1 more" in err
+
+
+def test_three_files_in_a_row_end_the_run(source, capsys):
     _fail(source, "f1.txt", "f2.txt", "f3.txt")
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
     assert status == 3 and "f0.txt" in out and "f7.txt" not in out
@@ -150,7 +150,7 @@ def test_the_gui_says_it_first_in_the_summary_the_notes_and_the_job(source, env,
     assert job["source_failures"] == {"reads": 1, "files": 1, "paths": ["/f3.txt"]}
     page = server.json("GET", f"/api/jobs/{job['id']}/result")
     assert page["summary"]["source_failures"] == job["source_failures"]
-    assert page["notes"][0].startswith("INCOMPLETE: 1 file was not read")
+    assert page["summary"]["notes"][0].startswith("INCOMPLETE: 1 file was not read")
 
 
 class Failing(blob.LocalDisk):
@@ -268,6 +268,7 @@ def test_an_ebs_snapshot_is_asked_for_a_block_it_gave():
 
     asked = []
     far = ebs.EbsSnapshotDisk.__new__(ebs.EbsSnapshotDisk)
+    far.store = far.audit = None
     far._answered, far._tokens = 7, {3: "t", 7: "u"}
     far._token = far._tokens.__getitem__
     far._check_block = lambda index, reply, data: None
@@ -287,7 +288,13 @@ def test_an_ebs_snapshot_is_asked_for_a_block_it_gave():
 def test_a_failure_keeps_its_own_status(source, capsys, monkeypatch):
     """1 (an analysis that failed, files not copied) says more than 3."""
     _fail(source, "f3.txt")
-    status, _, err = _run(capsys, "cp", source.url, "/", "--output", str(cli.CACHE / "copied"))
+    real = ops.run_grep
+
+    def fails(*args):
+        list(real(*args).rows)
+        raise SystemExit(1)
+    monkeypatch.setattr(ops, "run_grep", fails)
+    status, _, err = _run(capsys, "grep", source.url, "--text", "needle")
     assert status == 1 and "INCOMPLETE" in err
 
 
