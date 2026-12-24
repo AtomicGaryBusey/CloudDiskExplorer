@@ -348,6 +348,7 @@ def test_photorec_is_stopped_on_a_cancel_and_its_output_is_capped(tmp_path):
     sleeper.write_text("import time\nprint('started', flush=True)\ntime.sleep(600)\n", encoding="utf-8")
     stop, told = threading.Event(), []
     threading.Timer(1.0, stop.set).start()
+    # a clock: a real child process is killed. It takes a second or two; left alone it runs ten minutes
     started = time.monotonic()
     with pytest.raises(carve.CarveError, match="cancelled"):
         carve.run_photorec([sys.executable, str(sleeper)], tmp_path, stop, told.append)
@@ -429,6 +430,7 @@ def test_a_carve_is_refused_where_free_space_is_unknown_or_short_and_photorec_st
     sleeper.write_text("import time\ntime.sleep(600)\n", encoding="utf-8")
     import time
 
+    # a clock: a real child process is killed. It takes a second or two; left alone it runs ten minutes
     started = time.monotonic()
     with pytest.raises(carve.CarveError, match="incomplete"):
         carve.run_photorec([sys.executable, str(sleeper)], env, None, lambda m: None,

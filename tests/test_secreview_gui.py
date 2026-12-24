@@ -508,6 +508,7 @@ def test_a_request_whose_headers_do_not_come_is_closed_at_the_deadline(monkeypat
         time.sleep(0.3)
         assert handlers() >= before + 8          # held, for now
         assert _info(httpd, app) == 200                        # and a whole request is answered beside them
+        # clocks in the header tests: they are real deadlines on real sockets, each set well under its bound here
         started = time.monotonic()
         for client in clients:                                 # each is closed by the server: its read ends
             assert client.recv(1) in (b"", b"H")               # closed (or a 408 line): not left waiting
