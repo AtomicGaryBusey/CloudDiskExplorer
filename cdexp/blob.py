@@ -1535,11 +1535,15 @@ def _with_windows_error(exc: OSError, code) -> OSError:
 
 
 def _numbered(read, *args):
-    """read(*args), its OSError given the Windows number the C runtime keeps, taken from it at once."""
+    """read(*args), its OSError given the Windows number the C runtime keeps, taken from it at once. The number is that of
+    the last call that failed in the C runtime, whenever that was, so it is cleared first: an error made elsewhere has none,
+    and with the 2 of a file not found earlier a source that did not answer was "file not found"."""
+    found = _doserrno()
+    if found is not None:
+        found()[0] = 0
     try:
         return read(*args)
     except OSError as exc:
-        found = _doserrno()
         error = _with_windows_error(exc, found()[0] if found is not None else 0)
     raise error
 
