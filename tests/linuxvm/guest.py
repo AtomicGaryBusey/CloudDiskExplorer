@@ -539,7 +539,7 @@ class Work:
         key = (st.st_dev, st.st_ino)
         if st.st_nlink > 1 and not stat.S_ISDIR(st.st_mode):
             self.names_gone.append({"path": path.hex(), "ino": st.st_ino, "dev": st.st_dev, "left": st.st_nlink - 1,
-                                    "when": time.time_ns()})
+                                    "when": time.time_ns(), "held": self.holding})
             return
         sync = self.rng.random() < .5           # else it may never have reached the disk
         blocks = []
