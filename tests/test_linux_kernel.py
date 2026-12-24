@@ -800,3 +800,8 @@ def test_erofs_damaged_cluster_sizes_are_refused_or_read_never_more():
         except ErofsError:
             continue
         assert len(got) == 180_000
+
+
+def test_jffs2_folder_times(differences):
+    """A name made or removed writes no inode node: the folder's times are in the entry."""
+    assert of(differences("jffs2"), "mtime", "ctime", "atime", "contents", "not opened") == []

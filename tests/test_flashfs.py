@@ -870,3 +870,19 @@ def test_a_compressed_node_gives_at_most_a_page():
         fs.open(entry).read()
     assert tracemalloc.get_traced_memory()[1] < 8 << 20
     tracemalloc.stop()
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+def test_a_folders_times_are_its_newest_entrys_where_that_is_newer(order):
+    """An entry's time counts only where its version is above the folder's inode node's, a deleting entry's too."""
+    def times(*nodes):
+        fs = _fs(order, _dirent(order, 1, 1, 3, b"d", dtype=4), *nodes)
+        found = {e.path: e for e in fs.entries()}["/d"]
+        return found.mtime // 10**9 - 1_700_000_000, found.ctime // 10**9 - 1_700_000_000, found.atime // 10**9
+    folder = _inode(order, 3, 5, 0, 0, b"", mode=0o40755)
+    made, removed = _dirent(order, 3, 6, 4, b"x"), _dirent(order, 3, 7, 0, b"x")
+    assert times(folder) == (5, 0, 1_700_000_000)
+    assert times(folder, _dirent(order, 3, 4, 4, b"x")) == (5, 0, 1_700_000_000)
+    assert times(folder, removed, made) == (7, 7, 1_700_000_000)
+    fs = _fs(order, _dirent(order, 1, 1, 3, b"f"), _inode(order, 3, 5, 0, 0, b""), made)      # no folder: its own
+    assert {e.path: e.mtime for e in fs.entries()}["/f"] == 1_700_000_005 * 10**9

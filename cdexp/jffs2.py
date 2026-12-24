@@ -17,6 +17,9 @@ mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs
   applied in version order, each overwriting its range and the file then cut to that node's size, which is how
   the kernel's fragment tree gives truncations and rewrites. Data compressed with zlib, LZO or "rtime", stored as
   it is, or all zeros is read; rubin and dynrubin are not (a file using them says so).
+- A folder's times: making or removing a name in it writes a directory entry with the time, and no inode node; the two
+  share the folder's version numbers. Where its newest entry is newer than its newest inode node, that entry's time
+  is the folder's modification and change time, as Linux gives it.
 - CRCs (CRC-32 from 0, without the final inversion) are checked: a node whose header, node or data CRC is wrong
   is not used, and is counted.
 - Deleted files: unlinking writes a directory entry with inode 0 (the deletion) and marks the inode's nodes
@@ -427,6 +430,7 @@ class JFFS2:
         self.named: dict[tuple[int, bytes], dict[int, tuple[int, int, int]]] = {}  # (pino, name) -> {ino: (version, type, mctime)}
         self.meta: dict[int, tuple] = {}         # ino -> (version, mode, uid, gid, isize, atime, mtime, ctime)
         self.data: dict[int, list[_Data]] = {}
+        self.folder_times: dict[int, tuple[int, int]] = {}   # inode -> (version, mctime) of the newest entry in it
         self.xdatums: dict[int, tuple[int, str, bytes]] = {}     # attribute ID -> (version, full name, value)
         self.xrefs: dict[int, dict[int, int]] = {}               # inode -> {attribute ID: highest sequence number}
         self._scan()
@@ -490,6 +494,8 @@ class JFFS2:
                 or crc(name) != name_crc or not nsize):
             self.counts["bad_crc"] += 1
             return
+        if version > self.folder_times.get(pino, (-1, 0))[0]:
+            self.folder_times[pino] = version, mctime
         key = (pino, name)
         have = self.dirents.get(key)
         if have is None or version > have[0]:
@@ -673,7 +679,10 @@ class JFFS2:
         meta = self.meta.get(ino)
         if meta is None:
             return True
-        _v, mode, uid, gid, isize, atime, mtime, ctime = meta
+        meta_version, mode, uid, gid, isize, atime, mtime, ctime = meta
+        entry_version, changed = self.folder_times.get(ino, (-1, 0))
+        if stat.S_ISDIR(mode) and entry_version > meta_version:
+            mtime = ctime = changed       # no inode node is written when a name comes or goes: the entry has the time
         entry.attributes, entry.uid, entry.gid = mode, uid, gid
         entry.size = isize if entry.kind in ("file", "symlink") else 0
         entry.atime, entry.mtime, entry.ctime = (t * 1_000_000_000 for t in (atime, mtime, ctime))
