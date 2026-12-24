@@ -163,7 +163,13 @@ OpenSSL, in Python and in the cryptography library, loads providers and engines 
 In every packaged build the launchers take out `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and
 `OPENSSL_ENGINES`, for cdexp and for the programs it starts (az, aws, gcloud). `CDEXP_KEEP_OPENSSL_CONF=1` leaves them, for a
 place whose proxy or FIPS rules need them; cdexp then runs that code too. `SSL_CERT_FILE` and `SSL_CERT_DIR` load no code
-and always work. The computer's own `openssl.cnf`, in the folder OpenSSL was built to look in, is still read. A copy
+and always work. The computer's own `openssl.cnf`, in the folder OpenSSL was built to look in, is still read.
+
+A provider or engine named there without a path is looked for in a folder built into OpenSSL. In the Windows package's Python that
+folder has no drive letter (`\arm64\lib\ossl-modules`), so it would be on the current drive, where another user or the
+evidence may have put one. cdexp's own processes there look in the package's `python\DLLs` instead, unless
+`OPENSSL_MODULES` or `OPENSSL_ENGINES` is set and kept; the programs cdexp starts are not told of it. The cryptography
+library's folder is under `C:\Program Files`, and it takes no engines. One limit: `python.exe` started by hand without cdexp looks on the current drive. A copy
 installed with pip or run from the source changes none of this.
 
 ## The Linux archive
@@ -210,8 +216,10 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
   first. `where cdexp` lists them in order.
 - **Upgrades:** a new version removes the old one first and puts it back if it fails. An older version is refused
   over a newer one: remove that first. Windows Installer compares three numbers only, so 0.1.1.dev0 and 0.1.1 replace each other, an
-  unsigned build a signed one too, without a question. It is told
-  never to stop a running cdexp; one that runs during an upgrade means a restart before the new files are in place.
+  unsigned build a signed one too, without a question. **Close
+  cdexp before upgrading or removing it:** Windows Installer is told never to stop a running one, and replaces the files that are
+  not held open (its Python code) under it at once, so a running cdexp may fail or mix two versions; the programs and
+  libraries it holds open are replaced at the next restart of the computer.
 - **Its commands are programs, not batch files:** cmd.exe expands a `%NAME%` inside a batch file's arguments, and so
   would change an evidence path that holds one. They are the launchers uv makes for any installed command, pointed at
   the package's Python by its place beside them.
@@ -229,7 +237,7 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
   `--install "Cloud Disk Explorer"`, the name typed in full, it installs a made-up older version, the package over
   it, uses it, removes it, and looks for anything left.
 - **Slow hashing on ARM64:** its Python hashes SHA-256 at about 125 MB/s, a third of python.org's, and
-  `cdexp doctor` warns of it.
+  `cdexp doctor` warns of it (below, Hashing on Windows ARM64).
 - **What a signed one vouches for:** the pinned Python's files come unsigned, so they and the libraries would carry the
   owner's signature too: 93 programs and libraries of 94 on ARM64.
 - **Not done yet:** the licence texts of two parts that bring none (uv's launchers; yara-x, whose wheel holds only its
@@ -238,12 +246,67 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
 To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks
 and cache stay in their own folders.
 
+## Hashing on Windows ARM64
+
+An open decision for the owner. The pinned Python's OpenSSL was compiled without optimization (its own build line has no `/O2`), so
+everything cdexp does with `hashlib` is slow in the ARM64 package. Measured on one ARM64 laptop, 2026-12-23: MB/s (10^6 bytes), the best of three
+runs over 300 MiB in memory, one thread. "-" was not measured.
+
+| | SHA-256 | SHA-1 | MD5 | SHA-512 |
+|---|---|---|---|---|
+| The package's Python, `hashlib` (what cdexp uses) | 122 | 216 | 153 | 259 |
+| The same Python's built-in modules (`_sha2`, `_sha1`, `_md5`) | 402 | 400 | 529 | - |
+| python.org's 3.13.17, `hashlib` | 413 | 599 | 522 | 687 |
+| The cryptography library (in the package) | 395 | 589 | 595 | 709 |
+| pycryptodome (in the package, for another library) | 1,761 | 568 | - | - |
+| Windows' own (CNG, `bcrypt.dll`) | 1,838 | 585 | 516 | 691 |
+
+SHA-256 of 1 TB, calculated from these: 2.3 hours with the package's Python, 40 minutes with python.org's, 9 minutes with
+Windows' own; reading the disk comes on top.
+
+Unlocking a volume by its password (PBKDF2) is slow for the same reason. PBKDF2-SHA256 with 300,000 rounds, the same machine and day, two runs
+each: 0.6 s with the package's Python, 0.15 s with python.org's and with the cryptography library, 0.07 s with Windows' own,
+0.03 s with pycryptodome. All gave the same key.
+
+The ways, none of them built:
+
+- **A. Windows' own (CNG)** for the hashes of whole disks and files, through `ctypes`: the fastest, nothing added to the
+  package. A piece of code of cdexp's own, for Windows alone, to be checked against `hashlib`. The one recommended.
+- **B. pycryptodome** for SHA-256: nearly as fast. It is in the package only because another library needs it, so
+  cdexp would have to name it as its own dependency.
+- **C. Python's built-in modules:** three times as fast as now, nothing added. They are private to Python and may change.
+- **D. Another Python:** python.org's own ARM64 build, in a form it offers for the pinned version. As fast as an ordinary install.
+- **E. Ask python-build-standalone to compile it with `/O2`:** the cause removed, for all its users; when is up to them.
+
+## Trying the install on a throwaway machine
+
+The package has never been installed. `tools/package_install_check_windows.py` does it, on a machine that is thrown away
+afterwards. Nothing has been set up or downloaded for it. What it needs, from Microsoft's documentation (read 2026-12-23):
+
+- **Which Windows:** Windows 11 on ARM64 for the ARM64 package. It runs as a virtual machine only on an ARM64
+  computer: Hyper-V on x64 cannot run it. The x64 package needs an x64 machine or virtual machine of its own.
+- **Windows Sandbox, the smallest:** Windows 11 22H2 or later on the computer itself, Pro, Enterprise or Education; 4 GB of
+  memory (8 recommended), two cores, 1 GB of free disk. It uses the computer's own Windows files, so no Windows is downloaded.
+  Closing it throws everything away. An administrator turns it on, once, with a restart. Its network is on unless its
+  configuration file turns it off, and the test needs none. It has one user, who is an administrator: it does not show an
+  install by an ordinary user.
+- **A Hyper-V virtual machine, the fuller test:** a host with Windows Pro or Enterprise; for the guest generation 2, 4 GB of memory, two
+  processors, a disk of 64 GB or more, Secure Boot and a virtual TPM. Its download is the Windows 11 Arm64 ISO from Microsoft's
+  own page, of a size the documentation does not give (read it there first). It can have an ordinary user, be
+  restarted and be set back to a checkpoint.
+- **Nested virtualization:** needed only if either of these runs inside another virtual machine.
+- **The laptop these builds were made on** (Windows 11 Pro, ARM64, 40 GB of memory, 156 GB free): Hyper-V is on already; Windows Sandbox is off.
+- **What goes into it:** the `.msi` (46 MB) and a checkout's `tools` and `tests/fixtures`. The check is run by a Python that is not
+  the package's: the pinned ARM64 archive (21 MB, already on this laptop) unpacked, or python.org's.
+- **What to try besides the script:** a user with no PATH of their own, a very long PATH, one with `%NAME%` entries (each must come
+  back unchanged after the removal), and an upgrade while cdexp runs.
+
 ## Order and effort
 
 1. Route 1 (GitHub "Verified" tags): minutes, once the owner adds the key.
 2. The macOS package: signing exists; the work is the build step and notarization. The first, since the Mac is
    where it can be built and checked end to end.
-3. The Windows packages. Built in part (above): next are the pins, an install, and x64.
+3. The Windows packages. Built in part (above): next are an install, and x64.
 4. The Linux archive.
 5. The install wizard for third-party tools (Track 1, step 4), on top of the packages and `cdexp doctor`.
 
