@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### CSV output that ended with an error (2026-12-24)
+
+- **Fixed:** `pcap --format csv` ended with an error at the first name or HTTP row, and `persistence --format csv` at the first
+  launchd job of a Mac, each after the rows before it. JSON was whole. Since 2026-12-20 and 2026-12-17.
+- **Added:** `persistence` gives `changed` (the inode's change time) for launchd jobs and login hooks, as it does on Linux.
+
 ### Scheduled tasks: a crafted registry cannot keep `tasks` busy (2026-12-24)
 
 - **Fixed:** a key under TaskCache\Tree that lists itself was walked again and again, up to 32 deep, so a few such keys could keep

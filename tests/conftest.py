@@ -131,6 +131,64 @@ def pytest_sessionfinish(session, exitstatus):
     session.exitstatus = 1
 
 
+MAX_SAMPLES = 200               # rows of one result with keys of their own that are written as CSV
+
+
+@pytest.fixture(autouse=True)
+def every_row_can_be_csv():
+    """Every row an analysis gives in any test can be written as CSV too: of each result, a row of each set of keys it
+    has goes through its CSV renderer. A row without one of the columns ended the command there with a KeyError, while
+    JSON left the column out, and tests mostly read the rows (pcap and persistence in stable-20261224b, found by the
+    Linux session). Returns the faults, which fail the test at its end: a job of the GUI's would keep them to itself."""
+    from cdexp import ops
+
+    faults, lists, plain = [], [], ops.Result.__setattr__
+
+    def sample(samples, row):
+        if isinstance(row, dict) and len(samples) < MAX_SAMPLES:
+            samples.setdefault(frozenset(row), dict(row))
+
+    def check(result, samples):
+        for row in samples.values() if "csv" in result.renderers else ():
+            try:
+                for _ in result.renderers["csv"](iter([row]), result.summary):
+                    pass
+            except KeyError as exc:
+                faults.append(f"{result.analysis}: a row without the column {exc}: {str(row)[:300]}")
+
+    def watched(result, rows, itself):
+        samples = {}
+        try:
+            for row in rows:
+                sample(samples, row)
+                yield row
+        finally:
+            getattr(rows, "close", lambda: None)()
+            # rows another view of the result was made of (journal's lives of files) are written by that view's columns
+            if result.rows is itself[0]:
+                check(result, samples)
+
+    def assign(result, name, value):
+        if name == "rows" and hasattr(value, "__next__"):
+            itself = []
+            itself.append(value := watched(result, value, itself))
+        elif name == "rows" and isinstance(value, list) and value:
+            lists.append((result, value))
+        plain(result, name, value)
+
+    own = pytest.MonkeyPatch()
+    own.setattr(ops.Result, "__setattr__", assign)
+    yield faults
+    own.undo()
+    for result, rows in lists:
+        if result.rows is rows:
+            samples = {}
+            for row in rows:
+                sample(samples, row)
+            check(result, samples)
+    assert not faults, "\n".join(faults)
+
+
 @pytest.fixture(autouse=True)
 def _close_what_each_test_opened(request):
     """close_opened for every test, set up after the test's tmp_path so that it closes first: fixtures end in the

@@ -39,6 +39,22 @@ def test_every_output_keeps_its_columns():
     assert not changed, f"columns changed (both empty: their order did). If meant: python {Path(__file__).name} --write"
 
 
+def test_a_row_that_lacks_a_column_fails_the_test_that_made_it(every_row_can_be_csv):
+    """conftest's check: of a result's last view, whether it is read whole or in part, and of rows given as a list."""
+    from cdexp import ops
+
+    def rows(_result):
+        yield {"a": 1, "b": 2}
+        yield {"a": 1}
+        yield {"a": 1, "b": 2}
+    result = ops._simple_result("one", ["a", "b"], rows)
+    assert len(list(result.rows)) == 3 and len(every_row_can_be_csv) == 1
+    assert "one: a row without the column 'b'" in every_row_can_be_csv.pop()
+    result = ops._simple_result("two", ["a", "b"], rows)
+    result.rows = ({**r, "b": 0} for r in result.rows)      # another view, which has the column
+    assert len(list(result.rows)) == 3 and not every_row_can_be_csv
+
+
 def test_no_list_is_empty_or_names_a_column_twice():
     for name, value in listed().items():
         names = [column if isinstance(column, str) else column[0] for column in value]
