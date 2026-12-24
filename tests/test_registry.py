@@ -910,6 +910,19 @@ def test_values_under_a_budget_are_weighed_before_they_are_read(monkeypatch):
     assert list(found) == ["big", "small", "many", "n" * 300] and not notes and found.held == 0
 
 
+def test_a_value_is_weighed_against_what_the_ones_before_it_left(monkeypatch):
+    """Each of the two fits the budget, not both: the second is not even read."""
+    from cdexp import hivecells
+
+    root = hw.Key("ROOT")
+    root.key("K").value("one", hw.REG_BINARY, bytes(5000)).value("two", hw.REG_BINARY, bytes(5001))
+    read = []
+    data = hivecells.KeyValue.data.func
+    monkeypatch.setattr(hivecells.KeyValue, "data", property(lambda self: read.append(self.name) or data(self)))
+    hive, _ = registry.open_hive(hw.hive(root))
+    assert list(registry.values(registry.open_path(hive, "K"), [], max_bytes=8000)) == ["one"] and set(read) == {"one"}
+
+
 @pytest.mark.parametrize("raw,grown", [
     (b"x" * 4001, 2 * 4001), ("\ud83d".encode("utf-16-le", "surrogatepass") * 2000, 2 * 6 * 2000)])
 def test_text_that_grows_as_it_is_decoded_stays_within_the_budget(raw, grown):
