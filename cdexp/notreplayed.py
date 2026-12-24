@@ -121,14 +121,24 @@ def describe(volume, found: Pending | None) -> tuple[str | None, bool]:
     return text + f". `{'xfs-log' if volume.fs_type == 'xfs' else 'ext-journal'}` lists what the {journal} holds", True
 
 
-def problems(volume) -> list[str]:
-    """What the index says of a volume's journal, among its problems; of a replayed view (replayed.py), what it is."""
+def verdict(found: Pending | None) -> bool | None:
+    """Whether the journal holds changes that are not in place, for a program: None where that is not known. False for a
+    clean one, one whose changes are all in place, and a volume without a journal."""
+    if found is None or found.state == "clean":
+        return False
+    return None if found.state == "unknown" else found.differs
+
+
+def for_index(volume) -> tuple[str | None, bool | None]:
+    """(the note an index keeps of a volume's journal, among its problems, or None; verdict()). Of a replayed view
+    (replayed.py): what it is, and whether anything of the journal was left out of it."""
     from . import replayed
 
     if replayed.is_view(volume):
-        return [volume.replay.note]
-    note, problem = describe(volume, read(volume))
-    return [replayed.said_with(volume, note)] if problem else []
+        return volume.replay.note, volume.replay.fast_commits > 0
+    found = read(volume)
+    note, problem = describe(volume, found)
+    return replayed.said_with(volume, note) if problem else None, verdict(found)
 
 
 EXTERNAL = "external"

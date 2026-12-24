@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, disk, jbd2, replayed as R
+from cdexp import cli, disk, jbd2, notreplayed, replayed as R
 from cdexp.blob import RemoteError
 
 from test_gui import env, server  # noqa: F401 (fixtures)
@@ -470,6 +470,7 @@ def test_fast_commits_left_out_are_said_first(tools, env, tmp_path, capsys):
     assert said.startswith("3 fast commits (") and "are left out, so this is not yet what Linux would show" in said
     assert "as Linux would show it" not in said
     assert "without 3 fast commits" in _run(capsys, "ls", path, "-v", "0@replayed").err
+    assert notreplayed.for_index(_view(data)) == (_view(data).replay.note, True)       # for a program too
     path.write_bytes(bytes(_raw("ext4-cut-fast")))
     assert "no 0@replayed view: what is not in place is in 3 fast commits only" in _run(capsys, "info", path).out
 
@@ -515,6 +516,7 @@ def test_the_gui_lists_indexes_reads_and_exports_it(cut, tmp_path, server):
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     base, view = server.json("GET", "/api/disks/x")["volumes"]
     assert view["indexed"] and not base["indexed"] and view["problems"] == [view["replayed"]["note"]]
+    assert view["journal_not_replayed"] is False        # nothing was left out of it
     out = tmp_path / "exported"
     job = server.json("POST", vol_url("x", "0@replayed", "export"), {"paths": ["/d"], "output": str(out)}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"
