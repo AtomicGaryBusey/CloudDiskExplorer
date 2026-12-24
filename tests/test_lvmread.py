@@ -2,6 +2,7 @@
 damaged ones made of them. See test_volume_layers.py, whose fixtures these are."""
 
 import io
+import re
 import struct
 
 import pytest
@@ -98,6 +99,61 @@ def test_a_move_that_says_what_cannot_be_is_refused(env, moved, why):  # noqa: F
         paths[n] = patched_disk(paths[n], forge)
     with pytest.raises(SystemExit, match=why):
         cli.open_any(f"vg:{'+'.join(paths)}#vg0/one")
+
+
+@pytest.mark.parametrize("case", ["lvm-small-reshape-raid5", "lvm-small-reshape-raid10"])
+def test_a_raid_volume_after_a_reshape(env, case):  # noqa: F811
+    """lvconvert --stripesize. The images keep extents for the next reshape, which are no part of the volume; their data
+    begins where the superblock says; and LVM's text then has one copy for a RAID10. The room was read as the volume's
+    end, and all of it from the wrong place."""
+    paths = members(env, case)
+    assert all(text.endswith("(assembled across its physical volumes)") for text in every_volume(paths, case))
+    if case.endswith("5"):
+        got, said = opened(f"vg:{'+'.join(paths[1:])}#vg0/r")       # and rebuilt from the parity there
+        assert got == linux(case) and "1 of its 3 images are not here" in said
+
+
+def supers_of(path: str, change) -> None:
+    """change(sector) for each dm-raid superblock on a disk of 256 KiB extents."""
+    with open(path, "r+b") as f:
+        for at in range(PV, 9 << 20, 1 << 18):
+            f.seek(at)
+            sector = bytearray(f.read(512))
+            if sector[:4] == b"DmRd":
+                change(sector)
+                f.seek(at)
+                f.write(sector)
+
+
+@pytest.mark.parametrize("change, why", [
+    (lambda sb: struct.pack_into("<I", sb, 56, 32), "in chunks of 16384 bytes over 3 images"),
+    (lambda sb: struct.pack_into("<I", sb, 52, 3), "have RAID5 layout 3 .*metadata RAID5 layout 2"),
+    (lambda sb: struct.pack_into("<I", sb, 48, 6), "have RAID6"),
+    (lambda sb: struct.pack_into("<I", sb, 8, 4), "over 4 images"),
+    (lambda sb: struct.pack_into("<I", sb, 60, 1), "stopped while being reshaped"),
+    (lambda sb: sb.__setitem__(slice(0, 4), b"none"), "reshaped, and its superblocks.*are lost"),
+])
+def test_a_raid_volume_whose_superblocks_do_not_have_the_texts_raid_is_refused(env, change, why):  # noqa: F811
+    paths = members(env, "lvm-small-reshape-raid5")
+    for path in paths:
+        supers_of(path, change)
+    with pytest.raises(SystemExit, match=why):
+        cli.open_any(f"vg:{'+'.join(paths)}#vg0/r")
+
+
+@pytest.mark.parametrize("old, new, why", [
+    (rb"reshape_count = \d+", b"reshape_count = 99", "99 in each image kept"),
+    (b"device_count = 3", b"device_count = 3\ndata_offset = 1", "about to be reshaped"),
+])
+def test_a_reshape_the_text_does_not_say_rightly_is_refused(env, old, new, why):  # noqa: F811
+    def forge(image):
+        text, changed = re.subn(old, new, current(image), count=1)      # the RAID volume is the first in the text
+        assert changed
+        rewrite(image, text, 512)
+
+    paths = [patched_disk(path, forge) for path in members(env, "lvm-small-reshape-raid5")]
+    with pytest.raises(SystemExit, match=why):
+        cli.open_any(f"vg:{'+'.join(paths)}#vg0/r")
 
 
 def test_a_volume_with_the_name_of_a_physical_volume(env):  # noqa: F811

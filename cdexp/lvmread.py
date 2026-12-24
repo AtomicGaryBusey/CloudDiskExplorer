@@ -254,7 +254,7 @@ class Group:
         return sorted(found, key=lambda part: part["start_extent"])
 
     def size(self, name: str) -> int:
-        return sum(segment["extent_count"] for segment in self.segments(name)) * self.extent
+        return sum(_extents(segment) for segment in self.segments(name)) * self.extent
 
     def visible(self, name: str) -> bool:
         return "VISIBLE" in _list(self.lvs[name].get("status"))
@@ -328,11 +328,12 @@ class Group:
             said.append(f"the snapshot {store} was being merged into it: read as Linux reads it, merged")
             return SnapshotStream(self._open(name, depth + 1, said, raw=True),
                                   self._store(store, depth + 1, said), chunk, merging=True)
-        parts, end = [], 0
+        parts, end, extents = [], 0, 0
         for segment in self.segments(name):
-            if segment["start_extent"] * self.extent != end:
+            if segment["start_extent"] != extents:
                 raise LvmError(f"{name}: its segments do not follow each other")
-            size = segment["extent_count"] * self.extent
+            extents += segment["extent_count"]
+            size = _extents(segment) * self.extent
             if size:
                 parts.append((end, self._segment(name, segment, size, depth + 1, said)))
             end += size
@@ -470,30 +471,40 @@ class Group:
         count = len(pairs)
         if count < 1 or count != segment.get("device_count", segment.get("stripe_count", count)):
             raise LvmError(f"RAID {name} does not name its {segment.get('device_count')} images")
+        chunk = 0 if level == 1 else _positive(segment, "stripe_size") * SECTOR
+        members, supers, problems = {}, {}, []
+        for n, (meta, _) in enumerate(pairs):
+            try:
+                supers[n] = _dm_raid_super(self._open(meta, depth, said)) if meta is not None else None
+            except LvmError as exc:
+                problems.append(str(exc))
+            except OSError as exc:          # whether it is current is not known then
+                if damage(exc) is None:
+                    raise
+                said.append(f"RAID {name}: the superblock of image {n} could not be read ({exc}): not read")
         copies = segment.get("data_copies", 2)
         if level == 10:
+            if copies == 1:     # what LVM writes after a reshape: the RAID itself still has its copies
+                copies = max((sb.layout & 0xFF for sb in supers.values() if sb and sb.level == 10), default=0)
+                if not copies:
+                    raise LvmError(problems[0] if problems else f"RAID {name}: its superblocks, which say how many "
+                                   "copies it has, are lost")
             if type(copies) is not int or not 1 <= copies <= count:
                 raise LvmError(f"RAID {name}: {copies} copies over {count} images")
             layout = 0x100 | copies
         data = {0: count, 1: 1, 5: count - 1, 6: count - 2}.get(level, 0)
         each = size * copies // count if level == 10 else size // data if data > 0 else 0
-        members, supers, problems = {}, {}, []
-        for n, (meta, image) in enumerate(pairs):
-            try:
-                start = _number(segment, "data_offset", 0) * SECTOR
+        for n, (_, image) in enumerate(pairs):
+            if n not in supers:
+                continue
+            try:                # the superblock says where its image's data begins: a reshape moves it
+                start = supers[n].data_offset * SECTOR if supers[n] else 0
                 members[n] = SimpleNamespace(fh=self._part(image, start, each, depth, said), offset=0, size=each)
-                supers[n] = _dm_raid_super(self._open(meta, depth, said)) if meta is not None else None
             except LvmError as exc:
-                members.pop(n, None)
                 problems.append(str(exc))
-            except OSError as exc:          # whether it is current is not known then
-                if damage(exc) is None:
-                    raise
-                members.pop(n, None)
-                supers[n] = None
-                said.append(f"RAID {name}: the superblock of image {n} could not be read ({exc}): not read")
         if level:
             self._in_step(name, members, supers, level, said)
+            self._shape(name, segment, supers, (level, layout, chunk, count))
         if not members:
             raise LvmError(problems[0] if problems else f"RAID {name} has no image to read from")
         if level in (4, 5, 6) and len(members) < count and any(sb and sb.resync != 0xFFFFFFFFFFFFFFFF
@@ -501,7 +512,6 @@ class Group:
             said.append(f"RAID {name} was not in step when it was last used (no clean end, or a first synchronizing not "
                         "finished), and an image is missing: what is rebuilt from its parity can be wrong (Linux does "
                         "not start it)")
-        chunk = 0 if level == 1 else _positive(segment, "stripe_size") * SECTOR
         disk = VirtualDisk(name, name, size, level, 2 if level == 0 else layout, chunk, count,
                            {n: (0, member) for n, member in members.items()})
         try:
@@ -545,6 +555,28 @@ class Group:
             if why:
                 del members[n]
                 said.append(f"RAID {name}: image {n} {why}: not read")
+
+    @staticmethod
+    def _shape(name: str, segment: dict, supers: dict, shape: tuple[int, int, int, int]) -> None:
+        """Raises LvmError when the superblocks do not have the RAID the text has: (level, layout, chunk, images).
+        LVM writes its text first and the RAID is reshaped after, so between the two the data still lies as before."""
+        known = [sb for sb in supers.values() if sb]
+        if not known:
+            if segment.get("reshape_count"):
+                raise LvmError(f"RAID {name} was reshaped, and its superblocks, which say where its data begins, are "
+                               "lost")
+            return
+        newest = max(known, key=lambda sb: sb.events)
+        if "data_offset" in segment:        # what the RAID is asked for before a reshape: a sector, 1 for the first
+            asked = _number(segment, "data_offset")
+            if (0 if asked == 1 else asked) != newest.data_offset:
+                raise LvmError(f"RAID {name} was about to be reshaped: this is not read")
+        has = (newest.level, newest.layout, newest.chunk, newest.count)
+        which = {1: slice(0, 1), 0: slice(0, 3, 2)}.get(shape[0], slice(0, 4))
+        if has[which] != shape[which]:
+            raise LvmError("RAID {}: its superblocks have RAID{} layout {} in chunks of {} bytes over {} images, and the "
+                           "group's metadata RAID{} layout {} in chunks of {} bytes over {}: it was being changed from "
+                           "one to the other, or one of them is older; this is not read".format(name, *has, *shape))
 
     # -- thin
 
@@ -610,6 +642,19 @@ class Group:
 
 def _kind(segment: dict) -> str:
     return str(segment.get("type", "")).split("+", 1)[0]
+
+
+def _extents(segment: dict) -> int:
+    """How many extents of the volume a segment is: a RAID that was reshaped keeps room for the next time in each image
+    (reshape_count), and extent_count has it once for each image with data."""
+    count, room = segment["extent_count"], segment.get("reshape_count", 0)
+    if not room or not _kind(segment).startswith("raid"):       # an image's own segments have the word too
+        return count
+    level, _ = Group._RAID.get(_kind(segment), (0, 0))
+    count -= _number(segment, "reshape_count") * (_number(segment, "device_count") - {5: 1, 6: 2}.get(level, 0))
+    if not 0 < count <= segment["extent_count"]:
+        raise LvmError(f"a RAID of {segment['extent_count']} extents, {room} in each image kept for a reshape")
+    return count
 
 
 def _list(value) -> list:
@@ -1068,6 +1113,9 @@ def _dm_raid_super(fh) -> SimpleNamespace | None:
     head = _read_at(fh, 0, 512)
     if len(head) < 512 or head[:4] != b"DmRd":
         return None
-    position, events, failed, recovered, resync = struct.unpack_from("<IQQQQ", head, 12)
+    has, count, position, events, failed, recovered, resync, level, layout, chunk = struct.unpack_from("<IIIQQQQIII",
+                                                                                                       head, 4)
+    flags, data_offset = struct.unpack_from("<I32xQ", head, 60) if has & 1 else (0, 0)  # since dm-raid 1.9.0
     return SimpleNamespace(position=position, events=events, failed=failed, recovered=recovered, resync=resync,
-                           flags=struct.unpack_from("<I", head, 60)[0])
+                           flags=flags, count=count, level=level, layout=layout, chunk=chunk * SECTOR,
+                           data_offset=data_offset)
