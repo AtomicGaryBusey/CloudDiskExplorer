@@ -1,0 +1,246 @@
+{
+ "after-delete": [
+  {
+   "file": "t\\f00.bin",
+   "deleted": true,
+   "clusters": 1,
+   "own": 1,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f01.bin",
+   "deleted": false,
+   "clusters": 16,
+   "own": 16,
+   "zeros": 0,
+   "other": 0,
+   "extents": 2,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f02.bin",
+   "deleted": true,
+   "clusters": 256,
+   "own": 256,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f03.bin",
+   "deleted": false,
+   "clusters": 2048,
+   "own": 2048,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f04.bin",
+   "deleted": true,
+   "clusters": 4,
+   "own": 4,
+   "zeros": 0,
+   "other": 0,
+   "extents": 2,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f05.bin",
+   "deleted": false,
+   "clusters": 64,
+   "own": 64,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f06.bin",
+   "deleted": true,
+   "clusters": 512,
+   "own": 512,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f07.bin",
+   "deleted": false,
+   "clusters": 4,
+   "own": 4,
+   "zeros": 0,
+   "other": 0,
+   "extents": 2,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f08.bin",
+   "deleted": true,
+   "clusters": 256,
+   "own": 256,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f09.bin",
+   "deleted": false,
+   "clusters": 1024,
+   "own": 1024,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f10.bin",
+   "deleted": true,
+   "clusters": 64,
+   "own": 64,
+   "zeros": 0,
+   "other": 0,
+   "extents": 5,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f11.bin",
+   "deleted": false,
+   "clusters": 64,
+   "own": 64,
+   "zeros": 0,
+   "other": 0,
+   "extents": 7,
+   "resident_or_unknown": false
+  }
+ ],
+ "after-retrim": [
+  {
+   "file": "t\\f00.bin",
+   "deleted": true,
+   "clusters": 1,
+   "own": 1,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f01.bin",
+   "deleted": false,
+   "clusters": 16,
+   "own": 16,
+   "zeros": 0,
+   "other": 0,
+   "extents": 2,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f02.bin",
+   "deleted": true,
+   "clusters": 256,
+   "own": 256,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f03.bin",
+   "deleted": false,
+   "clusters": 2048,
+   "own": 2048,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f04.bin",
+   "deleted": true,
+   "clusters": 4,
+   "own": 4,
+   "zeros": 0,
+   "other": 0,
+   "extents": 2,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f05.bin",
+   "deleted": false,
+   "clusters": 64,
+   "own": 64,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f06.bin",
+   "deleted": true,
+   "clusters": 512,
+   "own": 512,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f07.bin",
+   "deleted": false,
+   "clusters": 4,
+   "own": 4,
+   "zeros": 0,
+   "other": 0,
+   "extents": 2,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f08.bin",
+   "deleted": true,
+   "clusters": 256,
+   "own": 256,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f09.bin",
+   "deleted": false,
+   "clusters": 1024,
+   "own": 1024,
+   "zeros": 0,
+   "other": 0,
+   "extents": 1,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f10.bin",
+   "deleted": true,
+   "clusters": 64,
+   "own": 64,
+   "zeros": 0,
+   "other": 0,
+   "extents": 5,
+   "resident_or_unknown": false
+  },
+  {
+   "file": "t\\f11.bin",
+   "deleted": false,
+   "clusters": 64,
+   "own": 64,
+   "zeros": 0,
+   "other": 0,
+   "extents": 7,
+   "resident_or_unknown": false
+  }
+ ]
+}
