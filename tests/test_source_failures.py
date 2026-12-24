@@ -482,3 +482,55 @@ def test_a_links_target_that_was_not_read_is_said():
     found._open = lambda *args, **kwargs: (setattr(fh, "start", 0), opened(*args, **kwargs))[1]
     (member,) = found.members()
     assert member.link is None and member.info["note"] == f"symlink target {UNREAD}; opening the member reads it"
+
+
+# -- file systems whose readers made another error of it ----------------------------------------------------------------
+
+TREES = [("squashfs-gzip.img.gz", "SquashFS"), ("hfs-finder.img.gz", "HFS+")]
+
+
+@pytest.mark.parametrize("name", [name for name, _ in TREES])
+def test_a_files_contents_are_the_sources_error_not_the_readers(reads, image, capsysbinary, monkeypatch, name):
+    """libfshfs and the SquashFS reader made errors of their own of it, and a file was then "not in the tree"."""
+    from cdexp import index
+
+    monkeypatch.setattr(index, "DIR_RETRY_WAITS", ())
+    path, tried = image(name), 0
+    reads.run(capsysbinary, "index", path)
+    listed = reads.run(capsysbinary, "find", path, "*", "--kind", "file")[1].decode().splitlines()
+    for file in [line[line.index("/"):] for line in listed if "/" in line]:
+        status, whole, _ = reads.run(capsysbinary, "cat", path, file)
+        if status or not whole:
+            continue
+        tried += 1
+        for n in range(1, reads.count + 1):
+            status, out, err = reads.run(capsysbinary, "cat", path, file, fail=n)
+            assert status == 2 and GONE.encode() in err and whole.startswith(out) or \
+                not status and out == whole and b"INCOMPLETE" not in err, (file, n, status, err)
+        if tried == 4:
+            break
+    assert tried
+
+
+@pytest.mark.parametrize("name", [name for name, _ in TREES])
+def test_a_listing_names_the_folder_the_source_did_not_give(reads, image, capsys, monkeypatch, name):
+    """Never an entry of another kind, or one fewer without a word."""
+    from cdexp import index
+
+    monkeypatch.setattr(index, "DIR_RETRY_WAITS", ())
+    path, short = image(name), 0
+    reads.run(capsys, "index", path)
+    total = reads.count
+    whole = reads.run(capsys, "find", path, "*")[1].splitlines()
+    for n in range(1, total + 1, max(1, total // 100)):
+        status, _, err = reads.run(capsys, "index", path, fail=n)
+        if status == 2:
+            assert GONE in err, (n, err)
+            continue
+        _, out, said = reads.run(capsys, "find", path, "*")
+        rows = out.splitlines()
+        assert not [row for row in rows if row not in whole], (n, rows)
+        if len(rows) < len(whole):
+            assert "could not be read" in said or "unreadable" in said, (n, said)
+            short += 1
+    assert short

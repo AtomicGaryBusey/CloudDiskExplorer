@@ -351,3 +351,21 @@ def test_no_account_no_cost(failing):
     with pytest.raises(OSError):
         disk.SubFile(failing, 0, 4096).read(512)
     assert account.current() is None and unread.unanswered(OSError(errno.EIO, "x")) is None
+
+
+def test_a_read_made_again_and_answered_is_no_loss_to_the_block_around_it():
+    """unread.answered raised for a try that failed, though the next one was answered."""
+    from cdexp import unread
+    from cdexp.blob import RemoteError
+
+    def ask(answers):
+        with unread.answered():
+            with account.made_again():
+                for answer in answers:
+                    if answer:
+                        return answer
+                    unread.met(RemoteError("HTTP 503"))
+                raise RemoteError("HTTP 503")
+    assert ask([None, "given"]) == "given"
+    with pytest.raises(RemoteError):
+        ask([None, None])

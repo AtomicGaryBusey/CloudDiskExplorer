@@ -158,11 +158,16 @@ _END = object()
 def made_again():
     """For reads that are made again when they fail: the block ends well when one try was answered, and then the tries
     before it are no loss."""
+    from . import unread
+
     marks, one = [], _current.get()
     while one is not None:
         marks.append((one, one.mark()))
         one = one.outer
+    watches = [(watch, watch.first) for watch in getattr(unread._watches, "open", None) or ()]
     yield
+    for watch, first in watches:        # nor is it one to the unread.answered blocks this is in
+        watch.first = first
     for account, mark in marks:
         if account.reads != mark[0]:
             account.forget(mark)
