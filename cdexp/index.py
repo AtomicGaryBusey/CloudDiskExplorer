@@ -793,26 +793,17 @@ class _Read(Exception):
     """The index is being read: the copy into it was given up, and nothing of it was changed."""
 
 
-def _busy(status: int) -> bool:
-    return status & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
-
-
 def _copy(made: Index, path: Path) -> None:
-    """The index `made` copied over the one at `path` in one transaction, or _Read when that is being read. Asked first by
-    taking and leaving the lock: a copy that waits keeps every new reader out, and the index is good until it is replaced."""
+    """The index `made` copied over the one at `path` in one transaction, or _Read when that is being read. SQLite's own
+    copy asks again without end; ended at its first refusal it has changed nothing, and holds no lock, so another reader
+    can start before the next one."""
     def step(status, _remaining, _total):
-        if _busy(status):                   # read since: the copy would be tried again without end
+        if status & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             raise _Read
 
     target = sqlite3.connect(sqlite_path(path), timeout=0, isolation_level=None)
     try:
-        target.execute("BEGIN EXCLUSIVE")
-        target.execute("ROLLBACK")
         made.db.backup(target, progress=step)
-    except sqlite3.OperationalError as exc:
-        if _busy(getattr(exc, "sqlite_errorcode", 0)):
-            raise _Read from None
-        raise
     finally:
         target.close()
 
