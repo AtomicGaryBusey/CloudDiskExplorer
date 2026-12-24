@@ -964,7 +964,7 @@ def inode_format(raw: bytes) -> tuple[int, int, int, int, int]:
     ino, = struct.unpack_from("<Q", raw, 16 if len(raw) == 56 else 12)
     daddr, length, offset = struct.unpack_from("<qii", raw, 40 if len(raw) == 56 else 36)
     if not 0 < length <= 1 << 11:
-        raise refused("the log has a damaged inode item")
+        raise NoReplay("the log has an inode item with a length that cannot be, which Linux does not look for")
     return fields, ino, daddr, length * BB, offset
 
 
