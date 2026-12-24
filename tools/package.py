@@ -63,6 +63,10 @@ UNUSED = ("include", "share", "lib/pkgconfig", "lib/tcl9", "lib/tcl9.0", "lib/tk
           "lib/python3.*/turtledemo", "lib/python3.*/turtle.py", "lib/python3.*/lib-dynload/_tkinter*",
           "lib/python3.*/config-*", "lib/python3.*/site-packages/pip", "lib/python3.*/site-packages/pip-*",
           "lib/python3.*/EXTERNALLY-MANAGED")
+# What makes OpenSSL (Python's, and the one in the cryptography library) load code from outside the package: a
+# configuration file, a folder its includes come from, folders of providers and engines. The launchers take these out, for
+# the processes cdexp starts too, unless CDEXP_KEEP_OPENSSL_CONF is 1. SSL_CERT_FILE and SSL_CERT_DIR load no code: they stay
+OPENSSL_LOADS = ("OPENSSL_CONF", "OPENSSL_CONF_INCLUDE", "OPENSSL_MODULES", "OPENSSL_ENGINES")
 # The launcher finds the package through the link it is started by, so a copy works from any folder. -I: the user's
 # PYTHONPATH, PYTHONHOME and own site-packages, and the current folder, add nothing to what cdexp loads
 LAUNCHER = """#!/bin/sh
@@ -76,6 +80,7 @@ while [ -L "$self" ]; do
     esac
 done
 home=$(cd "$(dirname "$self")/.." && pwd -P) || exit 1
+[ "$CDEXP_KEEP_OPENSSL_CONF" = 1 ] || unset """ + " ".join(OPENSSL_LOADS) + """
 exec "$home/python/bin/python3" -I {run} "$@"
 """
 LAUNCHERS = {"cdexp": "-m cdexp", "CloudDiskExplorer": "-c 'from cdexp.cli import launcher; launcher()'"}
@@ -97,8 +102,11 @@ LONGEST_INSIDE = 180
 # leaves for the one it starts) names another Python for the processes cdexp starts: the package's own is put back.
 # The folder is its user's to write, so Python is told to add no compiled files to it: a removal takes away only what
 # the package put there
-WINDOWS_MAIN = """import os, sys
-if found := [name for name in os.environ if name.startswith("PYTHON")]:
+WINDOWS_MAIN = f"""import os, sys
+if os.environ.get("CDEXP_KEEP_OPENSSL_CONF") != "1":
+    for name in {OPENSSL_LOADS}:
+        os.environ.pop(name, None)
+""" + """if found := [name for name in os.environ if name.startswith("PYTHON")]:
     import signal, subprocess
     for name in found:
         del os.environ[name]

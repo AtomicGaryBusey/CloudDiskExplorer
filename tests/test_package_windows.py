@@ -267,7 +267,7 @@ def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, u
     (python / "cdexp" / "__init__.py").write_text("", encoding="utf-8")
     ours = python / "cdexp" / "cli.py"
     ours.write_text("import json, os, sys\ndef main():\n    print(json.dumps([sys.argv[1:], sys.executable, sys.flags.optimize, "
-                    "[n for n in os.environ if n.startswith('PYTHON')]]))\n    return 7\n", encoding="utf-8")
+                    "[n for n in sorted(os.environ) if n.startswith(('PYTHON', 'OPENSSL_', 'SSL_CERT'))]]))\n    return 7\n", encoding="utf-8")
     planted = tmp_path / "other" / ours.with_name(f"cli.{sys.implementation.cache_tag}.pyc").relative_to(ours.anchor)
     planted.parent.mkdir(parents=True)
     code = compile("def main():\n    print('other code')\n", "x", "exec")
@@ -275,13 +275,18 @@ def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, u
     exe = home / "bin" / "cdexp.exe"
     shutil.copyfile(uv_launcher, exe)
     package.set_launcher(exe, "..\\python\\python.exe", package.WINDOWS_MAIN.format(function="main"))
-    clean = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+    clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "OPENSSL_", "SSL_CERT", "CDEXP_"))}
     args = ["%PATH%", "a b", 'say "hi"', "C:\\end\\", "", "\u00e9"]
-    for more in ({}, {"PYTHONPYCACHEPREFIX": str(tmp_path / "other")}, {"PYTHONOPTIMIZE": "2", "PYTHONINSPECT": "1"},
-                 {"__PYVENV_LAUNCHER__": r"C:\other\python.exe"}):
+    # what makes OpenSSL load code goes too, unless its user asks for it; where the certificates are stays
+    openssl = {"OPENSSL_CONF": "a", "OPENSSL_CONF_INCLUDE": "b", "OPENSSL_MODULES": "c", "OPENSSL_ENGINES": "d", "SSL_CERT_FILE": "e"}
+    keep = "CDEXP_KEEP_OPENSSL_CONF"
+    for more, stays in (({}, []), ({"PYTHONPYCACHEPREFIX": str(tmp_path / "other")}, []), ({"PYTHONOPTIMIZE": "2", "PYTHONINSPECT": "1"}, []),
+                        ({"__PYVENV_LAUNCHER__": r"C:\other\python.exe"}, []), (openssl, ["SSL_CERT_FILE"]),
+                        (openssl | {keep: "0"}, ["SSL_CERT_FILE"]), (openssl | {"PYTHONUTF8": "1"}, ["SSL_CERT_FILE"]),
+                        (openssl | {keep: "1"}, sorted(openssl)), (openssl | {keep: "1", "PYTHONUTF8": "1"}, sorted(openssl))):
         done = subprocess.run([str(exe), *args], env=clean | more, cwd=tmp_path, capture_output=True, text=True, timeout=60)
         assert done.returncode == 7, (more, done.stdout, done.stderr)
-        assert json.loads(done.stdout) == [args, str(python / "python.exe"), 0, []], more
+        assert json.loads(done.stdout) == [args, str(python / "python.exe"), 0, stays], more
 
 
 @windows_only

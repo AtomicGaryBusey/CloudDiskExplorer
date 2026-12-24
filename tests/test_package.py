@@ -74,6 +74,23 @@ def test_the_launcher_runs_the_python_beside_it_through_any_link(package, tmp_pa
     assert said.stdout.splitlines() == [str(fake.resolve()), "-I", "-m", "cdexp", "ls", "a b", "*"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the launcher is a Unix shell script")
+def test_the_launcher_takes_out_what_makes_openssl_load_code(package, tmp_path):
+    """Unless its user asks for it; the certificates' place loads no code, and stays."""
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "python" / "bin").mkdir(parents=True)
+    fake, launcher = tmp_path / "python" / "bin" / "python3", tmp_path / "bin" / "cdexp"
+    fake.write_text("#!/bin/sh\nenv\n", encoding="utf-8")
+    launcher.write_text(package.LAUNCHER.format(name="cdexp", run=package.LAUNCHERS["cdexp"]), encoding="utf-8")
+    fake.chmod(0o755)
+    launcher.chmod(0o755)
+    given = {"OPENSSL_CONF": "/a", "OPENSSL_CONF_INCLUDE": "/b", "OPENSSL_MODULES": "/c", "OPENSSL_ENGINES": "/d", "SSL_CERT_FILE": "/e"}
+    for keep, stays in (({}, {"SSL_CERT_FILE"}), ({"CDEXP_KEEP_OPENSSL_CONF": "0"}, {"SSL_CERT_FILE"}),
+                        ({"CDEXP_KEEP_OPENSSL_CONF": "1"}, set(given))):
+        done = subprocess.run([str(launcher)], env={"PATH": os.environ["PATH"], **given, **keep}, capture_output=True, text=True, check=True)
+        assert {line.split("=")[0] for line in done.stdout.splitlines()} & set(given) == stays, (keep, done.stderr)
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix modes and links")
 def test_a_package_with_a_leak_or_an_open_file_is_refused(package, tmp_path):
     home = tmp_path / "home"

@@ -157,6 +157,15 @@ Step 1 and an unsigned `.pkg` for testing can be built before the certificate ex
 To remove an installed copy: `sudo rm -r /opt/clouddiskexplorer /etc/paths.d/clouddiskexplorer` and `sudo pkgutil
 --forget com.clouddiskexplorer.cdexp`. A user's saved disks and cache stay in their own folders.
 
+## OpenSSL's configuration
+
+OpenSSL, in Python and in the cryptography library, loads providers and engines (code) that a configuration file names.
+In every packaged build the launchers take out `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and
+`OPENSSL_ENGINES`, for cdexp and for the programs it starts (az, aws, gcloud). `CDEXP_KEEP_OPENSSL_CONF=1` leaves them, for a
+place whose proxy or FIPS rules need them; cdexp then runs that code too. `SSL_CERT_FILE` and `SSL_CERT_DIR` load no code
+and always work. The computer's own `openssl.cnf`, in the folder OpenSSL was built to look in, is still read. A copy
+installed with pip or run from the source changes none of this.
+
 ## The Linux archive
 
 `tools/package.py linux --out DIR`, on Linux, makes `clouddiskexplorer-VERSION-linux-ARCH.tar.gz`: one folder that
@@ -210,9 +219,7 @@ of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
   Python variable, the registry or the user's own packages name, nor the current one. Python still reads its other
   variables (`PYTHONPYCACHEPREFIX` would make it run compiled files from elsewhere), so the launchers start cdexp again
   without any `PYTHON*` variable when one is set. Python's own library is one zip, compiled: Python loads some of it before the launcher's own
-  code runs, and never takes a zip's modules from elsewhere. Two limits. `python.exe` started by hand has no such guard.
-  And OpenSSL, in Python and in the cryptography library, reads the file `OPENSSL_CONF` names, or else
-  `C:\Program Files\Common Files\SSL\openssl.cnf`: one that names a provider loads that library into cdexp.
+  code runs, and never takes a zip's modules from elsewhere. One limit: `python.exe` started by hand has no such guard.
 - **What the tool checks:** what it checks on macOS and Linux, and that every library a running cdexp has loaded is
   the package's or Windows'. cdexp and the black-box tests run with another compiled file planted, where
   `PYTHONPYCACHEPREFIX` leads, for every module of the package that is a file. Also that every program is built for the package's processor, and that the finished package
