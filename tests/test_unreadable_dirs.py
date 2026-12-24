@@ -44,16 +44,16 @@ def no_waits(monkeypatch):
 
 
 def test_a_remote_failure_is_tried_again(tmp_path):
-    things = Node("NGDC things", [Node("plan.pdf", inum=12)], fail=2, inum=11)
+    things = Node("NGDC things", [Node("plan.pdf", inum=12)], fail=1, inum=11)
     ix = _build(tmp_path, Node("", [things], inum=10))
-    assert things.listed == 3 and ix.lookup("/NGDC things/plan.pdf") is not None
+    assert things.listed == 2 and ix.lookup("/NGDC things/plan.pdf") is not None
     assert ix.meta()["unreadable_dirs"] == "0" and ix.unreadable() == {}
 
 
 def test_a_directory_that_keeps_failing_is_recorded(tmp_path):
     things = Node("NGDC things", [Node("plan.pdf", inum=12)], fail=99, inum=11)
     ix = _build(tmp_path, Node("", [things, Node("kept.txt", inum=13)], inum=10))
-    assert things.listed == 3 and ix.lookup("/kept.txt") is not None
+    assert things.listed == 2 and ix.lookup("/kept.txt") is not None     # once more, at the end
     assert ix.meta()["unreadable_dirs"] == "1"
     assert list(ix.unreadable()) == ["/NGDC things"] and "did not answer" in ix.unreadable()["/NGDC things"]
     assert ix.unread_above("/NGDC things/plan.pdf")[0] == "/NGDC things" and ix.unread_above("/kept.txt") is None
@@ -80,7 +80,8 @@ def test_a_folder_not_given_is_told_from_a_damaged_one(tmp_path):
     assert ix.unanswered() == 0 and ix.meta()["unreadable_dirs"] == "2"
 
 
-@pytest.mark.parametrize("tells, met, kept", [(True, True, "1"), (False, True, None), (False, False, "0"), (True, False, "1")])
+@pytest.mark.parametrize("tells, met, kept", [(True, True, ["/lost"]), (False, True, ["/"]), (False, False, []),
+                                               (True, False, ["/lost"])])
 def test_a_reader_that_does_not_tell_them_apart_is_not_guessed_for(tmp_path, tells, met, kept):
     from cdexp import unread
 
@@ -95,13 +96,14 @@ def test_a_reader_that_does_not_tell_them_apart_is_not_guessed_for(tmp_path, tel
 
         def entries(self):
             if met:
-                unread.met(lost)
+                unread.met(RemoteError("no answer"))
             return []
     ix = Index(tmp_path / "ix")
     ix._reset()
     info = indexmod._build_optical(types.SimpleNamespace(fs=Reader(), fs_type="other"), None, ix, lambda m: None)
-    assert info["unreadable_dirs"] == 1 + tells
-    assert kept is None and "unanswered_dirs" not in info or str(info["unanswered_dirs"]) == kept
+    # what a reader does not tell can be missing anywhere: "/" stands for it
+    assert info["unreadable_dirs"] == 1 + (tells or met) and info["unanswered_dirs"] == len(kept)
+    assert json.loads(info["unanswered_paths"]) == kept
 
 
 def test_a_failure_whose_cause_is_remote_is_retried(tmp_path):
@@ -305,7 +307,7 @@ def test_apfs_records_an_unreadable_directory(apfs_plain, tmp_path, monkeypatch)
     monkeypatch.setattr(type(root), "iterdir", failing)
     volume.fs._entries = None                      # listed already while the volume was described
     ix = indexmod.build_index(volume, disk, tmp_path / "ix")
-    assert len(calls) == 3 and ix.meta()["unreadable_dirs"] == "1" and list(ix.unreadable()) == ["/"]
+    assert len(calls) == 2 and ix.meta()["unreadable_dirs"] == "1" and list(ix.unreadable()) == ["/"]
 
 
 def test_the_merged_mac_volume_places_both_volumes_gaps():

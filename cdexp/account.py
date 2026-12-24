@@ -13,6 +13,10 @@ between, and after PATIENT_FILES of them the long waits of a patient job (blob.P
 read well: they are for a source that is away, not for a bad place. `Stopped` is no Exception, as gui.jobs.Cancelled: an
 analysis passes over a file for any error of its own.
 
+The build of a volume's index has an account as well (`Account(build=True)`, index.build_index). It stops when the source
+is gone, as every run does; but not for folders not given while the source answers: those are asked for once more at its
+end, and then the index says that they are missing.
+
 A volume's index can be short too: folders the source did not give when it was built (Index.unanswered). A run that
 rests on it says so in the same place, though every read of its own was answered.
 """
@@ -59,8 +63,9 @@ class Stopped(BaseException):
 class Account:
     """The reads of one run that got no answer. `outer`: the account of the command the analysis runs in."""
 
-    def __init__(self, stops: bool = False, outer: Account | None = None):
-        self.stops, self.outer = stops, outer
+    def __init__(self, stops: bool = False, outer: Account | None = None, build: bool = False):
+        self.stops, self.outer, self.build = stops or build, outer, build
+        self.part = None                    # a build: the folder, or the entry, that is being listed now
         self.reads = 0                      # failed reads
         self.first: OSError | None = None   # the first one's error
         self.files: dict[str, bool] = {}    # each file a failed read was for, in order
@@ -129,7 +134,7 @@ class Account:
         comes after others in vain."""
         if not self.in_vain:
             return True
-        path = self.path_of(frame)
+        path = self.path_of(frame) or self.part
         return path is None or path in self._row[:PATIENT_FILES]
 
     def over(self) -> None:
@@ -165,6 +170,14 @@ class Account:
                 self._row.append(path)
         else:
             self.others += 1
+            if self.part is not None and self.part not in self._row:
+                self._row.append(self.part)
+
+    def listed(self) -> None:
+        """A build: `part` was given."""
+        if self._row:
+            self._row.clear()
+            self.say_progress("")
 
     def path_of(self, frame) -> str | None:
         """The file being read where `frame` is: the outermost open file, or call of files.py for an entry, on the
@@ -256,6 +269,20 @@ def current() -> Account | None:
     return _current.get()
 
 
+def building() -> Account | None:
+    """The account of the index build this is in (index.build_index), or None."""
+    run = _current.get()
+    return run if run is not None and run.build else None
+
+
+def still_there() -> None:
+    """Raise Stopped where the run has ended: a library in C on the way (libfshfs) makes an error of its own of it, and
+    the reader above goes on."""
+    run = _current.get()
+    if run is not None and run.stops and run.stopped:
+        raise Stopped(run.stopped)
+
+
 _lock = threading.Lock()
 _END = object()
 
@@ -317,10 +344,10 @@ def met(exc: OSError, reader=None) -> None:
         if answers is False:
             account.stop(GONE, "The source is gone: a block it gave earlier could not be read again either, so the run "
                                f"{STOPPED_THERE}")
-        elif len(account._row) >= MAX_IN_A_ROW:
+        elif len(account._row) >= MAX_IN_A_ROW and not account.build:
             account.stop(IN_A_ROW, f"{MAX_IN_A_ROW} files in a row could not be read, so the run {STOPPED_THERE}")
         elif account._answers and len(account._row) >= PATIENT_FILES:
-            account.say_progress(f"{len(account._row)} files in a row could not be read; the source answers")
+            account.say_progress(f"{len(account._row)} {'folders' if account.build else 'files'} in a row could not be read; the source answers")
     if account.stopped:
         account.say_progress("")
         raise Stopped(account.stopped) from exc

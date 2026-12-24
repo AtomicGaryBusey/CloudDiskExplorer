@@ -404,17 +404,35 @@ def not_pinned_lines() -> list[str]:
     return out
 
 
-def readers_under(disk) -> list:
+def source_version(disk) -> str | None:
+    """The version of what an opened disk reads from, to compare with another time's: a strong ETag's (or a snapshot's), or
+    a local file's size and time. None where it cannot be told: a source without a strong version marker, or readers that
+    are not found."""
+    found = readers_under(disk, every=True)
+    said = []
+    for reader in found:
+        if isinstance(reader, LocalDisk):
+            stat = os.fstat(reader.fileno())
+            said.append(f"{os.path.abspath(reader.name)}|{stat.st_size}|{stat.st_mtime_ns}")
+        elif getattr(reader, "version", STRONG) == STRONG:
+            said.append(reader.identity)
+        else:
+            return None
+    return hashlib.sha256("\n".join(sorted(said)).encode()).hexdigest()[:24] if said else None
+
+
+def readers_under(disk, every: bool = False) -> list:
     """The remote readers an opened disk reads through (a VHD over a blob, a split image's parts, an inner image's
     parent), found by the attributes the disk classes keep them in. For saying of one disk how its own source was
-    read; a disk whose readers are not found this way is spoken for by not_pinned_lines()."""
+    read; a disk whose readers are not found this way is spoken for by not_pinned_lines(). `every`: the local files and the
+    snapshots too."""
     found, seen, todo = [], set(), [disk]
     while todo and len(seen) < 256:
         one = todo.pop()
         if one is None or id(one) in seen:
             continue
         seen.add(id(one))
-        if isinstance(one, RemoteDisk):
+        if isinstance(one, RemoteDisk) or every and (isinstance(one, LocalDisk) or isinstance(getattr(one, "identity", None), str)):
             found.append(one)
             continue
         for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "disks", "extents", "members",

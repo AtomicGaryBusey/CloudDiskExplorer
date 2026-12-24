@@ -1317,8 +1317,10 @@ On every file system:
 The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
 local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
 An index is reused only if it was completed, has the current schema version (22, the `schema` that `cdexp index` prints) and was built for this
-volume label, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. An index of
+volume label and from the version of the disk's source that is open, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. An index of
 another type of volume at the same place (a ZIP an earlier version listed in place of the file system) is not used either. To force a rebuild, run [`cdexp index`](#index).
+A rebuild is made beside the index that is there and takes its place when it is finished: until then, and when it fails,
+is cancelled or is killed, the earlier one is what it was.
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
@@ -1869,16 +1871,31 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
 | `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
-| `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of the unreadable directories the disk's source did not answer for (the rest are damaged on the disk): how many, and the first 1000. Absent where the two could not be told apart |
+| `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of the unreadable directories (and entries) the disk's source did not answer for (the rest are damaged on the disk): how many, and the first 1000. `/` among them: the file system's reader does not say what is missing, or deleted entries were not looked for, so anything can be missing. Absent where the two could not be told apart |
+| `source_version` | all | A digest of the version of the disk's source the index was made of (its strong version marker, or a local file's size and time), or `not known` |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
 | `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
-A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
-then 20 s. One that still cannot be read, or fails for another reason (damage), is recorded: the build ends with a
+When a read gets no answer (after the reader's own five tries), a block the source gave earlier is asked for again:
+
+- That is not given either: the source is gone. The build stops there with the source's error (status `1`) and makes no
+  index. An index made before stays, and the message says so.
+- It is given: only that place is missing. The directory is asked for once more, 5 s after all the others are listed.
+  Readers that list the whole volume in one go (HFS+, APFS, UFS, VMFS, SquashFS, cramfs, QNX) list it once more.
+- What the whole index rests on (an NTFS `$MFT`) is not given: no index is made. So too on Btrfs, F2FS, EROFS,
+  ReiserFS, UDF and ISO 9660 and in archives, whose readers do not go on without a part of the listing.
+
+A directory that is not given the second time either, or is damaged, is recorded: the build ends with a
 warning, every command that opens that index warns again, `ls` of the directory says that what it holds is missing
 from the index, not absent from the volume, a path under it that is not found says the same, and `diff` leaves the
-entries under it out of the comparison. Index again to try them again.
+entries under it out of the comparison. Index again to try them again. With directories the source did not give, `index`
+ends with status `3` (see [Exit status](#exit-status)).
+
+An index that lacks more of what the source did not give does not take the place of one that lacks less: the earlier one
+stays, and a warning says so. They are compared only when both are of the same version of the source and of cdexp's index
+format. When that is not so, or not known (a source with no strong version marker), the new one takes its place, and the
+warning says why.
 
 You only need `index` to force a rebuild. Other commands build the index on demand.
 
@@ -8798,7 +8815,7 @@ INCOMPLETE: 1 folder of the volume was not read when its index was built because
 ```
 
 Folders that are damaged on the disk are not counted there: building the index again would not bring them back. An index
-built by an earlier version, and those of a few file systems, do not tell the two apart. Those give the warning they
+built by an earlier version may not tell the two apart. It gives the warning it
 always gave (`N directories could not be read when this index was built`), and the status stays `0`.
 
 A command that fails (`1` or `2`) after a read got no answer has no output that could be incomplete. Its last line says

@@ -8,6 +8,8 @@ the network.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import io
 import json
 import sqlite3
@@ -19,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import account, bounded
+from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
@@ -293,6 +296,7 @@ class Index:
     def __init__(self, path: Path):
         self.path = path
         self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as its largest value (_insert)
+        self.kept_before = ""           # build_index gave the index made before, not the new one: why (_before)
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
             self._add_exact()
@@ -599,6 +603,7 @@ class Index:
         info["erofs_reader"] = EROFS_READER
         info["refs_reader"] = REFS_READER
         info["folder_reader"] = FOLDER_READER
+        info["source_rule"] = SOURCE_RULE
         info["built_at"] = str(int(time.time()))
         from . import build
 
@@ -660,8 +665,122 @@ def other_kind(meta: dict, volume) -> bool:
     return bool(volume.fs_type) and was != volume.fs_type
 
 
+class SourceGone(RemoteError):
+    """No index was made, as the disk's source did not answer: its own error, and what became of the index."""
+
+    cdexp_whole = True      # said as it is by a run that asked for the index (account.py)
+
+    def __init__(self, exc: BaseException, said: str):
+        error = unanswered(exc) or exc
+        super().__init__(f"{error if isinstance(error, RemoteError) else f'{type(error).__name__}: {error}'}. {said}")
+        self.status, self.source = getattr(error, "status", None), getattr(error, "source", None)
+        self.retry = getattr(error, "retry", True)
+
+
 def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
+    """The volume's index, made beside `path` (as NAME.new) and put there when it is whole: one that was there is as it was
+    until then, also when the build fails, is cancelled or is killed.
+
+    What the disk's source does not give (account.py): when the source is gone the build stops there, with SourceGone. A
+    folder not given while it answers is asked for once more when all the others are listed, and if it is not given then
+    either the index says that it is missing (Index.unanswered). A read the whole index rests on makes no index."""
+    path = Path(path)
+    run = account.Account(build=True, outer=account.current())
+    try:
+        with account.made_again(), account.use(run):        # what was given in the end is no loss to a run around it
+            return _built(volume, disk, path, log)
+    except (account.Stopped, Exception) as exc:
+        if isinstance(exc, account.Stopped):
+            exc = run.first or exc
+        elif unanswered(exc) is None or isinstance(exc, SourceGone):
+            raise
+        why = ("The source is gone: a block it gave earlier could not be read again either"
+               if run.stopped_reason == account.GONE else "The index cannot be made without what was asked for there")
+        raise SourceGone(exc, f"{why}, so volume {volume.label} was not indexed"
+                         + ("; the index made before is kept" if _usable(path, disk) else "")) from exc
+
+
+def _usable(path: Path, disk) -> bool:
+    if not open_complete(path):
+        return False
     index = Index(path)
+    try:
+        return not other_source(index.meta(), disk)
+    finally:
+        index.db.close()
+
+
+def open_complete(path: Path) -> bool:
+    """Whether `path` holds a finished index."""
+    if not path.exists():
+        return False
+    try:
+        index = Index(path)
+    except sqlite3.Error:
+        return False
+    try:
+        return index.complete
+    finally:
+        index.db.close()
+
+
+NOT_KNOWN = "not known"             # meta source_version of a source with no strong version marker
+SOURCE_RULE = "1"                   # meta source_rule: the build says of every read that got no answer what is missing
+
+
+def _versions(meta: dict) -> dict:
+    """What an index records of the cdexp that made it, as far as its contents rest on it."""
+    return {key: value for key, value in meta.items() if key == "schema" or key == "source_rule" or key.endswith("_reader")}
+
+
+def _missing(meta: dict) -> tuple[bool, int]:
+    """How much an index lacks for want of an answer from the source, to compare: anything anywhere, then folders."""
+    return ("/" in json.loads(meta.get("unanswered_paths") or "[]"), int(meta.get("unanswered_dirs") or 0))
+
+
+def _before(path: Path, new: Index) -> tuple[str, Index | None]:
+    """(what to say of the finished index at `path`, that index when it stays): one of the same source, volume and cdexp
+    index version that lacks fewer folders for want of an answer is not given up for `new`, which lacks more. Where the
+    two cannot be compared `new` takes its place, as when there was none, and that is said."""
+    meta = new.meta()
+    if not any(_missing(meta)) or not open_complete(path):
+        return "", None
+    old = Index(path)
+    was, keep = old.meta(), False
+    try:
+        lacks = f"{meta['unanswered_dirs']} folder{'s' if meta['unanswered_dirs'] != '1' else ''} the disk's source did not give"
+        if any(was.get(key) != meta.get(key) for key in ("volume", "fs_type", "volume_offset")):
+            return "", None
+        if _versions(was) != _versions(meta):
+            said = "it was made by another version of cdexp's index, so the two were not compared"
+        elif NOT_KNOWN in (was.get("source_version", NOT_KNOWN), meta["source_version"]):
+            said = ("the disk's source gives no strong version marker, so whether that index was of the disk as it is now "
+                    "is not known")
+        elif was["source_version"] != meta["source_version"]:
+            said = "the disk's source has changed since, so that index is not of this disk"
+        elif _missing(was) < _missing(meta):
+            keep = True
+            old.kept_before = (f"the index made before is kept, as it lacks less than the one made now, which misses {lacks}. "
+                               f"Index the volume again when the source answers")
+            return old.kept_before, old
+        else:
+            return "", None
+        return f"the new index, which misses {lacks}, takes the place of the one made before: {said}", None
+    finally:
+        if not keep:
+            old.db.close()
+
+
+def other_source(meta: dict, disk) -> bool:
+    """Whether an index was made of another version of the disk's source than the one that is open; False where that is not
+    known."""
+    was = meta.get("source_version", NOT_KNOWN)
+    return was != NOT_KNOWN and (source_version(disk) or was) != was
+
+
+def _built(volume: Volume, disk, path: Path, log) -> Index:
+    made = path.with_name(path.name + ".new")       # one name: what a process that was killed left is used again
+    index = Index(made)
     try:
         index._reset()
         builders = {"ntfs": _build_ntfs, "ext": _build_ext, "xfs": _build_xfs, "exfat": _build_exfat,
@@ -691,7 +810,12 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         if volume.fs_type in UNIX_WALKED:
             from . import notreplayed
 
-            note, verdict = notreplayed.for_index(volume)
+            try:
+                note, verdict = answered()(notreplayed.for_index)(volume)
+            except Exception as exc:        # nothing listed rests on it
+                if unanswered(exc) is None:
+                    raise
+                note, verdict = f"whether the journal holds what is not in place on the volume is not known: {exc}", None
             if note:             # first: a list cut short must not leave out that most of the files can be missing
                 log(f"note: {note}")
                 first.append(note)
@@ -716,11 +840,26 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         problems = list(dict.fromkeys([*first, *warned, *json.loads(info.get("problems") or "[]")]))
         if problems:
             info["problems"] = json.dumps(problems)
+        info["source_version"] = source_version(disk) or NOT_KNOWN
         index._finish(info)
-    except BaseException:       # a build that fails or is cancelled closes its connection (a GUI job's
-        index.db.close()        # would stay open, and on Windows keep the index file locked)
-        raise
-    return index
+        said, kept = _before(path, index)
+        if said:
+            log(f"warning: {said}")
+        if kept is not None:
+            return kept
+        whole = Index(path)
+        try:
+            index.db.backup(whole.db)       # in one transaction, on Windows too while another process has it open
+            whole.db.row_factory = row_factory(whole.db)
+        except BaseException:
+            whole.db.close()
+            raise
+        whole.sizes_unknown = index.sizes_unknown
+        return whole
+    finally:                    # closed also when a build fails or is cancelled (a GUI job's connection would stay
+        index.db.close()        # open, and on Windows keep the file locked)
+        with contextlib.suppress(OSError):
+            made.unlink()
 
 
 def _progress(log, label):
@@ -862,7 +1001,7 @@ def retry_remote(read, on_retry=None):
 class Retried:
     """retry_remote for a reader's own walk of its volume. After MAX_VAIN reads in a row that got no answer after all
     tries, each one after them is asked once, until one is answered: a source that is gone would hold every entry of the
-    walk for DIR_RETRY_WAITS."""
+    walk for DIR_RETRY_WAITS. When an index is built each is asked once: _build_optical lists the volume once more."""
 
     MAX_VAIN = 3
 
@@ -871,13 +1010,19 @@ class Retried:
 
     def __call__(self, read):
         read = answered()(read)
+        run = account.building()
+        if run is not None:
+            run.part = object()
         try:
-            got = read() if self.vain >= self.MAX_VAIN else retry_remote(read)
+            got = read() if run is not None or self.vain >= self.MAX_VAIN else retry_remote(read)
         except Exception as exc:
+            account.still_there()
             if unanswered(exc) is not None:
                 self.vain += 1
             raise
         self.vain = 0
+        if run is not None:
+            run.listed()
         return got
 
 
@@ -887,30 +1032,76 @@ def _asked(read, on_retry=None):
     return retry_remote(answered()(read), on_retry)
 
 
+class _Asked:
+    """The reads of one entry of a folder. The first one the source gives no answer to is raised, so that the folder is asked
+    for once more; with `keep` it is kept in `lost`, and the entry goes without it."""
+
+    def __init__(self, keep: bool):
+        self.keep, self.lost = keep, None
+
+    def __call__(self, read, damaged=lambda exc: None):
+        """What read() gives; None without an answer; what damaged(exc) gives for any other error."""
+        try:
+            return answered()(read)()
+        except Exception as exc:
+            if unanswered(exc) is None:
+                return damaged(exc)
+            if not self.keep:
+                raise
+            self.lost = self.lost or exc
+            return None
+
+
 class _Unreadable:
-    """The directories a build could not list. One whose listing failed on a remote read (after the reader's own
-    retries) is listed again after DIR_RETRY_WAITS; one that still fails, or fails for another reason (damage), is
-    kept by path with why in the index's meta, so ls, the GUI, diff and the build's summary can say what is missing
-    instead of showing it as empty."""
+    """The directories a build could not list. One the disk's source did not give is asked for once more when all the
+    others are listed (`folders`); one that is not given then either, or that is damaged, is kept by path with why in the
+    index's meta, so ls, the GUI, diff and the build's summary can say what is missing instead of showing it as empty."""
 
     def __init__(self, log):
-        self.log, self.paths, self.count, self.retried = log, {}, 0, 0
+        self.log, self.paths, self.count = log, {}, 0
         # those of them the source did not answer for, apart from the damaged; None: which they are is not known
         self.unanswered: list[str] | None = []
+        self.item, self.once_more, self.later = None, True, []
 
-    def list(self, path: str, read, ignore=None):
-        """read()'s result, or None when the directory could not be listed: recorded, unless ignore(exc) says the
-        failure is no gap in the index."""
-        def told(exc, wait):
-            self.retried += 1
-            self.log(f"  listing {path} failed on a remote read ({exc}); trying again in {wait} s")
+    def folders(self, stack: list):
+        """Each item of `stack`, which grows meanwhile, last first; and once more, when it is empty, those `list` got no
+        answer for."""
+        waits = iter(DIR_RETRY_WAITS)
+        while True:
+            while stack:
+                self.item, self.once_more = stack.pop(), False
+                yield self.item
+            again, self.later = self.later, []
+            if not again:
+                return
+            self.log(f"  asking once more for {len(again)} director{'y' if len(again) == 1 else 'ies'} the disk's source "
+                     f"did not give")
+            time.sleep(next(waits, 0))
+            for self.item in again:
+                self.once_more = True
+                yield self.item
+
+    def list(self, path: str, read, each, ignore=None):
+        """(entry, each(entry, keep)) of the entries read() gives, or None when the directory could not be listed: to be
+        asked for once more when the source did not give it, or a part of what `each` reads; else recorded, unless
+        ignore(exc) says the failure is no gap in the index. The second time `keep` is true: `each` then goes without what
+        is not given (_Asked)."""
+        run = account.building()
+        if run is not None:
+            run.part = path
         try:
-            return _asked(read, told)
+            found = [(entry, each(entry, self.once_more)) for entry in answered()(read)()]
         except Exception as exc:
-            last = exc
-        if ignore is None or not ignore(last):
-            self.record(path, last)
-        return None
+            account.still_there()
+            if _remote_failure(exc) and not self.once_more:
+                self.log(f"  the disk's source did not give {path} ({exc}); it is asked for once more at the end")
+                self.later.append(self.item)
+            elif ignore is None or not ignore(exc):
+                self.record(path, exc)
+            return None
+        if run is not None:
+            run.listed()
+        return found
 
     def record(self, path: str, exc: BaseException, what: str = "") -> None:
         self.count += 1
@@ -920,18 +1111,14 @@ class _Unreadable:
             self.unanswered.append(path)
         self.log(f"  unreadable directory {path}: {what}{exc}")
 
-    def kind(self, path: str, read):
-        """read() of an entry's kind, tried again as a listing is when it fails on a remote read; when it still does,
-        "other", and the entry is recorded as unreadable: it may be a directory whose contents are then missing (the
-        cdexp MCP server's round r1109: /etc on a remote ext volume, kind "other" and listing nothing). Any other
-        failure (damage) is "other", as before."""
-        try:
-            return retry_remote(read, lambda exc, wait: self.log(f"  reading {path}'s inode failed on a remote read "
-                                                                 f"({exc}); trying again in {wait} s"))
-        except Exception as exc:
-            if _remote_failure(exc):
-                self.record(path, exc, "its inode could not be read, so whether it is a directory is not known: ")
-            return "other"
+    def whole_volume(self, why: str) -> None:
+        """What is missing for want of an answer can be anywhere: the root folder stands for it (Index.unanswered)."""
+        self.unanswered = [*(self.unanswered or []), *([] if "/" in (self.unanswered or []) else ["/"])]
+        self.count += "/" not in self.paths
+        self.paths = {"/": self.paths["/"] + "; " + why if "/" in self.paths else why, **self.paths}
+        if len(self.paths) > MAX_UNREADABLE_KEPT:
+            del self.paths[next(reversed(self.paths))]
+        self.log(f"  {why}")
 
     def report(self, info: dict) -> dict:
         info["unreadable_dirs"] = self.count
@@ -1425,8 +1612,13 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     live_dirs = {fs.root_cluster: "/"}
     reused: list[tuple[str, int, dict, int]] = []   # deleted directories whose first cluster is in use again
     unreadable = _Unreadable(log)
-    while stack:
-        path, directory = stack.pop()
+
+    def state(child, keep: bool) -> tuple:
+        """(a live folder's clusters, what can be said of a deleted entry's contents, the read that got no answer)."""
+        asked = _Asked(keep)
+        return (asked(lambda: _exfat_dir_state(fs, child)) if child.is_dir and not child.deleted else None,
+                asked(lambda: _exfat_deleted_state(fs, child)) if child.deleted else None, asked.lost)
+    for path, directory in unreadable.folders(stack):
         # A deleted directory whose clusters are in use again lists nothing below it, and is not a gap in the index;
         # a remote read failing on it still is.
         deleted = directory is not None and directory.deleted
@@ -1435,26 +1627,29 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
         def listed():
             damage.clear()                  # a listing tried again
             return fs.directory(directory, damage)
-        children = unreadable.list(path, listed,
+        children = unreadable.list(path, listed, state,
                                    ignore=lambda exc: deleted and isinstance(exc, (ExfatError, OSError))
                                    and not _remote_failure(exc))
         if children is None:
             continue
         if damage:
             unreadable.record(path, ValueError("; ".join(damage)), "in part: ")
-        for child in children:
+        for child, (dir_state, deleted_state, lost) in children:
             name = clean(child.name)
             child_path, parent_path = clean.place(path, name)
+            if lost is not None:
+                unreadable.record(child_path, lost, "what is known of its clusters could not be read: ")
             kind = "dir" if child.is_dir else "file"
             # The UTC offset the writer recorded with each time (created, modified, accessed), in minutes east:
             # kept in the ntfs column (the per-entry JSON of every file system that has such details).
             details = {"utc_offsets": list(child.offsets)} if any(
                 t is not None for t in (child.btime, child.mtime, child.atime)) else {}
-            if child.is_dir and not child.deleted:
-                details["exfat_dir"] = _asked(lambda: _exfat_dir_state(fs, child))
+            if dir_state is not None:
+                details["exfat_dir"] = dir_state
             if child.deleted:
-                details["exfat_deleted"] = _asked(lambda: _exfat_deleted_state(fs, child))
-                _exfat_claim(fs, child, details["exfat_deleted"]["contents"], claims, child_path)
+                details["exfat_deleted"] = deleted_state or {"contents": account.NOT_READ}
+                if deleted_state is not None:       # (read a moment ago: the bitmap is kept in memory)
+                    _exfat_claim(fs, child, deleted_state["contents"], claims, child_path)
                 if details["exfat_deleted"]["contents"] == "first cluster in use again":
                     reused.append((child_path, child.offset, details, child.first_cluster))
             rows.append((child_path, parent_path, name, kind, 0 if child.is_dir else child.size, child.offset,
@@ -1656,32 +1851,38 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     seen = {ROOT}
     unreadable = _Unreadable(log)
     dir_paths = {ROOT: "/"}     # where each directory was listed, to place deleted entries found in it
-    while stack:
-        path, oid = stack.pop()
-        children = unreadable.list(path, lambda: fs.list(oid))
+
+    def parts(e, keep: bool) -> tuple:
+        """(the reparse point or None, the named streams, the damage met in either, the read that got no answer)."""
+        asked, damaged = _Asked(keep), []
+
+        def bad(what: str):
+            def said(exc):
+                if not isinstance(exc, (RefsError, ValueError, IndexError)):
+                    raise exc
+                damaged.append((what, exc))
+            return said
+        found = asked(lambda: fs.reparse(e), bad("reparse point")) if e.attributes & 0x400 else None
+        named = None if e.is_dir else asked(lambda: {escape_lone_surrogates(s.name): s.size for s in fs.streams(e)
+                                                     if s.name}, bad("streams"))
+        return found, named, damaged, asked.lost
+    for path, oid in unreadable.folders(stack):
+        children = unreadable.list(path, lambda: fs.list(oid), parts)
         if children is None:
             continue
-        for e in children:
+        for e, (found, named, damaged, lost) in children:
             name = clean(e.name)
             child_path, parent_path = clean.place(path, name)
+            for what, exc in damaged:
+                log(f"  {what} of {child_path} unreadable: {exc}")
+            if lost is not None:
+                unreadable.record(child_path, lost, "its link target or its named streams could not be read: ")
             kind = "dir" if e.is_dir else "file"
             link = tag = None
-            if e.attributes & 0x400:                         # a reparse point: symlink or junction, never followed
-                try:
-                    found = fs.reparse(e)
-                except (RefsError, ValueError, IndexError) as exc:
-                    found = None
-                    log(f"  reparse point of {child_path} unreadable: {exc}")
-                if found:
-                    tag, link = found
-                    kind = "symlink" if tag == 0xA000000C else "junction" if tag == 0xA0000003 else kind
-            streams = None
-            if not e.is_dir:
-                try:
-                    named = {escape_lone_surrogates(s.name): s.size for s in fs.streams(e) if s.name}
-                    streams = json.dumps(named) if named else None
-                except (RefsError, ValueError, IndexError) as exc:
-                    log(f"  streams of {child_path} unreadable: {exc}")
+            if found:                                        # a reparse point: symlink or junction, never followed
+                tag, link = found
+                kind = "symlink" if tag == 0xA000000C else "junction" if tag == 0xA0000003 else kind
+            streams = json.dumps(named) if named else None
             rows.append((child_path, parent_path, name, kind, 0 if e.is_dir else e.size, RefsFS.pack_id(e.file_id), 0,
                          ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed), None, None, link, streams,
                          e.attributes, tag))
@@ -1702,7 +1903,11 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     from .refs.history import scan
 
     deleted = 0
-    for hit in scan(fs, content=False).hits:      # names only: the data of deleted files is not read here
+    short = bool(unreadable.unanswered)
+    if short:           # what of a folder not given is live would be found "deleted" in the space around it
+        unreadable.whole_volume("the volume was not searched for deleted entries, as its source did not give "
+                                f"{len(unreadable.unanswered)} of its folders or entries: they can be missing anywhere")
+    for hit in () if short else scan(fs, content=False).hits:      # names only: the data of deleted files is not read here
         if hit.status != "deleted":
             continue
         e = hit.entry
@@ -1714,7 +1919,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                      None, None, None, None, e.attributes))
         deleted += 1
     later: list = []
-    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log, index, later)
+    log_only = 0 if v1 or short else _refs_log_only(fs, dir_paths, rows, ns, log, index, later)
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
@@ -1881,19 +2086,86 @@ def value_text(value: bytes, limit: int = 4096) -> str:
     return shown + (f"... ({len(value)} bytes)" if len(value) > limit else "")
 
 
+_COUNTS = (bounded.Blocks, bounded.Paths)       # what a reader counts of the blocks and paths it has met
+
+
+class _AsBefore:
+    """A reader (and those it is made of: apple.MergedMacFS) as it was, to list it again after its source did not
+    answer. What it had made of the listing by then is short, and it would give that out as the whole."""
+
+    def __init__(self, fs):
+        self.kept, todo, seen = [], [fs], set()
+        while todo:
+            one = todo.pop()
+            if id(one) in seen or not hasattr(one, "entries") or not hasattr(one, "__dict__"):
+                continue
+            seen.add(id(one))
+            values = dict(vars(one))
+            self.kept.append((one, values, [(v, copy.copy(v)) for v in values.values()
+                                            if isinstance(v, (list, dict, set))],
+                              [(v, copy.deepcopy(v)) for v in values.values() if isinstance(v, _COUNTS)]))
+            todo += values.values()
+
+    def back(self) -> None:
+        for one, values, containers, counts in self.kept:
+            for value, was in counts:           # or blocks read a second time are said to be named twice
+                for name in value.__slots__:
+                    setattr(value, name, copy.copy(getattr(was, name)))
+            vars(one).clear()
+            vars(one).update(values)
+            for value, was in containers:       # in place: a part of the reader may hold the same one
+                value.clear()
+                (value.extend if isinstance(value, list) else value.update)(was)
+                if hasattr(value, "__dict__"):
+                    vars(value).update(vars(was))
+
+
+def _entries_of(fs, log) -> tuple[list, int, bool]:
+    """(a reader's listing of its volume, how many reads in it got no answer, whether it was made before this build). One
+    with such reads is made once more, and counts then as it is."""
+    run = account.current() or account.Account()
+    before = getattr(fs, "cdexp_before", None)
+    if before is not None:                  # listed short for an index before this one, in the same session
+        before.back()
+    listed_before = getattr(fs, "_entries", None) is not None
+    before = _AsBefore(fs)
+    try:
+        for once_more in (False, True):
+            asked = run.reads
+            try:
+                with account.use(run):
+                    log(f"reading the {fs.describe()}")
+                    entries = fs.entries()
+            except Exception as exc:
+                account.still_there()
+                if once_more or unanswered(exc) is None:
+                    raise
+            else:
+                gaps = (getattr(fs, "unreadable", None) or {}).values()
+                if run.reads == asked and (listed_before or not any(isinstance(why, NoAnswer) for why in gaps)):
+                    return entries, 0, listed_before
+                if once_more:
+                    with contextlib.suppress(AttributeError):       # (a reader with no room for it)
+                        fs.cdexp_before = before
+                    return entries, run.reads - asked, listed_before
+            log("  the disk's source did not give all of the listing; the volume is listed once more")
+            before.back()
+            time.sleep(DIR_RETRY_WAITS[0] if DIR_RETRY_WAITS else 0)
+    except BaseException:                   # the same open volume can be indexed again
+        before.back()
+        raise
+
+
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     """A file system listed by its reader's entries(): optical.py (one tree of an ISO 9660/UDF image; `ref`
     is the position in the walk, `attributes` the ISO 9660 flags or UDF characteristics) and apple.py
     (HFS+ catalog IDs or APFS inode numbers as `ref`, the POSIX mode as `attributes`) and archive/ (a header
     offset or position in the archive's list as `ref`, Windows attributes where the archive records them)."""
     fs = volume.fs
-    log(f"reading the {fs.describe()}")
     from .archive.stream import progress_hook
 
-    listed_before = getattr(fs, "_entries", None) is not None
-    with progress_hook(lambda done: log(f"  decompressed {done / 2**30:.0f} GiB to learn its size")), \
-            account.use(account.Account(outer=account.current())) as asked:
-        entries = fs.entries()
+    with progress_hook(lambda done: log(f"  decompressed {done / 2**30:.0f} GiB to learn its size")):
+        entries, in_vain, listed_before = _entries_of(fs, log)
     root = getattr(fs, "root_entry", None)   # UDF, HFS+, APFS: the root directory's own streams
     root_streams = {st.name: st.size for st in getattr(root, "streams", ()) if not st.deleted}
     # the root's own times where its reader has them (UDF's root file entry: the MCP server's round r1217, `stat /`
@@ -1949,9 +2221,11 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     unreadable.count = len(gaps)
     unreadable.paths = dict(list(gaps.items())[:MAX_UNREADABLE_KEPT])
     unreadable.unanswered = [path for path, why in gaps.items() if isinstance(why, NoAnswer)]
-    if len(gaps) > len(unreadable.unanswered) and not getattr(fs, "tells_no_answer", False) and (
-            asked.reads or listed_before):
-        unreadable.unanswered = None        # a reader that does not tell the two apart, and there were such reads
+    if in_vain and not (getattr(fs, "tells_no_answer", False) and unreadable.unanswered):
+        unreadable.whole_volume(f"{in_vain} read{'s' if in_vain > 1 else ''} of the volume got no answer from its source, and "
+                                "the reader of this file system does not say what is missing for it: anything can be")
+    elif len(gaps) > len(unreadable.unanswered) and not getattr(fs, "tells_no_answer", False) and listed_before:
+        unreadable.unanswered = None        # a reader that does not tell the two apart: there may have been such reads
     return unreadable.report(info)
 
 
@@ -2079,6 +2353,38 @@ def _unix_of(node) -> tuple[int, int, int] | None:
     return None
 
 
+class _Facts:
+    """What the walk reads of one entry; `lost`: the first read of it the source gave no answer to, when that is kept."""
+
+    __slots__ = ("kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost")
+
+    def __init__(self, child, kind_of, unix_of, keep: bool):
+        asked = _Asked(keep)
+        self.link_error = self.unix_error = self.extra = None
+
+        def bad_link(exc):              # damage: the entry stays, and says what it lacks
+            self.link_error = exc
+
+        def bad_inode(exc):             # one file's inode, never a reason to lose the volume's other files
+            self.unix_error = exc
+        self.kind = asked(lambda: kind_of(child), lambda exc: "other") or "other"
+        self.link = asked(lambda: child.link, bad_link) if self.kind == "symlink" else None
+        if self.kind == "symlink" and asked.lost is not None:
+            self.link_error = asked.lost
+        if getattr(child, "cdexp_deleted", False):      # FAT entries fatdeleted.py found
+            self.extra = asked(child.extra, _raised)
+        self.unix = asked(lambda: unix_of(child), bad_inode) if unix_of else None
+        self.size = asked(lambda: _safe(lambda: child.size)) if self.kind != "dir" else 0
+        fat = _is_fat(child)
+        self.times = asked(lambda: (_time(child, "ctime" if fat else "crtime"), _time(child, "mtime"),
+                                    None if fat else _time(child, "ctime"), _time(child, "atime"))) or (None,) * 4
+        self.lost = asked.lost
+
+
+def _raised(exc: BaseException):
+    raise exc
+
+
 def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     from . import fatdeleted
 
@@ -2094,15 +2400,15 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     seen = {getattr(root, "inum", None), ("cluster", getattr(root, "cluster", None))}
     seen_deleted: set = set()       # deleted FAT directories' first clusters: never a reason to skip a live one there
     unreadable = _Unreadable(log)
-    while stack:
-        path, node = stack.pop()
-        children = unreadable.list(path, lambda: list(_children(node)))
+    for path, node in unreadable.folders(stack):
+        children = unreadable.list(path, lambda: list(_children(node)),
+                                   lambda entry, keep: _Facts(entry[1], kind_of, unix_of, keep))
         if children is None:
             continue
         if damage := getattr(node, "cdexp_damage", None):       # ext: some of its blocks could not be read (extfix)
             unreadable.record(path, ValueError("; ".join(damage[:3]) + (f"; {len(damage) - 3} more"
                                                                          if len(damage) > 3 else "")), "in part: ")
-        for name, child, ref in children:
+        for (name, child, ref), facts in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).
             by_inode = isinstance(getattr(child, "inum", None), int)
@@ -2111,45 +2417,31 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             # UTF-16 names (FAT long names) may hold a lone surrogate: keep it visible as \uXXXX.
             name = clean(escape_lone_surrogates(name))
             child_path, parent_path = clean.place(path, name)
-            kind = unreadable.kind(child_path, lambda: kind_of(child))
-            link = link_unread = None
-            if kind == "symlink":
-                try:
-                    link = retry_remote(lambda: child.link, lambda exc, wait: log(
-                        f"  reading {child_path}'s target failed on a remote read ({exc}); trying again in {wait} s"))
-                    if by_inode:                    # as the name it leads to is
-                        link = _bytes_shown(link)
-                except Exception as exc:            # damage: the entry stays, and says what it lacks
-                    if _remote_failure(exc):
-                        raise
-                    link_unread = f"{LINK_UNREAD} ({str(exc)[:200] or type(exc).__name__})"
-                    links_unread.add(f"{child_path}: {link_unread}")
-            deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
-            extra = None
-            if deleted:
-                def recovered():
-                    found = child.extra()
-                    child.claim(claims, child_path, found["fat_deleted"]["contents"])
-                    return found
-                extra = _asked(recovered)
-            unix = None
-            if unix_of:
-                try:
-                    unix = retry_remote(lambda: unix_of(child), lambda exc, wait: log(
-                        f"  reading {child_path}'s inode failed on a remote read ({exc}); trying again in {wait} s"))
-                except Exception as exc:        # one file's inode, never a reason to lose the volume's other files
-                    if _remote_failure(exc):
-                        raise
-                    first_unread = first_unread or f"{child_path}: {exc}"
-                    inodes_unread += 1
+            kind, link, link_unread, unix, extra = facts.kind, facts.link, None, facts.unix, facts.extra
+            if link is not None and by_inode:       # as the name it leads to is
+                link = _bytes_shown(link)
+            if facts.link_error is not None:
+                link_unread = f"{LINK_UNREAD} ({str(facts.link_error)[:200] or type(facts.link_error).__name__})"
+                links_unread.add(f"{child_path}: {link_unread}")
+            deleted = getattr(child, "cdexp_deleted", False)
+            lost = facts.lost
+            if extra is not None:
+                claimed = _Asked(True)      # (what it reads was read for `extra`, but for a folder's first cluster)
+                claimed(lambda: child.claim(claims, child_path, extra["fat_deleted"]["contents"]), _raised)
+                lost = lost or claimed.lost
+            if lost is not None:
+                unreadable.record(child_path, lost, "its inode could not be read, so whether it is a directory is not known: "
+                                  if kind == "other" else "what the volume says of it could not all be read: ")
+            if facts.unix_error is not None:
+                first_unread = first_unread or f"{child_path}: {facts.unix_error}"
+                inodes_unread += 1
             rows.append((
                 child_path, parent_path, name, kind,
-                _safe(lambda: child.size) if kind != "dir" else 0,
+                facts.size,
                 ref, 1 if deleted else 0,
-                _time(child, "ctime") if _is_fat(child) else _time(child, "crtime"), _time(child, "mtime"),
-                _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
+                *facts.times,
                 None, None, link,
-                *((None, None, None, json.dumps(extra)) if deleted else
+                *((None, None, None, json.dumps(extra) if extra else None) if deleted else
                   (None, unix[0] if unix else None, None,
                    json.dumps({**({"uid": unix[1], "gid": unix[2]} if unix else {}),
                                **({"recovery_note": link_unread} if link_unread else {})}))

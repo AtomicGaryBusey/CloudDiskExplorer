@@ -412,7 +412,7 @@ own readers; HFS+ by libfshfs and APFS by dissect.apfs.
 
 ### 6. The index
 
-`index.build_index(volume, disk, path)` creates the SQLite file, drops any old tables, and runs a
+`index.build_index(volume, disk, path)` makes a SQLite file beside `path` (`NAME.new`), copied over it in one transaction when it is whole, and runs a
 builder chosen by filesystem. The prefetch planners are described in
 [design/metadata-prefetch.md](design/metadata-prefetch.md); a planner only changes how many requests
 are made, never the resulting index (`tests/test_filesystems.py` checks this for ext and XFS).
@@ -785,7 +785,8 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records`, `unread_records`, `lost_records`, `lost_folders` | NTFS | Counts from the MFT parse; the last four of damaged records (see `docs/user-guide/cli.md`) |
 | `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked |
-| `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of them the disk's source did not answer for, not damaged on the disk (`unread.NoAnswer`); absent where a reader does not tell the two apart |
+| `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of them the disk's source did not answer for, not damaged on the disk (`unread.NoAnswer`); `/` stands for "anywhere", where a reader does not tell what is missing (`index._Unreadable.whole_volume`) |
+| `source_version`, `source_rule` | all | The version of the disk's source (`blob.source_version`; `not known` without a strong marker) and of the rule for reads with no answer: indexes are compared only where both are equal (`index._before`) |
 | `escaped_names`, `too_deep` | all | Names with `/` or NUL shown as `\x2f`/`\x00`; entries whose path was over 32,767 characters |
 
 ## Threading

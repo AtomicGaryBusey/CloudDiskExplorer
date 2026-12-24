@@ -973,8 +973,12 @@ class App:
                         state.reset_index()
                         start = time.perf_counter()
                         index = build_index(volume, state.disk_state.disk, state.index_path, log=log)
+                        job.account.index_short(index.unanswered(), account.rebuild(name, label))
                         index.db.close()
                     state.reset_index()
+                    if index.kept_before:       # the job is done, and the index is the one that was there
+                        job.meta.update(kept_before=True)
+                        return f"Not replaced: {index.kept_before}"
                     meta = index_meta(state)
                     missing = int(meta.get("unreadable_dirs") or 0)
                     if missing:     # the signal a client checks: the job is done, but the index has gaps

@@ -243,7 +243,8 @@ A background index build or export.
 | `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages. When the disk's source is gone (`source_failures.stopped`), the files after that are not tried: `message` still says `Exported N of M file(s)`, M counting them, and ends with how many; each has its manifest row, `NOT EXPORTED: not tried: the disk's source is gone` |
 | `cut_short` | array of strings | Exports only, and only when there are any: up to 100 copies that were kept but are not whole files, since the archive they are in is cut short inside them, each with its manifest note (`/log.txt: CUT SHORT, not the whole file: ...`) |
 | `not_whole` | array of strings | Exports only, and only when there are any: up to 100 copies that are not the whole files they were copied from, each with why, as the manifest's `not_whole` column has it. Those in `cut_short` are among them, as is a deleted file whose clusters are in use again |
-| `incomplete`, `unreadable_dirs`, `unreadable_paths` | true, number, array of strings | Index builds that finished with gaps only: `status` is still `done`, but `unreadable_dirs` directories could not be listed (a remote read that kept failing after the retries, or damage), so what they hold is missing from the index; `unreadable_paths` names the first 20. Index again (`rebuild`) to try them again. |
+| `incomplete`, `unreadable_dirs`, `unreadable_paths` | true, number, array of strings | Index builds that finished with gaps only: `status` is still `done`, but `unreadable_dirs` directories could not be listed (the source did not give them, also when asked once more at the end, or damage), so what they hold is missing from the index; `unreadable_paths` names the first 20. Index again (`rebuild`) to try them again. |
+| `kept_before` | true | Index builds only: the new index lacked more of what the disk's source did not give than the one made before, so that one stays and is what every route reads. `status` is `done`, and `message` starts with `Not replaced: ` and says why. |
 
 Index build progress comes from the build's own log lines. `progress` is set while a `N/M chunks`
 line is being reported (the `$MFT`, inode table and directory prefetches) and is `null` otherwise.
@@ -1440,7 +1441,7 @@ Request cancellation of a job. The request has no body.
 Response `200`: the [Job](#job). For an export, `status` becomes `cancelled` before the next file
 is copied, and `message` starts with `Cancelled. `. An index build stops at its next progress message (a
 compressed file being decompressed to learn its size reports one every GiB); its unfinished index is never
-marked complete, so the next open builds it again.
+used: an index made before stays as it was, and with none the next open builds it again.
 An analysis stops at its next progress message or its next thousand rows. The rows it had found are kept
 (feature `analysis-partial`): `GET /api/jobs/{id}/result` and its download serve them, the job's
 `partial_rows` counts them, the summary has `cancelled: true`, and the first note says they are not the whole

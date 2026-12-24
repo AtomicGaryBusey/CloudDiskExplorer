@@ -513,6 +513,7 @@ class BtrfsFS:
         snapshot whose folder was removed; one deleted and not yet cleaned up), under `/(subvolume ID)` or
         `/(deleted subvolume ID)`, whose entries are marked deleted."""
         if self._entries is None:
+            from .account import building
             from .index import retry_remote
 
             said = len(self.problems)
@@ -522,7 +523,8 @@ class BtrfsFS:
                 self.unreadable.clear()
                 return self._list()
 
-            self._entries = retry_remote(again)
+            # an index build asks again itself (index._entries_of)
+            self._entries = again() if building() else retry_remote(again)
         return self._entries
 
     def _list(self) -> list[Entry]:
