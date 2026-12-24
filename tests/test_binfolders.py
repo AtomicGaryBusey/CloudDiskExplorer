@@ -190,9 +190,13 @@ def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), f
             raise OSError("no journal")
         return iter(records)
     monkeypatch.setattr(journal, "read", read)
+    def read_some(n=-1):
+        assert n >= 0, "$LogFile read whole, at the size the disk states"
+        return log_bytes[:n]
+
     def get(at):
         return types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=3 if at == 50 else 1, Flags=1),
-                                     open=lambda: types.SimpleNamespace(read=lambda n=-1: log_bytes[:n] if n >= 0 else log_bytes))
+                                     open=lambda: types.SimpleNamespace(read=read_some))
     fs = types.SimpleNamespace(cluster_size=4096, _record_size=1024, mft=types.SimpleNamespace(get=get))
     session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None, volume=types.SimpleNamespace(
         fs_type=fs_type, label="0", fs=fs))
