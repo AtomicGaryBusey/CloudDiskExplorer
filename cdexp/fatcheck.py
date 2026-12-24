@@ -16,6 +16,11 @@ so a fault in one is not hidden by the other.
   its files' chains checked and claimed under it), as chkdsk recovers them into FOUND.000\DIR0000;
 - lost chains: clusters the FAT marks in use that no file or directory reaches, as chkdsk gathers into FOUND.000;
   each chain's first cluster, length and first bytes are listed, to be read with `cat`'s raw route or exported.
+
+A place that cannot be read costs what lies in it, not the check: it is said ("unread"), and the rest is checked. The
+entries of a FAT that cannot be read are taken from another FAT that is kept the same, as the reader takes them. Where
+a folder's entries or the way on along a chain are not known, a cluster that nothing reaches may belong to what was
+not read, so it is given as a note and not called lost.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from __future__ import annotations
 import struct
 from array import array
 
+from .damaged import MAX_FAILED, Budget, Gaps, pieces
 from .mftmirror import boot_sector
 
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (FAT32 allows 2^28; arrays of 4 bytes each)
@@ -30,6 +36,7 @@ MAX_ENTRIES = 2_000_000         # directory entries walked
 MAX_DIRECTORY = 2 << 20         # bytes: 65536 entries of 32, FAT's own limit for one directory
 MAX_LISTED = 50                 # findings of one kind listed one by one; the rest counted
 DIRECTORY = 0x10
+UNREAD = 0xFFFFFFFF             # in a table: an entry that could not be read (a real one has 28 bits at most)
 
 
 class FatCheckError(Exception):
@@ -38,7 +45,7 @@ class FatCheckError(Exception):
 
 class Fat:
     def __init__(self, fh):
-        self.fh = fh
+        self.fh, self.budget = fh, Budget(MAX_FAILED)
         boot = boot_sector(fh)
         if len(boot) < 512 or boot[510:512] != b"\x55\xaa":
             raise FatCheckError("no boot sector signature (55 AA)")
@@ -69,16 +76,34 @@ class Fat:
         self.eoc = {12: 0xFF8, 16: 0xFFF8, 32: 0x0FFFFFF8}[self.bits]
         self.bad = {12: 0xFF7, 16: 0xFFF7, 32: 0x0FFFFFF7}[self.bits]
 
-    def read(self, offset: int, length: int) -> bytes:
-        self.fh.seek(offset)
-        return self.fh.read(length)
+    def read(self, offset: int, length: int) -> tuple[bytes, Gaps]:
+        """The bytes, and which of them could not be read."""
+        return pieces(self.fh, [offset], length, self.budget)
 
-    def table(self, number: int) -> array:
-        """FAT `number`'s entries for clusters 0 .. end-1."""
+    def clusters_of(self, chain: list[int]) -> tuple[bytes, Gaps]:
+        return pieces(self.fh, [self.offset(c) for c in chain], self.cluster, self.budget)
+
+    def table(self, number: int) -> tuple[array, Gaps]:
+        """FAT `number`'s entries for clusters 0 .. end-1, UNREAD for one that could not be read, and the bytes of the
+        FAT that could not."""
+        raw, gaps = self._table_bytes(number)
+        out = self._entries(raw)
+        for start, end in gaps.parts:
+            if self.bits == 12:                 # an entry is one byte and a half: cluster c's begins in byte c * 3 // 2
+                low, high = -(-2 * max(0, start - 1) // 3), -(-2 * end // 3)
+            else:
+                low, high = start * 8 // self.bits, -(-end * 8 // self.bits)
+            for c in range(low, min(high, self.end)):
+                out[c] = UNREAD
+        return out, gaps
+
+    def _table_bytes(self, number: int) -> tuple[bytes, Gaps]:
         # Only the bytes the clusters need, whatever FAT size the BPB declares (it comes from the image)
         need = -(-self.end * self.bits // 8)
-        raw = self.read((self.reserved + number * self.fat_sectors) * self.sector,
-                        min(self.fat_sectors * self.sector, -(-need // self.sector) * self.sector))
+        return self.read((self.reserved + number * self.fat_sectors) * self.sector,
+                         min(self.fat_sectors * self.sector, -(-need // self.sector) * self.sector))
+
+    def _entries(self, raw: bytes) -> array:
         if self.bits == 12:
             out = array("I", bytes(4 * self.end))
             for c in range(min(self.end, len(raw) * 2 // 3)):
@@ -119,6 +144,8 @@ def _chain(fat: Fat, table: array, first: int, limit: int) -> tuple[list[int], s
         if len(chain) > limit:
             return chain, f"more than {limit} clusters"
         value = table[cluster]
+        if value == UNREAD:
+            return chain, f"cannot be followed past cluster {cluster}, whose FAT entry cannot be read"
         if value >= fat.eoc:
             return chain, None
         if value == fat.bad:
@@ -140,6 +167,10 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     def finding(kind, severity, detail, path=None):
         findings.append({"check": kind, "severity": severity, "detail": detail, "path": path})
 
+    def said_unread(what: str, at: int, gaps: Gaps, then: str, path=None) -> None:
+        finding("unread", "inconsistent", f"{gaps.size} bytes of {what}, from volume byte {at + gaps.parts[0][0]}, "
+                                          f"cannot be read: {then}", path)
+
     if getattr(fh, "cdexp_boot", None) is not None:
         finding("boot", "inconsistent", fh.cdexp_note)
     # FAT copies
@@ -147,14 +178,20 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     # reader takes it (fatfix.py), not FAT 1, which may be stale (the engineering review's D-512)
     mirrored = not (fat.bits == 32 and fat.ext_flags & 0x80)
     active = 0 if mirrored or (fat.ext_flags & 0x0F) >= fat.fats else fat.ext_flags & 0x0F
-    first = fat.table(active)
+    first, first_gaps = fat.table(active)
+    others = []
     if active:
         coverage["active FAT"] = active + 1
     for number in range(fat.fats):
         if number == active:
             continue
-        other = fat.table(number)
-        differ = [c for c in range(2, fat.end) if first[c] != other[c]]
+        other, gaps = fat.table(number)
+        if gaps:
+            said_unread(f"FAT {number + 1}", (fat.reserved + number * fat.fat_sectors) * fat.sector, gaps,
+                        "its entries there are not compared")
+        if mirrored:
+            others.append((gaps.size, number, other))
+        differ = [c for c in range(2, fat.end) if first[c] != other[c] and UNREAD not in (first[c], other[c])]
         if differ:
             shown = ", ".join(str(c) for c in differ[:10]) + (" ..." if len(differ) > 10 else "")
             finding("fat-copies", "inconsistent" if mirrored else "note",
@@ -162,18 +199,36 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                     + ("" if mirrored else ": mirroring is turned off (BPB_ExtFlags), so only the active FAT is "
                                            "kept current"))
     coverage["FATs compared"] = fat.fats
+    if first_gaps:
+        used = []                               # the FATs the entries were taken from instead
+        for _, number, other in sorted(others, key=lambda one: one[:2]):     # one read whole first
+            found = [c for c in range(fat.end) if first[c] == UNREAD != other[c]]
+            for c in found:
+                first[c] = other[c]
+            if found:
+                used.append(f"FAT {number + 1}")
+        left = sum(1 for c in range(2, fat.end) if first[c] == UNREAD)
+        said_unread(f"FAT {active + 1}", (fat.reserved + active * fat.fat_sectors) * fat.sector, first_gaps,
+                    " and ".join(([f"entries there are taken from {' and '.join(used)}"] if used else [])
+                                 + ([f"the entries of {left} cluster(s) are not known"] if left or not used else [])))
+    unknown = sum(1 for c in range(2, fat.end) if first[c] == UNREAD) if first_gaps else 0
+    if unknown:
+        coverage["clusters whose FAT entry cannot be read"] = unknown
     # Boot sector backup (FAT32)
     if fat.bits == 32 and fat.backup and fat.backup < fat.reserved:
-        backup = fat.read(fat.backup * fat.sector, 512)
-        if backup != fat.boot[:512]:
+        backup, gaps = fat.read(fat.backup * fat.sector, 512)
+        if gaps:
+            said_unread(f"the backup boot sector (sector {fat.backup})", fat.backup * fat.sector, gaps,
+                        "it is not compared")
+        elif backup != fat.boot[:512]:
             regions = [name for name, (a, b) in {"jump and OEM name": (0, 11), "BPB": (11, 90),
                                                  "boot code": (90, 510), "signature": (510, 512)}.items()
                        if backup[a:b] != fat.boot[a:b]]
             finding("boot", "inconsistent", f"the backup boot sector (sector {fat.backup}) differs from the boot "
                                             f"sector in: {', '.join(regions)}. One was changed after formatting")
-        coverage["backup boot sector"] = f"sector {fat.backup}, compared"
+        coverage["backup boot sector"] = f"sector {fat.backup}, {'cannot be read' if gaps else 'compared'}"
     # Dirty flags
-    flags = first[1]
+    flags = first[1]                            # UNREAD has every bit set: nothing is said of them
     if fat.bits == 32 and not flags & 0x08000000 or fat.bits == 16 and not flags & 0x8000:
         finding("dirty", "note", "the volume was not unmounted cleanly (FAT[1]'s clean shutdown bit is clear): "
                                  "it was in use, or removed without ejecting")
@@ -182,17 +237,19 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     # Free count
     free = sum(1 for c in range(2, fat.end) if first[c] == 0)
     bad = sum(1 for c in range(2, fat.end) if first[c] == fat.bad)
-    coverage["free clusters"] = free
+    coverage["free clusters"] = f"{free}, and {unknown} not known" if unknown else free
     if bad:
         coverage["bad clusters"] = bad
         finding("bad", "note", f"{bad} cluster(s) marked bad in the FAT")
     if fat.bits == 32 and fat.fsinfo and fat.fsinfo < fat.reserved:
-        info = fat.read(fat.fsinfo * fat.sector, 512)
-        if info[:4] == b"RRaA" and info[484:488] == b"rrAa":
+        info, gaps = fat.read(fat.fsinfo * fat.sector, 512)
+        if gaps:
+            said_unread(f"the FSInfo sector (sector {fat.fsinfo})", fat.fsinfo * fat.sector, gaps, "it is not checked")
+        elif info[:4] == b"RRaA" and info[484:488] == b"rrAa":
             said, = struct.unpack_from("<I", info, 488)
-            if said != 0xFFFFFFFF and said != free:
-                finding("fsinfo", "note", f"FSInfo says {said} free clusters; the FAT has {free} (Windows does "
-                                          f"not always keep FSInfo current)")
+            if said != 0xFFFFFFFF and not free <= said <= free + unknown:
+                finding("fsinfo", "note", f"FSInfo says {said} free clusters; the FAT has "
+                                          f"{coverage['free clusters']} (Windows does not always keep FSInfo current)")
             coverage["FSInfo free count"] = "unknown" if said == 0xFFFFFFFF else said
         else:
             finding("fsinfo", "inconsistent", f"the FSInfo sector (sector {fat.fsinfo}) has no FSInfo signatures")
@@ -232,6 +289,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     budget = [4 * fat.end + 1024]
     walked_dirs: set[int] = set()
     stopped = []
+    lacking = {"folders": 0, "chains": 0}       # what was not read of the tree: a cluster may belong there
 
     def follow(first_cluster: int):
         if budget[0] <= 0:
@@ -244,11 +302,27 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         budget[0] -= len(chain)
         return chain, problem
 
-    def directory(path: str, data: bytes):
+    def contents(path: str, chain: list[int]) -> tuple[bytes, Gaps]:
+        """A folder's bytes, saying what of them cannot be read."""
+        data, gaps = fat.clusters_of(chain)
+        if gaps:
+            lacking["folders"] += 1
+            if listed_ok("unread"):
+                first_bad = gaps.parts[0][0]
+                finding("unread", "inconsistent", f"{gaps.size} bytes of the folder, from volume byte "
+                                                  f"{fat.offset(chain[first_bad // fat.cluster]) + first_bad % fat.cluster}"
+                                                  f", cannot be read: the names there are not known, and what they "
+                                                  f"name is not checked", path)
+        return data, gaps
+
+    def directory(data: bytes, gaps: Gaps):
         """(name, attributes, first cluster, size) of each live entry in a directory's bytes."""
         long_parts: list[str] = []
         for at in range(0, len(data) - 31, 32):
             slot = data[at:at + 32]
+            if gaps and gaps.over(at, at + 32):
+                long_parts = []
+                continue
             if slot[0] == 0:
                 return
             if slot[0] == 0xE5:
@@ -273,9 +347,9 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             lo, size = struct.unpack_from("<HI", slot, 26)
             yield long or short.replace("\x05", "\xe5"), attributes, (hi << 16) | lo, size
 
-    def walk(path: str, data: bytes, depth: int):
+    def walk(path: str, data: bytes, gaps: Gaps, depth: int):
         nonlocal entries, lost_tail
-        for name, attributes, first_cluster, size in directory(path, data):
+        for name, attributes, first_cluster, size in directory(data, gaps):
             entries += 1
             if entries > MAX_ENTRIES:
                 return
@@ -290,6 +364,11 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                 return
             claim(child, chain)
             need = -(-size // fat.cluster) if not is_dir else None
+            cut = bool(problem) and first[chain[-1]] == UNREAD if chain else False
+            if cut and need is not None and len(chain) >= need:
+                problem = None                  # all its size needs is there: only whether it ends there is not known
+            elif cut:
+                lacking["chains"] += 1
             if problem and listed_ok("chain"):
                 finding("chain", "inconsistent", f"its cluster chain {problem}, after {len(chain)} cluster(s)",
                         child)
@@ -300,30 +379,40 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             elif need is not None and len(chain) > need and listed_ok("long"):
                 finding("chain", "inconsistent", f"{len(chain)} cluster(s) in its chain, {len(chain) - need} more "
                                                  f"than its size, {size} bytes, needs", child)
-            if is_dir and not problem and depth < 64 and first_cluster not in walked_dirs:
+            if is_dir and (cut or not problem) and depth < 64 and first_cluster not in walked_dirs:
                 walked_dirs.add(first_cluster)
                 if len(chain) * fat.cluster > MAX_DIRECTORY:
                     finding("chain", "inconsistent", f"a directory of {len(chain)} clusters, more than FAT's "
                                                      f"{MAX_DIRECTORY} bytes for one: not walked", child)
                     continue
-                walk(child, b"".join(fat.read(fat.offset(c), fat.cluster) for c in chain), depth + 1)
+                walk(child, *contents(child, chain), depth + 1)
 
     if fat.bits == 32:
         chain, problem = _chain(fat, first, fat.root_cluster, limit)
         claim("/", chain)
         if problem:
             finding("chain", "inconsistent", f"the root directory's chain {problem}", "/")
+            if chain and first[chain[-1]] == UNREAD:
+                lacking["chains"] += 1
         if len(chain) * fat.cluster > MAX_DIRECTORY:
             # capped as every other directory is: read whole, a crafted root's chain was bounded only by the
             # cluster count (the engineering review's D-512). Its first MAX_DIRECTORY bytes are walked
             finding("chain", "inconsistent", f"the root directory's chain is {len(chain) * fat.cluster} bytes, more "
                                              f"than the {MAX_DIRECTORY} bytes FAT allows one: its first "
                                              f"{MAX_DIRECTORY} walked", "/")
-        root = b"".join(fat.read(fat.offset(c), fat.cluster) for c in chain[:MAX_DIRECTORY // fat.cluster or 1])
+        root = contents("/", chain[:MAX_DIRECTORY // fat.cluster or 1])
     else:
-        root = fat.read((fat.reserved + fat.fats * fat.fat_sectors) * fat.sector, fat.root_entries * 32)
+        where = (fat.reserved + fat.fats * fat.fat_sectors) * fat.sector
+        root = fat.read(where, fat.root_entries * 32)
+        if root[1]:
+            lacking["folders"] += 1
+            said_unread("the root directory", where, root[1], "the names there are not known, and what they name is "
+                                                              "not checked", "/")
     log("check-volume: walking the directory tree")
-    walk("/", root, 0)
+    walk("/", *root, 0)
+    if fat.budget.spent:
+        finding("unread", "note", f"{MAX_FAILED} reads failed: after that a place that failed was not divided further, so "
+                                  f"more is said to be unread than the damaged sectors")
     coverage["entries walked"] = entries
     if cross:
         coverage["cross-linked clusters"] = cross
@@ -335,59 +424,66 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         return findings, coverage
     for kind, count in listed.items():
         if count > MAX_LISTED:
-            findings.append({"check": "chain" if kind != "cross" else "cross-link", "severity": "note",
+            findings.append({"check": {"cross": "cross-link", "unread": "unread"}.get(kind, "chain"), "severity": "note",
                              "detail": f"{count - MAX_LISTED} more like the above not listed", "path": None})
     # Lost chains: in use, reached by nothing. A chain's head is a lost cluster no other lost cluster points to.
     def lost_heads():
-        lost = [c for c in range(2, fat.end) if first[c] and first[c] != fat.bad and not owner[c]]
+        lost = [c for c in range(2, fat.end) if first[c] and first[c] not in (fat.bad, UNREAD) and not owner[c]]
         pointed = {first[c] for c in lost if 2 <= first[c] < fat.end}
         return lost, [c for c in lost if c not in pointed]
     lost, heads = lost_heads()
+    why = " and ".join([f"{lacking['folders']} folder(s) could not be read whole"] * bool(lacking["folders"])
+                       + [f"{lacking['chains']} chain(s) could not be followed to their end"] * bool(lacking["chains"]))
     # Lost directories first (a chain that starts with a directory's "." entry, as chkdsk turns into FOUND.000\DIR0000):
     # walked like the root, so their files are named under them and not listed again as chains of their own
     found_dirs = 0
     for head in heads:
         if found_dirs >= MAX_LISTED or owner[head]:
             continue
-        dot = fat.read(fat.offset(head), 32)
-        if dot[:11] != b".          " or not dot[11] & DIRECTORY or head in walked_dirs:
+        dot, gaps = fat.read(fat.offset(head), 32)
+        if gaps or dot[:11] != b".          " or not dot[11] & DIRECTORY or head in walked_dirs:
             continue
         chain, problem = follow(head)
         if chain is None:
             break
         found_dirs += 1
-        where = f"(lost directory at cluster {head})"
+        where = f"({'directory' if why else 'lost directory'} at cluster {head})"
         claim(where, chain)
         walked_dirs.add(head)
-        data = b"".join(fat.read(fat.offset(c), fat.cluster) for c in chain) if len(chain) * fat.cluster <= \
-            MAX_DIRECTORY else b""
+        data, gaps = contents(where, chain) if len(chain) * fat.cluster <= MAX_DIRECTORY else (b"", Gaps([]))
         names = [name + ("/" if attributes & DIRECTORY else f" ({size} bytes)")
-                 for name, attributes, _first, size in directory(where, data)]
+                 for name, attributes, _first, size in directory(data, gaps)]
         parent = struct.unpack_from("<H", data, 32 + 26)[0] | (
             struct.unpack_from("<H", data, 32 + 20)[0] << 16 if fat.bits == 32 else 0) if len(data) >= 64 else None
-        finding("lost-directory", "inconsistent",
-                f"a directory no other reaches, at cluster {head} (volume byte {fat.offset(head)}; its \"..\" names "
+        finding("lost-directory", "note" if why else "inconsistent",
+                f"a directory no other {'that was read ' if why else ''}reaches, at cluster {head} "
+                f"(volume byte {fat.offset(head)}; its \"..\" names "
                 f"cluster {parent}, {'the root' if parent == 0 else 'its old parent'}): {len(names)} entr"
                 f"{'y' if len(names) == 1 else 'ies'}" + (": " + ", ".join(names[:20]) if names else "")
                 + (f" and {len(names) - 20} more" if len(names) > 20 else "")
-                + (f"; its chain {problem}" if problem else ""), where)
-        walk(where, data, 1)
+                + (f"; its chain {problem}" if problem else "")
+                + (f". Its folder may be among what was not read: {why}" if why else ""), where)
+        walk(where, data, gaps, 1)
     if found_dirs:
         coverage["lost directories"] = found_dirs
         lost, heads = lost_heads()
     if stopped:
         return findings, coverage
-    coverage["clusters in use that no file reaches"] = len(lost)
+    coverage["clusters in use that no file reaches"] = f"not known: {why}" if why else len(lost)
     if lost:
         shown = []
         for head in heads[:MAX_LISTED]:
             chain, problem = _chain(fat, first, head, limit)
-            start = fat.read(fat.offset(head), 16)
+            start, gaps = fat.read(fat.offset(head), 16)
             text = "".join(chr(b) if 32 <= b < 127 else "." for b in start)
             shown.append(f"cluster {head} (volume byte {fat.offset(head)}): {len(chain)} cluster(s)"
-                         + (f", {problem}" if problem else "") + f", starting {text!r}")
-        finding("lost", "inconsistent",
+                         + (f", {problem}" if problem else "")
+                         + (", which cannot be read" if gaps else f", starting {text!r}"))
+        finding("lost", "note" if why else "inconsistent",
                 f"{len(lost)} cluster(s) in {len(heads) or 'looping'} chain(s) are in use but no file or directory "
-                f"reaches them (what chkdsk gathers into FOUND.000): " + "; ".join(shown)
-                + (f"; and {len(heads) - MAX_LISTED} more chains" if len(heads) > MAX_LISTED else ""))
+                + (f"that was read reaches them. They are not said to be lost, as {why}: " if why else
+                   "reaches them (what chkdsk gathers into FOUND.000): ") + "; ".join(shown)
+                + (f"; and {len(heads) - MAX_LISTED} more chains" if len(heads) > MAX_LISTED else "")
+                + (f". The FAT entries of {unknown} cluster(s) cannot be read: a chain here may be the rest of one of "
+                   f"those" if unknown else ""))
     return findings, coverage

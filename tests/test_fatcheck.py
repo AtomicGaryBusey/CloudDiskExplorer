@@ -77,12 +77,12 @@ def _set(fat: fatcheck.Fat, base: int, cluster: int, value: int, copies=None):
 
 def _chain_of(fat, path_name: str) -> list[int]:
     """A root file's chain, from its directory entry."""
-    table = fat.table(0)
+    table = fat.table(0)[0]
     if fat.bits == 32:
-        root = b"".join(fat.read(fat.offset(c), fat.cluster) for c in fatcheck._chain(fat, table, fat.root_cluster,
+        root = b"".join(fat.read(fat.offset(c), fat.cluster)[0] for c in fatcheck._chain(fat, table, fat.root_cluster,
                                                                                          fat.end)[0])
     else:
-        root = fat.read((fat.reserved + fat.fats * fat.fat_sectors) * fat.sector, fat.root_entries * 32)
+        root = fat.read((fat.reserved + fat.fats * fat.fat_sectors) * fat.sector, fat.root_entries * 32)[0]
     for name, _attributes, first, _size in _entries(fat, root):
         if name == path_name:
             return fatcheck._chain(fat, table, first, fat.end)[0]
@@ -155,7 +155,7 @@ def test_cross_linked_chains(images, tmp_path):
 
 def test_a_lost_cluster_names_its_first_bytes(images, tmp_path):
     copy, base, fat = _damaged(images, tmp_path, "windel-FAT.vhd")
-    table = fat.table(0)
+    table = fat.table(0)[0]
     free = next(c for c in range(fat.end - 100, 2, -1) if table[c] == 0)
     _set(fat, base, free, 0xFFFF)
     fat.fh.fh.seek(base + fat.offset(free))
@@ -168,7 +168,7 @@ def test_a_lost_cluster_names_its_first_bytes(images, tmp_path):
 
 def test_fat_copies_and_the_boot_sector_backup(images, tmp_path):
     copy, base, fat = _damaged(images, tmp_path, "windel-FAT32-before.vhd")
-    table = fat.table(0)
+    table = fat.table(0)[0]
     free = next(c for c in range(fat.end - 1, 2, -1) if table[c] == 0)
     _set(fat, base, free, 0x0FFFFFFF, copies=[1])           # FAT 2 only
     fat.fh.fh.seek(base + 6 * fat.sector + 3)
@@ -208,7 +208,7 @@ def test_entries_sharing_one_long_chain_cost_one_walk(images, tmp_path, monkeypa
     """The commit security review (2026-10-23): 500 root entries pointing at one chain of 30,000 clusters made the walk
     follow 15 million. The clusters followed are now budgeted at about four times the volume's."""
     copy, base, fat = _damaged(images, tmp_path, "windel-FAT.vhd")
-    table = fat.table(0)
+    table = fat.table(0)[0]
     run = [c for c in range(2, fat.end) if table[c] == 0][:30000]
     for a, b in zip(run, run[1:]):
         _set(fat, base, a, b)
@@ -245,7 +245,7 @@ def test_a_huge_declared_fat_is_not_read_whole(images):
             reads.append(n)
             return super().read(n)
     fat = fatcheck.Fat(Spy(io.BytesIO(image), start))
-    fat.table(0)
+    fat.table(0)[0]
     assert max(reads) <= -(-(-(-fat.end * 32 // 8)) // fat.sector) * fat.sector
     bigger = bytearray(raw)
     struct.pack_into("<I", bigger, start + 36, 0x7FFFFFFF)         # BPB_FATSz32
@@ -258,9 +258,9 @@ def test_a_lost_directory_is_named_with_its_files(images, tmp_path):
     while its clusters stay in use, as a crash mid-delete or a damaged directory leaves them. check-volume names the
     directory by its cluster, lists its files, and does not list their chains again as lost ones."""
     copy, base, fat = _damaged(images, tmp_path, "windel-FAT32-before.vhd")
-    table = fat.table(0)
+    table = fat.table(0)[0]
     root_chain = fatcheck._chain(fat, table, fat.root_cluster, fat.end)[0]
-    root = b"".join(fat.read(fat.offset(c), fat.cluster) for c in root_chain)
+    root = b"".join(fat.read(fat.offset(c), fat.cluster)[0] for c in root_chain)
     gone = None
     for at in range(0, len(root), 32):
         slot = root[at:at + 32]
@@ -292,7 +292,7 @@ def test_with_mirroring_off_the_chains_are_read_from_the_active_fat(images, tmp_
     the one bits 0-3 name, and Windows keeps only it current; the check read every chain from FAT 1. A cluster in use
     in the active FAT 2 only is found (a lost chain), and the copies' note names FAT 2 as the one compared with."""
     copy, base, fat = _damaged(images, tmp_path, "windel-FAT32-before.vhd")
-    table = fat.table(0)
+    table = fat.table(0)[0]
     free = next(c for c in range(fat.end - 1, 2, -1) if table[c] == 0)
     _set(fat, base, free, 0x0FFFFFFF, copies=[1])           # in use in FAT 2 only
     fat.fh.fh.seek(base + 40)

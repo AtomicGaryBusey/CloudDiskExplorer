@@ -6175,6 +6175,12 @@ volume is browsed with). None of the NTFS and ReFS options apply.
 | `cross-link` | Two chains share clusters: once per pair, with the count and the first shared cluster |
 | `lost-directory` | A lost chain that starts with a directory's `.` entry (what chkdsk recovers as FOUND.000\DIR0000): its cluster, the cluster its `..` names (0: it was in the root), and its entries with their sizes; it is walked like the root, so its files' chains are checked under it and not listed again |
 | `lost` | Clusters in use that no file or folder reaches, as chains: each one's first cluster, volume byte offset, length and first bytes (what chkdsk gathers into FOUND.000) |
+| `unread` | A part of a FAT, a folder, the backup boot sector or FSInfo cannot be read, because the image or disk is damaged there: how many bytes, from where, and what is not known for it |
+
+A place that cannot be read does not end the check: everything else is checked. The entries of a damaged FAT are taken
+from the other FAT when the two are kept the same. When a folder could not be read whole, or a chain could not be followed
+to its end, clusters that nothing reaches may belong to what was not read. They are then listed as a `note`, not as lost,
+and so is a folder that nothing reaches. A disk's source that does not answer is not damage: it ends the check, as before.
 
 Windows' own volumes check clean (the FAT16 and FAT32 test volumes, and FSInfo's count is the FAT's), and so does
 the CFReDS Data Leakage USB stick: a quick-formatted, empty FAT32 file system whose old folders (`fat-orphans`) are in
@@ -6200,6 +6206,9 @@ through the parser it is browsed with), `check-volume` checks, and never repairs
 - clusters two files share (`cross-link`), a file's clusters the allocation bitmap marks free (`bitmap`: a later write
   could take them), and clusters the bitmap marks in use that nothing reaches (`lost`, with each run's first bytes);
 - with two FATs (TexFAT), the second against the first (`fat-copies`, a note).
+
+A part of the FAT, a folder, the allocation bitmap or the up-case table that cannot be read is said (`unread`), and the
+rest is checked, as on FAT. Nothing is said to be free, in use or lost on the strength of a part that was not read.
 
 The FAT entries of clusters no file reaches are not judged: the allocation bitmap, not the FAT, says what is free, and
 writers leave old values there. Volumes three writers made check clean: Linux's `mkfs.exfat`, macOS's `newfs_exfat`

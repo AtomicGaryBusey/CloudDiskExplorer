@@ -24,6 +24,13 @@
 - **Added:** the GUI's index job gives `unanswered_dirs` beside `unreadable_dirs` (feature `index-unanswered-dirs`): how many of the
   directories it could not read may come back when the volume is indexed again. When it is none, the job's message says so.
 
+### `check-volume` on a damaged FAT or exFAT volume (2026-12-24)
+
+- **Fixed:** the check ended with an error at the first FAT, folder or allocation bitmap that could not be read. It says what could
+  not be read now (`unread`: how many bytes, from where), checks the rest, and takes a damaged FAT's entries from the other FAT.
+- **Added:** where a folder or a chain could not be read to its end, clusters and folders that nothing reaches are given as a
+  `note`, not as lost: they may belong to what was not read. The coverage says `not known` with the reason, not a number.
+
 ### CSV output that ended with an error (2026-12-24)
 
 - **Fixed:** `pcap --format csv` ended with an error at the first name or HTTP row, and `persistence --format csv` at the first

@@ -20,6 +20,10 @@ through the parser the volume is browsed with (exfat.py), so a fault in one is n
 
 The FAT entries of clusters no chain reaches are not judged either: exFAT's allocation bitmap, not the FAT, says which
 clusters are free, and writers leave old values there.
+
+A place that cannot be read costs what lies in it, not the check: it is said ("unread"), and the rest is checked. Where
+a folder's entries or the way on along a chain are not known, a cluster in use that nothing reaches may belong to what
+was not read, so it is given as a note and not called lost.
 """
 
 from __future__ import annotations
@@ -27,7 +31,7 @@ from __future__ import annotations
 import struct
 from array import array
 
-from .damaged import around
+from .damaged import MAX_FAILED, Budget, Gaps, around, pieces
 from .mftmirror import boot_sector
 
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (4 bytes each in the owner and FAT arrays)
@@ -100,7 +104,7 @@ def decode_upcase(data: bytes) -> list[int]:
 
 class Volume:
     def __init__(self, fh):
-        self.fh = fh
+        self.fh, self.budget = fh, Budget(MAX_FAILED)
         boot = boot_sector(fh)
         if len(boot) < 512 or boot[3:11] != b"EXFAT   " or boot[510:512] != b"\x55\xaa":
             raise ExfatCheckError("no exFAT boot sector")
@@ -118,25 +122,26 @@ class Volume:
             raise ExfatCheckError(f"the FAT ({self.fat_length} sectors) is too small for {self.clusters} clusters")
         self.end = self.clusters + 2
 
-    def read(self, offset: int, length: int) -> bytes:
-        self.fh.seek(offset)
-        return self.fh.read(length)
+    def read(self, offset: int, length: int) -> tuple[bytes, Gaps]:
+        """The bytes, and which of them could not be read."""
+        return pieces(self.fh, [offset], length, self.budget)
 
-    def table(self, number: int) -> array:
-        raw = self.read((self.fat_offset + number * self.fat_length) * self.sector, self.end * 4)
+    def table(self, number: int) -> tuple[array, Gaps]:
+        """FAT `number`'s entries, and which of its bytes could not be read."""
+        raw, gaps = self.read((self.fat_offset + number * self.fat_length) * self.sector, self.end * 4)
         raw += bytes(self.end * 4 - len(raw))
         out = array("I", raw)
         if out.itemsize != 4:
             out = array("L", raw)
         if struct.pack("=I", 1) != struct.pack("<I", 1):
             out.byteswap()
-        return out
+        return out, gaps
 
     def offset(self, cluster: int) -> int:
         return self.heap_offset * self.sector + (cluster - 2) * self.cluster
 
-    def data(self, clusters: list[int]) -> bytes:
-        return b"".join(self.read(self.offset(c), self.cluster) for c in clusters)
+    def data(self, clusters: list[int]) -> tuple[bytes, Gaps]:
+        return pieces(self.fh, [self.offset(c) for c in clusters], self.cluster, self.budget)
 
 
 def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
@@ -149,11 +154,20 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     listed: dict[str, int] = {}
 
     def finding(kind, severity, detail, path=None):
-        if kind in ("chain", "entry-set", "bitmap", "cross-link"):
+        if kind in ("chain", "entry-set", "bitmap", "cross-link", "unread"):
             listed[kind] = listed.get(kind, 0) + 1
             if listed[kind] > MAX_LISTED:
                 return
         findings.append({"check": kind, "severity": severity, "detail": detail, "path": path})
+
+    def said_unread(what: str, at: int, size: int, then: str, path=None) -> None:
+        finding("unread", "inconsistent", f"{size} bytes of {what}, from volume byte {at}, cannot be read: {then}", path)
+
+    def said_clusters(what: str, clusters: list[int], gaps: Gaps, then: str, path=None) -> None:
+        at = gaps.parts[0][0]
+        said_unread(what, vol.offset(clusters[at // vol.cluster]) + at % vol.cluster, gaps.size, then, path)
+
+    lacking = {"folders": 0, "chains": 0}       # what was not read of the tree: a cluster may belong there
 
     # -- the boot region and its backup
     size = 12 * vol.sector
@@ -192,10 +206,17 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                                  "without ejecting)")
     if vol.flags & 0x04:
         finding("dirty", "note", "MediaFailure is set: the writer met read or write errors on this volume")
-    fat = vol.table(1 if vol.fats == 2 and vol.flags & 0x01 else 0)     # ActiveFat
+    tables = [vol.table(number) for number in range(vol.fats)]
+    for number, (_, gaps) in enumerate(tables):
+        if gaps:
+            said_unread("the FAT" if vol.fats == 1 else f"FAT {number + 1}",
+                        (vol.fat_offset + number * vol.fat_length) * vol.sector + gaps.parts[0][0], gaps.size,
+                        "a chain that goes through there is followed to it and no further")
+    fat, fat_gaps = tables[1 if vol.fats == 2 and vol.flags & 0x01 else 0]      # ActiveFat
     if vol.fats == 2:
-        first, second = vol.table(0), vol.table(1)
-        differ = sum(1 for c in range(2, vol.end) if first[c] != second[c])
+        (first, first_gaps), (second, second_gaps) = tables
+        differ = sum(1 for c in range(2, vol.end) if first[c] != second[c]
+                     and not first_gaps.over(4 * c, 4 * c + 4) and not second_gaps.over(4 * c, 4 * c + 4))
         coverage["FATs"] = "2 (TexFAT), compared"
         if differ:
             finding("fat-copies", "note", f"the two FATs differ for {differ} cluster(s): TexFAT keeps only the "
@@ -237,6 +258,11 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             budget[0] -= 1
             if len(out) > count or budget[0] <= 0:
                 return out, None
+            if fat_gaps and fat_gaps.over(4 * cluster, 4 * cluster + 4):
+                if len(out) == count:           # all its length needs: only whether it ends there is not known
+                    return out, None
+                lacking["chains"] += 1
+                return out, f"cannot be followed past cluster {cluster}, whose FAT entry cannot be read"
             value = fat[cluster]
             if value == EOC:
                 return out, None
@@ -273,10 +299,17 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     if problem:
         finding("chain", "inconsistent", f"the root directory's FAT chain {problem}", "/")
     claim("/", root_clusters)
-    root = vol.data(root_clusters)
+    root, root_gaps = vol.data(root_clusters)
+    if root_gaps:
+        lacking["folders"] += 1
+        said_clusters("the root directory", root_clusters, root_gaps, "the names there are not known, and what they name "
+                                                                      "is not checked", "/")
     bitmap = None
+    bitmap_gaps = Gaps([])
     upcase = None
     for at in range(0, len(root) - 31, 32):
+        if root_gaps and root_gaps.over(at, at + 32):
+            continue
         kind = root[at]
         if kind == 0x00:
             break
@@ -294,22 +327,30 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             found = clusters_of("(allocation bitmap)", first_cluster, min(length, max(need, 1)), False, False)
             if found:
                 claim("(allocation bitmap)", found)
-                bitmap = vol.data(found[:-(-need // vol.cluster)])[:need]
+                kept = found[:-(-need // vol.cluster)]
+                bitmap, gaps = vol.data(kept)
+                bitmap, bitmap_gaps = bitmap[:need], Gaps([(a, min(b, need)) for a, b in gaps.parts if a < need])
+                if bitmap_gaps:
+                    said_clusters("the allocation bitmap", kept, bitmap_gaps, "whether the clusters it stands for there "
+                                                                              "are in use is not known")
         elif kind == 0x82 and upcase is None:                  # up-case table
             stored, = struct.unpack_from("<I", root, at + 4)
             first_cluster, length = struct.unpack_from("<IQ", root, at + 20)
             found = clusters_of("(up-case table)", first_cluster, length, False, False)
             if found and length <= 128 << 10:
                 claim("(up-case table)", found)
-                raw = vol.data(found)[:length]
-                if table_checksum(raw) != stored:
+                raw, gaps = vol.data(found)
+                raw = raw[:length]
+                if gaps.over(0, length):
+                    said_clusters("the up-case table", found, gaps, "names are not checked against their NameHash")
+                elif table_checksum(raw) != stored:
                     finding("upcase", "inconsistent", "the up-case table fails its TableChecksum: names cannot be "
                                                       "checked against their NameHash")
                 else:
                     upcase = decode_upcase(raw)
     if bitmap is None:
-        finding("bitmap", "inconsistent", "no readable allocation bitmap in the root directory")
-        return findings, coverage
+        finding("bitmap", "inconsistent", "no readable allocation bitmap in the root directory: which clusters are in "
+                                          "use is not known")
     if upcase is None:
         coverage["name hashes"] = "not checked (no usable up-case table)"
 
@@ -318,10 +359,13 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     walked: set[int] = set()
     read_bytes = [0]
 
-    def walk(path: str, data: bytes, depth: int):
+    def walk(path: str, data: bytes, gaps: Gaps, depth: int):
         nonlocal entries
         at = 0
         while at + 32 <= len(data):
+            if gaps and gaps.over(at, at + 32):
+                at += 32
+                continue
             kind = data[at]
             if kind == 0x00:
                 return
@@ -334,6 +378,12 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             count = data[at + 1]
             raw = data[at:at + 32 * (count + 1)]
             where = f"{path.rstrip('/')}/(entry set at directory byte {at})"
+            partly = bool(gaps) and gaps.over(at, at + len(raw))
+            if partly and gaps.over(at + 32, at + 64):
+                finding("entry-set", "inconsistent", "its stream extension entry cannot be read: its clusters are not "
+                                                     "known", where)     # the folder is counted in `lacking` already
+                at += 32
+                continue
             if not 2 <= count <= 18 or len(raw) < 32 * (count + 1) or raw[32] != 0xC0:
                 finding("entry-set", "inconsistent", f"a File entry with {count} secondary entries and no stream "
                                                      f"extension after it", where)
@@ -346,11 +396,17 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             names = [raw[k:k + 32] for k in range(64, len(raw), 32)]
             units = [u for s in names if s[0] == 0xC1 for u in struct.unpack_from("<15H", s, 2)][:name_length]
             name = "".join(chr(u) if not 0xD800 <= u < 0xE000 else "�" for u in units) or "(no name)"
+            if partly:
+                name = f"(entry set at directory byte {at}, part of its name cannot be read)"
             child = f"{path.rstrip('/')}/{name}"
             is_dir = bool(struct.unpack_from("<H", raw, 4)[0] & DIRECTORY)
-            if set_checksum(raw) != struct.unpack_from("<H", raw, 2)[0]:
+            if partly:
+                pass                            # neither its checksum nor its name can be judged
+            elif set_checksum(raw) != struct.unpack_from("<H", raw, 2)[0]:
                 finding("entry-set", "inconsistent", "its directory entry set fails its SetChecksum", child)
-            if -(-name_length // 15) > len([s for s in names if s[0] == 0xC1]) or not name_length:
+            if partly:
+                pass
+            elif -(-name_length // 15) > len([s for s in names if s[0] == 0xC1]) or not name_length:
                 finding("entry-set", "inconsistent", f"its NameLength ({name_length}) needs more File Name entries "
                                                      f"than the set holds", child)
             elif upcase is not None and name_hash(units, upcase) != stored_hash:
@@ -383,10 +439,18 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                         finding("chain", "note", f"more than {MAX_DIRECTORY_BYTES >> 20} MiB of directories: the "
                                                  f"rest not walked, so the bitmap is not compared")
                     return
-                walk(child, vol.data(found)[:length], depth + 1)
+                inner, inner_gaps = vol.data(found)
+                if inner_gaps.over(0, length):
+                    lacking["folders"] += 1
+                    said_clusters("the folder", found, inner_gaps, "the names there are not known, and what they name is "
+                                                                   "not checked", child)
+                walk(child, inner[:length], inner_gaps, depth + 1)
 
     log("check-volume: walking the directory tree")
-    walk("/", root, 0)
+    walk("/", root, root_gaps, 0)
+    if vol.budget.spent:
+        finding("unread", "note", f"{MAX_FAILED} reads failed: after that a place that failed was not divided further, so "
+                                  f"more is said to be unread than the damaged sectors")
     coverage["entry sets walked"] = entries
     if entries > MAX_ENTRIES:
         finding("chain", "note", f"more than {MAX_ENTRIES} entry sets: the rest not walked, so the bitmap is not "
@@ -402,47 +466,60 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         coverage["cross-linked clusters"] = cross
 
     # -- owners against the allocation bitmap
-    def in_use(c: int) -> bool:
-        i = c - 2
-        return bool(bitmap[i // 8] >> (i % 8) & 1) if i // 8 < len(bitmap) else False
+    def against_bitmap() -> None:
+        def in_use(c: int) -> bool | None:
+            """Whether the bitmap marks cluster `c`; None where it cannot be read."""
+            i = c - 2
+            if bitmap_gaps and bitmap_gaps.over(i // 8, i // 8 + 1):
+                return None
+            return bool(bitmap[i // 8] >> (i % 8) & 1) if i // 8 < len(bitmap) else False
 
-    used = sum(bin(b).count("1") for b in bitmap[:vol.clusters // 8]) + sum(
-        1 for c in range(2 + vol.clusters // 8 * 8, vol.end) if in_use(c))
-    coverage["clusters in use (bitmap)"] = used
-    if vol.percent != 0xFF and vol.clusters:
-        percent = used * 100 // vol.clusters
-        coverage["PercentInUse"] = vol.percent
-        if abs(percent - vol.percent) > 1:
-            finding("percent", "note", f"PercentInUse says {vol.percent}%; the allocation bitmap has {percent}% "
-                                       f"({used} of {vol.clusters} clusters): writers do not always keep it current")
-    marked_free: dict[int, list[int]] = {}
-    lost = []
-    for c in range(2, vol.end):
-        if owner[c] and not in_use(c):
-            marked_free.setdefault(owner[c], []).append(c)
-        elif not owner[c] and in_use(c):
-            lost.append(c)
-    for who, found in marked_free.items():
-        finding("bitmap", "inconsistent", f"{len(found)} of its cluster(s) are marked free in the allocation bitmap, "
-                                          f"from cluster {found[0]} (a later write could take them)", owners[who - 1])
-    coverage["clusters in use that nothing reaches"] = len(lost)
-    if lost:
-        runs = []
-        for c in lost:
-            if runs and runs[-1][1] == c:
-                runs[-1][1] = c + 1
-            else:
-                runs.append([c, c + 1])
-        shown = []
-        for start, stop in runs[:MAX_LISTED]:
-            head = vol.read(vol.offset(start), 16)
-            text = "".join(chr(b) if 32 <= b < 127 else "." for b in head)
-            shown.append(f"clusters {start}-{stop - 1} (volume byte {vol.offset(start)}), starting {text!r}")
-        findings.append({"check": "lost", "severity": "inconsistent", "path": None,
-                         "detail": f"{len(lost)} cluster(s) in {len(runs)} run(s) are marked in use in the allocation "
-                                   f"bitmap but no file, directory, bitmap or up-case table reaches them (what chkdsk "
-                                   f"recovers): " + "; ".join(shown)
-                                   + (f"; and {len(runs) - MAX_LISTED} more runs" if len(runs) > MAX_LISTED else "")})
+        used = sum(bin(b).count("1") for b in bitmap[:vol.clusters // 8]) + sum(
+            1 for c in range(2 + vol.clusters // 8 * 8, vol.end) if in_use(c))
+        coverage["clusters in use (bitmap)"] = f"{used}, and up to {8 * bitmap_gaps.size} not known" if bitmap_gaps \
+            else used
+        if vol.percent != 0xFF and vol.clusters and not bitmap_gaps:
+            percent = used * 100 // vol.clusters
+            coverage["PercentInUse"] = vol.percent
+            if abs(percent - vol.percent) > 1:
+                finding("percent", "note", f"PercentInUse says {vol.percent}%; the allocation bitmap has {percent}% "
+                                           f"({used} of {vol.clusters} clusters): writers do not always keep it current")
+        marked_free: dict[int, list[int]] = {}
+        lost = []
+        for c in range(2, vol.end):
+            if owner[c] and in_use(c) is False:
+                marked_free.setdefault(owner[c], []).append(c)
+            elif not owner[c] and in_use(c):
+                lost.append(c)
+        for who, found in marked_free.items():
+            finding("bitmap", "inconsistent", f"{len(found)} of its cluster(s) are marked free in the allocation bitmap, "
+                                              f"from cluster {found[0]} (a later write could take them)", owners[who - 1])
+        why = " and ".join([f"{lacking['folders']} folder(s) could not be read whole"] * bool(lacking["folders"])
+                           + [f"{lacking['chains']} chain(s) could not be followed to their end"]
+                           * bool(lacking["chains"]))
+        coverage["clusters in use that nothing reaches"] = f"not known: {why}" if why else len(lost)
+        if lost:
+            runs = []
+            for c in lost:
+                if runs and runs[-1][1] == c:
+                    runs[-1][1] = c + 1
+                else:
+                    runs.append([c, c + 1])
+            shown = []
+            for start, stop in runs[:MAX_LISTED]:
+                head, gaps = vol.read(vol.offset(start), 16)
+                text = "".join(chr(b) if 32 <= b < 127 else "." for b in head)
+                shown.append(f"clusters {start}-{stop - 1} (volume byte {vol.offset(start)}), "
+                             + ("which cannot be read" if gaps else f"starting {text!r}"))
+            findings.append({"check": "lost", "severity": "note" if why else "inconsistent", "path": None,
+                             "detail": f"{len(lost)} cluster(s) in {len(runs)} run(s) are marked in use in the allocation "
+                                       f"bitmap but no file, directory, bitmap or up-case table "
+                                       + (f"that was read reaches them. They are not said to be lost, as {why}: "
+                                          if why else "reaches them (what chkdsk recovers): ") + "; ".join(shown)
+                                       + (f"; and {len(runs) - MAX_LISTED} more runs" if len(runs) > MAX_LISTED else "")})
+
+    if bitmap is not None:
+        against_bitmap()
     for kind, count in listed.items():
         if count > MAX_LISTED:
             findings.append({"check": kind, "severity": "note", "path": None,
