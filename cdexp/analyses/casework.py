@@ -544,7 +544,10 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 if before["size"] != after["size"]:
                     what.append(f"size {before['size']} -> {after['size']}")
                 if not same_time(before["mtime"], after["mtime"]):
-                    what.append(f"modified {cli._time(before['mtime'])} -> {cli._time(after['mtime'])}")
+                    times = [cli._time(x["mtime"]) for x in (before, after)]
+                    if times[0] == times[1]:        # apart by less than a second
+                        times = [cli._time_full(x["mtime"]) for x in (before, after)]
+                    what.append(f"modified {times[0]} -> {times[1]}")
                     if before["mtime"] is not None and after["mtime"] is not None:
                         offsets[round((after["mtime"] - before["mtime"]) / 60e9)] += 1
                 if before["ref"] != after["ref"] and compare_refs:
@@ -619,17 +622,28 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     used = set()
     settled = set()         # --hash-estimate: the changes whose reads are certain, by id()
     by_contents = set()     # --hash-estimate: the sizes at which a file's contents would decide what matches it
+    # by record first, for every file that left its path: a deleted file made in the same tick as a renamed one took
+    # that one's new name by "same created time and size" (0 against 0@replayed of an ext4 volume; ext4's clock ticks
+    # every few milliseconds)
+    by_record: dict = {}            # id() of a removed change -> the added ones with its record
+    alike: Counter = Counter()      # (size, created) of the removed files their record did not settle
+    for gone in removed:
+        row = gone[1]
+        same = [c for c in added_by_size.get(row["size"], ()) if id(c) not in used and c[1]["ref"] == row["ref"]] \
+            if stable and row["ref"] is not None else []
+        by_record[id(gone)] = found = [c for c in same if born_alike(row, c[1]) is not False]
+        reused.extend((row["path"], c[1]["path"]) for c in same if born_alike(row, c[1]) is False)
+        if len(found) == 1:
+            used.add(id(found[0]))
+        elif not found:
+            alike[row["size"], row["btime"]] += 1
     for gone in removed:
         row = gone[1]
         candidates = [c for c in added_by_size.get(row["size"], ()) if id(c) not in used]
-        how, found = None, []
-        if stable and row["ref"] is not None:
-            same = [c for c in candidates if c[1]["ref"] == row["ref"]]
-            found = [c for c in same if born_alike(row, c[1]) is not False]
-            reused.extend((row["path"], c[1]["path"]) for c in same if born_alike(row, c[1]) is False)
-            how = "same record" + (" and created time" if found and born_alike(row, found[0][1]) else
-                                   " (no created time on both sides to check it by)" if found else "")
-        if not found and row["btime"] is not None:
+        found = by_record[id(gone)]
+        how = "same record" + (" and created time" if found and born_alike(row, found[0][1]) else
+                               " (no created time on both sides to check it by)" if found else "")
+        if not found and row["btime"] is not None and alike[row["size"], row["btime"]] == 1:
             found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
         if not found and hashing and candidates and len(candidates) <= 16 and not too_big(row):
             if plan is not None:
