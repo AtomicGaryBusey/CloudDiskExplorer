@@ -179,3 +179,29 @@ def test_what_is_left_over_a_members_start_hides_none_of_its_volumes(env, kind, 
         assert listed[f"0:{left}"].beside and f"volume 0:{left}" in listed["0"].description
     source = f"vg:{path}#vg/one" if kind == "lvm" else f"md:{path}"
     assert digest(cli.open_any(source)) == digest(io.BytesIO(file_system))
+
+
+# ---------------------------------------------------------------- LVM on the members of a mirror, and vg: without a name
+
+def test_the_only_volume_that_opens_is_chosen_and_the_others_named(tmp_path):
+    path = tmp_path / "disk"
+    path.write_bytes(retyped(pv({"root": b"r" * 65536, "home": b"h" * 65536}), "home"))
+    disk = cli.open_any(f"vg:{path}")
+    assert disk.read(3) == b"rrr" and "the only volume of the group that opens: home did not" in disk.describe()
+    disk.close()
+    path.write_bytes(retyped(pv({"home": b"h" * 65536}), "home"))
+    with pytest.raises(SystemExit, match="none of them opens: home"):
+        cli.open_any(f"vg:{path}")
+
+
+def retyped(image: bytes, name: str) -> bytes:
+    """A physical volume of `pv` with this volume's segment made of a type that is not read."""
+    image = bytearray(image)
+    at, size = struct.unpack_from("<QQ", image, 4096 + 40)
+    text = bytes(image[4096 + at:4096 + at + size])
+    where = text.index(b'type = "striped"', text.index(name.encode() + b" { id"))
+    text = text[:where] + b'type = "vdotype"' + text[where + 16:]
+    image[4096 + at:4096 + at + size] = text
+    struct.pack_into("<I", image, 4096 + 56, _crc(text))
+    struct.pack_into("<I", image, 4096, _crc(bytes(image[4100:4096 + 512])))
+    return bytes(image)

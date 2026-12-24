@@ -152,6 +152,7 @@ class Pv:
             locations.append(found)
         self.text, self.problems = None, []     # the group's metadata here, and why an area was not read
         self.group: dict | None = None
+        self.ignored = False                    # one of its areas is marked so: others have the metadata
         self.split = False                      # two of its areas hold different metadata with the same number
         found = []
         texts: dict[tuple[int, int], str] = {}      # (length, checksum) of those read: a second copy is no news
@@ -176,6 +177,20 @@ class Pv:
             elif group["seqno"] == self.group["seqno"] and group != self.group:
                 self.split = True
         self.areas = len(locations[1])
+        # the header's extension: its version, and flags (PV_EXT_USED)
+        self.used = place + 8 <= len(raw) and struct.unpack_from("<I", raw, place)[0] > 0 and \
+            bool(struct.unpack_from("<I", raw, place + 4)[0] & 1)
+
+    @property
+    def alone(self) -> str:
+        """What to say of one that no group at hand names."""
+        if self.problems:
+            return f"a physical volume whose metadata cannot be read: {'; '.join(self.problems)}"
+        if self.areas and not self.ignored and not self.used:
+            return "a physical volume that belongs to no volume group"
+        return ("a physical volume " + ("whose metadata area is marked as not in use" if self.ignored else
+                "that is marked as in use and holds no metadata" if self.areas else "with no metadata of its own") +
+                "; if its volume group is on other disks, open it with vg:DISK1+DISK2")
 
     def _area(self, offset: int, texts: dict[tuple[int, int], str]) -> str | None:
         """The text a metadata area points to, put into `texts`; None when it holds none or is marked as ignored (it is
@@ -185,9 +200,12 @@ class Pv:
             raise LvmError(f"a metadata area's header, at byte {offset} of the physical volume, could not be read")
         if len(head) < MDA_HEADER or head[4:20] != MDA_MAGIC or _crc(head[4:]) != struct.unpack_from("<I", head)[0]:
             raise LvmError("a metadata area's header is damaged")
-        start, whole = struct.unpack_from("<QQ", head, 24)
+        version, start, whole = struct.unpack_from("<IQQ", head, 20)
+        if version != 1:
+            raise LvmError(f"a metadata area's header is of version {version}, which Linux does not read")
         at, length, checksum, flags = struct.unpack_from("<QQII", head, 40)
         if not at or flags & 1:
+            self.ignored |= bool(at)
             return None
         if start != offset or not MDA_HEADER <= at < whole or not 0 < length <= min(whole - MDA_HEADER, MAX_METADATA):
             raise LvmError("a metadata area points outside itself")
@@ -242,6 +260,11 @@ class Group:
         self._doubts = {name: f"physical volume {name} says itself that it belongs to another volume group, "
                         f"{pv.group['name']}: what this one has there may have been overwritten since"
                         for name, pv in self.pvs.items() if pv.group is not None and pv.group["id"] != self.id}
+        self.away = {name for name in self.pvs if any("MISSING" in _list(meta["physical_volumes"][name].get(key))
+                                                      for key in ("flags", "status"))}
+        self._doubts.update((name, f"physical volume {name} was away when the group was last changed, and the group's "
+                             "metadata still has it as missing: what it holds may be old (Linux does not use it)")
+                            for name in self.away)
         self._opens = self._all_opens = self._parts = self._all_parts = 0
         self._pools: dict[str, ThinPool | None] = {}
         self._used: set[str] = set()                # the physical volumes the volume being opened lies on
@@ -266,6 +289,30 @@ class Group:
                         self.snapshots[cow] = (origin, chunk)
                 elif kind in ("cache", "writecache") and isinstance(segment.get("origin"), str):
                     self.cached[segment["origin"]] = name
+
+        if odd := self._odd():
+            self.said.append(f"{odd}: Linux does not use such metadata")
+
+    def _odd(self) -> str | None:
+        """What LVM refuses the whole text for (_read_segments, check_pv_segments), if anything."""
+        places: dict[str, list[tuple[int, int, str]]] = {}
+        for name, lv in self.lvs.items():
+            segments = self.segments(name, quiet=True)
+            if lv.get("segment_count") != len(segments):
+                return f"the metadata says that {name} has {lv.get('segment_count')} segments, and has {len(segments)}"
+            for segment in segments:
+                key = {"striped": "stripes", "linear": "stripes", "mirror": "mirrors"}.get(_kind(segment), "")
+                areas = _list(segment.get(key))
+                each = segment["extent_count"] // (1 if key == "mirrors" else max(1, len(areas) // 2))
+                for where, extent in zip(areas[::2], areas[1::2], strict=False):
+                    if isinstance(where, str) and type(extent) is int and where in self.meta["physical_volumes"]:
+                        places.setdefault(where, []).append((extent, extent + each, name))
+        for where, used in places.items():
+            used.sort()
+            for (_, end, one), (start, _, two) in zip(used, used[1:], strict=False):
+                if start < end:
+                    return f"{one} and {two} have the same extents of physical volume {where}"
+        return None
 
     def segments(self, name: str, quiet: bool = False) -> list[dict]:
         found = [part for part in self.lvs[name].values() if isinstance(part, dict)]
@@ -293,6 +340,25 @@ class Group:
         if len(areas) != 1 or areas[0][0] not in self.pvs:
             return None
         return self.pvs[areas[0][0]], self._pv_byte(areas[0][0], areas[0][1])
+
+    _MADE_OF = ("stripes", "mirrors", "raids", "raid0_lvs", "origin", "metadata", "data", "pool", "thin_pool", "cache_pool",
+                "writecache", "external_origin")
+
+    def _on_away(self, name: str) -> bool:
+        """Whether a volume lies, in any part, on a physical volume that the metadata has as missing."""
+        seen, left = set(), [name] if self.away else []
+        while left:
+            if (one := left.pop()) in seen or one not in self.lvs:
+                continue
+            seen.add(one)
+            for segment in self.segments(one, quiet=True):
+                for part in (part for key in self._MADE_OF for part in (_list(segment.get(key)) or [segment.get(key)])
+                             if isinstance(part, str)):
+                    if part in self.away:
+                        return True
+                    if part not in self.meta["physical_volumes"]:
+                        left.append(part)
+        return False
 
     def cut_short(self) -> str | None:
         """What is said when an image the volume opened last lies on ends before its physical volume's last extent."""
@@ -323,6 +389,8 @@ class Group:
             raise LvmError(self.split)
         said: list[str] = []
         self._opens, self._parts, self._used = 0, 0, set()
+        if name in self.cached:
+            said.append(f"{self.cached[name]} is this volume with its cache: what was written last can be missing here")
         try:
             return self._open(name, 0, said), list(dict.fromkeys(said))
         except BROKEN as exc:               # forged or damaged metadata costs the volume it is about, not the others
@@ -435,6 +503,8 @@ class Group:
             if "meta_dev" not in segment:
                 raise LvmError("its integrity data lies among its own: this layout is not read")
             said.append("its integrity checksums are not checked: Linux gives an error where one does not match")
+            if segment.get("mode") not in ("B", "D"):
+                said.append("its integrity journal is not read: what was written last can be there alone")
             return self._open(_text(segment, "origin"), depth, said)
         if kind == "zero":
             return AlignedZeros(size)
@@ -461,7 +531,11 @@ class Group:
                         "as Linux does")
             return self._area(areas[1], size, depth, said)
         problems = []
-        for n, area in enumerate(areas):
+        order = list(enumerate(areas))
+        if not moving:                  # a copy that was away is older than the others
+            order.sort(key=lambda one: one[1][0] in self.away if one[1][0] in self.meta["physical_volumes"] else
+                       self._on_away(one[1][0]))
+        for n, area in order:
             try:
                 opened = self._area(area, size, depth, said)
             except LvmError as exc:
@@ -470,8 +544,8 @@ class Group:
                     break               # the new place holds whatever was there before, until the move has ended
                 continue
             if n:
-                said.append(f"mirror {name}: read from copy {n + 1}, as the first is not here; parts of it may be "
-                            "older, if the mirror was not in step")
+                said.append(f"mirror {name}: read from copy {n + 1}, as the first is not here or was away; parts "
+                            "of it may be older, if the mirror was not in step")
             elif moving:
                 said.append("it was being moved to another disk (pvmove): read from its old place, as Linux does")
             return opened
@@ -529,6 +603,11 @@ class Group:
         each = size * copies // count if level == 10 else size // data if data > 0 else 0
         for n, (_, image) in enumerate(pairs):
             if n not in supers:
+                continue
+            if level and self._on_away(image):
+                del supers[n]
+                said.append(f"RAID {name}: image {n} is on a physical volume that the group's metadata has as missing: "
+                            "not read")
                 continue
             try:                # the superblock says where its image's data begins: a reshape moves it
                 start = supers[n].data_offset * SECTOR if supers[n] else 0
@@ -626,6 +705,10 @@ class Group:
                 found = ThinPool(self._store(_text(segment, "metadata"), depth, said),
                                  self._open(_text(segment, "pool"), depth, said), said)
                 found.used = self._used
+                number = _number(segment, "transaction_id", 0)
+                if number not in (0, found.transaction, found.transaction + 1):    # one ahead: about to be told to it
+                    said.append(f"the thin pool {pool} is at transaction {found.transaction}, and the group's metadata "
+                                f"has it at {number}: one of the two is older, and Linux does not start it")
                 self._pools[pool] = found
             finally:
                 self._used = before
@@ -1003,6 +1086,7 @@ class ThinPool:
         self.data, self.said, self.blocks = data, said, _Blocks(meta)
         head = self.blocks.superblock(_Blocks.THIN, self.MAGIC, "the thin pool", said)
         flags = struct.unpack_from("<I", head, 4)[0]
+        self.transaction = struct.unpack_from("<Q", head, 48)[0]
         self.mapping, self.devices, sectors, meta_sectors = struct.unpack_from("<QQII", head, 320)
         if not 128 <= sectors <= 1 << 21 or sectors % 128 or meta_sectors != 8:
             raise LvmError(f"the thin pool has blocks of {sectors} sectors")

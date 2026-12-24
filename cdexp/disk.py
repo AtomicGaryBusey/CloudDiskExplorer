@@ -575,7 +575,7 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     An LV in one piece on this PV gets an absolute offset, and the prefetch planners can work on it. Anything else
     (striped, multi-segment, multi-PV, thin, RAID, a snapshot) is read through `lvmread`'s streams.
     """
-    from .lvmread import LvmError, Pv, groups_of
+    from .lvmread import LvmError, Pv, _kind, groups_of
 
     try:
         pv = Pv(pv_fh)
@@ -583,10 +583,7 @@ def _lvm_volumes(pv_fh, pv_offset: int):
         return                              # no LVM label
     groups, alone = groups_of([pv])
     if alone:
-        yield (f"lvm:{pv.id}", None, 0, None,
-               f"a physical volume whose metadata cannot be read: {'; '.join(pv.problems)}" if pv.problems else
-               "a physical volume with no metadata of its own; if its volume group is on other disks, open it with "
-               "vg:DISK1+DISK2" if not pv.areas else "a physical volume that belongs to no volume group")
+        yield f"lvm:{pv.id}", None, 0, None, pv.alone
         return
     vg, = groups
     # Pool-backing claims, taken ONLY from a thin-pool/cache-pool segment that names an LV (never a stray
@@ -596,7 +593,7 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     claims = {}
     for pool_name in vg.lvs:
         for segment in vg.segments(pool_name, quiet=True):
-            kind = segment.get("type")
+            kind = _kind(segment)
             if kind == "thin-pool":
                 pairs = (("metadata", "thin-pool metadata backing"), ("pool", "thin-pool data backing"))
             elif kind == "cache-pool":

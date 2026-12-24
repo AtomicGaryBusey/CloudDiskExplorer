@@ -156,6 +156,23 @@ def test_a_reshape_the_text_does_not_say_rightly_is_refused(env, old, new, why):
         cli.open_any(f"vg:{'+'.join(paths)}#vg0/r")
 
 
+def test_the_volume_behind_a_cache_says_so(env):  # noqa: F811
+    """The disk's own part of a cached volume is listed too; what was written last can be in the cache alone."""
+    got = listed(members(env, "lvm-small-cache")[0])
+    assert "slow is this volume with its cache" in got["lvm:vg0/slow_corig"][1]
+    assert "is this volume with its cache" not in got["lvm:vg0/slow"][1]
+
+
+def test_a_thin_pool_with_an_attribute_in_its_type_still_names_its_parts(env):  # noqa: F811
+    def change(image):
+        assert current(image).count(b'type = "thin-pool"') == 1
+        rewrite(image, current(image).replace(b'type = "thin-pool"', b'type = "thin-pool+ERROR_WHEN_FULL"'), 512)
+
+    got = listed(patched(env, "lvm-small-thin", change))
+    assert "thin-pool data backing" in got["lvm:vg0/pool_tdata"][1]
+    assert "thin-pool metadata backing" in got["lvm:vg0/pool_tmeta"][1]
+
+
 def test_a_volume_with_the_name_of_a_physical_volume(env):  # noqa: F811
     """LVM names the physical volumes of its text pv0, pv1, and a logical volume can be called pv1 too: a place on "pv1"
     is on the physical one. A stripe there read the volume pv1, and the volume pv1 was made of itself."""
@@ -387,7 +404,7 @@ def test_damaged_cache_metadata_is_refused():
     good = CacheStream(origin, blank(head, node(1, 2, [(0, 2)]), array), data, size, [])
     assert good.where == {1: 0} and good.read() == b"o" * 32768 + b"c" * 32768
     twice = summed(struct.pack("<IIIIQ", 0, 8, 2, 8, 2) + struct.pack("<2Q", 1, 1), _Blocks.ARRAY)
-    for blocks in ((b"",), (bytes(4096),), (head,), (head, bytes(4096)), (head, node(1, 1, [(0, 1)])),
+    for blocks in ((b"",), (bytes(4095) + b"\1",), (head,), (head, bytes(4096)), (head, node(1, 1, [(0, 1)])),
                    (head, node(1, 2, [(0, 9)])), (head, node(1, 2, [(0, 2)]), bytes(4096)),
                    (head, node(1, 2, [(0, 2)]), twice)):
         with pytest.raises(LvmError):
@@ -397,7 +414,7 @@ def test_damaged_cache_metadata_is_refused():
         circle.lookup(1, 5)
     lost: list = []
     assert list(circle.items(1, lost)) == [] and "in circles" in lost[0]
-    for bad in (b"", bytes(64), struct.pack("<IIIIQQ", 0x23489321, 1, 4096, 0, 1 << 40, 1).ljust(4096, b"\0"),
+    for bad in (b"", b"\0\0\0\0\1".ljust(64, b"\0"), struct.pack("<IIIIQQ", 0x23489321, 1, 4096, 0, 1 << 40, 1).ljust(4096, b"\0"),
                 struct.pack("<IIIIQQ", 0x23489321, 1, 0, 0, 1, 1).ljust(4096, b"\0")):
         with pytest.raises(LvmError):
             WriteCacheStream(origin, blank(bad), size)

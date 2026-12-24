@@ -927,6 +927,111 @@ def test_a_snapshots_list_is_no_longer_than_the_volume():
         snapshot.read(4096)
 
 
+# ---------------------------------------------------------------- LVM: what Linux would not use, or not so
+
+def both_edited(folder, case: str, *changes: tuple[str, str]) -> list[str]:
+    """`edited` on every disk of the case that has the metadata."""
+    def change(image):
+        text = current(image).decode()
+        for old, new in changes:
+            assert text.count(old) == 1, (old, text.count(old))
+            text = text.replace(old, new)
+        rewrite(image, text.encode(), 512)
+    return [patched_disk(path, change) for path in members(folder, case)]
+
+
+def missing(n: int, folder, case: str) -> tuple[str, str]:
+    """The change that marks physical volume n as missing."""
+    with open(members(folder, case)[0], "rb") as f:
+        text = current(f.read()).decode()
+    part = text[text.index(f"pv{n} {{"):].split("}")[0]
+    return part, part.replace("flags = []", 'flags = ["MISSING"]')
+
+
+def test_a_mirrors_copy_that_was_away_is_read_last(env):
+    """The disk was away while the group changed, so the metadata calls it missing. The mirror was read from it."""
+    case = "lvm-small-names-of-pvs"
+    mirror = ('stripe_count = 1\n\nstripes = [\n"pv1", 4\n]', 'mirror_count = 2\n\nmirrors = [\n"pv0", 0,\n"pv1", 4\n]')
+    change = ("type = \"striped\"\n" + mirror[0], "type = \"mirror\"\n" + mirror[1])
+    got, _ = opened(of("+".join(both_edited(env, case, change)), "tail"))
+    assert got == linux(case, 0)                    # pv0's extent 0 is the volume pv1's data
+    paths = both_edited(env, case, change, missing(0, env, case))
+    got, said = opened(of("+".join(paths), "tail"))
+    assert got == linux(case, 2) and "read from copy 2, as the first is not here or was away" in said
+    got, said = opened(of("+".join(paths), "pv1"))  # nothing else has this one
+    assert got == linux(case, 0) and "pv0 was away when the group was last changed" in said
+
+
+def test_a_raids_image_that_was_away_is_not_read(env):
+    case = "lvm-small-reshape-raid5"
+    paths = both_edited(env, case, missing(0, env, case))
+    got, said = opened(of("+".join(paths), "r"))
+    assert got == linux(case) and "image 0 is on a physical volume that the group's metadata has as missing" in said
+
+
+@pytest.mark.parametrize("ahead, said", [(-1, True), (0, False), (1, False), (2, True), (None, False)])
+def test_a_thin_pool_at_another_transaction_than_the_group_is_said(env, ahead, said):
+    """One of the two is older. Linux, asked in the VM, starts the pool when the group is one ahead (it was about to
+    tell the pool) or has 0, and else not."""
+    case = "lvm-small-thin"
+    with open(members(env, case)[0], "rb") as f:
+        now = int(re.search(rb"transaction_id = (\d+)", current(f.read()))[1])
+    path = edited(env, case, (f"transaction_id = {now}\n", f"transaction_id = {0 if ahead is None else now + ahead}\n"))
+    got, words = opened(of(path, "t"))
+    assert got == linux(case) and ("one of the two is older" in words) == said
+
+
+@pytest.mark.parametrize("mode, said", [('mode = "J"\n', True), ('mode = "B"\n', False), ("", True)])
+def test_an_integrity_journal_that_is_not_read_is_said(env, mode, said):
+    """Asked in the VM: 81 of a volume's blocks were in the journal alone when the plug was pulled."""
+    over = (f'logical_volumes {{\nover {{\nstatus = ["VISIBLE"]\nsegment_count = 1\nsegment1 {{\nstart_extent = 0\n'
+            f'extent_count = 4\ntype = "integrity"\norigin = "lin"\n{mode}meta_dev = "lin"\n}}\n}}\n')
+    path = edited(env, "lvm-small-striped", ("logical_volumes {", over))
+    got, words = opened(of(path, "over"))
+    assert got == linux("lvm-small-striped", 1) and "checksums are not checked" in words
+    assert ("journal is not read: what was written last can be there alone" in words) == said
+
+
+@pytest.mark.parametrize("header, extension, words", [
+    (1, 0, "whose metadata area is marked as not in use; if its volume group is on other disks"),
+    (0, 1, "that is marked as in use and holds no metadata; if its volume group is on other disks"),
+    (0, 0, "that belongs to no volume group")])
+def test_a_disk_whose_metadata_are_elsewhere_is_not_said_to_belong_to_no_group(env, header, extension, words):
+    """`pvchange --metadataignore`: the area still has an old text, and the group's is on its other disks."""
+    def change(image):
+        if not header:
+            struct.pack_into("<QQ", image, PV + 4096 + 40, 0, 0)
+        struct.pack_into("<I", image, PV + 4096 + 60, header)
+        struct.pack_into("<I", image, PV + 4096, _crc(bytes(image[PV + 4100:PV + 4096 + 512])))
+        areas(image, tail=struct.pack("<II", 2, extension) + bytes(8))
+
+    path = patched(env, "lvm-small-snapshot", change)
+    (_, volume), = ((label, vol) for label, vol in listed_as(path).items() if label.startswith("lvm:"))
+    assert words in volume.description
+    with pytest.raises(SystemExit, match=words.split(";")[0]):
+        opened(of(path, "base"))
+
+
+def test_a_metadata_header_of_another_version_is_not_read(env):
+    def change(image):
+        struct.pack_into("<I", image, PV + 4096 + 20, 2)
+        struct.pack_into("<I", image, PV + 4096, _crc(bytes(image[PV + 4100:PV + 4096 + 512])))
+
+    with pytest.raises(SystemExit, match="header is of version 2, which Linux does not read"):
+        opened(of(patched(env, "lvm-small-snapshot", change), "base"))
+
+
+@pytest.mark.parametrize("change, words", [
+    (('extent_count = 9', 'extent_count = 10'), "snap and full have the same extents of physical volume pv0"),
+    (('snap {', 'snap {\nsegment9 {\nstart_extent = 9\nextent_count = 0\n}'), "says that snap has 1 segments, and has 2"),
+])
+def test_metadata_that_linux_refuses_whole_is_said(env, change, words):
+    path = edited(env, "lvm-small-snapshot", change)
+    got, said = opened(of(path, "base"))
+    assert got == linux("lvm-small-snapshot") and words in said and "Linux does not use such metadata" in said
+    assert "Linux does not use" not in opened(of(members(env, "lvm-small-snapshot")[0], "base"))[1]
+
+
 def blank(data: bytes):
     fh = io.BytesIO(data)
     fh.size = len(data)

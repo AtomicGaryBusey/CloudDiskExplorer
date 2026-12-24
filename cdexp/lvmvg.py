@@ -146,8 +146,7 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         raise LvmError("; ".join(["no LVM physical volume found in the given disks", *locked]))
     groups, alone = groups_of(pvs)
     if not groups:
-        raise LvmError("; ".join(f"disk {pv.given}: " + ("; ".join(pv.problems) or "a physical volume with no metadata "
-                                 "of its own") for pv in alone) + "".join(f"; {why}" for why in unread))
+        raise LvmError("; ".join(f"disk {pv.given}: {pv.alone}" for pv in alone) + "".join(f"; {why}" for why in unread))
     names = ", ".join(sorted(group.name for group in groups))
     if want_vg:
         groups = [group for group in groups if want_vg in (group.name, group.id)]
@@ -168,19 +167,20 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
             raise LvmError(f"no logical volume {want_lv!r} in volume group {vg.name!r} (have: {', '.join(vg.lvs)})")
         chosen = want_lv
     else:
-        openable = []
+        openable, others = [], []
         for lv_name in vg.lvs:
             if not vg.visible(lv_name):
                 continue
             try:
                 vg.open(lv_name)
             except LvmError:
+                others.append(lv_name)
                 continue
             openable.append(lv_name)
         if len(openable) == 1:
             chosen = openable[0]
         else:
-            listed = ", ".join(openable) or "none"
+            listed = ", ".join(openable) or "none of them opens: " + ", ".join(others)
             raise LvmError(f"volume group {vg.name!r} has several logical volumes ({listed}); choose one with "
                            f"vg:...#{vg.name}/LV")
 
@@ -191,6 +191,8 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         raise LvmError("; ".join([f"{vg.name}/{chosen}: {exc}{hint}", *locked])) from exc
     disk = LvmDisk(vg, stream, f"{vg.name}/{chosen}")
     missing = vg.cut_short()
+    if not want_lv and others:
+        said.append(f"chosen as the only volume of the group that opens: {', '.join(others)} did not")
     disk.said = vg.said + said + ([missing] if missing else []) + unread
     disk._kept = kept
     disk._stats_source = first_disk
