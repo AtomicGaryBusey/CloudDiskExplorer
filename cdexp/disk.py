@@ -1595,7 +1595,8 @@ def check_luks_header(fh) -> None:
     sizes = []
     if first is not None:
         sizes.append(size_at(0))
-        if second is not None and second != sizes[0]:   # dissect would read by that one, wherever it is
+        # dissect would read by the second one, wherever it is
+        if second is not None and second != sizes[0] and sizes[0] in LUKS2_HEADER_SIZES:
             raise UnlockError(f"a second LUKS2 header is at byte {second}, and the first one says that its own is at "
                               f"byte {sizes[0]}: left from an earlier use, or crafted. Not read")
         # dissect reads the second header where the first one's area ends, also when its magic number is not there
