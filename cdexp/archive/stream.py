@@ -22,6 +22,7 @@ import zlib
 
 from .. import seeking
 from ..blob import FAILED_REQUESTS
+from ..unread import unanswered
 
 _progress = threading.local()   # this thread's hook for long decompressions (progress_hook)
 PROGRESS_EVERY = 1 << 30        # output bytes between calls of the hook
@@ -465,6 +466,14 @@ class Decompressed(io.RawIOBase):
         return live
 
     def _produce(self, state: _State, limit: int) -> bytes:
+        try:
+            return self._step(state, limit)
+        except OSError as exc:
+            if unanswered(exc) is not None:     # the decompressor may be past what was given out: begun again from the
+                self._live = None               # last checkpoint, or the next read takes sound data for damaged
+            raise
+
+    def _step(self, state: _State, limit: int) -> bytes:
         dec = state.dec
         data = b""
         if dec.needs_input:
