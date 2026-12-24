@@ -279,3 +279,26 @@ def test_the_api_finds_by_type_and_says_what_it_read(server, fat_image):
     assert server.json("GET", vol_url("t", label, "find", type="image")) == []
     response, data = server.request("GET", vol_url("t", label, "find", type="pictures"))
     assert response.status == 400 and b"no type" in data
+
+
+def test_a_find_by_type_ends_when_the_source_is_gone_and_goes_on_past_a_damaged_file(monkeypatch):
+    """Every file after it would fail alike: "could not be read" of each would pass for damage in the image."""
+    from cdexp import files
+    from cdexp.blob import RemoteError
+
+    rows = [{"kind": "file", "size": 9, "name": n, "deleted": 0} for n in ("a", "b", "c")]
+
+    def opening(error):
+        def open_entry(volume, row):
+            if row["name"] == "b":
+                raise error
+            return io.BytesIO(b"GIF89a..;"), None, None
+        return open_entry
+
+    gif = filetype.wanted_types(["gif"])
+    monkeypatch.setattr(files, "open_entry", opening(OSError("a damaged sector")))
+    kept, counts = files.by_type(None, rows, gif)
+    assert sorted(kept) == [0, 2] and counts["unread"] == 1
+    monkeypatch.setattr(files, "open_entry", opening(RemoteError("no answer")))
+    with pytest.raises(RemoteError):
+        files.by_type(None, rows, gif)

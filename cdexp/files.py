@@ -1670,6 +1670,7 @@ def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> t
     counts: read, matched, unread (could not be opened or read), empty, unrecognized (read, of no type known here),
     not_reached (files past a bound, not read), deleted (matches that are deleted entries)."""
     from . import filetype
+    from .unread import unanswered
 
     counts = dict.fromkeys(("read", "matched", "unread", "empty", "unrecognized", "not_reached", "deleted"), 0)
     kept: dict = {}
@@ -1692,7 +1693,9 @@ def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> t
             if not read(0, 1):
                 raise OSError("no bytes")
             found = filetype.identify(read, row["size"])
-        except Exception:       # noqa: BLE001 - one unreadable file is counted and said, never an end to the search
+        except Exception as exc:    # noqa: BLE001 - one unreadable file is counted and said, never an end to the search
+            if unanswered(exc) is not None:         # but the source is gone: every other file would fail like it
+                raise
             counts["unread"] += 1
             continue
         counts["read"] += 1

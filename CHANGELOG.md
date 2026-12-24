@@ -137,6 +137,22 @@ to 10 and Server, and logs of a running computer, were not compared.
   case record no longer marks a view of one as complete.
 - **Fixed:** a range past what is there of a cut `.gz` ends with an error.
 
+### Deleted ext files by file, account changes in the logs, and finding files by content (2026-12-23)
+
+- **Fixed, can affect results:** `ext-deleted` could take a journal copy of another file that had the same inode number for the
+  file's own. Each row is one file now: `file_key`, `file_key_note` and `file_copies` tell them apart, and the summary counts
+  rows, files and inode numbers.
+- **Added:** `accounts` on Linux links each account, removed account and changed group to the lines of `auth.log` and `secure`
+  that record it (file, line, time, and why it is linked). Names that only the logs hold are listed, and it says how far back the
+  logs go. No line is quoted, so no password or hash is shown.
+- **Added:** `find --type image` (or `pdf`, `archive`, `document`, ...) finds files by their contents, whatever they are named.
+- **Added:** `zipscan` gives each offset from the start of the volume too, and says what every offset counts from.
+
+### ReFS files deleted within the metadata log (2026-12-23)
+
+- **Fixed, can hide evidence:** files and folders deleted within ReFS's metadata log, with no copy left in the volume's tables, are
+  listed under `/$LogOnly` as deleted, with the times and size the log gives. ReFS volumes are indexed again.
+
 ### LVM and Linux RAID (2026-12-23)
 
 - **Known fault, can affect results:** LVM snapshots, striped volumes and thin volumes can be read wrong, with no warning. So can
