@@ -102,8 +102,10 @@ def check_i30(volume, disk, index_db, directories: list[int], paths: dict[int, s
             log(f"prefetching the $I30 indexes of {len(directories)} directories "
                 f"({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
             disk.prefetch_ranges(ranges)
+    # with `exact`, so that a time past 2262 (or before 1677) is compared as recorded, not rounded: rounded, it never
+    # matched its $I30 entry, and NTFS's own write read as one made outside NTFS
     times = {row["ref"]: (row["btime"], row["mtime"]) for row in index_db.execute(
-        "SELECT ref, btime, mtime FROM entries WHERE deleted = 0 AND ref IS NOT NULL")}
+        "SELECT ref, btime, mtime, exact FROM entries WHERE deleted = 0 AND ref IS NOT NULL")}
     entries = skipped = 0
     for seg in directories:
         try:
@@ -156,13 +158,13 @@ def check_records(index_db, wanted: set | None, paths: dict[int, str]) -> Report
     report = Report()
     checked = 0
     keys = ("btime", "mtime", "ctime", "atime", "fn_btime", "fn_mtime", "fn_ctime", "fn_atime")
-    for row in index_db.execute(f"SELECT ref, {', '.join(keys)} FROM entries WHERE deleted = 0 AND kind = 'file' "
-                                f"AND ref IS NOT NULL AND fn_btime IS NOT NULL"):
+    for row in index_db.execute(f"SELECT ref, {', '.join(keys)}, exact FROM entries WHERE deleted = 0 AND "
+                                f"kind = 'file' AND ref IS NOT NULL AND fn_btime IS NOT NULL"):   # exact: as above
         segment = _seg(row[0])
         if segment < METAFILES or wanted is not None and segment not in wanted and row[0] not in wanted:
             continue
         checked += 1
-        times = [int(t) if t is not None else None for t in row[1:]]
+        times = [int(t) if t is not None else None for t in row[1:1 + len(keys)]]
         if None not in times and all(precision(t) == "whole second" for t in times):
             report.findings.append(Finding(
                 "records", segment, paths.get(row[0], paths.get(segment, f"@{segment}")),

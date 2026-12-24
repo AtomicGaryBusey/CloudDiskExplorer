@@ -139,7 +139,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                 {viewed.recovery && (viewed.recovery === "unknown" || viewed.recovery.inUse > 0) && (
                   <span data-testid="viewer-recovery" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
                     {viewed.recovery === "unknown"
-                      ? "Deleted file: whether its clusters are in use again is not known, so this may be a later file's data."
+                      ? "Deleted file: whether its clusters still hold its own bytes is not known, so this may be a later file's data."
                       : `Deleted file: ${viewed.recovery.inUse} of its ${viewed.recovery.clusters} clusters are in use again, so this is most likely a later file's data, in whole or in part.`}
                   </span>
                 )}

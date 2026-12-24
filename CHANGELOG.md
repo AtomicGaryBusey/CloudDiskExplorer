@@ -41,6 +41,7 @@ volume tried. These volumes are indexed again when next opened.
 - **Fixed, can hide evidence:** files named `.` or `..`, and second entries of one name, are listed with a note on UDF, JFFS2,
   ReiserFS, EROFS, F2FS and QNX.
 - **Fixed:** these readers bound repeated blocks, long paths and shared runs, and say when a limit is reached.
+- **Fixed:** on QNX and JFFS2, a folder still in use is no longer listed as deleted because a deleted folder names it too.
 
 ### Wrong clocks (2026-12-23)
 
@@ -62,8 +63,37 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### FAT, exFAT, HFS+, APFS and ISO against the systems that write them (2026-12-23)
+
+- **Fixed, can hide evidence:** on FAT, a folder still in use was left out with all it held when a deleted entry named the same
+  first cluster. Every earlier version has this fault, v0.1.0 included. FAT volumes are indexed again when next opened.
+- **Fixed, can affect results:** an ISO 9660 image cut short listed a file past its end with the size left of it, and hashed it
+  with no warning. The file keeps its recorded size, and reading it is an error.
+- **Fixed, can affect results:** `owner` no longer names blocks as belonging to a short ext symbolic link or an inline file.
+- **Fixed:** APFS times before 1970 were shown as after 2262.
+- **Fixed:** some files of an HFS+ volume's root folder were listed but could not be read.
+- **Fixed:** an ISO image written by macOS opens when a name in it has an odd version number.
+- **Added:** a deleted FAT or exFAT file says when another deleted entry claims the same clusters, as its contents may be that
+  file's. Not every such file can be told: one written over by a file whose own entry is gone carries the general caution only.
+- **Added:** HFS+ files list their Finder information and the date they were added to their folder. A hard link in a tar or
+  RAR archive says when its member is stored after it.
+
+### Reused MFT records, and numbers past 64 bits (2026-12-23)
+
+- **Fixed, can affect results:** `logfile` no longer gives a row from before an MFT record's reuse the folder that has the
+  record now. Its path begins with `@RECORD`, as the earlier folder is not known.
+- **Fixed, can affect results:** `check-times` compares times outside 1677 to 2262 as recorded. A file dated 9999-12-31 was said
+  to have been changed outside NTFS.
+- **Fixed, can affect results:** on ReFS, `mlog` lists a file whose delete had to wait (open in a program, most likely) as
+  deleted. It was "name removed", after a second "create" that never happened.
+- **Fixed:** a ReFS folder ID past 2^63 (a crafted one) no longer ends `mlog`, and `journal` gives the paths below it.
+
 ### The Explorer tree and the systemd journal in the browser (2026-12-23)
 
+- **Added:** Compare shows what hashing would read before it is run, and takes a largest file size. Check image can check a
+  sample of the chunks.
+- **Added:** ten more analyses offer correcting times by the logged clock changes, among them the change journal, event logs,
+  shortcuts and Prefetch.
 - **Added:** the systemd journal is in the Analyze menu, under Linux, with the command's options.
 - **Fixed:** Enter on a disk or a volume in the Explorer tree opens its tab, as a click does.
 - **Fixed:** a menu entry in the Explorer tree no longer also clicks its row: "Open in new tab" on a volume opened two tabs.
