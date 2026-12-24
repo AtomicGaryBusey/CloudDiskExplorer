@@ -406,7 +406,8 @@ text) had these already. Left:
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
 - [ ] Windows: make the git time limit hold with Git for Windows' `cmd\git.exe`, which starts a second git.
-- [ ] Damaged FAT: `cat` and export say when a file was read through the second FAT (only the index build counts it).
+- [ ] Damaged FAT: (done 2026-12-24: `cat`, export, the API's download) say when a file was read through the second FAT; the
+  GUI's viewer, `hash` and `stat` do not yet, nor is it said of a folder whose own chain was.
 - [ ] fatcheck and exfatcheck go on past a FAT, folder or bitmap that cannot be read.
 - [ ] A folder's sector of zeros where it could also end is not said to be damage; check-volume shows the lost clusters.
 - [ ] Damaged areas in the other readers: F2FS, ReiserFS, EROFS, JFFS2, then UDF, QNX, UFS, ZFS, HFS+, APFS, ISO.

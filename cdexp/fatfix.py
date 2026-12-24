@@ -108,6 +108,18 @@ class FatTable:
         return data
 
 
+def from_second(fat, cluster: int) -> bool:
+    """Whether the entry of `cluster`, once read, was the second FAT's: the first's leads nowhere, or lies in a sector
+    of it that cannot be read."""
+    if cluster in getattr(fat, "cdexp_from_second", ()):
+        return True
+    bad = getattr(fat.fh, "bad", None)
+    if not bad:
+        return False
+    at = cluster * fat.bits_per_entry // 8
+    return at // SECTOR in bad or (at + (3 if fat.bits_per_entry == 32 else 1)) // SECTOR in bad
+
+
 def folder_runs(fs, cluster: int) -> tuple[list[tuple[int, int]], str | None]:
     """((cluster - 2, count) of a folder's clusters, why there may be more): a chain that breaks gives the clusters
     before the break and the one whose entry is broken, which is still the folder's."""

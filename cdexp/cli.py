@@ -5569,6 +5569,8 @@ def cmd_cat(args):
     out.flush()
     _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute",
                   zeros)
+    if second := files.second_fat_said(session.volume, entry):
+        log(f"  note: {_printable(entry['path'])}: {second}")
     log(str(session.disk.stats))
     session.close()
 

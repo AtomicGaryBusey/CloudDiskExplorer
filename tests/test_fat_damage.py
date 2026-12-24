@@ -8,10 +8,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from cdexp import damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix, files, index as indexmod
+from cdexp import cli, damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix, files, index as indexmod
 from cdexp.blob import RemoteError
 from cdexp.disk import SubFile, volumes
 from cdexp.index import build_index
+from test_gui import env, server, vol_url  # noqa: F401
 from test_ntfs_damage import FIXTURES, OPEN, BadDisk, closed  # noqa: F401
 
 AT = 512                                # fat32-names' partition; a cluster is a sector, the FATs 630 each from 32
@@ -133,6 +134,51 @@ def test_the_second_fat_is_read_where_the_first_is_damaged(tmp_path, how):
         assert files.open_entry(volume, rows["/BIG/F61"])[0].read() == b"a" * 512 + b"b" * 488
         assert ("the second FAT's were used" in said) == (sector == 0)
         assert volume.fs.fat.cdexp_from_second
+
+
+@pytest.mark.parametrize("how", HOW)
+def test_a_file_read_through_the_second_fat_says_so(tmp_path, how):
+    """F61's one link is in the FAT's sector 1; the entry of its last cluster (sector 2) is not needed to read it, and
+    sector 0 holds other chains."""
+    for sector, found in ((None, None), (0, None), (1, (1, 1)), (2, None)):
+        data = _fat32()
+        disk = BadDisk(bytes(data)) if sector is None else _damaged(data, FAT1 + sector * 512, how)
+        volume, rows, _, _ = _built(disk, tmp_path)
+        out = io.BytesIO()
+        got = files.extract(volume, disk, rows["/BIG/F61"], out)
+        assert out.getvalue() == b"a" * 512 + b"b" * 488
+        assert volume.fs.fat.link(300) >= 0x0FFFFFF8            # looked up for another reason: still not this file's need
+        assert files.second_fat(volume, rows["/BIG/F61"]) == found, sector
+        assert ("1 of the 1 links of this file's cluster chain" in got["notes"]) == bool(found) and not got["not_whole"]
+        assert files.second_fat(volume, rows["/BIG/F13"]) is None and files.second_fat(volume, rows["/BIG"]) is None
+
+
+def test_the_entry_of_a_fat12_cluster_can_lie_in_two_sectors():
+    fat = SimpleNamespace(bits_per_entry=12, cdexp_from_second={7}, fh=SimpleNamespace(bad={1}))
+    assert [n for n in (7, 340, 341, 342, 682, 683) if fatfix.from_second(fat, n)] == [7, 341, 342, 682]
+    fat = SimpleNamespace(bits_per_entry=32, cdexp_from_second=set(), fh=SimpleNamespace(bad={1}))
+    assert [n for n in (127, 128, 255, 256) if fatfix.from_second(fat, n)] == [128, 255]
+
+
+def test_cat_and_a_download_say_the_second_fat_was_read(server, env, capsysbinary):  # noqa: F811
+    data = _fat32()
+    data[FAT1 + 512:FAT1 + 1024] = bytes(512)
+    image = env / "damaged.img"
+    image.write_bytes(data)
+    cli.main(["cat", str(image), "/BIG/F61"])
+    out, err = capsysbinary.readouterr()
+    assert out == b"a" * 512 + b"b" * 488
+    assert b"/BIG/F61: the first FAT is damaged at 1 of the 1 links of this file's cluster chain" in err
+    server.json("POST", "/api/disks", {"name": "t", "url": str(image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    told = {}
+    for name in ("F61", "F13"):
+        response, body = server.request("GET", vol_url("t", label, "download", path=f"/BIG/{name}"))[:2]
+        told[name] = response
+    assert body == b""
+    assert told["F61"].getheader("X-Cdexp-Second-Fat") == "1 1" and told["F13"].getheader("X-Cdexp-Second-Fat") is None
 
 
 def test_the_second_fat_is_not_read_where_it_is_not_kept_the_same(tmp_path):

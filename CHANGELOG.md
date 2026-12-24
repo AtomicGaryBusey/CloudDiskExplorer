@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A FAT file that was read through the second FAT says so (2026-12-24)
+
+- **Added:** where the first FAT is damaged, cdexp follows a file's cluster chain in the second. Only the index build said so, and
+  only as a count. Now `cat` says it of the file on its error output, an export says it in the manifest's `notes`, and a download
+  from the GUI's API has the header `X-Cdexp-Second-Fat` (feature `second-fat-said`), each with how many of the chain's links it was.
+
 ### Windows ARM64: the hashes of disks and files are Windows' own where that is faster (2026-12-24)
 
 - **Changed, no digest changes:** on Windows ARM64 the hashes of whole disks, files, exports and manifests are computed by
