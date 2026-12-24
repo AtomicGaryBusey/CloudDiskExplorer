@@ -105,3 +105,11 @@ def test_a_file_whose_inode_was_cleared_is_read_at_the_size_the_journal_gives(mo
     session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fh=io.BytesIO(DOC)))
     found, = ops.run_doc_meta(session, types.SimpleNamespace(path=None, recovered=True), lambda m: None).rows
     assert (found["file"], found["company"], found["recovery"]) == ("/a.docx", "company", "recoverable")
+
+
+def test_a_recovery_with_bytes_missing_says_so_beside_its_own_words():
+    assert ops._recovery_caution("ext-deleted", {"recovery": "partly", "runs_complete": False, "unread_bytes": 512}) == \
+        "partly; its data runs do not cover the whole file; 512 of its bytes lie in sectors the image's acquisition could " \
+        "not read (zeros in the image)"
+    assert ops._recovery_caution("fat-orphans", {"contents": "assumed", "end_check": "ends early"}) == "assumed; ends early"
+    assert ops._recovery_caution("udf-history", {"contents": None, "runs_complete": True}) is None

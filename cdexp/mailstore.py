@@ -113,6 +113,8 @@ def _cut_store(data: bytes) -> str | None:
         return None
     return (f"cut short, not the whole file: its header gives {whole} bytes, and {len(data)} are here, so messages, or "
             f"parts of those listed, may be missing")
+
+
 MAX_RECIPIENTS = 200           # listed per message
 PREVIEW = 300                  # characters of the body's text shown (at most; cut at a word, then "…")
 MAX_BODY = 1 << 20             # characters of a body's text returned when the bodies are asked for
