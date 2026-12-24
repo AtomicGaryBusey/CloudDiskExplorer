@@ -52,7 +52,17 @@ class Result:
 
     def render(self, fmt: str, rows: Iterable[dict] | None = None) -> Iterator[str]:
         chunks = self.renderers[fmt](self.rows if rows is None else rows, self.summary)
-        return chunks if fmt not in TEXT_FORMATS else self._said(chunks)
+        return self._whole(chunks) if fmt not in TEXT_FORMATS else self._said(chunks)
+
+    def _whole(self, chunks: Iterator[str]) -> Iterator[str]:
+        """A format for programs. One that is of the whole (journal --summary's object) does not exist when the run was
+        ended early: that is the source's error."""
+        try:
+            yield from chunks
+        except KeyError:
+            if self.account is None or not self.account.stopped or self.account.first is None:
+                raise
+            raise self.account.first from None
 
     def _said(self, chunks: Iterator[str]) -> Iterator[str]:
         """A report for people with the note of what the disk's source did not give: before the rest when it is known by

@@ -677,6 +677,25 @@ def test_a_report_for_people_has_the_note_too(failing):
     assert "".join(run(False).render("csv")) == "{'n': 1}"
 
 
+def test_an_object_of_the_whole_is_not_made_of_a_part(failing):
+    """journal --summary --format json ended with KeyError: 'report'."""
+    def as_json(rows, summary):
+        yield json.dumps({"rows": len(list(rows)), "told": summary["told at the end"]})
+
+    @account.analysis
+    def run():
+        def rows():
+            yield {"n": 1}
+            disk.SubFile(failing, 0, 4096).read(512)
+        return ops.Result("test", [("n", "n")], rows(), {"json": as_json})
+    failing.bad = [(0, 512)]
+    with pytest.raises(KeyError):           # a mistake in cdexp stays one
+        "".join(ops.Result("test", [("n", "n")], [], {"json": as_json}).render("json"))
+    failing.there = False
+    with pytest.raises(OSError, match="Stale file handle"):
+        "".join(run().render("json"))
+
+
 def test_a_bad_place_among_what_is_fetched_ahead_costs_nothing(source):
     """It ended the analysis (index-slack's $MFT, a packet capture) before one byte that could be read was read."""
     far = blob.RemoteDisk(source.url, memory_pages=256)
