@@ -403,9 +403,9 @@ def test_many_changes_over_many_boots_are_linear(monkeypatch, shape):
 
 
 def test_the_latest_time_before_a_record_inserts_nothing_into_a_long_list():
-    """200,000 times in falling order: a sorted list with each put at its front moved 160 GB. A clock, as the moving is
-    inside one call; well under 2 s now."""
-    count = 200_000
+    """400,000 times in falling order: a sorted list with each put at its front moves 640 GB, about half a minute. A clock,
+    as the moving is inside one call; well under 2 s now."""
+    count = 400_000
     found = [(n, count - n) for n in range(count)]
     began = time.process_time()
     assert winruns._latest_before(found, [(count, count, None), (count, count, count), (1, count, None), (0, count, None),
