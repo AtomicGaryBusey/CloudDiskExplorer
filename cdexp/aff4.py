@@ -52,8 +52,7 @@ import zlib
 from collections import OrderedDict
 from urllib.parse import unquote
 
-from . import bulkhash
-from . import seeking
+from . import bulkhash, neverread, seeking
 from .unread import answered
 
 AFF4 = "http://aff4.org/Schema#"
@@ -1065,6 +1064,7 @@ class Aff4Disk(_Streams, io.RawIOBase):
     def readinto(self, buffer):
         want = min(len(buffer), max(0, self.size - self.pos))
         data = self.read_at(self.pos, want) if want else b""
+        neverread.note(self, self.pos, len(data))
         buffer[:len(data)] = data
         self.pos += len(data)
         return len(data)

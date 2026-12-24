@@ -38,7 +38,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import bounded
+from . import bounded, neverread
 from .blob import RemoteError
 from . import seeking
 from .unread import answered
@@ -455,7 +455,7 @@ class EwfDisk(io.RawIOBase):
                 elif kind in ("table", "table2"):
                     pending.append((kind, section))
                 elif kind == "error2":
-                    errors = _error2(fh, section)
+                    errors = sorted({*errors, *_error2(fh, section)})     # a set can have one in several segments
                 elif kind == "ltree" and magic == LOGICAL:
                     if ltree is not None:
                         raise EwfError("the L01 has two ltree sections")
@@ -566,6 +566,7 @@ class EwfDisk(io.RawIOBase):
             if not data:
                 break
             out += data
+        neverread.note(self, offset, len(out))
         return bytes(out)
 
     def chunk_data(self, i: int) -> bytes:
@@ -647,6 +648,7 @@ class EwfDisk(io.RawIOBase):
             n = min(want - done, len(data) - inside)
             buffer[done:done + n] = data[inside:inside + n]
             done += n
+        neverread.note(self, self.pos, done)
         self.pos += done
         return done
 

@@ -333,7 +333,7 @@ def test_whether_a_folder_that_lists_nothing_is_empty_is_read_from_its_entries(t
     assert said(gone + bytes(size - 96)).startswith("it is not empty: its first 4096 bytes hold 3 entries before the end")
     assert said((b"\x05" + bytes(31)) * 128).startswith("it is not empty: its first 4096 bytes hold 128 entries, none")
     assert "past the end of the image" in said(bytes(100))
-    unread = said(bytes(size), unread=lambda offset, length: [(offset // 512 + 1, 1)])
+    unread = said(bytes(size), unread=lambda offset, length: [(at // 512 + 1, 1)])
     assert unread.startswith("whether it is empty is not known") and "acquisition could not read" in unread
     assert said(bytes(size), unread=lambda offset, length: []).startswith("it is empty")
     assert said(bytes(size), deleted=1) is None

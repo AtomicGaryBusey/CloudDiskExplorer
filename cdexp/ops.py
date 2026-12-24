@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import account, cli, private, rawread, registry
+from . import account, cli, neverread, private, rawread, registry
 from .winpath import exists, io_path, sqlite_path
 
 TEXT_FORMATS = ("txt",)         # those with a place for a sentence: the rows of CSV and JSON stay as they are
@@ -1019,23 +1019,8 @@ UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "ea
 def unread_ranges(disk, offset: int, length: int) -> list[tuple[int, int]] | None:
     """The byte ranges (offset, length) of the disk's [offset, offset + length) that its image says the acquisition
     could not read, in order and joined; None when the image keeps no such record (a raw image)."""
-    unread = getattr(disk, "unread_sectors", None)
-    sector = getattr(disk, "sector_size", None) or getattr(getattr(getattr(disk, "evidence", None), "media", None),
-                                                           "bytes_per_sector", None)
-    if unread is None or not isinstance(sector, int) or sector <= 0:
-        return None
-    if length <= 0:
-        return []
-    found: list = []
-    for first, count in sorted(set(unread(offset, length))):
-        start, end = max(first * sector, offset), min((first + count) * sector, offset + length)
-        if end <= start:
-            continue
-        if found and start <= found[-1][1]:
-            found[-1][1] = max(found[-1][1], end)
-        else:
-            found.append([start, end])
-    return [(start, end - start) for start, end in found]
+    record = neverread.recorded(disk)
+    return None if record is None else list(record.within(offset, length))
 
 
 def _counting_unread(session, result, rows):
@@ -1058,29 +1043,14 @@ def unread_in_runs(session, runs) -> int | None:
     A recovered file's row said its runs were complete and gave a hash, with nothing on whether the hash is of such
     zeros (the cdexp MCP server's round r1113, the Data Leakage case's rm3)."""
     disk, volume = getattr(session, "disk", None), getattr(session, "volume", None)
-    unread = getattr(disk, "unread_sectors", None)
-    if unread is None or not getattr(volume, "is_contiguous", False):
+    record = neverread.recorded(disk)
+    if record is None or not getattr(volume, "is_contiguous", False):
         return None
-    sector = getattr(disk, "sector_size", None) or getattr(getattr(getattr(disk, "evidence", None), "media", None),
-                                                           "bytes_per_sector", None)
-    if not isinstance(sector, int) or sector <= 0:
-        return None
-    total = 0
     try:
-        for offset, length in runs:
-            if offset is None or length <= 0:
-                continue
-            lo, hi = volume.offset + offset, volume.offset + offset + length
-            spans = sorted({(first * sector, (first + count) * sector) for first, count in unread(lo, length)})
-            reached = lo
-            for start, end in spans:
-                start, end = max(start, reached), min(end, hi)
-                if end > start:
-                    total += end - start
-                    reached = end
+        return sum(n for offset, length in runs if offset is not None
+                   for _, n in record.within(volume.offset + offset, length))
     except Exception:
         return None
-    return total
 
 
 MAX_UDF_VERSIONS_SAID = 32
@@ -1221,7 +1191,7 @@ TM_XATTRS = {"com.apple.system.Security", "com.apple.timemachine.private.directo
 TM_TIME_SLACK = 2000   # ns
 
 
-DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted")
+DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted", "undetermined")
 DIFF_FOLDER_DEPTH = 3       # levels below the root compared that diff's by-folder summary groups changes at
 MAX_DIFF_FOLDERS = 100      # folders the summary lists, those with the most changes first
 # diff --hash-estimate: what --hash would read under each maximum size, for the volumes and each image inside them

@@ -3331,6 +3331,10 @@ def cmd_stat(args):
             valid = None
         if valid is not None and row["size"] and valid < row["size"]:
             fields.append(("valid data length", f"{valid} (bytes past it read as zeros; `cat --raw` shows the disk)"))
+    from . import neverread
+
+    for name, gap in neverread.of_entry(session.volume, session.disk, row):
+        fields.append((f"not read (stream {name})" if name else "not read", gap.said() if gap else neverread.NOT_KNOWN))
     tag = row["reparse_tag"] if "reparse_tag" in row.keys() else None
     if tag is not None:
         from .mftfast import REPARSE_NAMES
@@ -4876,9 +4880,12 @@ def _bookmark_item(args) -> dict:
     if args.hash:
         if row["kind"] != "file":
             raise SystemExit(f"{args.path} is a {row['kind']}: only a file's contents are hashed")
-        from . import files
+        from . import files, neverread
 
-        sha256 = case.sha256_of(files.open_entry(session.volume, row)[0])
+        try:
+            sha256 = neverread.hash_of(session.volume, session.disk, row)
+        except files.NeverRead as exc:
+            raise SystemExit(f"{_printable(args.path)}: {exc}") from None
         doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256")
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
@@ -5568,14 +5575,16 @@ def cmd_cat(args):
         whole = attribute.seek(0, 2)
         getattr(attribute, "close", lambda: None)()
     start, length = _cat_range(args, whole)
-    from . import onlyzeros
+    from . import neverread, onlyzeros
 
     zeros = onlyzeros.of_entry(session.volume, entry, ads) if (start, length) == (0, None) and attr_type is None and \
         not args.raw and not args.before_recall else None
+    look = neverread.Look(session.volume, session.disk, entry, ads, size, attr_type, start, length, args.raw,
+                          args.before_recall)
     try:
         chunks = files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type, raw=args.raw,
                               before_recall=args.before_recall, start=start, length=length)
-        for data in onlyzeros.passing(chunks, zeros):
+        for data in onlyzeros.passing(look.over(chunks), zeros):
             out.write(data)
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
@@ -5589,6 +5598,8 @@ def cmd_cat(args):
                   zeros)
     if second := files.second_fat_said(session.volume, entry):
         log(f"  note: {_printable(entry['path'])}: {second}")
+    if look.gap:
+        log(f"warning: {_printable(args.path)}: {look.gap.said()}")
     log(str(session.disk.stats))
     session.close()
 
@@ -8294,7 +8305,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="compare from this folder of volume a (a Time Machine backup's own dated folder is found "
                         "by itself; e.g. /2026-10-20-165427.backup/Data against a Mac's live Data volume)")
     p.add_argument("--root-b", metavar="FOLDER", help="compare from this folder of volume b")
-    p.add_argument("--only", action="append", choices=["added", "removed", "modified", "moved", "deleted"])
+    p.add_argument("--only", action="append", choices=["added", "removed", "modified", "moved", "deleted", "undetermined"])
     p.add_argument("--under", metavar="PATH", help="only entries inside this folder (relative to the folders compared)")
     p.add_argument("--exclude", action="append", metavar="PATTERN",
                    help="leave out entries whose whole path matches (* and ?; repeatable), as find's --exclude")

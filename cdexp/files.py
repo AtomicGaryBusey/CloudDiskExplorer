@@ -18,7 +18,7 @@ from . import bulkhash
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
 from .winpath import LONG_PATH, _extended, io_path, sqlite_path, sqlite_uri  # noqa: F401 (re-exported)
-from . import account, private, rawread, seeking, sparse, unread
+from . import account, neverread, private, rawread, seeking, sparse, unread
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -32,6 +32,10 @@ class ShortRead(ContentsUnavailable):
     """The data ended before the file's size: the image is cut short, or the file's runs point past its end.
 
     Raised at the end of stream(), so a partial copy is never reported (or hashed) as the whole file."""
+
+
+class NeverRead(Exception):
+    """A file partly on sectors its image's acquisition could not read (neverread.py), where only the whole will do."""
 
 
 class CutShort(ShortRead):
@@ -905,7 +909,13 @@ def _exfat_by_path(fs, entry):
 
 def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
     """Absolute disk ranges backing file bytes [start, end), to fetch ahead."""
-    at = getattr(volume, "fetch_at", volume.offset)
+    for _, at, length in _placed_ranges(getattr(volume, "fetch_at", volume.offset), runs, unit, start, end):
+        yield at, length
+
+
+def _placed_ranges(at: int | None, runs, unit: int, start: int, end: int):
+    """(offset in the file, absolute disk offset, length) of what backs file bytes [start, end), of a volume that
+    starts at `at`."""
     if at is None:
         return
     position = 0
@@ -916,7 +926,7 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
         if lcn is None or run_end <= start or run_start >= end:
             continue
         lo, hi = max(start, run_start), min(end, run_end)
-        yield at + lcn * unit + (lo - run_start), hi - lo
+        yield lo, at + lcn * unit + (lo - run_start), hi - lo
 
 
 def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
@@ -1013,16 +1023,35 @@ def fetch_ranges(volume: Volume, entry) -> list[tuple[int, int]] | None:
     its bytes are in its own record, read with it; None where the ranges are not known (a reader that gives no runs, a
     volume not on the disk in one piece, contents that cannot be opened). An archive's members are not opened, as
     opening one can decompress it: only a ZIP's and a plain tar's are known (ArchiveFS.placed)."""
-    size = entry["size"] or 0
-    if not size:
-        return []
+    found = placed(volume, entry)
+    return None if found is None else [(at, length) for _, at, length in found[0]]
+
+
+# File systems whose readers give a file's holes among its runs, so a run's place in the list is its place in the file.
+# The others leave holes out.
+_RUNS_WITH_HOLES = {"ntfs", "ext", "xfs", "fat", "exfat"}
+
+
+def placed(volume: Volume, entry, stream: str = "", size: int | None = None,
+           attr_type: int | None = None, raw: bool = False) -> tuple[list[tuple[int, int, int]], bool, int] | None:
+    """Where a file's contents (or a stream's, of `size`) lie: ([(offset in the file, disk offset, length)], whether
+    those offsets in the file are right, its size). They are not for a compressed file, whose runs hold its stored
+    bytes, nor where holes are left out of the runs. `raw`: as `cat --raw` reads it, past the
+    valid data length too. None where the place is not known, as fetch_ranges says."""
+    if size is None:
+        size = (json.loads(entry["streams"] or "{}").get(stream) if stream else entry["size"]) or 0
+    if not size and attr_type is None:
+        return [], True, 0
     if not volume.is_contiguous:
         return None
     try:
         if volume.fs_type == "archive":
             runs = volume.fs.placed(volume.fs.entry(entry["ref"]))
-            return list(_disk_ranges(volume, runs, 1, 0, sum(count for _, count in runs))) or None
-        fh, runs, unit = open_entry(volume, entry)
+            places = list(_placed_ranges(volume.offset, runs, 1, 0, sum(count for _, count in runs)))
+            return (places, False, size) if places else None
+        fh, runs, unit = open_entry(volume, entry, stream, attr_type, raw=raw)
+        if attr_type is not None:
+            size = getattr(fh, "size", None) or 0
         if volume.fs_type == "fat":     # runs of the data area, not of the volume, as owner.py turns them into bytes
             from . import fatdeleted
 
@@ -1031,14 +1060,22 @@ def fetch_ranges(volume: Volume, entry) -> list[tuple[int, int]] | None:
                           for start, count in getattr(fh, "runlist", None) or []], 1
     except Exception:       # noqa: BLE001 - damaged or refused: its fetch is not known, and the caller says so
         return None
+    if isinstance(fh, io.BytesIO) and volume.fs_type != "ntfs":
+        return None                     # read already, from a place this does not know (jffs2, cramfs, inline data)
     if isinstance(fh, io.BytesIO) or volume.fs_type == "ntfs" and not runs and type(fh).__name__ == "RangeStream":
-        return []           # (what dissect.ntfs opens a resident attribute as: a range of the record)
+        return [], True, size           # (what dissect.ntfs opens a resident attribute as: a range of the record)
     if not runs or getattr(fh, "cdexp_unaligned_bytes", 0):     # or a piece of it no run describes
         return None
     end = getattr(fh, "prefetch_size", None)        # WOF: the runs describe the compressed stream
     if end is None:
         end = min(size, fh.valid) if isinstance(getattr(fh, "valid", None), int) else size
-    return list(_disk_ranges(volume, runs, unit, 0, end))
+    attributes = (entry["attributes"] if "attributes" in entry.keys() else None) or 0
+    held = sum(count for _, count in runs) * unit
+    # HFS+ has no holes, and gives whole allocation blocks
+    logical = not hasattr(fh, "prefetch_size") and not (volume.fs_type == "ntfs" and attributes & 0x800) and (
+        volume.fs_type in _RUNS_WITH_HOLES or size <= held < size + unit or volume.fs_type == "hfs" and
+        held >= size and volume.fs.compressed is not None and entry["ref"] not in volume.fs.compressed)
+    return list(_placed_ranges(volume.offset, runs, unit, 0, end)), logical, size
 
 
 def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, progress=None) -> None:
@@ -1324,21 +1361,26 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         return bytes(head)
 
     def result(notes: str) -> dict:
+        gap = look.gap
         return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-                "sha384": sha384.hexdigest(), "notes": notes}
+                "sha384": sha384.hexdigest(), "notes": "; ".join(filter(None, [notes, gap and gap.said()])),
+                "not_whole": gap.said() if gap else ""}
 
     if ads == DIR_DATA_TARGET:
-        copy(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE))
+        look = neverread.Look(volume, disk, entry, attr_type=DATA_ATTRIBUTE)
+        copy(look.over(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE)))
         return result("the directory's unnamed $DATA attribute: NTFS never creates one and Windows never shows it, "
                       "so its contents were put there by hand (hidden data)")
     if ads == BEFORE_RECALL_TARGET:
-        copy(stream(volume, disk, entry, before_recall=True))
+        look = neverread.Look(volume, disk, entry, before_recall=True)
+        copy(look.over(stream(volume, disk, entry, before_recall=True)))
         return result("Data Deduplication: the file as the chunk store holds it, before it was last written to (the "
                       "4 KiB units written since optimization as they were then)")
     if ads == EA_TARGET:
         from .ntfsmeta import EA_ATTRIBUTE, parse_eas
 
-        head = copy(stream(volume, disk, entry, attr_type=EA_ATTRIBUTE), keep=MAX_EA)
+        look = neverread.Look(volume, disk, entry, attr_type=EA_ATTRIBUTE)
+        head = copy(look.over(stream(volume, disk, entry, attr_type=EA_ATTRIBUTE)), keep=MAX_EA)
         eas, problem = parse_eas(head)
         names = ", ".join(ea["name"] for ea in eas)
         if total > MAX_EA:
@@ -1350,8 +1392,9 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
 
     notes, cut, zeros = [], False, onlyzeros.of_entry(volume, entry, ads)
     missing: list = []                      # why the copy is not the whole file
+    look = neverread.Look(volume, disk, entry, ads, size)
     try:
-        copy(onlyzeros.passing(stream(volume, disk, entry, size=size, ads=ads), zeros))
+        copy(onlyzeros.passing(look.over(stream(volume, disk, entry, size=size, ads=ads)), zeros))
     except CutShort as exc:
         cut = True
         missing.append(str(exc))
@@ -1379,6 +1422,10 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         if valid is not None and logical and valid < logical:
             notes.append(f"bytes {valid}-{logical} are past the valid data length and read as zeros, as on "
                          f"Windows (the clusters there may hold older data)")
+    gap = look.gap
+    if gap:
+        notes.append(gap.said())
+        missing.append(gap.said())
     lost = _lost_nodes(volume, entry) if not ads else ""
     if lost:
         notes.append(lost)
@@ -1642,7 +1689,9 @@ LOST_BYTES = re.compile(r"\d+ of its \d+ bytes are in no node left \(.*", re.DOT
 NOT_WHOLE_NOTES = (re.compile(r"CUT SHORT, not the whole file\b.*", re.DOTALL),
                    re.compile(r"deleted: \d+ of its \d+ cluster\(s\) are in use again, so the copy most likely holds a "
                               r"later file's bytes"),
-                   LOST_BYTES)
+                   LOST_BYTES,
+                   re.compile(r"(up to )?\d+ of (its \d+ bytes|the bytes it is stored in|the bytes read for it) lie on "
+                              r"sectors the acquisition could not read, .*", re.DOTALL))
 # recovery_said of RECOVERY_UNKNOWN: as it begins now, and in the rows of builds before 2026-12-23's evening
 UNKNOWN_NOTE = "deleted: whether its clusters still hold its own bytes is not known"
 UNKNOWN_NOTES = (UNKNOWN_NOTE, "deleted: whether its clusters are in use again is not known")

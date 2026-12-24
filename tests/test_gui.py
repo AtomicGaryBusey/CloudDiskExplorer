@@ -251,6 +251,7 @@ def test_browse_download_export(server, env, fat_image, range_server, remote, mo
     hello = next(row for row in system32 if row["name"].lower() == "hello.txt")
     detail = server.json("GET", vol_url("t", label, "entry", path=hello["path"]))
     assert detail.pop("valid_data_length") is None  # only the single-entry endpoint reads it (FAT: none)
+    assert detail.pop("never_read") == []      # a raw image keeps no record of unread sectors
     assert detail.pop("dedup") is None  # likewise: Data Deduplication's chunk store and recalled ranges
     assert detail.pop("on") is None  # likewise: the volume holding it, on a merged Mac volume only
     # the zone of record (a FAT stick: none until the examiner sets one): on the listing's rows too, since the

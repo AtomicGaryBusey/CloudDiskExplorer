@@ -24,7 +24,7 @@ import threading
 import zlib
 from collections import OrderedDict
 
-from . import seeking
+from . import neverread, seeking
 from .unread import answered
 
 MAGIC = b"AFF10\r\n\0"
@@ -294,6 +294,7 @@ class AffDisk(io.RawIOBase):
                 break
             buffer[done:done + step] = data[inside:inside + step]
             done += step
+        neverread.note(self, self.pos, done)
         self.pos += done
         return done
 
