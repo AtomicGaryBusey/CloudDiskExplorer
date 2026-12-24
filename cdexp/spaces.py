@@ -47,6 +47,10 @@ class SpacesError(Exception):
     pass
 
 
+class SpacesDamage(SpacesError, OSError):
+    """A read of a space that cannot be answered: an OSError, as every failed read of a volume is."""
+
+
 def _varint_run(data: bytes, start: int, limit: int = 32) -> tuple[list[int], int]:
     """Up to `limit` length-prefixed big-endian integers from `start`, and where they end."""
     out, i = [], start
@@ -1921,7 +1925,7 @@ class VirtualDisk(io.RawIOBase):
                 member.fh.seek(physical)
                 data = member.fh.read(take)
                 if len(data) != take:
-                    raise SpacesError("short read from a member disk")
+                    raise SpacesDamage("short read from a member disk")
                 out += data
             self._pos += take
             n -= take

@@ -24,6 +24,8 @@ import sys
 import time
 from pathlib import Path
 
+from . import needs
+
 OK, MISSING, WARNING, NOT_HERE = "ok", "missing", "warning", "not on this platform"
 
 HASH_PROBE = 32 << 20               # bytes hashed to measure the build's SHA-256 speed
@@ -104,19 +106,25 @@ def python_findings(speed: float | None = None) -> list[dict]:
 NATIVE = {"cryptography": "cryptography.hazmat.bindings._rust"}
 
 
-def _core_requirements() -> list[str]:
-    """The distributions cdexp needs, from its installed metadata (requirements with no extra)."""
+def _core_requirements() -> dict[str, str | None]:
+    """The distributions cdexp needs and the lowest release of each it takes, from its installed metadata
+    (requirements with no extra)."""
     try:
         requires = importlib.metadata.requires("CloudDiskExplorer") or []
     except importlib.metadata.PackageNotFoundError:
-        return []
-    names = []
+        return {}
+    names = {}
     for line in requires:
         if "extra ==" in line:
             continue
         match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", line)
         if match:
-            names.append(match.group(0))
+            lowest = re.search(r">=\s*([0-9.]+)", line.split(";")[0])
+            names[match.group(0)] = lowest.group(1) if lowest else None
+    for name, lowest in needs.NEEDED.items():   # a checkout that moved on since it was installed: its own word counts
+        for known in names:
+            if re.sub(r"[-_.]+", "-", known).lower() == name.replace(".", "-"):
+                names[known] = max(names[known] or lowest, lowest, key=needs.release)
     return names
 
 
@@ -129,11 +137,15 @@ def library_findings(importer=importlib.import_module, arm64: bool | None = None
         found.append(_finding("libraries", "cdexp's own metadata", WARNING, None,
                               "cdexp is not installed as a package (pip install -e .): its required libraries "
                               "cannot be listed"))
-    for name in core:
+    for name, lowest in core.items():
         try:
             version = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             found.append(_finding("libraries", name, MISSING, None, "required: reinstall cdexp (pip install -e .)"))
+            continue
+        if old := needs.too_old(name, lowest) if lowest else None:
+            stops = " (md:, vg: and LUKS volumes are refused without it)" if name in needs.NEEDED else ""
+            found.append(_finding("libraries", name, MISSING, version, f"required: {old}{stops}"))
             continue
         try:                                    # installed is not enough: on a system too old for its build it is there
             if name in NATIVE:                  # and does not load, and no command that needs it runs
@@ -292,7 +304,7 @@ def run(cache: Path, config: Path) -> list[dict]:
 
 
 def failed(findings: list[dict]) -> bool:
-    """Whether cdexp cannot work as installed: a required library missing."""
+    """Whether cdexp cannot work as installed: a required library missing, or older than it needs."""
     return any(f["area"] == "libraries" and f["status"] == MISSING for f in findings)
 
 

@@ -297,8 +297,8 @@ the usable size is the footer's current size; otherwise the whole file.
   starts where they point, whether they all fit the disk, and whether the file system it describes is there. Volume `0`
   stays the whole disk, and the partitions follow it.
 - If there is no partition table, one volume `0` covers the whole disk.
-- Inside each partition, `_lvm_volumes` tries `dissect.volume.lvm.LVM2`. Each logical volume is
-  labeled `lvm:VG/LV` and read through dissect's LV stream. A linear LV in one segment on a single
+- Inside each partition, or the whole disk when it has no partition table, `_lvm_volumes` reads LVM's metadata with
+  `lvmread.py`. Each logical volume is labeled `lvm:VG/LV`. A linear LV in one segment on a single
   PV also gets an absolute `offset`, computed from the PV's `pe_start` and the extent number.
 - Inside each partition, an APFS container (`NXSB` at byte 32) gets one more volume per APFS volume,
   labeled `LABEL:apfsN`, with `tree = "apfs:N"`. An encrypted one (FileVault) is detected without a filesystem and
@@ -821,9 +821,9 @@ cancellation between files.
 
 | Package | Used for |
 |---|---|
-| `dissect.volume` | MBR, GPT and LVM2 |
+| `dissect.volume` (3.18 or later, `needs.py`) | MBR, GPT, shadow copies, md RAID and DDF (patched by `mdraid.py`) |
 | `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat` | Filesystems |
-| `dissect.fve` | BitLocker and LUKS (patched by `fvefix.py`) |
+| `dissect.fve` (4.6 or later, `needs.py`) | BitLocker and LUKS (patched by `fvefix.py` and `luksfix.py`) |
 | `requests` | HTTP |
 | `defusedxml` | Parsing Get Page Ranges XML responses |
 | `pycdlib` | ISO 9660, Joliet and Rock Ridge trees (LGPL-2.1) |

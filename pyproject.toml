@@ -11,7 +11,8 @@ dependencies = [
     "dissect.cstruct>=4,<5",
     "dissect.extfs>=3",
     "dissect.fat>=3",
-    "dissect.fve>=4",
+    # cdexp/luksfix.py and fastcrypto.py change its internals, which were compared with Linux on this release
+    "dissect.fve>=4.6",
     "cryptography>=42",
     "dissect.ntfs>=3",
     "dissect.regf>=3",
@@ -20,7 +21,9 @@ dependencies = [
     "dissect.shellitem>=3.13",
     "dissect.ole>=3.12",
     "ExifRead>=3.5",
-    "dissect.volume>=3",
+    # its RAID4/5/6/10 layouts, superblocks and DDF are used, with fixes to its internals (cdexp/mdraid.py) that were
+    # compared with Linux on this release
+    "dissect.volume>=3.18",
     "dissect.xfs>=3",
     "defusedxml>=0.7",
     "pycdlib>=1.14",

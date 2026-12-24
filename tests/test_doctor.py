@@ -232,7 +232,7 @@ def test_a_required_library_that_does_not_load_is_missing(monkeypatch):
     so no command ran, and doctor, which only looked whether it was installed, said it was fine."""
     from cdexp import doctor
 
-    monkeypatch.setattr(doctor, "_core_requirements", lambda: ["cryptography", "requests"])
+    monkeypatch.setattr(doctor, "_core_requirements", lambda: dict.fromkeys(["cryptography", "requests"]))
 
     def importer(name):
         if name == "cryptography.hazmat.bindings._rust":

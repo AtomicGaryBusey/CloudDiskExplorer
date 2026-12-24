@@ -304,11 +304,45 @@ def test_luks_costs_are_bounded_over_all_key_slots():
             check_luks_costs(NS(keyslots={"0": slot(NS(type="pbkdf2", iterations=bad))}, digests={}))
 
 
-def test_luks2_header_size_is_checked_before_dissect_reads_it(tmp_path):
-    def both(data):
-        struct.pack_into(">Q", data, 8, 0)
-        struct.pack_into(">Q", data, 16384 + 8, 0)
+def test_a_key_slots_own_key_size_is_bounded():
+    """PBKDF2 makes a longer key at the whole cost again for each piece: a slot of 64 MiB never came to an end."""
+    from types import SimpleNamespace as NS
 
+    from cdexp.disk import LUKS_MAX_KEY, check_luks_costs
+
+    def one(key_size, area, iterations=1000):
+        slot = NS(af=NS(stripes=1), key_size=key_size, area=NS(key_size=area), kdf=NS(type="pbkdf2", iterations=iterations))
+        return NS(keyslots={"0": slot}, digests={"0": NS(type="pbkdf2", iterations=1000)})
+
+    check_luks_costs(one(32, 64, 100_000_000))
+    check_luks_costs(one(LUKS_MAX_KEY, 64))                             # a key of another use, bound to no data
+    for sizes in ((64, LUKS_MAX_KEY + 1), (LUKS_MAX_KEY + 1, 64)):
+        with pytest.raises(UnlockError, match="declares a key of 1025 bytes"):
+            check_luks_costs(one(*sizes))
+    with pytest.raises(UnlockError, match="together"):
+        check_luks_costs(one(32, LUKS_MAX_KEY, 100_000_000))
+
+
+def test_an_array_of_more_members_than_linux_has_is_refused():
+    """A forged RAID10 with 65,025 copies of each chunk counted through them at every read."""
+    from types import SimpleNamespace as NS
+
+    from cdexp.mdraid import MdError, _possible
+
+    def array(level, members):
+        return NS(level=level, stripe_size=512, num_disks=members, layout=2)
+
+    for level in (0, 5, 6, 10):
+        _possible(array(level, 1920))
+        with pytest.raises(MdError, match="1921 members"):
+            _possible(array(level, 1921))
+
+
+def test_luks2_header_size_is_checked_before_dissect_reads_it(tmp_path):
+    def both(data):                             # with one copy whole, that one is used (test_luksfix.py)
+        second = data.index(b"SKUL\xba\xbe")
+        for at in (0, second):
+            struct.pack_into(">Q", data, at + 8, 0)
     vol, reads = _luks(tmp_path, binary=both)
     with pytest.raises(UnlockError, match="header size of 0 bytes"):
         unlock(vol, {"passphrase": LUKS_PASSPHRASE})

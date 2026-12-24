@@ -1,12 +1,14 @@
 """LVM2 volume groups that span several physical volumes on different disks or partitions, assembled through
-``dissect.volume.lvm``. cdexp auto-detects a single-PV VG on each partition (see ``_lvm_volumes`` in disk.py); a VG
+``cdexp.lvmread``. cdexp auto-detects a single-PV VG on each partition (see ``_lvm_volumes`` in disk.py); a VG
 whose extents span PVs can only be assembled when all its PVs are fed together, so it is opened by naming the
 disks/partitions that hold them, like MD RAID and Storage Spaces:
 
     vg:DISK1+DISK2[#vg/lv]
 
-One logical volume is returned, its data read through dissect's LVM stream. ``#vg/lv`` (or ``#lv`` when the VG is
-unambiguous) picks it; with a single obvious user volume and no selector, that one is chosen.
+One logical volume is returned. ``#vg/lv`` (or ``#lv`` when the VG is unambiguous) picks it; with a single obvious
+user volume and no selector, that one is chosen. Two different groups can have one name (two installations, a clone
+made anew): ``#VGID/lv`` tells them apart. A physical volume inside a LUKS volume is found when the volume's key was
+saved (`cdexp unlock`).
 """
 
 from __future__ import annotations
@@ -14,35 +16,22 @@ from __future__ import annotations
 import io
 from typing import TYPE_CHECKING
 
-from .unread import answered
+from . import needs
+from .lvmread import LvmError, Pv, groups_of
+from .mdraid import read_or_end
+from .unread import answered, lost_of
 
 if TYPE_CHECKING:
     from typing import BinaryIO
 
 
-class LvmError(Exception):
-    pass
-
-
-def _device(fh: BinaryIO):
-    """An LVM2Device for a PV, or raise if the volume is not an LVM physical volume."""
-    from dissect.volume.lvm import LVM2Device
-
-    fh.seek(0)
-    return LVM2Device(fh)
-
-
-def _vg_name(device) -> str | None:
-    return next((k for k, v in device.metadata.items() if isinstance(v, dict)), None)
-
-
 @answered()
 def is_pv(fh: BinaryIO) -> bool:
-    """True if the volume carries an LVM2 physical-volume label and metadata."""
+    """True if the volume carries an LVM2 physical-volume label."""
     try:
-        _device(fh)
+        Pv(fh)
         return True
-    except Exception:
+    except LvmError:
         return False
 
 
@@ -56,7 +45,7 @@ class LvmDisk(io.RawIOBase):
         self.size = getattr(stream, "size", 0) or 0
         self.name = name
         self.cache_path = None
-
+        self.said: list[str] = []           # what there is to say of it, for describe()
 
     def close(self):
         """The member disks it keeps open, closed with it, as ldm.LdmDisk does: they stayed open until collected,
@@ -68,6 +57,7 @@ class LvmDisk(io.RawIOBase):
                 pass
         self._kept = []
         super().close()
+
     def readable(self) -> bool:
         return True
 
@@ -81,21 +71,23 @@ class LvmDisk(io.RawIOBase):
         return self._stream.tell()
 
     def read(self, size: int = -1) -> bytes:
-        return self._stream.read(size)
+        return read_or_end(self._stream, self.size, size)
 
     def readinto(self, buffer) -> int:
-        data = self._stream.read(len(buffer))
+        data = self.read(len(buffer))
         buffer[: len(data)] = data
         return len(data)
 
     def describe(self) -> str:
-        return f"LVM logical volume {self.name!r} (assembled across its physical volumes)"
+        return f"LVM logical volume {self.name!r} (assembled across its physical volumes)" + \
+            "".join(f"; {what}" for what in self.said)
 
 
 @answered()
 def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
     """Open ``vg:NAME1+NAME2[+...][#vg/lv]``: the disks/partitions holding a volume group's PVs, by saved name, URL
     or path. ``#vg/lv`` names the logical volume (``#lv`` when only one VG is present)."""
+    needs.check("dissect.volume", LvmError)
     kept: list = []         # closed again if it does not open: on Windows an open file stays locked
     try:
         return _open_vg(spec, resolve, open_disk, cache_dir, kept)
@@ -105,75 +97,98 @@ def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
         raise
 
 
+def _unlocked(vol, name: str):
+    """The plaintext of a LUKS volume of the disk `name`, with the key saved for it (`cdexp unlock`)."""
+    from .cli import load_keys
+    from .disk import UnlockError, unlock
+
+    key = load_keys(name).get(vol.label)
+    if key is None:
+        raise UnlockError(f"no key is saved for it (cdexp unlock {name} -v {vol.label}); a physical volume can be "
+                          "inside")
+    vol.encryption = "luks"
+    unlock(vol, key)
+    return vol.fh
+
+
 def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
-    from dissect.volume.lvm import LVM2
+    from .disk import UnlockError, encryption_left, volumes
 
-    from .disk import volumes
-
+    locked: list[str] = []                  # volumes no physical volume was read from, though one can be there, and why
     body, _, selector = spec[len("vg:"):].partition("#")
     want_vg, slash, want_lv = selector.partition("/")
     if not slash:   # "#lv" with no VG part
         want_vg, want_lv = "", selector
 
-    groups: dict[str | None, list] = {}
+    pvs, unread = [], []
     first_disk = None
     for name in [n for n in body.split("+") if n]:
         disk = open_disk(resolve(name), cache_dir=cache_dir)
         first_disk = first_disk or disk
         kept.append(disk)
         for vol in volumes(disk, detect=False):
+            if vol.beside or vol.label.startswith("lvm:") or ":lvm:" in vol.label:
+                continue        # what is left over the disk's start, the same bytes again; a volume of a group is no disk
             try:
-                device = _device(vol.fh)
-            except Exception:
-                continue
-            groups.setdefault(_vg_name(device), []).append(device)
+                pvs.append(Pv(vol.fh, len(kept)))
+                if lost := lost_of(vol.fh):
+                    unread.append(f"disk {len(kept)}: {lost.said()} could not be read")
+            except LvmError:
+                if lost := lost_of(vol.fh):
+                    locked.append(f"volume {vol.label} of {name}: {lost.said()} could not be read")
+                if encryption_left(vol.fh) != "luks":
+                    continue
+                try:                        # LVM inside LUKS, as installers make it
+                    pvs.append(Pv(_unlocked(vol, name), len(kept)))
+                except (LvmError, UnlockError) as exc:
+                    locked.append(f"volume {vol.label} of {name} is LUKS: {exc}")
+    if not pvs:
+        raise LvmError("; ".join(["no LVM physical volume found in the given disks", *locked]))
+    groups, alone = groups_of(pvs)
     if not groups:
-        raise LvmError("no LVM physical volume found in the given disks")
-
+        raise LvmError("; ".join(f"disk {pv.given}: " + ("; ".join(pv.problems) or "a physical volume with no metadata "
+                                 "of its own") for pv in alone) + "".join(f"; {why}" for why in unread))
+    names = ", ".join(sorted(group.name for group in groups))
     if want_vg:
-        if want_vg not in groups:
-            raise LvmError(f"no volume group {want_vg!r} in the given PVs (found: {', '.join(sorted(map(str, groups)))})")
-        vg_name = want_vg
-    elif len(groups) == 1:
-        vg_name = next(iter(groups))
-    else:
-        raise LvmError(f"the PVs belong to several volume groups ({', '.join(sorted(map(str, groups)))}); choose one "
-                       "with vg:...#VG/LV")
-
-    try:
-        vg = LVM2(groups[vg_name]).volume_group
-    except Exception as exc:
-        raise LvmError(f"{vg_name}: {exc}") from exc
-    lvs = vg.logical_volumes
+        groups = [group for group in groups if want_vg in (group.name, group.id)]
+        if not groups:
+            raise LvmError(f"no volume group {want_vg!r} in the given PVs (found: {names})")
+        if len(groups) > 1:
+            raise LvmError(f"the PVs hold {len(groups)} different volume groups named {want_vg!r}; choose one by its "
+                           f"id: {', '.join(f'vg:...#{group.id}/LV' for group in groups)}")
+    elif len(groups) > 1:
+        raise LvmError(f"the PVs belong to several volume groups ({names}); choose one with vg:...#VG/LV")
+    vg = groups[0]
 
     if want_lv:
-        lv = lvs.get(want_lv)
-        if lv is None:
-            raise LvmError(f"no logical volume {want_lv!r} in volume group {vg_name!r} (have: {', '.join(lvs)})")
+        if want_lv not in vg.lvs:
+            raise LvmError(f"no logical volume {want_lv!r} in volume group {vg.name!r} (have: {', '.join(vg.lvs)})")
         chosen = want_lv
     else:
         openable = []
-        for lv_name, lv in lvs.items():
-            if not getattr(lv, "is_visible", True):
+        for lv_name in vg.lvs:
+            if not vg.visible(lv_name):
                 continue
             try:
-                lv.open()
-            except Exception:
+                vg.open(lv_name)
+            except LvmError:
                 continue
             openable.append(lv_name)
         if len(openable) == 1:
             chosen = openable[0]
         else:
             listed = ", ".join(openable) or "none"
-            raise LvmError(f"volume group {vg_name!r} has several logical volumes ({listed}); choose one with "
-                           f"vg:...#{vg_name}/LV")
+            raise LvmError(f"volume group {vg.name!r} has several logical volumes ({listed}); choose one with "
+                           f"vg:...#{vg.name}/LV")
 
     try:
-        stream = lvs[chosen].open()
-    except Exception as exc:
-        # A PV the LV's extents live on was not among the named disks.
-        raise LvmError(f"{vg_name}/{chosen}: {exc}; name every disk holding the volume group's PVs") from exc
-    disk = LvmDisk(vg, stream, f"{vg_name}/{chosen}")
+        stream, said = vg.open(chosen)
+    except LvmError as exc:
+        hint = "; name every disk holding the volume group's PVs" if "Physical volume not found" in str(exc) else ""
+        raise LvmError("; ".join([f"{vg.name}/{chosen}: {exc}{hint}", *locked])) from exc
+    disk = LvmDisk(vg, stream, f"{vg.name}/{chosen}")
+    missing = vg.cut_short()
+    disk.said = vg.said + said + ([missing] if missing else []) + unread
     disk._kept = kept
     disk._stats_source = first_disk
     return disk

@@ -34,6 +34,19 @@ and an order.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site
   when it is published; Firefox, Safari and Windows' contrast themes.
 
+## Volume layers against Linux: what still differs (2026-12-23)
+
+From comparing with Linux 6.8 (`tests/linuxvm/volumes.py`, 408 cases). Ten comparisons still give other bytes than
+Linux, each with a warning, and one volume is not listed:
+
+- [ ] Warned (2): a RAID5 with a write journal in write-back mode (`md-journal-writeback`): the journal is not replayed,
+  so what was only in it is missing.
+- [ ] Warned (6): a RAID1 read from one member that is stale or half rebuilt. That member alone cannot tell; Linux's
+  current array has newer data. To say more, the other members are needed.
+- [ ] Warned (2): the same for an LVM raid1 volume, listed from the disk of its stale image (`lvm-raid1-stale-leg`,
+  `lvm-small-raid1-stale`). `vg:` with both disks reads it right.
+- [ ] Not listed (1): an md array whose members are logical volumes (`stack-md-on-lvm`).
+
 ## The engineering review's lows (Antigravity review of 2026-12-15; filed 2026-12-16)
 
 Every high and medium cdexp finding of that review is fixed (batches 1 to 10 in the review repo, the last at 53a04c36).

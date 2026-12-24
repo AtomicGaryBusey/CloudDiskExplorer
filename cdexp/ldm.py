@@ -29,6 +29,7 @@ import struct
 import uuid
 from dataclasses import dataclass, field
 
+from .mdraid import CutShort, read_or_end
 from .unread import answered
 
 SECTOR = 512
@@ -54,6 +55,10 @@ COMP_TYPES = {1: "striped", 2: "concatenated", 3: "RAID-5"}
 
 class LdmError(Exception):
     pass
+
+
+class LdmDamage(LdmError, CutShort):
+    """A read of a volume that cannot be answered: an OSError, as every failed read of a volume is."""
 
 
 @dataclass
@@ -381,7 +386,13 @@ class VolumeStream(io.RawIOBase):
         if self._pos >= self.size:
             return b""
         size = self.size - self._pos if size is None or size < 0 else min(size, self.size - self._pos)
-        out = self._read(self._pos, size)
+        try:
+            out = self._read(self._pos, size)
+        except LdmError as exc:
+            raise LdmDamage(str(exc)) from exc
+        if len(out) < size:                 # not an end: what comes after it is there, on this disk or on another
+            raise LdmDamage(f"a member disk ends before its data does: of {size} bytes from byte {self._pos} of the "
+                            f"volume, {len(out)} are there")
         self._pos += len(out)
         return out
 
@@ -582,10 +593,12 @@ class LdmDisk(io.RawIOBase):
         return self._stream.tell()
 
     def read(self, size: int = -1) -> bytes:
-        return self._stream.read(size)
+        return read_or_end(self._stream, self.size, size)
 
     def readinto(self, buffer) -> int:
-        return self._stream.readinto(buffer)
+        data = self.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
 
     @property
     def copies(self) -> int:
