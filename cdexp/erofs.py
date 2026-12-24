@@ -89,7 +89,7 @@ def superblock(fh) -> dict | None:
     if len(raw) < 128 or struct.unpack_from("<I", raw, 0)[0] != MAGIC:
         return None
     compat, bits, _ext, root = struct.unpack_from("<IBBH", raw, 8)
-    inos, build, build_ns, blocks, meta, xattr = struct.unpack_from("<QQIIII", raw, 16)
+    inos, build, build_ns, blocks, meta, xattr = struct.unpack_from("<QqIIII", raw, 16)
     incompat, u1 = struct.unpack_from("<IH", raw, 80)
     packed_nid, = struct.unpack_from("<Q", raw, 96)
     return {"block_bits": bits, "root": root, "inodes": inos, "build_ns": build * 1_000_000_000 + build_ns,
@@ -197,7 +197,7 @@ class ErofsFS:
         if extended:
             if len(raw) < 64:
                 raise ErofsError(f"inode {nid} is cut short")
-            _, size, u, ino, uid, gid, mtime, mtime_ns, links = struct.unpack_from("<HQIIIIQII", raw, 6)
+            _, size, u, ino, uid, gid, mtime, mtime_ns, links = struct.unpack_from("<HQIIIIqII", raw, 6)
             isize, when = 64, mtime * 1_000_000_000 + mtime_ns
         else:
             links, size, _, u, ino, uid, gid = struct.unpack_from("<HIIIIHH", raw, 6)

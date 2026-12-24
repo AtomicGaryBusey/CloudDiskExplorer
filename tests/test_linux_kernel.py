@@ -769,3 +769,8 @@ def test_reiserfs_journal_is_followed_only_while_its_transactions_go_on():
         assert pending(what) == 0, what
     assert pending((first + 12, 0xFFFFFFFF)) <= whole           # a block outside the volume
     assert pending((header, 0), (header + 4, 0), (header + 8, 0)) >= 0
+
+
+def test_erofs_times_before_1970(differences):
+    """Seconds were read as unsigned: a time before 1970 came out in the year 584 billion."""
+    assert of(differences("erofs"), "mtime", "ctime", "btime", "no mtime") == []
