@@ -5,6 +5,19 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### SQLite databases against SQLite itself (2026-12-23)
+
+Compared with SQLite on 130 databases of real computers: 1,788 tables and 1.26 million rows. All are the same but one table,
+which is past the limit of 1,000,000 records (said in a note).
+
+- **Fixed, can hide evidence:** `sqlite` left out rows in use that were like another in all but the rowid, and rows whose
+  column types go on on an overflow page. Neither was said.
+- **Fixed, can hide evidence:** an edited header, list of tables or first byte of a page could hide rows with no word of it.
+  The bytes a header keeps at pages' ends are searched. Pages in two tables' trees, or marked as holding no rows, are told
+  and their rows given.
+- **Fixed, can affect results:** records of SQLite's own list of tables were given as live rows of a table with five columns.
+- **Added:** rows in use that cannot be read are counted, by table and rowid.
+
 ### Partition tables with odd or damaged entries (2026-12-23)
 
 - **Fixed, can hide evidence:** one partition entry that cannot be followed no longer hides the others. What was not listed
