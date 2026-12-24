@@ -32,7 +32,7 @@ from bisect import bisect_left, bisect_right
 from typing import TYPE_CHECKING
 
 from . import jbd2
-from .bounded import Table
+from .bounded import Capped, Table
 from .unread import answered, unanswered
 
 if TYPE_CHECKING:
@@ -160,6 +160,8 @@ class Replay:
             more = "at least " if self.orphans_more else ""
             text += (f". {more}{_count(len(self.orphans), 'file')} on the orphan list (open though deleted, or being cut "
                      f"when the volume stopped) would then be freed or cut by Linux too: not done here")
+        elif self.orphans_more:
+            text += ". Its orphan list, of files Linux would then free or cut too, is damaged: they are not counted"
         return text
 
     @property
@@ -198,14 +200,13 @@ class _Blocks:
 
     def __init__(self, fh, runs, block_size: int, volume_blocks: int):
         self.fh, self.bs = fh, block_size
-        self.starts, self.runs, at = [], [], 0
+        self.starts, self.runs, at = [], Capped(MAX_RUNS), 0
         for start, count in runs:
             if start is None or start <= 0 or count <= 0 or start + count > volume_blocks:
                 raise NoReplay(f"the journal's own list of blocks is damaged at its block {at}")
-            if len(self.runs) >= MAX_RUNS:
+            if not self.runs.add((start, count)):
                 raise NoReplay(f"the journal is in more than {MAX_RUNS} pieces")
             self.starts.append(at)
-            self.runs.append((start, count))
             at += count
         self.count = at
         self._held, self._data = 0, b""
@@ -217,7 +218,8 @@ class _Blocks:
             raise NoReplay(f"the log goes to block {number} of the journal, which has {self.count}")
         i = bisect_right(self.starts, number) - 1
         within = number - self.starts[i]
-        return self.runs[i][0] + within, self.runs[i][1] - within
+        start, count = self.runs.items[i]
+        return start + within, count - within
 
     def place(self, number: int) -> int:
         return self._run(number)[0] * self.bs
@@ -470,13 +472,12 @@ def _ext_orphans(fs, replay: Replay) -> None:
     fs.fh.seek(1024)
     raw = fs.fh.read(1024)
     compat, = struct.unpack_from("<I", raw, 0x5C)
-    seen = dict.fromkeys(())
+    seen = Table(MAX_ORPHANS)
 
     def add(number) -> bool:
-        if number in seen or not 0 < number <= fs.sb.s_inodes_count or len(seen) >= MAX_ORPHANS:
+        if number in seen or not 0 < number <= fs.sb.s_inodes_count or not seen.put(number, True):
             replay.orphans_more = True
             return False
-        seen[number] = None
         return True
     number, = struct.unpack_from("<I", raw, 0xE8)
     try:
@@ -489,7 +490,7 @@ def _ext_orphans(fs, replay: Replay) -> None:
                 for block in range(start or 0, (start or 0) + min(count, MAX_ORPHANS)):
                     fs.fh.seek(block * size)
                     for number, in struct.iter_unpack("<I", fs.fh.read(size)[:size - 8]):
-                        if number and not add(number) and len(seen) >= MAX_ORPHANS:
+                        if number and not add(number) and seen.full:
                             raise ValueError
     except Exception as exc:
         if unanswered(exc) is not None:

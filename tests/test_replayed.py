@@ -163,11 +163,12 @@ def _read(view, block):
 
 def test_the_last_copy_counts_and_a_revoked_one_does_not(tools):
     journal = Journal(tools.given)
-    a, b, c, d = 7000, 7001, 7002, 7003
+    a, b, c, d, e = 7000, 7001, 7002, 7003, 7004
     view = _view(journal.write([({a: b"1" * 1024, b: b"1" * 1024, c: b"1" * 1024}, []),
-                                ({a: b"2" * 1024, d: b"2" * 1024}, [b]), ({b: b"3" * 1024}, [d])]))
+                                ({a: b"2" * 1024, d: b"2" * 1024}, [b]), ({b: b"3" * 1024, e: b"3" * 1024}, [d, e])]))
     assert [_read(view, n)[:1] for n in (a, b)] == [b"2", b"3"]
     assert _read(view, c)[:1] == b"1" and _read(view, d) == _block(journal.data, d)
+    assert _read(view, e) == _block(journal.data, e)        # revoked by the transaction that logged it
     assert (view.replay.transactions, view.replay.blocks, view.replay.differs) == (3, 3, 3)
 
 
@@ -197,6 +198,15 @@ def test_reads_of_any_place_and_length_agree_with_a_replayed_copy(tools):
         assert view.fh.tell() == min(at + n, len(want))
     assert [b for b, _ in view.fh.copies(7000 * 1024 + 1023, 2)] == [7000, 7001]
     assert view.fh.copies(7002 * 1024, 1024) == [] and view.fh.copies(7000 * 1024, 0) == []
+
+
+def test_a_copy_no_longer_there_is_an_error_not_a_short_read():
+    view = _view(_raw())
+    block = view.fh.blocks[0]
+    view.fh.base.truncate((view.fh.places[0] & ~1) + 100)
+    view.fh.seek(block * 1024)
+    with pytest.raises(OSError, match="copy in the journal is not there"):
+        view.fh.read(1024)
 
 
 @pytest.mark.parametrize("block,why", [(8192, "past the volume's end"), (1 << 40, "past the volume's end"),
@@ -390,7 +400,7 @@ def test_a_volume_with_nothing_to_replay_says_nothing_of_it(env, tmp_path, capsy
         assert "no volume '0@replayed'" in _refused(capsys, "ls", path, "-v", "0@replayed")
 
 
-def test_deleted_files_are_read_from_the_volume_as_it_lies(cut, tmp_path, capsys):
+def test_deleted_files_are_read_from_the_volume_as_it_lies(cut, tmp_path, capsys, monkeypatch):
     for command in (["ext-deleted"], ["ext-journal"]):
         assert "run it on volume 0, not on 0@replayed" in _refused(capsys, *command, cut, "-v", "0@replayed")
     from cdexp import freesearch
@@ -400,6 +410,7 @@ def test_deleted_files_are_read_from_the_volume_as_it_lies(cut, tmp_path, capsys
         freesearch.free_space(view, [])
     assert "from the volume as it lies, 0" in _refused(capsys, "stat", cut, "@40", "-v", "0@replayed")
     listed = {"kind": "dir", "ref": 12, "deleted": 0, "path": "/d"}
+    monkeypatch.setattr("cdexp.extdeleted.Layout", lambda *_: 1 / 0)        # not looked at
     assert cli.ext_slack_entries(view, listed) == ([], None)
 
 
@@ -512,6 +523,19 @@ def test_the_gui_lists_indexes_reads_and_exports_it(cut, tmp_path, server):
     assert {r["volume"] for r in rows} == {"0@replayed"} and all(SAID in r["notes"] for r in rows)
 
 
+def test_the_view_of_a_volume_at_an_offset(tmp_path, server, capsys):
+    from test_gui import vol_url
+
+    path = tmp_path / "at.img"
+    path.write_bytes(b"\xA5" * (1 << 20) + bytes(_raw()))
+    label = f"at:{1 << 20}@replayed"
+    assert "made.txt" in _run(capsys, "ls", path, "/d", "-v", label).out
+    assert f"[{label}]" in _run(capsys, "info", path, "-v", f"at:{1 << 20}").out
+    server.json("POST", "/api/disks", {"name": "at", "url": str(path)}, expect=201)
+    job = server.json("POST", vol_url("at", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+
+
 def test_the_gui_says_why_there_is_no_view(tools, tmp_path, server):
     from test_gui import vol_url
 
@@ -533,3 +557,48 @@ def test_a_source_that_fails_while_the_list_is_made_is_an_error(cut, monkeypatch
         cli.main(["info", str(cut)])
     said = capsys.readouterr()
     assert "no answer" in said.err and "view" not in said.out
+
+
+def test_what_it_reads_is_fetched_together_and_is_kept_as_the_source_has_it(cut, tmp_path, range_server):
+    """A block of the map is a round trip each on a remote disk, unless they are fetched as one batch."""
+    from cdexp import index
+    from cdexp.blob import RemoteDisk
+
+    remote = RemoteDisk(range_server(cut), cache_dir=tmp_path / "pages", page=4096, readahead=4096)
+    batches = []
+    fetch = remote.prefetch_ranges
+    remote.prefetch_ranges = lambda ranges, *a, **k: (batches.append(list(ranges)), fetch(ranges, *a, **k))[1]
+    view = disk.get_volume(remote, "0@replayed")
+    assert [(b * 1024, 1024) for b in view.fh.blocks] in batches
+    batches.clear()
+    built = index.build_index(view, remote, tmp_path / "view.db", log=lambda *_: None)
+    built.db.close()
+    table = view.fs._read_group_desc(0).bg_inode_table_lo * 1024
+    assert batches and batches[0][0][0] == table            # its volume's inode table, though the view is no range of it
+    remote.seek(0)
+    assert remote.read() == cut.read_bytes()
+    remote.close()
+
+
+def test_a_journal_in_too_many_pieces_is_refused(monkeypatch):
+    runs = [(100, 1), (102, 1), (104, 2)]
+    blocks = R._Blocks(io.BytesIO(bytes(200 * 1024)), runs, 1024, 200)
+    assert [blocks.place(n) // 1024 for n in range(4)] == [100, 102, 104, 105] and blocks.holds(105)
+    assert not blocks.holds(101) and not blocks.holds(106)
+    with pytest.raises(R.NoReplay, match="which has 4"):
+        blocks.read(4)
+    monkeypatch.setattr(R, "MAX_RUNS", 2)
+    with pytest.raises(R.NoReplay, match="more than 2 pieces"):
+        R._Blocks(None, runs, 1024, 200)
+    for damaged in ([(None, 3)], [(199, 2)], [(0, 1)]):
+        with pytest.raises(R.NoReplay, match="list of blocks is damaged"):
+            R._Blocks(None, damaged, 1024, 200)
+
+
+def test_the_orphans_kept_are_bounded(tools, monkeypatch):
+    journal = Journal(tools.given)
+    superblock = bytearray(journal.own[0][0][1])
+    struct.pack_into("<I", superblock, 0xE8, 14)
+    monkeypatch.setattr(R, "MAX_ORPHANS", 0)
+    replay = _view(journal.write([journal.own[0], ({1: bytes(superblock)}, [])])).replay
+    assert replay.orphans == [] and replay.orphans_more and "is damaged: they are not counted" in replay.note

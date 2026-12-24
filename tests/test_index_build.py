@@ -186,7 +186,7 @@ def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
     source = Path(I.__file__).read_text(encoding="utf-8")
     kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs", "unix": "ext",
              "f2fs": "f2fs", "reiserfs": "reiserfs", "erofs": "erofs", "folder": "erofs", "apple": "hfs",
-             "optical": "iso9660", "vss": "ntfs", "ntfs": "ntfs", "refs": "refs"}
+             "optical": "iso9660", "vss": "ntfs", "ntfs": "ntfs", "refs": "refs", "replay": "ext"}
     versions = {key: getattr(I, f"{key.upper()}_READER") for key in kinds}
     assert set(re.findall(r'meta\.get\("(\w+)_reader"\)', source)) == set(kinds)
     for key, fs_type in kinds.items():
@@ -194,7 +194,7 @@ def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
         with opened.db:
             opened.db.executemany("INSERT INTO meta VALUES (?, ?)", [
                 ("complete", "1"), ("schema", I.SCHEMA_VERSION), ("fs_type", fs_type), ("corrupt_records", "1"),
-                ("volume", "1@vss1" if key == "vss" else "1")] + [(f"{k}_reader", v) for k, v in versions.items()])
+                ("volume", {"vss": "1@vss1", "replay": "1@replayed"}.get(key, "1"))] + [(f"{k}_reader", v) for k, v in versions.items()])
         assert opened.complete, key
         with opened.db:
             opened.db.execute("UPDATE meta SET value = 'older' WHERE key = ?", (f"{key}_reader",))

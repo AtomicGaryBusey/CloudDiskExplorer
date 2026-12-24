@@ -664,11 +664,45 @@ def compare(result, image) -> dict:
             report.live["cut off, and the log holds newer files"] += 1
             if not any("journal" in line or "log" in line for line in said):
                 report.add("NOTE a log to replay changes what Linux shows, and indexing does not say so", "/")
+        if result["ending"] == "cut" and result["fs"].startswith("ext"):
+            compare_replayed(session, report, result, image)
+        if result["fs"] == "ext-journal":           # made on the host: no file was deleted by the guest
+            return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
         DELETED.get(fs.analysis or fs.name, indexed_deleted)(session, report, result)
     finally:
         if session is not None:
             session.close()
     return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
+
+
+def compare_replayed(session, report, result, image) -> None:
+    """0@replayed (cdexp/replayed.py) against Linux after its replay; and none where Linux refuses to replay."""
+    from cdexp import replayed
+
+    try:
+        view, why = replayed.view_of(session.volume), None
+    except replayed.NoReplay as exc:
+        view, why = None, exc
+    if "replayed" not in result:
+        report.live["no replay by Linux"] += 1
+        if view is not None and "error" not in str(result.get("replayed_error")):
+            report.add("NOTE Linux gave no view after the replay, cdexp does", "/", result.get("replayed_error"))
+        return
+    if view is None:
+        report.live["no replayed view"] += 1
+        if not why.nothing:
+            report.add("NOTE no replayed view, though Linux mounts it", "/", why)
+        return
+    if view.replay.fast_commits:
+        report.live["replayed views without their fast commits"] += 1
+        return
+    other, _ = open_session(image, "0@replayed")
+    found = Report()
+    compare_live(other, found, result["replayed"], strict=False)
+    other.close()
+    report.live["replayed views compared"] += 1
+    for what, path, detail in found.differences:
+        report.add(what.replace(" ", " replayed: ", 1), path, detail)
 
 
 def _views_differ(a, b) -> bool:
