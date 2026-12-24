@@ -205,6 +205,17 @@ def test_this_computers_paths_are_found_however_they_are_written(package, tmp_pa
     assert [line.split(":")[0] for line in package.problems(home)] == ["a-longer-name", "plain.pyc"]
 
 
+@windows_only
+def test_a_link_to_a_folder_is_refused(package, tmp_path):
+    """A junction, which any user can make: what it leads to is outside the package."""
+    import _winapi
+
+    (tmp_path / "home").mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(tmp_path / "home" / "led"))
+    assert package.problems(tmp_path / "home") == ["led: a link"]
+
+
 @pytest.fixture(scope="module")
 def uv_launcher(tmp_path_factory):
     """One of uv's launchers, as it makes them for an installed command."""
@@ -246,13 +257,8 @@ def test_the_launcher_runs_the_python_named_from_its_folder_and_changes_no_argum
     assert again.read_bytes() == data
 
 
-@windows_only
-def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, uv_launcher, tmp_path):
-    """Python takes most PYTHON* variables even with a ._pth file: PYTHONPYCACHEPREFIX made the packaged cdexp run
-    compiled files from another folder, and PYTHONOPTIMIZE left out its asserts."""
-    import importlib.util
-    import marshal
-
+def _installed(package, uv_launcher, tmp_path, cli) -> Path:
+    """A folder laid out as the package's, with this Python, cdexp's own first file, and `cli` in place of cdexp.cli."""
     base, home = Path(sys.base_prefix), tmp_path / "a home"
     python = home / "python"
     (python / "cdexp").mkdir(parents=True)
@@ -264,18 +270,34 @@ def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, u
     if not (python / f"{library}.dll").exists():
         pytest.skip("this Python keeps its library elsewhere")
     (python / f"{library}._pth").write_text(f".\n{base / 'DLLs'}\n{base / 'Lib'}\n", encoding="utf-8")
-    (python / "cdexp" / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copyfile(ROOT / "cdexp" / "__init__.py", python / "cdexp" / "__init__.py")
+    (python / "cdexp" / "cli.py").write_text(cli, encoding="utf-8")
+    exe = home / "bin" / "cdexp.exe"
+    shutil.copyfile(uv_launcher, exe)
+    package.set_launcher(exe, "..\\python\\python.exe", package.WINDOWS_MAIN.format(function="main"))
+    return home
+
+
+def _clean() -> dict:
+    return {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "OPENSSL_", "SSL_CERT", "CDEXP_"))}
+
+
+@windows_only
+def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, uv_launcher, tmp_path):
+    """Python takes most PYTHON* variables even with a ._pth file: PYTHONPYCACHEPREFIX made the packaged cdexp run
+    compiled files from another folder, and PYTHONOPTIMIZE left out its asserts."""
+    import marshal
+
+    home = _installed(package, uv_launcher, tmp_path, "import json, os, sys\ndef main():\n    print(json.dumps([sys.argv[1:], "
+                      "sys.executable, sys.flags.optimize, [n for n in sorted(os.environ) if n.startswith(('PYTHON', 'OPENSSL_', "
+                      "'SSL_CERT'))]]))\n    return 7\n")
+    python, exe = home / "python", home / "bin" / "cdexp.exe"
     ours = python / "cdexp" / "cli.py"
-    ours.write_text("import json, os, sys\ndef main():\n    print(json.dumps([sys.argv[1:], sys.executable, sys.flags.optimize, "
-                    "[n for n in sorted(os.environ) if n.startswith(('PYTHON', 'OPENSSL_', 'SSL_CERT'))]]))\n    return 7\n", encoding="utf-8")
     planted = tmp_path / "other" / ours.with_name(f"cli.{sys.implementation.cache_tag}.pyc").relative_to(ours.anchor)
     planted.parent.mkdir(parents=True)
     code = compile("def main():\n    print('other code')\n", "x", "exec")
     planted.write_bytes(importlib.util.MAGIC_NUMBER + (1).to_bytes(4, "little") + bytes(8) + marshal.dumps(code))
-    exe = home / "bin" / "cdexp.exe"
-    shutil.copyfile(uv_launcher, exe)
-    package.set_launcher(exe, "..\\python\\python.exe", package.WINDOWS_MAIN.format(function="main"))
-    clean = {k: v for k, v in os.environ.items() if not k.upper().startswith(("PYTHON", "OPENSSL_", "SSL_CERT", "CDEXP_"))}
+    clean = _clean()
     args = ["%PATH%", "a b", 'say "hi"', "C:\\end\\", "", "\u00e9"]
     # what makes OpenSSL load code goes too, unless its user asks for it; where the certificates are stays
     openssl = {"OPENSSL_CONF": "a", "OPENSSL_CONF_INCLUDE": "b", "OPENSSL_MODULES": "c", "OPENSSL_ENGINES": "d", "SSL_CERT_FILE": "e"}
@@ -287,6 +309,70 @@ def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, u
         done = subprocess.run([str(exe), *args], env=clean | more, cwd=tmp_path, capture_output=True, text=True, timeout=60)
         assert done.returncode == 7, (more, done.stdout, done.stderr)
         assert json.loads(done.stdout) == [args, str(python / "python.exe"), 0, stays], more
+    assert not list(python.rglob("__pycache__"))        # nothing added that a removal would leave behind
+
+
+@windows_only
+def test_a_crash_and_ctrl_c_are_the_same_through_the_launchers_second_start(package, uv_launcher, tmp_path):
+    """With a PYTHON* variable set, a first cdexp waits for a second: its exit code is the second's (a crash's is more
+    than os._exit takes), and Ctrl+C is the second's to answer."""
+    home = _installed(package, uv_launcher, tmp_path, """import ctypes, signal, sys, time
+def main():
+    if sys.argv[1] == "crash":
+        ctypes.windll.kernel32.ExitProcess(ctypes.c_uint(0xC0000005))
+    got = []
+    signal.signal(signal.SIGINT, lambda *a: got.append(1))
+    ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, 0)       # everyone on this console, which is the test's own
+    until = time.monotonic() + 10
+    while not got and time.monotonic() < until:
+        time.sleep(.05)
+    time.sleep(1.5)                                             # longer than subprocess waits after a Ctrl+C
+    print("answered" if got else "no Ctrl+C came")
+    return 7
+""")
+    # a process may be told to ignore Ctrl+C, and those it starts are too: undone first, or the test depends on who runs it
+    start = ("import ctypes, signal, subprocess, sys; ctypes.windll.kernel32.SetConsoleCtrlHandler(None, 0); "
+             "signal.signal(signal.SIGINT, signal.SIG_IGN); print(subprocess.call(sys.argv[1:]))")
+    for what, code, said in (("crash", 0xC0000005, ""), ("ctrl-c", 7, "answered\n")):
+        done = subprocess.run([sys.executable, "-c", start, str(home / "bin" / "cdexp.exe"), what], env=_clean() | {"PYTHONUTF8": "1"}, cwd=tmp_path,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+        assert (done.stdout, done.stderr) == (f"{said}{code}\n", ""), what
+
+
+@windows_only
+def test_openssl_takes_a_provider_without_a_path_from_the_package_alone(package, uv_launcher, tmp_path):
+    """The folder built into the package's OpenSSL has no drive letter: a provider that the computer's configuration
+    names without a path came from the current drive. In a process cdexp starts with its Python, too."""
+    home = _installed(package, uv_launcher, tmp_path, "")
+    python, other = home / "python", tmp_path / "other"
+    for folder in (python / "DLLs", other):
+        folder.mkdir()
+        shutil.copyfile(python / "python3.dll", folder / "cdexpprobe.dll")      # a library that is no provider: loaded, let go
+    conf = tmp_path / "openssl.cnf"
+    conf.write_text("openssl_conf = a\n[a]\nproviders = b\n[b]\ndefault = c\ncdexpprobe = c\n[c]\nactivate = 1\n", encoding="ascii")
+    watch = """import ctypes, json, os
+from ctypes import wintypes as w
+class Text(ctypes.Structure):
+    _fields_ = [("length", w.USHORT), ("most", w.USHORT), ("text", ctypes.c_wchar_p)]
+class Loaded(ctypes.Structure):
+    _fields_ = [("flags", w.ULONG), ("path", ctypes.POINTER(Text)), ("name", ctypes.POINTER(Text)), ("base", ctypes.c_void_p), ("size", w.ULONG)]
+seen, kind = [], ctypes.WINFUNCTYPE(None, w.ULONG, ctypes.POINTER(Loaded), ctypes.c_void_p)
+told = kind(lambda reason, data, more: seen.append(data.contents.path.contents.text) if reason == 1 else None)
+ask = ctypes.WinDLL("ntdll").LdrRegisterDllNotification
+ask.argtypes = [w.ULONG, kind, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+assert not ask(0, told, None, ctypes.byref(ctypes.c_void_p()))
+import cdexp, hashlib
+hashlib.sha256(b"").digest()
+print(json.dumps([[p for p in seen if "cdexpprobe" in p], sorted(n for n in os.environ if n.startswith("OPENSSL_"))]), flush=True)
+os._exit(0)
+"""
+    for more, where in (({}, python / "DLLs"), ({"OPENSSL_MODULES": str(other)}, other)):
+        done = subprocess.run([str(python / "python.exe"), "-I", "-c", watch], env=_clean() | {"OPENSSL_CONF": str(conf)} | more, cwd=tmp_path,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        loaded, left = json.loads(done.stdout)
+        assert loaded and {Path(p) for p in loaded} == {where / "cdexpprobe.dll"}, more
+        assert left == sorted({"OPENSSL_CONF", *more})
 
 
 @windows_only

@@ -1,6 +1,6 @@
 """Installs a Windows package on THIS computer for the user who runs it, over an older version of itself, checks the
-result as they would use it, removes it, and looks for anything left behind. For a clean machine
-(.github/workflows/packages.yml), or one whose owner has agreed; it refuses one that already has the package.
+result as they would use it, removes it, and looks for anything left behind. For a clean machine, or
+one whose owner has agreed; it refuses one that already has the package.
 
     python tools/package_install_check_windows.py FILE.msi          says what it would change, and changes nothing
     python tools/package_install_check_windows.py FILE.msi --install "Cloud Disk Explorer"

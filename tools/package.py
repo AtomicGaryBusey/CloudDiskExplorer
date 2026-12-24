@@ -100,7 +100,8 @@ LONGEST_INSIDE = 180
 # by then, and PYTHONPYCACHEPREFIX alone made it run compiled files from another folder in place of cdexp's. uv's launcher
 # cannot pass -I, so with any of them set cdexp is started again without them. __PYVENV_LAUNCHER__ (what a venv's Python
 # leaves for the one it starts) names another Python for the processes cdexp starts: the package's own is put back.
-# The folder is its user's to write, so Python is told to add no compiled files to it: a removal takes away only what
+# A crash's exit code (0xC0000005) is more than os._exit takes, so it is given as the negative number Windows reads as
+# the same. The folder is its user's to write, so Python is told to add no compiled files to it: a removal takes away only what
 # the package put there
 WINDOWS_MAIN = f"""import os, sys
 if os.environ.get("CDEXP_KEEP_OPENSSL_CONF") != "1":
@@ -111,7 +112,8 @@ if os.environ.get("CDEXP_KEEP_OPENSSL_CONF") != "1":
     for name in found:
         del os.environ[name]
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    os._exit(subprocess.call(sys.argv))
+    code = subprocess.call(sys.argv)
+    os._exit(code - 2**32 if code >= 2**31 else code)
 sys.executable = os.path.join(os.path.dirname(os.path.dirname(sys.argv[0])), "python", "python.exe")
 sys.dont_write_bytecode = True
 sys.argv[0] = sys.argv[0].removesuffix(".exe")
