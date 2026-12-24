@@ -664,7 +664,7 @@ def test_log_zero_ranges_are_not_materialized():
     log[0:4096] = _log_entry(guid, 1, [zero], [], 4096)
     disk = vhdx.VhdxDisk(io.BytesIO(vhdx_image(log=bytes(log), log_guid=guid)))
     assert disk.log_replayed == 1
-    assert disk.overlay.zeros == [(8 * MB, 64 << 20)] and not disk.overlay.sectors
+    assert disk.overlay.zeros == [(8 * MB, 8 * MB + (64 << 20))] and not disk.overlay.sectors
     assert disk.overlay.read_at(8 * MB + 4000, 200) == bytes(200)
     unaligned = b"zero" + bytes(4) + struct.pack("<QQQ", 100, 8 * MB, 1)
     log[0:4096] = _log_entry(guid, 1, [unaligned], [], 4096)

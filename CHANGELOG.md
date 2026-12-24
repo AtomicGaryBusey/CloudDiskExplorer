@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### VHDX: a crafted log cannot keep a reader busy (2026-12-24)
+
+- **Fixed:** opening a VHDX with a crafted log to replay could take hours: each of its entries could claim the whole log, and each
+  was checksummed again from every start. Each is read once now. A log over 256 MiB, or one whose entries claim over 8 times its
+  length, is refused with the reason (Windows writes logs of 1 MiB).
+
 ### LVM after moves, reshapes and disks that disagree (2026-12-24)
 
 The new LVM reader, reviewed a second time and compared with Linux 6.8 on 538 sets of disks: nothing wrong without a word.

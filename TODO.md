@@ -405,7 +405,6 @@ text) had these already. Left:
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
-- [ ] VHDX: bound the log replay's CRC work (a crafted 64 MiB log: about a day, by calculation).
 - [ ] Windows: make the git time limit hold with Git for Windows' `cmd\git.exe`, which starts a second git.
 - [ ] Damaged FAT: `cat` and export say when a file was read through the second FAT (only the index build counts it).
 - [ ] fatcheck and exfatcheck go on past a FAT, folder or bitmap that cannot be read.
