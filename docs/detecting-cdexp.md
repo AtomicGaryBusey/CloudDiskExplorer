@@ -84,9 +84,12 @@ An installed copy also leaves the Python package folder `cdexp` and a folder who
 `clouddiskexplorer-` and ends with `.dist-info` in `site-packages`. A source checkout has a `cdexp` folder and a
 `pyproject.toml` that names `CloudDiskExplorer`.
 
-A macOS installer package and a Linux archive are planned and not published yet. The package will install
+Installer packages for macOS and Windows and a Linux archive are planned and not published yet. The macOS package will install
 `/opt/clouddiskexplorer` and `/etc/paths.d/clouddiskexplorer`, with the package receipt `com.clouddiskexplorer.cdexp`
 (`pkgutil --pkgs` lists it). The Linux archive is one folder named `clouddiskexplorer-VERSION-linux-ARCH`, anywhere.
+The Windows package will install `%LOCALAPPDATA%\Programs\CloudDiskExplorer` for one user, add its `bin` folder to that
+user's PATH, and be listed as `Cloud Disk Explorer` under Settings > Apps (upgrade code
+`{4E305456-4764-484F-AFA2-F8C50A1DC7CF}`).
 
 ### Processes
 
@@ -94,7 +97,7 @@ cdexp is a Python program, so the process is usually Python:
 
 | System | What to look for |
 |---|---|
-| Windows | `cdexp.exe` or `CloudDiskExplorer.exe` (small launchers in a `Scripts` folder), which start `python.exe` |
+| Windows | `cdexp.exe` or `CloudDiskExplorer.exe` (small launchers in a `Scripts` folder, or the Windows package's `bin`), which start `python.exe` |
 | macOS, Linux | `python` or `python3` with a path that ends in `/bin/cdexp` or `/bin/CloudDiskExplorer` |
 | All | `python -m cdexp ...`, `python -I -m cdexp.mailstore` (a child process that reads Outlook stores) |
 
