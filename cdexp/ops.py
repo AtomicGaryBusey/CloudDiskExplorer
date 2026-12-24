@@ -1126,6 +1126,13 @@ FINDING_COLUMNS = [("check", "check"), ("severity", "severity"), ("path", "path"
                    ("detail", "detail")]
 
 
+# -- check-disk -------------------------------------------------------------------------------------
+
+# `files` and `placed` are added where a row has them
+CHECK_DISK_COLUMNS = [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"), ("what", "what"),
+                      ("first_bytes", "first bytes"), ("finding", "finding"), ("fill_pattern", "fill pattern")]
+
+
 # -- check-times ------------------------------------------------------------------------------------
 
 

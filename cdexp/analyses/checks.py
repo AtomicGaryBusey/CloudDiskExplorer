@@ -6,7 +6,7 @@ from .. import cli
 from pathlib import Path
 import json
 import time
-from ..ops import (APFS_ADDED_SLACK_NS, ARCHIVE_COLUMNS, CHECK_BATCH, FINDING_COLUMNS, MAX_FOLDER_ARCHIVES, MAX_FOLDER_FILES, MAX_IMAGE_HASHES, PROGRESS_SECONDS, Result, _cell, _csv_line, _directories_under, _require_ntfs, place_findings, split_also)
+from ..ops import (APFS_ADDED_SLACK_NS, ARCHIVE_COLUMNS, CHECK_BATCH, CHECK_DISK_COLUMNS, FINDING_COLUMNS, MAX_FOLDER_ARCHIVES, MAX_FOLDER_FILES, MAX_IMAGE_HASHES, PROGRESS_SECONDS, Result, _cell, _csv_line, _directories_under, _require_ntfs, place_findings, split_also)
 
 
 def run_check_archive(session, opts, log) -> Result:
@@ -1191,8 +1191,7 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     def as_json(rows, summary):
         yield json.dumps({**summary, "regions": list(rows)}, indent=2) + "\n"
 
-    result = Result("check-disk", [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"),
-                                   ("what", "what"), ("first_bytes", "first bytes"), ("finding", "finding")]
+    result = Result("check-disk", CHECK_DISK_COLUMNS
                     + ([("files", "files")] if any("files" in r for r in rows) else [])
                     + ([("placed", "placed")] if any("placed" in r for r in rows) else []),
                     rows, {"txt": as_text, "json": as_json}, summary)
