@@ -3426,6 +3426,14 @@ def cmd_find(args):
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
     for name in args.with_ or []:
         found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
+    wanted_type = None
+    if getattr(args, "type", None):
+        from . import filetype
+
+        try:
+            wanted_type = filetype.wanted_types(args.type)
+        except ValueError as exc:
+            raise SystemExit(f"--type: {exc}")
     if args.utc_offset is not None:
         try:
             wanted = offset_filter(parse_utc_offset(args.utc_offset))
@@ -3436,7 +3444,16 @@ def cmd_find(args):
         wanted_mode = mode_filter(args.mode, session.volume.fs_type)
         found = [item for item in found if item[2] is None and wanted_mode(item[1])]
     kinds = {}
-    if getattr(args, "type_mismatch", False):
+    if wanted_type is not None:
+        # last of the filters that drop rows, as it reads each candidate's first bytes
+        found = sorted((item for item in found if item[2] is None), key=lambda item: item[0])
+        typed, counts = files.by_type(session.volume, [item[1] for item in found], wanted_type)
+        if getattr(args, "type_mismatch", False):
+            typed = {at: kind for at, kind in typed.items() if kind["type_mismatch"]}
+        kinds = {id(found[at]): kind for at, kind in typed.items()}
+        found = [found[at] for at in typed]
+        log("note: " + files.by_type_note(counts))
+    elif getattr(args, "type_mismatch", False):
         # Reads each candidate's first bytes: after every other filter, so as few files as possible are read
         for item in found:
             if item[2] is None and item[1]["kind"] == "file":
@@ -3736,6 +3753,7 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             if was:
                 lines.append("  in the backup:    " + _printable(", ".join(f"{k} {v}" for k, v in was.items())))
         lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
+        lines += _account_log_lines(user)
     lines.append(f"groups:          {len(finding['groups'])}")
     backup = finding.get("backup")
     if backup:
@@ -3746,13 +3764,47 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             lines.append(f"  removed:          {user['uid'] if user['uid'] is not None else '?'}: "
                          f"{_printable(user['name'])}, home {_printable(user['home'] or '-')}, shell "
                          f"{_printable(user['shell'] or '-')}")
+            lines += _account_log_lines(user)
         for change in backup["group_changes"]:
             what = change["change"] if change["change"] != "changed" else ", ".join(filter(None, [
                 ("joined " + ", ".join(change["joined"])) if change["joined"] else None,
                 ("left " + ", ".join(change["left"])) if change["left"] else None,
                 f"gid was {change['gid_was']}" if "gid_was" in change else None]))
             lines.append(f"  group {_printable(change['group'])}: {_printable(what)}")
-    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+            lines += _account_log_lines(change)
+    logs = finding.get("account_logs") or {}
+    for said in logs.get("files") or []:
+        lines.append(f"log:             {_printable(said['path'])}: {said['lines']} lines, {said['events']} of account "
+                     f"tools, {said['first'] or '?'} to {said['last'] or '?'}")
+    for gone in logs.get("log_only") or []:
+        lines.append(f"only in logs:    {gone['kind']} {_printable(gone['name'])} (not in passwd or group now)")
+        lines += _account_log_lines(gone)
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"] + (logs.get("notes") or [])]
+    return lines
+
+
+ACCOUNT_LOG_SHOWN = 8       # log lines shown for one account as text; --json has all that were linked
+
+
+def _account_log_lines(target: dict) -> list[str]:
+    """An account's (or group's) linked log lines as text: the first and the newest, when there are many."""
+    found = target.get("log_lines") or []
+    head = ACCOUNT_LOG_SHOWN // 2
+    left = target.get("log_lines_left_out", 0) + max(0, len(found) - ACCOUNT_LOG_SHOWN)
+    if len(found) > ACCOUNT_LOG_SHOWN:
+        found = found[:head] + found[-head:]
+    lines = []
+    for e in found:
+        said = ", ".join(f"{k} {e[k]}" for k in ("uid", "gid", "home", "shell", "by") if e.get(k) is not None)
+        if e.get("groups"):
+            said = ", ".join(filter(None, [said, "group " + ", ".join(e["groups"])]))
+        lines.append(f"  log:              {_printable(e['file'])}:{e['line']}  {e['time'] or e['time_local'] or '?'}  "
+                     f"{_printable(e['program'])}: {_printable(e['action'])}"
+                     + (f" ({_printable(said)})" if said else "") + f"  [{_printable(e['basis'])}]")
+    if left:
+        lines.append(f"  log:              {left} more line(s) between (--json lists up to 50)")
+    if target.get("log_note"):
+        lines.append(f"  log note:         {_printable(target['log_note'])}")
     return lines
 
 
@@ -7775,6 +7827,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "
                         "a picture named .txt); reads the first bytes of each candidate")
+    p.add_argument("--type", action="append", metavar="WHAT",
+                   help="only files whose contents are of this type, whatever their extension (repeatable, commas "
+                        "between several): image, audio, video, archive, zip-based, ole, office, document, executable, "
+                        "database, capture, text, jpeg, png, pdf, zip, word, excel ..., or a type as cdexp names it; "
+                        "reads the first bytes of each file the other filters leave, and says how many")
     p.add_argument("--mode", metavar="BITS",
                    help="Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): only "
                         "entries with every one of these mode bits, by word (setuid, setgid, sticky, world-writable) "

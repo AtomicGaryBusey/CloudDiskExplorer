@@ -184,7 +184,7 @@ def _extra(raw: bytes, member: Member, central: bool, sizes: list) -> dict:
     return fields
 
 
-def _local(data: bytes, pos: int, ends=None) -> Member | None:
+def _local(data: bytes, pos: int, ends=None, base: int = 0) -> Member | None:
     if pos + 30 > len(data):
         return Member("local", offset=pos, notes=["the local header is cut off by the end of the scanned bytes"])
     (version, flags, method, time, date, crc, csize, usize, name_len,
@@ -203,7 +203,7 @@ def _local(data: bytes, pos: int, ends=None) -> Member | None:
         m.notes.append("the name or extra field runs past the end of the scanned bytes")
         return m
     if flags & 8:
-        _descriptor(data, m, 0x0001 in fields, ends)
+        _descriptor(data, m, 0x0001 in fields, ends, base)
     else:
         m.data_end = end + m.compressed_size
         if m.data_end > len(data):
@@ -211,7 +211,7 @@ def _local(data: bytes, pos: int, ends=None) -> Member | None:
     return m
 
 
-def _descriptor(data: bytes, m: Member, zip64: bool, ends=None) -> None:
+def _descriptor(data: bytes, m: Member, zip64: bool, ends=None, base: int = 0) -> None:
     """Flag bit 3: the CRC and sizes follow the data. The data ends at the next signature: a descriptor's own (PK 07
     08), or the next record's with an unsigned descriptor just before it."""
     m.notes.append("streamed (flag bit 3): sizes in a data descriptor")
@@ -230,7 +230,7 @@ def _descriptor(data: bytes, m: Member, zip64: bool, ends=None) -> None:
                 m.crc, m.compressed_size, m.uncompressed_size = crc, csize, usize
                 m.data_end = data_end
                 m.notes.append(f"end found by the next signature: a {'signed' if signed else 'unsigned'} "
-                               f"{'Zip64 ' if wide else ''}descriptor at {at - (4 if signed else 0)}")
+                               f"{'Zip64 ' if wide else ''}descriptor at {base + at - (4 if signed else 0)}")
                 return
         if not signed:
             break                   # a record follows and no descriptor before it fits: the data is not here
@@ -364,8 +364,10 @@ def end_implausible(e: End, base: int = 0, confirmed: set[int] | frozenset = fro
     return None
 
 
-def scan(data: bytes) -> Scan:
-    """Every ZIP record in `data`, paired up. Never raises on any input; bounded by MAX_SIGNATURES and MAX_MEMBERS."""
+def scan(data: bytes, base: int = 0) -> Scan:
+    """Every ZIP record in `data`, paired up. Never raises on any input; bounded by MAX_SIGNATURES and MAX_MEMBERS.
+    `base` is where `data` starts in the file or disk: the positions the notes give are counted from there, as
+    rows(result, base) counts the rows'."""
     result = Scan()
     if len(data) > MAX_SCAN_BYTES:
         data = data[:MAX_SCAN_BYTES]
@@ -377,7 +379,7 @@ def scan(data: bytes) -> Scan:
     for match in _SIGNATURES.finditer(data):
         seen += 1
         if seen > MAX_SIGNATURES or len(locals_) + len(centrals) + len(result.ends) >= MAX_MEMBERS:
-            result.notes.append(f"stopped at byte {match.start()}: more than {MAX_SIGNATURES} signatures or "
+            result.notes.append(f"stopped at byte {base + match.start()}: more than {MAX_SIGNATURES} signatures or "
                                 f"{MAX_MEMBERS} members")
             break
         pos, sig = match.start(), match.group()
@@ -388,7 +390,7 @@ def scan(data: bytes) -> Scan:
             continue
         try:
             if sig == LOCAL:
-                m = _local(data, pos, ends)
+                m = _local(data, pos, ends, base)
                 locals_.append(m)
                 if m.data_end is not None and data[m.data_end:m.data_end + 4] == DESCRIPTOR:
                     claimed.add(m.data_end)
@@ -401,7 +403,7 @@ def scan(data: bytes) -> Scan:
         except (struct.error, ValueError, OverflowError) as exc:   # a guard: every length is checked above
             failed += 1
             if failed <= 20:
-                result.notes.append(f"record at {pos} not decoded: {exc}")
+                result.notes.append(f"record at {base + pos} not decoded: {exc}")
     if implausible:
         result.notes.append(f"{implausible} local or central signature(s) skipped: the method field there is above "
                             f"{MAX_METHOD}, so they are not headers")
@@ -449,7 +451,8 @@ def _pair(locals_: list[Member], centrals: list[Member], result: Scan) -> None:
                     local = candidate
                     c.notes.append("paired with its local header by name: no EOCD puts one at its offset")
         if local is None:
-            c.notes.append(f"no local header found for local header offset {c.local_header_offset}")
+            c.notes.append(f"no local header found for local header offset {c.local_header_offset} from the archive's "
+                           f"start")
             result.members.append(c)
             continue
         paired.add(id(local))
@@ -490,11 +493,24 @@ def _merge(local: Member, c: Member) -> Member:
 
 COLUMNS = ["offset", "record", "name", "method", "flags", "encrypted", "crc", "compressed_size", "uncompressed_size",
            "dos_time", "mtime", "atime", "ctime", "data_offset", "central_offset", "external_attributes", "comment",
-           "mismatch", "implausible", "note"]
+           "mismatch", "implausible", "note",
+           # what offset, data_offset and central_offset are counted from, and the same places counted from the volume's
+           # start where the volume's bytes were what was asked for
+           "offset_base", "volume_offset", "volume_data_offset", "volume_central_offset"]
 
 
-def rows(result: Scan, base: int = 0):
-    """One dict per member, then one per end record; offsets plus `base` (where the scanned bytes start)."""
+def rows(result: Scan, base: int = 0, counted_from: str = "file", volume_start: int | None = None):
+    """One dict per member, then one per end record; offsets plus `base` (where the scanned bytes start), counted
+    from `counted_from` ("file" or "disk"); with `volume_start` (the volume's first byte on the disk) also from the
+    volume's start."""
+    for row in _rows(result, base):
+        row["offset_base"] = counted_from
+        for key in ("offset", "data_offset", "central_offset"):
+            row[f"volume_{key}"] = None if volume_start is None or row[key] is None else row[key] - volume_start
+        yield row
+
+
+def _rows(result: Scan, base: int):
     def at(value):
         return None if value is None else base + value
 
@@ -519,7 +535,7 @@ def rows(result: Scan, base: int = 0):
         if e.entries is not None:
             notes.insert(0, f"{e.entries} entries, central directory {e.cd_size} bytes at {e.cd_offset} from the "
                             f"archive's start")
-        yield {**{c: None for c in COLUMNS}, "offset": base + e.offset, "record": e.record, "comment": e.comment,
+        yield {**{c: None for c in COLUMNS}, "data_offset": None, "central_offset": None, "offset": base + e.offset, "record": e.record, "comment": e.comment,
                "implausible": end_implausible(e, base, confirmed, centrals), "note": "; ".join(notes) or None}
 
 

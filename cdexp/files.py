@@ -1660,6 +1660,68 @@ def allocated_bytes(volume, entry) -> int | None:
     return sum(length for start, length in runs if start is not None) * unit + loose
 
 
+MAX_TYPE_READS = 100_000     # files find --type reads the start of, at most
+
+
+def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> tuple[dict, dict]:
+    """Of `rows` (index entries), the files whose contents are one of the `wanted` types (filetype.wanted_types):
+    ({position in rows: {"file_type", "type_mismatch"}}, counts). The start of each file is read, so the caller gives
+    only what its other filters left; at most MAX_TYPE_READS files, and no further once more than `stop_after` match.
+    counts: read, matched, unread (could not be opened or read), empty, unrecognized (read, of no type known here),
+    not_reached (files past a bound, not read), deleted (matches that are deleted entries)."""
+    from . import filetype
+
+    counts = dict.fromkeys(("read", "matched", "unread", "empty", "unrecognized", "not_reached", "deleted"), 0)
+    kept: dict = {}
+    for at, row in enumerate(rows):
+        if row["kind"] != "file":
+            continue
+        if not row["size"]:
+            counts["empty"] += 1
+            continue
+        if counts["read"] + counts["unread"] >= MAX_TYPE_READS or (stop_after is not None and len(kept) > stop_after):
+            counts["not_reached"] += 1
+            continue
+        try:
+            fh, _, _ = open_entry(volume, row)
+
+            def read(offset: int, length: int) -> bytes:
+                fh.seek(offset)
+                return fh.read(length)
+
+            if not read(0, 1):
+                raise OSError("no bytes")
+            found = filetype.identify(read, row["size"])
+        except Exception:       # noqa: BLE001 - one unreadable file is counted and said, never an end to the search
+            counts["unread"] += 1
+            continue
+        counts["read"] += 1
+        if found is None:
+            counts["unrecognized"] += 1
+        elif found["type"] in wanted:
+            kept[at] = {"file_type": found["type"], "type_mismatch": filetype.mismatch(row["name"], found)}
+            counts["matched"] += 1
+            counts["deleted"] += bool(row["deleted"])
+    return kept, counts
+
+
+def by_type_note(counts: dict) -> str:
+    """What a find by type read and did not, in words."""
+    note = (f"by type: the start of {counts['read']} file(s) read, {counts['matched']} of the type(s) asked for, "
+            f"{counts['unrecognized']} of no type known here")
+    if counts["unread"]:
+        note += f"; {counts['unread']} file(s) could not be read, so their type is not known"
+    if counts["empty"]:
+        note += f"; {counts['empty']} empty"
+    if counts["not_reached"]:
+        note += (f"; {counts['not_reached']} more NOT read (at most {MAX_TYPE_READS} a search, and no more once the "
+                 f"result list is full): narrow with the name pattern, --under or the other filters")
+    if counts["deleted"]:
+        note += (f"; {counts['deleted']} of the matches are deleted: what is read where they were may be another "
+                 f"file's")
+    return note
+
+
 def file_type(volume, entry) -> dict:
     """{"file_type", "type_mismatch"} of an index entry from its first bytes (filetype.py); both None for directories,
     empty files and contents that cannot be read (a deleted file whose clusters are in use again)."""

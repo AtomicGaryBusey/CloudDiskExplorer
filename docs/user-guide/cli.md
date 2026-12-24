@@ -2019,6 +2019,32 @@ compared), the counts `added`, `changed` and `moved`, `removed` (the accounts), 
 `change` (`added`, `removed` or `changed`), `gid`, and `members`, or `joined` and `left` (with `gid_was` where its gid
 changed).
 
+**The log lines of the changes.** Each Linux account is linked to the lines of `/var/log/auth.log` and `secure`
+(rotated copies too, gzip, bzip2 and xz among them; other compressions are named as not read) that the account tools
+wrote naming it: `useradd`, `usermod`, `userdel`, `groupadd`, `groupmod`, `groupdel`, `passwd`, `chpasswd`, `chage`,
+`gpasswd`, `chfn`, `chsh`, `newusers`, and `sudo`'s line where it ran one of them (`by` says who). Each account's
+`log_lines` gives the `file`, `line`, `time` (UTC; `time_local` and `year_from`, how the year was found, as
+[`text-logs`](#text-logs) has them), `program`, `action`, the ids, home, shell or groups the line names, and `basis`,
+why it is linked: the user name; the same uid, or another one (an earlier account of the name, or a forged line); the
+uid only, under another name; within 60 s of the last write of `passwd`, `shadow`, `group` or `gshadow`; on the day
+shadow gives for the last password change. At most 50 an account, the oldest and the newest (`log_lines_left_out`).
+The accounts `passwd-` has and `passwd` does not (`removed`) and the group changes get theirs too.
+
+`account_logs` has the `files` read (`path`, `lines`, `events`, `first`, `last`), `first` and `last` of them all,
+`log_only` (accounts and groups the tools' lines name that `passwd` and `group` do not have now: added and removed
+again, or renamed), `without_creation_line` (accounts no line creates: made at installation, before the logs begin, or
+by hand) and `notes`: how far back the logs go, and when they do not reach the change the backup shows. A `log_note`
+on an account says its password was last changed before the logs begin.
+
+**A link, not proof.** Any program can write any tag (`logger -t useradd`), lines can be removed, logs are rotated
+away, and a name or uid is used again. No line is shown as written: each entry is put together from the known fields, so
+a password or hash on a command line is never repeated. A machine that logs only to systemd's journal has no such file
+(a note says so; see [`systemd-journal`](#systemd-journal)). Feature `linux-account-logs`.
+
+The logs are read up to 256 MiB decompressed in all, one file at most half of that, and wtmp's boot times (which date
+syslog lines) from at most 50 files and 256 MiB; a note says what was left out. A log that cannot be read or dated is
+named in a note and the others are still read; where the linking itself fails, the accounts are listed all the same.
+
 **macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
 In `--json` a macOS finding has `system` `macos`, `artifact` (the local directory), `users`, `groups` and
 `deleted_records`; each user `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`,
@@ -2412,10 +2438,28 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
 | `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
 | `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
 | `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc` (see [File types](#file-types)). Reads the first bytes of each file the other filters leave; each line ends with `[contents: TYPE]` |
+| `--type WHAT` | Only files whose **contents** are of this type, whatever their name or extension (repeatable; commas between several, any of which will do): `image`, `audio`, `video`, `archive`, `zip-based` (a ZIP, and every format that is one: Office Open XML, OpenDocument, APK, JAR), `ole` (the OLE2 compound files), `office`, `document`, `executable`, `database`, `capture`, `text`; one format (`jpeg`, `png`, `gif`, `bmp`, `tiff`, `webp`, `heic`, `psd`, `pdf`, `rtf`, `word`, `excel`, `powerpoint`, `zip`, `sqlite`, `pst`, `msg`, `lnk`, `evtx`, `registry`, `apk`, `jar`, `plist`, `xml`); or a type exactly as cdexp names it (`"JPEG image"`). The types are those of [File types](#file-types). See [By type](#find-by-type) below |
 | `--mode BITS` | Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): entries with every one of these mode bits, by word (`setuid`, `setgid`, `sticky`, `world-writable`) or in octal (`4000`, `2000`, `0002`). Refused on a file system that keeps no mode (NTFS, FAT, exFAT, ...). ext and XFS indexes built before 2026-12-06 kept no mode: they are built again once, on next use |
 | `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
 | `--created-after TIME`, `--created-before TIME`, `--modified-after TIME`, `--modified-before TIME`, `--changed-after TIME`, `--changed-before TIME` | Entries created (modified; changed: the inode change time on ext, XFS, HFS+ and APFS, the MFT entry's modified time on NTFS, none on FAT) at or after, or before, an ISO 8601 time (UTC unless it gives an offset: `2012-07-10T16:00Z`); an entry without that time is left out. Applied as the index is read, before any limit. FAT times, and exFAT times recorded without an offset, are the writer's local time and are compared as if UTC (a note says so) |
 | `-o`, `--output FILE` | Write the list to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
+
+#### Find by type
+
+`--type` reads the start of each file the other filters leave (8 KiB; a few sectors more for an OLE2 file), so narrow
+first where the volume is large: the name pattern, `--under`, `--kind`, `--exclude`, the times, `--with`, `--mode` and
+`--utc-offset` are all applied before anything is read. At most 100,000 files are read in one search. A note on stderr
+says how many were read and matched, how many are of no type cdexp knows, how many are empty, how many **could not be
+read** (their type is not known: they are not shown, and are not thereby something else) and how many were not reached.
+A deleted entry that matches is read where its data was, which may be another file's now; the note counts them. With
+`--type-mismatch`, only the files of the type whose extension does not say so. Alternate data streams are not typed
+(`stream contents` are not the file's). A ZIP-based type is told from the names in the file's first 8 KiB, so a
+document whose parts are named later is `zip-based` but not `word`.
+
+```sh
+cdexp find pc -v 1 '*' --under /Users --type image
+cdexp find pc -v 1 '*' --type zip-based --type-mismatch
+```
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
 Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not
@@ -5273,6 +5317,15 @@ encryption), `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (**as wri
 UTC**), `mtime`, `atime`, `ctime` (from the NTFS or Unix extra field, UTC), `data_offset` (where the member's data
 starts), `central_offset`, `external_attributes`, `comment`, `mismatch` and `note`.
 
+**What each offset is counted from.** `offset_base` says it for `offset`, `data_offset` and `central_offset`: `file`
+(with a PATH: the file's first byte, not the `--offset` the scan began at) or `disk` (the disk's first byte, with
+`--disk-offset` or with `--offset` and no PATH). A scan of the volume's bytes (`--offset`, no PATH) gives the same
+places from the volume's start too, in `volume_offset`, `volume_data_offset` and `volume_central_offset` (empty
+otherwise). A position a note names (a data descriptor's) is counted as the row's offsets are; `cd_offset` in an end
+record's note and a central entry's local header offset are from the archive's start, and say so. The summary has
+`offsets_from` and, when the scan was cut, `next_offset_from`; for a volume scan `next_offset` is the disk's (give it to
+`--disk-offset`) and `next_volume_offset` is the one `--offset` takes (feature `zipscan-offset-base`).
+
 An end record's `implausible` says why it is not confirmed to be one: a Zip64 locator of disk N of 0 disks, or of a
 disk past the count, or one whose Zip64 EOCD offset would put the archive's start before byte 0 of the file or disk;
 or an EOCD whose central directory would, with no central directory entry found where it says its directory is.
@@ -6568,9 +6621,17 @@ cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name 
                   [--exclude GLOB ...] [--no-earlier-files] [--format csv|json] [-o FILE] DISK
 ```
 
-A row is one file that held an inode number: `inode` with `generation`, the number ext4 gives an inode each time it is
-used for a new file, says which. An inode's last file comes first, then the earlier ones the journal still has a copy
-of (`earlier_file` says so).
+A row is one file that held an inode number. The journal holds many copies of one inode, and a number is used again
+for new files: the copies of one file (the same generation, the number ext4 gives an inode each time it is used for a
+new file; the same creation time and type) are one row, which counts them in `file_copies`, while `journal_copies`
+counts the copies of the number, whichever file's. `file_key` names the file, to group rows by (across `--name` or
+`--uid` runs of one disk): `INODE-GENERATION`, or `INODE-GENERATION-N` (N counts in journal order) where that would name
+two files or the generation is 0, `file_key_note` then saying what it cannot tell. Generation 0 (images written by
+`mke2fs -d`, `debugfs` and some tools) and ext3, which records no creation time, leave less to tell files apart by: a
+copy that is alive after one that was deleted starts another file, but two files that had the number one after another
+with no deleted copy between them can be taken for one. An inode's last file comes first, then the earlier ones the
+journal still has a copy of (`earlier_file` says so). The summary's `rows` and `files` (distinct `file_key`s, the same:
+one row a file) stand beside `inode_numbers`, the numbers they had. In the API: feature `ext-deleted-file-key`.
 
 `--exclude GLOB` (repeatable) leaves out a deleted inode whose folder (`parent_dir`) or likely path matches, any
 case, with its earlier files, before any of its data is read: a service's churn, as PostgreSQL's
@@ -6704,7 +6765,8 @@ contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `in
   `live then, gone now`, or `deleted (in slack)` (an entry left in the slack of the entry before it, where a deleted
   name stays until it is overwritten). `entries_changed` keeps only those that are not `live, still`: what that
   copy of the block held differently from the volume now.
-- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "changes": [...]}]`)
+- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "generation", "changes": [...]}]`: the generation is the copy's, so which file of that
+  number it is)
   and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
 - Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
 - Volumes with `meta_bg` (as resize2fs leaves a volume grown past its reserved descriptor blocks) are read with each metadata group's own descriptors, which dissect.extfs does not find (`cdexp/extfix.py`): every command, not only these.

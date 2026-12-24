@@ -259,7 +259,8 @@ def run_zipscan(session, opts, log) -> Result:
         (f": {asked} bytes asked for, the first {zipscan.MAX_SCAN_BYTES} ({zipscan.MAX_SCAN_BYTES >> 20} MiB) only, "
          f"the most one scan reads" if capped else ""))
     data, read_notes = zipscan.read_range(fh, size, start, length)
-    found = zipscan.scan(data)
+    found = zipscan.scan(data, start)
+    counted_from = "file" if path else "disk"
     confirmed, centrals = zipscan.zip64_ends(found.ends), zipscan.central_offsets(found)
     counts = {"bytes": len(data), "members": len(found.members),
               "paired": sum(m.record == "both" for m in found.members),
@@ -269,17 +270,25 @@ def run_zipscan(session, opts, log) -> Result:
               # back by the longest a record can be (its header, name and extra field), so one that straddles the
               # cap is whole in the next scan; records in that overlap are then given by both (the adversarial
               # review of 2026-11-12: such a record was in neither)
-              "next_offset": max(start, start + len(data) - _ops.ZIPSCAN_OVERLAP) if capped else None}
+              "next_offset": max(start, start + len(data) - _ops.ZIPSCAN_OVERLAP) if capped else None,
+              # what the rows' offsets and next_offset are counted from
+              "offsets_from": counted_from, "next_offset_from": counted_from if capped else None}
+    if volume_start is not None:
+        # --offset takes the volume's: next_offset, the disk's, given back to it would scan the wrong bytes
+        counts["next_volume_offset"] = counts["next_offset"] - volume_start if capped else None
     result = Result("zipscan", [(c, c.replace("_", " ")) for c in zipscan.COLUMNS], [], {}, dict(counts))
 
     def rows():
-        yield from zipscan.rows(found, start)
+        yield from zipscan.rows(found, start, counted_from, volume_start)
         result.notes.append(f"{counts['bytes']} bytes of {where} from {start}: {counts['members']} member(s), "
                             f"{counts['paired']} with both a local header and a central entry, "
                             f"{counts['mismatched']} where the two disagree, {counts['end_records']} end record(s); "
                             f"offsets are {'the disk' if not path else 'the file'}'s"
                             + (f" (the volume starts at disk byte {volume_start}: subtract it for the volume's "
-                               f"offset; volume offset {start - volume_start} was asked for)"
+                               f"offset; volume offset {start - volume_start} was asked for"
+                               + (f"; scan on with --offset {counts['next_volume_offset']}, or --disk-offset "
+                                  f"{counts['next_offset']}" if capped else "")
+                               + "); the volume_ columns are counted from the volume's start"
                                if volume_start is not None else "")
                             + "; dos_time is as written (local, no zone), mtime, atime and ctime from the extra "
                               "fields are UTC")
