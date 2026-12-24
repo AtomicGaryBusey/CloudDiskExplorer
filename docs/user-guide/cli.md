@@ -8595,6 +8595,7 @@ error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not f
 | `CDEXP_CONFIG` | `~/.config/clouddiskexplorer` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
 | `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
 | `CDEXP_URL` | | The URL used when `DISK` is `-` |
+| `CDEXP_KEEP_OPENSSL_CONF` | | `1`: a packaged build keeps `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES`, which it otherwise takes out for itself and the programs it starts, because they make OpenSSL load code from outside the package. For a proxy or FIPS setup that needs them. Other installs always keep them |
 | `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source that gives no strong ETag (as `--strict-source`); see [Files, keys and caches](#files-keys-and-caches) |
 | `CDEXP_REUSE_UNVERSIONED` | the GUI's setting, off in a fresh install | `1`: for a web source that gives no strong ETag, give bytes already read again without asking the source (as `--reuse-unversioned`); `0`: ask the source at every read, whatever the setting |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |

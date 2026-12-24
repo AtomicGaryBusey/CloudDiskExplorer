@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Crafted input that takes long, and packages (2026-12-23)
+
+- **Fixed:** `clock-changes` and browser history no longer take quadratic time on crafted input. Their results are the same.
+- **Added:** a Windows package for one user (.msi, ARM64), built by `tools/package.py`. It is unsigned, has not been tried in a
+  real install, and is not published.
+- **Changed:** packaged builds ignore `OPENSSL_CONF` and the other variables that make OpenSSL load code.
+  `CDEXP_KEEP_OPENSSL_CONF=1` keeps them.
+
 ### SQLite databases against SQLite itself (2026-12-23)
 
 Compared with SQLite on 130 databases of real computers: 1,788 tables and 1.26 million rows. All are the same but one table,
@@ -16,6 +24,8 @@ which is past the limit of 1,000,000 records (said in a note).
   The bytes a header keeps at pages' ends are searched. Pages in two tables' trees, or marked as holding no rows, are told
   and their rows given.
 - **Fixed, can affect results:** records of SQLite's own list of tables were given as live rows of a table with five columns.
+- **Fixed, can affect results:** a deleted record of SQLite's own list of tables says so also when it is cut or partly written
+  over. It came as a deleted row of a table with five columns, with no word of it.
 - **Added:** rows in use that cannot be read are counted, by table and rowid.
 
 ### Partition tables with odd or damaged entries (2026-12-23)

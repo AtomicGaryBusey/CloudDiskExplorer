@@ -123,7 +123,6 @@ def test_images_made_by_teledisk():
 
 def test_old_advanced_compression_is_linear():
     """A large stream of 12-bit codes decodes in linear time (no whole-input integer shifts)."""
-    import time
 
     from cdexp.floppy import lzw1x_decode
 
@@ -133,6 +132,22 @@ def test_old_advanced_compression_is_linear():
         for k in range(0, 4096, 2):
             a, b = k % 256, (k + 1) % 256
             bits += bytes((a & 0xFF, (a >> 8) | ((b & 0xF) << 4), b >> 4))
-    started = time.monotonic()
-    assert len(lzw1x_decode(bytes(bits))) == 200 * 4096
-    assert time.monotonic() - started < 5
+    # what is taken from the input is counted, not the seconds: the whole of it made into one number and shifted for
+    # every code runs for hours, and a bound on the time looked at after the call never gets to fail
+    class Padded(bytes):
+        taken = 0
+
+        def __getitem__(self, at):
+            assert isinstance(at, int), "a slice of the input is taken"
+            Padded.taken += 1
+            return super().__getitem__(at)
+
+        def __bytes__(self):
+            raise AssertionError("the whole input is taken as one number")
+
+    class Input(bytes):
+        def __add__(self, more):
+            return Padded(bytes.__add__(self, more))
+
+    assert len(lzw1x_decode(Input(bytes(bits)))) == 200 * 4096
+    assert 0 < Padded.taken <= 3 * len(bits)                      # three bytes a code, at the most

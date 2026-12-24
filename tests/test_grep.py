@@ -183,7 +183,6 @@ def test_a_match_longer_than_the_overlap_is_not_deferred_piece_after_piece():
     """Our commit security review of fc2d93a0: a match running to the end of every piece (a greedy regex across a
     file) was deferred each time, so the kept tail grew without bound and was searched again and again. Only a match
     that fits the overlap and context is deferred; a longer one is decided at once, as before."""
-    import time
 
     regex, names, overlap = grep.compile_search([], [], ["A.*"], False)
     pieces = [b"A" + b"x" * 4095] + [b"x" * 4096] * 400        # 1.6 MB, one match from the first byte to the end
@@ -193,7 +192,6 @@ def test_a_match_longer_than_the_overlap_is_not_deferred_piece_after_piece():
         def finditer(self, data, pos=0):
             scanned.append(len(data))
             return regex.finditer(data, pos)
-    started = time.monotonic()
     hits = list(grep.search(iter(pieces), Watched(), names, overlap))
-    assert time.monotonic() - started < 10 and hits and hits[0]["offset"] == 0
+    assert hits and hits[0]["offset"] == 0
     assert max(scanned) <= 2 * 4096 + overlap + 4 * grep.CONTEXT        # the kept tail stays bounded

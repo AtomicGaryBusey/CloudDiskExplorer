@@ -210,17 +210,18 @@ def test_pairing_scales_with_many_programs(tmp_path, monkeypatch):
     """Our commit security review of 7a0359fa: the overlap check scanned every program per line, quadratic in a
     crafted history's lines (200,000 allowed). 20,000 lines of 20,000 programs, each with one run, are read in seconds
     (the scan took minutes), each line paired."""
-    import time
     import types
 
     from cdexp import ops
+    from cdexp.analyses import winruns
     from test_shortcuts import _session
+    from workcount import at_most
 
     base = "/Users/x/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
     names = [f"tool{n}" for n in range(20000)]
     session = _session(tmp_path, monkeypatch, {base: "".join(f"{n} go\n" for n in names).encode()})
     prefetch = [{"executable": f"{n.upper()}.EXE", "run_count": 1, "run_times": ["2021-04-28T17:10:00Z"]} for n in names]
     monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
-    started = time.monotonic()
-    rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
-    assert time.monotonic() - started < 30 and len(rows) == 20000 and all(r["likely_run"] for r in rows)
+    with at_most(7_000_000, winruns):    # a count, not a time: every program scanned for every line is 400 million
+        rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert len(rows) == 20000 and all(r["likely_run"] for r in rows)

@@ -782,10 +782,16 @@ def _schema_cell(page: bytes, at: int, end: int, overflow: bool) -> bool:
     return _plain_schema((*decoded[:2], []) if decoded is not None and overflow else decoded)
 
 
-def _perhaps_schema(page: bytes, at: int, end: int, table: Table) -> list:
-    """The note of a record that was given to a table of five columns and reads as one of sqlite_master too, on a page
-    that is not known to be the table's. Said, not left out: a table can hold such rows."""
-    if len(table.columns) != len(MASTER.columns) or not _plain_schema(_decode(page, at, MASTER, end)):
+def _perhaps_schema(values: dict, table: Table) -> list:
+    """The note of a record that was given to a table of five columns (or of more, the others without a value) and may
+    be one of sqlite_master, on a page that is not known to be the table's. Said, not left out: a table can hold such
+    rows. One cut at its page's end, or whose start is written over, too: SQLite leaves such copies when it moves its
+    list about, unless it was built to wipe what it deletes (Apple's is), and they came with no word of it."""
+    row = [values.get(name) for name in table.columns]
+    kind, sql = (row[0], row[4]) if len(row) >= len(MASTER.columns) else (None, None)
+    made = isinstance(sql, str) and sql.upper().startswith("CREATE ")
+    if any(v is not None for v in row[5:]) or not (kind in ("table", "index", "view", "trigger") and (made or sql is None)
+                                                   or kind is None and made):
         return []
     return ["it may be no row of this table but one of sqlite_master, SQLite's own list of tables and indexes"]
 
@@ -904,7 +910,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 if table.alias is not None:
                     values[table.columns[table.alias]] = rowid
                 if not (short and current):
-                    notes = notes + _perhaps_schema(page, at, min(len(page), at + local), table)
+                    notes = notes + _perhaps_schema(values, table)
                     if guess and current:
                         notes = notes + [guess]
                 # up to its last value: what a cell claims past that is no value of the row, and is searched
@@ -991,7 +997,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 table, values, stop, notes = hit
                 if table.alias is not None:
                     values[table.columns[table.alias]] = None
-                yield values, table, None, False, at, notes + _in_kept(page, stop)
+                yield values, table, None, False, at, notes + _perhaps_schema(values, table) + _in_kept(page, stop)
                 found += 1
                 at = stop
                 continue
@@ -1008,7 +1014,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 continue                        # numbers alone match anywhere: only a cell whose lengths agree
             if table.alias is not None:
                 values[table.columns[table.alias]] = rowid
-            yield values, table, rowid, False, at, notes + _perhaps_schema(page, at, len(page), table) + _in_kept(page, end)
+            yield values, table, rowid, False, at, notes + _perhaps_schema(values, table) + _in_kept(page, end)
             found += 1
             at = end - 1
             break
@@ -1023,7 +1029,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 table, values, _, notes = hit
                 if table.alias is not None:
                     values[table.columns[table.alias]] = rowid
-                yield values, table, rowid, False, at, notes + _in_kept(page, end)
+                yield values, table, rowid, False, at, notes + _perhaps_schema(values, table) + _in_kept(page, end)
                 found += 1
                 at = end - 1
         at += 1

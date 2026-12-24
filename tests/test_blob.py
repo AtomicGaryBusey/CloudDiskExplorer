@@ -784,6 +784,7 @@ def test_the_disk_route_says_a_read_of_it_is_waiting_without_waiting_itself(tmp_
             assert answer["volumes"] == first["volumes"]          # indexed from the local index files
             disk_state = app.library.opened("w")
             with disk_state.lock:                       # a layout being read: no queueing behind it
+                # a clock: what is checked is that the route does not sit in a wait. It answers at once; the wait is far longer
                 began = _time.monotonic()
                 answer = gui.json("GET", "/api/disks/w")
                 assert _time.monotonic() - began < 2

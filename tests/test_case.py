@@ -283,17 +283,17 @@ class _FakeMsvcrt:
 def test_on_windows_a_busy_lock_is_retried_at_once_not_each_second(tmp_path, monkeypatch):
     """msvcrt's LK_LOCK sleeps a second between tries; the lock polls LK_NBLCK every 10 ms instead."""
     import sys
-    import time
 
     fake = _FakeMsvcrt(busy=3)
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
     monkeypatch.setattr(sys, "platform", "win32")
+    slept: list = []                        # what is waited between tries, not how long this machine took
+    monkeypatch.setattr(case.time, "sleep", slept.append)
     with open(tmp_path / "f", "a+b") as fh:
-        started = time.monotonic()
         case._lock(fh)
-        assert time.monotonic() - started < 0.5
         assert fh.tell() == case.WINDOWS_LOCK_AT
     assert fake.calls == [fake.LK_NBLCK] * 4
+    assert slept == [case.LOCK_POLL] * 3 and case.LOCK_POLL <= 0.05
 
 
 def test_on_windows_a_lock_held_too_long_is_an_error(tmp_path, monkeypatch):

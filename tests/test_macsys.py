@@ -10,6 +10,7 @@ import types
 from datetime import datetime
 
 import pytest
+from workcount import at_most
 
 from cdexp import cli, files, macsys, winsys
 from cdexp.index import Index
@@ -237,7 +238,6 @@ def test_a_long_nesting_chain_is_worked_out_in_linear_time(tmp_path, monkeypatch
     """The commit security reviews of 834437fa and 6c351aa5: a crafted directory of many groups nested in a chain,
     every account in the first, made the membership search groups^2 per account (62 s here before the first fix),
     then a walk per account. Each group's containing groups are worked out once now."""
-    import time
 
     contents = {k: v for k, v in CONTENTS.items() if "/groups/" not in k}
     n = 1500
@@ -249,9 +249,8 @@ def test_a_long_nesting_chain_is_worked_out_in_linear_time(tmp_path, monkeypatch
         contents[f"{DS}/users/u{i:03}.plist"] = _user(f"u{i}", 600 + i, guid=f"U{i}")
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
     ix = _index(tmp_path, contents)
-    start = time.monotonic()
-    (found,) = macsys.find_accounts(None, None, ix)
-    assert time.monotonic() - start < 10
+    with at_most(3_000_000, macsys):         # a count, not a time: each group's containing groups are worked out once
+        (found,) = macsys.find_accounts(None, None, ix)
     me = next(u for u in found["users"] if u["name"] == "examiner")
     assert len(me["groups"]) == n and me["groups_direct"] == ["g0"]          # every group of the chain, once
 
@@ -259,7 +258,6 @@ def test_a_long_nesting_chain_is_worked_out_in_linear_time(tmp_path, monkeypatch
 def test_dense_nesting_with_loops_is_worked_out_once(tmp_path, monkeypatch):
     """Every group nesting many others, loops among them: each account still costs only its own groups."""
     import random
-    import time
 
     random.seed(5)
     contents = {k: v for k, v in CONTENTS.items() if "/groups/" not in k}
@@ -272,9 +270,8 @@ def test_dense_nesting_with_loops_is_worked_out_once(tmp_path, monkeypatch):
         contents[f"{DS}/users/u{i:03}.plist"] = _user(f"u{i}", 600 + i, guid=f"U{i}")
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
     ix = _index(tmp_path, contents)
-    start = time.monotonic()
-    (found,) = macsys.find_accounts(None, None, ix)
-    assert time.monotonic() - start < 10
+    with at_most(5_000_000, macsys):         # a count, not a time: each group's containing groups are worked out once
+        (found,) = macsys.find_accounts(None, None, ix)
     u0 = next(u for u in found["users"] if u["name"] == "u0")
     assert len(u0["groups"]) == n                                    # 200 random nestings each reach every group
     g = next(g for g in found["groups"] if g["name"] == "g1")
@@ -661,7 +658,6 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
     small file could give 1,500 networks one list of 200,000 access points, and every entry was built before the cap
     (900 million here: three lists each). Each list is cut before it is read, the file has one allowance, and a record under many keys
     is listed with the first's lists as counts."""
-    import time
 
     point = {"BSSID": "02:00:5e:00:00:01", "LastAssociatedAt": datetime(2026, 1, 1)}
     shared = [point] * 200_000
@@ -673,10 +669,8 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
     data = plistlib.dumps(nets, fmt=plistlib.FMT_BINARY)
     assert len(data) < macsys.MAX_PLIST
     ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: data})
-    began = time.monotonic()
-    (found,) = macsys.find_network(None, None, ix)
-    took = time.monotonic() - began
-    assert took < 10, took
+    with at_most(6_000_000, macsys):       # a count: a list built whole, then cut, gives the same rows
+        (found,) = macsys.find_network(None, None, ix)
     listed = sum(len(n["access_points"]) + len(n["other_bssids"]) + len(n["channels"]) for n in found["wifi"])
     assert listed <= macsys.MAX_WIFI_ITEMS + 3 * macsys.MAX_BSS
     assert found["wifi"][0]["access_points_count"] == 200_000 and len(found["wifi"][0]["access_points"]) == macsys.MAX_BSS
@@ -692,7 +686,6 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
 def test_the_newer_fields_share_the_file_s_allowance(tmp_path, monkeypatch):
     """The same for the fields added from CoreWiFi's key names: every network can point every one of them at one
     long list or dictionary, and only the file's allowance of items is built."""
-    import time
 
     long_list = [b"x" * 32] * 200_000
     long_dict = {f"n{i}": datetime(2026, 1, 1) for i in range(30_000)}
@@ -703,9 +696,8 @@ def test_the_newer_fields_share_the_file_s_allowance(tmp_path, monkeypatch):
     data = plistlib.dumps(nets, fmt=plistlib.FMT_BINARY)
     assert len(data) < macsys.MAX_PLIST
     ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: data})
-    began = time.monotonic()
-    (found,) = macsys.find_network(None, None, ix)
-    assert time.monotonic() - began < 10
+    with at_most(6_000_000, macsys):       # a count: a list built whole, then cut, gives the same rows
+        (found,) = macsys.find_network(None, None, ix)
     built = sum(len(n["user_preferred_names"]) + len(n["seamless_ssids"]) + len(n["collocated"])
                 + sum(1 + len(m["value"]) for m in n["more"]) for n in found["wifi"])
     assert built <= macsys.MAX_WIFI_ITEMS + 3 * macsys.MAX_BSS + macsys.MAX_WIFI_LIST + 1
@@ -718,16 +710,17 @@ def test_the_newer_fields_share_the_file_s_allowance(tmp_path, monkeypatch):
 def test_earlier_versions_share_the_file_s_caps(tmp_path, monkeypatch):
     """UpdateHistory could repeat one earlier list many times (a binary plist stores it once): the file's network cap
     covers its earlier versions too, so they cost no more than the list itself could."""
-    import time
 
     previous = {"Version": 14, "RememberedNetworks": [{"SSIDString": f"n{i}", "BSSIDHistory": [
         {"BSSID": "02:00:5e:00:00:01"}] * 50} for i in range(1500)]}
     plist = {"Version": 2500, "KnownNetworks": {}, "PreferredOrder": [],
              "UpdateHistory": [{"Timestamp": datetime(2019, 1, 1), "Previous": previous}] * 40}
     ix = _wifi_mac(tmp_path, monkeypatch, {macsys.AIRPORT: plistlib.dumps(plist, fmt=plistlib.FMT_BINARY)})
-    began = time.monotonic()
+    read: list = []                 # lists read: the file's own, then the earlier versions, to their cap
+    entries = macsys._airport_entries
+    monkeypatch.setattr(macsys, "_airport_entries", lambda plist: read.append(1) or entries(plist))
     (found,) = macsys.find_network(None, None, ix)
-    assert time.monotonic() - began < 10
+    assert len(read) == 1 + macsys.MAX_HISTORY
     assert len(found["wifi"]) == macsys.MAX_NETWORKS
     assert any(f"the first {macsys.MAX_HISTORY} are read" in n for n in found["notes"])
     assert any("only the first 500 are listed" in n for n in found["notes"])

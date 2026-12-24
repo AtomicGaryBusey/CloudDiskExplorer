@@ -614,6 +614,43 @@ def run_ps_history(session, opts, log) -> Result:
         Looked("PowerShell history files", len(found), problems, missing=missing, places=opts.path or None)])
 
 
+def _latest_before(found: list, asked: list) -> list:
+    """For each (record, old, new) of `asked`: the latest time at or before `old`, `new` itself aside (None: nothing
+    aside), among the times of the (record, time) pairs of `found` before `record`; None where there is none. One pass
+    from the end, taking out each time as the last record to have it is passed (`below` then leads past it), so the
+    whole is O((found + asked) log found): each set-back looking through every boot and every change of its log was
+    quadratic, and so was a sorted list with each time inserted (its bytes moved, for times in falling order)."""
+    found = sorted(found)
+    values = sorted({at for _, at in found})
+    place = {at: k for k, at in enumerate(values, 1)}
+    left = [0] * (len(values) + 1)              # how many pairs still hold each time
+    for _, at in found:
+        left[place[at]] += 1
+    below = list(range(len(values) + 1))        # each time's own place, or one before it once it is out; 0: none
+
+    def last(k):
+        while below[k] != k:
+            below[k] = below[below[k]]
+            k = below[k]
+        return k
+
+    out: list = [None] * len(asked)
+    kept = len(found)
+    for i in sorted(range(len(asked)), key=lambda i: asked[i][0], reverse=True):
+        record, old, new = asked[i]
+        while kept and found[kept - 1][0] >= record:
+            kept -= 1
+            k = place[found[kept][1]]
+            left[k] -= 1
+            if not left[k]:
+                below[k] = k - 1
+        k = last(bisect.bisect_right(values, old))
+        if k and values[k - 1] == new:
+            k = last(k - 1)
+        out[i] = values[k - 1] if k else None
+    return out
+
+
 def _count_after(records: list, asked: list) -> list[int]:
     """For each (first, low, high, _) of `asked`: how many of `records` (record number, UTC ns), in record order, from
     index `first` on, have a time from low to high. One pass from the end, inserting each record's time into a
@@ -1281,29 +1318,30 @@ def run_clock_changes(session, opts, log) -> Result:
         for c, o, n in changes:
             if c["large"] and c["record"] is not None and n is not None:
                 set_to.setdefault(c["log"], []).append((c["record"], n))
-        for change, old, new in changes:
-            if change["large"] and old is not None and new is not None and new < old:
-                # before the change in its own log's record order where that log has boots or large changes: a
-                # reboot just after a fast clock was set back has a real time below old, and by time alone it was
-                # taken for one before the change (the engineering review's D-402). A log with neither (another log's
-                # numbers are not comparable) keeps the time-only rule
-                record = change["record"]
-                own_boots = boot_records.get(change["log"])
-                own_sets = set_to.get(change["log"])
-                if own_boots is not None and record is not None:
-                    from_boots = [at for r, at in own_boots if r < record and at <= old]
-                else:
-                    from_boots = [at for at in boots if at <= old]
-                if own_sets is not None and record is not None:
-                    from_sets = [at for r, at in own_sets if r < record and at <= old and at != new]
-                else:
-                    from_sets = [at for at in corrected_to if at <= old and at != new]
-                since = from_boots + from_sets
-                if since and change["record"] is not None:
-                    start_at = max(since)
-                    change["wrong_since"] = _ns_text(start_at)
-                    first = bisect.bisect_right(numbers.get(change["log"], ()), change["record"])
-                    again.setdefault(change["log"], []).append((first, start_at, old, change))
+        back: dict = {}                 # log path: the set-backs with a record number, in the order of `changes`
+        for i, (change, old, new) in enumerate(changes):
+            if change["large"] and old is not None and new is not None and new < old and change["record"] is not None:
+                back.setdefault(change["log"], []).append(i)
+        # before the change in its own log's record order where that log has boots or large changes: a reboot just
+        # after a fast clock was set back has a real time below old, and by time alone it was taken for one before the
+        # change (the engineering review's D-402). A log with neither (another log's numbers are not comparable) keeps
+        # the time-only rule: every time counts, as if at record 0 of a log asked about at record 1
+        since: dict = {}                # index in `changes`: the times found, from the boots and from the changes
+        all_boots, all_sets = [(0, at) for at in boots], [(0, at) for at in corrected_to]
+        for path, asked_at in back.items():
+            for own, every, own_aside in ((boot_records.get(path), all_boots, False),
+                                          (set_to.get(path), all_sets, True)):
+                asked = [(changes[i][0]["record"] if own is not None else 1, changes[i][1],
+                          changes[i][2] if own_aside else None) for i in asked_at]
+                for i, at in zip(asked_at, _latest_before(every if own is None else own, asked)):
+                    if at is not None:
+                        since.setdefault(i, []).append(at)
+        for i, (change, old, new) in enumerate(changes):
+            if i in since:
+                start_at = max(since[i])
+                change["wrong_since"] = _ns_text(start_at)
+                first = bisect.bisect_right(numbers.get(change["log"], ()), change["record"])
+                again.setdefault(change["log"], []).append((first, start_at, old, change))
         # logged_again, counted exactly for every set-back: the records after each change (by record number) with
         # times in its stretch, read once per log from its end with a count of the times inserted so far
         # (_count_after). A scan from each change to the log's end was quadratic, and the budget that bounded it
@@ -1354,10 +1392,16 @@ def run_clock_changes(session, opts, log) -> Result:
                                          f"past old_time can have been written before")
                 continue
             # the boot that came after the last of those records: the slow session's start
-            after = [(record, at) for record, at in boot_records.get(change["log"], ())
-                     if past[-1] < record < change["record"] and at <= old]
+            own_boots = boot_records.get(change["log"], [])
+            after = None
+            for j in range(bisect.bisect_right(own_boots, (past[-1], float("inf"))), len(own_boots)):
+                if own_boots[j][0] >= change["record"]:
+                    break
+                if own_boots[j][1] <= old:
+                    after = own_boots[j]
+                    break
             if after:
-                record, at = after[0]
+                record, at = after
                 change["slow_since"] = _ns_text(at)
                 change["stamped_early"] = sum(1 for r, when in stretch if r >= record and when <= old)
         # One change logged by both logs (Kernel-General 1 and Security 4616, within a second or two of each other):
