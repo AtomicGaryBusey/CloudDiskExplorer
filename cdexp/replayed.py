@@ -48,7 +48,7 @@ KNOWN_INCOMPAT = 0x3F
 COMPAT_CHECKSUM = 0x1
 CRC32C = 4                        # s_checksum_type
 COMMIT_HEADER = 64                # struct commit_header
-MADE_OF = ("ext",)
+MADE_OF = ("ext", "xfs")
 MAX_SAID = 4                      # of a file's blocks read from the journal, how many places are given
 MIN_JOURNAL = 1024                # blocks the ring keeps beside the fast commits' (JBD2_MIN_JOURNAL_BLOCKS)
 DEFAULT_FAST_BLOCKS = 256
@@ -144,6 +144,11 @@ class Replay:
         self.orphans_more = False       # the list goes on, or loops
         self.first = self.last = None   # sequence numbers
         self.at: int | None = None      # where the volume lies on the disk (Volume.fetch_at)
+
+    @property
+    def left_out(self) -> int:
+        """What of the journal is not in the view though it can change files."""
+        return self.fast_commits
 
     @property
     def note(self) -> str:
@@ -502,18 +507,21 @@ def _ext_orphans(fs, replay: Replay) -> None:
 @answered()
 def view_of(base):
     """The volume `base` with its journal replayed: a Volume labelled LABEL@replayed. NoReplay says why there is none."""
+    from . import xfsreplay
     from .disk import Volume, detect_into
 
-    if base.fs_type != "ext":
-        raise NoReplay("a replayed view is made of ext3 and ext4 volumes only" if base.fs_type != "xfs" else
-                       "a replayed view of XFS volumes is not made yet")
+    if base.fs_type not in MADE_OF:
+        raise NoReplay("a replayed view is made of ext3, ext4 and XFS volumes only")
     try:
-        overlay, replay = _ext(base)
+        overlay, replay = (_ext if base.fs_type == "ext" else xfsreplay.replay)(base)
         view = Volume(base.label + SUFFIX, None, base.size, "", overlay)
         detect_into(view)
-        if view.fs_type != "ext":
-            raise NoReplay("the volume does not read as ext once its journal is replayed")
-        _ext_orphans(view.fs, replay)
+        if view.fs_type != base.fs_type:
+            raise NoReplay(f"the volume does not read as {base.fs_type} once its journal is replayed")
+        if base.fs_type == "ext":
+            _ext_orphans(view.fs, replay)
+        else:
+            xfsreplay.unlinked(view, replay)
     except NoReplay:
         raise
     except Exception as exc:            # damage: a read error of the image, or what a reader made of it

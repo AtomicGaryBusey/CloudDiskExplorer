@@ -135,7 +135,7 @@ def for_index(volume) -> tuple[str | None, bool | None]:
     from . import replayed
 
     if replayed.is_view(volume):
-        return volume.replay.note, volume.replay.fast_commits > 0
+        return volume.replay.note, volume.replay.left_out > 0
     found = read(volume)
     note, problem = describe(volume, found)
     return replayed.said_with(volume, note) if problem else None, verdict(found)
