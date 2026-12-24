@@ -972,3 +972,18 @@ def test_a_deleted_file_on_nor_flash_as_linux_left_it():
     assert fs.open(got["/d/a", True]).read() == b"a" and got["/gonelink", True].link == "there"
     assert ("/twice", True) not in got
     assert all("which the flash marks as no longer used" in e.note for e in got.values() if e.deleted)
+
+
+@pytest.mark.parametrize("stored, size, why", [
+    (b"\x11\x4b\x28", 100, "damaged LZO data"),            # a copy from before the start: the native decoder panics
+    (b"\x19some tex\x11\0\0", 7, "more than 7"),
+    (bytes(500), 100, "more than 100 bytes compress to")])
+def test_a_damaged_lzo_node_is_that_files_error(stored, size, why):
+    o = "<"
+    fs = _fs(o, _dirent(o, 1, 1, 2, b"bad"), _inode(o, 2, 1, size, 0, b"", compr=J.COMPR_LZO, stored=stored, dsize=size),
+             _dirent(o, 1, 2, 3, b"good"), _inode(o, 3, 1, 8, 0, b"", compr=J.COMPR_LZO,
+                                                  stored=b"\x19some tex\x11\0\0", dsize=8))
+    bad, good = fs.entries()
+    assert (bad.path, fs.open(good).read()) == ("/bad", b"some tex")
+    with pytest.raises(J.Jffs2Error, match=why):
+        fs.open(bad)

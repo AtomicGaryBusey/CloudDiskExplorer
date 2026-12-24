@@ -62,7 +62,7 @@ import struct
 import zlib
 from dataclasses import dataclass, field
 
-from . import bounded
+from . import bounded, lzodata
 from .names import entry_name
 
 MAGIC, MAGIC_OLD = 0x1985, 0x1984
@@ -1040,11 +1040,9 @@ class JFFS2:
             except zlib.error as exc:
                 raise Jffs2Error(f"a zlib node does not inflate ({exc})") from None
         elif node.compr == COMPR_LZO:
-            from dissect.util.compression import lzo
-
             try:
-                data = lzo.decompress(raw, False, node.dsize)
-            except Exception as exc:
+                data = lzodata.decompress(raw, min(node.dsize, MAX_NODE))
+            except ValueError as exc:
                 raise Jffs2Error(f"an LZO node does not decompress ({exc})") from None
         elif node.compr == COMPR_RTIME:
             data = _rtime(raw, node.dsize)
