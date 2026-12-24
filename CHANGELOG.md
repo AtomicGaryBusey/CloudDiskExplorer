@@ -5,6 +5,26 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### An index build whose source does not answer, and indexes that are in use (2026-12-24)
+
+- **Changed:** an index build whose source is gone (a block it gave earlier is not given again) stops at that read and makes no index,
+  where it waited up to 150 seconds and often left a short one. The index made before stays as it was: a new one is built beside it
+  and takes its place only when it is finished.
+- **Changed:** a folder that the source did not give is asked for once more when all the others are listed. If it is not given then
+  either, the index is kept and names it (`unanswered_dirs`, `unanswered_paths`), and `cdexp index` ends with status 3.
+- **Added:** an index that lacks more of what the source did not give does not take the place of one of the same version of the source
+  that lacks less. The GUI's index job says so in `kept_before` (feature `index-kept-before`).
+- **Added:** an index records which version of the disk's source it was made of (`source_version`), and is not used for another one.
+  Every file the disk is made of counts: segments, parts, members, parents, extents, a CUE sheet, a bundle's images and bands.
+- **Fixed:** UFS, VMFS, cramfs, APFS and ReFS volumes name the entry or the folder that the source did not give. UFS and VMFS called it
+  a problem of the volume, and ReFS and cramfs made no index.
+- **Fixed:** a compressed archive (`.tar.gz`, `.tar.bz2`, `.tar.xz`) reads on after a read that got no answer, and such a read of a
+  bzip2 archive, or of one that bsdtar reads, is no longer taken for a damaged archive.
+- **Fixed:** an index build could wait without end, and without a word, for a program that read the index it was to replace, and
+  could not be cancelled there. It says that it waits, for up to 60 seconds, and then ends with an error and keeps the earlier index.
+- **Fixed:** two builds of one volume at the same time shared one unfinished file, so rows of both could end in one index. The second
+  waits for the first now, says so, can be cancelled, and uses the index that the first made.
+
 ### What the disk's source did not give is said by every analysis (2026-12-24)
 
 - **Added, exit status 3:** a command that finished, but could not read something because the disk's source did not answer (a server
