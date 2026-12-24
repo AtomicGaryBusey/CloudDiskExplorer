@@ -177,7 +177,9 @@ Volumes of most file systems are indexed again when next opened.
 - When a cloud disk's source stops answering, some analyses end as if there were nothing to find, or leave files out: `journal`, `dedup`,
   `check-times --history`, `check-volume` on UDF, `grep`, `hashset`. `owner` keeps a table with files missing, and later runs
   use it*. **Run again whatever ran while reads failed**, and delete the `.extents.sqlite` file beside the index.
-- `sqlite` gives rows in use that are alike in all but their rowid once (63 of 1,788 tables in three images).
+- `sqlite` gives rows in use that are alike in all but their rowid once (63 of 1,788 tables in three images)*.
+- `sqlite` can give records of SQLite's own list of tables as rows of a table with five columns, also as rows in use, with no word of
+  it (found after it was named)*. A row there that begins with `table` or `index` may be no row of the user's.
 - Registry text whose first character is past U+00FF (Russian, Chinese) comes out garbled and cut, and a list of strings
   ends at its first empty one, which can hide pending file deletions*.
 - `hashset` can call the hash of a deleted file that reads as zeros "most likely the file's".
@@ -207,7 +209,12 @@ The MCP server's session compared it with an earlier development build on a Wind
 all, and every difference in them is a change named in CHANGELOG.md. Event logs of a Windows 7 and a Windows 10 computer were compared
 with the reader before it: no record is lost.
 
-The MCP server's build for it is `5e3238b1`, whose suite passed against it on macOS (10,077 passed, 75 skipped, 0 failed).
+The MCP server's build for it is `69edfc6f` (`mcp-stable-20261223b`), whose suite passed against it on macOS (10,077 passed, 75
+skipped, 0 failed) and on Windows x64 (10,046 passed, 106 skipped, 0 failed).
+
+**Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-23): both tags verified, `pip check` clean,
+`doctor` exit 0 (23 ok, 2 missing, 0 warnings), and the server names both commits. To go back: `stable-20261223b` with
+`mcp-stable-20261223`.
 
 ### stable-20261223b: e5db1399 (named 2026-12-23, tag object `a2431845`)
 
