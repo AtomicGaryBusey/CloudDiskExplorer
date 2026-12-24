@@ -219,3 +219,16 @@ def test_a_field_past_its_limit_is_cut_and_said():
     data = _file([(0x2600, _record(0x2600, 1, [(0x08, b"s" * (dbx.MAX_FIELD + 5) + b"\0")]))])
     rows, notes = dbx.read(data, "x")
     assert rows[0]["subject"] == "s" * dbx.MAX_FIELD and any("1 text field(s) longer than" in n for n in notes)
+
+
+@pytest.mark.parametrize("length", [2107, 17239, 48725, 200_000])
+def test_a_long_message_is_read_to_its_end(length):
+    """The walk counted each block's 16-byte header against the message's size, so a longer message lost its last blocks
+    (found on the Hacking Case's newsgroup folders, 2026-12-23: 47,616 of 48,725 bytes)."""
+    head = b"Subject: long\r\n\r\n"
+    text = head + b"".join(b"%07d\n" % i for i in range(length // 8 + 1))[:length - len(head)]
+    record = _record(0x2600, 1, [(0x04, 0x3000), (0x07, b"<l@x>\0"), (0x11, len(text))])
+    data = _file([(0x2600, record), (0x3000, _blocks(0x3000, text))])
+    assert dbx._chain(data, 0x3000, len(text))[0] == text
+    (row,), _ = dbx.read(data, "long", bodies=True)
+    assert row["body"].endswith(text[-5:].decode().strip())

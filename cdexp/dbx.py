@@ -131,11 +131,14 @@ def _time(data: bytes, ref) -> int | None:
 def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool, int]:
     """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each, and
     the work it took). Each block walked costs its header and its data, so empty blocks are not free; the walk stops
-    when that reaches `limit`."""
+    when that reaches `limit`, or when the text has its `size`."""
     out, seen, at, freed = [], set(), start, None
-    limit = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE, mbox.MAX_MESSAGE if limit is None else limit)
-    total = 0
-    while 0 < at and at + 16 <= len(data) and at not in seen and _u32(data, at) == at and total < limit:
+    limit = 2 * mbox.MAX_MESSAGE if limit is None else limit
+    wanted = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE)
+    # (the text's length apart from the work: with the headers counted against the size, a message of more than 16 KB,
+    # or one a little over a block's end, lost its last blocks, 2026-12-23)
+    total = have = 0
+    while 0 < at and at + 16 <= len(data) and at not in seen and _u32(data, at) == at and total < limit and have < wanted:
         seen.add(at)
         if _u32(data, at + 4) == BLOCK and freed is not True:
             freed = False
@@ -150,6 +153,7 @@ def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) 
             break
         out.append(piece)
         total += 16 + len(piece)
+        have += len(piece)
         at = _u32(data, at + 12)
     text = b"".join(out)
     return (text[:size] if size else text), bool(freed), total
