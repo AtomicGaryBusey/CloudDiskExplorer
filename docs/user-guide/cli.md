@@ -2510,8 +2510,8 @@ A deleted entry that matches is read where its data was, which may be another fi
 document whose parts are named later is `zip-based` but not `word`.
 
 ```sh
-cdexp find pc -v 1 '*' --under /Users --type image
-cdexp find pc -v 1 '*' --type zip-based --type-mismatch
+cdexp find web01 -v 1 "*" --under /Users --type image
+cdexp find web01 -v 1 "*" --type zip-based --type-mismatch
 ```
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
