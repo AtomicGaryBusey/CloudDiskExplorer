@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Crafted input that takes long, and packages (2026-12-23)
+
+- **Fixed:** `clock-changes` and browser history no longer take quadratic time on crafted input. Their results are the same.
+- **Added:** a Windows package for one user (.msi, ARM64), built by `tools/package.py`. It is unsigned, has not been tried in a
+  real install, and is not published.
+- **Changed:** packaged builds ignore `OPENSSL_CONF` and the other variables that make OpenSSL load code.
+  `CDEXP_KEEP_OPENSSL_CONF=1` keeps them.
+
 ### SQLite databases against SQLite itself (2026-12-23)
 
 Compared with SQLite on 130 databases of real computers: 1,788 tables and 1.26 million rows. All are the same but one table,

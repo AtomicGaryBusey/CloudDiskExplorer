@@ -1327,6 +1327,10 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   workflow, no Python or REST reference. Phases 1 and 2 done 2026-12-05 (the local site; generated syntax and
   optional-readers pages, llms.txt, the build in tools/ci.py and a hand-started workflow, offline checked).
   Next: phases 3 (hosting) and 4 (releases), each on the owner's word. Hosting (Azure Static Web Apps) and release integration wait for the owner's word.
+- [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** Try install, upgrade and removal on a throwaway
+  machine (the owner's choice of which); build the x64 one; the licence texts of uv's launchers and yara-x.
+- [ ] **How the Windows ARM64 package hashes and derives keys (the owner's decision).** SHA-256 with its Python does 122 MB/s,
+  against 413 with python.org's and 1,838 with Windows' own CNG; PBKDF2 is slow too. Options: docs/strategy/packaged-builds.md.
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Done 2026-12-21: the unsigned macOS `.pkg` (tools/package.py, arm64; Intel Macs decided against, platforms.md), the
