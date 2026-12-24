@@ -26,7 +26,8 @@ Nothing is mounted on the host, no root and no network are used, and the VM has 
 
 The file systems: `ext2`, `ext3`, `ext4`, `xfs`, `btrfs`, `squashfs`, `f2fs`, `erofs`, `reiserfs`, `jffs2` (as NOR
 flash), `jffs2-nand`, `jffs2-image` (mkfs.jffs2's), `cramfs`; and, only looked at, images `given.py` makes or takes from
-`tests/fixtures`: `cramfs-direct`, `ufs`, `f2fs-cluster` (a compressed cluster damaged), `qnx4`, `qnx6`. Not here: NILFS2, JFS, Minix and other types cdexp has no
+`tests/fixtures`: `cramfs-direct`, `ufs`, `f2fs-cluster` (a compressed cluster damaged), `qnx4`, `qnx6`, `ext-journal` (an ext4 volume not unmounted whose journal
+is written on the host, with each kind of checksum and of damage; Linux replays it or refuses to). Not here: NILFS2, JFS, Minix and other types cdexp has no
 reader for. Linux 6.8's own faults and limits, which are not cdexp's: `qnx6` seeds 0 and 1 show the older of the two
 snapshots (seeds 2 and 3 have the newer in both places, and agree); SquashFS XZ images with some BCJ filters are not
 mounted; ReiserFS replays its log even read-only, so the harness wipes a copy's log to see the volume as it lies.
@@ -58,7 +59,8 @@ comparison sees each: run it after changing `compare.py` (`--only TYPE ...` for 
 4. The image is mounted read-only (`noload`, `norecovery` or `rescue=nologreplay` where it was cut off, as cdexp
    replays no log), and everything Linux says of it is written down. So `atime` updates and log replays are not among
    the differences. What Linux shows after the replay is kept too, as `replayed`.
-5. `compare.py` (on the host) opens the image as the CLI does and compares.
+5. `compare.py` (on the host) opens the image as the CLI does and compares. An ext volume that was cut off is compared
+   twice: as it lies, and as `0@replayed` against `replayed`, unless fast commits were left out.
 
 Whether a deleted file's blocks are still intact is read from the finished image itself: the blocks FIEMAP gave,
 hashed. "Not found though its blocks are intact" is a gap; "content wrong, no warning" is a fault.

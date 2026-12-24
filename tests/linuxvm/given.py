@@ -5,6 +5,8 @@ fixtures (other tools made them)."""
 from __future__ import annotations
 
 import gzip
+import io
+import lzma
 import random
 import struct
 import zlib
@@ -115,3 +117,151 @@ def qnx6(seed: int) -> bytes:
     if seed & 2:
         image[8192:8192 + 512] = image[520192:520192 + 512]
     return bytes(image)
+
+
+# -- ext journals -----------------------------------------------------------------------------------------------------
+
+JOURNAL_MODES = ("none", "v1", "v2", "v3")          # which checksums: none, journal_checksum, csum v2, csum v3
+JOURNAL_DAMAGE = ("", "descriptor", "copy", "commit", "revoke", "descriptor stale", "commit stale", "no commit",
+                  "commit tail", "commit pad",
+                  "superblock", "random")
+
+
+def crc32c(data: bytes, crc: int = 0xFFFFFFFF) -> int:
+    from dissect.util import crc32c as native
+
+    return native.crc32c(data, crc ^ 0xFFFFFFFF) ^ 0xFFFFFFFF
+
+
+def crc32_be(data: bytes, crc: int = 0xFFFFFFFF) -> int:
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = (crc << 1 ^ (0x04C11DB7 if crc >> 31 else 0)) & 0xFFFFFFFF
+    return crc
+
+
+def journal_blocks(transactions, mode, first, last, start, sequence, wide=False, asynchronous=False, damage="", hit=-1,
+                   per=6, times=None):
+    """(the journal superblock, {journal block: its bytes}) of `transactions`, [({volume block: data}, [revoked])],
+    as jbd2 writes them (fs/jbd2/commit.c), from block `start` of the ring [first, last). `damage`: what is wrong in
+    transaction `hit`: one byte of a block its checksum covers; "... stale": and its time is before the last one's."""
+    uuid = b"journal of cdexp"
+    seed = crc32c(uuid) if mode in ("v2", "v3") else 0
+    csum, out, at = mode in ("v2", "v3"), {}, start
+    hit %= len(transactions)
+
+    def put(data):
+        nonlocal at
+        out[at] = data
+        at = first if at + 1 == last else at + 1
+
+    def seal(raw):                      # a descriptor's or revoke block's tail
+        raw = raw.ljust(1024, b"\0")
+        return raw[:-4] + struct.pack(">I", crc32c(raw[:-4] + bytes(4), seed)) if csum else raw
+
+    def spoil(raw, where):
+        return raw[:where] + bytes([raw[where] ^ 0x55]) + raw[where + 1:]
+    for n, (blocks, revoked) in enumerate(transactions):
+        number, crc = (sequence + n) & 0xFFFFFFFF, 0xFFFFFFFF
+        bad = damage.split()[0] if damage and n == hit else ""
+        items = sorted(blocks.items())
+        for i in range(0, len(items), per):
+            part, body, copies = items[i:i + per], b"", []
+            for k, (block, data) in enumerate(part):
+                flags = (2 if k else 0) | (8 if k == len(part) - 1 else 0)
+                if data[:4] == struct.pack(">I", 0xC03B3998):
+                    flags, data = flags | 1, bytes(4) + data[4:]
+                check = crc32c(data, crc32c(struct.pack(">I", number), seed)) if csum else 0
+                if mode == "v3":
+                    body += struct.pack(">IIII", block & 0xFFFFFFFF, flags, block >> 32, check)
+                else:
+                    body += struct.pack(">IHH", block & 0xFFFFFFFF, check & 0xFFFF, flags)
+                    body += struct.pack(">I", block >> 32) if wide else b""
+                    body += b"\0\0" if mode == "v2" else b""
+                body += b"" if k else uuid
+                copies.append(data)
+            raw = seal(struct.pack(">III", 0xC03B3998, 1, number) + body)
+            crc = crc32_be(raw, crc) if mode == "v1" else crc
+            put(spoil(raw, 700) if bad == "descriptor" and not i else raw)
+            for k, data in enumerate(copies):
+                crc = crc32_be(data, crc) if mode == "v1" else crc
+                put(spoil(data, 900) if bad == "copy" and not i and not k else data)
+        if revoked:
+            form = ">Q" if wide else ">I"
+            body = b"".join(struct.pack(form, b) for b in revoked)
+            raw = seal(struct.pack(">IIII", 0xC03B3998, 5, number, 16 + len(body)) + body)
+            put(spoil(raw, 800) if bad == "revoke" else raw)
+        if bad == "no":
+            break
+        when = (times or {}).get(n, 1_790_000_000 + n - (1000 if n == hit and "stale" in damage else 0))
+        kind = struct.pack(">BB2xI", 1, 4, crc) if mode == "v1" else bytes(8)
+        raw = (struct.pack(">III", 0xC03B3998, 2, number) + kind).ljust(48, b"\0") + struct.pack(">QI", when, n)
+        raw = raw.ljust(1024, b"\0")
+        if csum:
+            raw = raw[:16] + struct.pack(">I", crc32c(raw, seed)) + raw[20:]
+        where = {"tail": 900, "pad": 62}.get(damage.rpartition(" ")[2], 57) if csum else 17
+        put(spoil(raw, where) if bad == "commit" else raw)
+    incompat = 1 | (2 if wide else 0) | (4 if asynchronous else 0) | {"v2": 8, "v3": 0x10}.get(mode, 0)
+    sb = struct.pack(">IIIIIIIII", 0xC03B3998, 4, 0, 1024, last, first, sequence, start, 0)
+    sb += struct.pack(">III", 1 if mode == "v1" else 0, incompat, 0) + uuid + struct.pack(">I", 1)
+    sb = sb.ljust(0x50, b"\0") + bytes([4 if csum else 0])
+    sb = sb.ljust(1024, b"\0")
+    if csum:
+        sb = sb[:0xFC] + struct.pack(">I", crc32c(sb)) + sb[0x100:]
+    return (spoil(sb, 0x130) if damage == "superblock" else sb), out
+
+
+def logged(data) -> tuple[list, list]:
+    """([({volume block: its copy}, [revoked block])], the runs of the journal) of an ext image not unmounted."""
+    from cdexp import disk, replayed
+
+    _, fs = disk.detect_filesystem(io.BytesIO(data))
+    runs = fs.get_inode(fs.sb.s_journal_inum).dataruns()
+    log, out = replayed._Log(replayed._Blocks(fs.fh, runs, fs.block_size, fs.block_count)), []
+    for _, descriptors, revokes in replayed._scan(log)[0]:
+        copies = {}
+        for at in descriptors:
+            for block, position, flags, _ in log.tags(at, log.block(at)):
+                copies[block] = (struct.pack(">I", 0xC03B3998) if flags & 1 else b"") + \
+                    log.block(position)[4 if flags & 1 else 0:]
+        out.append((copies, [b for at in revokes for b in log._revoked(log.block(at))]))
+    return out, runs
+
+
+def two_transactions(data) -> tuple[list, list]:
+    """logged() of kernel-ext4-cut, whose second transaction is empty: the first with other contents of one file, which
+    the second has as they were. So each state in between is a sound volume, and tells how far a replay went."""
+    (first, _), runs = logged(data)[0][0], logged(data)[1]
+    contents = {b: c for b, c in first.items() if c[:5] == b"over " or b in (7176, 7177)}
+    assert len(contents) == 3
+    return [(first | {b: c.replace(b"over", b"once") for b, c in contents.items()}, []), (contents, [])], runs
+
+
+def ext_journal(seed: int) -> bytes:
+    """kernel-ext4-cut with its two transactions written anew, each kind of checksum and of damage by turns, the log
+    laid over the ring's end on some; "random": a few bytes of the log changed at random."""
+    chance = random.Random(f"ext-journal:{seed}")
+    data = bytearray(lzma.decompress((FIXTURES / "kernel-ext4-cut.img.xz").read_bytes()))
+    transactions, runs = two_transactions(data)
+    mode, damage = JOURNAL_MODES[seed % 4], JOURNAL_DAMAGE[seed // 4 % len(JOURNAL_DAMAGE)]
+    if chance.random() < .4:                            # the first one's copies once more: seen if replayed or not
+        transactions.append((dict(transactions[0][0]), []))
+    place = [b for start, count in runs for b in range(start, start + count)]
+    for block in place:
+        data[block * 1024:(block + 1) * 1024] = bytes(1024)
+    if chance.random() < .5:                            # one revoked, and logged again or not
+        block = chance.choice(sorted(transactions[0][0]))
+        transactions[1][1].append(block)
+        if chance.random() < .5:
+            transactions[1][0].pop(block, None)
+    start = chance.choice([1, chance.randrange(1, len(place)), len(place) - chance.randrange(1, 12)])
+    sb, blocks = journal_blocks(transactions, mode, 1, len(place), start, chance.choice([9, 0xFFFFFFFF, chance.getrandbits(32)]),
+                                wide=chance.random() < .5, asynchronous=chance.random() < .3,
+                                damage="" if damage == "random" else damage, hit=chance.randrange(len(transactions)))
+    for number, raw in {0: sb, **blocks}.items():
+        data[place[number] * 1024:(place[number] + 1) * 1024] = raw
+    for _ in range(chance.choice([1, 1, 2, 5]) if damage == "random" else 0):
+        block = place[chance.choice([0, *blocks, *blocks])]
+        data[block * 1024 + chance.choice([chance.randrange(80), chance.randrange(1024)])] = chance.randrange(256)
+    return bytes(data)

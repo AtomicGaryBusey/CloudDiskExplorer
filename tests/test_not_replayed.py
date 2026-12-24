@@ -357,7 +357,7 @@ def test_the_index_info_ls_find_and_an_export_say_it(cut_disk, tmp_path, capsys)
         cli.main(command)
         said = capsys.readouterr()
         line, = [text for text in said.err.splitlines() if "problem" in text]
-        assert "1 problem noted when it was indexed" in line and "`cdexp info " in line and "replayed" not in said.err
+        assert "1 problem noted when it was indexed" in line and "`cdexp info " in line and "not replayed" not in said.err
         assert "deleted.txt" in said.out                            # still listed: it is evidence
     out = tmp_path / "out"
     cli.main(["cp", "-r", str(cut_disk), "/d", "-o", str(out)])

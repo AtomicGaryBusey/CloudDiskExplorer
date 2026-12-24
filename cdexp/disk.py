@@ -40,11 +40,18 @@ class Volume:
     holds: list = field(default_factory=list, repr=False)   # an APFS container's or ZFS pool's own volumes, by label
     trouble: str | None = None       # why a container's or pool's volumes are not listed
     beside: bool = False             # listed beside the volume the disk starts with: opened by its label, never picked
+    replay: object = field(default=None, repr=False)        # LABEL@replayed: what the view was made of (replayed.py)
     aside: bool = False              # listed, but no partition in use has its bytes: check-disk still looks there
 
     @property
     def is_contiguous(self) -> bool:
         return self.offset is not None
+
+    @property
+    def fetch_at(self) -> int | None:
+        """Where the volume's own bytes lie on the disk, to fetch them ahead: `offset`, or for LABEL@replayed (whose
+        reads go through a map, so it is no range of the disk) its volume's. Never where a file's bytes are."""
+        return self.replay.at if self.replay is not None else self.offset
 
     @property
     def place(self) -> int | None:
@@ -1764,7 +1771,7 @@ AT_INSIDE = re.compile(rf"({AT_LABEL.pattern}):(?:apfs[0-9]+(?:\+apfs[0-9]+)?|zf
 
 def at_place(label: str) -> str | None:
     """The at:OFFSET[:SIZE] part of a label at an offset (`at:65536` of `at:65536:apfs1@snap2`); None for others."""
-    base = re.split("@(?:vss|snap|txg)", label, maxsplit=1)[0]
+    base = re.split("@(?:vss|snap|txg|replayed)", label, maxsplit=1)[0]
     inside = AT_INSIDE.fullmatch(base)
     return inside[1] if inside else base if AT_LABEL.fullmatch(base) else None
 
@@ -1830,6 +1837,15 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 detect_into(shadow)
                 return shadow
         raise KeyError(f"volume {base_label} has no shadow copy {number}")
+    if label.endswith("@replayed"):
+        # The volume as Linux would show it once its journal is replayed: LABEL@replayed (replayed.py).
+        from .replayed import NoReplay, view_of
+
+        base = get_volume(disk, label.removesuffix("@replayed"), keys)
+        try:
+            return view_of(base)
+        except NoReplay as exc:
+            raise KeyError(f"no volume {label!r}: {exc}") from None
     if "@txg" in label:
         # A ZFS dataset as it stood at an earlier pool state: LABEL@txgN (an uberblock the labels still keep)
         from .zfs.volume import ZfsError, ZfsFS

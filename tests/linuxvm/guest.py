@@ -823,7 +823,11 @@ def run_case(case):
         out.update(ending="unmounted", deleted=[], names_gone=[], gone_subvolumes=[], renames=[], mkfs=["given.py"])
         if hasattr(fs, "options"):
             fs.view = fs.options(case["seed"])
-        views(fs, disk, None, out)
+        copy = "/tmp/given.img" if fs.replays else None
+        if copy:
+            run("dd", f"if={disk}", f"of={copy}", "bs=4M", "conv=sparse")
+            out["ending"] = "cut"
+        views(fs, disk, copy, out)
         out["kernel_said"] = run("dmesg", check=False).stdout.decode("utf-8", "replace").splitlines()[-6:]
         return out
     staging = None

@@ -129,6 +129,18 @@ def verdict(found: Pending | None) -> bool | None:
     return None if found.state == "unknown" else found.differs
 
 
+def for_index(volume) -> tuple[str | None, bool | None]:
+    """(the note an index keeps of a volume's journal, among its problems, or None; verdict()). Of a replayed view
+    (replayed.py): what it is, and whether anything of the journal was left out of it."""
+    from . import replayed
+
+    if replayed.is_view(volume):
+        return volume.replay.note, volume.replay.fast_commits > 0
+    found = read(volume)
+    note, problem = describe(volume, found)
+    return replayed.said_with(volume, note) if problem else None, verdict(found)
+
+
 EXTERNAL = "external"
 
 

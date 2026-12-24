@@ -1415,6 +1415,8 @@ class Session:
 
         # what this command read, for OUTPUT.provenance.json (the disk as the examination record writes it: a URL
         # as its host and file name)
+        if getattr(self.volume, "replay", None) is not None:
+            log(f"note: volume {_printable(self.volume.label)} is {self.volume.replay.short}")
         OPENED.append({"disk": text_of(str(args.disk)), "volume": self.volume.label if self.volume else None,
                        "fs_type": self.volume.fs_type if self.volume else None})
         LEFT_OPEN.add(self)                 # closed when `main` ends, if the command left it open
@@ -1755,6 +1757,9 @@ def carved_ext_entry(volume, ref: int) -> dict | None:
     # a059f62). They are not files: never shown as deleted or orphaned
     if ref != 2 and ref < 11:
         raise ValueError(f"inode {ref} is one of the file system's own reserved inodes (1 to 10), not a file")
+    if getattr(volume, "replay", None) is not None:
+        raise ValueError(f"inode {ref} has no name on {volume.label}: what is left of deleted files is read from the "
+                         f"volume as it lies, {volume.label.removesuffix('@replayed')}")
     inode = extdeleted.Layout(volume.fs).read_inode(ref)
     if inode is None:
         raise ValueError(f"inode {ref} is past the volume's inode tables")
@@ -1803,7 +1808,7 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
     server's round r1110, carried over: ls /tmp listed none of the dozens ext-deleted found there). ([], None) on
     other file systems; a note when there were more than MAX_EXT_SLACK_NAMES or the blocks could not be read."""
     if volume is None or volume.fs_type != "ext" or folder["kind"] != "dir" or folder["ref"] is None \
-            or folder["deleted"]:
+            or folder["deleted"] or getattr(volume, "replay", None) is not None:       # (the volume's own `ls` does)
         return [], None
     from . import extdeleted
     from .names import escape_component, escape_lone_surrogates
@@ -2624,6 +2629,23 @@ def _say_problems(session) -> None:
             f"gives {'them' if count > 1 else 'it'}")
 
 
+def _info_replayed(disk, vols, keys) -> None:
+    """The volumes whose journal holds what is not in place, as LABEL@replayed, or why there is no such view."""
+    from . import replayed
+
+    for vol in vols:
+        if vol.fs_type not in replayed.MADE_OF and vol.label not in keys:
+            continue
+        try:
+            view, why = replayed.offered(get_volume(disk, vol.label, keys=keys))
+        except (UnlockError, KeyError, SystemExit):
+            continue
+        if view is not None:
+            _out(f"  [{_printable(view.label)}] {_printable(view.description)}")
+        elif why:
+            _out(f"  [{_printable(vol.label)}] no {_printable(vol.label)}{replayed.SUFFIX} view: {_printable(why)}")
+
+
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
@@ -2721,6 +2743,7 @@ def cmd_info(args):
                           f"{_printable(vol.label)}, created {_time(created)}")
         except (UnlockError, KeyError, SystemExit):
             continue
+    _info_replayed(disk, all_vols, keys)
     # APFS snapshots (listed for a locked volume too: the snapshot list is not encrypted).
     for vol in all_vols:
         if not (vol.tree or "").startswith("apfs:"):

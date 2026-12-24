@@ -851,8 +851,9 @@ def _exfat_by_path(fs, entry):
 
 
 def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
-    """Absolute disk ranges backing file bytes [start, end)."""
-    if not volume.is_contiguous:
+    """Absolute disk ranges backing file bytes [start, end), to fetch ahead."""
+    at = getattr(volume, "fetch_at", volume.offset)
+    if at is None:
         return
     position = 0
     for lcn, count in runs:
@@ -862,7 +863,7 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
         if lcn is None or run_end <= start or run_start >= end:
             continue
         lo, hi = max(start, run_start), min(end, run_end)
-        yield volume.offset + lcn * unit + (lo - run_start), hi - lo
+        yield at + lcn * unit + (lo - run_start), hi - lo
 
 
 def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
@@ -993,7 +994,7 @@ def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, prog
     Without this, each small file costs at least one sequential round trip. Files larger than
     `batch` are left to stream()'s own windowed prefetch.
     """
-    if not volume.is_contiguous:
+    if getattr(volume, "fetch_at", volume.offset) is None:
         return
     pending, pending_bytes, done = [], 0, 0
     entries = list(entries)
@@ -1341,6 +1342,11 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         link = entry["link"] if "link" in entry.keys() else None
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
+    from .replayed import rests_on
+
+    said = rests_on(volume, entry) if volume is not None else ""
+    if said:
+        notes.append(said)
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
             "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,
             "not_whole": "; ".join(missing), "zeros": zeros}
