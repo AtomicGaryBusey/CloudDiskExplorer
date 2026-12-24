@@ -11,6 +11,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -36,6 +37,15 @@ def package():
 @pytest.fixture(scope="module")
 def msi():
     return _tool("msi")
+
+
+@pytest.fixture
+def short_path():
+    """A folder of its own, removed after the test, for one that has Python look under PYTHONPYCACHEPREFIX: a file's whole
+    path is repeated there below the prefix, and from the suite's own folder both came to more than the 260 characters
+    that Windows takes."""
+    with tempfile.TemporaryDirectory(prefix="cdexp-") as folder:
+        yield Path(folder).resolve()
 
 
 def _pe(machine=0xAA64, signature=0, magic=0x20B) -> bytes:
@@ -125,10 +135,10 @@ def test_a_program_for_another_processor_stops_the_build(package, tmp_path, monk
 
 
 @windows_only
-def test_pythons_own_first_modules_come_from_the_package_alone(package, tmp_path):
+def test_pythons_own_first_modules_come_from_the_package_alone(package, short_path):
     """Python loads its encodings before it runs anything of the package's: from a folder, the compiled file that
     PYTHONPYCACHEPREFIX leads to is run instead. A zip's modules are taken from the zip."""
-    base, python = Path(sys.base_prefix), tmp_path / "python"
+    base, python = Path(sys.base_prefix), short_path / "python"
     python.mkdir()
     library = f"python3{sys.version_info[1]}"
     for name in ("python.exe", "python3.dll", f"{library}.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
@@ -141,11 +151,11 @@ def test_pythons_own_first_modules_come_from_the_package_alone(package, tmp_path
 
     def started(*folders):
         (python / f"{library}._pth").write_text("".join(f"{f}\n" for f in (*folders, base / "DLLs", base / "Lib")), encoding="utf-8")
-        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")} | {"PYTHONPYCACHEPREFIX": str(tmp_path / "other")}
-        return subprocess.run([str(python / "python.exe"), "-c", "import encodings; print(encodings.__file__)"], env=env, cwd=tmp_path,
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")} | {"PYTHONPYCACHEPREFIX": str(short_path / "other")}
+        return subprocess.run([str(python / "python.exe"), "-c", "import encodings; print(encodings.__file__)"], env=env, cwd=short_path,
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
 
-    subprocess.run([sys.executable, "-I", "-c", package.PLANT, str(python / "Lib"), str(tmp_path / "other")], check=True, timeout=60)
+    subprocess.run([sys.executable, "-I", "-c", package.PLANT, str(python / "Lib"), str(short_path / "other")], check=True, timeout=60)
     folder = started("Lib")
     assert (folder.returncode, folder.stderr) == (99, "code from outside the package")          # what this is about
     packed = package.zip_library(python)
@@ -283,17 +293,17 @@ def _clean() -> dict:
 
 
 @windows_only
-def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, uv_launcher, tmp_path):
+def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, uv_launcher, short_path):
     """Python takes most PYTHON* variables even with a ._pth file: PYTHONPYCACHEPREFIX made the packaged cdexp run
     compiled files from another folder, and PYTHONOPTIMIZE left out its asserts."""
     import marshal
 
-    home = _installed(package, uv_launcher, tmp_path, "import json, os, sys\ndef main():\n    print(json.dumps([sys.argv[1:], "
+    home = _installed(package, uv_launcher, short_path, "import json, os, sys\ndef main():\n    print(json.dumps([sys.argv[1:], "
                       "sys.executable, sys.flags.optimize, [n for n in sorted(os.environ) if n.startswith(('PYTHON', 'OPENSSL_', "
                       "'SSL_CERT'))]]))\n    return 7\n")
     python, exe = home / "python", home / "bin" / "cdexp.exe"
     ours = python / "cdexp" / "cli.py"
-    planted = tmp_path / "other" / ours.with_name(f"cli.{sys.implementation.cache_tag}.pyc").relative_to(ours.anchor)
+    planted = short_path / "other" / ours.with_name(f"cli.{sys.implementation.cache_tag}.pyc").relative_to(ours.anchor)
     planted.parent.mkdir(parents=True)
     code = compile("def main():\n    print('other code')\n", "x", "exec")
     planted.write_bytes(importlib.util.MAGIC_NUMBER + (1).to_bytes(4, "little") + bytes(8) + marshal.dumps(code))
@@ -302,11 +312,11 @@ def test_nothing_in_the_environment_makes_the_launcher_run_other_code(package, u
     # what makes OpenSSL load code goes too, unless its user asks for it; where the certificates are stays
     openssl = {"OPENSSL_CONF": "a", "OPENSSL_CONF_INCLUDE": "b", "OPENSSL_MODULES": "c", "OPENSSL_ENGINES": "d", "SSL_CERT_FILE": "e"}
     keep = "CDEXP_KEEP_OPENSSL_CONF"
-    for more, stays in (({}, []), ({"PYTHONPYCACHEPREFIX": str(tmp_path / "other")}, []), ({"PYTHONOPTIMIZE": "2", "PYTHONINSPECT": "1"}, []),
+    for more, stays in (({}, []), ({"PYTHONPYCACHEPREFIX": str(short_path / "other")}, []), ({"PYTHONOPTIMIZE": "2", "PYTHONINSPECT": "1"}, []),
                         ({"__PYVENV_LAUNCHER__": r"C:\other\python.exe"}, []), (openssl, ["SSL_CERT_FILE"]),
                         (openssl | {keep: "0"}, ["SSL_CERT_FILE"]), (openssl | {"PYTHONUTF8": "1"}, ["SSL_CERT_FILE"]),
                         (openssl | {keep: "1"}, sorted(openssl)), (openssl | {keep: "1", "PYTHONUTF8": "1"}, sorted(openssl))):
-        done = subprocess.run([str(exe), *args], env=clean | more, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        done = subprocess.run([str(exe), *args], env=clean | more, cwd=short_path, capture_output=True, text=True, timeout=60)
         assert done.returncode == 7, (more, done.stdout, done.stderr)
         assert json.loads(done.stdout) == [args, str(python / "python.exe"), 0, stays], more
     assert not list(python.rglob("__pycache__"))        # nothing added that a removal would leave behind
