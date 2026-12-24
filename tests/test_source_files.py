@@ -7,16 +7,20 @@ import inspect
 import io
 import os
 import re
+import struct
 import sys
 import tarfile
+import zipfile
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import fixturecopy
-from cdexp import blob, cli, index
+from cdexp import ad1, blob, cli, ewf, index
 from test_aff import _afd
+from test_l01 import _adler, _section
 from test_rawcd import raw  # noqa: F401  (fixture)
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -72,14 +76,77 @@ def _split(folder, image, pieces):
     return str(folder / "t.001")
 
 
-def _inside(folder, image):
-    """inner: a file of a file system in a split image."""
-    source = _split(folder, image, 3)
+def _first_file(folder, source):
+    """inner: a file of the file system in `source`."""
     session = cli.Session(SimpleNamespace(disk=source, volume="auto", rebuild=False))
     path = next(r["path"] for r in session.index.db.execute("SELECT path FROM entries WHERE kind = 'file' AND size > 0 "
                                                             "AND deleted = 0 ORDER BY path"))
     session.close()
     return f"inner:{source}#{path}"
+
+
+def _e01(folder, image, count):
+    """The image as an E01 set of `count` segments (EWF as test_l01.py writes it, its chunks compressed)."""
+    size, chunk = os.path.getsize(image), 32768
+    media = bytearray(1052)
+    media[0] = 1
+    struct.pack_into("<IIIQ", media, 4, -(-size // chunk), chunk // 512, 512, size // 512)
+    media[1048:] = struct.pack("<I", _adler(bytes(media[:1048])))
+    each = -(-size // chunk // count)
+    names = [folder / "disk.E01", *(folder / Path(n).name for n in ewf.segment_names(str(folder / "disk.E01"))[:count - 1])]
+    with open(image, "rb") as src:
+        for number, path in enumerate(names, 1):
+            out = bytearray(ewf.MAGIC + b"\x01" + struct.pack("<HH", number, 0))
+            if number == 1:
+                out += _section("volume", len(out), bytes(media))
+            chunks, offsets, at = b"", [], len(out) + 76
+            for data in iter(lambda: src.read(chunk) if len(offsets) < each else b"", b""):
+                offsets.append(at + len(chunks) | 0x80000000)
+                chunks += zlib.compress(data.ljust(chunk, b"\0"), 1)
+            out += _section("sectors", len(out), chunks)
+            head = struct.pack("<IIQI", len(offsets), 0, 0, 0)
+            table = struct.pack(f"<{len(offsets)}I", *offsets)
+            out += _section("table", len(out), head + struct.pack("<I", _adler(head)) + table + struct.pack("<I", _adler(table)))
+            out += _section("done" if number == count else "next", len(out), b"", last=True)
+            path.write_bytes(out)
+    return str(names[0])
+
+
+def _ad1(folder):
+    """FTK Imager's small.ad1 cut in two segments, each with its number, their count and its size."""
+    whole = Path(_taken(folder, "ad1-sets.tar.xz", "small.ad1")[0])
+    raw = whole.read_bytes()
+    head, data = raw[:ad1.SEGMENT_HEADER], raw[ad1.SEGMENT_HEADER:]
+    half = len(data) // 2
+    for number, part in ((1, data[:half]), (2, data[half:])):
+        said = head[:24] + struct.pack("<IIQ", number, 2, len(head) + len(part)) + head[40:]
+        (folder / f"small.ad{number}").write_bytes(said + part)
+    return str(whole)
+
+
+def _aff4(folder):
+    """pyaff4's container cut in two, as a striped set is: the map in one, the stream it reads in the other."""
+    whole = _taken(folder, "aff4-sets.tar.gz", "stored.aff4")[0]
+    with zipfile.ZipFile(whole) as src:
+        for number in (1, 2):
+            with zipfile.ZipFile(folder / f"disk_{number}.aff4", "w") as dst:
+                dst.comment = src.comment[:-1] + b"%d" % number
+                for name in src.namelist():
+                    if name.startswith("aff4%3A%2F%2F52") == (number == 2) or name in ("version.txt", "information.turtle"):
+                        dst.writestr(name, src.read(name))
+    os.unlink(whole)
+    return str(folder / "disk_1.aff4")
+
+
+def _member_on_a_parent(folder):
+    """md: an array whose first member is a qcow2 snapshot nothing was written to since, on its raw parent."""
+    paths = _unpacked(folder, *(f"md/fs-raid5-{n}.img.gz" for n in range(3)))
+    size, name = os.path.getsize(paths[0]), os.path.basename(paths[0]).encode()
+    tables = -(-size // (65536 * 8192))
+    head = struct.pack(">4sIQIIQIIQQIIQ", b"QFI\xfb", 2, 256, len(name), 16, size, 0, tables, 65536, 0, 0, 0, 0)
+    head += struct.pack(">II8sII", 0xE2792ACA, 3, b"raw", 0, 0)
+    (folder / "member.qcow2").write_bytes(head.ljust(256, b"\0") + name.ljust(65536 - 256, b"\0") + bytes(8 * tables))
+    return _joined("md:", [str(folder / "member.qcow2"), *paths[1:]])
 
 
 def _optical(folder, made):
@@ -97,6 +164,14 @@ def _afd_folder(folder):
     return str(folder / "disk.afd")
 
 
+def _bundle(folder):
+    return str(Path(next(p for p in _taken(folder, "dmg-sparse.tar.xz") if p.endswith("Info.plist"))).parent)
+
+
+def _parallels(folder):
+    return str(Path(_taken(folder, "parallels-bundle.tar.xz")[0]).parent)
+
+
 def _joined(prefix, paths, rest=""):
     return prefix + "+".join(paths) + rest
 
@@ -107,15 +182,19 @@ CASES = {
     "split image": (3, lambda f, fat, raws: _split(f, fat, 3)),
     "split image of 70": (70, lambda f, fat, raws: _split(f, fat, 70)),
     "parts: given": (3, lambda f, fat, raws: (_split(f, fat, 3), _joined("parts:", [str(f / f"t.00{n}") for n in (1, 2, 3)]))[1]),
-    "inner: of a split image": (3, lambda f, fat, raws: _inside(f, fat)),
+    "inner: of a split image": (3, lambda f, fat, raws: _first_file(f, _split(f, fat, 3))),
     "E01 set": (2, lambda f, fat, raws: [str(fixturecopy.copy(FIXTURES / "ewf" / n, f / n))
                                          for n in ("encase6-split.E01", "encase6-split.E02")][0]),
+    "E01 set of 70": (70, lambda f, fat, raws: _e01(f, fat, 70)),
+    "AD1 set": (2, lambda f, fat, raws: _ad1(f)),
+    "AFF4 set": (2, lambda f, fat, raws: _aff4(f)),
     "AFD folder": (3, lambda f, fat, raws: _afd_folder(f)),
     "segmented DMG": (4, lambda f, fat, raws: _taken(f, "dmg-sparse.tar.xz", "segmented.dmg", "segmented.002.dmgpart",
                                                      "segmented.003.dmgpart", "segmented.004.dmgpart")[0]),
-    "sparse bundle": (None, lambda f, fat, raws: str(Path(next(
-        p for p in _taken(f, "dmg-sparse.tar.xz") if p.endswith("Info.plist"))).parent)),
-    "Parallels bundle": (None, lambda f, fat, raws: str(Path(_taken(f, "parallels-bundle.tar.xz")[0]).parent)),
+    "sparse bundle": (None, lambda f, fat, raws: _bundle(f)),
+    "Parallels bundle": (None, lambda f, fat, raws: _parallels(f)),
+    "inner: of a sparse bundle": (None, lambda f, fat, raws: _first_file(f, _bundle(f))),
+    "inner: of a Parallels bundle": (None, lambda f, fat, raws: _first_file(f, _parallels(f))),
     "qcow2 chain": (3, lambda f, fat, raws: _taken(f, "qcow-sets.tar.gz", "grandchild.qcow2", "child.qcow2", "base.qcow2")[0]),
     "qcow2 on a raw file": (2, lambda f, fat, raws: _taken(f, "qcow-sets.tar.gz", "onraw.qcow2", "raw.img")[0]),
     "VDI chain": (3, lambda f, fat, raws: _taken(f, "vdi-chain.tar.xz", "grandchild.vdi", "child.vdi", "base.vdi")[0]),
@@ -133,6 +212,7 @@ CASES = {
     "VMDK chain": (3, lambda f, fat, raws: _taken(f, "vmdk-sets.tar.gz", "grandchild.vmdk", "child.vmdk", "base.vmdk")[0]),
     "optical: with its cue sheet": (2, lambda f, fat, raws: _optical(f, raws)),
     "md: RAID 5": (3, lambda f, fat, raws: _joined("md:", _unpacked(f, *(f"md/fs-raid5-{n}.img.gz" for n in range(3))))),
+    "md: a member on a parent": (4, lambda f, fat, raws: _member_on_a_parent(f)),
     "ldm: spanned": (2, lambda f, fat, raws: _joined("ldm:", _taken(
         f, "ldm/ldm-data.tar.xz", "ldm-2008r2-spanned-1.img", "ldm-2008r2-spanned-2.img"))),
     "vg: mirror": (2, lambda f, fat, raws: _joined("vg:", _unpacked(f, "lvm-mirror-1.bin.gz", "lvm-mirror-2.bin.gz"),
