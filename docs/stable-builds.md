@@ -181,8 +181,16 @@ Commit `2108a855889ec50ed2c38533603b88cd169c58d0`.
 Not verified: 12 cases that compare cdexp with FAT and NTFS volumes made by Linux's `mkfs` have not run on Windows. The cloud
 commands were not run against live accounts for this build.
 
-The MCP server's build for it is `7018831c`, whose suite passed against it on macOS (10,196 passed, 75 skipped, 0
-failed) and Windows x64 (10,176 passed, 95 skipped, 0 failed).
+The MCP server's build for it is `7018831c` (`mcp-stable-20261224b`, tag object `8bf8aa82`), whose suite passed against it on macOS
+(10,196 passed, 75 skipped, 0 failed) and Windows x64 (10,176 passed, 95 skipped, 0 failed).
+
+Deployed on macOS (2026-12-24 10:06 PST): both tags verified, `cdexp doctor` exit 0, and the server reports both builds, clean.
+
+Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
+builds, clean, and an export check's file had its known SHA-256.
+
+Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok; the MCP suite 10,188 passed, 83 skipped, 0 failed). There, an
+XFS test volume's `0@replayed` listed the files that its journal holds, and a RAID1's out-of-date disk was named and not read.
 
 To go back, on every machine: `stable-20261224` with `mcp-stable-20261224`.
 
