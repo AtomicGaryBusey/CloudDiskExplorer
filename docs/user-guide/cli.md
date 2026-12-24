@@ -1321,6 +1321,9 @@ volume label and from the version of the disk's source that is open, so an inter
 another type of volume at the same place (a ZIP an earlier version listed in place of the file system) is not used either. To force a rebuild, run [`cdexp index`](#index).
 A rebuild is made beside the index that is there and takes its place when it is finished: until then, and when it fails,
 is cancelled or is killed, the earlier one is what it was.
+When another cdexp is reading the earlier one at that moment (a long analysis, a window), the finished index waits for up to
+60 seconds, says so, and can be cancelled. The earlier one can be read meanwhile. After that the build ends with an error,
+and the earlier index stays: close what reads it and index again.
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
