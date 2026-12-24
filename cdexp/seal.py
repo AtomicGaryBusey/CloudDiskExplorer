@@ -12,6 +12,7 @@ A seal says what was observed, never a conclusion: these bytes, of this size and
 """
 
 import base64
+import csv
 import hashlib
 import json
 import os
@@ -177,8 +178,6 @@ def _digests(path: Path) -> dict:
 
 def _kind_and_counts(path: Path) -> tuple[str, dict]:
     """What the subject is, and the counts the seal carries for it."""
-    import csv
-
     from . import case, files
 
     if path.name == case.RECORD:
@@ -192,12 +191,13 @@ def _kind_and_counts(path: Path) -> tuple[str, dict]:
     with path.open("rb") as fh:
         head = fh.read(4096)
     if head.startswith(",".join(files.MANIFEST_COLUMNS[:7]).encode()):
-        rows = not_exported = 0
+        rows = not_exported = partial = 0
         with open(path, encoding="utf-8", newline="") as fh:
             for row in csv.DictReader(fh):
                 rows += 1
                 not_exported += (row.get("notes") or "").startswith("NOT EXPORTED")
-        return "export-manifest", {"rows": rows, "not_exported": not_exported}
+                partial += bool(files.not_whole(row))
+        return "export-manifest", {"rows": rows, "not_exported": not_exported, "not_whole": partial}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, UnicodeDecodeError):
@@ -312,7 +312,8 @@ def _names(seal_name: str, subject: str) -> bool:
 
 
 def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -> dict:
-    """{"ok", "checks": [(what, held, detail)]}: the seal parses and is canonical, both signatures hold by trusted
+    """{"ok", "checks": [(what, held, detail)], "not_whole": for an export manifest that is as sealed, how many of its
+    copies are not the whole files they were copied from}: the seal parses and is canonical, both signatures hold by trusted
     keys, and its subject beside it is what it sealed; a timestamp, if it has one, checked (tsp.verify_token), its
     chain against `tsa_roots` when given. Offline; no key needed. A check that could not be made is None, not False."""
     from cryptography.exceptions import InvalidSignature
@@ -320,6 +321,7 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
 
     seal_path = Path(seal_path)
     checks: list = []
+    partial: dict = {}
 
     def said(what, held, detail=""):
         checks.append((what, bool(held), detail))
@@ -379,6 +381,12 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
              all(now[k] == subject.get(k) for k in ("size", "sha256", "sha384")),
              "" if all(now[k] == subject.get(k) for k in ("size", "sha256", "sha384")) else
              "; ".join(f"{k} now {now[k]}" for k in ("size", "sha256", "sha384") if now[k] != subject.get(k)))
+        if body.get("kind") == "export-manifest" and all(now[k] == subject.get(k) for k in now):
+            # counted from the manifest, not taken from the seal: one made before 2026-12-23 has no such count
+            try:
+                partial = {"not_whole": _kind_and_counts(beside)[1]["not_whole"]}
+            except (OSError, ValueError, KeyError, csv.Error, SealError):
+                pass                                    # a manifest that is as sealed, and cannot be read as one
     # the timestamp's findings are this verifier's, kept apart from the statement (which the seal file gives): a
     # statement cannot make a timestamp look established (the commit review of dc9598d8)
     timestamp = {"present": False, "established": False, "time": None, "authority": None}
@@ -402,4 +410,4 @@ def verify(seal_path: Path, trusted: list[str], tsa_roots: list | None = None) -
             # a token whose ASN.1 is cut short or shaped otherwise: a timestamp that does not hold (D-203)
             said("timestamp: it parses", False, f"{type(exc).__name__}: {str(exc)[:200]}")
     return {"ok": all(held is not False for _, held, _ in checks), "checks": checks, "statement": body,
-            "timestamp": timestamp}
+            "timestamp": timestamp, **partial}

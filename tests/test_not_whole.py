@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import case, casereport, cli, files
+from cdexp import case, casereport, cli, files, seal
 import fixturecopy
 from test_allocation import FILE, patch_record
 from test_archive_forms import END, _lines, _tar, case_lines
@@ -294,6 +294,44 @@ def test_a_manifest_that_is_gone_is_said_at_the_top(env):  # noqa: F811
     data = _drafted(env / "case", env / "gone" / "cdexp-manifest.csv")
     assert data["copies"]["not_read"] == 1
     assert "could not be read in full" in _top(casereport.markdown(data))
+
+
+# The seal
+
+def test_the_seal_counts_them_and_verify_says_so_for_older_seals_too(env, monkeypatch, capsys):  # noqa: F811
+    trusted = seal.make_key(env / "config", "correct horse battery")["fingerprints"]
+    new, old = _manifest(env / "new", [{"not_whole": CUT}, {}]), _manifest(env / "old", [{"not_whole": CUT}, {}])
+    path = seal.seal(env / "config", new, "correct horse battery")
+    result = seal.verify(path, trusted)
+    assert result["ok"] and result["statement"]["counts"] == {"rows": 2, "not_exported": 0, "not_whole": 1}
+    real = seal._kind_and_counts
+
+    def before(subject):
+        kind, counts = real(subject)
+        return kind, {k: v for k, v in counts.items() if k != "not_whole"}
+    with monkeypatch.context() as m:                                # a seal as made before 2026-12-23
+        m.setattr(seal, "_kind_and_counts", before)
+        path = seal.seal(env / "config", old, "correct horse battery")
+    result = seal.verify(path, trusted)
+    assert result["ok"] and "not_whole" not in result["statement"]["counts"] and result["not_whole"] == 1
+    cli.main(["seal", "verify", str(path), "--trust", ",".join(trusted)])
+    assert "note: 1 of the manifest's copies are not the whole files" in capsys.readouterr().out
+    with open(old, "a") as f:
+        f.write("changed\n")
+    result = seal.verify(path, trusted)                             # not the sealed manifest: not counted
+    assert not result["ok"] and "not_whole" not in result
+
+
+def test_a_sealed_manifest_that_cannot_be_read_as_one_still_verifies(env, monkeypatch):  # noqa: F811
+    trusted = seal.make_key(env / "config", "correct horse battery")["fingerprints"]
+    manifest = _manifest(env / "m", [{}])
+    path = seal.seal(env / "config", manifest, "correct horse battery")
+
+    def unreadable(subject):
+        raise csv.Error("field larger than field limit")
+    monkeypatch.setattr(seal, "_kind_and_counts", unreadable)
+    result = seal.verify(path, trusted)
+    assert result["ok"] and "not_whole" not in result
 
 
 # The record and the GUI

@@ -5425,7 +5425,7 @@ copied (a read error, a destination that refused it) has a row whose `notes` beg
 and empty `size`, hashes and `output`. `cdexp case report` counts them apart from copies it could check.
 
 A copy that is not the whole file still matches its hashes, so check `not_whole` before you say what a copy is.
-`case report`, the GUI's export message and the last line of `cp` and `collect` count these rows. In a
+`case report`, `seal verify`, the GUI's export message and the last line of `cp` and `collect` count these rows. In a
 manifest with no `not_whole` column (or a row an older build added to a newer one) they go by the words of `notes`:
 `CUT SHORT, not the whole file`, `... cluster(s) are in use again, so the copy most likely holds a later file's bytes`
 and `... bytes are in no node left`. Limits: a deleted file whose `clusters` is `unknown` may not be whole, and
@@ -8057,7 +8057,7 @@ cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--tsa-roots PEM] [--json
 A seal is a signed statement about one file Cloud Disk Explorer wrote: an export manifest (`cdexp-manifest.csv`), a
 custody record (`azure`, `aws` or `gcp preserve`), or the case record (`examination-record.jsonl`) at a checkpoint.
 It says what was observed, never a conclusion: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's
-rows and rows NOT EXPORTED; the record's lines and last hash), the build that sealed it, and the time by this
+rows, rows NOT EXPORTED and copies that are not whole files; the record's lines and last hash), the build that sealed it, and the time by this
 computer's clock, marked as not attested. The design is docs/design/evidence-seal-keys.md and
 evidence-seal-statement.md.
 
@@ -8074,6 +8074,9 @@ evidence-seal-statement.md.
   - its signers are the keys it carries, and both are among the fingerprints given with `--trust`;
   - the ML-DSA-87 signature holds, and the Ed25519 signature holds (both are needed: one alone fails the seal);
   - the file beside it, of the name it seals, has the size, SHA-256 and SHA-384 sealed.
+
+  For a manifest that is as sealed, a `note:` line says how many of its copies are not the whole files they were copied
+  from, counted from the manifest, so for older seals too; it fails nothing (`--json`: `not_whole`).
 
   It exits 1 if any check fails. A seal moved beside another file fails, and so does a changed or stripped
   signature or a changed statement.

@@ -220,7 +220,7 @@ fingerprints can check the file later, with no key and no network (`cdexp seal v
 
 - What can be sealed: an export manifest (`cp`, `collect`), a custody record (`azure`, `aws` or `gcp preserve`), and
   the examination record at `case close`. Pass `--seal` to those commands, or run `cdexp seal file PATH` later.
-- What a seal says: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's rows and rows NOT EXPORTED;
+- What a seal says: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's rows, rows NOT EXPORTED and copies that are not whole files;
   the record's lines and last hash), the build that sealed it, and this computer's time, marked as not attested.
   It states what was observed, never a conclusion.
 - How it is signed: ML-DSA-87 (FIPS 204, post-quantum) and Ed25519, over the same statement. Both must hold: a

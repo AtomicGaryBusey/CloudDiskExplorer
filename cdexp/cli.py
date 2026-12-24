@@ -4665,12 +4665,16 @@ def cmd_seal(args):
             if args.json:
                 print(json.dumps({"ok": result["ok"], "checks": [{"check": w, "held": h, "detail": d}
                                                                   for w, h, d in result["checks"]],
-                                  "statement": result.get("statement"), "timestamp": result.get("timestamp")},
+                                  "statement": result.get("statement"), "timestamp": result.get("timestamp"),
+                                  **({"not_whole": result["not_whole"]} if "not_whole" in result else {})},
                                  indent=1))
             else:
                 for what, held, detail in result["checks"]:
                     mark = "ok " if held else "-- " if held is None else "NOT"
                     print(f"{mark} {what}" + (f": {_printable(detail)}" if detail else ""))
+                if result.get("not_whole"):
+                    print(f"note: {result['not_whole']} of the manifest's copies are not the whole files they were copied "
+                          f"from (each one's row says why): the seal is of the manifest, and says nothing against that")
                 stamp = result["timestamp"]                   # the verifier's own findings, never the statement's
                 if stamp["present"] and stamp["established"]:
                     print(f"timestamp {_printable(stamp['time'] or '?')} by {_printable(stamp['authority'] or '?')}")
