@@ -145,6 +145,47 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261224b: 2108a855 (named 2026-12-24, tag object `c9a112df`)
+
+The twenty-eighth named build, named on my own judgment under the owner's standing word of 2026-12-19: LVM, Linux RAID and LUKS volumes
+are read as Linux reads them. 118 commits after `stable-20261224`. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** LVM snapshots, striped and thin volumes, and Linux RAID arrays with a missing or out-of-date member gave wrong
+  bytes with no warning in every build before. **If you reported files from such a volume, read them again.** What is stale, missing or in
+  doubt is now in the volume's description.
+- **Added:** for XFS version 5, `LABEL@replayed` is the volume as Linux would show it after its journal's replay, computed in memory.
+- **Fixed, can hide evidence:** a LUKS2 volume whose first header is damaged or written over is known, and opened by its second.
+- **Fixed, can hide evidence:** a file system that shares its disk with two ZIP files is listed.
+- **Fixed, can affect results:** `ls` no longer gives a deleted name on ext and XFS the size, target or times of the inode's later file.
+- **Fixed:** `cp -r` and `collect` no longer end before the first file when the source does not give one place of what they fetch ahead.
+
+dissect.volume 3.18 and dissect.fve 4.6 are the lowest allowed: with older ones `md:`, `vg:` and LUKS refuse, and `cdexp doctor` exits 1.
+
+**Known in it.** Those marked * are fixed after it, on `main` or the development branch.
+
+- A crafted VHDX log can keep cdexp busy for hours*.
+- `mail` can list a deleted Outlook Express message that never was, with a number and nothing else*.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+- Refused with the reason: an LVM RAID volume stopped halfway through a reshape. An integrity journal is not replayed, and it is said.
+- `ext-deleted`: 1 to 2% of recovered contents on random test volumes were another file's, where the journal never showed the reuse.
+
+Commit `2108a855889ec50ed2c38533603b88cd169c58d0`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 7,756 passed, 0 failed, 0 errors, 125 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 896 of 896 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 69 min |
+| Windows 11 x64, Azure VM (a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 7,765 passed, 0 failed, 0 errors, 116 skipped (7 more than `stable-20261224`'s run, the new tests' own choice), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261224`'s | 896 of 896 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 101 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 3` | 7,804 passed, 0 failed, 0 errors, 77 skipped (the same 7 more), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261224`'s | 896 of 896 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; both installs passed | 45 min |
+| Windows 11 ARM64 | 2 | `tools/ci.py run`, not ended when this was written | | | | | |
+
+Not verified: 12 cases that compare cdexp with FAT and NTFS volumes made by Linux's `mkfs` have not run on Windows. The cloud
+commands were not run against live accounts for this build.
+
+The MCP server's build for it is `7018831c`, whose suite passed against it on macOS (10,196 passed, 75 skipped, 0
+failed) and Windows x64 (10,176 passed, 95 skipped, 0 failed).
+
+To go back, on every machine: `stable-20261224` with `mcp-stable-20261224`.
+
 ### stable-20261224: 4c15fc47 (named 2026-12-24, tag object `793ef5f9`)
 
 The twenty-seventh named build, named on my own judgment under the owner's standing word of 2026-12-19: it mends most of what was
