@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 from typing import TYPE_CHECKING
 
+from . import needs
 from .blob import RemoteError
 from .lvmread import LvmError, Pv, groups_of
 from .mdraid import read_or_end
@@ -85,6 +86,7 @@ class LvmDisk(io.RawIOBase):
 def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
     """Open ``vg:NAME1+NAME2[+...][#vg/lv]``: the disks/partitions holding a volume group's PVs, by saved name, URL
     or path. ``#vg/lv`` names the logical volume (``#lv`` when only one VG is present)."""
+    needs.check("dissect.volume", LvmError)
     kept: list = []         # closed again if it does not open: on Windows an open file stays locked
     try:
         return _open_vg(spec, resolve, open_disk, cache_dir, kept)

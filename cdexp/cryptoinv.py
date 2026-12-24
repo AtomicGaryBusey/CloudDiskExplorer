@@ -683,6 +683,12 @@ def _aes_note(bits: int | None) -> str | None:
 def _luks(inv: Inventory, where: str, raw) -> None:
     from dissect.fve.luks import LUKS
 
+    from . import needs
+
+    problem = needs.too_old("dissect.fve")
+    if problem:
+        inv.add(where, "volume-encryption", "LUKS", cls="unknown", note=f"its encryption header not read: {problem}")
+        return
     luks = LUKS(raw)
     if luks.cipher_name:                                # LUKS1: the header's cipher, mode and key size
         cipher = f"{luks.cipher_name}-{luks.cipher_mode}"

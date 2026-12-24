@@ -203,10 +203,12 @@ class QcowDisk(io.RawIOBase):
         """The LUKS header qemu keeps in the image (the full disk encryption header extension names where), unlocked
         with the image's password: its volume key decrypts each data cluster, AES-XTS by 512-byte sector, the sector
         number from the cluster's place in the image file (qemu's crypt_physical_offset for LUKS)."""
+        from . import needs
         from .disk import UnlockError, check_luks_costs, check_luks_header
 
         if not self.encrypted:
             raise QcowError("an encryption header in an image that is not encrypted")
+        needs.check("dissect.fve", QcowError)
         if length > MAX_LUKS_HEADER or at + length > self.file_size:
             raise QcowError(f"its LUKS header ({length} bytes at {at}) is past what this reads")
         region = self._read(at, length)

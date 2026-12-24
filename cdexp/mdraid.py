@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from dissect.util.stream import AlignedStream, RangeStream
 
+from . import needs
 from .blob import RemoteError
 from .bounded import utc_text
 
@@ -136,6 +137,7 @@ def raid1_view(fh: BinaryIO):
         return None
     from dissect.volume.md.md import MDPhysicalDisk
 
+    needs.check("dissect.volume", MdError)
     pd = MDPhysicalDisk(fh)
     vd, said = assemble([pd])
     return open_stream(vd), vd.size, info[0], [*alone(pd), *said]
@@ -779,6 +781,7 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
     from .disk import SubFile, volumes
     from .unread import damage, lost_of
 
+    needs.check("dissect.volume", MdError)
     body = spec[len("md:"):]
     body, _, want = body.partition("#")
     member_fhs = []

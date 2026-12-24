@@ -393,8 +393,9 @@ class Group:
         """dm-raid: the kernel's md over the volumes NAME_rimage_N, each with a superblock on NAME_rmeta_N."""
         from dissect.volume.raid.raid import VirtualDisk
 
-        from . import mdraid
+        from . import mdraid, needs
 
+        needs.check("dissect.volume", LvmError)
         if kind not in self._RAID:
             raise LvmError(f"segments of type {kind!r} are not read")
         level, layout = self._RAID[kind]
