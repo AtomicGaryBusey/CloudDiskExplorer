@@ -496,7 +496,7 @@ def _holds_other(seen: Soft, name: str) -> bool:
     from .zfs.volume import looks_like_zfs
 
     left = _signature(seen)
-    return bool(detect_encryption(seen) or is_apfs_container(seen) or looks_like_zfs(seen) or spaces.is_member(seen)
+    return bool(encryption_left(seen) or is_apfs_container(seen) or looks_like_zfs(seen) or spaces.is_member(seen)
                 or mdraid.is_md(seen) or mdraid.is_ddf(seen) or _is_lvm_pv(seen) or lvmvg.is_pv(seen)
                 or describe_swap(seen) or trees(seen) or left and not left.startswith(f"{name}, "))
 
@@ -842,7 +842,7 @@ def _whole_disk_use(found: list) -> str | None:
     kind = detect_filesystem(whole.fh)[0]
     if getattr(whole.fh, "cdexp_boot", None) is not None:
         kind = None         # a volume by its boot sector's copy alone: older than a GPT that is still whole
-    kind = kind or detect_encryption(whole.fh) or describe_swap(whole.fh)
+    kind = kind or encryption_left(whole.fh) or describe_swap(whole.fh)
     if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):
         return f"{kind or 'a file system'} on the whole disk"
     from .mdraid import is_md
@@ -1034,16 +1034,20 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
-        from .archive.tail import a_whole_zip_starts, starts_a_zip_without_its_end, tail_zip, volume_at_start
+        from .archive.tail import a_whole_zip_starts, second_zip, starts_a_zip_without_its_end, tail_zip, volume_at_start
 
         found, cut = locate(front), False
-        if found and found[0] == "zip" and starts_a_zip_without_its_end(front):
+        second = second_zip(front) if found and found[0] == "zip" else None
+        head = Soft(SubFile(disk, 0, second.before), seen.lost) if second else front    # what the first ZIP can be in
+        if found and found[0] == "zip" and starts_a_zip_without_its_end(head):
             under = volume_under(front)                 # one that is there is volume 0, and the ZIP beside it (below)
-            cut = not a_whole_zip_starts(front)
-            if not (under and (under.sure or under.kind)) and \
-                    (volume_at_start(front)[0] and not getattr(front, "cdexp_unknown", False)
-                     or table and cut and _from_gpt(seen, table)):
-                found = None                            # a ZIP written over the start of a disk: its volumes are listed
+            cut = not a_whole_zip_starts(head)
+            if not (under and (under.sure or under.kind)):
+                holds, said = volume_at_start(front)
+                if holds and not getattr(front, "cdexp_unknown", False):
+                    found, zipped, unread = None, second, said          # a ZIP written over a disk's start
+                elif table and cut and _from_gpt(seen, table):
+                    found = None
         if found and found[0] in ("zip", "adf", "d64"):
             zipped = tail_zip(front)
             if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
@@ -1063,16 +1067,20 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             under = archive_beside(front, archive)
             if under and (under.sure or under.kind):
                 vol.label, vol.beside = f"0:{archive}", True
-                whole_zip = archive == "zip" and starts_a_zip_without_its_end(front) and not cut
+                whole_zip = archive == "zip" and starts_a_zip_without_its_end(head) and not cut
+                if second:                              # else its reader takes the last ZIP's directory for its own
+                    vol.size, vol.fh = second.before, SubFile(disk, 0, second.before)
                 over = f"{'a whole ' if whole_zip else ''}{what} lies over its start: volume {vol.label}"
                 said_beside += f" (the first bytes are an archive's too, volume {vol.label}: {what}; {CANNOT_TELL})"
                 vol.description += " beside volume 0"
                 beside.append(vol)
-                archive, zipped = None, tail_zip(front)
+                archive, zipped = None, second or tail_zip(front)
             else:
                 if under:
                     vol.description += f" ({under.what})" if under.unknown else \
                         f" (the disk starts with a volume too: {under.what}; {CANNOT_TELL})"
+                if second and second.whole and not cut:         # (else it can be a member of the first)
+                    vol.description += f" (another one: {second.said}; {second.copy_out})"
                 result.append(vol)
     if not partitions and not found_trees and not archive:
         # A raw CD image (BIN, MDF: 2352-byte sectors) holds its file system in the sectors' data bytes.
@@ -1141,10 +1149,11 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result[0].fh.cdexp_no_udf = bare        # the UDF found on it is the one listed beside it
         result[0].fh.cdexp_over = over          # for the note of a volume that only its boot sector's copy opens
     if zipped:
-        from .archive.tail import ZIP_LABEL
+        from .archive.tail import SECOND_LABEL, ZIP_LABEL
 
-        said_first += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {ZIP_LABEL})"
-        beside.append(Volume(ZIP_LABEL, zipped.start, zipped.end - zipped.start,
+        zip_label = SECOND_LABEL if any(v.label == ZIP_LABEL for v in beside) else ZIP_LABEL
+        said_first += (f" ({unread})" if unread else "") + f" ({zipped.said}: volume {zip_label})"
+        beside.append(Volume(zip_label, zipped.start, zipped.end - zipped.start,
                              "zip archive near the end of the image: a file of volume 0, or what is left of one",
                              SubFile(disk, zipped.start, zipped.end - zipped.start), tree="archive:zip",
                              beside=True))
@@ -1165,7 +1174,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         whole.aside = ((whole.offset, whole.size) == (0, usable) and any(not part.aside for part in rest.parts)
                        and not partsaid.holds_a_volume(seen, usable))
         for vol in result[1:]:      # a disc's other trees, and what is listed beside volume 0: the same bytes
-            if (vol.offset, vol.size) == (0, usable) and (vol.beside or vol.tree in TREE_NAMES):
+            if vol.offset == 0 and (vol.beside or vol.size == usable and vol.tree in TREE_NAMES):
                 vol.aside = whole.aside
     for i, part in enumerate(rest.parts, first):
         name = f" {part.name}" if part.name else ""
@@ -1242,11 +1251,15 @@ def _detect_listed(vol: Volume) -> None:
     note = getattr(vol.fh, "cdexp_note", None)
     if note:
         vol.description += f" ({note})"
-    if not vol.fs_type and not vol.tree:
-        from .luksfix import second_header
-
-        if second_header(vol.fh):
-            vol.description += " (LUKS2 by its second header: the first is overwritten or cannot be read)"
+    if vol.fs is None and not vol.tree:
+        with answered():
+            second, known = luks_by_second_header(vol.fh), luks_left(vol.fh)
+        if known:
+            vol.description += (f" (LUKS2, known by its second header at byte {second}: the first is not there, written "
+                                f"over or cleared, or cannot be read)")
+        elif second:
+            vol.description += (f" (a LUKS2 volume's second header is whole at byte {second}: left from an earlier use, or "
+                                "this was written over the start of that volume)")
     if getattr(vol.fh, "cdexp_also_udf", False) and "optical image" not in vol.description:
         from .archive.start import CANNOT_TELL
 
@@ -1291,6 +1304,7 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
     return out
 
 
+@answered()
 def _whole_disk_lvm(whole: "Volume") -> list:
     """The LVM volumes of a physical volume with no partition table: a whole disk, an opened array or volume."""
     out = []
@@ -1545,11 +1559,31 @@ def detect_encryption(fh) -> str | None:
         return "bitlocker"
     if head[:6] == b"LUKS\xba\xbe":
         return "luks"
-    from .luksfix import second_header
+    return None
 
-    found = second_header(fh)
-    fh.seek(0)
-    return "luks" if found else None
+
+def luks_by_second_header(fh) -> int | None:
+    """The byte of a LUKS2 volume's second header, where its first is not there: written over, cleared or not readable.
+    cryptsetup keeps the two alike and opens the volume by either. Its own place, size and checksum have to be right
+    (luksfix.py). Asked only where no file system is found: a volume formatted since can keep the old header."""
+    from .luksfix import second_copy
+
+    return second_copy(fh)
+
+
+def luks_left(fh) -> int | None:
+    """luks_by_second_header, for a volume on which no file system was found: None as well when something else is known
+    there (swap, LVM, a RAID member, a file system's mark). The header is then an earlier use's, or the volume's own under
+    what was written over its start: cryptsetup does not recover by it either ("ambiguous signatures")."""
+    from .luksfix import other_there
+
+    at = luks_by_second_header(fh)
+    return None if at is None or other_there(fh) else at
+
+
+def encryption_left(fh) -> str | None:
+    """detect_encryption, for a volume on which no file system was found: by what is left of its header too."""
+    return detect_encryption(fh) or ("luks" if luks_left(fh) else None)
 
 
 class UnlockError(Exception):
@@ -1603,6 +1637,10 @@ def check_luks_header(fh) -> None:
 
     from .luksfix import good_header
 
+    fh.seek(0)
+    if fh.read(8) == b"LUKS\xba\xbe\0\1":      # LUKS1: whatever lies where a second LUKS2 header would
+        fh.seek(0)
+        return
     if good_header(fh) is not None:     # the copy that is used, its size among what was checked
         fh.seek(0)
         return
@@ -1620,7 +1658,7 @@ def check_luks_header(fh) -> None:
         if sizes[0] in LUKS2_HEADER_SIZES:
             sizes.append(size_at(sizes[0]))
     elif second is not None:
-        sizes.append(size_at(second))
+        raise UnlockError(f"the second LUKS2 header at byte {second} is not whole")     # and none after it is
     fh.seek(0)
     for size in sizes:
         if size not in LUKS2_HEADER_SIZES:
@@ -1807,6 +1845,8 @@ def encryption_of(vol: Volume, all_vols: list[Volume], saved_key: dict | None = 
         return encryption, {}
     if saved_key and "detached_header" in saved_key:
         return "luks", {}
+    if not vol.fs_type and not vol.tree and luks_left(vol.fh) and detect_filesystem(vol.fh)[0] is None:
+        return "luks", {}
     if vol.size > 2 << 30 and detect_filesystem(vol.fh)[0] is None:
         ref = find_detached_header([v for v in all_vols if v.label != vol.label])
         if ref:
@@ -1971,12 +2011,17 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             vol.encryption = detect_encryption(vol.fh)
             if not vol.encryption and "detached_header" in keys.get(vol.label, {}):
                 vol.encryption = "luks"
+        if not vol.encryption:
+            detect_into(vol)
+            if vol.fs is None and not vol.tree and luks_left(vol.fh):
+                vol.encryption = "luks"
         if vol.encryption and not vol.unlocked:
             if vol.label in keys:
                 unlock(vol, resolve_key(vols, keys[vol.label]))
             else:
                 return f"{vol.encryption}:locked"
-        detect_into(vol)
+        if vol.encryption:
+            detect_into(vol)
         apply_saved_password(vol, keys.get(vol.label) or keys.get(merged_data_label(vol.label) or ""))
         inside = getattr(vol.fh, "cdexp_encrypted", None)
         if inside in ("apfs", "zfs"):   # encrypted inside the file system: its password opens it

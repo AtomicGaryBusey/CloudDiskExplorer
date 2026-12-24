@@ -49,6 +49,7 @@ def good_header(fh) -> bytes | None:
     for at in [len(first[1])] if first else SECONDARY:
         if copy := _copy(fh, at):
             found.append(copy)
+            break
     return max(found, key=lambda copy: copy[0])[1] if found else None       # the first of two alike
 
 
@@ -84,24 +85,27 @@ def doubt(fh) -> str | None:
             "says the data is may be wrong")
 
 
-def second_header(fh) -> bool:
-    """Whether a volume whose first bytes are not LUKS's is LUKS2 by its second header: the first is overwritten or
-    cannot be read, and cryptsetup opens it by the second. Not when anything else is recognized there: the second can
-    be left from a LUKS volume that the disk held before."""
+def second_copy(fh) -> int | None:
+    """The byte of the second LUKS2 header, where there is no first: the first place with a valid one, which is the one
+    cryptsetup takes. One that is not whole before it does not hide it."""
+    from .unread import soft
+
+    fh = soft(fh)
+    fh.seek(0)
+    if fh.read(6) == LUKS2_MAGIC[0]:
+        return None
+    return next((at for at in SECONDARY if _copy(fh, at)), None)
+
+
+def other_there(fh) -> bool:
+    """Whether anything else is known on a volume that has only its second header: that can be left from a LUKS volume
+    that was there before. The file system readers were asked already."""
     from . import disk, lvmvg, mdraid, partsaid
     from .unread import soft
 
     fh = soft(fh)
-    if partsaid.known_at(fh, 0, fh.seek(0, io.SEEK_END)):
-        return False
-    for at in SECONDARY:
-        fh.seek(at)
-        if fh.read(8) == LUKS2_MAGIC[1] + b"\0\2":
-            break
-    else:
-        return False
-    return good_header(fh) is not None and not (disk.detect_filesystem(fh)[0] or disk.describe_swap(fh)
-                                                or lvmvg.is_pv(fh) or mdraid.is_md(fh))
+    return bool(partsaid.known_at(fh, 0, fh.seek(0, io.SEEK_END)) or disk.describe_swap(fh) or lvmvg.is_pv(fh)
+                or mdraid.is_md(fh) or mdraid.is_ddf(fh))
 
 
 class _WithHeader:

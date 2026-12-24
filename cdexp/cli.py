@@ -24,8 +24,8 @@ from pathlib import Path
 from . import bounded
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
-from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem, encryption_of,
-                   find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
+from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
+                   encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import build_index, open_index, other_kind, recorded_problems
 
@@ -321,7 +321,7 @@ def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
             why = "would be all there is of so small an image"
         else:
             listed = volumes(inner)
-            known = len(listed) > 1 or listed[0].fs_type or listed[0].tree or detect_encryption(listed[0].fh)
+            known = len(listed) > 1 or listed[0].fs_type or listed[0].tree or encryption_left(listed[0].fh)
             why = "open as a disk that holds nothing cdexp knows"
             if under.kind and listed[0].fs_type == under.kind:      # tables of zeros lead back to the disk itself
                 known, why = False, "lead back to the volume here"
@@ -1730,19 +1730,30 @@ def _ext_kind(kind: str | None) -> str | None:
     return "directory" if kind in ("dir", "directory") else kind
 
 
+def _ext_link(inode: dict) -> str | None:
+    """A fast symlink's target, kept in its inode also when deleted; None for others."""
+    from . import extdeleted
+
+    data = extdeleted.inline_data(inode) if inode["kind"] == "symlink" and "i_block" in inode else None
+    return data.decode("utf-8", "surrogateescape") if data else None
+
+
+def _ext_size_cleared(inode: dict, kind: str) -> bool:
+    """Whether a deleted inode's size of 0 is what clearing it with its block map left (ext3, ext4)."""
+    from . import extdeleted
+
+    return inode["size"] == 0 and kind not in ("dir", "directory", "symlink") and "i_block" in inode \
+        and not extdeleted.extents(inode) and not extdeleted.inline_data(inode)
+
+
 def _ext_row(number: int | None, inode: dict, path: str, name: str, extra: dict, kind: str | None = None) -> dict:
     """`number` None: a name whose inode another file holds now, or none: no ref, so nothing reads that file's contents
     or fields as this name's (the commit security review of 26779b6)."""
-    from . import extdeleted
-
-    link = None
-    if inode["kind"] == "symlink" and "i_block" in inode and (kind or "symlink") == "symlink":
-        data = extdeleted.inline_data(inode)
-        link = data.decode("utf-8", "surrogateescape") if data else None
+    fields = extra.get("inode_fields")              # a folder's deleted name: nothing of the inode's is its own
+    link = _ext_link(inode) if fields is None and (kind or "symlink") == "symlink" else None
     shown = kind or inode["kind"]
-    size = inode["size"]
-    if size == 0 and number is not None and shown not in ("dir", "directory", "symlink") and "i_block" in inode \
-            and not extdeleted.extents(inode) and not extdeleted.inline_data(inode):
+    size = inode["size"] if fields is None else None
+    if number is not None and _ext_size_cleared(inode, shown):
         # a deleted inode's size is cleared with its block map (ext3, ext4): 0 is not "an empty file"
         size = None
         extra = {**extra, "size_cleared": True}
@@ -1936,7 +1947,9 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
             # shown as this name's own, its owner and mode too (the MCP server's round r1204: /tmp's ccK6FJ39.s and
             # ca-certificates.template, both on inode 1177373, read as sharing one file's times and size; round
             # r1212: their times were withheld but their owner still given)
-            extra["inode_fields"] = {"kind": held.get("kind"), "size": held["size"],
+            extra["inode_fields"] = {"kind": held.get("kind"),
+                                     "size": None if _ext_size_cleared(held, held.get("kind")) else held["size"],
+                                     "link": _ext_link(held),
                                      "created": _time_full(held["crtime"], nine=True)
                                      if held.get("crtime") is not None else None,
                                      "modified": _time_full(held["mtime"], nine=True)
@@ -1951,11 +1964,12 @@ def ext_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                                      # epoch among ISO times), or, on an inode with no links and a value below any
                                      # real deletion time (1990), the next orphan's inode, as ext-deleted says it
                                      **_dtime_fields(held.get("dtime"), held.get("links"))}
-            # One name alone: its size and @N kept (its contents are most often its own, and the cleared size
-            # is said), its times, owner and mode given only as the inode's, the last holder's, which may be a
-            # later file (the MCP server's round r1218: apparmor.config.NRku6G shown with ofs-lib.c's times)
+            # One name alone: @N kept (it opens the inode as "/(inode N)", not under this name), its size, times,
+            # owner and mode given only as the inode's, the last holder's, which may be a later file (the MCP server's
+            # round r1218: apparmor.config.NRku6G shown with ofs-lib.c's times; tests/linuxvm: 10 of 100 names on ext2
+            # volumes were not the last holder's)
             held = dict(held, crtime=None, mtime=None, ctime=None, atime=None, uid=None, gid=None,
-                        mode_octal=None, links=None, dtime=None, **({"size": None} if shared else {}))
+                        mode_octal=None, links=None, dtime=None)
             if shared:
                 # nor is the inode's data given as this name's: opened by ref, every name sharing the inode read its
                 # last holder's file (the MCP server's round r1214: /tmp's sh-thd-2797907191 and others on inode
@@ -1992,13 +2006,13 @@ XFS_FTYPES = {1: "file", 2: "dir", 7: "symlink"}
 def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
     """XFS: the deleted names a live folder's own directory blocks still hold in their free regions
     (xfsdeleted.freed_names, as xfs-deleted reads them), as deleted index-row-shaped entries under it, each with the
-    times of the inode it named while that inode is free and keeps its extents. No ref: a free inode is not opened
+    times of the inode it named (inode_fields) while that inode is free and keeps its extents. No ref: a free inode is not opened
     as a file here (xfs-deleted reads its old blocks while they are free, and says whether they are). A short-form
     folder (in its inode) keeps no deleted names. ([], None) on other file systems; a note when there were more
     than MAX_EXT_SLACK_NAMES or the blocks could not be read. Asked by the audit of 2026-10-27 (deleted XFS entries
     in the GUI's tree)."""
     if volume is None or volume.fs_type != "xfs" or folder["kind"] != "dir" or folder["ref"] is None \
-            or folder["deleted"]:
+            or folder["deleted"] or getattr(volume, "replay", None) is not None:       # (the volume's own `ls` does)
         return [], None
     from . import xfsdeleted as X
     from .names import escape_component, escape_lone_surrogates
@@ -2034,7 +2048,7 @@ def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
             name = escape_component(escape_lone_surrogates(found["name"].decode("utf-8", "surrogateescape")))
             if number is not None and live.get(number) == name:
                 continue        # a stale copy of an entry live under the same name: nothing was deleted
-            times, why = {}, None
+            fields, why = None, None
             if whole is None:
                 why = (f"its inode number's high 32 bits were overwritten when the region was freed; {low} is its low "
                        f"32 bits" + (", taken as the number (it fits this volume)" if number is not None else
@@ -2049,10 +2063,12 @@ def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
                 except Exception:
                     held = None
             if held is not None:
-                times = held
-                said = (f"inode {number} is free and keeps its extents: its times are given, as the last file to "
-                        f"hold that number left them (most often this name's); xfs-deleted reads its old blocks while "
-                        f"they are free")
+                # as the inode's, never as this name's own, as on ext: the entry does not say which file it was of
+                fields = {to: _time_full(held[to], nine=True) if held.get(to) is not None else None
+                          for to in ("created", "modified", "changed", "accessed")}
+                said = (f"inode {number} is free and keeps its extents: its times are given as inode_fields, as the "
+                        f"last file to hold that number left them, which may be this name's or a later file's; "
+                        f"xfs-deleted reads its old blocks while they are free")
             elif number is not None and number in live:
                 said = (f"inode {number} is live in this folder as {escape_component(str(live[number]))}: this name is "
                         f"that file's earlier one here (it was renamed), or a deleted file's whose inode number was "
@@ -2065,11 +2081,13 @@ def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
             kind = XFS_FTYPES.get(found["ftype"], "file") if found["ftype"] is not None else "file"
             extra = {"carved": XFS_SLACK_NOTE + "; ".join(filter(None, [why, said])), "inode": number,
                      "inode_low32": low, "offset_in_directory": at + found["offset"]}
+            if fields is not None:
+                extra["inode_fields"] = fields
             _say_live_namesake(extra, named.get(name), path)
             out.append({"id": None, "path": path, "parent_path": path.rsplit("/", 1)[0] or "/", "name": name,
                         "kind": "dir" if kind == "dir" else "symlink" if kind == "symlink" else "file",
-                        "size": None, "ref": None, "deleted": 1, "btime": times.get("created"),
-                        "mtime": times.get("modified"), "ctime": times.get("changed"), "atime": times.get("accessed"),
+                        "size": None, "ref": None, "deleted": 1, "btime": None, "mtime": None, "ctime": None,
+                        "atime": None,
                         "fn_btime": None, "fn_mtime": None, "link": None, "streams": None, "attributes": None,
                         "reparse_tag": None, "ntfs": json.dumps(extra), "fn_ctime": None, "fn_atime": None,
                         "added": None})
@@ -2715,7 +2733,7 @@ def cmd_info(args):
     for vol in all_vols:
         where = f"@{vol.offset}" if vol.offset is not None else ""
         kind = vol.fs_type or "-"
-        encryption = detect_encryption(vol.fh) if not vol.fs_type else None
+        encryption = (detect_encryption if vol.tree else encryption_left)(vol.fh) if not vol.fs_type else None
         if not vol.fs_type and getattr(vol.fh, "cdexp_encrypted", None) in ("apfs", "zfs"):
             encryption = vol.fh.cdexp_encrypted   # encrypted inside the file system (FileVault, ZFS native)
         if not vol.fs_type and not encryption and vol.size > 2 << 30:

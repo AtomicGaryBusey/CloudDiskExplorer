@@ -67,7 +67,8 @@ def true_path(path_hex: str) -> str:
 
 
 def paths_over_time(path_hex: str, when: int, renames) -> set[str]:
-    """Every path the thing that was at `path` at `when` had, by the renames of it and of the folders above it."""
+    """Every path the thing that was at `path` at `when` had, by the renames of it and of the folders above it, and what
+    its former ones are called now, where a folder in them was renamed after the thing had left it."""
     def moved(path, old, new):
         return new + path[len(old):] if path == old or path.startswith(old + "2f") else path
     out, later, before = {path_hex}, path_hex, path_hex
@@ -75,9 +76,14 @@ def paths_over_time(path_hex: str, when: int, renames) -> set[str]:
         if at >= when:
             later = moved(later, old, new)
             out.add(later)
-    for at, old, new in reversed(renames):
+    for i, (at, old, new) in reversed(list(enumerate(renames))):
         if at < when:
-            before = moved(before, new, old)
+            was, before = before, moved(before, new, old)
+            if before != was:
+                left = before
+                for _, former, now in renames[i + 1:]:
+                    left = moved(left, former, now) if left != former else left
+                    out.add(left)
             out.add(before)
     return {true_path(p) for p in out}
 
@@ -382,7 +388,7 @@ def judge_time(report, path, name, said, true, note="", older=False):
     if said is None or true is None:
         return
     said = ns_of(said)
-    if older and said < true:
+    if older and said != true:              # (earlier or later: `utime` sets a time back too)
         report.deleted[f"{report.tool}: {name} of an earlier copy, which the row says"] += 1
     elif said != true:
         report.deleted[f"{report.tool}: {name} wrong"] += 1
@@ -397,7 +403,9 @@ def prepared(result):
     for name in result["names_gone"]:
         links[name["dev"], name["ino"]].append(name)
     since: dict = {}                    # when the inode's file before this one was deleted
+    held = {(n["dev"], n["ino"]) for n in result["names_gone"] if n.get("held")}
     for gone in result["deleted"]:
+        gone["held"] = gone["held"] or (gone["dev"], gone["ino"]) in held      # opened as another of its names went
         key, renames = (gone["dev"], gone["ino"]), result["renames"]
         gone["paths"] = paths_over_time(gone["path"], gone["when"], renames).union(*(
             paths_over_time(n["path"], n["when"], renames) for n in links[key]
@@ -416,17 +424,22 @@ def ext_deleted(session, report, result):
         last[gone["ino"]] = gone            # the inode's last file: its main row
     claimed = set()
     # a deleted folder is freed only when the last open file that was in it is closed
-    held = [(g["path"], g["when"]) for g in result["deleted"] if g["held"]]
+    held = [(p, g["when"]) for g in result["deleted"] if g["held"] for p in g["paths"]]
     for gone in result["deleted"]:
         path = printable_path(gone["path"])
         kind = kind_of(gone["mode"])
-        kept = gone["held"] or kind == "dir" and any(p.startswith(gone["path"] + "2f") and w <= gone["when"]
-                                                     for p, w in held)
+        kept = gone["held"] or kind == "dir" and any(p.startswith(d + "/") and w <= gone["when"]
+                                                     for p, w in held for d in gone["paths"])
         report.deleted[f"{report.tool}: {kind}s deleted"] += 1
-        mine = [r for r in same_file(rows, gone) if (r["earlier_file"] is not None) == (last[gone["ino"]] is not gone)
-                or gone.get("btime") is not None]
-        if gone.get("btime") is None and last[gone["ino"]] is not gone:
-            mine = []                       # no creation time: an earlier file's rows cannot be told apart
+        if gone.get("generation") is not None:      # which file a row is of, also where no creation time says it: on a
+            #                                         volume cut off, the last file may never have reached the disk
+            mine = [r for r in rows if r["inode"] == gone["ino"] and r["generation"] == gone["generation"]]
+        else:                               # a symbolic link, a special file
+            mine = [r for r in same_file(rows, gone) if gone.get("btime") is not None or
+                    (r["earlier_file"] is not None) == (last[gone["ino"]] is not gone)]
+            if gone.get("btime") is None and (last[gone["ino"]] is not gone or not kept and any(
+                    r["deleted"] and abs(ns_of(r["deleted"]) - gone["when"]) > 2 * SECOND for r in mine)):
+                mine = []                   # no creation time: an earlier file's rows cannot be told apart
         state = state_of(volume, gone) if kind == "file" else None
         if kind == "file" and gone["size"]:
             report.deleted[f"{report.tool}: files with data"] += 1
@@ -441,23 +454,29 @@ def ext_deleted(session, report, result):
                 if name == "accessed" and kind == "symlink" and row[name] and \
                         0 <= gone["when"] - ns_of(row[name]) < SECOND:
                     continue                # the guest read the link for its record, just before it deleted it
-                judge_time(report, path, name, row[name], gone.get(key), older=row["earlier_file"] is not None or
-                           name == "modified" and row["modified_from"] is not None)
+                judge_time(report, path, name, row[name], gone.get(key), older=name != "created" and
+                           row["earlier_file"] is not None or name == "modified" and row["modified_from"] is not None)
             if row["deleted"] and not kept:               # one held open is freed when it is closed
                 off = abs(ns_of(row["deleted"]) - gone["when"])
                 if off > 2 * SECOND:
                     report.add(f"SILENT {report.tool}: deletion time", path, f"off by {off / SECOND} s")
-            if kind == "symlink" and row["link_target"] is not None and \
-                    row["link_target"] != printable(bytes.fromhex(gone["link"])):
-                report.add(f"SILENT {report.tool}: link target", path, row["link_target"][:100])
+            if kind == "symlink" and row["link_target"] is not None:
+                if row["link_target"] == printable(bytes.fromhex(gone["link"])):
+                    report.deleted[f"{report.tool}: link target right"] += 1
+                else:
+                    report.add(f"SILENT {report.tool}: link target", path, row["link_target"][:100])
             if kind != "file":
                 continue
             size = row["earlier_size"] if row["earlier_size"] is not None and row["extents_zeroed"] else row["size"]
             if size is not None and size != gone["size"]:
                 report.deleted[f"{report.tool}: size wrong"] += 1
                 older = any(size == s for _, s, _ in gone["history"])
-                report.add(f"SILENT {report.tool}: size" + (", an earlier state's" if older else ""), path,
-                           f"{size}, was {gone['size']}; {row['recovery']}")
+                if (row["recovery"] or "").startswith("an older state of the file"):
+                    report.deleted[f"{report.tool}: size of an older state, which the row says"] += 1
+                    size = None
+                if size is not None:
+                    report.add(f"SILENT {report.tool}: size" + (", an earlier state's" if older else ""), path,
+                               f"{size}, was {gone['size']}; {row['recovery']}")
             if not row["data_runs"]:
                 continue
             fh, data = session.volume.fh, bytearray()
@@ -476,6 +495,45 @@ def ext_deleted(session, report, result):
             report.deleted[f"{report.tool}: rows of no recorded file"] += 1
             if row["sha256"] and row["recovery"].startswith("recoverable") and row["size"]:
                 report.add(f"NOTE {report.tool}: a row of no recorded file", row["likely_name"], (row["inode"], row["created"]))
+
+
+def slack_names(session, report, result):
+    """The deleted names `ls` adds to a live folder's entries (cli.slack_entries): a size or time shown as the name's own
+    must be of a file that had that name, and the inode's last holder may be another."""
+    from cdexp import cli, extdeleted
+
+    if (fs_type := session.volume.fs_type) not in cli.SLACK_FS:
+        return
+    layout = extdeleted.Layout(session.volume.fs) if fs_type == "ext" else None
+    clamped = fs_type == "xfs" and "bigtime=1" not in result["mkfs"][0]
+    by_inode = collections.defaultdict(list)
+    for gone in result["deleted"]:
+        by_inode[gone["ino"]].append(gone)
+    for folder in session.index.db.execute("SELECT * FROM entries WHERE kind = 'dir' AND deleted = 0").fetchall():
+        for row in cli.slack_entries(session.volume, dict(folder))[0]:
+            extra = json.loads(row["ntfs"])
+            number, fields = extra["inode"], extra.get("inode_fields")
+            own = [row[c] for c in ("size", "btime", "mtime", "ctime", "atime")] != [None] * 5
+            report.deleted["ls: deleted names"] += 1
+            if not own and not fields:
+                report.deleted["ls: names with nothing of an inode's"] += 1
+                continue
+            if layout:
+                now = layout.read_inode(number)["generation"]
+                holder = [g for g in by_inode[number] if g.get("generation") == now]
+            else:
+                changed = row["ctime"] if row["ctime"] is not None else ns_of(fields["changed"])
+                holder = [g for g in by_inode[number] if g.get("generation") is not None and abs(changed - (min(
+                    g["when"], ((1 << 31) - 1) * SECOND) if clamped else g["when"])) < 2 * SECOND]
+            if not holder:
+                report.deleted["ls: names on an inode whose last file is not in the record"] += 1
+                continue
+            right = any(spelled(row["path"]) in g["paths"] for g in holder)
+            report.deleted[f"ls: the inode's last file {'had' if right else 'did not have'} the name, its size or times "
+                           f"given as {'the name' if own else 'the inode'}'s"] += 1
+            if own and not right:
+                report.add("SILENT ls: another file's size or times as a deleted name's own", row["path"],
+                           f"inode {number}, last {printable_path(holder[-1]['path'])}")
 
 
 def judge_content(report, gone, data, unflagged, path, said, state) -> bool:
@@ -664,11 +722,12 @@ def compare(result, image) -> dict:
             report.live["cut off, and the log holds newer files"] += 1
             if not any("journal" in line or "log" in line for line in said):
                 report.add("NOTE a log to replay changes what Linux shows, and indexing does not say so", "/")
-        if result["ending"] == "cut" and result["fs"].startswith("ext"):
+        if result["ending"] == "cut" and result["fs"].startswith(("ext", "xfs")):
             compare_replayed(session, report, result, image)
-        if result["fs"] == "ext-journal":           # made on the host: no file was deleted by the guest
+        if result["fs"].endswith("-journal"):         # made on the host: no file was deleted by the guest
             return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
         DELETED.get(fs.analysis or fs.name, indexed_deleted)(session, report, result)
+        slack_names(session, report, result)
     finally:
         if session is not None:
             session.close()
@@ -693,8 +752,8 @@ def compare_replayed(session, report, result, image) -> None:
         if not why.nothing:
             report.add("NOTE no replayed view, though Linux mounts it", "/", why)
         return
-    if view.replay.fast_commits:
-        report.live["replayed views without their fast commits"] += 1
+    if view.replay.left_out:
+        report.live["replayed views with something left out"] += 1
         return
     other, _ = open_session(image, "0@replayed")
     found = Report()

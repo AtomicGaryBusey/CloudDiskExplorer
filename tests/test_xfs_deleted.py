@@ -142,7 +142,10 @@ def test_ls_lists_the_deleted_names_a_folders_blocks_hold(image, tmp_path, monke
     for path, row in found.items():
         extra = _json.loads(row["ntfs"])
         assert extra["inode"] == in_blocks[path]["inode"] and row["deleted"] == 1 and row["ref"] is None
-        assert row["mtime"] and row["kind"] == "file" and "free and keeps its extents" in extra["carved"]
+        assert row["kind"] == "file" and "free and keeps its extents" in extra["carved"]
+        # the inode's times as the inode's, never the name's own: a later file may have held the number
+        assert [row[c] for c in ("btime", "mtime", "ctime", "atime")] == [None] * 4
+        assert extra["inode_fields"]["modified"].startswith("20") and "a later file's" in extra["carved"]
     # stat and cat of such a path say it is a slack name, not an absence (2026-11-19, as the API does)
     for command in ("stat", "cat"):
         with pytest.raises(SystemExit) as refused:
@@ -172,7 +175,7 @@ def test_the_api_ls_gives_them_after_the_indexed_entries(image, server):  # noqa
         assert r["carved"].startswith(cli.XFS_SLACK_NOTE) and r["ref"] is None
         recovery = r["xfs_recovery"]
         assert recovery["inode"] == MANIFEST[r["path"]]["inode"] and recovery["inode_low32"] is not None
-        assert isinstance(recovery["offset_in_directory"], int)
+        assert isinstance(recovery["offset_in_directory"], int) and recovery["inode_fields"]["changed"].startswith("20")
     live = [r for r in rows if not r["deleted"]]
     assert live and all("xfs_recovery" not in r and "carved" not in r for r in live)
     # and a 404 for such a path says it is a slack name, not an absence, on stat, the downloads and ls alike

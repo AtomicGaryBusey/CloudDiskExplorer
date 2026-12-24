@@ -79,6 +79,31 @@ Where an older one is installed all the same, `md:`, `vg:` and LUKS refuse and `
 - **Fixed:** partitions listed on a disk that is itself a RAID member (metadata 0.90 or 1.0) are said to be the array's.
 - **Fixed:** when a remote disk's server does not answer while a key is tried, that is what is said, not a wrong key.
 
+### Deleted names' inodes, and LUKS2's second header (2026-12-24)
+
+- **Fixed, can hide evidence:** a LUKS2 volume whose first header is written over or cleared was listed as empty. It is known and
+  opened by its second header now, where no file system is found on the volume, and its description says so.
+- **Fixed, can affect results:** `ls` on ext and XFS: a deleted name found in a folder's blocks no longer shows its inode's size,
+  link target or times as its own. They are in `inode_fields`, as the last file to hold that inode number left them, which can be
+  another file (6 of 133 names on test XFS volumes).
+- **Fixed, can affect results:** `ext-deleted`: a long symlink's target is given only where its block still holds nothing else; a
+  modification time that is only the 2038 limit is "not known"; the notes say that a size from the journal is as of the copy named.
+- **Fixed:** `crypto-inventory` checks a LUKS header's sizes before it reads by them: a crafted one read the whole volume to memory.
+- **Changed:** a volume opened by the copy of its boot sector keeps that note in its index, so `ls`, `find`, `cp`, `collect`,
+  `info` and exports mention it. An index built before gets it when it is built again.
+
+### An XFS volume with its log replayed (2026-12-24)
+
+- **Added:** `LABEL@replayed` for XFS version 5: the volume as Linux would show it after its replay of the log, computed in memory.
+  It gave the same as Linux 6.8 on 321 random volumes that were cut off while mounted. Nothing is written.
+- **Fixed:** `xfs-log` said that a transaction without its commit would be replayed on the next mount. Linux does not replay it.
+
+### Two ZIPs on one disk (2026-12-24)
+
+- **Fixed, could hide evidence:** a disk without a partition table whose first bytes are a ZIP's, with another ZIP (any Office
+  document) in its last 64 KiB, was listed as one ZIP archive, and its file system was not named. Now the file system is volume 0,
+  the first ZIP `0:zip` and the last one `0:zip-end`. Where cdexp finds no file system, volume 0 says that there is another ZIP.
+
 ### An ext volume with its journal replayed (2026-12-23)
 
 - **Added:** `LABEL@replayed`: an ext3 or ext4 volume as Linux would show it after it replayed the journal, computed in memory.
@@ -125,7 +150,7 @@ Where an older one is installed all the same, `md:`, `vg:` and LUKS refuse and `
 - **Fixed, can hide evidence:** cdexp said nothing when an XFS volume's log was not replayed. After a crash or a pulled plug most
   files can be missing from the listing (on 65 of 100 test volumes at least 9 in 10). `volinfo` and the index now say so, with
   figures. ext4's note has figures too.
-- **What to do** for XFS, and for ext4 with fast commits, until cdexp can show those replayed: keep the image as it is, mount a second copy of it in Linux, which
+- **What to do** for XFS version 4, and wherever `info` gives a reason for no such view, until cdexp can show those replayed: keep the image as it is, mount a second copy of it in Linux, which
   replays the journal, and examine both. Each can list files the other does not.
 - **Added:** the volume list says in a field of its own (`journal_not_replayed`) whether a journal holds such changes.
 - **Added:** problems noted while indexing are shown by `info` and the GUI's volume list, counted by `ls`, `find`, `cp` and

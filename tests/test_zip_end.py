@@ -269,6 +269,88 @@ def test_a_zip_from_the_first_byte_is_one_whatever_a_member_looks_like(env):
     assert [r[4] for r in _rows(path)] == ["archive:zip"]
 
 
+def _member(name: str, data: bytes) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(name, data)
+    return out.getvalue()
+
+
+def _two(env, name: str, first: bytes) -> tuple[Path, int]:
+    zipped, at = _with_zip(_raw(env, name))
+    with open(zipped, "r+b") as fh:
+        fh.write(first)
+    return zipped, at
+
+
+def _names(path: Path, label: str) -> list[str]:
+    disk = cli.open_any(str(path))
+    try:
+        return [m.stored for m in diskmod.get_volume(disk, label).fs.members()]
+    finally:
+        disk.close()
+
+
+FIRST = {"whole": lambda: _member("first.txt", b"one"), "cut": lambda: _member("first.txt", bytes(range(256)) * 8)[:512]}
+
+
+@pytest.mark.parametrize("first", FIRST)
+@pytest.mark.parametrize("name,fs_type", [("linux-ext4.img.gz", "ext"), ("btrfs-plain.img.gz", "btrfs"),
+                                          ("ntfs-slack.img.gz", "ntfs"), ("f2fs-default.img.gz", "f2fs")])
+def test_a_zip_over_the_start_and_one_near_the_end_hide_nothing(env, name, fs_type, first):
+    """The last ZIP was taken for a member of the first, and the two for an archive that is all of the disk."""
+    path, at = _two(env, name, FIRST[first]())
+    rows = _rows(path)
+    assert [r[:3] for r in rows] == [("0", fs_type, 0), ("0:zip", "archive", 0), ("0:zip-end", "archive", at)]
+    assert "volume 0:zip:" in rows[0][-1] and f"{SAID}{at + len(_zip())}: volume 0:zip-end)" in rows[0][-1]
+    assert (_names(path, "0:zip"), _names(path, "0:zip-end")) == (["first.txt"], ["inside.txt"])
+    disk = cli.open_any(str(path))
+    assert "zip" not in (cli.image_format(disk) or "") and diskmod.get_volume(disk, "auto").label == "0"
+    disk.close()
+
+
+def test_two_zips_and_a_damaged_file_system(env):
+    """Its reader refuses it, so only its signature says that it is there."""
+    path, _at = _two(env, "linux-ext4.img.gz", FIRST["cut"]())
+    with open(path, "r+b") as fh:
+        fh.seek(1024 + 32)
+        fh.write(bytes(4))              # blocks per group
+    rows = _rows(path)
+    assert [(r[0], r[1]) for r in rows] == [("0", None), ("0:zip", "archive")]
+    assert "ext2, ext3 or ext4, recognised by its superblock" in rows[0][-1] and SAID in rows[0][-1]
+    assert _names(path, "0:zip") == ["inside.txt"]
+
+
+def test_two_zips_and_no_file_system(env):
+    """The first is volume 0 as before, and says that there is another; a member of a ZIP cut short is no other."""
+    first, last = _member("first.txt", b"one"), _zip()
+    path = env / "x.img"
+    path.write_bytes(first + bytes(300000) + last + bytes(4096))
+    (row,) = _rows(path)
+    assert row[4] == "archive:zip" and _names(path, "0") == ["first.txt"]
+    at, length = re.search(r"another one: a ZIP archive ends .*`cdexp read DISK (\d+) (\d+)` copies it out", row[-1]).groups()
+    assert (int(at), int(length)) == (len(first) + 300000, len(last))
+    outer = _member("nested.zip", _member("a", bytes(200000)))
+    path.write_bytes(outer[:outer.rfind(b"PK\x01\x02")])
+    (row,) = _rows(path)
+    assert row[4] == "archive:zip" and "another one" not in row[-1] and _names(path, "0") == ["nested.zip"]
+
+
+def test_second_zips_records_that_do_not_add_up():
+    first, last = _member("first.txt", b"one"), _zip()
+    data = first + bytes(4096) + last
+    at = len(data) - 22
+    assert tail.second_zip(io.BytesIO(data)) == tail.TailZip(len(first) + 4096, len(data), True, len(first) + 4096)
+    assert tail.second_zip(io.BytesIO(first)) is None and tail.second_zip(io.BytesIO(bytes(4096) + last)) is None
+    assert start.whole_zip(io.BytesIO(first)) and not start.whole_zip(io.BytesIO(data))
+    for field in (10, 12, 16):                  # members, the directory's size and its place
+        for value in (0, 1, 0xFFFF, 0xFFFFFFF0, 0xFFFFFFFF):
+            bad = bytearray(data)
+            struct.pack_into("<I" if field > 10 else "<H", bad, at + field, value & (0xFFFFFFFF if field > 10 else 0xFFFF))
+            found = tail.second_zip(io.BytesIO(bytes(bad)))
+            assert found is None or 0 < found.start < found.end == len(data) and 0 < found.before <= len(data)
+
+
 def test_split_zips_and_aff4_logical_images_are_as_they_were(env):
     split = FIXTURES / "archives" / "split"
     assert [r[4] for r in _rows(split / "set.zip")] == ["archive:zip"]

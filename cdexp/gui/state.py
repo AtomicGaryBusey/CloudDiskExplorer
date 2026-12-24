@@ -337,7 +337,7 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         if extra.get("carved"):
             found["carved"] = extra["carved"]
             found["xfs_recovery"] = {k: extra.get(k) for k in ("inode", "inode_low32", "offset_in_directory",
-                                                               "live_namesake")}
+                                                               "live_namesake", "inode_fields")}
     if fs_type == "udf" and files.is_carved(row):   # a File Entry by its byte (@at:OFFSET), decoded where it is
         from ..cli import _ntfs_extra
 
@@ -1345,9 +1345,7 @@ class DiskState:
                               "key_saved": False, "locked": False,
                               "replayed": {"of": info["label"], "note": scrub(replay.note),
                                            "transactions": replay.transactions, "blocks": replay.blocks,
-                                           "different_in_place": replay.differs,
-                                           "fast_commits_left_out": replay.fast_commits,
-                                           "orphans_not_finished": len(replay.orphans)}})
+                                           "different_in_place": replay.differs, **replay.unfinished}})
         return extra
 
     def _shadow_volumes(self, view, vols: list, keys: dict) -> list:

@@ -469,7 +469,7 @@ def _not_replayed(volume, fields: dict, notes: list) -> None:
         replay = volume.replay
         fields.update(journal_replayed_in_memory=True, journal_transactions_replayed=replay.transactions,
                       journal_blocks_read_from_it=replay.blocks, journal_blocks_different_in_place=replay.differs,
-                      fast_commits_left_out=replay.fast_commits, orphans_not_finished=len(replay.orphans))
+                      **replay.unfinished)
         notes.append(replay.note)
         return
     found = notreplayed.read(volume)

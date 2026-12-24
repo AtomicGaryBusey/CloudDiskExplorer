@@ -1,5 +1,7 @@
 """A volume as Linux would show it after it replayed the journal: the volume LABEL@replayed.
 
+This is the layer, and ext3 and ext4; XFS is in xfsreplay.py.
+
 A volume cut off while mounted has changes in its journal that are not in place (notreplayed.py). Linux writes them at
 its next mount. Here nothing is written: a map in memory says which blocks of the volume have a newer copy in the
 journal, and where, and `Overlay` is the volume read through it. The readers above it need no change.
@@ -34,6 +36,7 @@ from typing import TYPE_CHECKING
 from . import jbd2
 from .bounded import Capped, Table
 from .unread import answered, unanswered
+from .xfsdeleted import Geometry
 
 if TYPE_CHECKING:
     from .disk import Volume
@@ -48,7 +51,7 @@ KNOWN_INCOMPAT = 0x3F
 COMPAT_CHECKSUM = 0x1
 CRC32C = 4                        # s_checksum_type
 COMMIT_HEADER = 64                # struct commit_header
-MADE_OF = ("ext",)
+MADE_OF = ("ext", "xfs")
 MAX_SAID = 4                      # of a file's blocks read from the journal, how many places are given
 MIN_JOURNAL = 1024                # blocks the ring keeps beside the fast commits' (JBD2_MIN_JOURNAL_BLOCKS)
 DEFAULT_FAST_BLOCKS = 256
@@ -144,6 +147,16 @@ class Replay:
         self.orphans_more = False       # the list goes on, or loops
         self.first = self.last = None   # sequence numbers
         self.at: int | None = None      # where the volume lies on the disk (Volume.fetch_at)
+
+    @property
+    def left_out(self) -> int:
+        """What of the journal is not in the view though it can change files."""
+        return self.fast_commits
+
+    @property
+    def unfinished(self) -> dict:
+        """What Linux does beside, in figures (volinfo, the GUI's volume list)."""
+        return {"fast_commits_left_out": self.fast_commits, "orphans_not_finished": len(self.orphans)}
 
     @property
     def note(self) -> str:
@@ -502,18 +515,21 @@ def _ext_orphans(fs, replay: Replay) -> None:
 @answered()
 def view_of(base):
     """The volume `base` with its journal replayed: a Volume labelled LABEL@replayed. NoReplay says why there is none."""
+    from . import xfsreplay
     from .disk import Volume, detect_into
 
-    if base.fs_type != "ext":
-        raise NoReplay("a replayed view is made of ext3 and ext4 volumes only" if base.fs_type != "xfs" else
-                       "a replayed view of XFS volumes is not made yet")
+    if base.fs_type not in MADE_OF:
+        raise NoReplay("a replayed view is made of ext3, ext4 and XFS volumes only")
     try:
-        overlay, replay = _ext(base)
+        overlay, replay = (_ext if base.fs_type == "ext" else xfsreplay.replay)(base)
         view = Volume(base.label + SUFFIX, None, base.size, "", overlay)
         detect_into(view)
-        if view.fs_type != "ext":
-            raise NoReplay("the volume does not read as ext once its journal is replayed")
-        _ext_orphans(view.fs, replay)
+        if view.fs_type != base.fs_type:
+            raise NoReplay(f"the volume does not read as {base.fs_type} once its journal is replayed")
+        if base.fs_type == "ext":
+            _ext_orphans(view.fs, replay)
+        else:
+            xfsreplay.unlinked(view, replay)
     except NoReplay:
         raise
     except Exception as exc:            # damage: a read error of the image, or what a reader made of it
@@ -562,16 +578,23 @@ def rests_on(volume, entry) -> str:
     and contents were read from. "" for any other volume."""
     if not is_view(volume):
         return ""
+    from .files import node_runs
+
     said = volume.replay.short
     number = entry["ref"]
     try:
         fs, size = volume.fs, entry["size"] or 0
-        group, index = divmod(number - 1, fs.sb.s_inodes_per_group)
-        gd = fs._read_group_desc(group)
-        at = ((getattr(gd, "bg_inode_table_hi", 0) << 32) | gd.bg_inode_table_lo) * fs.block_size
-        inode = volume.fh.copies(at + index * fs.sb.s_inode_size, fs.sb.s_inode_size)
+        if volume.fs_type == "xfs":
+            geo = Geometry(fs.sb)
+            low = geo.agblklog + geo.inopblog
+            inode = volume.fh.copies(geo.inode_byte(number >> low, number & (1 << low) - 1), geo.inode_size)
+        else:
+            group, index = divmod(number - 1, fs.sb.s_inodes_per_group)
+            gd = fs._read_group_desc(group)
+            at = ((getattr(gd, "bg_inode_table_hi", 0) << 32) | gd.bg_inode_table_lo) * fs.block_size
+            inode = volume.fh.copies(at + index * fs.sb.s_inode_size, fs.sb.s_inode_size)
         contents, reached = [], 0
-        for start, count in fs.get_inode(number).dataruns():
+        for start, count in node_runs(fs.get_inode(number)):
             length = min(count * fs.block_size, size - reached)
             if length <= 0:
                 break

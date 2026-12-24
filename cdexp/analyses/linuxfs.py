@@ -7,6 +7,7 @@ from .. import ops as _ops
 from .. import cli
 from .. import rawread
 from ..onlyzeros import ONLY_ZEROS, Zeros
+from ..replayed import refuse_deleted
 from collections import Counter
 import bisect
 import collections
@@ -38,6 +39,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
     volume = session.volume
     if volume.fs_type != "xfs":
         raise SystemExit("xfs-deleted works on XFS volumes only")
+    refuse_deleted(volume, "xfs-deleted")
     fs = volume.fs
     geo = X.Geometry(fs.sb)
     hashing = not getattr(opts, "no_hash", False)
@@ -261,6 +263,7 @@ def run_xfs_log(session, opts, log) -> Result:
     volume = session.volume
     if volume.fs_type != "xfs":
         raise SystemExit("xfs-log works on XFS volumes only")
+    refuse_deleted(volume, "xfs-log")
     fs = volume.fs
     sb = fs.sb
     geo = X.Geometry(sb)
@@ -719,7 +722,8 @@ def run_xfs_log(session, opts, log) -> Result:
             state = ("committed" if committed else "not committed") + "".join(
                 f"; {s}" for s in sorted(states - {"checksum good", "no checksum"}))
             if active_from is not None and trans.lsn >= active_from:
-                state += "; in the active log: replayed on the next mount"
+                state += "; in the active log: " + ("replayed on the next mount" if committed else
+                                                   "not replayed, as its commit is not there")
             row = {**{c: None for c in XFS_LOG_COLUMNS}, "lsn": L.lsn_text(trans.lsn >> 32, trans.lsn & 0xFFFFFFFF),
                    "state": state, "transaction": f"{trans.tid:#010x}", "item": kind}
             if kind == "inode":
@@ -846,7 +850,9 @@ def run_xfs_log(session, opts, log) -> Result:
             result.notes.append("the log ends with an unmount record: the volume was unmounted cleanly")
         elif newest is not None:
             result.notes.append("the log does not end with an unmount record: the transactions from the tail on "
-                                "were not all written in place, so the volume may be older than them")
+                                "were not all written in place, so the volume may be older than them"
+                                + ("" if label else f" (`-v {session.volume.label}@replayed`, where `info` lists it, "
+                                                       "is the volume with them)"))
         if unread:
             result.notes.append("quota and realtime items in the log are not read: "
                                 + ", ".join(f"{n} {name}(s)" for name, n in sorted(unread.items())))
@@ -1957,7 +1963,9 @@ def run_ext_deleted(session, opts, log) -> Result:
         inode's is then the deletion's: the file's own is in the journal's last copy from before it, if any."""
         at, dtime = inode["mtime"], inode["dtime"]
         if at is None or at != inode["ctime"] or inode["links"] or not dtime or (
-                dtime > layout.inodes_count and abs(at // 1_000_000_000 - dtime) > 1):
+                dtime > layout.inodes_count and abs(at // 1_000_000_000 - dtime) > 1
+                # past 2038 an inode of 128 bytes gets the last second its signed fields hold, and dtime is unsigned
+                and not at // 1_000_000_000 == (1 << 31) - 1 < dtime):
             return at, None
         for tx, copy in reversed(copies.get(number, [])):
             if tx.intact and copy["links"] and copy["mode"] and copy["generation"] == inode["generation"] \
@@ -2388,8 +2396,13 @@ def run_ext_deleted(session, opts, log) -> Result:
                 if now["kind"] == "symlink" and 0 < size <= 4096 and recovery.startswith("recoverable"):
                     # a slow symlink: its target is its one block's bytes, where no block is in use again
                     held = read(0, size)
-                    if b"\0" in held:
-                        recovery += "; no target left: its block does not hold a path"
+                    # Linux and mke2fs write the target and then zeros to its block's end: with anything else there,
+                    # the block was a later file's while it was free (tests/linuxvm: such a file's data given as a target)
+                    layout.fh.seek(runs[-1][0] + (size - 1) % layout.block_size + 1)
+                    after = layout.fh.read(-size % layout.block_size)
+                    if b"\0" in held or any(after):
+                        recovery += "; no target left: its block does not hold a path" + \
+                            (" and zeros after it, so it has held something else since" if any(after) else "")
                     else:
                         target = extdeleted.name_text(held)
                 if hashing and not taken:       # else the bytes there are another file's now, or partly
@@ -2528,7 +2541,10 @@ def run_ext_deleted(session, opts, log) -> Result:
                                 f"with no deletion time (on the orphan list), are left out")
         result.notes.append(f"{len(found)} deleted inodes; the journal holds an earlier copy giving the data of "
                             f"{recoverable}. ext4 zeroes a deleted file's extents, the journal is a ring that keeps "
-                            f"only its last transactions, and freed blocks may have been reused: parent_dir is the "
+                            f"only its last transactions, and freed blocks may have been reused. A size and data "
+                            f"from the journal are the file's as of the copy earlier_from names: a change after it, "
+                            f"written in one transaction with the deletion, leaves no copy and is not seen. "
+                            f"parent_dir is the "
                             f"directory whose block held the name, as the journal's copy of that block names it (its "
                             f"\".\" entry) or else the live directory that holds the block now, its path rebuilt "
                             f"from the journal where the directory is gone; data_runs are "

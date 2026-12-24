@@ -660,7 +660,7 @@ def disk_encryption(inv: Inventory, disk_obj) -> None:
         where = f"volume {vol.label}"
         raw = diskmod.SubFile(disk_obj, vol.place, vol.size) if vol.place is not None else vol.fh
         try:
-            encryption = vol.encryption or diskmod.detect_encryption(raw)   # volumes() leaves it to the unlock
+            encryption = vol.encryption or diskmod.encryption_left(raw) if not vol.fs_type else vol.encryption   # volumes() leaves it to the unlock
             if encryption == "luks":
                 _luks(inv, where, raw)
             elif encryption == "bitlocker":
@@ -684,12 +684,14 @@ def _luks(inv: Inventory, where: str, raw) -> None:
     from dissect.fve.luks import LUKS
 
     from . import luksfix, needs
+    from .disk import check_luks_header
 
     problem = needs.too_old("dissect.fve")
     if problem:
         inv.add(where, "volume-encryption", "LUKS", cls="unknown", note=f"its encryption header not read: {problem}")
         return
     luksfix.patch()                     # the header copy cryptsetup would use
+    check_luks_header(raw)          # its sizes are read lengths for dissect: a crafted one reads the whole volume
     luks = LUKS(raw)
     if luks.cipher_name:                                # LUKS1: the header's cipher, mode and key size
         cipher = f"{luks.cipher_name}-{luks.cipher_mode}"

@@ -112,7 +112,7 @@ def _unlocked(vol, name: str):
 
 
 def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
-    from .disk import UnlockError, detect_encryption, volumes
+    from .disk import UnlockError, encryption_left, volumes
 
     locked: list[str] = []                  # volumes no physical volume was read from, though one can be there, and why
     body, _, selector = spec[len("vg:"):].partition("#")
@@ -136,7 +136,7 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
             except LvmError:
                 if lost := lost_of(vol.fh):
                     locked.append(f"volume {vol.label} of {name}: {lost.said()} could not be read")
-                if detect_encryption(vol.fh) != "luks":
+                if encryption_left(vol.fh) != "luks":
                     continue
                 try:                        # LVM inside LUKS, as installers make it
                     pvs.append(Pv(_unlocked(vol, name), len(kept)))

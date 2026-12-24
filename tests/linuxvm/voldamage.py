@@ -441,6 +441,38 @@ def _(g):
                 f"printf '%s' '{secret}' | cryptsetup open --key-file - {one} plain{n}", layer="luks")
 
 
+@case("damage-luks-two-seconds")
+def _(g):
+    """The first header written over, the volume's own second one whole at 16 KiB, and at 32 KiB another volume's whole
+    second one with a later number: which is used. (It lies over key slot 0; the passphrase is in slot 1.)"""
+    one, two = g.disks(4, 4)
+    luks_format(g, two, 2, "--luks2-metadata-size 32k --luks2-keyslots-size 512k", secret="another 2")
+    for _ in range(4):                      # each change raises its number
+        g.sh(f"cryptsetup config {two} --label later")
+    luks_format(g, one, 2, "--luks2-metadata-size 16k --luks2-keyslots-size 2m", secret="first 1")
+    Path("/tmp/new").write_text(PASS)
+    g.sh(f"printf '%s' 'first 1' | cryptsetup luksAddKey -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file - "
+         f"{one} /tmp/new")
+    write_at(one, 32768, read_at(two, 32768, 32768))
+    write_at(one, 0, bytes(16384))
+    g.freeze()
+    started(g, "plain", "/dev/mapper/plain",
+            f"printf '%s' '{PASS}' | cryptsetup open --key-file - {one} plain", layer="luks")
+
+
+@case("damage-luks-under-swap")
+def _(g):
+    """A swap area made over the first header: whether the second is used."""
+    disk, = g.disks(4)
+    luks_format(g, disk, 2, "--luks2-metadata-size 16k --luks2-keyslots-size 512k")
+    write_at(disk, 0, bytes(16384))
+    write_at(disk, 1024, struct.pack("<II", 1, 1023) + bytes(4) + b"u" * 16)
+    write_at(disk, 4086, b"SWAPSPACE2")
+    g.freeze()
+    started(g, "plain", "/dev/mapper/plain",
+            f"printf '%s' '{PASS}' | cryptsetup open --key-file - {disk} plain", layer="luks")
+
+
 def luks_bad_sector(name, at):
     @case("damage-luks-" + name)
     def _(g):

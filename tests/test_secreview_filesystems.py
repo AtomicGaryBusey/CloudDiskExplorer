@@ -220,7 +220,7 @@ def test_xfs_planner_reads_each_inobt_block_once():
                          sb_inopblog=4, sb_agblklog=6, sb_agcount=1, sb_inodesize=512)
     fs = SimpleNamespace(sb=sb, get_inode=lambda n: None)
     disk = _Disk(bytes(img))
-    index._xfs_prefetch(SimpleNamespace(offset=0, size=len(img)), disk, fs, QUIET)
+    index._xfs_prefetch(SimpleNamespace(offset=0, fetch_at=0, fh=disk, size=len(img)), disk, fs, QUIET)
     assert disk.reads < 20   # before: 1 + 40 + 40 * 40 + 40 ** 3 block reads
 
 
@@ -1154,7 +1154,7 @@ def test_xfs_planner_reads_each_bmbt_block_once():
     inode = _xfs_btree_file(build)
     fs = inode.xfs
     disk = _Disk(fs.fh.buffer)
-    index._xfs_prefetch_bmbt(SimpleNamespace(offset=0), disk, fs, [inode], QUIET)
+    index._xfs_prefetch_bmbt(SimpleNamespace(offset=0, fetch_at=0, fh=disk), disk, fs, [inode], QUIET)
     assert disk.reads == 3
 
 

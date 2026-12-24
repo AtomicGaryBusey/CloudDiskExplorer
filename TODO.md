@@ -391,20 +391,17 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
-- [ ] **Can hide evidence:** a disk with a ZIP at its first byte and another ZIP near its end (any .docx in the last 64 KiB) is
-  listed as the archive alone, and its volume is not named: `tail_zip` and `start.whole_zip` take the two for one.
 - [ ] A record of the source's reliability in every result and export manifest (after the account of failed reads per run):
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
   cache is said to have been read earlier. It costs no extra request.
-- [ ] **Can affect results:** `ext-deleted` on an ext4 volume that was cut off gives some rows with another file's name, size and
-  contents, with no word of it (tests/linuxvm run.py, ext4:134: 3 files).
-- [ ] **High:** a second view of a volume with its journal replayed in memory, for XFS and ext4's fast commits (ext3 and ext4
-  without them: done).
-  Design (ZGX, 2026-12-23): a volume of its own, `0@replayed`, only where something is pending, with its own index and its label in
-  every manifest row. Volume 0 stays the default. A map in memory (at most 262,144 blocks) from block to its last logged copy;
-  above that, or with a damaged or external log, no view and the reason. Order: ext, XFS v5, v4, fast commits. Test: the 340
-  volumes against Linux after its replay.
+- [ ] `xfs-log`: 180 contents on 51 of the random volumes (tests/linuxvm) were not the file's last state, with no flag. They may be
+  earlier states, as a log gives: to be looked into. Also one ext2 deletion time off by 419,874 s (ext2:124).
+- [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
+  may have been overwritten: those looked at were overwritten by files the journal never showed.
+- [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
+  them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
+- [ ] XFS: say that a block's own checksum is wrong. No reader here checks one in place, so a damaged block is not said.
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.

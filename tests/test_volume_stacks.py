@@ -1,7 +1,7 @@
 """Volumes inside volumes, and what the volume layers meet of the rest of cdexp: a journal replayed in memory
 (LABEL@replayed) inside LVM, md RAID and LUKS, and an archive left over the start of a member.
 
-The file system is the kernel's own (kernel-ext4-cut, cut off while it was mounted). The containers are made here, by
+The file systems are the kernel's own (kernel-ext4-cut and kernel-xfs-cut, cut off while mounted). The containers are made here, by
 their formats; the volume layers themselves are compared with Linux's in tests/linuxvm/volumes.py."""
 
 import gzip
@@ -97,19 +97,19 @@ def seen_in(volume) -> dict:
     return out
 
 
-@pytest.fixture(scope="module")
-def plain():
+@pytest.fixture(scope="module", params=["ext4-cut", "xfs-cut"])
+def plain(request):
     """The replayed view of the volume as an image of its own: its bytes, and what it lists."""
     from cdexp.disk import Volume, detect_into
     from cdexp.replayed import view_of
 
-    data = raw("ext4-cut")
+    data = raw(request.param)
     base = Volume("0", 0, len(data), "", io.BytesIO(data))
     detect_into(base)
     view = view_of(base)
     listed = seen_in(view)
     assert listed != seen_in(base) and len(listed) > 5
-    return digest(view.fh), listed, view.description.removeprefix("volume 0, ")
+    return data, digest(view.fh), listed, view.description.removeprefix("volume 0, ")
 
 
 STACKS = {      # what is made, how it is opened, the volume, where it lies on that disk
@@ -124,6 +124,7 @@ STACKS = {      # what is made, how it is opened, the volume, where it lies on t
     "luks-on-lvm": (lambda e: pv({"x": bytes(EXTENT), "l": bytes(luks1(e))}), "", "lvm:vg/l", (5 << 20) + EXTENT),
     "luks-on-lvm-in-pieces": (lambda e: pv({"l": bytes(luks1(e))}, split="l"), "", "lvm:vg/l", None),
     "luks-on-md": (lambda e: raid1(bytes(luks1(e))), "md:{}", "0", 4 << 20)}
+XFS_IN = ("lvm", "lvm-in-pieces", "md-member", "luks")
 
 
 @pytest.mark.parametrize("stack", STACKS)
@@ -131,28 +132,21 @@ def test_the_replayed_view_is_the_same_inside_lvm_md_and_luks(env, plain, stack)
     """Its bytes, its files, and where its volume lies on the disk, from which files are fetched ahead: the right place
     or None, never another volume's."""
     make, source, label, lies_at = STACKS[stack]
-    image = bytes(make(raw("ext4-cut")))
+    data, whole, listed, note = plain
+    if len(data) > 16 << 20 and stack not in XFS_IN:
+        pytest.skip("the larger volume is tried in some of the stacks")
+    image = bytes(make(data))
     path = env / "one.img"
     path.write_bytes(image)
     disk = cli.open_any(source.format(path) if source else str(path))
     keys = {label: {"passphrase": PASS}} if "luks" in stack else {}
     base, view = (get_volume(disk, name, keys) for name in (label, label + "@replayed"))
-    whole, listed, note = plain
     assert digest(view.fh) == whole and seen_in(view) == listed
     assert view.description == f"volume {label}, {note}"
     assert view.offset is None and view.fetch_at == base.fetch_at == lies_at
     if lies_at is not None and "luks" not in stack:
         disk.seek(lies_at)
-        assert disk.read(len(raw("ext4-cut"))) == raw("ext4-cut")
-
-
-def test_an_xfs_volume_inside_lvm_says_that_its_log_was_not_replayed(env, capsys):  # noqa: F811
-    path = env / "one.img"
-    path.write_bytes(pv({"x": raw("xfs-cut")}))
-    with pytest.raises(KeyError, match="a replayed view of XFS volumes is not made yet"):
-        get_volume(cli.open_any(str(path)), "lvm:vg/x@replayed")
-    cli.main(["volinfo", str(path), "-v", "lvm:vg/x"])
-    assert "not replayed" in capsys.readouterr().out
+        assert disk.read(len(data)) == data
 
 
 # ---------------------------------------------------------------- an archive left over a member's start
