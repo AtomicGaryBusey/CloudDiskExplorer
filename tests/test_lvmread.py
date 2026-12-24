@@ -300,6 +300,12 @@ raid { s1 { start_extent = 0 extent_count = 1 type = "raid5" device_count = 3 ra
     assert "its integrity checksums are not checked" in got["lvm:vg0/checked"][1]      # it was read with no word
 
 
+def test_the_api_says_that_volumes_are_read_so():
+    from cdexp.gui.server import FEATURES
+
+    assert "volumes-as-linux" in FEATURES
+
+
 def test_the_metadata_text():
     assert parse_text('# made by "x" {\na = 1\nb = [ "t#1", 2,\n "q\\"\\\\" ]\nc { d-1.x = "}" }\n\0junk{') == {
         "a": 1, "b": ["t#1", 2, 'q"\\'], "c": {"d-1.x": "}"}}
