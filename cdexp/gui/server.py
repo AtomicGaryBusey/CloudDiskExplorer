@@ -976,10 +976,8 @@ class App:
                         job.account.index_short(index.unanswered(), account.rebuild(name, label))
                         index.db.close()
                     state.reset_index()
-                    if index.kept_before:       # the job is done, and the index is the one that was there
-                        job.meta.update(kept_before=True)
-                        return f"Not replaced: {index.kept_before}"
-                    meta = index_meta(state)
+                    # of the index that is there now: the new one, or the one made before where that stays
+                    meta, gaps = index_meta(state), ""
                     missing = int(meta.get("unreadable_dirs") or 0)
                     if missing:     # the signal a client checks: the job is done, but the index has gaps
                         paths = list(json.loads(meta.get("unreadable_paths") or "{}"))
@@ -989,10 +987,13 @@ class App:
                             job.meta["unanswered_dirs"] = int(lost)
                         again = ("; they are damaged on the disk, and indexing again would not bring them back"
                                  if lost is not None and not int(lost) else "; index again to try them again")
-                        return (f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)}), with gaps: "
-                                f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
+                        gaps = (f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
                                 f"what they hold is missing{again}")
-                    return f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)})"
+                    if index.kept_before:
+                        job.meta.update(kept_before=True)
+                        return f"Not replaced: {index.kept_before}" + (f". It has gaps of its own: {gaps}" if gaps else "")
+                    return (f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)})"
+                            + (f", with gaps: {gaps}" if gaps else ""))
                 finally:
                     # under the lock start_index holds while it starts this job and records its id, so a job that
                     # ends at once (no file system) clears its id after it was recorded, never before; and only its

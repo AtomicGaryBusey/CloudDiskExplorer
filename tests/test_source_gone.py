@@ -319,9 +319,37 @@ def test_the_gui_job_says_what_is_missing_or_that_the_earlier_index_stays(server
     monkeypatch.setattr(index, "_children", flaky)
     last = job()
     assert last["status"] == "done" and last["kept_before"] is True and last["message"].startswith("Not replaced: ")
-    assert "source_failures" not in last
+    assert "source_failures" not in last and "gaps" not in last["message"]
+    assert not {"incomplete", "unreadable_dirs", "unreadable_paths", "unanswered_dirs"} & set(last)
     folder = next(r["path"] for r in server.json("GET", vol_url("t", label, "find", pattern="System32")))
     assert server.json("GET", vol_url("t", label, "ls", path=folder))
+
+
+@pytest.mark.parametrize("answered", [False, True], ids=["not given", "damaged"])
+def test_the_gui_job_gives_the_gaps_of_the_earlier_index_that_stays(server, env, fat_image, monkeypatch, answered):  # noqa: F811
+    real, failing = index._children, {}
+
+    def flaky(node):
+        exc = failing.get(type(node).__name__) or failing.get(str(getattr(node, "name", "")).lower())
+        if exc:
+            raise exc
+        return real(node)
+    monkeypatch.setattr(index, "_children", flaky)
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")["label"]
+
+    def job():
+        return server.wait_job(server.json("POST", vol_url("t", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
+    gaps = ("incomplete", "unreadable_dirs", "unreadable_paths", "unanswered_dirs")
+    failing["system32"] = ValueError("damaged") if answered else blob.RemoteError(GONE)
+    first = job()
+    assert [first[k] for k in gaps[:2]] == [True, 1] and first["unanswered_dirs"] == (0 if answered else 1)
+    failing["RootDirectory"] = blob.RemoteError(GONE)   # the root folder now: anything can be missing
+    last = job()
+    assert last["kept_before"] is True and last["status"] == "done"
+    assert {k: last[k] for k in gaps} == {k: first[k] for k in gaps}
+    assert last["message"].startswith("Not replaced: ")
+    assert last["message"].endswith("It has gaps of its own: " + first["message"].split("with gaps: ")[1])
 
 
 @pytest.mark.parametrize("name, wanted", [("ufs1.img.gz", 1), ("vmfs5.bin.gz", 1), ("cramfs.img.xz", 1)])

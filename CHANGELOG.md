@@ -13,7 +13,8 @@
 - **Changed:** a folder that the source did not give is asked for once more when all the others are listed. If it is not given then
   either, the index is kept and names it (`unanswered_dirs`, `unanswered_paths`), and `cdexp index` ends with status 3.
 - **Added:** an index that lacks more of what the source did not give does not take the place of one of the same version of the source
-  that lacks less. The GUI's index job says so in `kept_before` (feature `index-kept-before`).
+  that lacks less. The GUI's index job says so in `kept_before` (feature `index-kept-before`). Its `incomplete`,
+  `unreadable_dirs`, `unreadable_paths` and `unanswered_dirs` are then of the index that stayed.
 - **Added:** an index records which version of the disk's source it was made of (`source_version`), and is not used for another one.
   Every file the disk is made of counts: segments, parts, members, parents, extents, a CUE sheet, a bundle's images and bands.
 - **Fixed:** UFS, VMFS, cramfs, APFS and ReFS volumes name the entry or the folder that the source did not give. UFS and VMFS called it
