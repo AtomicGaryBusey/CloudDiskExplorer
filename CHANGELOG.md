@@ -5,6 +5,19 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted files that read as zeros, and Linux file systems (2026-12-23)
+
+- **Fixed, can affect results:** `hashset` called the hash of a deleted file whose clusters read as zeros "most likely the file's
+  hash", and matched it with a set that held the hash of so many zeros. The row stays, says "only zeros" and what can have
+  caused it, and matches no set.
+- **Fixed, can affect results:** a live compressed F2FS file with a zeroed or cut cluster read as zeros without a word. It is an
+  error now, as in Linux.
+- **Fixed, can hide evidence:** a ReiserFS file of more than 1,000,000 data items read as zeros past them, unsaid.
+- **Fixed, can affect results:** times before 1970 on F2FS and EROFS. F2FS and ReiserFS volumes say when changes are only in the log.
+- **Added:** the export manifest, `cat`, downloads, `fat-orphans`, `udf-history`, `xfs-deleted` and `xfs-log` say when a deleted
+  file reads as only zeros. The manifest, `cat`, `hashset` and `fat-orphans` also say how many of its clusters do.
+- **Changed:** F2FS, ReiserFS, EROFS and JFFS2 volumes are indexed again when they are next opened.
+
 ### Journals that were not replayed (2026-12-23)
 
 - **Fixed, can hide evidence:** cdexp said nothing when an XFS volume's log was not replayed. After a crash or a pulled plug most
