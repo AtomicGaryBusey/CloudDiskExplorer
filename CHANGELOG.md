@@ -167,6 +167,10 @@ Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts
 - **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
   no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
 
+### Packages (2026-12-23)
+
+- **Fixed:** the macOS and Linux packages no longer hold the path or time of their build.
+
 ### Mail and documents that are not whole (2026-12-23)
 
 - **Fixed, can hide evidence:** `mail` cut the end off an Outlook Express message longer than about 16 KB. It is read whole.
