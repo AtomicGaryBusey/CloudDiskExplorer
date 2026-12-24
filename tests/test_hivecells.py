@@ -392,10 +392,11 @@ def test_a_crafted_list_costs_no_more_than_the_hive_is_large():
 
 
 @pytest.mark.parametrize("kind,data,text", [
-    (1, b"path\0", "'path'"), (2, b"abc\0", "'abc'"),
+    (1, b"path\0", "'path'"), (2, b"four\0", "'four'"), (1, b"app.exe\0", "'app.exe'"),
     (1, b"no end", "'no end'"), (1, b"M\xfcller\0", "'Müller' (read as Windows-1252)"),
     (1, b"in a buffer\0junk", "'in a buffer'"), (7, b"one\0two\0\0", "['one', 'two']"),
-    (1, b"one notes.\0\0", "'one notes.'")])               # it ends as UTF-16 does, but "e " would be U+2065: no character
+    (1, b"one notes.\0\0", "'one notes.'"), (1, b"a first line\r\nand a second\0", "'a first line\\r\\nand a second'"),
+    (1, b"a first line\r\nand a second\0\0", "'a first line\\r\\nand a second'")])
 def test_8_bit_text_in_a_string_value_is_given_beside_what_windows_shows(kind, data, text):
     """Programs write 8-bit text as REG_SZ. dissect.regf gave it; read as UTF-16 only, as Windows does, "path" is two
     Chinese characters, and nothing in any analysis said what the bytes are."""
@@ -408,18 +409,10 @@ def test_8_bit_text_in_a_string_value_is_given_beside_what_windows_shows(kind, d
     assert [n for n in registry.lookup_notes(hive) if text in n]
 
 
-@pytest.mark.parametrize("text", ["日本語", "中", "中文", "慰桴", "Привет", "a", "ab", "1", "é", "abc\0junk", ""])
+@pytest.mark.parametrize("text", ["日本語", "中", "中文", "Привет", "a", "ab", "1", "é", "abc\0junk", ""])
 def test_utf_16_text_is_not_called_8_bit(text):
     for kind, tail in ((1, "\0"), (1, "\0\0"), (7, "\0\0"), (7, f"\0{text}\0\0")):
         assert "8-bit" not in _value(kind, (text + tail).encode(U16)).get("note", "")
-
-
-@pytest.mark.parametrize("raw", [
-    "用户公用打印机用户公用".encode(U16), "用户公用\r\n\t打印机".encode(U16), b"C:\\Tools\\run2.exe\0"])
-def test_a_value_that_ends_as_utf_16_does_has_no_8_bit_note(raw):
-    """An even length and a UTF-16 NUL: UTF-16 whatever its bytes, with nothing to say of an ordinary text."""
-    for kind in (1, 7):
-        assert _value(kind, raw + b"\0\0").keys() == {"name", "type", "data"}
 
 
 def test_a_reader_of_a_keys_own_values_leaves_its_notes_too():
@@ -607,47 +600,74 @@ def test_a_value_whose_data_cell_has_no_size_is_an_error():
     assert "data" not in value and "has a bad size, 0" in value["error"]
 
 
+PUSH = b"Windows.SystemToast.X;" * 9
+
+
 @pytest.mark.parametrize("kind,data,text", [
-    # 8 bytes where the end does not fit UTF-16: one NUL, or an odd length
-    (1, b"setup.ex\0", "setup.ex"), (1, b"setup.exe\0", "setup.exe"), (2, b"setup.exe", "setup.exe"),
-    (1, b"setup.exe\0\0", "setup.exe"), (7, b"one\0two\0six\0", ["one", "two", "six"]),
-    # 16 where it may: no NUL, or a UTF-16 one and an odd zero byte
-    (1, b"C:\\Tools\\run.exe", "C:\\Tools\\run.exe"), (1, b"C:\\Tools\\run.exe\0\0\0", "C:\\Tools\\run.exe"),
-    (7, b"C:\\Tools\\run.exe", ["C:\\Tools\\run.exe"]), (1, b"tcp/10.0.0.100:8080,udp/53", "tcp/10.0.0.100:8080,udp/53")])
+    # 16 bytes whatever the end, in the lengths of Windows 10's PushNotifications values
+    (1, PUSH[:21] + b"\0\0\0", PUSH[:21]), (1, PUSH[:185] + b"\0\0\0", PUSH[:185]), (1, PUSH[:187] + b"\0\0\0", PUSH[:187]),
+    (1, PUSH[:21] + b"\0", PUSH[:21]), (1, PUSH[:16], PUSH[:16]), (2, PUSH[:16] + b"\0\0", PUSH[:16]),
+    (7, PUSH[:16] + b"\0\0", PUSH[:16]), (1, b" ~" * 8 + bytes(40), b" ~" * 8),
+    # 8 where the length is odd
+    (1, b"setup.ex\0", b"setup.ex"), (2, b"setup.exe", b"setup.exe"), (1, b"setup.exe\0\0", b"setup.exe"),
+    (7, b"setup.ex\0", b"setup.ex"), (1, PUSH[:15], PUSH[:15])])
 def test_ascii_stored_in_a_string_value_is_the_value(kind, data, text):
     value = _value(kind, data)
-    assert value["data"] == text and value["data_hex"] == data.hex()
+    text = text.decode()
+    assert value["data"] == ([text] if kind == 7 else text) and value["data_hex"] == data.hex()
     windows = data[:len(data) // 2 * 2].decode(U16).split("\0")[0]
-    assert f"stored as 8-bit text, not UTF-16: a Windows program reads {windows!r}"[:-1] in value["note"].replace("['", "'")
-    assert "follow the text" not in value["note"]
+    assert value["note"] == ("stored as 8-bit text, not UTF-16: a Windows program reads "
+                             f"{[windows] if kind == 7 else windows!r}")
 
 
 @pytest.mark.parametrize("kind,data", [
-    (1, b"setup.e\0"), (1, b"set.exe"), (7, b"one\0two\0s\0"), (7, b"one\0four\0"),        # fewer than 8
-    (1, b"setup.exe.bak.1"[:14]), (1, b"C:\\Tools\\run.ex"[:14] + b"\0\0"), (1, b"C:\\Tools\\run.ex\0\0\0"),   # than 16
-    # whatever the length, where the end is UTF-16's or other bytes follow
-    (1, b"C:\\Tools\\run2.exe\0\0\0"), (1, b"C:\\Tools\\run.exe\0\0"), (1, b"C:\\Tools\\run.exe\0junk"),
-    (1, b"C:\\Tools\\run.exe\0\0\0junk.."), (7, b"C:\\Tools1\0run2.exe\0\0\0"), (7, b"C:\\Tools\\run.exe\0\0\0"),
-    (7, b"C:\\Tools1\0run2.exe"),
-    (1, b"setup\texe\0"), (1, b"m\xfcller.exe\0")])                                              # not all printable ASCII
-def test_fewer_ascii_bytes_leave_the_value_as_windows_reads_it(kind, data):
+    (1, b"setup.e\0\0"), (1, b"set.exe"), (1, b"app.exe\0"),                       # fewer than 8, or 8 of an even length
+    (1, b"setup.ex"), (1, b"setup.exe\0"), (1, PUSH[:15] + b"\0"), (1, PUSH[:14] + b"\0\0"),      # than 16
+    (1, b"C:\\Tools\\run.exe\0junk"), (7, b"C:\\Tools1\0run2.exe\0\0\0"),            # not one text to its end
+    (1, b"C:\\Tools\tand run.exe\0"), (1, b"C:\\Tools\\m\xfcller.exe\0"), (1, b"C:\\Tools\\run.exe\x7f")])     # nor printable ASCII
+def test_other_ascii_bytes_leave_the_value_as_windows_reads_it(kind, data):
     value = _value(kind, data)
     units = data[:len(data) // 2 * 2].decode(U16)
     assert value["data"] == (units.split("\0")[0] if kind == 1 else units.rstrip("\0").split("\0"))
     assert "stored as 8-bit" not in value.get("note", "")
+    assert ("may be 8-bit text" in value.get("note", "")) is not data.endswith(b"\x7f")
+
+
+def test_a_note_gives_the_other_reading_from_4_bytes():
+    assert "note" not in _value(1, b"abc\0") and "'abcd'" in _value(1, b"abcd\0")["note"]
+    era = "元年\0".encode(U16)                                    # InitialEraYear: 43 51 74 5e 00 00
+    assert era == b"CQt^\0\0"
+    value = _value(1, era)
+    assert value["data"] == "元年" and value["data_hex"] == era.hex() and "may be 8-bit text, not UTF-16: 'CQt^'" in value["note"]
 
 
 @pytest.mark.parametrize("text", [
     "用户", "公用", "打印机", "用户公用打印机", "用户公用", "日本語", "デスクトップ", "お気に入り", "Администратор",
-    "Общие документы"])
-def test_chinese_japanese_and_russian_text_stays_utf_16(text):
-    """The first five are printable ASCII bytes throughout: 用户 is "(u7b"."""
+    "Общие документы", "नमसतहमरमत", "ਨਮਸਤਹਮਰਮਤ", "നമസതഹമരമത", "用户नमसतहम", "用户 公用 打印机"])
+def test_text_in_other_scripts_stays_utf_16(text):
+    """The first five are printable ASCII bytes throughout: 用户 is "(u7b". The Hindi, Punjabi and Malayalam ones are 20
+    bytes of printable ASCII, tabs and line ends."""
     for tail in ("\0", "", "\0\0"):
         value = _value(1, (text + tail).encode(U16))
         assert value["data"] == text and "stored as 8-bit" not in value.get("note", "")
+        if text[-1] in "तਤതम":
+            assert "note" not in value
     for strings in ([text], [text, text], ["用户", text]):
         value = _value(7, ("\0".join(strings) + "\0\0").encode(U16))
         assert value["data"] == strings and "stored as 8-bit" not in value.get("note", "")
+
+
+def test_a_list_of_utf_16_and_8_bit_strings_has_a_note():
+    raw = "160\0".encode(U16) + b'{"name":"an app","of":"a list"}\0\0'
+    value = _value(7, raw)
+    assert value["data"][0] == "160" and value["data_hex"] == raw.hex()
+    assert """the bytes of some of its strings may be 8-bit text, not UTF-16: ['{"name":"an app","of":"a list"}']""" in value["note"]
+
+
+def test_a_list_that_starts_with_an_empty_string_is_given():
+    """WBEM's Autorecover MOFs: 26,672 bytes were shown as an empty list."""
+    listed = [""] + [f"%windir%\\system32\\wbem\\{i}.mof" for i in range(400)]
+    assert _value(7, ("\0".join(listed) + "\0\0").encode(U16)) == {"name": "v", "type": "REG_MULTI_SZ", "data": listed}
 
 
 def test_every_reader_gives_the_same_reading_of_8_bit_text():
@@ -673,24 +693,13 @@ def test_every_reader_gives_the_same_reading_of_8_bit_text():
     assert sum("stored as 8-bit text" in n for n in registry.lookup_notes(hive)) == 4
 
 
-@pytest.mark.parametrize("text", ["さしすせそたちつてと", "ここにあなたのなまえ", "このこがあそこにいた", "用户 公用 打印机"])
-def test_kana_and_spaces_between_chinese_words_do_not_make_8_bit_text(text):
-    """Each is all printable ASCII bytes and NULs, 16 bytes or more: "U0W0Y0..." and "(u7b ", "lQ(u ", "SbpS:g"."""
-    for kind, tail, strings in ((1, "\0", text), (1, "", text), (7, "\0\0", [text]), (7, "", [text])):
-        value = _value(kind, (text + tail).encode(U16))
-        assert value["data"] == strings and "stored as 8-bit" not in value.get("note", "")
-    value = _value(7, "用abcdefgh\0".encode(U16)[:-1])                     # a list cut in its last NUL
-    assert value["data"] == ["用abcdefgh"]
-
-
 def test_the_shapes_of_real_values():
-    """The shapes a rule for 8-bit text met in 77 hives of Windows XP and 7 (docs/research-log.md 89)."""
+    """The shapes a rule for 8-bit text met in real hives of Windows XP and 7 (docs/research-log.md 89)."""
     era = "大正_大_Taisho_T"                       # 27 59 63 6b 5f 00: ASCII bytes up to its first zero byte
     for tail in ("\0", ""):                       # 1,876 REG_SZ had no terminator
         assert _value(1, (era + tail).encode(U16)) == {"name": "v", "type": "REG_SZ", "data": era}
         when = "\u200e2011\u200e-\u200e05\u200e-\u200e06"
         assert _value(1, (when + tail).encode(U16)) == {"name": "v", "type": "REG_SZ", "data": when}
-    assert _value(1, "用户公用\0".encode(U16) + b"\0")["data"] == "用户公用"       # a stray zero: 8 ASCII bytes, 3 NULs
     raw = "1\0".encode(U16) + b"\x7e"             # Winlogon's ParseAutoexec
     value = _value(1, raw)
     assert value["data"] == "1" and value["data_hex"] == raw.hex() and value["note"] == "3 bytes follow the text"

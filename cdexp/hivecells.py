@@ -5,9 +5,9 @@ registry API gives for the same hive (compared key by key on Windows 11, docs/re
 
 - a string (REG_SZ, REG_EXPAND_SZ) is UTF-16: dissect.regf reads one whose first character has a high byte as 8-bit
   text, so a Chinese or Japanese value came out as other characters. Some programs do write 8-bit text into one, which
-  Windows then shows as such characters. Where the bytes are long enough ASCII and do not end as UTF-16 does, the value
-  is that text, the one place this differs from Windows, and a note gives Windows' reading (ascii_text); where they only
-  may be, the value is Windows' and the note gives the text (eight_bit);
+  Windows then shows as such characters. Text of 16 or more bytes that are all printable ASCII is read as 8-bit; from 8
+  bytes if its length is odd. It is the one place this differs from Windows, and a note gives Windows' reading
+  (ascii_text); where the bytes only may be 8-bit text, the value is Windows' and the note gives the text (eight_bit);
 - a name stored as 8-bit characters is Latin-1, never UTF-8 (`Ã©` is not `é`), and one holding half of a surrogate
   pair is still a name (written \\uD83D, see names.py);
 - the default value has no name, and is not a value named "(Default)";
@@ -24,7 +24,6 @@ import io
 import re
 import struct
 from functools import cached_property
-from unicodedata import category
 
 from dissect.regf import regf
 
@@ -74,12 +73,13 @@ def _terminator(data: bytes) -> int:
     return at if at != -1 else len(data) // 2 * 2
 
 
+ASCII_TEXT = re.compile(rb"[\x20-\x7e]+")    # no tab or line end: they are the high bytes of Hindi, Punjabi and Malayalam
+# ... and with them, but never beside single characters, as those languages' UTF-16 has them
+ASCII_LINES = re.compile(rb"[\t\r\n]*[\x20-\x7e]{2,}(?:[\t\r\n]+[\x20-\x7e]{2,})*[\t\r\n]*")
 PRINTABLE = re.compile(rb"[\t\n\r\x20-\x7e\x80-\xff]+")
-ASCII_TEXT = re.compile(rb"[\x20-\x7e]+")
-NOT_TEXT = {"Cc", "Cn", "Co"}       # Unicode categories no ordinary text has (but tabs and line ends): controls, unassigned
-#                                     characters, private use
-LEAST_ASCII = 8                     # bytes of ASCII that are 8-bit text where the value does not end as UTF-16 does
-LEAST_ASCII_FITTING = 16            # and where it may: UTF-16 text can be all ASCII bytes by chance
+SURE_ASCII = 16                     # bytes of printable ASCII that are 8-bit text whatever their end
+SURE_ASCII_ODD = 8                  # and where the value's length is odd, which UTF-16's never is
+NOTED_ASCII = 4                     # bytes from which a note gives the other reading
 
 
 def _utf16(kind: int, data: bytes) -> tuple[str | list[str], str | None]:
@@ -107,40 +107,17 @@ def _utf16(kind: int, data: bytes) -> tuple[str | list[str], str | None]:
     return shown, why
 
 
-def _closed(data: bytes) -> bool:
-    """Whether a UTF-16 NUL is in `data`."""
-    return _terminator(data) < len(data) // 2 * 2
-
-
 def ascii_text(kind: int, data: bytes) -> str | list[str] | None:
-    """The ASCII text a program stored in a string value, or None when the value is UTF-16 or may be. A list of strings
-    is judged as a whole.
+    """The 8-bit text a program stored in a string value, or None where it is read as UTF-16: text of 16 or more bytes
+    that are all printable ASCII is read as 8-bit; from 8 bytes if its length is odd. The NULs at the end are no part of
+    the text, but count in the length.
 
-    It must never take real UTF-16 for ASCII: of 1,063,362 text values in 77 hives of Windows XP and 7 none was 8-bit
-    (docs/research-log.md 89), and a quarter of the common Chinese characters are two printable ASCII bytes. So an even
-    length with a UTF-16 NUL is UTF-16 whatever the bytes, and so is text with other bytes after it. Eight bytes are
-    enough where the end does not fit UTF-16: a NUL but no UTF-16 one, or an odd length. Sixteen are needed where it
-    may: an even length with no NUL (UTF-16 without its terminator), or a UTF-16 NUL and then one odd zero byte. Kana
-    (U+30xx) do not count among the sixteen, as three of four hiragana are two ASCII bytes."""
-    if len(data) < LEAST_ASCII or not data[1]:          # UTF-16 of a Latin letter has a NUL there
+    Windows 10 stores such text itself, with an end that fits UTF-16 too. The limits are measured on the hives of four
+    Windows images and on real Chinese and Japanese strings (docs/research-log.md 89)."""
+    text = data.rstrip(b"\0")
+    if len(text) < (SURE_ASCII_ODD if len(data) % 2 else SURE_ASCII) or not ASCII_TEXT.fullmatch(text):
         return None
-    closed = _closed(data)
-    if closed and (kind == 7 or not len(data) % 2):
-        return None
-    if kind == 7 and data[-1] and b"\0" in data:        # a list cut before its end
-        return None
-    body = data.rstrip(b"\0")
-    parts = body.split(b"\0") if kind == 7 else [body]
-    if any(len(p) < 2 or not ASCII_TEXT.fullmatch(p) for p in parts):
-        return None
-    if closed or data[-1] and not len(data) % 2:
-        enough = 2 * sum(high != 0x30 for high in body[1::2]) >= LEAST_ASCII_FITTING
-    else:
-        enough = sum(map(len, parts)) >= LEAST_ASCII
-    if not enough:
-        return None
-    texts = [p.decode("ascii") for p in parts]
-    return texts if kind == 7 else texts[0]
+    return [text.decode("ascii")] if kind == 7 else text.decode("ascii")
 
 
 def _rids(kind: int, data: bytes) -> str | None:
@@ -156,41 +133,46 @@ def _rids(kind: int, data: bytes) -> str | None:
     return f"its bytes may be 32-bit numbers, not text: {', '.join(map(str, numbers))}"
 
 
+def _maybe(kind: int, data: bytes) -> tuple[str, list[bytes]] | None:
+    """(what may be 8-bit text in a string value read as UTF-16, that text or those of a list), or None."""
+    text = data.rstrip(b"\0")
+    if kind == 7:
+        parts = text.split(b"\0")
+        if len(text) >= NOTED_ASCII and all(map(ASCII_LINES.fullmatch, parts)):
+            return "its bytes", parts
+        # a list of both kinds: UTF-16 strings, and one of 8-bit text that reads as other characters
+        units = data[:len(data) // 2 * 2].decode("utf-16-le", "surrogatepass").rstrip("\0").split("\0")
+        parts = [t for t in (u.encode("utf-16-le", "surrogatepass").rstrip(b"\0") for u in units)
+                 if len(t) >= NOTED_ASCII and ASCII_LINES.fullmatch(t)]
+        return ("the bytes of some of its strings", parts) if parts else None
+    if len(text) >= NOTED_ASCII and (ASCII_LINES.fullmatch(text) or len(data) == len(text) + 1 and
+                                     PRINTABLE.fullmatch(text) and 2 * sum(b < 0x80 for b in text) >= len(text)):
+        return "its bytes", [text]
+    # with other bytes after its NUL, and no UTF-16 one
+    head = text.partition(b"\0")[0]
+    if len(head) >= SURE_ASCII_ODD and _terminator(data) == len(data) // 2 * 2 and ASCII_LINES.fullmatch(head):
+        return "its bytes", [head]
+    return None
+
+
 def eight_bit(kind: int, data: bytes, default: bool = False) -> str | None:
-    """A note on a string whose bytes are 8-bit text where Windows keeps UTF-16 (ascii_text), with what a Windows
-    program reads there; or on one whose bytes may be, with that text; or None. Two Chinese characters can be four ASCII
-    letters too, so "may be" is only said for text ended by a single NUL, and for four or more ASCII characters with no
-    NUL, or eight with several; and of a value that ends as UTF-16 does, only if its UTF-16 text holds what no text
-    does. `default`: it is its key's default value (_rids)."""
-    if kind not in (1, 2, 7) or len(data) < 3:
+    """A note on a string that can be read as 8-bit text and as UTF-16, with the reading that is not its value: what a
+    Windows program reads (ascii_text), or the text its bytes may be. Or None. `default`: it is its key's default value
+    (_rids)."""
+    if kind not in (1, 2, 7):
         return None
     if default and (numbers := _rids(kind, data)):
         return numbers
-    if not data[1]:
-        return None
-    if not len(data) % 2 and _closed(data) and not any(
-            category(c) in NOT_TEXT for c in set("".join(_utf16(kind, data)[0])) - set("\t\r\n")):
-        return None
     if ascii_text(kind, data) is not None:
         read = _utf16(kind, data)[0]
         part = read[:200] if isinstance(read, str) else [t[:200] for t in read[:20]]
         return (f"stored as 8-bit text, not UTF-16: a Windows program reads {part!r}"
                 + ("" if part == read else " (and more)"))
-    if kind == 7:
-        parts = data.rstrip(b"\0").split(b"\0")
-        likely = all(len(p) > 1 and p.isascii() for p in parts) and len(data) - len(b"\0".join(parts)) < 3 \
-            and (len(parts) > 1 or len(parts[0]) > 3)
-    else:
-        end = data.find(b"\0")
-        parts = [data if end < 0 else data[:end]]
-        single = end == len(data) - 1
-        ascii_only = parts[0].isascii()
-        likely = len(parts[0]) >= (2 if single else 4 if end < 0 else 8) and (
-            ascii_only or single and 2 * sum(b < 0x80 for b in parts[0]) >= len(parts[0]))
-    if not likely or not all(PRINTABLE.fullmatch(p) for p in parts):
+    if not (found := _maybe(kind, data)):
         return None
+    what, parts = found
     texts = [p[:200].decode("cp1252", "replace") for p in parts[:20]]
-    return (f"its bytes may be 8-bit text, not UTF-16: {texts if kind == 7 else texts[0]!r}"
+    return (f"{what} may be 8-bit text, not UTF-16: {texts if kind == 7 else texts[0]!r}"
             + (" (and more)" if len(parts) > 20 or any(len(p) > 200 for p in parts) else "")
             + ("" if all(p.isascii() for p in parts) else " (read as Windows-1252)"))
 
