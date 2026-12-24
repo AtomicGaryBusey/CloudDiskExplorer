@@ -63,6 +63,16 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### SQLite's write-ahead log, and why there are no rows (2026-12-23)
+
+- **Fixed, can affect results:** `sqlite` gave rows as `live` that SQLite itself does not use: those of a transaction that was
+  rolled back, and those after a frame whose checksum does not hold. They are older rows now, and a note says that they were
+  perhaps never in the database.
+- **Added:** `sqlite` reads what a `-wal` file keeps from before it was last started again, as older rows with a note. It says
+  when a `-wal` was read only in part.
+- **Changed:** 26 more analyses say why they give no row: not read, left out by what you asked for, not found, or empty. The
+  word "empty" is used only when everything was read. `execution` names the hives it lacks also when it has rows.
+
 ### Web searches, the Recycle Bin and ReFS file sizes (2026-12-23)
 
 - **Changed:** `browser-history` gives one row per web search: the same words, search engine and profile, with visits within 30

@@ -1220,6 +1220,22 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
 - **SAS tokens are not printed.** URLs are shown without their query string, for example
   `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
   removed too (see [Exit status](#exit-status)).
+- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `ds-store`,
+  `evtx`, `execution`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `installs`, `jumplists`, `launched`, `lnk`,
+  `mail`, `pcap`, `prefetch`, `ps-history`, `quarantine`, `recent`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
+  `srum`, `sticky-notes`, `tasks` and `tcc`) say why when they give no row: a first note that starts `0 rows:`, with what
+  was looked for and how much of it was found, and one word in the summary's `no_rows`:
+
+  | `no_rows` | Meaning |
+  | --- | --- |
+  | `not read` | Something of the kind is there and was not read, or perhaps not whole; or a folder that may hold it could not be read when the volume was indexed. |
+  | `left out` | There are records or files of the kind, all outside what was asked for (a filter, or the default places). |
+  | `not found` | Nothing of the kind was found on the volume. |
+  | `empty` | All that was found was read whole, and holds no record. |
+
+  Where several reasons apply, `no_rows` is the first of them in this order, and the note gives each: a volume is not
+  called `empty` while anything that was looked for was not read. `launched` gives the reasons of the analyses it joins.
+  `not found` and `empty` say what the volume holds now, not that something never was there.
 
 ### Timestamps
 
@@ -3779,9 +3795,20 @@ found too, where the lengths in the row or its freed space confirm how many valu
 SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed as any other; their deleted rows are
 looked for on their own pages only.
 
+**What a `-wal` keeps from before.** When all of a `-wal` is in the database, SQLite starts the log again from its
+front and writes over it little by little: the frames after the new ones are pages of the database as it was. They are
+read as older rows, never as live: `state` is `older copy` or `deleted`, `where` names the frame, and the note says how
+many times the log was started again since (SQLite counts that in the log's marks). So is a transaction's part that SQLite
+does not use, with the note saying so: rolled back, not finished, or after a frame whose checksum does not hold; its
+rows may never have been in the database. The frames in use are told as SQLite tells them: the log's marks, checksums that
+run on from the header's, up to the last commit. A frame's checksum runs on from the one before it, so the first frame left
+after the new ones cannot be checked, and its rows' notes say that. A row that is live, or found in what the database
+holds now, is given once, as that. A note counts these frames, and says when part of a `-wal` was not read, whether or not
+there are rows.
+
 0 rows are said to be one of four things, first in the notes and in the summary's `no_rows`: `not read` (found, and not a
-database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, as where frames of an
-earlier checkpoint are left in it, which is usual; or pages with data that no table, list of free pages or map has), `left out` (records read, none of the table or state asked
+database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, or a frame it
+kept from before that is not shown to be empty; or pages with data that no table, list of free pages or map has), `left out` (records read, none of the table or state asked
 for), `not found` (one of several files is not on the volume; when none is, the command fails) and `empty` (the
 list of tables and every table's pages were reached and hold no record; pages that still hold bytes of what was deleted
 are counted). With several files the first of these that any

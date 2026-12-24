@@ -11,8 +11,9 @@ length before it agrees; a deleted cell's first four bytes are often overwritten
 is unknown.
 
 The write-ahead log ([the SQLite file format] 4) holds whole pages, a frame each ([page number][commit size][salts]
-[checksums][page]), each a later version of a page than the database file's; frames whose salts are not the header's
-are left over from before a checkpoint and not read. A record is `live` in the newest copy of its page, an `older
+[checksums][page]), each a later version of a page than the database file's; frames that are
+not of the database now (left from before the log was started again, or never committed) are read as older ones, and
+their records say so (wal_parts). A record is `live` in the newest copy of its page, an `older
 copy` in an earlier one (a version the database has since replaced), `deleted` when carved from a page's free space.
 Overflow pages are not followed: a value that continues on one is cut where the page's part of the record ends, the
 columns after it are None, and the record says so.
@@ -1208,45 +1209,111 @@ def index_deleted(page: bytes, tables: list[Table], loose: str | None, budget: l
         at += 1
 
 
-def wal_frames(wal: bytes):
-    """(frame number, page number, commit size, page) of each frame written since the log's last reset."""
-    if len(wal) < 32 or struct.unpack(">I", wal[:4])[0] not in WAL_MAGIC:
-        return
-    size, salts = struct.unpack(">I", wal[8:12])[0], wal[16:24]
-    if size == 1:
-        size = 65536
-    if size < 512 or size & (size - 1):
-        return
-    at, frame = 32, 0
-    while at + 24 + size <= len(wal) and frame < MAX_PAGES:
-        if wal[at + 8:at + 16] != salts:
-            break
-        number, commit = struct.unpack(">II", wal[at:at + 8])
-        yield frame, number, commit, wal[at + 24:at + 24 + size]
-        at += 24 + size
-        frame += 1
+@dataclass
+class LeftFrame:
+    """A frame of a -wal that is not of the database now."""
+    frame: int
+    number: int                         # its page
+    page: bytes
+    restarts: int                       # how many times the log was started again after it; 0: since the last one
+    committed: bool                     # whether its transaction's end follows it there
+    said: list                          # what is known of it, for the notes of its rows
 
 
-def _wal_unread(wal: bytes) -> str | None:
-    """What of a -wal wal_frames does not give, or None where it gives all there is."""
+@dataclass
+class WalParts:
+    frames: list = field(default_factory=list)      # (frame, page number, page) in effect, as SQLite takes them
+    left: list = field(default_factory=list)        # LeftFrame, in the log's order
+    unread: str | None = None                       # what of the -wal is in neither
+
+
+def _checksum(data: bytes, before: tuple, order: str) -> tuple:
+    """The -wal's running checksum over `data` (a multiple of 8 bytes), from the two words `before` it."""
+    one, two = before
+    words = struct.unpack(f"{order}{len(data) // 4}I", data)
+    for a, b in zip(words[::2], words[1::2]):
+        one = (one + a + two) & 0xFFFFFFFF
+        two = (two + b + one) & 0xFFFFFFFF
+    return one, two
+
+
+def wal_parts(wal: bytes | None) -> WalParts:
+    """A -wal's frames, by the format's own rules ([the SQLite file format] 4.1). In effect: from the first on, each with
+    the header's salts and a checksum that runs on from the one before it, up to the last that ends a transaction (its commit
+    size is not 0). When everything in the log is in the database, SQLite starts it again from the front: it adds one
+    to the first salt, takes the second at random, and writes over what is there. So what follows the frames in effect
+    is from before, the further on the older, and each restart back has a first salt one lower. Those frames are given
+    apart: their pages were the database's once. So are frames of this run that were never committed, or follow one
+    whose checksum does not run on (a transaction rolled back, then written over in part): SQLite uses none of them. A
+    transaction that writes a frame of its own again leaves the salts and checksum of its frames as zeros until it is
+    committed: such a frame is one that never was."""
+    wal = wal or b""
     if not wal.strip(b"\0"):
-        return None                     # no bytes, or zeros only: nothing was logged
+        return WalParts()               # no bytes, or zeros only: nothing was logged
     if len(wal) < 32 or struct.unpack(">I", wal[:4])[0] not in WAL_MAGIC:
-        return f"its -wal ({len(wal)} bytes) was not read: it does not begin with a -wal's header"
+        return WalParts(unread=f"its -wal ({len(wal)} bytes) was not read: it does not begin with a -wal's header")
     size = struct.unpack(">I", wal[8:12])[0]
+    size = 65536 if size == 1 else size
     if size < 512 or size > 65536 or size & (size - 1):
-        return f"its -wal ({len(wal)} bytes) was not read: the page size it gives, {size}, is not one SQLite uses"
-    frames = sum(1 for _ in wal_frames(wal))
-    at = 32 + frames * (24 + size)
-    if not wal[at:].strip(b"\0"):
-        return None
-    said = f"its -wal was only partly read: {frames} frame(s), and not the {len(wal) - at} bytes after them"
-    if frames >= MAX_PAGES:
-        return said + ", past this reader's limit"
-    if len(wal) - at < 24 + size:
-        return said + ", less than a whole frame"
-    return said + (", which carry another checkpoint's mark: SQLite leaves an earlier checkpoint's frames there as a matter "
-                   "of course, and they can hold older copies of records")
+        return WalParts(unread=f"its -wal ({len(wal)} bytes) was not read: the page size it gives, {size}, is not one "
+                               f"SQLite uses")
+    order, salts = "<" if wal[3] == 0x82 else ">", wal[16:24]
+    before = _checksum(wal[:24], (0, 0), order)
+    header_holds = struct.pack(">2I", *before) == wal[24:32]
+    parts, found = WalParts(), []       # found: (number, commit, restarts, runs on from the frame before, page)
+    at, step, last, second = 32, 24 + size, 0, salts[4:]
+    while at + step <= len(wal) and len(found) < MAX_PAGES:
+        number, commit, first = struct.unpack(">3I", wal[at:at + 12])
+        unmarked = any(salts) and not any(wal[at + 8:at + 24])     # of the run of the frame before it, or an earlier one
+        restarts = last if unmarked else (struct.unpack(">I", salts[:4])[0] - first) & 0xFFFFFFFF
+        # never younger than the frame before, nor two second salts for one first
+        if not number or not unmarked and (restarts > 1 << 31 or restarts < last or (restarts == last) != (
+                wal[at + 12:at + 16] == second)):
+            break
+        page = wal[at + 24:at + step]
+        runs_on = (header_holds if not found else restarts == last) and struct.pack(
+            ">2I", *_checksum(page, _checksum(wal[at:at + 8], before, order), order)) == wal[at + 16:at + 24]
+        found.append((number, 0 if unmarked else commit, restarts, runs_on, page))
+        before = struct.unpack(">2I", wal[at + 16:at + 24])
+        last, second = restarts, second if unmarked else wal[at + 12:at + 16]
+        at += step
+    effective = 0
+    for n, (_, commit, restarts, runs_on, _) in enumerate(found, 1):
+        if restarts or not runs_on:
+            break
+        effective = n if commit else effective
+    parts.frames = [(n, number, page) for n, (number, _, _, _, page) in enumerate(found[:effective])]
+    ended = False                       # whether a commit follows, in the frames that run on from this one
+    for n in range(len(found) - 1, effective - 1, -1):
+        number, commit, restarts, runs_on, page = found[n]
+        if n + 1 == len(found) or not found[n + 1][3]:
+            ended = False
+        ended = ended or bool(commit)
+        said = [f"from before the -wal was last started again ({restarts} time(s) since)" if restarts else
+                "in a frame of the -wal that SQLite does not use"]
+        if not ended:
+            said.append("its transaction has no commit there: rolled back, not finished, or its end written over, so it may "
+                        "never have been in the database")
+        if not runs_on:
+            said.append("the frame's checksum does not follow from what is before it now, which was written over since, or is "
+                        "damaged")
+        parts.left.append(LeftFrame(n, number, page, restarts, ended, said))
+    parts.left.reverse()
+    if wal[at:].strip(b"\0"):
+        parts.unread = (f"its -wal was only partly read: {len(found)} frame(s), and not the {len(wal) - at} bytes after them, "
+                        + ("past this reader's limit" if len(found) >= MAX_PAGES else
+                           "less than a whole frame" if len(wal) - at < step else
+                           "which do not carry the marks SQLite gives an earlier run of the log"))
+    return parts
+
+
+def _holds_nothing(page: bytes) -> bool:
+    """Whether a page is shown to hold nothing: zeros only, or a b-tree's leaf as SQLite makes one, with no cell and
+    not a byte left behind. (A page of another kind, or the first one, can say something this reader does not give.)"""
+    if not page.strip(b"\0"):
+        return True
+    begins = struct.unpack(">H", page[5:7])[0] or 65536         # its cells' area: the page's end, less up to 255 bytes
+    return page[0] in (0x0A, 0x0D) and len(page) - 255 <= begins <= len(page) and not (page[1:5] + page[7:]).strip(b"\0")
 
 
 def _holds_cells(page: bytes) -> bool:
@@ -1273,15 +1340,21 @@ def why_no_records(data: bytes | None, wal: bytes | None, size: int | None = Non
     if data is not None and size and len(data) < size:
         return "not read", (f"{len(data)} of the file's {size} bytes could be read" if data else
                             f"none of the file's {size} bytes could be read")
-    logged = _wal_unread(wal or b"")
+    parts = wal_parts(wal)
+    logged = parts.unread
     pages = dict(database_pages(data)) if data else {}
     whole = len(pages) * len(pages[1]) if pages else 0
     older: set = set()                  # pages with an earlier copy, in the file or the -wal, that holds cells
-    for _, number, _, page in wal_frames(wal or b""):
+    for _, number, page in parts.frames:
         if _holds_cells(pages.get(number, b"")):
             older.add(number)
         pages[number] = page
+    # apart from `older`, whose pages the list of tables clears: no record is given here, so none of these gave one
+    kept = sum(1 for one in parts.left if not _holds_nothing(one.page))
     if not pages:
+        if parts.left:
+            return "not read", (f"{len(parts.left)} frame(s) of its -wal are of the database as it was before, and no record in "
+                                f"them could be read" + (f"; {logged}" if logged else ""))
         if not data:
             return ("not read", logged) if logged else ("empty", "the file holds 0 bytes")
         also = f"; {logged}" if logged else ""
@@ -1374,6 +1447,9 @@ def why_no_records(data: bytes | None, wal: bytes | None, size: int | None = Non
         why.append(f"{strays} page(s) belong to no table")
     if older:
         why.append(f"{len(older)} page(s) had an earlier copy with cells in it, none of which this reader could read")
+    if kept:
+        why.append(f"{kept} frame(s) of its -wal, left from before or never committed, hold bytes that this reader read no "
+                   f"record from")
     if data and data.startswith(HEADER) and data[whole:].strip(b"\0"):
         why.append(f"{len(data) - whole} bytes after its last page read")
     if logged:
@@ -1534,12 +1610,15 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
     the CREATE TABLE statements are written in is used, and said (UTF-8 where no header is left: said so when that is a
     guess)."""
     encoding = text_encoding(data)
-    in_log = {text_encoding(page) for _, number, _, page in wal_frames(wal or b"") if number == 1} - {None}
+    parts = wal_parts(wal)
+    in_log = {text_encoding(page) for _, number, page in parts.frames if number == 1} - {None}
+    if encoding is None and not in_log:
+        in_log = {text_encoding(one.page) for one in parts.left if one.number == 1} - {None}
     if encoding is None and len(in_log) == 1:
         encoding, = in_log
     elif in_log - {encoding}:
         named = ([encoding] if encoding else []) + sorted(in_log - {encoding})
-        fits = {e: _schema_fits(data, wal, e) for e in named}
+        fits = {e: _schema_fits(data, parts, e) for e in named}
         used = max(named, key=fits.get)
         notes.append(f"{name}: its header names {encoding or 'no'} text encoding, and its -wal's page 1 names another text "
                      f"encoding ({', '.join(sorted(in_log))}), which SQLite does not write: read as {used}, "
@@ -1548,7 +1627,7 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
         encoding = used
     token = TEXT_ENCODING.set(encoding or "utf-8")
     try:
-        found = _read(data, wal, name, notes)
+        found = _read(data, parts, name, notes)
     finally:
         TEXT_ENCODING.reset(token)
     if encoding is None and data and data.startswith(HEADER):
@@ -1558,14 +1637,16 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
     elif encoding not in (None, "utf-8"):
         notes.append(f"{name}: its text is {encoding.upper().replace('-LE', 'LE').replace('-BE', 'BE')}, "
                      f"as its header says")
+    if parts.unread:
+        notes.append(f"{name}: {parts.unread}")
     return found
 
 
-def _schema_fits(data: bytes | None, wal: bytes | None, encoding: str) -> int:
+def _schema_fits(data: bytes | None, parts: WalParts, encoding: str) -> int:
     """How many of sqlite_master's records in use, on the pages its b-tree reaches, read as a schema's in `encoding`. (A
     search for "CREATE TABLE" cannot tell: each UTF-16 byte order's bytes hold the other's.)"""
     pages = dict(database_pages(data)) if data and data.startswith(HEADER) else {}
-    pages.update((number, page) for _, number, _, page in wal_frames(wal or b""))
+    pages.update((number, page) for _, number, page in parts.frames)
     token, left = TEXT_ENCODING.set(encoding), [MAX_SCHEMA_BYTES >> 2]
     try:
         return sum(values.get("type") in ("table", "index", "view", "trigger") and isinstance(values.get("rootpage"), int)
@@ -1575,19 +1656,27 @@ def _schema_fits(data: bytes | None, wal: bytes | None, encoding: str) -> int:
         TEXT_ENCODING.reset(token)
 
 
-def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
-    versions: list[tuple[str, int, bytes]] = []        # (where, page number, page), oldest first
+def _read(data: bytes | None, parts: WalParts, name: str, notes: list) -> tuple[list[Table], list[Record]]:
+    # (where, page number, page), oldest first: what a -wal keeps from before, the file, and the -wal's frames in effect
+    left = sorted(parts.left, key=lambda one: (one.restarts > 0, -one.restarts, one.frame))
+    versions = [(f"frame {one.frame} of {name}-wal (page {one.number})", one.number, one.page) for one in left]
+    if left:
+        since = Counter(one.restarts for one in left)
+        notes.append(f"{name}-wal: {len(left)} frame(s) that are not of the database now, read as older, never as live: "
+                     + "; ".join(f"{since[k]} from " + (f"before it was last started again ({k} time(s) since)" if k else
+                                                        "since then that SQLite does not use (not committed, or after a "
+                                                        "checksum that does not hold)")
+                                 for k in list(sorted(since))[:10]) + (" and more" if len(since) > 10 else ""))
     if data and data.startswith(HEADER):
         versions += [(f"page {n} of {name}", n, page) for n, page in database_pages(data)]
     elif data:
         notes.append(f"{name} does not begin with SQLite's header (written over?): only its -wal is read")
-    frames = list(wal_frames(wal or b""))
-    versions += [(f"frame {f} of {name}-wal (page {n})", n, page) for f, n, _, page in frames]
-    if wal and not frames:
+    versions += [(f"frame {f} of {name}-wal (page {n})", n, page) for f, n, page in parts.frames]
+    if parts.unread and not parts.frames and not left:
         notes.append(f"{name}-wal holds no frames this reader can use")
-    newest = {}
-    for i, (_, number, _) in enumerate(versions):
-        newest[number] = i
+    newest = {}                         # of the database now: a page only an earlier run of the -wal holds has none
+    for i in range(len(left), len(versions)):
+        newest[versions[i][1]] = i
     # The schema: every sqlite_master record in every page and frame, live or carved, the newest first. Page 1 is
     # its root; a schema too large for one page continues on other leaf pages.
     tables: dict[str, Table] = {}
@@ -1783,38 +1872,43 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
 
     def key_of(table: Table, values: dict) -> tuple:
         return table.name, table.declared is None, tuple(sorted((k, repr(v)) for k, v in values.items()))
-    for i, (where, number, page) in enumerate(versions):
+    # what is of the database now first: what is left from before takes no part of its limits, nor its rows' places. Of
+    # that, what was committed first: a row in both is told as the committed one's
+    for i in (*range(len(left), len(versions)), *sorted(range(len(left)), key=lambda i: not left[i].committed)):
+        where, number, page = versions[i]
+        before = left[i].said if i < len(left) else []
         found = page_records(page, number, ordered, header_offset=100 if number == 1 else 0, budget=budget, tries=tries,
                              passed_by=passed_by, schema_page=number in schema_leaves, owner=owners.get(number),
-                             current=newest[number] == i, older=older)
+                             current=newest.get(number) == i, older=older)
         if number in index_owners:
             mine, short = [], []
-            partly.append((where, mine))
-            cut_short.append((where, short))
-            found = itertools.chain(found, index_records(page, index_owners[number], newest[number] == i, missed),
+            partly.append((where, before, mine))
+            cut_short.append((where, before, short))
+            found = itertools.chain(found, index_records(page, index_owners[number], newest.get(number) == i, missed),
                                     index_deleted(page, [index_owners[number]], None, index_budget, index_tries, mine, short))
         elif loose and number not in reached and number not in indexes and page[0] not in (0x05, 0x0D):
             short = []
-            cut_short.append((where, short))
+            cut_short.append((where, before, short))
             found = itertools.chain(found, index_deleted(
                 page, keyed, "in an earlier copy of a page no table or index here has now, perhaps part of a long value"
-                if newest[number] != i else "on a page SQLite has as free, perhaps part of a long value deleted since"
+                if newest.get(number) != i else "on a page SQLite has as free, perhaps part of a long value deleted since"
                 if number in free_pages else
                 "on a page no table or index here has, nor SQLite's list of free pages: perhaps part of a long value in use",
                 index_budget, index_tries, [], short))
         for values, table, rowid, live, offset, cut in found:
             twins = [t for t in alike.get((tuple(table.kinds), table.alias), ()) if t != table.name]
-            if twins and table.declared is None and (number not in owners or owners[number][1] is not table or newest[number] != i):
+            if twins and table.declared is None and (number not in owners or owners[number][1] is not table or newest.get(number) != i):
                 cut = cut + [f"its table is told by its columns alone: it may be of "
                              f"{', '.join(repr(t[:80]) for t in twins[:5])}{' or others' if len(twins) > 5 else ''}"]
             if table.declared is None and table.name in earlier:
                 cut = cut + ["of an earlier table of this name, which was no WITHOUT ROWID table"]
-            if not live or (newest[number] == i and number not in reached):
+            if not live or (newest.get(number) == i and number not in reached):
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
-                state = "live" if newest[number] == i else "older copy"
+                state = "live" if newest.get(number) == i else "older copy"
             key = key_of(table, values)
-            rank = {"live": 0, "older copy": 1, "deleted": 2}[state]
+            rank = {"live": 0, "older copy": 1, "deleted": 2}[state] + (0 if not before else 3 if left[i].committed else 6)
+            cut = cut + before
             if key in seen:
                 if rank < seen[key][0]:
                     record = records[seen[key][1]]
@@ -1828,7 +1922,7 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             seen[key] = (rank, len(records))
             records.append(Record(table.name, values, rowid, state, where, offset, cut))
     # last, as a row found whole anywhere is not given again as one that may be it
-    for where, offset, table, rows in ((where, *one) for where, mine in partly for one in mine):
+    for where, before, offset, table, rows in ((where, before, *one) for where, before, mine in partly for one in mine):
         keys = [key_of(table, row) for row in rows]
         if any(key in seen for key in keys) or tuple(keys) in seen:
             continue
@@ -1837,16 +1931,19 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             notes.append(too_many)
             break
         values, cut = _told(rows, table.declared)
+        cut = cut + before
         seen[tuple(keys)] = (2, len(records))
         records.append(Record(table.name, values, None, "deleted", where, offset, cut))
     pieces = copies = 0
-    if any(short for _, short in cut_short):
+    if any(short for _, _, short in cut_short):
         known: dict = {}                    # [the row, its types once asked for] of each given, by table and key's first
         firsts = {t.name: t.columns[0] for t in keyed}
         for record in records:
             if record.table in firsts and firsts[record.table] in record.values:
                 known.setdefault((record.table, repr(record.values[firsts[record.table]])), []).append([record.values, None])
-        for where, offset, table, values, cut, whole, serials in ((where, *one) for where, short in cut_short for one in short):
+        for where, before, offset, table, values, cut, whole, serials in (
+                (where, before, *one) for where, before, short in cut_short for one in short):
+            cut = cut + before
             if not whole:
                 pieces += 1                 # its key is cut: a piece of a row, and which one is not known
                 continue

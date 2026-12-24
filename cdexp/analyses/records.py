@@ -6,6 +6,8 @@ from .. import ops as _ops
 
 from .. import cli
 from ..bounded import Capped
+from .. import norows
+from ..norows import Looked
 from collections import Counter
 import bisect
 import collections
@@ -73,7 +75,7 @@ def _carved_evtx(session, told: list, log):
     yield from evtx.carve(read_at, offsets, told)
 
 
-def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Result:
+def _evtx_ranges(session, found: dict, missing: list, places: list, default: bool, log) -> Result:
     """`evtx --ranges`: one row per log, its oldest and newest record's number and written time, and no record
     decoded (the MCP server, 2026-11-12: whether a live log still holds a shadow copy's oldest record could not be
     told without reading both whole). An .evtx is read by its headers alone (evtx.record_range); an .evt, which is
@@ -155,6 +157,9 @@ def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Res
     if default and found:
         missing = []
     result.notes.extend(_ops.not_read_paths(session, missing))
+    if not rows:
+        norows.no_rows(result, norows.reasons_for(session, [
+            Looked("event log files", missing=missing, places=places)]))
 
     def as_csv(rows, _summary):
         yield _csv_line(EVTX_RANGE_COLUMNS)
@@ -178,7 +183,8 @@ def run_evtx(session, opts, log) -> Result:
     after, before = cli._when(opts.after), cli._when(opts.before)
     found, missing = {}, []
     default = not opts.path
-    for path in opts.path or [EVTX_DEFAULT, EVT_DEFAULT]:
+    places = opts.path or [EVTX_DEFAULT, EVT_DEFAULT]
+    for path in places:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
         if not entries:
             missing.append(path)
@@ -195,7 +201,7 @@ def run_evtx(session, opts, log) -> Result:
     if getattr(opts, "ranges", False):
         if getattr(opts, "clock_corrected", False):
             raise SystemExit("--ranges gives one row per log, from its headers: it takes no --clock-corrected")
-        return _evtx_ranges(session, found, missing, default, log)
+        return _evtx_ranges(session, found, missing, places, default, log)
     corrected = getattr(opts, "clock_corrected", False)
     if corrected and session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
@@ -356,7 +362,9 @@ def run_evtx(session, opts, log) -> Result:
     result = Result("evtx", [(c, c.replace("_", " ")) for c in columns], [], {})
     result.rows = clock_corrected(session, rows(), ("time_created",), result, log, "the log") if corrected else rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("event log files" + (", and free space" if getattr(opts, "free", False) else ""), len(found), problems,
+               counts["records"], missing=missing, places=places, asked="the filters given")])
 
 
 def _gap_words(ns: int) -> str:
@@ -394,7 +402,7 @@ def run_pcap(session, opts, log) -> Result:
             found.setdefault(entries[0]["path"], entries[0])
         else:
             missing.append(path)
-    sniffed = []
+    sniffed, unread = [], []        # unread: captures not read, or not whole, and files that may be captures
     if not opts.path:
         clause = " OR ".join("lower(name) LIKE ?" for _ in PCAP_SUFFIXES)
         for row in index.db.execute(f"SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND ({clause}) "
@@ -409,13 +417,16 @@ def run_pcap(session, opts, log) -> Result:
         for row in candidates[:MAX_SNIFFED]:
             try:
                 head = next(files.stream(session.volume, session.disk, row, start=0, length=4), b"")[:4]
-            except Exception:
+            except Exception as exc:
+                unread.append(f"{cli._printable(row['path'])}, a file with no extension: its first bytes not read: "
+                              f"{cli._printable(str(exc))[:200]}")
                 continue
             if head in pcap.SIGNATURES:
                 found.setdefault(row["path"], row)
                 sniffed.append(row["path"])
         if len(candidates) > MAX_SNIFFED:
             sniffed.append(None)
+            unread.append(f"more than {MAX_SNIFFED} files with no extension: the rest were not checked")
     named = set(found) if opts.path else set()
     log(f"reading {len(found)} capture file(s)")
     problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0, "http_exchanges": 0,
@@ -588,10 +599,13 @@ def run_pcap(session, opts, log) -> Result:
             except pcap.PcapError as exc:
                 if path in named or not path.lower().endswith((".cap", ".dmp")):
                     problems.append(f"{cli._printable(path)}: {exc}")
+                if path in named or not str(exc).startswith(("not a pcap", "empty")):
+                    unread.append(f"{cli._printable(path)}: {exc}")
                 counts["not_captures"] += 1
                 continue
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                unread.append(problems[-1])
                 continue
             counts["files"] += 1
             counts["packets"] += capture.packets
@@ -669,7 +683,9 @@ def run_pcap(session, opts, log) -> Result:
                                 f"{'before' if when <= min(starts) else 'after'} the capture begins, and no "
                                 f"conversation in it has that address: the capture holds other machines' traffic, "
                                 f"unless the address changed in between")
+            unread.extend(f"{cli._printable(path)}: {p}" for p in capture.problems)
             if capture.undecoded:
+                unread.append(f"{cli._printable(path)}: {capture.undecoded} of {capture.packets} packets not decoded")
                 told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
                             f"layer not read)")
             if capture.flows_left_out:
@@ -686,6 +702,7 @@ def run_pcap(session, opts, log) -> Result:
             problems.append(f"{len(agents)} distinct User-Agents: the {MAX_PCAP_AGENTS} sent by most conversations "
                             f"are in the summary")
         if len(found) > _ops.MAX_PCAP_FILES:
+            unread.append(f"more than {_ops.MAX_PCAP_FILES} files named as captures: the rest not read")
             problems.append(f"more than {_ops.MAX_PCAP_FILES} capture files: the first {_ops.MAX_PCAP_FILES} by path read")
         result.notes.append(f"{counts['files']} capture(s), {counts['packets']} packets, {counts['flows']} "
                             f"conversation(s), {counts['names']} name(s), {counts['http_exchanges']} HTTP "
@@ -731,7 +748,8 @@ def run_pcap(session, opts, log) -> Result:
     result = Result("pcap", [(c, c.replace("_", " ")) for c in PCAP_COLUMNS], [], {})
     result.rows = rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("packet captures", counts["files"], unread, missing=missing, places=opts.path or None)])
 
 
 def _zone_history_of(session) -> list | None:
@@ -894,6 +912,7 @@ def run_browser_history(session, opts, log) -> Result:
         tor_error = f"Tor Browser folders were not looked for: {type(exc).__name__}: {cli._printable(str(exc))[:200]}"
     log(f"reading {len(found)} browser history database(s)")
     problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
+    unread: list = []           # of the problems, those that leave something unread
 
     def read(path, limit):
         rows = [r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
@@ -1026,12 +1045,15 @@ def run_browser_history(session, opts, log) -> Result:
                 wal = read(path + "-wal", browsers.MAX_DATABASE)
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                unread.append(problems[-1])
                 continue
             try:
                 kind, events = browsers.read(data, wal, told, kinds)
             except Exception as exc:      # browsers.read notes what it can't read; this is a last resort
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                unread.append(problems[-1])
                 continue
+            unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
             counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
             if kind == "webcache" and any(t.startswith("ESE database state") for t in told):
                 told.append(_ese_logs_beside(session, path))
@@ -1300,4 +1322,8 @@ def run_browser_history(session, opts, log) -> Result:
     result = Result("browser-history", [(c, c.replace("_", " ")) for c in columns], [], {})
     result.rows = source()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("history databases", len(found), unread, counts["events"], missing=missing, places=opts.path or None,
+               asked=f"only {', '.join(sorted(kinds))}" if opts.kinds else "the filters given",
+               uncounted=bool(opts.kinds)),
+        *([Looked("deleted history databases", deleted, ["only live ones are read"])] if deleted else [])])
