@@ -5,6 +5,9 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from ..bounded import Capped
+from .. import norows
+from ..norows import Looked
 from collections import Counter
 import bisect
 import collections
@@ -72,7 +75,7 @@ def _carved_evtx(session, told: list, log):
     yield from evtx.carve(read_at, offsets, told)
 
 
-def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Result:
+def _evtx_ranges(session, found: dict, missing: list, places: list, default: bool, log) -> Result:
     """`evtx --ranges`: one row per log, its oldest and newest record's number and written time, and no record
     decoded (the MCP server, 2026-11-12: whether a live log still holds a shadow copy's oldest record could not be
     told without reading both whole). An .evtx is read by its headers alone (evtx.record_range); an .evt, which is
@@ -154,6 +157,9 @@ def _evtx_ranges(session, found: dict, missing: list, default: bool, log) -> Res
     if default and found:
         missing = []
     result.notes.extend(_ops.not_read_paths(session, missing))
+    if not rows:
+        norows.no_rows(result, norows.reasons_for(session, [
+            Looked("event log files", missing=missing, places=places)]))
 
     def as_csv(rows, _summary):
         yield _csv_line(EVTX_RANGE_COLUMNS)
@@ -177,7 +183,8 @@ def run_evtx(session, opts, log) -> Result:
     after, before = cli._when(opts.after), cli._when(opts.before)
     found, missing = {}, []
     default = not opts.path
-    for path in opts.path or [EVTX_DEFAULT, EVT_DEFAULT]:
+    places = opts.path or [EVTX_DEFAULT, EVT_DEFAULT]
+    for path in places:
         entries = index.lookup_all(path, case_insensitive=session.case_insensitive)
         if not entries:
             missing.append(path)
@@ -194,7 +201,7 @@ def run_evtx(session, opts, log) -> Result:
     if getattr(opts, "ranges", False):
         if getattr(opts, "clock_corrected", False):
             raise SystemExit("--ranges gives one row per log, from its headers: it takes no --clock-corrected")
-        return _evtx_ranges(session, found, missing, default, log)
+        return _evtx_ranges(session, found, missing, places, default, log)
     corrected = getattr(opts, "clock_corrected", False)
     if corrected and session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
@@ -355,7 +362,9 @@ def run_evtx(session, opts, log) -> Result:
     result = Result("evtx", [(c, c.replace("_", " ")) for c in columns], [], {})
     result.rows = clock_corrected(session, rows(), ("time_created",), result, log, "the log") if corrected else rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("event log files" + (", and free space" if getattr(opts, "free", False) else ""), len(found), problems,
+               counts["records"], missing=missing, places=places, asked="the filters given")])
 
 
 def _gap_words(ns: int) -> str:
@@ -393,7 +402,7 @@ def run_pcap(session, opts, log) -> Result:
             found.setdefault(entries[0]["path"], entries[0])
         else:
             missing.append(path)
-    sniffed = []
+    sniffed, unread = [], []        # unread: captures not read, or not whole, and files that may be captures
     if not opts.path:
         clause = " OR ".join("lower(name) LIKE ?" for _ in PCAP_SUFFIXES)
         for row in index.db.execute(f"SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND ({clause}) "
@@ -408,13 +417,16 @@ def run_pcap(session, opts, log) -> Result:
         for row in candidates[:MAX_SNIFFED]:
             try:
                 head = next(files.stream(session.volume, session.disk, row, start=0, length=4), b"")[:4]
-            except Exception:
+            except Exception as exc:
+                unread.append(f"{cli._printable(row['path'])}, a file with no extension: its first bytes not read: "
+                              f"{cli._printable(str(exc))[:200]}")
                 continue
             if head in pcap.SIGNATURES:
                 found.setdefault(row["path"], row)
                 sniffed.append(row["path"])
         if len(candidates) > MAX_SNIFFED:
             sniffed.append(None)
+            unread.append(f"more than {MAX_SNIFFED} files with no extension: the rest were not checked")
     named = set(found) if opts.path else set()
     log(f"reading {len(found)} capture file(s)")
     problems, counts = [], {"files": 0, "packets": 0, "flows": 0, "names": 0, "not_captures": 0, "http_exchanges": 0,
@@ -587,10 +599,13 @@ def run_pcap(session, opts, log) -> Result:
             except pcap.PcapError as exc:
                 if path in named or not path.lower().endswith((".cap", ".dmp")):
                     problems.append(f"{cli._printable(path)}: {exc}")
+                if path in named or not str(exc).startswith(("not a pcap", "empty")):
+                    unread.append(f"{cli._printable(path)}: {exc}")
                 counts["not_captures"] += 1
                 continue
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                unread.append(problems[-1])
                 continue
             counts["files"] += 1
             counts["packets"] += capture.packets
@@ -668,7 +683,9 @@ def run_pcap(session, opts, log) -> Result:
                                 f"{'before' if when <= min(starts) else 'after'} the capture begins, and no "
                                 f"conversation in it has that address: the capture holds other machines' traffic, "
                                 f"unless the address changed in between")
+            unread.extend(f"{cli._printable(path)}: {p}" for p in capture.problems)
             if capture.undecoded:
+                unread.append(f"{cli._printable(path)}: {capture.undecoded} of {capture.packets} packets not decoded")
                 told.append(f"{capture.undecoded} of {capture.packets} packets not decoded (a link or network "
                             f"layer not read)")
             if capture.flows_left_out:
@@ -685,6 +702,7 @@ def run_pcap(session, opts, log) -> Result:
             problems.append(f"{len(agents)} distinct User-Agents: the {MAX_PCAP_AGENTS} sent by most conversations "
                             f"are in the summary")
         if len(found) > _ops.MAX_PCAP_FILES:
+            unread.append(f"more than {_ops.MAX_PCAP_FILES} files named as captures: the rest not read")
             problems.append(f"more than {_ops.MAX_PCAP_FILES} capture files: the first {_ops.MAX_PCAP_FILES} by path read")
         result.notes.append(f"{counts['files']} capture(s), {counts['packets']} packets, {counts['flows']} "
                             f"conversation(s), {counts['names']} name(s), {counts['http_exchanges']} HTTP "
@@ -730,7 +748,8 @@ def run_pcap(session, opts, log) -> Result:
     result = Result("pcap", [(c, c.replace("_", " ")) for c in PCAP_COLUMNS], [], {})
     result.rows = rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("packet captures", counts["files"], unread, missing=missing, places=opts.path or None)])
 
 
 def _zone_history_of(session) -> list | None:
@@ -848,7 +867,7 @@ def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
     history database, Internet Explorer WebCacheV01.dat and IE5 History.IE5 index.dat the index has (or those named, or under the folders
     named), each SQLite database with its write-ahead log applied in memory; filtered by kind and time as read."""
-    from .. import browsers, files
+    from .. import browsers, files, websearch
 
     index = session.index
     kinds = set(opts.kinds or browsers.KINDS)
@@ -893,6 +912,7 @@ def run_browser_history(session, opts, log) -> Result:
         tor_error = f"Tor Browser folders were not looked for: {type(exc).__name__}: {cli._printable(str(exc))[:200]}"
     log(f"reading {len(found)} browser history database(s)")
     problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
+    unread: list = []           # of the problems, those that leave something unread
 
     def read(path, limit):
         rows = [r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
@@ -942,6 +962,9 @@ def run_browser_history(session, opts, log) -> Result:
     no_ad_hosts = bool(getattr(opts, "no_ad_hosts", False))
     ad_hosts: Counter = Counter()
     merged = {"searches": 0, "kept": 0, "copies": 0, "copies_out": 0}
+    # one row for each search made, unless every URL's is asked for (or search_once's one per terms)
+    by_search = not once and not getattr(opts, "search_urls", False)
+    search_rows = {"read": 0, "given": 0, "past": 0}
     ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
 
@@ -966,8 +989,52 @@ def run_browser_history(session, opts, log) -> Result:
     def rows():
         # XP's History.IE5 keeps a visit in its main index.dat and in a daily (and later a weekly) MSHist file: the main
         # file first, so the copies in the others are the ones marked (the cdexp MCP server's eval runs of 2026-11-04)
+        # then the other index.dat files, so that one search's rows in several of them are known before it is given
         def order(item):
-            return (not item[0].lower().endswith("/history.ie5/index.dat"), item[0])
+            low = item[0].lower()
+            return (0 if low.endswith("/history.ie5/index.dat") else 1 if low.endswith("/index.dat") else 2, item[0])
+
+        def given(e, browser, path, same_as, search=None):
+            """An event's row; `search`: the search it is the first row of."""
+            counts["shown"] += 1
+            named = browsers.url_accounts(e.url)
+            if named and not same_as and e.kind != "search":        # a search's URL is its visit's, counted there
+                count_accounts(named, e)
+            points_at = browsers.url_kind(e.url)
+            if points_at:
+                url_kinds[points_at] += 1
+            if search is not None:
+                search_rows["given"] += 1
+            return {"browser": browser, "user": e.user or browsers.user_of(path),
+                    "profile": path.rsplit("/", 1)[0].rsplit("/", 1)[-1], "database": path, "kind": e.kind,
+                    "time": _microseconds(e.time_ns),
+                    "url": e.url, "host": browsers.host_of(e.url), "title": e.title,
+                    "search_terms": e.search_terms,
+                    "search_engine": websearch.engine_of(e.url) if e.kind == "search" else None,
+                    "search_from": e.search_from, "visit_count": e.visit_count,
+                    "typed": e.typed, "transition": e.transition, "visit_id": e.visit_id,
+                    "from_visit": e.from_visit, "download_path": e.download_path,
+                    "received_bytes": e.received_bytes, "total_bytes": e.total_bytes,
+                    "state": e.state if search is None else websearch.state_of(search),
+                    "end_time": _microseconds(e.end_ns),
+                    "referrer": e.referrer, "mime_type": e.mime_type, "same_as": same_as,
+                    "times_seen": e.times_seen if search is None else search.visits,
+                    "last_time": _microseconds(e.last_ns if search is None else search.last_ns),
+                    "search_url_count": None if search is None else len(search.urls),
+                    "search_copies": None if search is None else search.copies,
+                    "url_accounts": " | ".join(
+                        f"{name}={value}".replace("|", "%7C") for name, value in named) or None,       # one is never two
+                    "url_kind": points_at}
+
+        ie_searches = Capped(websearch.MAX_SEARCHES_HELD)      # index.dat's, whose files are read one by one
+
+        def ie_given():
+            """The searches of the index.dat files read so far, once all of them have been."""
+            nonlocal ie_searches
+            groups, _ = websearch.searches(ie_searches.items)
+            ie_searches = Capped(websearch.MAX_SEARCHES_HELD)
+            for search in groups:
+                yield given(search.first.event, *search.first.source, search.first.same_as, search)
 
         for path, row in sorted(found.items(), key=order):
             told = []
@@ -978,19 +1045,23 @@ def run_browser_history(session, opts, log) -> Result:
                 wal = read(path + "-wal", browsers.MAX_DATABASE)
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                unread.append(problems[-1])
                 continue
             try:
                 kind, events = browsers.read(data, wal, told, kinds)
             except Exception as exc:      # browsers.read notes what it can't read; this is a last resort
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                unread.append(problems[-1])
                 continue
+            unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
             counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
             if kind == "webcache" and any(t.startswith("ESE database state") for t in told):
                 told.append(_ese_logs_beside(session, path))
             browser = browsers.browser_of(path) or {"chromium": "Chromium-based", "firefox": "Firefox",
                                                     "safari": "Safari", "webcache": "Internet Explorer",
                                                     "index.dat": "Internet Explorer"}.get(kind)
-            folder = path.rsplit("/", 1)[0]
+            if kind != "index.dat" and len(ie_searches):
+                yield from ie_given()
             # a WebCache container's local ModifiedTime (state_local_ns) needs the zone too, though its visits carry
             # a UTC time: only local-only visits called this, so a WebCacheV01.dat never had its state's UTC said
             # (the engineering review's D-435)
@@ -1008,7 +1079,7 @@ def run_browser_history(session, opts, log) -> Result:
             # One WebCache keeps a visit in its History container and in its daily and weekly MSHist ones: copies in one
             # file, which the matching below (by file) never saw (the MCP server's round r1216). Marked here, History's
             # taken as the one first listed, the others naming it
-            webcache_copies: dict = {}
+            webcache_copies: dict = {}      # id(event) -> (the file and container that has it already, that event)
             if kind == "webcache":
                 held: dict = {}
                 for e in sorted(events, key=lambda e: (not (e.transition or "").lower().startswith("history "),
@@ -1019,15 +1090,15 @@ def run_browser_history(session, opts, log) -> Result:
                         continue
                     container = (e.transition or "?").split(" (", 1)[0]
                     who, second = (e.user, e.kind, e.url), e.time_ns // IE_SAME_VISIT_NS
-                    first = next((where for near in (second - 1, second, second + 1)
-                                  for when, where in held.get((*who, near), ())
+                    first = next(((where, was) for near in (second - 1, second, second + 1)
+                                  for when, where, was in held.get((*who, near), ())
                                   if abs(when - e.time_ns) <= IE_SAME_VISIT_NS and where != container), None)
                     if first is not None:
-                        webcache_copies[id(e)] = f"{path} ({first})"
+                        webcache_copies[id(e)] = f"{path} ({first[0]})", first[1]
                     else:
                         bucket = held.setdefault((*who, second), [])
                         if len(bucket) < 64:
-                            bucket.append((e.time_ns, container))
+                            bucket.append((e.time_ns, container, e))
                 # Protected Mode IE keeps two History containers, partition L (Low integrity, History\Low\History.IE5)
                 # and M (Medium), and copies a visit from one to the other: both named History, so not told apart
                 # above, and their AccessedTime is when the copy was made, seconds apart, alike for many URLs. A weekly
@@ -1064,19 +1135,29 @@ def run_browser_history(session, opts, log) -> Result:
                     if e.modified_ns is None or e.kind not in ("visit", "host", "search") or id(e) in webcache_copies:
                         continue
                     who, second = (e.user, e.kind, e.url), e.modified_ns // IE_SAME_VISIT_NS
-                    first = next((label for near in (second - 1, second, second + 1)
-                                  for when, label, at in by_modified.get((*who, near), ())
+                    first = next(((label, was) for near in (second - 1, second, second + 1)
+                                  for when, label, at, was in by_modified.get((*who, near), ())
                                   if abs(when - e.modified_ns) <= IE_SAME_VISIT_NS and label != e.transition
                                   and copy_pair(label, at, e)), None)
                     if first is not None:
-                        webcache_copies[id(e)] = f"{path} ({first})"
+                        webcache_copies[id(e)] = f"{path} ({first[0]})", first[1]
                     else:
                         bucket = by_modified.setdefault((*who, second), [])
                         if len(bucket) < 64:
-                            bucket.append((e.modified_ns, e.transition, e.time_ns))
+                            bucket.append((e.modified_ns, e.transition, e.time_ns, e))
+            found_searches: dict = {}       # id(event) -> the search it is the first row of
+            folded: set = set()             # id(event) of the other rows of a search
+            if by_search and kind != "index.dat":
+                rows_held = Capped(websearch.MAX_SEARCHES_HELD)
+                for e in events:
+                    if e.kind == "search" and not (visits_once and id(e) in webcache_copies):
+                        rows_held.add(websearch.Row(e, (browser, path), path, *webcache_copies.get(id(e), (None, None))))
+                groups, folded = websearch.searches(rows_held.items)
+                found_searches = {id(s.first.event): s for s in groups}
+                search_rows["read"] += len(rows_held) + rows_held.dropped
+                search_rows["past"] += rows_held.dropped
             for e in events:
-                counts["shown"] += 1
-                same_as = webcache_copies.get(id(e))
+                same_as, original = webcache_copies.get(id(e), (None, None))
                 if same_as is not None:
                     duplicates[e.kind] += 1
                 if kind == "index.dat" and e.time_ns is not None:
@@ -1085,51 +1166,38 @@ def run_browser_history(session, opts, log) -> Result:
                     # bucketed by second, so a check looks at three short lists only, whatever a crafted file repeats
                     # (the commit security review: one list per URL made it quadratic)
                     who, second = (e.user or browsers.user_of(path), e.kind, e.url), e.time_ns // IE_SAME_VISIT_NS
-                    first = next((where for near in (second - 1, second, second + 1)
-                                  for when, where in ie_seen.get((*who, near), ())
+                    first = next(((where, was) for near in (second - 1, second, second + 1)
+                                  for when, where, was in ie_seen.get((*who, near), ())
                                   if abs(when - e.time_ns) <= IE_SAME_VISIT_NS and where != path), None)
                     if first is not None:
-                        same_as, duplicates[e.kind] = first, duplicates[e.kind] + 1
+                        (same_as, original), duplicates[e.kind] = first, duplicates[e.kind] + 1
                     else:
                         bucket = ie_seen.setdefault((*who, second), [])
                         if len(bucket) < 64:
-                            bucket.append((e.time_ns, path))
+                            bucket.append((e.time_ns, path, e if e.kind == "search" and by_search else None))
                 if once and same_as and e.kind == "search":
-                    counts["shown"] -= 1        # the same visit as a row given already, from another index.dat
+                    # the same visit as a row given already, from another index.dat
                     merged["copies"] += 1
                     continue
                 if visits_once and same_as:
-                    counts["shown"] -= 1
                     merged["copies_out"] += 1
                     continue
                 if no_ad_hosts and e.kind in ("visit", "host"):
                     ad = browsers.ad_domain(browsers.host_of(e.url))
                     if ad:
-                        counts["shown"] -= 1
                         ad_hosts[ad] += 1
                         continue
-                named = browsers.url_accounts(e.url)
-                if named and not same_as and e.kind != "search":        # a search's URL is its visit's, counted there
-                    count_accounts(named, e)
-                points_at = browsers.url_kind(e.url)
-                if points_at:
-                    url_kinds[points_at] += 1
-                yield {"browser": browser, "user": e.user or browsers.user_of(path),
-                       "profile": folder.rsplit("/", 1)[-1], "database": path, "kind": e.kind,
-                       "time": _microseconds(e.time_ns),
-                       "url": e.url, "host": browsers.host_of(e.url), "title": e.title,
-                       "search_terms": e.search_terms, "search_from": e.search_from, "visit_count": e.visit_count,
-                       "typed": e.typed, "transition": e.transition, "visit_id": e.visit_id,
-                       "from_visit": e.from_visit, "download_path": e.download_path,
-                       "received_bytes": e.received_bytes, "total_bytes": e.total_bytes, "state": e.state,
-                       "end_time": _microseconds(e.end_ns),
-                       "referrer": e.referrer, "mime_type": e.mime_type, "same_as": same_as,
-                       "times_seen": e.times_seen,
-                       "last_time": _microseconds(e.last_ns),
-                       "url_accounts": " | ".join(
-                           f"{name}={value}".replace("|", "%7C") for name, value in named) or None,       # one is never two
-                       "url_kind": points_at}
+                if id(e) in folded:
+                    continue
+                if by_search and e.kind == "search" and kind == "index.dat":
+                    search_rows["read"] += 1
+                    if ie_searches.add(websearch.Row(e, (browser, path), websearch.profile_of(path, kind), same_as,
+                                                     original)):
+                        continue
+                    search_rows["past"] += 1
+                yield given(e, browser, path, same_as, found_searches.get(id(e)))
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
+        yield from ie_given()
         result.summary.update(counts, problems=len(problems))
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
                             f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
@@ -1159,6 +1227,16 @@ def run_browser_history(session, opts, log) -> Result:
                 f"address in a link or a search may be another person's"
                 + (f"; {past_accounts[0]} more row(s) name others past the first {_ops.MAX_ACCOUNTS_COUNTED}, not in the "
                    f"summary" if past_accounts[0] else ""))
+        if search_rows["read"]:
+            result.summary["search_rows"], result.summary["searches"] = search_rows["read"], search_rows["given"]
+            result.notes.append(
+                f"{search_rows['read']} search row(s), one per visit of a search's URL, given as {search_rows['given']} "
+                f"search(es): the same terms (upper and lower case alike), engine and browser profile, each visit within "
+                f"{websearch.SEARCH_GAP_NS // 60_000_000_000} minutes of the one before, are one search, at its first time. "
+                f"times_seen counts its visits, search_url_count its URLs, search_copies Internet Explorer's copies of "
+                f"those visits, and last_time is its last visit. --search-urls (search_urls) lists every URL's row"
+                + (f"; {search_rows['past']} row(s) past the first {websearch.MAX_SEARCHES_HELD} held at once are listed "
+                   f"one by one" if search_rows["past"] else ""))
         if no_ad_hosts:
             result.summary["ad_hosts_left_out"] = dict(ad_hosts.most_common())
             result.notes.append(
@@ -1244,4 +1322,8 @@ def run_browser_history(session, opts, log) -> Result:
     result = Result("browser-history", [(c, c.replace("_", " ")) for c in columns], [], {})
     result.rows = source()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("history databases", len(found), unread, counts["events"], missing=missing, places=opts.path or None,
+               asked=f"only {', '.join(sorted(kinds))}" if opts.kinds else "the filters given",
+               uncounted=bool(opts.kinds)),
+        *([Looked("deleted history databases", deleted, ["only live ones are read"])] if deleted else [])])

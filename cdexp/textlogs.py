@@ -305,7 +305,7 @@ def parse(text: str) -> list[Line]:
                 utc = when.astimezone(datetime.timezone.utc)
                 line.time_ns = int(utc.timestamp()) * 1_000_000_000 + utc.microsecond * 1000
                 line.time_local, line.year_from = found["when"], "the line (it has its own offset)"
-            except ValueError:
+            except (ValueError, OverflowError):   # year 1 or 9999 with an offset has no UTC time
                 pass
             line.fields = {"host": found["host"], **_program(found["rest"])}
         elif found := ACCESS.match(line.text):
@@ -314,7 +314,7 @@ def parse(text: str) -> list[Line]:
                 when = datetime.datetime.strptime(found["when"], "%d/%b/%Y:%H:%M:%S %z")
                 line.time_ns = int(when.timestamp()) * 1_000_000_000
                 line.time_local, line.year_from = found["when"], "the line (it has its own offset)"
-            except ValueError:
+            except (ValueError, OverflowError):   # year 1 or 9999 with an offset has no UTC time
                 pass
             line.fields = {"address": found["addr"], "user": None if found["user"] == "-" else found["user"],
                            "request": found["request"], "status": found["status"], "size": found["size"],

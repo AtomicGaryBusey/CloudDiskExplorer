@@ -75,14 +75,13 @@ def test_a_magic_that_is_not_a_blocks_start_is_passed_over(monkeypatch):
     assert not {start for start, _, _, _ in indexed.blocks} & set(fakes)
 
 
-def test_a_file_cut_short_or_damaged_is_an_error_not_short_data():
+def test_a_file_cut_short_is_said_to_be_and_a_damaged_one_is_an_error():
     """A file that cannot be indexed is read by the one-pass reader, which says what is wrong as it always did."""
     data = _data(31)
     packed = bz2.compress(data, 1)
     cut = IndexedBzip2(io.BytesIO(packed[:len(packed) * 2 // 3]))
-    with pytest.raises(ArchiveError, match="ends early"):
-        cut.size
-    assert cut.blocks is None and cut._plain is not None
+    assert 0 < cut.size < len(data) and cut.cut
+    assert cut.blocks is None and cut._plain is not None and cut.read() == data[:cut.size]
     damaged = bytearray(packed)
     damaged[len(packed) // 2] ^= 0x55                                     # inside a block: its CRC no longer holds
     with pytest.raises(ArchiveError, match="corrupt compressed data"):

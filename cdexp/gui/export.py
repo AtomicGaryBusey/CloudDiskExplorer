@@ -141,6 +141,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     total_bytes = sum(size_of(entry) for entry in wanted) or 1
     done_bytes = copied = 0
     errors: list[str] = []
+    cut: list[str] = []         # copies of files whose archive is cut short inside them: kept, but not whole files
     from .state import _not_pinned
 
     # how THIS disk's sources read, not every source the GUI has opened (the review of F2's note, 2026-12-04)
@@ -207,6 +208,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                 continue
             done_bytes += size_of(entry)
             copied += 1
+            if result.get("cut_short"):
+                cut.append(scrub(f"{shown}: {result['notes']}"))
             times = manifest_times(entry, fs_type, zone)
             write_row([source, state.label, shown, result["size"], result["md5"], result["sha1"],
                              result["sha256"], entry["deleted"], *times,
@@ -233,6 +236,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                           sha384=hashes["sha384"])
             manifest.flush()
     job.meta["errors"] = errors[:100]
+    if cut:
+        job.meta["cut_short"] = cut[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"
     if anchor is not None:
         # Where the files are is the folder that was checked and held, whatever its path names by now.
@@ -247,6 +252,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     if private.keeps_access_lists(files.io_path(output)) is False:
         summary += ("; the folder is on a volume without access lists (FAT or exFAT?), so the files are readable by "
                     "every user of this computer")
+    if cut:
+        summary += f"; {len(cut)} cut short, not the whole file(s) (first: {cut[0]})"
     if errors:
         summary += f"; {len(errors)} failed (first: {errors[0]})"
     return summary

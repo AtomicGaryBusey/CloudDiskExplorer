@@ -118,7 +118,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 CORRECTED_COLUMNS = ["time_corrected", "clock_note", "time_estimated"]      # what --clock-corrected adds (clock_corrected)
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
                    "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by",
-                   "path_before_delete", "path_now"]
+                   "path_before_delete", "path_now", "recycled"]
 MAX_NAMED_FILES = 1_000_000     # files a journal name filter follows through their other names
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held by journal's first pass
@@ -171,7 +171,7 @@ ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_t
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
                    "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
-                   "contents_sha256", "contents_read_from", "members", "members_total", "other_names",
+                   "contents_sha256", "contents_read_from", "members", "members_total", "folder_was_empty", "other_names",
                    "record_file", "record_file_deleted", "note"]
 MAX_BIN_MEMBERS = 100           # a recycled folder's files given in its row (members_total counts them all)
 MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps
@@ -245,9 +245,9 @@ MAX_PCAP_AGENTS = 50            # distinct User-Agents in pcap's summary, by con
 _MSHIST_DATES = re.compile(r"(?i)MSHist01(\d{8})(\d{8})\b")   # an MSHist container's days: from, to (not held)
 IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
-                   "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
+                   "search_engine", "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time",
-                   "url_accounts", "url_kind"]
+                   "search_url_count", "search_copies", "url_accounts", "url_kind"]
 MAX_ACCOUNTS_COUNTED = 1000          # accounts URLs name, in the summary
 
 
@@ -662,20 +662,6 @@ def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
     return found, missing
 
 
-def no_rows(result, reasons: list) -> None:
-    """Say first in a result with no row why it has none: `reasons` are (what, words) in the evidence's order, `what` one
-    of NO_ROWS, for summary.no_rows takes the first of NO_ROWS that any has (one file not read is told before another
-    that is empty: "nothing there" would be untrue of the whole)."""
-    result.summary["no_rows"] = min((what for what, _ in reasons), key=NO_ROWS.index)
-    shown = "; ".join(words for _, words in reasons[:20])
-    result.notes.insert(0, f"0 rows: {shown}" + (f"; and {len(reasons) - 20} more" if len(reasons) > 20 else ""))
-
-
-# not read: found, and not or only partly readable; left out: read, and every record outside what was asked for;
-# not found: nothing of the kind on the volume; empty: read whole, and holding none
-NO_ROWS = ("not read", "left out", "not found", "empty")
-
-
 def not_read_paths(session, missing: list) -> list[str]:
     """A note for each path given that gave nothing to read: not on the volume, or a symbolic link (or a device, a
     socket), which is not followed. Such a path was passed by with no word, and the other paths' rows hid it (the MCP
@@ -1068,7 +1054,7 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
                        "earlier_file",
                        "names_now", "earlier_files_count", "orphan_next_inode", "held_now_by", "generation",
-                       "modified_from"]
+                       "modified_from", "file_key", "file_key_note", "file_copies"]
 MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
@@ -1124,6 +1110,13 @@ MAX_FOLDER_ARCHIVES = 200      # and archives it checks there
 
 FINDING_COLUMNS = [("check", "check"), ("severity", "severity"), ("path", "path"), ("ref", "ref"),
                    ("detail", "detail")]
+
+
+# -- check-disk -------------------------------------------------------------------------------------
+
+# `files` and `placed` are added where a row has them
+CHECK_DISK_COLUMNS = [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"), ("what", "what"),
+                      ("first_bytes", "first bytes"), ("finding", "finding"), ("fill_pattern", "fill pattern")]
 
 
 # -- check-times ------------------------------------------------------------------------------------

@@ -227,3 +227,102 @@ def test_compressed_files_against_their_tools(tool, options, seed):
                 at, size = rng.randrange(len(whole) + 9), rng.randrange(1, 70_000)
                 fh.seek(at)
                 assert fh.read(size) == whole[at:at + size], (at, size)
+
+
+# -- archives cut short ---------------------------------------------------------------------------------------------
+
+def _cuts(rng, size: int, several: int = 5) -> list[int]:
+    return sorted({size - 1, size - 5, size - 23, *(rng.randrange(size // 20, size) for _ in range(several))} -
+                  {n for n in range(-30, 40)})
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("tool", ("gzip", "bzip2", "xz", "zstd"))
+def test_cut_compressed_files_against_their_tools(tmp_path, tool, seed, monkeypatch):
+    """Of a cut file, all that its own tool gives and no byte of anything else; and it is marked."""
+    from cdexp.archive import stream
+
+    _need(tool)
+    if tool == "zstd":
+        try:
+            import compression.zstd  # noqa: F401 (Python 3.14)
+        except ImportError:
+            pytest.importorskip("zstandard")
+    rng = random.Random(seed)
+    for indexed in (False, True):       # as large files are read, too
+        if indexed:
+            for name in ("GZIP_INDEX_MIN", "BZIP2_INDEX_MIN", "XZ_INDEX_MIN", "ZSTD_INDEX_MIN"):
+                monkeypatch.setattr(stream, name, 1)
+        whole = b"".join(_content(rng, 200_000) for _ in range(6))
+        packed = _run(tool, "-q", "-c", "-1", data=whole)
+        for cut in _cuts(rng, len(packed)):
+            data = packed[:cut]
+            given = _run(tool, "-q", "-d", "-c", data=data, status=(0, 1, 2))
+            fs = archive.open_archive(io.BytesIO(data))
+            member, = fs.members()
+            with fs.open(member) as fh:
+                got = fh.read()
+            assert whole.startswith(got) and len(got) >= len(given) and member.size == len(got), (cut, len(got), len(given))
+            assert "cut" in member.info and "bad" in [r["status"] for r in check(fs)], cut
+            if tool == "bzip2" and shutil.which("bzip2recover"):
+                for old in tmp_path.glob("rec*"):
+                    old.unlink()
+                (tmp_path / "x.bz2").write_bytes(data)
+                _run("bzip2recover", "x.bz2", cwd=tmp_path, status=(0, 1))
+                blocks = [subprocess.run(["bzip2", "-dc", p], capture_output=True, env=ENV) for p in
+                          sorted(tmp_path.glob("rec*"))]
+                assert got.startswith(b"".join(b.stdout for b in blocks if not b.returncode)), cut
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_cut_zips_against_bsdtar_and_7z(tmp_path, seed):
+    """bsdtar reads a zip from a pipe by its local headers, and 7-Zip a cut one: every member that either lists is
+    listed, with its contents, and nothing that is cut or came from the local headers alone goes unsaid."""
+    for tool in ("bsdtar", "7z", "zip"):
+        _need(tool)
+    rng = random.Random(seed)
+    root = tmp_path / "tree"
+    paths = _tree(rng, root, whole_seconds=True)
+    for link in [p for p in paths if (root / p).is_symlink()]:      # writers differ: a link, or the file it leads to
+        (root / link).unlink()
+        paths.remove(link)
+    inner = root / "stored.zip"
+    _run("zip", "-q", "-0", inner, *["./" + p for p in paths if (root / p).is_file()][:4], cwd=root)
+    paths.append("stored.zip")
+    want = {p: (root / p).read_bytes() for p in paths if (root / p).is_file()}
+    writers = [("zip", ["zip", "-q", "-r", "-", "."], None), ("zip -0", ["zip", "-q", "-0", "-r", "x.zip", "."], "x.zip"),
+               ("7z", ["7z", "a", "-bd", "-tzip", "x.zip", "."], "x.zip"),
+               ("bsdtar", ["bsdtar", "-c", "--format", "zip", "-f", "-", "."], None),
+               ("bsdtar store", ["bsdtar", "-c", "--format", "zip", "--options", "zip:compression=store", "-f", "-", "."],
+                None)]
+    for what, command, file in writers:
+        whole = _run(*[tmp_path / a if a == file else a for a in command], cwd=root)
+        if file:
+            whole = (tmp_path / file).read_bytes()
+            (tmp_path / file).unlink()
+        whole = whole[:whole.rindex(b"PK\x05\x06") + 22]       # bsdtar fills up its last block
+        for cut in _cuts(rng, len(whole)):
+            data, at = whole[:cut], (what, cut, len(whole))
+            fs = archive.open_archive(io.BytesIO(data))
+            # by the names as stored: which system wrote them is not known here, so a backslash may be a separator
+            members = {m.stored.removeprefix("./"): m for m in fs.members() if m.kind == "file"}
+            assert "the end of the archive is missing" in " ".join(fs.problems), at
+            assert "bad" in [r["status"] for r in check(fs)], at
+            (tmp_path / "cut.zip").write_bytes(data)
+            piped = _run("bsdtar", "-tf", "-", data=data, status=(0, 1)).decode()
+            seven = _run("7z", "l", "-ba", "-slt", tmp_path / "cut.zip", status=(0, 1, 2)).decode()
+            for tool, names in (("bsdtar", piped.splitlines()),
+                                ("7z", [n[7:] for n in seven.splitlines() if n.startswith("Path = ")])):
+                names = {n.removeprefix("./") for n in names if not n.endswith("/")} & set(want)
+                assert names <= set(members), (*at, tool, names - set(members))
+            for name, member in members.items():
+                if name not in want:                    # of the stored zip, whose end is not known
+                    assert "caution" in member.info, (*at, name)
+                    continue
+                with fs.open(member) as fh:
+                    got = fh.read()
+                if "cut" not in member.info:
+                    assert got == want[name], (*at, name)
+                else:                                   # a cut data descriptor's first bytes cannot be told from data
+                    short = next((n for n, (a, b) in enumerate(zip(got, want[name])) if a != b), min(len(got), len(want[name])))
+                    assert len(got) - short <= 3, (*at, name, len(got), short)

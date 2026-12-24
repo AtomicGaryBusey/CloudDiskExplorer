@@ -361,9 +361,14 @@ class Decompressed(io.RawIOBase):
     `packed` limits the compressed input (None: to the end of `fh`). `size` is the decompressed size when known;
     otherwise it is found by decompressing to the end the first time it is asked for. `multi` names a format whose
     streams may be concatenated ("gzip", "bzip2", "xz"): decompression then goes on into the next one.
+
+    `partial`: compressed data that ends before its own end mark is read as far as it goes, and `cut` is then True
+    (known once a read reached that point, or `size` was asked for); without it that is an error. Whoever sets it must
+    say so of what is read: this is not the whole of what was compressed. Damaged data is an error either way.
     """
 
-    def __init__(self, fh, start: int, packed: int | None, factory, size: int | None = None, multi: str | None = None):
+    def __init__(self, fh, start: int, packed: int | None, factory, size: int | None = None, multi: str | None = None,
+                 partial: bool = False):
         self.fh, self.start = fh, start
         if packed is None:
             fh.seek(0, io.SEEK_END)
@@ -378,6 +383,7 @@ class Decompressed(io.RawIOBase):
         self._starts = {start}   # input offsets where a stream begins
         self.trailing = 0   # bytes after the last stream that are not another stream
         self.weak_password = False   # decrypted with a password checked only weakly (ZipCrypto)
+        self.partial, self.cut = partial, False
 
     # -- io.RawIOBase -------------------------------------------------------------------------------------
 
@@ -462,6 +468,8 @@ class Decompressed(io.RawIOBase):
         if dec.needs_input:
             if state.inp >= self.end:
                 if not dec.eof:
+                    if self.partial:
+                        return self._last_bytes(state, limit)
                     raise ArchiveError(f"compressed data ends early (at output offset {state.out})")
                 state.done = True
                 return b""
@@ -469,6 +477,8 @@ class Decompressed(io.RawIOBase):
             self.fh.seek(state.inp)
             data = self.fh.read(min(CHUNK, self.end - state.inp))
             if not data:
+                if self.partial:
+                    return self._last_bytes(state, limit)
                 raise ArchiveError(f"compressed data cut short at input offset {state.inp}")
             state.inp += len(data)
         out = dec.decompress(data, limit)
@@ -478,6 +488,19 @@ class Decompressed(io.RawIOBase):
         elif dec.copyable and state.out >= self._points[-1][0] + CHECKPOINT:
             self._points.append((state.out, state.inp, dec.copy()))
         return out
+
+    def _last_bytes(self, state: _State, limit: int) -> bytes:
+        """What the decompressor still holds where the compressed data is cut; then the end."""
+        out = state.dec.decompress(b"", limit)
+        state.out += len(out)
+        if not out:
+            self._cut_here(state)
+        return out
+
+    def _cut_here(self, state: _State) -> None:
+        state.done, self.cut = True, self.cut or True      # (a zip member's says how much is there: kept)
+        if self._size is None:
+            self._size = state.out
 
     def _past_zeros(self, at: int) -> int:
         """The offset of the first byte from `at` on that is not zero, or the end."""
@@ -508,6 +531,9 @@ class Decompressed(io.RawIOBase):
                         if self._size is None:
                             self._size = state.out
                         return
+                elif self.partial:          # one that runs past the end
+                    self._cut_here(state)
+                    return
             if self.multi == "xz":   # stream padding: zero bytes, a multiple of four
                 after = self._past_zeros(state.inp) if head[:1] == b"\0" else state.inp
                 if after > state.inp and (after - state.inp) % 4 == 0:
@@ -518,6 +544,9 @@ class Decompressed(io.RawIOBase):
             if head.startswith(NEXT_MEMBER[self.multi]):
                 state.dec = self.factory()
                 self._starts.add(state.inp)
+                return
+            if self.partial and head and NEXT_MEMBER[self.multi].startswith(head):
+                self._cut_here(state)       # the first bytes of another stream, and no more
                 return
             self.trailing = self.end - state.inp
         state.done = True
@@ -545,6 +574,13 @@ def indexed_gzip_available() -> bool:
     return True
 
 
+def _gzip_errors() -> tuple:
+    """What indexed_gzip raises for data that is cut short or damaged (a failed read of the disk is a plain OSError)."""
+    from indexed_gzip.indexed_gzip import CrcError, ZranError
+
+    return ZranError, CrcError, ValueError      # ValueError: no whole index could be built
+
+
 def _index_dir(fh):
     """Where the disk under `fh` keeps cached data: its cache directory, or for a local file the one the CLI uses.
     None for anything else: a name that is not a local file's path (a file inside an image, say, is named by its
@@ -567,6 +603,9 @@ def _index_dir(fh):
 
 class IndexedGzip(io.RawIOBase):
     """A gzip stream (one or several members) read through indexed_gzip, its index saved and reused."""
+
+    failed = False      # indexed_gzip gave up (the file is cut short, or damaged): read by the ordinary decompressor
+    _cut = None
 
     def __init__(self, fh):
         import indexed_gzip
@@ -596,10 +635,30 @@ class IndexedGzip(io.RawIOBase):
             try:
                 self.gz.build_full_index()
                 self._size = self.gz.seek(0, io.SEEK_END)
+            except _gzip_errors():
+                self.failed = True      # the other reads a cut file as far as it goes, and says where one is damaged
+                self._size = self._decompressed().size
             except Exception as exc:
                 raise ArchiveError(f"corrupt compressed data: {exc}") from None
-            self._save()
+            else:
+                self._save()
         return self._size
+
+    @property
+    def cut(self) -> bool:
+        """Whether the file is cut short. indexed_gzip ends there without a word when the last block's data runs out,
+        so the size at the file's end is compared with the one it found; where they differ (several members, bytes
+        after the last one, a cut file), the ordinary decompressor goes through it."""
+        if self._cut is None:
+            size = self.size
+            self.fh.seek(max(0, self.packed - 4))
+            whole = not self.failed and self.fh.read(4) == (size & 0xFFFFFFFF).to_bytes(4, "little")
+            if not whole:
+                self._decompressed().size
+            self._cut = not whole and self._decompressed().cut
+            if self._cut:
+                self.failed, self._size = True, self._decompressed().size
+        return self._cut
 
     def listed(self) -> None:
         """The tar listing is done: complete the index (the little after the tar's end) and save it."""
@@ -628,7 +687,7 @@ class IndexedGzip(io.RawIOBase):
 
     def _decompressed(self):
         if self._plain is None:
-            self._plain = Decompressed(self.fh, 0, None, FACTORIES["gzip"], multi="gzip")
+            self._plain = Decompressed(self.fh, 0, None, FACTORIES["gzip"], multi="gzip", partial=True)
         return self._plain
 
     @property
@@ -661,11 +720,20 @@ class IndexedGzip(io.RawIOBase):
             n = max(0, self.size - self.pos)
         if n == 0:
             return b""
-        try:
-            self.gz.seek(self.pos)
-            data = self.gz.read(n)
-        except Exception as exc:
-            raise ArchiveError(f"corrupt compressed data: {exc}") from None
+        if not self.failed:
+            try:
+                self.gz.seek(self.pos)
+                data = self.gz.read(n)
+            except _gzip_errors():
+                self.failed = True
+            except Exception as exc:
+                raise ArchiveError(f"corrupt compressed data: {exc}") from None
+        if self.failed:
+            plain = self._decompressed()
+            plain.seek(self.pos)
+            data = plain.read(n)
+            self.pos += len(data)
+            return data
         self.pos += len(data)
         # the end of the stream, reached by this read: the index now covers all of it. A read that found nothing,
         # from past the end (a seek beyond it), says nothing of where it is: it set a size too large (the
@@ -930,8 +998,12 @@ class IndexedBzip2(io.RawIOBase):
             try:
                 self._build()
             except ArchiveError:
-                self._plain = Decompressed(self.fh, 0, None, FACTORIES["bzip2"], multi="bzip2")
+                self._plain = Decompressed(self.fh, 0, None, FACTORIES["bzip2"], multi="bzip2", partial=True)
         return self.blocks
+
+    @property
+    def cut(self) -> bool:
+        return self._plain is not None and self._plain.cut
 
     @property
     def size(self) -> int:
@@ -1227,8 +1299,12 @@ class IndexedXz(io.RawIOBase):
                 self._build()
             except ValueError:
                 self.blocks = None
-                self._plain = Decompressed(self.fh, 0, None, FACTORIES["xz"], multi="xz")
+                self._plain = Decompressed(self.fh, 0, None, FACTORIES["xz"], multi="xz", partial=True)
         return self.blocks
+
+    @property
+    def cut(self) -> bool:
+        return self._plain is not None and self._plain.cut
 
     @property
     def size(self) -> int:
@@ -1445,8 +1521,12 @@ class IndexedZstd(io.RawIOBase):
                 self._build()
             except ValueError:
                 self.frames = None
-                self._plain = Decompressed(self.fh, 0, None, FACTORIES["zstd"], multi="zstd")
+                self._plain = Decompressed(self.fh, 0, None, FACTORIES["zstd"], multi="zstd", partial=True)
         return self.frames
+
+    @property
+    def cut(self) -> bool:
+        return self._plain is not None and self._plain.cut
 
     @property
     def size(self) -> int:

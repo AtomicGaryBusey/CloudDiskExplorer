@@ -20,8 +20,10 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from . import damaged
 from .names import escape_lone_surrogates
 from .ntfsmeta import parse_eas
+from .unread import damage
 
 STANDARD_INFORMATION = 0x10
 ATTRIBUTE_LIST = 0x20
@@ -122,6 +124,8 @@ class Record:
     def ntfs_extra(self) -> dict:
         """The index's `ntfs` column: what is present, so it can be listed and searched."""
         extra = {}
+        if self.damaged:
+            extra["recovery_note"] = f"its MFT record {self.segment} is damaged: {self.damaged}"
         if self.unmerged:
             extra["unmerged_extension"] = self.unmerged
         short = [n.name for n in self.names if n.namespace == FILE_NAME_DOS]
@@ -194,22 +198,50 @@ class DamagedRecord(ValueError):
     """A record signed FILE that cannot be read: its update sequence does not match (torn, or changed)."""
 
 
-def parse_record(segment: int, raw: bytes) -> Record | None:
+class Corrupt(list):
+    """parse_mft's `corrupt` for the index, which lists what is left around damage: the damaged segments, and
+    `blank`, those where no record begins at all, with whether anything is there (True) or only zeros; `unread`, those
+    a part of which cannot be read. Without it a part of $MFT that cannot be read is an error, as it was."""
+
+    def __init__(self):
+        super().__init__()
+        self.blank: dict[int, bool] = {}
+        self.unread: set[int] = set()
+
+
+def _sound_sectors(raw: bytes) -> int:
+    """How many of a record's sectors, from its first, end in its update sequence number: those are its own."""
+    usa_offset, usa_count = struct.unpack_from("<HH", raw, 4)
+    if usa_count < 2 or usa_offset + usa_count * 2 > min(len(raw), 510):
+        return 0
+    usn, sound = raw[usa_offset : usa_offset + 2], 0
+    while sound + 1 < usa_count and raw[(sound + 1) * 512 - 2 : (sound + 1) * 512] == usn:
+        sound += 1
+    return sound
+
+
+def parse_record(segment: int, raw: bytes, readable: int | None = None) -> Record | None:
     """Parse one MFT record. Returns None for a segment that holds no record (no FILE signature). Raises
-    DamagedRecord for a torn one; a record whose attributes stop short of their end marker is returned with what was
+    DamagedRecord for one torn in its first sector. One torn after that keeps what lies wholly in the sectors before
+    (`readable`: its bytes before one that cannot be read), and a record whose attributes stop short of their end marker is returned with what was
     read before the damage and `damaged` saying where. parse_mft counts both, so a damaged record is never dropped
     silently (found by the black-box tests: tests/blackbox, finding 6)."""
     if raw[:4] != b"FILE" or len(raw) < 64:
         return None
     buf = bytearray(raw)
-    if not apply_fixups(buf):
-        raise DamagedRecord("its update sequence does not match (a torn or changed record)")
+    torn = None
+    if not apply_fixups(buf) or readable is not None:
+        whole = min(_sound_sectors(raw) * 512, len(raw) if readable is None else readable)
+        if whole < 512:
+            raise DamagedRecord("its update sequence does not match (a torn or changed record)")
+        torn = (f"its update sequence does not match from byte {whole} on (torn or changed)" if readable is None else
+                f"it cannot be read from byte {readable} on") + ": what lies before that is listed, the rest not known"
     (_, _, _, _, sequence, _links, first_attr, flags, used, _alloc, base_ref, _) = _HEADER.unpack_from(buf, 0)
     record = Record(segment, sequence, bool(flags & 1), bool(flags & 2), *split_ref(base_ref))
     interix = None
 
     offset = first_attr
-    limit = min(used, len(buf))
+    limit = min(used, len(buf) if torn is None else whole)
     ended = False
     while offset + 16 <= limit:
         attr_type, length, non_resident, name_length, name_offset, _flags, _id = _ATTR.unpack_from(buf, offset)
@@ -291,6 +323,8 @@ def parse_record(segment: int, raw: bytes) -> Record | None:
         # The end marker is 4 bytes: it can sit in the last 8 bytes the loop does not read a header from
         if not (offset + 4 <= len(buf) and struct.unpack_from("<I", buf, offset)[0] == END):
             record.damaged = f"no attribute end marker at byte {offset}"
+    if torn is not None:
+        record.damaged = torn
     if interix is not None and record.link is None and (record.attributes or 0) & ATTR_SYSTEM:
         # Interix/SFU symlink (also written by ntfs-3g): a *system* file holding the target. Without the
         # SYSTEM attribute it is ordinary data that any user can write, and must stay a file.
@@ -319,12 +353,22 @@ def _belongs_to(ext: Record, base: Record) -> bool:
     return base.attr_list_segments is None or ext.segment in base.attr_list_segments
 
 
+def _unread_records(bad: list[tuple[int, int]], record_size: int) -> dict[int, int]:
+    """{segment: its bytes before the first that cannot be read} for the parts of $MFT that cannot be."""
+    found: dict[int, int] = {}
+    for start, end in bad:
+        for segment in range(start // record_size, -(-end // record_size)):
+            found.setdefault(segment, max(0, start - segment * record_size))
+    return found
+
+
 def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | None = None,
               unmerged: list | None = None) -> dict[int, Record]:
     """Parse a whole $MFT data stream, merging extension records into their base records.
 
     Segments whose records could not be parsed are appended to `corrupt` if given. In-use extension
-    records that don't belong to the base they name (see _belongs_to) are appended to `unmerged`.
+    records that don't belong to the base they name (see _belongs_to) are appended to `unmerged`. With `corrupt` a
+    Corrupt, a part of $MFT that cannot be read costs the records it lies in.
     """
     if corrupt is None:
         corrupt = []
@@ -334,10 +378,22 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
     pending: dict[int, Record] = {}
     extensions: list[Record] = []
     leftover = b""
+    around = isinstance(corrupt, Corrupt)
+    want = block - block % record_size
     while True:
         # Streams may return short reads (e.g. at BitLocker region boundaries), so carry any
         # partial record over to the next read to keep segment numbers aligned.
-        chunk = stream.read(block - block % record_size)
+        bad = ()
+        try:
+            chunk = stream.read(want)
+        except OSError as exc:
+            if not around or damage(exc) is None:
+                raise
+            at = segment * record_size + len(leftover)
+            chunk, bad = damaged.around(stream, at, want)
+            stream.seek(at + len(chunk))
+            bad = _unread_records(bad, record_size)
+            corrupt.unread.update(bad)
         if not chunk:
             break
         data = leftover + chunk
@@ -345,7 +401,14 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
         leftover = data[usable:]
         for start in range(0, usable, record_size):
             try:
-                record = parse_record(segment, data[start : start + record_size])
+                if bad and segment in bad:
+                    record = parse_record(segment, data[start : start + record_size], bad[segment])
+                    if record is None:
+                        raise DamagedRecord("it cannot be read")
+                else:
+                    record = parse_record(segment, data[start : start + record_size])
+                    if around and record is None:
+                        corrupt.blank[segment] = any(data[start : start + record_size])
             except (struct.error, ValueError, IndexError):
                 # A corrupt (or deliberately malformed) record must not abort the whole index.
                 record = None
@@ -362,6 +425,8 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
             segment += 1
     for ext in extensions:
         base = pending.get(ext.base)
+        if ext.damaged and base is not None and base.damaged is None and _belongs_to(ext, base):
+            base.damaged = f"its extension record {ext.segment}: {ext.damaged}"
         if not ext.in_use:
             if ext.names:       # a deleted record's names, kept as deleted ones are, flagged as an extension's
                 ext.unmerged = (f"a deleted extension record of base record {ext.base} (sequence {ext.base_seq}): "

@@ -146,3 +146,53 @@ def test_a_delete_that_waits_and_a_link_removed_are_told_apart(monkeypatch):
     events = [(e.lsn, e.action, e.path) for e in mlog.timeline(fs, {0x700: "/d"})]
     assert events == [(1, "create", "/d/g.bin"), (3, "delete", "/d/g.bin"), (4, "create", "/d/h.bin"),
                       (5, "hard link", "/d/h2.bin"), (6, "name removed", "/d/h.bin")]
+
+
+def test_each_file_has_the_size_logged_in_its_own_life(monkeypatch):
+    """Sizes were looked up by path: a name deleted and created again gave the first file the later one's size
+    (on the Dev Drive, 9,000 bytes shown as 4,000), and a hard link or a moved file, whose data is logged under its
+    table's own name, had none. Each event now has what is logged for its name from it up to the next file given
+    that name, and a link or a move the size logged under the name it came from."""
+    def name(text):
+        return struct.pack("<HH", 0x30, 0) + text.encode("utf-16-le")
+
+    def root(size):
+        record = bytearray(124)
+        struct.pack_into("<Q", record, 0x30, size)
+        return bytes(record)
+
+    files = {"r.bin": [(0x800, 1), (0x801, 1)], "link.bin": [(0x802, 1)], "keep.bin": [(0x802, 1)]}
+    ops = {}
+
+    def op(n, opcode, **kw):
+        ops[n] = mlog.Op(opcode, directory=0x700, **kw)
+        return n
+
+    def insert(n, text):
+        return op(n, 0x01, key=name(text), value=text.encode())
+
+    transactions = [
+        [insert(1, "r.bin"), op(2, 0x04, nested="r.bin", key=root(9000))],          # the first r.bin
+        [op(3, 0x0F, nested="r.bin"), op(4, 0x02, key=name("r.bin"))],               # deleted
+        [insert(5, "r.bin"), op(6, 0x04, nested="r.bin", key=root(4000))],          # another file, the same name
+        [insert(7, "keep.bin"), op(8, 0x04, nested="keep.bin", key=root(77))],
+        [insert(9, "link.bin")],                                                     # a second name for keep.bin
+    ]
+    records = list(enumerate(transactions, 1))
+    monkeypatch.setattr(mlog, "_records", lambda store: records)
+    monkeypatch.setattr(mlog, "_entries", lambda rec: [struct.pack("<I", n) + bytes(0x2C - 4) +
+                                                       struct.pack("<I", int(i == 0)) for i, n in enumerate(rec)])
+    monkeypatch.setattr(mlog, "_decode", lambda raw: ops[struct.unpack_from("<I", raw)[0]])
+    seen: dict = {}
+
+    def entry(directory, key, value, deleted):
+        text = value.decode()
+        fid = files[text][min(seen.get(text, 0), len(files[text]) - 1)]
+        seen[text] = seen.get(text, 0) + 1
+        return types.SimpleNamespace(file_id=fid, is_dir=False, created=1, modified=1, changed=1, accessed=1)
+
+    fs = types.SimpleNamespace(_entry=entry, store=types.SimpleNamespace(
+        boot=types.SimpleNamespace(major=3, minor=14), checkpoint=types.SimpleNamespace(log_lsn=0)))
+    events = [(e.action, e.path, e.size) for e in mlog.timeline(fs, {0x700: "/d"})]
+    assert events == [("create", "/d/r.bin", 9000), ("delete", "/d/r.bin", None), ("create", "/d/r.bin", 4000),
+                      ("create", "/d/keep.bin", 77), ("hard link", "/d/link.bin", 77)]

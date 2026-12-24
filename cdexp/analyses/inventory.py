@@ -5,6 +5,8 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from .. import rawread
 from .. import registry
 from collections import Counter
@@ -50,16 +52,13 @@ def run_sqlite(session, opts, log) -> Result:
         wal = next((e for e in index.lookup_all(entry["path"] + "-wal", case_insensitive=session.case_insensitive)
                     if e["kind"] == "file"), None)
         files_found.append((entry, wal))
-    unfound = _ops.not_read_paths(session, missing)
-    for n, path in enumerate(missing):              # a folder the index could not list hides what is in it
-        if unfound[n].startswith("not found") and (above := index.unread_above(path)) is not None:
-            unfound[n] = (f"not read: {cli._printable(path)} is in {cli._printable(above[0])}, a folder that could not be "
-                          f"read ({cli._printable(str(above[1]))[:200]}): whether it is there is not known")
+    unread = norows.of_missing(session, missing)
+    unfound = [words for _, words in unread]
     if not files_found:
         raise SystemExit("sqlite: " + "; ".join(unfound))
 
     def rows(result):
-        listed, reasons = 0, [(n.split(":")[0], n) for n in unfound]
+        listed, reasons = 0, list(unread)
         for entry, wal in files_found:
             notes: list = []
             shown = cli._printable(entry["path"])
@@ -113,11 +112,12 @@ def run_sqlite(session, opts, log) -> Result:
             result.notes.extend(f"{cli._printable(entry['path'])}: {cli._printable(n)}" for n in notes)
         result.summary.update(records=listed)
         if not listed:
-            _ops.no_rows(result, reasons)
+            norows.no_rows(result, reasons)
         else:
             result.notes.extend(unfound)
         result.notes.append(f"{listed} record(s); state: live (in the newest copy of a page a table reaches), older "
-                            f"copy (an earlier version of its page, in the -wal), deleted (not necessarily by a "
+                            f"copy (an earlier version of its page, in the -wal: its note says where that is from before the log was "
+                            f"started again, or never committed), deleted (not necessarily by a "
                             f"DELETE: an update leaves old cells too; carved from free space, "
                             f"or in a page no table reaches); values as JSON, blobs in hex; read without SQLite, "
                             f"so a database deleted or written over is read from what is left")
@@ -189,8 +189,10 @@ def run_explorer(session, opts, log) -> Result:
                                    if r["kind"] == "file" and r["name"].lower().endswith(".lnk"))
         return lambda name: written.get(name.lower())
 
-    return _ops.with_clock(session, opts, log, _simple_result("explorer", EXPLORER_COLUMNS, rows),
-                           ("key_written", "opened"), "the hive", _ops.REGISTRY_ELSEWHERE)
+    result = _ops.with_clock(session, opts, log, _simple_result("explorer", EXPLORER_COLUMNS, rows),
+                             ("key_written", "opened"), "the hive", _ops.REGISTRY_ELSEWHERE)
+    return norows.explained(session, result, lambda: [
+        Looked("users' NTUSER.DAT hives, live", len(found), problems, missing=missing, places=opts.path or None)])
 
 
 def run_owner(session, opts, log) -> Result:

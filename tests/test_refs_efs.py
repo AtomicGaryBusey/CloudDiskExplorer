@@ -184,3 +184,94 @@ def test_mlog_goes_on_past_a_folder_id_past_64_bits(images, env, capsys):  # noq
     cli.main(["mlog", "--format", "json", path])
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
     assert any(r["path"] == "/dev.txt" for r in rows)
+
+
+def test_files_deleted_within_the_log_are_listed_once_each(monkeypatch):
+    """ReFS: a file the metadata log deletes was only in `mlog`; it is in the index now, under /$LogOnly at the
+    logged path, deleted, with its creation's times and size, one row per file (a name deleted and made again is
+    two files). Not listed: a name removed while its file keeps another, a file the index has already (here node
+    slack's), and none past the bound, which is said."""
+    import types as _types
+
+    from cdexp import files, index as index_mod
+    from cdexp.refs.mlog import Event
+
+    def ev(lsn, action, path, fid=None, size=None, checkpoint=True):
+        return Event(lsn, action, path, None, fid, False, (116444736000000000 + lsn,) * 4, in_checkpoint=checkpoint,
+                     size=size)
+
+    events = [ev(1, "create", "/r.bin", (0x700, 1), 9000), ev(2, "delete", "/r.bin"),
+              ev(3, "create", "/r.bin", (0x700, 2), 4000, checkpoint=False),      # live, only in the log
+              ev(4, "create", "/slack.bin", (0x700, 3), 5), ev(5, "delete", "/slack.bin"),
+              ev(6, "create", "/link.bin", (0x700, 4), 6), ev(7, "name removed", "/link.bin"),
+              ev(8, "delete", "/older.bin"),                                       # its creation is not in the log
+              ev(9, "delete", "/link.bin")]                  # another file of that name, made before the log
+    monkeypatch.setattr("cdexp.refs.mlog.timeline", lambda fs, paths: events)
+    rows = [("/", None, "", "dir"), ("/slack.bin", "/", "slack.bin", "file", 5, 0x700 << 32 | 3, 1)]
+    said = []
+    assert index_mod._refs_log_only(object(), {}, rows, lambda t: t, said.append) == 4
+    listed = sorted((r[0], r[4], r[6], r[7]) for r in rows[2:] if r[0] != "/$LogOnly")
+    assert listed == [("/$LogOnly/link.bin", None, 1, None), ("/$LogOnly/older.bin", None, 1, None),
+                      ("/$LogOnly/r.bin", 4000, 0, 116444736000000003),
+                      ("/$LogOnly/r.bin", 9000, 1, 116444736000000001)]
+    volume = _types.SimpleNamespace(fs_type="refs", fs=None)
+    with pytest.raises(files.ContentsUnavailable, match="deleted, and known only from ReFS's metadata log"):
+        files.open_entry(volume, {"path": "/$LogOnly/r.bin", "ref": None, "kind": "file", "deleted": 1})
+    monkeypatch.setattr(index_mod, "MAX_LOG_DELETED", 1)
+    rows = [("/", None, "", "dir")]
+    said.clear()
+    index_mod._refs_log_only(object(), {}, rows, lambda t: t, said.append)
+    assert sum(r[6] == 1 for r in rows if len(r) > 6) == 1 and any("more than 1 files deleted" in m for m in said)
+
+
+def test_an_entry_the_log_changes_after_the_checkpoint_says_so(monkeypatch):
+    """The tree the index lists is the checkpoint's: a file the log deletes, renames or moves after it is still
+    listed live there (as nothing is hidden), with a note saying what the log has and where. On the Dev Drive,
+    /deleted/victim0.bin was listed live with nothing to say Windows had deleted it. A name the log itself made after
+    the checkpoint is under /$LogOnly and has no such note."""
+    from cdexp import index as index_mod
+    from cdexp.refs.mlog import Event
+
+    def ev(lsn, action, path, old=None):
+        return Event(lsn, action, path, old, None, False, None, in_checkpoint=False)
+
+    events = [ev(0x10, "delete", "/gone.txt"), ev(0x11, "rename", "/new name.txt", "/old name.txt"),
+              ev(0x12, "move", "/elsewhere/x.txt", "/x.txt"), ev(0x13, "name removed", "/link.txt"),
+              ev(0x14, "create", "/made.txt"), ev(0x15, "delete", "/made.txt")]
+    monkeypatch.setattr("cdexp.refs.mlog.timeline", lambda fs, paths: events)
+    later = []
+    index_mod._refs_log_only(object(), {}, [("/", None, "", "dir")], lambda t: t, lambda m: None, None, later)
+    assert later == [
+        ("/gone.txt", "the metadata log has a delete of it at LSN 0x10, after the last checkpoint: Windows would "
+                      "have applied it"),
+        ("/link.txt", "the metadata log has this name removed at LSN 0x13, after the last checkpoint: Windows "
+                      "would have applied it"),
+        ("/old name.txt", "the metadata log has a rename of it to /new name.txt at LSN 0x11, after the last "
+                          "checkpoint: Windows would have applied it"),
+        ("/x.txt", "the metadata log has a move of it to /elsewhere/x.txt at LSN 0x12, after the last checkpoint: "
+                   "Windows would have applied it")]
+
+
+def test_the_note_of_an_entry_the_log_deletes_is_in_the_index(images, env, capsys, monkeypatch):  # noqa: F811
+    """The build writes each such note on the live entry, which `stat` shows (here a file of the EFS volume's tree,
+    given a delete after its checkpoint)."""
+    from cdexp.refs import mlog
+
+    path = str(images["efs"])
+    session = cli.Session(argparse.Namespace(disk=path, volume="auto"))
+    live = session.index.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0 AND ref IS NOT NULL "
+                                    "ORDER BY path LIMIT 1").fetchone()[0]
+    session.close()
+    real = mlog.timeline
+    monkeypatch.setattr(mlog, "timeline", lambda fs, paths: real(fs, paths) + [
+        mlog.Event(1 << 40, "delete", live, None, None, False, None, in_checkpoint=False)])
+    cli.main(["index", path])
+    capsys.readouterr()
+    cli.main(["stat", path, live])
+    said = f"the metadata log has a delete of it at LSN {1 << 40:#x}, after the last checkpoint"
+    assert said in capsys.readouterr().out
+    from cdexp.gui.state import entry_json          # and the browser and the API, as entry_note
+
+    session = cli.Session(argparse.Namespace(disk=path, volume="auto"))
+    assert entry_json(session.index.lookup(live), "refs")["entry_note"].startswith(said)
+    session.close()

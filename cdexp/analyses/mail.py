@@ -5,6 +5,8 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from .. import registry
 from collections import Counter
 import argparse
@@ -546,7 +548,11 @@ def run_mail(session, opts, log) -> Result:
                                       f'installed: pip install -e ".[mail]" in the checkout and run it again'
                                       if no_reader else ""))
 
-    return _simple_result("mail", MAIL_COLUMNS, rows)
+    result = _simple_result("mail", MAIL_COLUMNS, rows)
+    return norows.explained(session, result, lambda: [
+        Looked("mail stores", len(found), problems, result.summary.get("messages", 0), missing=missing,
+               places=opts.path or None, asked="the messages named" if wanted else None),
+        *(Looked(what, n, ["mail does not read them"]) for what, n in result.summary["clients_not_read"].items())])
 
 
 def run_mail_diff(a, b, opts, log) -> Result:

@@ -746,3 +746,157 @@ def test_an_accounts_software_is_looked_for_by_its_name(tmp_path, monkeypatch):
     plain = _etc(tmp_path / "c", monkeypatch)
     assert all(u["packages_by_name"] is None
                for u in linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, plain)[0]["users"])
+
+
+# -- account changes linked to auth.log ------------------------------------------------------------------------------
+
+def _syslog(when, program, message):
+    return f"{when} web01 {program}[77]: {message}\n"
+
+
+AUTH = (_syslog("Mar  1 10:00:00", "useradd", "new user: name=dave, UID=1003, GID=1003, home=/home/dave, "
+                "shell=/bin/bash")
+        + _syslog("Mar  1 10:00:01", "sudo", "alice : TTY=pts/0 ; PWD=/root ; USER=root ; "
+                  "COMMAND=/usr/sbin/useradd -m -p $6$" + SALT + "$" + HASH + " -G sudo -s /bin/bash dave")
+        + _syslog("Mar  1 10:00:30", "passwd", "pam_unix(passwd:chauthtok): password changed for dave")
+        + _syslog("Mar  1 10:00:31", "usermod", "add 'dave' to group 'sudo'")
+        + _syslog("Mar  1 10:00:32", "chage", "changed password expiry for dave")
+        + _syslog("Mar  1 10:01:00", "useradd", "new user: name=eve, UID=1005, GID=1005, home=/tmp/e, shell=/bin/sh")
+        + _syslog("Mar  1 10:02:00", "userdel", "delete user `eve'")
+        + _syslog("Mar  1 10:02:01", "userdel", "removed group 'eve' owned by 'eve'")
+        + _syslog("Mar  1 10:03:00", "sudo", "bob : 1 incorrect password attempt ; TTY=tty1 ; PWD=/ ; USER=root ; "
+                  "COMMAND=/usr/bin/passwd root")
+        + _syslog("Mar  1 10:04:00", "cron", "useradd new user: name=forged, UID=0, GID=0, home=/, shell=/bin/sh")
+        + _syslog("Mar  1 10:05:00", "useradd", "failed adding user 'nobody2', data deleted")
+        # words quoted inside another message are not the message
+        + _syslog("Mar  1 10:06:00", "useradd", "would not add new user: name=ghost, UID=7, GID=7, home=/h, shell=/s"))
+OLDER = (_syslog("Feb 20 09:00:00", "groupadd", "new group: name=wheel, GID=10")
+         + _syslog("Feb 20 09:00:01", "useradd", "new user: name=carol, UID=999, GID=999, home=/home/c, shell=/bin/sh")
+         + _syslog("Feb 20 09:00:02", "useradd", "new user: name=zed, UID=1001, GID=1001, home=/home/z, shell=/bin/sh"))
+
+
+def _logged(tmp_path, monkeypatch, logs):
+    """/etc and /var/log with every time 2022-03-01T10:00:00Z (the files' last write), which gives the logs' year."""
+    contents = {"/etc/passwd": PASSWD.encode(), "/etc/shadow": SHADOW.encode(), "/etc/group": GROUP.encode(),
+                "/etc/passwd-": PASSWD.replace("dave:x:1003:1003::/home/dave:/bin/bash\n", "").encode(),
+                "/etc/group-": GROUP.encode(), "/etc/timezone": b"Etc/UTC\n", **logs}
+    ix = _index(tmp_path, contents, dirs=("/etc", "/var", "/var/log"))
+    ix.db.execute("UPDATE entries SET mtime = ?, btime = NULL", (1_646_128_830 * 10**9,))     # 10:00:30
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    return linuxusers.find_accounts(types.SimpleNamespace(fs_type="ext"), None, ix)[0]
+
+
+def test_accounts_name_the_log_lines_of_their_changes(tmp_path, monkeypatch):
+    finding = _logged(tmp_path, monkeypatch, {"/var/log/auth.log": AUTH.encode(),
+                                              "/var/log/auth.log.2.gz": gzip.compress(OLDER.encode()),
+                                              "/var/log/secure-20220101.gz": b"not gzip"})
+    users = {u["name"]: u for u in finding["users"]}
+    dave = users["dave"]["log_lines"]
+    assert [(e["file"], e["line"], e["action"]) for e in dave] == [
+        ("/var/log/auth.log", 1, "account created"), ("/var/log/auth.log", 2, "sudo ran useradd"),
+        ("/var/log/auth.log", 3, "password changed"), ("/var/log/auth.log", 4, "added to group"),
+        ("/var/log/auth.log", 5, "password ageing changed")]
+    assert dave[0]["time"] == "2022-03-01T10:00:00Z" and dave[0]["uid"] == 1003
+    assert dave[0]["basis"] == ("user name; the same uid; 30 s from the last write of /etc/passwd; 30 s from the last "
+                                "write of /etc/shadow")
+    assert dave[1]["by"] == "alice" and dave[3]["groups"] == ["sudo"]
+    # carol's line names another uid, bob's uid is one a line gave to another name: each said
+    assert "uid 999 is not this account's 1002" in users["carol"]["log_lines"][0]["basis"]
+    assert users["bob"]["log_lines"][0]["basis"].startswith("uid only: the line names zed")
+    assert users["root"]["log_lines"][0]["action"] == "refused or failed: sudo ran passwd"
+    logs = finding["account_logs"]
+    gone = {(g["kind"], g["name"]): g for g in logs["log_only"]}
+    assert set(gone) == {("account", "eve"), ("account", "zed")}            # no forged tag, no failed line
+    assert [e["action"] for e in gone[("account", "eve")]["log_lines"]] == ["account created", "account deleted"]
+    assert [(f["path"], f["events"]) for f in logs["files"]] == [("/var/log/auth.log", 9),
+                                                                 ("/var/log/auth.log.2.gz", 3)]
+    assert logs["first"] == "2022-02-20T09:00:00Z" and "alice" in logs["without_creation_line"]
+    assert any("secure-20220101.gz: not read" in n for n in logs["notes"])
+    assert any("a link, not proof" in n for n in logs["notes"])
+    assert "before the logs begin (2022-02-20)" in users["root"]["log_note"]
+    text = json.dumps(finding) + "\n".join(cli.accounts_lines(finding))
+    assert SALT not in text and HASH[:20] not in text and "COMMAND" not in text
+    assert any(line.startswith("  log:              /var/log/auth.log:1  2022-03-01T10:00:00Z  useradd: account "
+                               "created (uid 1003") for line in cli.accounts_lines(finding))
+    assert "only in logs:    account eve (not in passwd or group now)" in cli.accounts_lines(finding)
+
+
+def test_many_lines_of_one_account_keep_the_first_and_the_newest(tmp_path, monkeypatch):
+    from cdexp import accountlog
+
+    monkeypatch.setattr(accountlog, "MAX_PER_NAME", 4)
+    text = "".join(_syslog(f"Mar  1 10:00:{i:02d}", "passwd", "password changed for root") for i in range(9))
+    root = _logged(tmp_path, monkeypatch, {"/var/log/secure": text.encode()})["users"][0]
+    assert [e["line"] for e in root["log_lines"]] == [1, 2, 8, 9] and root["log_lines_left_out"] == 5
+
+
+def test_accounts_say_when_there_is_no_auth_log(tmp_path, monkeypatch):
+    finding = _logged(tmp_path, monkeypatch, {})
+    assert finding["account_logs"]["files"] == [] and finding["users"][0]["log_lines"] == []
+    assert any("no auth.log or secure" in n for n in finding["account_logs"]["notes"])
+
+
+def test_a_log_that_cannot_be_dated_or_read_loses_neither_the_accounts_nor_the_other_logs(tmp_path, monkeypatch):
+    from cdexp import accountlog, textlogs
+
+    far = "0001-01-01T00:00:00+23:00 host useradd[1]: new user: name=old, UID=5, GID=5\n" + \
+        "9999-12-31T23:59:59-23:00 host useradd[1]: new user: name=new, UID=6, GID=6\n"
+    lines = textlogs.parse(far)                     # no UTC time, and no error
+    assert [ln.time_ns for ln in lines] == [None, None]
+    real = textlogs.resolve
+    calls = []
+
+    def resolve(found, zone, said):
+        calls.append(1)
+        if len(calls) == 1:
+            raise OverflowError("a time past the calendar")
+        return real(found, zone, said)
+
+    monkeypatch.setattr(textlogs, "resolve", resolve)
+    finding = _logged(tmp_path, monkeypatch, {"/var/log/auth.log": AUTH.encode(),
+                                              "/var/log/auth.log.1": OLDER.encode()})
+    notes = finding["account_logs"]["notes"]
+    assert any("not read in full: OverflowError" in n for n in notes)
+    assert len(finding["account_logs"]["files"]) == 1 and finding["users"]
+    monkeypatch.setattr(accountlog, "read", lambda *a: 1 / 0)
+    (tmp_path / "b").mkdir()
+    finding = _logged(tmp_path / "b", monkeypatch, {"/var/log/auth.log": AUTH.encode()})
+    assert {u["name"] for u in finding["users"]} >= {"root", "dave"}
+    assert any("could not be linked (ZeroDivisionError" in n for n in finding["notes"])
+
+
+def test_compressed_logs_and_wtmp_are_not_made_past_the_budget(tmp_path, monkeypatch):
+    from cdexp import accountlog, seeking
+
+    asked, real = [], seeking.read_at_most
+    monkeypatch.setattr(seeking, "read_at_most", lambda fh, limit, *a: asked.append(limit) or real(fh, limit, *a))
+    spent = [0]
+    with pytest.raises(ValueError, match="more than 1000 bytes"):
+        accountlog._decompress(gzip.compress(bytes(100_000)), "auth.log.1.gz", 1000, spent)
+    assert asked == [1001] and spent == [1001]
+    cut = gzip.compress(bytes(3 << 20))[:-12]       # fails part way: what was made is charged
+    with pytest.raises(EOFError):
+        accountlog._decompress(cut, "auth.log.1.gz", 8 << 20, spent)
+    assert spent[0] >= 1 << 20
+    # two bombs: each is held to half the total, and the second is charged after the first
+    monkeypatch.setattr(accountlog, "MAX_LOG_BYTES", 4000)
+    asked.clear()
+    finding = _logged(tmp_path, monkeypatch, {f"/var/log/auth.log.{n}.gz": gzip.compress(bytes(50_000))
+                                              for n in (1, 2, 3)})
+    assert asked == [2001, 2000]                  # the third: nothing left, not opened
+    assert sum("not read in full" in n for n in finding["account_logs"]["notes"]) == 3
+
+    monkeypatch.setattr(accountlog, "MAX_WTMP_FILES", 2)
+    notes: list = []
+    rows = [{"kind": "file", "name": f"wtmp.{n}", "path": f"/var/log/wtmp.{n}", "size": 4, "mtime": n}
+            for n in range(5)]
+    read = []
+    monkeypatch.setattr(accountlog.files, "stream", lambda v, d, row: read.append(row["name"]) or iter([b"xxxx"]))
+    index = types.SimpleNamespace(children=lambda *a, **k: rows)
+    accountlog.boots_local(None, None, index, None, notes)
+    assert read == ["wtmp.4", "wtmp.3"] and notes[0].startswith("3 wtmp file(s) not read")
+    monkeypatch.setattr(accountlog, "MAX_WTMP_BYTES", 6)
+    read.clear()
+    notes.clear()
+    accountlog.boots_local(None, None, index, None, notes)
+    assert read == ["wtmp.4"] and notes[0].startswith("4 wtmp file(s) not read")

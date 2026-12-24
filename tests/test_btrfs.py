@@ -680,3 +680,121 @@ def test_a_chunk_with_no_device_that_is_here_is_refused():
     stripe.devid = 1
     chunks.add(0x100000, chunk)
     assert len(chunks.chunks) == 1
+
+
+# -- a source that does not answer is no damage: the error comes out, never a shorter listing -----------------------
+
+def _remote_error():
+    from cdexp.blob import RemoteError
+
+    return RemoteError("the disk's source did not answer")
+
+
+class _Failing(io.BytesIO):
+    """A disk whose reads fail after `left` more of them, `times` times."""
+    left, times, error = 1 << 60, 1 << 60, staticmethod(_remote_error)
+
+    def read(self, n=-1):
+        if self.left <= 0 and self.times > 0:
+            self.times -= 1
+            raise self.error()
+        self.left -= 1
+        return super().read(n)
+
+
+def _kernel_image() -> bytes:
+    import lzma
+
+    return lzma.decompress((FIXTURES / "kernel-btrfs.img.xz").read_bytes())
+
+
+@pytest.fixture
+def no_waits(monkeypatch):
+    from cdexp import index
+
+    monkeypatch.setattr(index, "DIR_RETRY_WAITS", (0, 0))
+
+
+@pytest.mark.parametrize("error", [_remote_error, lambda: TimeoutError("timed out"),
+                                   lambda: ConnectionResetError("connection reset")])
+def test_a_source_that_does_not_answer_is_never_a_shorter_list(error, no_waits):
+    """The source stops answering at the first read, then at the second, and so on, up to one read of all that opening
+    and listing take: every time its own error comes out."""
+    fh = _Failing(_kernel_image())
+    whole, reads = len(BtrfsFS(fh).entries()), (1 << 60) - fh.left
+    assert whole == 32 and reads > 10
+    for left in range(reads):
+        fh = _Failing(_kernel_image())
+        fh.left, fh.error = left, error
+        with pytest.raises(type(error())):
+            fs = BtrfsFS(fh)
+            pytest.fail(f"after {left} reads: {len(fs.entries())} entries of {whole}, {fs.problems}")
+
+
+def test_is_btrfs_does_not_answer_for_a_source_that_does_not(no_waits):
+    from cdexp.blob import RemoteError
+
+    fh = _Failing(_image())
+    fh.left = 0
+    with pytest.raises(RemoteError):
+        is_btrfs(fh)
+    fh.error = lambda: OSError(5, "Input/output error")         # damage: no magic was read
+    assert not is_btrfs(fh)
+
+
+def test_a_listing_cut_short_by_its_source_is_made_again_whole(no_waits):
+    fh = _Failing(_kernel_image())
+    fs = BtrfsFS(fh)
+    fh.left, fh.times = 3, 2
+    assert len(fs.entries()) == 32 and fh.times == 0
+    assert not fs.problems and not fs.unreadable
+    # what the walk cut short had said is not said twice
+    data = gzip.open(FIXTURES / "btrfs-snapper.img.gz").read()
+    fh = _Failing(data)
+    fs = BtrfsFS(fh)
+    before = fh.left
+    want = (len(fs.entries()), list(fs.problems))
+    reads = before - fh.left
+    assert len(want[1]) == 1
+    for left in range(reads):
+        fh = _Failing(data)
+        fs = BtrfsFS(fh)
+        fh.left, fh.times = left, 1
+        assert (len(fs.entries()), fs.problems) == want
+
+
+def test_contents_and_volume_facts_of_a_source_that_does_not_answer(no_waits):
+    from types import SimpleNamespace
+
+    from cdexp import volmeta
+    from cdexp.blob import RemoteError
+
+    fh = _Failing(_image())
+    fs = BtrfsFS(fh)
+    big = next(e for e in fs.entries() if e.path == "/big.bin")
+    fh.left = 0
+    with pytest.raises(RemoteError):
+        fs.open(big).read()
+    fh.error = lambda: OSError(5, "Input/output error")
+    with pytest.raises(BtrfsError, match="Input/output error"):
+        fs.open(big).read()
+
+    fh = _Failing(_kernel_image())
+    fs = BtrfsFS(fh)
+    fh.left = 0
+    with pytest.raises(RemoteError):
+        volmeta.read(SimpleNamespace(fs_type="btrfs", fs=fs, fh=fh, label="0", offset=0, size=len(_kernel_image())))
+
+
+def test_detection_of_a_source_that_does_not_answer_is_no_unreadable_volume(no_waits):
+    from cdexp.blob import RemoteError
+    from cdexp.disk import detect_filesystem
+
+    fh = _Failing(_image())
+    assert detect_filesystem(fh)[0] == "btrfs"
+    reads = (1 << 60) - fh.left
+    for left in range(reads - 25, reads):       # the last ones: is_btrfs and the reader itself
+        fh = _Failing(_image())
+        fh.left = left
+        with pytest.raises(RemoteError):
+            pytest.fail(f"after {left} reads: {detect_filesystem(fh)}, {getattr(fh, 'cdexp_unreadable', None)}")

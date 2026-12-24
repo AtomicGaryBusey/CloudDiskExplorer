@@ -645,7 +645,7 @@ def test_the_execution_command(tmp_path, monkeypatch):
     (tmp_path / "w7").mkdir()
     win7 = ops.run_execution(_session(tmp_path / "w7", monkeypatch, contents), types.SimpleNamespace(sources=["amcache"]),
                              lambda m: None)
-    assert list(win7.rows) == [] and win7.summary == {"amcache": 0, "problems": 0}       # the round 17 question
+    assert list(win7.rows) == [] and win7.summary == {"amcache": 0, "problems": 0, "no_rows": "not found"}    # round 17
     assert any("no Amcache.hve" in n and "RecentFileCache.bcf is here" in n for n in win7.notes)
     only = ops.run_execution(session, types.SimpleNamespace(sources=["shimcache"]), lambda m: None)
     assert {r["source"] for r in only.rows} == {"shimcache"} and set(only.summary) == {"shimcache", "problems"}

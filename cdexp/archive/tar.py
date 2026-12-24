@@ -359,6 +359,13 @@ class TarFS(ArchiveFS):
                                      " it may be from inside that member's contents")
             out.append(m)
         tar.members = []   # not kept twice
+        if self.wrapper and self.fh.cut:
+            self.problems.append(f"the {self.wrapper} data is cut short: it ends before its end mark, after {self.fh.size} "
+                                 f"bytes of the tar; members may be missing")
+        for m in out:
+            cut = self._cut(m)
+            if cut:
+                m.info["cut"] = cut
         if self._damaged > PROBLEMS_KEPT:
             self.problems.append(f"{self._damaged - PROBLEMS_KEPT} more damaged headers")
         if not out and self._damaged:
@@ -368,10 +375,25 @@ class TarFS(ArchiveFS):
             if m.hardlink and "_holds_data" not in m.info:   # its contents are the target's
                 target = targets.get(m.ref)
                 m.size = target.size if target is not None else 0
+                if target is not None and "cut" in target.info:
+                    m.info["cut"] = target.info["cut"]
         listed = getattr(self.fh, "listed", None)   # an indexed gzip stream saves its index now
         if listed is not None:
             listed()
         return out
+
+    def _cut(self, member: Member) -> str | None:
+        """What to say of a member whose data runs past the archive's end, or None. A compressed tar's end is asked
+        for only where it is cut: `cut` is known once it was listed, or a read came that far."""
+        if self.wrapper:
+            end = self.fh.size if self.fh.cut else None
+        else:
+            end = self.fh.seek(0, io.SEEK_END)
+        start = member.info.get("offset", member.info.get("stream_offset"))
+        stored = sum(n for _, n in member.info["_sparse"]) if "_sparse" in member.info else member.size
+        if end is None or start is None or start + stored <= end or (member.hardlink and "_holds_data" not in member.info):
+            return None
+        return f"only {max(0, end - start)} of its {stored} bytes are here: the archive ends inside it"
 
     def _damage(self, text: str) -> None:
         self._damaged += 1
@@ -483,7 +505,12 @@ class TarFS(ArchiveFS):
         return self._member(info)
 
     def _open(self, member: Member):
-        from ..optical import RunStream
+        from ..optical import RunStream as Runs
+
+        class RunStream(Runs):
+            @property
+            def cut(stream):        # asked when a read came to the end: a compressed tar's is known then
+                return self._cut(member)
 
         sparse = member.info.get("_sparse")
         start = member.info.get("offset", member.info.get("stream_offset"))
@@ -568,6 +595,10 @@ class SingleFS(ArchiveFS):
 
     def _scan(self) -> list[Member]:
         m = Member(stored=self.name, kind="file", size=self.stream.size, ref=1, mtime=self.header_mtime)
+        if self.stream.cut:
+            m.info["cut"] = (f"the {self.kind} data ends before its end mark: its first {m.size} bytes are here, and the "
+                             f"size of the whole is not known")
+            self.problems.append(f"cut short: {m.info['cut']}")
         m.info["method"] = self.kind
         self.fh.seek(0, io.SEEK_END)
         m.info["packed"] = self.fh.tell()
@@ -581,7 +612,9 @@ class SingleFS(ArchiveFS):
 
     def _open(self, member: Member):
         self.stream.seek(0)
-        return _View(self.stream)
+        view = _View(self.stream)
+        view.cut = member.info.get("cut")
+        return view
 
 
 class _View(io.RawIOBase):

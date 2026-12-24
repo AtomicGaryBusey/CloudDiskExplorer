@@ -200,7 +200,8 @@ def _in_4096(disk, entries: list, extended: list[int], usable: int) -> list[int]
     starts = [e["start"] for e, kind in entries if e["in"] == "MBR" and kind and e["start"] and e["size"]]
     here = {e["start"] for e, _ in entries}
     disk = soft(disk)
-    if any(known_at(disk, start, usable) or disk.missed(start, 4608) for start in here) or any(_record(disk, at, usable) for at in extended):
+    if any(known_at(disk, start, usable) or disk.missed(start, 4608) for start in here) or \
+            any(_record(disk, at, usable) for at in extended):
         return []
     found = [start * 8 for start in starts if start * 8 not in here and known_at(disk, start * 8, usable)]
     for at in extended:
