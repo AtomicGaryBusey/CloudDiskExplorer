@@ -107,9 +107,11 @@ async function saveReport(format: "md" | "json", dir: string | undefined, notify
     link.download = draft.name;
     link.click();
     URL.revokeObjectURL(link.href);
+    const noticed = (draft.warnings ?? []).map(printable).join("; ");
     notify(
-      draft.verifies ? `Draft report saved as ${draft.name}` : `Draft saved, but the record does NOT verify (see the draft)`,
-      draft.verifies ? "success" : "error",
+      (draft.verifies ? `Draft report saved as ${draft.name}` : `Draft saved, but the record does NOT verify (see the draft)`) +
+        (noticed && `. Before it is signed: ${noticed}.`),
+      draft.verifies && !noticed ? "success" : "error",
     );
   } catch (e) {
     notify(message(e), "error");

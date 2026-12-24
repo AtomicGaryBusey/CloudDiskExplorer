@@ -387,7 +387,8 @@ def test_an_export_records_sha384_beside_sha256_and_an_older_manifest_keeps_its_
         header = next(csv.reader(f))
         f.seek(0)
         rows = list(csv.DictReader(f))
-    assert header == files.MANIFEST_COLUMNS and header[-4:] == ["tool_version", "sha384", "clusters", "clusters_in_use"]
+    assert header == files.MANIFEST_COLUMNS
+    assert header[-5:] == ["tool_version", "sha384", "clusters", "clusters_in_use", "not_whole"]
     for row in rows:
         with open(row["output"], "rb") as f:
             data = f.read()

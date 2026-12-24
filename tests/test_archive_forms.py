@@ -1016,7 +1016,7 @@ def test_hashset_diff_and_cp_say_a_file_is_cut_short(tmp_path, capsysbinary, kin
 
     err = run("cp", cut, "/", "-r", "-o", tmp_path / "out")[1]
     assert f"note: {path}: CUT SHORT, not the whole file: the size and the hashes are of the {len(part)} bytes" in err
-    assert "warning: 1 of them cut short, not the whole file(s)" in err and "True" not in err
+    assert "warning: 1 of them not the whole file(s) copied from" in err and "True" not in err
     manifest = (tmp_path / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8")
     assert manifest.count("CUT SHORT") == 1 and digest in manifest and "True" not in manifest
     assert "cut short" not in run("cp", whole, "/", "-r", "-o", tmp_path / "out2")[1]
@@ -1061,11 +1061,11 @@ def test_the_gui_jobs_say_a_file_is_cut_short(server, tmp_path, kind):  # noqa: 
 
     job = run("cut", "export", {"paths": [path], "output": str(tmp_path / "out")})
     assert job["message"].startswith("Exported 1 of 1 file(s)") and job["errors"] == []
-    assert f"; 1 cut short, not the whole file(s) (first: {path}: CUT SHORT, not the whole file: " in job["message"]
+    assert f"; 1 not the whole file(s) copied from (first: {path}: cut short after {len(part)} bytes" in job["message"]
     said, = job["cut_short"]
     assert f"are of the {len(part)} bytes that are there" in said and "True" not in said
     job = run("whole", "export", {"paths": [path], "output": str(tmp_path / "out2")})
-    assert "cut_short" not in job and "cut short" not in job["message"]
+    assert "cut_short" not in job and "not_whole" not in job and "whole" not in job["message"]
 
     with pytest.raises((http.client.HTTPException, OSError)):       # broken off, as the whole file's download is
         server.request("GET", vol_url("cut", "0", "download", path=path, offset="0", length=str(len(part) + 1)))

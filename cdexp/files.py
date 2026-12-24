@@ -640,6 +640,11 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
     return RECOVERY_UNKNOWN
 
 
+def overwritten(recovery, what: str = "copy") -> str:
+    """deleted_clusters' answer where some of the clusters are known to be in use again, in words; "" for any other."""
+    return recovery_said(recovery, what) if isinstance(recovery, tuple) else ""
+
+
 def recovery_said(recovery, what: str = "copy") -> str:
     """deleted_clusters' answer in words, where what was read may be a later file's; "" where it need not be said."""
     if recovery is None or not isinstance(recovery, str) and not recovery[1]:
@@ -1178,6 +1183,18 @@ def _free_space(out) -> int | None:
         return None
 
 
+def _lost_nodes(volume, entry) -> str:
+    """Which bytes of a deleted JFFS2 file are in no node the flash still holds, so are zeros in a copy; "" for none
+    and for any other file (a hole of the file's own has a node, so it is not one of these)."""
+    if getattr(volume, "fs_type", None) != "jffs2" or not entry["deleted"] or entry["kind"] != "file":
+        return ""
+    try:
+        found = volume.fs.entry(entry["ref"])
+        return volume.fs._missing(found, found.ino).strip("; ") if found.ino else ""
+    except Exception:           # its contents were read: what is known of them stays, and `clusters` says "unknown"
+        return ""
+
+
 def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
     """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes.
 
@@ -1261,11 +1278,12 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
                       + (f"; {problem}" if problem else ""))
-    notes, cut = [], False
+    notes, cut, missing = [], False, []      # missing: why the copy is not the whole file
     try:
         copy(stream(volume, disk, entry, size=size, ads=ads))
     except CutShort as exc:
         cut = True
+        missing.append(str(exc))
         notes.append(f"CUT SHORT, not the whole file: the size and the hashes are of the {total} bytes that are there "
                      f"({exc})")
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
@@ -1290,6 +1308,10 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         if valid is not None and logical and valid < logical:
             notes.append(f"bytes {valid}-{logical} are past the valid data length and read as zeros, as on "
                          f"Windows (the clusters there may hold older data)")
+    lost = _lost_nodes(volume, entry) if not ads else ""
+    if lost:
+        notes.append(lost)
+        missing.append(lost)
     tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
     if tag == 0x80000017 and not ads:
         notes.append("WOF-compressed: decompressed")
@@ -1303,7 +1325,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut}
+            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut, "not_whole": "; ".join(missing)}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
@@ -1520,6 +1542,7 @@ def _directory_parts(root: Path, parts: list[str], anchor=None, windows: bool = 
 
 
 EXPORTED: dict[str, int] = {}     # manifest path -> rows written by this process since main() cleared it
+NOT_WHOLE: dict[str, int] = {}    # and of those, the copies that are not whole files
 
 # In a manifest row's notes when its `output` is the file's place in an output folder that was held open (an export
 # with output_identity): the names below that folder, with "/", never a path of the examiner's machine. A reader of
@@ -1528,12 +1551,47 @@ HELD_OUTPUT = "output is relative to the output folder held open"
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
                     "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes",
-                    "tool_version", "sha384", "clusters", "clusters_in_use"]
+                    "tool_version", "sha384", "clusters", "clusters_in_use", "not_whole"]
 # The columns a caller's row gives, in order (write_row fills tool_version itself, and sha384 from its keyword): new
 # columns go last, so a manifest an older build began keeps its own header and every row in it the same width.
 # SHA-384 beside SHA-256 (the post-quantum evidence review, 2026-12-11; the owner's go-ahead): never in place of it.
 # clusters and clusters_in_use: of a deleted file (deleted_clusters, 2026-12-23), from write_row's `recovery`.
+# not_whole: why the copy is not the whole file it was copied from, empty for every other (not_whole(), below).
 ROW_COLUMNS = MANIFEST_COLUMNS[:MANIFEST_COLUMNS.index("tool_version")]
+
+# What the notes of a manifest without the not_whole column say of a copy that is not the whole file: how each such
+# note begins, or the whole of it. The one list of them, for not_whole(). A new kind of note needs a line here
+# too: a manifest an older build began has no such column, whichever build adds the row.
+NOT_WHOLE_NOTES = (re.compile(r"CUT SHORT, not the whole file\b.*", re.DOTALL),
+                   re.compile(r"deleted: \d+ of its \d+ cluster\(s\) are in use again, so the copy most likely holds a "
+                              r"later file's bytes"),
+                   re.compile(r"\d+ of its \d+ bytes are in no node left \(.*", re.DOTALL))
+UNKNOWN_NOTE = "deleted: whether its clusters are in use again is not known"      # recovery_said of RECOVERY_UNKNOWN
+
+
+def not_whole(row: dict) -> str:
+    """Why a manifest row's copy is not the whole file it was copied from, or "" when nothing is known against it.
+    `row` is the row by column names. The not_whole column decides where the row has one, whatever its notes say: they
+    can quote names from the evidence. A row without one (an older build's manifest, or a row an older build added to a
+    newer one) is told by its notes (NOT_WHOLE_NOTES)."""
+    said = row.get("not_whole")
+    if said is not None:
+        return said.strip()
+    return "; ".join(note for note in (row.get("notes") or "").split("; ")
+                     if any(known.fullmatch(note) for known in NOT_WHOLE_NOTES))
+
+
+def not_known_whole(row: dict) -> str:
+    """Why it cannot be told whether a deleted file's copy holds that file's own bytes, or "": its clusters could not
+    be compared with those in use now, or the build that copied it did not compare them. Never of a copy known not to be
+    whole (not_whole), nor of one whose row has no copy."""
+    if (row.get("deleted") or "").strip().lower() not in ("1", "true") or not row.get("output") or not_whole(row):
+        return ""
+    if row.get("clusters") is not None:
+        return UNKNOWN_NOTE if row["clusters"] == RECOVERY_UNKNOWN else ""
+    if UNKNOWN_NOTE in (row.get("notes") or ""):
+        return UNKNOWN_NOTE
+    return "deleted: this manifest does not say whether its clusters were in use again"
 
 
 def open_manifest(path, anchor=None, sources=None):
@@ -1583,7 +1641,9 @@ def open_manifest(path, anchor=None, sources=None):
 
     key = str(Path(shown).resolve())
 
-    def write_row(row, sha384=None, recovery=None):
+    def write_row(row, sha384=None, recovery=None, not_whole=""):
+        """Write a row; the reason its copy is not the whole file it was copied from is returned ("" for any other):
+        `not_whole` (extract's), and what `recovery` says of a deleted file."""
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
         values = list(row)[:len(ROW_COLUMNS)]
         values += [""] * (len(ROW_COLUMNS) - len(values))
@@ -1593,6 +1653,10 @@ def open_manifest(path, anchor=None, sources=None):
             count, used = (recovery, recovery) if isinstance(recovery, str) else recovery
             cells.update(clusters=count, clusters_in_use=used)
             cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery)]))
+            not_whole = "; ".join(filter(None, [not_whole, overwritten(recovery)]))
+        cells["not_whole"] = not_whole
+        if not_whole:
+            NOT_WHOLE[key] = NOT_WHOLE.get(key, 0) + 1
         if "notes" in columns:
             from .blob import not_pinned_lines
 
@@ -1604,6 +1668,7 @@ def open_manifest(path, anchor=None, sources=None):
             if said:
                 cells["notes"] = f"{cells['notes']}; {said}" if cells["notes"] else said
         writer.writerow([_cell(cells.get(column, "")) for column in columns])
+        return not_whole
     return handle, write_row
 
 

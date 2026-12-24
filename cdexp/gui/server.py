@@ -1308,7 +1308,7 @@ class App:
             raise ApiError(500, f"the record was not read: {exc}", "record_failed") from None
         body = json.dumps(data, indent=1) if fmt == "json" else casereport.markdown(data)
         return {"format": fmt, "verifies": bool(data["record"]["verifies"]), "body": body + "\n",
-                "name": f"case-report.{fmt}"}
+                "name": f"case-report.{fmt}", "warnings": casereport.warnings(data)}
 
     def folders(self, query: dict) -> dict:
         """The folders inside one folder of this computer, for choosing a case folder: names only, never files or
@@ -1416,16 +1416,17 @@ class App:
             row = state.carved_entry(path, ref)
         if row is None:
             raise self._not_found(state, query.get("path"))
-        sha256 = None
+        sha256, doubt = None, ""
         if body.get("hash"):
             if row["kind"] != "file":
                 raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
             with fs_locked(state):
                 try:
                     sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                    doubt = files.recovery_said(files.deleted_clusters(state.open_volume(), row), "SHA-256")
                 except files.CutShort as exc:
                     raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
-        item = case.bookmark_item(name, label, fs_type, row, sha256)
+        item = case.bookmark_item(name, label, fs_type, row, sha256, doubt)
         return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
 
     def case_notes(self) -> list:
@@ -2734,7 +2735,8 @@ class Handler(BaseHTTPRequestHandler):
         from .. import case
 
         case.record_gui_job_end(cli.CONFIG, job.record, job.id, job.kind, job.status, job.message, job.started,
-                                job.finished, lambda message: print(cli._printable(message), file=sys.stderr))
+                                job.finished, lambda message: print(cli._printable(message), file=sys.stderr),
+                                exports=job.exports)
 
     def _record_reply(self) -> None:
         """This request's line, written before its reply is sent (a download's: before the end of its body). The
@@ -2807,6 +2809,7 @@ class Handler(BaseHTTPRequestHandler):
         self._authenticated = not public
         self._redeemed = None
         self._cut_sent = False              # _stream sent all there is of a file that is cut short, not the file
+        self._not_whole = ""                # why what is sent is not the whole file it is of, for the record's line
         self._sent = None                   # what _stream sent: its sha256, size and whether it ended
         self._start = self._job = None      # this request's "gui started" line, and the job it started
         self._parts = parts
@@ -3224,7 +3227,7 @@ class Handler(BaseHTTPRequestHandler):
                 told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
                 if getattr(self, "_view_headers", None):
                     # the viewer says so; a download is broken off there instead
-                    chunks = _up_to_the_cut(chunks, lambda: setattr(self, "_cut_sent", True))
+                    chunks = _up_to_the_cut(chunks, lambda: vars(self).update(_cut_sent=True, _not_whole=cut))
             try:
                 first = next(chunks, b"")
             except Exception as exc:
@@ -3234,6 +3237,7 @@ class Handler(BaseHTTPRequestHandler):
             recovery = files.deleted_clusters(volume, entry, stream, variant)
             if recovery is not None:        # a deleted file's bytes may be a later file's: said beside them
                 told["X-Cdexp-Recovery"] = recovery if isinstance(recovery, str) else "{} {}".format(*recovery)
+                self._not_whole = files.overwritten(recovery, "download")
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
@@ -3380,6 +3384,10 @@ class Handler(BaseHTTPRequestHandler):
         # What was sent, for the examination record's line (_record): its SHA-256 and size, and whether it ended
         # (complete False: the client went away or the read failed after the headers, so a copy is partial).
         digest, size, complete = hashlib.sha256(), 0, False
+
+        def sent() -> dict:
+            return {"sha256": digest.hexdigest(), "size": size, "complete": complete,
+                    **({"not_whole": self._not_whole} if self._not_whole else {})}
         try:
             for data in itertools.chain([first], chunks):
                 if data:
@@ -3389,7 +3397,7 @@ class Handler(BaseHTTPRequestHandler):
             complete = not self._cut_sent
             if chunked:
                 # every byte is sent; the line goes in the record before the chunk that tells the client so
-                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": complete}
+                self._sent = sent()
                 self._record_reply()
                 self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError):
@@ -3397,10 +3405,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             print(cli._printable(scrub(f"cdexp gui: {self.command} {urlsplit(self.path).path}: download cut short: "
                                        f"{type(exc).__name__}: {exc}")), file=sys.stderr)
+            if isinstance(exc, files.CutShort):
+                self._not_whole = str(exc)
             self._abort()
             return
         finally:
-            self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": complete}
+            self._sent = sent()
 
     def _abort(self):
         """Reset the connection (RST, not FIN), so the client cannot take what it has as the whole response."""

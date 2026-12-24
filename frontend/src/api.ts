@@ -553,6 +553,8 @@ export interface CaseNoteLine {
     size: number;
     deleted: boolean;
     sha256?: string;
+    /** Why the hash may not be the file's own: a deleted file whose clusters are in use again, or not known. */
+    sha256_note?: string;
   };
 }
 
@@ -635,7 +637,7 @@ export const api = {
   caseVerify: async (dir?: string) =>
     (await call<CaseCheck>("GET", "/api/case/verify" + (dir ? `?dir=${encodeURIComponent(dir)}` : ""))).data,
   caseReport: async (format: "md" | "json", dir?: string) =>
-    (await call<{ format: string; verifies: boolean; body: string; name: string }>(
+    (await call<{ format: string; verifies: boolean; body: string; name: string; warnings?: string[] }>(
       "GET", `/api/case/report?format=${format}` + (dir ? `&dir=${encodeURIComponent(dir)}` : ""))).data,
   folders: async (path?: string, hidden = false) => {
     const query = [path ? `path=${encodeURIComponent(path)}` : "", hidden ? "hidden=1" : ""].filter(Boolean).join("&");

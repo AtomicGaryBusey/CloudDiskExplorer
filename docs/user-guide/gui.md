@@ -821,7 +821,8 @@ and the other way round.
   - **Check the record…**: each line against the one before it, as `cdexp case verify` does, with the record's
     last hash;
   - **Draft report (Markdown)** / **(JSON)**: `cdexp case report`'s draft sections, saved by the browser where you
-    choose. It is a draft for you to complete, and says so;
+    choose. It is a draft for you to complete, and says so. Your exports here are listed and checked in it. When some
+    copies are not the whole files they were copied from, the message says how many, as the top of the draft does;
   - **Close the case…**: after it nothing is recorded until a case is open again. It shows the record's line count
     and **last hash**: put that in your notes, since a later rewrite of the record cannot match it. A job still
     running ends in that case's record all the same.

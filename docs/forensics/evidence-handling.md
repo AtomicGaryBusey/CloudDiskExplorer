@@ -68,6 +68,7 @@ HTTP request:
 | `notes` | What an examiner should know about the bytes written, empty otherwise: EFS ciphertext, data past the valid data length read as zeros, a WOF-compressed file decompressed, and similar. A manifest written by an older version without this column keeps its 16 columns when appended to |
 | `tool_version` | The exact build that wrote the row: version, commit, and `.dirty` if the code had changes on top of it. A manifest written before this column keeps its 17 columns when appended to |
 | `sha384` | SHA-384 computed in the same pass: a second modern hash beside SHA-256, never in place of it. A manifest written before this column keeps its 18 columns when appended to, and records none |
+| `not_whole` | Why the copy is not the whole file it was copied from (its archive is cut short inside it; a deleted file's clusters are in use again; bytes the flash no longer holds). Its hashes are then not the original file's. Empty when nothing says so |
 
 Output files are opened with exclusive creation, so a file is never overwritten.
 
