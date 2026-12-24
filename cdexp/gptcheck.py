@@ -100,18 +100,25 @@ def _sector0(disk) -> str | None:
     raw = _read(disk, 0, SECTOR)
     if len(raw) < SECTOR or raw[510:] != b"\x55\xaa":
         return None
+    from .bothways import boot_sector_name, described_is_there
+
     kinds = {raw[450 + 16 * i] for i in range(4)} - {0}
+    protects = any(raw[at] in (0, 0x80) and raw[at + 4] == PROTECTIVE and struct.unpack_from("<I", raw, at + 8)[0] <= 1
+                   for at in range(446, 510, 16))
+    if PROTECTIVE in kinds and not protects and boot_sector_name(raw) and described_is_there(disk, raw, disk.size):
+        return "mbr"                    # a file system's boot code with that byte in it protects nothing
     return "protective" if PROTECTIVE in kinds else "mbr" if kinds else None
 
 
-def check(disk, sizes=(SECTOR, 4096), usable: int | None = None) -> Checked:
+def check(disk, sizes=(SECTOR, 4096), usable: int | None = None, ignore_sector0: bool = False) -> Checked:
     """Both copies of the disk's GPT, its LBAs of one of `sizes` bytes (the first at which a copy is found). `usable`:
-    where the disk ends, before a fixed VHD's footer. The backup is read only when the primary does not pass."""
+    where the disk ends, before a fixed VHD's footer. `ignore_sector0`: look for the backup whatever sector 0 says.
+    The backup is read only when the primary does not pass."""
     from .unread import soft
 
     disk = soft(disk)
     size = disk.size if usable is None else usable
-    sector0 = _sector0(disk)
+    sector0 = None if ignore_sector0 else _sector0(disk)
     primary = next((t for t in (_table(disk, s, s, size) for s in sizes) if t is not None), None)
     if primary is not None and not primary.problems:
         return Checked(sector0, primary, None)

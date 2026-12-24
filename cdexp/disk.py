@@ -926,7 +926,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         label = disklabel.in_sector_0(seen, usable) if whole.description.startswith("whole disk") else None
         whole.description += "".join(f" ({n})" for n in (*rest.notes, label) if n)
         whole.aside = ((whole.offset, whole.size) == (0, usable) and any(not part.aside for part in rest.parts)
-                       and not partsaid.known_at(seen, 0, usable))
+                       and not partsaid.holds_a_volume(seen, usable))
     for i, part in enumerate(rest.parts, first):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"

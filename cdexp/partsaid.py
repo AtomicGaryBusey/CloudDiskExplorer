@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from uuid import UUID
 
-from . import disklabel, gptcheck, parttable
+from . import bothways, disklabel, gptcheck, parttable
 from .bounded import Capped, Distinct
 from .unread import soft
 
@@ -84,21 +84,63 @@ def _read(disk, partitions, parts, copies, sector, usable, notes) -> list:
     disk.seek(0)
     head = disk.read(SECTOR)
     table = copies.backup or copies.primary
+    name = bothways.boot_sector_name(head) if head[510:512] == b"\x55\xaa" else None
     if table is not None and (copies.sector0 == "protective" or (copies.sector0 is None and parts)):
         wanted = _gpt(disk, table, parts)
-    elif head[510:512] == b"\x55\xaa" and not _boot_sector(head):
+        if name and not parts and wanted:
+            notes.add(_both(name, _starts_the_disk(disk, head, usable), "a GPT's protective MBR"))
+    elif name and not parts and copies.sector0 is not None:
+        wanted = _behind_a_name(disk, head, name, copies, sector, usable, notes)
+    elif head[510:512] == b"\x55\xaa" and not name:
         wanted = _mbr(disk, head, parts, sector, usable, notes)
     else:
         wanted = []
     return _slices(disk, partitions, parts, wanted, sector, usable)
 
 
-def _boot_sector(head: bytes) -> bool:
-    """Whether sector 0 is a file system's, as disk.volumes takes it."""
-    from .disk import _VBR_MARKS
+def _both(name: str, there: bool | None, table: str) -> str:
+    return (f"sector 0 reads both ways: as {name} boot sector"
+            + ("" if there else ", whose file system is not where it says," if there is False else
+               ", whose file system is where the disk could not be read,")
+            + f" and as {table}, whose partitions are listed after this volume")
 
-    return any(mark in head[3:11] for mark in _VBR_MARKS) or head[18:38] == b"Hit Esc for .altboot" \
-        or head[168:174] == b"\r\nQNX "
+
+def _behind_a_name(disk, head: bytes, name: str, copies, sector: int, usable: int, notes: Capped) -> list:
+    """The partitions of a sector 0 that carries a file system's name, where they are some (bothways.py)."""
+    there, wanted = _starts_the_disk(disk, head, usable), []
+    found = gptcheck.check(disk, (sector,), usable, ignore_sector0=True)
+    table = found.backup or (found.primary if found.primary and not found.primary.problems else None)
+    listed = _gpt(disk, table, []) if table is not None else []
+    if listed and there is not False:           # no entry of sector 0 protects it: from before, or hidden so
+        notes.add(f"a GPT at byte {table.offset} lists {len(listed)} partitions, "
+                  + ("most likely from before this file system" if there else "and whether a file system starts the "
+                     "disk could not be read") + f": at:OFFSET opens one, the first starts at byte {listed[0].offset}")
+    elif listed:
+        notes.add(f"sector 0 reads as {name} boot sector, whose file system is not where it says; the partitions of "
+                  f"the GPT at byte {table.offset} are listed after this volume")
+        wanted = listed
+
+    def known(at: int) -> str | None:
+        return known_at(disk, at, usable)
+
+    verdict = bothways.entries_are_partitions(disk, head, usable, sector, known, there)
+    if verdict:
+        notes.add(_both(name, there, "a partition table"))
+        places = {(p.offset, p.size) for p in wanted}
+        return wanted + [p for p in _mbr(disk, head, [], sector, usable, notes, strict=True)
+                         if (p.offset, p.size) not in places]
+    entries = [e for e in parttable._mbr_entries(head) if bothways.sound(e, usable // sector)]
+    if verdict is None:
+        unread = any(getattr(disk, "missed", lambda *_: False)(e[2] * sector, MARKS_END) for e in entries)
+        notes.add("sector 0 also reads as a partition table, but nothing known starts where its entries do"
+                  + (" (not all of it could be read)" if unread else "") + ": "
+                  + ", ".join(f"at:{first * sector}" for _, _, first, _ in entries))
+        if sector == SECTOR and not getattr(disk, "logical_sector", None):
+            try_at = [first * 4096 for _, _, first, _ in entries if known(first * 4096)]
+            if try_at:
+                notes.add("counted in 4096-byte sectors, a known file system does: try "
+                          + ", ".join(f"at:{at}" for at in try_at))
+    return wanted
 
 
 def _gpt(disk, table, parts: list) -> list:
@@ -131,8 +173,10 @@ def _name(raw: bytes) -> str:
     return raw[56:128].decode("utf-16-le", "ignore").split("\0")[0].strip("\uffff")
 
 
-def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped) -> list:
-    """What of an MBR and its extended partitions is not in `parts`."""
+def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped,
+         strict: bool = False) -> list:
+    """What of an MBR and its extended partitions is not in `parts`. `strict`: sector 0 may be code, so an entry of it
+    that makes no sense is named, not listed."""
     out: dict = {"scheme": None, "entries": [], "notes": []}
     parttable.walk(disk, head, usable, out, sector)
     entries = [(e, int(e["type"], 16)) for e in out["entries"] if not e["extended"]]
@@ -170,6 +214,10 @@ def _mbr(disk, head: bytes, parts: list, sector: int, usable: int, notes: Capped
             if start:
                 notes.add(f"an entry of type {entry['type']} ({entry['in']}, slot {entry['slot']}) has no sectors: "
                           f"it starts at byte {start}")
+            continue
+        if strict and entry["in"] == "MBR" and ("boot_flag" in entry or not 0 < start < usable):
+            notes.add(f"an entry of type {entry['type']} (MBR, slot {entry['slot']}) makes no sense as a partition: "
+                      f"{size} bytes at byte {start}, boot flag {entry.get('boot_flag', '0x00 or 0x80')}")
             continue
         part = next((p for p in left if (p.offset, p.size) == (start, size)), None)
         if part is not None:
@@ -320,16 +368,38 @@ MARKS = ((0, b"XFSB"), (0, b"LUKS\xba\xbe"), (0, b"hsqs"), (3, b"NTFS    "), (3,
          (1024, b"HX\0"), (1024, b"BD"), (1024, b"\x10\x20\xf5\xf2"), (1024, b"\xe2\xe1\xf5\xe0"), (1080, b"\x53\xef"),
          (4086, b"SWAPSPACE2"), (4096, b"\xfc\x4e\x2b\xa9"), (8192 + 1372, b"\x54\x19\x01\x00"),
          (16384, b"\x01\x01\0\0"), (65536 + 64, b"_BHRfS_M"), (65536 + 1372, b"\x19\x01\x54\x19"))
+# Those that are not a name in a boot sector, which says nothing of what follows it
+NOT_NAMES = tuple(m for m in MARKS if m[0] not in (3, 0x36, 0x52))
+MARKS_END = 65536 + 1376
 
 
-def known_at(disk, offset: int, usable: int) -> str | None:
+def known_at(disk, offset: int, usable: int, marks: tuple = MARKS) -> str | None:
     """Whether a file system or container cdexp knows by its mark starts at byte `offset`: its mark, or None."""
     for at, length in ((0, 4608), (8192 + 1372, 4), (16384, 4), (65536 + 64, 1312)):
         if not 0 <= offset + at < usable:
             break
         disk.seek(offset + at)
         data = disk.read(length)
-        for place, mark in MARKS:
+        for place, mark in marks:
             if at <= place and data[place - at:place - at + len(mark)] == mark:
                 return mark.decode("latin-1")
     return None
+
+
+def holds_a_volume(disk, usable: int) -> bool:
+    """Whether a file system starts the disk itself: by its mark, and where that is a boot sector's name, which anyone
+    can write, by what the sector describes too."""
+    disk.seek(0)
+    head = disk.read(SECTOR)
+    if bothways.boot_sector_name(head):
+        return _starts_the_disk(disk, head, usable) is not False
+    return known_at(disk, 0, usable) is not None
+
+
+def _starts_the_disk(disk, head: bytes, usable: int) -> bool | None:
+    """Whether a file system starts the disk whose sector 0 carries the name of one: the one it describes, or one with
+    its mark elsewhere (SYSLINUX's boot code in front of an ext4). None where a place that would tell cannot be read."""
+    there = bothways.described_is_there(disk, head, usable)
+    if there or known_at(disk, 0, usable, NOT_NAMES) is not None:
+        return True
+    return None if there is None or getattr(disk, "missed", lambda *_: False)(0, MARKS_END) else False
