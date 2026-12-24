@@ -196,6 +196,9 @@ CHANGELOG.md.
 missing, 0 warnings), and the server names both commits. To go back, on every machine: `stable-20261223c` with
 `mcp-stable-20261223b`.
 
+**Deployed** the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server
+names both commits, and a test export matched its hash.
+
 ### stable-20261223c: a5077c8c (named 2026-12-23, tag object `1591b684`)
 
 The twenty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19: earlier builds leave
