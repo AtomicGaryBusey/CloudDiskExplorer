@@ -18,7 +18,8 @@ word) is the worst result, then `MISSED`; `WARNED` and `REFUSED` say what was sa
 `voldamage.py` has the `damage-*` cases: superblocks, metadata and headers with wrong checksums, failed members, mirror
 halves used apart, arrays not shut down cleanly, bad sectors. There the question is what Linux does (start it, give
 errors for some blocks, or not start it): both are read 4 KiB at a time, and `SILENT` is cdexp reading other bytes, or a
-volume that Linux does not start, without a word about it.
+volume that Linux does not start, without a word about it. Several disks are given in both orders, and each disk is
+listed alone. `damage-lvm-*` also changes the metadata text itself (`retext`): numbers, flags, names, extents.
 
 The file system comparison (run.py, on its own branch when this was written) has its own root file system and guest;
 the two share no file. To join them: one root script with both package lists, and `vm.py`'s boot in place of `boot()`.

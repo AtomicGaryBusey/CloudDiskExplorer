@@ -546,13 +546,18 @@ A logical volume in one piece gets an absolute disk offset, so the metadata pref
 segments, thin volumes and their snapshots, classic snapshots, mirrors, RAID volumes (every type `lvcreate` makes), and
 volumes behind a cache or a write cache, whose newer blocks are read from it. Each is read as Linux would read it; what
 that needs saying of (an image of a RAID that is stale and left out, a volume caught in a `pvmove`) is in its
-description. A volume that cannot be read (VDO, a snapshot whose store ran out, a physical volume that is not on this
-disk) is listed with the reason.
+description. So is what Linux itself would not use: a thin pool that is not at the group's transaction, metadata that
+contradicts itself, a disk that the group has as missing. A volume that cannot be read (VDO, a snapshot whose store ran
+out, a RAID stopped halfway through a reshape, a physical volume that is not on this disk) is listed with the reason. In
+one with an `error` segment (what `vgreduce --removemissing` leaves of a lost disk) only the reads of that part fail.
 
 A volume group on several disks or partitions is opened by naming them, in any order: `vg:DISK1+DISK2#VG/LV`. The
 newest metadata on any of them counts, as in Linux: a disk that was away while the group was changed holds an old copy.
+Where two disks have different metadata with the same number, each was changed without the other: `vg:` refuses to choose,
+and says which disks disagree.
 Two different groups can have the same name (two installations, a system made anew on another disk): then the name is
-refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`.
+refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`. Without `#VG/LV` the only volume that
+opens is taken, and those that did not are named.
 
 A LUKS2 volume has two copies of its header. Where the first is written over, cleared or cannot be read, and there is no
 file system on the volume, Cloud Disk Explorer looks for the second (16 KiB to 4 MiB from the volume's start), whose place,
