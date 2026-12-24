@@ -302,7 +302,7 @@ class ArchiveFS:
         if self._targets is None:
             targets: dict[int, Member] = {}
             last: dict[tuple, Member] = {}
-            waiting: dict[tuple, list[int]] = {}
+            waiting: dict[tuple, list[Member]] = {}
             for m in self.members() if members is None else members:
                 if m.kind == "dir":
                     continue
@@ -310,13 +310,15 @@ class ArchiveFS:
                 if m.hardlink and m.link is not None:
                     named = tuple(split_name(m.link, m.backslash)[0])
                     if named not in last:
-                        waiting.setdefault(named, []).append(m.ref)
+                        waiting.setdefault(named, []).append(m)
                         continue
                     targets[m.ref] = last[own] = last[named]
                 else:
                     last[own] = m
-                    for ref in waiting.pop(own, ()):
-                        targets[ref] = m
+                    for link in waiting.pop(own, ()):
+                        targets[link.ref] = m
+                        link.info.setdefault("note", "the member this hard link names is stored after it: extraction "
+                                                     "in order would not find it")
             self._targets = targets
         return self._targets
 

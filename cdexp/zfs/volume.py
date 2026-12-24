@@ -23,6 +23,7 @@ import struct
 from dataclasses import dataclass
 
 from .. import bounded
+from ..unread import answered, soft
 from . import blkptr, dmu, dsl, label, nvlist, zpl
 from ..names import escape_component
 
@@ -68,6 +69,7 @@ def _size(fh) -> int:
 def looks_like_zfs(fh) -> bool:
     """Whether label 0 or 1 ends its configuration with ZFS's embedded-checksum magic: one 8-byte read each, so a
     volume that is not ZFS costs next to nothing. A pool is then read in full, checksums and all."""
+    fh = soft(fh)
     try:
         size = _size(fh)
         if size < 4 * label.LABEL_SIZE:
@@ -93,6 +95,7 @@ def _members(fh) -> list:
     return []
 
 
+@answered()
 def open_pool(spec: str, resolve, open_disk, cache_dir=None):
     """Open ``zpool:DISK+DISK[+...]``: the disks of one pool, by saved name, URL or path. The first disk is the
     source listed; every given disk's ZFS partitions go with it, for a RAID-Z vdev to be read across them."""
@@ -151,7 +154,7 @@ class Pool:
         self.problems: list[str] = []
         self.read_at = _reader(fh)
         try:
-            self.labels = label.read(self.read_at, _size(fh))
+            self.labels = label.read(_reader(soft(fh)), _size(fh))     # each label is checked: a damaged one is left out
         except ERRORS as exc:
             raise ZfsError(f"its labels not read: {exc}") from None
         self.problems += self.labels.problems
@@ -195,7 +198,7 @@ class Pool:
         if tops > 1 or tree.get("type") not in LEAF_TYPES:
             for member in _members(fh):
                 try:
-                    theirs = label.read(_reader(member), _size(member)).config
+                    theirs = label.read(_reader(soft(member)), _size(member)).config
                 except ERRORS:
                     continue
                 if theirs.get("pool_guid") != config.get("pool_guid"):

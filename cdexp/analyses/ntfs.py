@@ -82,8 +82,13 @@ def run_journal(session, opts, log) -> Result:
         raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
                          "system volumes, not always for data volumes) or it was deleted (fsutil usn "
                          "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
-    live = dict(session.index.db.execute(
-        "SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"))
+    from ..index import ref_paths
+
+    # ReFS, exact refs: a folder whose ID is past 2^63 was a float key here, so its records lost their paths (an MFT
+    # segment never passes 2^48)
+    where = "deleted = 0 AND kind = 'dir' AND ref IS NOT NULL"
+    live = ref_paths(session.index.db, where) if refs else dict(session.index.db.execute(
+        f"SELECT ref, path FROM entries WHERE {where}"))
     paths = journal.RefsPaths(live) if refs else journal.Paths(session.volume.fs, live)
     reader = journal.read_refs if refs else journal.read
     show = (lambda ref: f"{ref[0]:#x}:{ref[1]:#x}") if refs else (lambda ref: f"{ref[0]}-{ref[1]}")
@@ -715,9 +720,11 @@ def run_mlog(session, opts, log) -> Result:
     from ..refs import require_log
 
     require_log(session.volume.fs)
+    from ..index import ref_paths
+
     paths = {0x600: ""}
-    for ref, path in session.index.db.execute(
-            "SELECT ref, path FROM entries WHERE kind = 'dir' AND deleted = 0 AND ref IS NOT NULL"):
+    # exact refs: one crafted folder ID past 2^63 was a float here, and `ref >> 32` ended the whole analysis
+    for ref, path in ref_paths(session.index.db, "kind = 'dir' AND deleted = 0 AND ref IS NOT NULL").items():
         if path != "/":
             paths[ref >> 32] = path
     log("reading the metadata log")
@@ -792,15 +799,31 @@ def run_logfile(session, opts, log) -> Result:
     # What the log says each MFT record is called: (parent, name), learned in LSN order. A deallocated record
     # forgets its name, so a record used again later is never shown with the earlier file's path.
     names: dict[int, tuple[int, str]] = {}
+    # The LSN from which each record's present folder can be the one an operation acts in: the record's last
+    # initialization in the log (from the start of its transaction, as Windows logs a new file's index entry just
+    # before its record's initialization) or its last deallocation, where the initialization is no longer in the
+    # log. Before it, the record held another file, and the folder that has it now is not that file's.
+    started: dict[int, int] = {}
+    present_from: dict[int, int] = {}
+    for op in ops:
+        started.setdefault(op.transaction, op.lsn)
+        if op.record is not None and op.redo == "InitializeFileRecordSegment":
+            present_from[op.record] = started[op.transaction]
+        elif op.record is not None and op.redo == "DeallocateFileRecordSegment":
+            present_from[op.record] = op.lsn + 1
+        if op.redo == "ForgetTransaction":
+            started.pop(op.transaction, None)
 
-    def directory(segment: int, depth: int = 0) -> str | None:
+    def directory(segment: int, lsn: int, depth: int = 0) -> str | None:
         if segment == 5:
             return ""
         if segment in names and depth < 64:
             parent, name = names[segment]
-            above = directory(parent, depth + 1)
+            above = directory(parent, lsn, depth + 1)
             if above is not None:
                 return f"{above}/{name}"
+        if lsn < present_from.get(segment, lsn):
+            return None                                  # another file had the record then: @SEGMENT/...
         path = live_dirs.get(segment)
         return None if path is None else ("" if path == "/" else path)
 
@@ -819,9 +842,9 @@ def run_logfile(session, opts, log) -> Result:
             path = ""
             if op.record is not None and op.record in names:
                 parent, name = names[op.record]
-                above = directory(parent)
+                above = directory(parent, op.lsn)
                 if op.namespace == logfile.DOS_NAMESPACE and op.name and op.parent is not None:
-                    parent, name, above = op.parent, op.name, directory(op.parent)   # this row's own 8.3 entry
+                    parent, name, above = op.parent, op.name, directory(op.parent, op.lsn)   # this row's own 8.3 entry
                 path = f"{above}/{name}" if above is not None else f"@{parent}/{name}"
             if op.redo == "DeallocateFileRecordSegment" and op.record is not None:
                 names.pop(op.record, None)

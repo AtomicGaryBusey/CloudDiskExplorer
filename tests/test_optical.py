@@ -544,3 +544,54 @@ def test_a_udf_time_is_exact_to_its_microsecond():
     ts.tz = 60                                                    # +01:00: the same instant written an hour later
     ts.hour = 7
     assert optical._udf_time(ts) == 577_090_037_596_853_000
+
+
+def _hashed(path, tmp_path, label="0"):
+    """({path: (size, contents or the error)}, the reader's problems) of an image's tree."""
+    disk, volume, idx = _open(path, label, tmp_path)
+    found = {}
+    for row in idx.db.execute("SELECT * FROM entries WHERE kind = 'file'"):
+        try:
+            found[row["path"]] = row["size"], b"".join(files.stream(volume, disk, row))
+        except Exception as exc:
+            found[row["path"]] = row["size"], str(exc)
+    problems = list(volume.fs.problems)
+    idx.db.close()
+    disk.close()
+    return found, problems
+
+
+@pytest.mark.parametrize("label", ["0", "0:joliet", "0:iso9660"])
+def test_a_file_past_the_end_of_a_cut_image_keeps_its_size_and_is_not_read_short(images, label, tmp_path):
+    (tmp_path / "a").mkdir()
+    whole, none = _hashed(images["xorriso"], tmp_path / "a", label)
+    big = next(p for p in whole if p.lower() == "/random.bin")
+    data = images["xorriso"].read_bytes()
+    at = data.index(whole[big][1])
+    cut = tmp_path / "cut.iso"
+    cut.write_bytes(data[:at + 100_000])
+    (tmp_path / "b").mkdir()
+    found, problems = _hashed(cut, tmp_path / "b", label)
+    assert none == [] and {p: n for p, (n, _) in found.items()} == {p: n for p, (n, _) in whole.items()}
+    past = {p for p, (n, _) in whole.items() if p == big or "nested" in p.lower() or "rocket" in p.lower()}
+    assert len(past) == 3 and all(isinstance(found[p][1], str) and "image ends" in found[p][1] for p in past), found
+    assert all(found[p] == whole[p] for p in set(whole) - past)
+    assert any(p.startswith("3 file(s) run past the end of the image") for p in problems)
+    built = index.open_index(tmp_path / "b" / f"{label.replace(':', '_')}.db")
+    assert built.complete
+    built.db.execute("DELETE FROM meta WHERE key = 'optical_reader'")       # an earlier version's index
+    assert not built.complete
+    built.db.close()
+
+
+def test_a_name_with_a_version_that_is_no_number_does_not_close_the_disc(images, tmp_path):
+    """macOS's hdiutil makehybrid writes a file named "7;e.gz" with a ";" of its own: "invalid literal for int()", and
+    no tree of the disc could be read."""
+    data = images["xorriso"].read_bytes()
+    assert b"RANDOM.BIN;1" in data
+    odd = tmp_path / "odd.iso"
+    odd.write_bytes(data.replace(b"RANDOM.BIN;1", b"RANDOM.BIN;X"))
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    names, _ = _hashed(odd, tmp_path / "a", "0:iso9660")
+    assert "/RANDOM.BIN;X" in names and names["/RANDOM.BIN;X"][0] == 204803
+    assert _hashed(odd, tmp_path / "b")[0]["/random.bin"][1] == names["/RANDOM.BIN;X"][1]
