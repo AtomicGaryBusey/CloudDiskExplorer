@@ -30,7 +30,7 @@ from ..ewf import EwfDisk
 from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, detect_filesystem, encryption_of, holds_note,
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
-from ..index import SCHEMA, Index, other_kind, row_factory
+from ..index import SCHEMA, Index, meta_problems, other_kind, row_factory
 from .. import seeking
 from ..winpath import sqlite_path, sqlite_uri
 

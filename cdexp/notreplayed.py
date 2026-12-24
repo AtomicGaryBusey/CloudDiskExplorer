@@ -142,12 +142,16 @@ def _xfs(fs) -> Pending:
         return fs.fh.read(length)
 
     log = L.Log(read_log, size, bytes(sb.sb_uuid), notes)
-    newest = _newest(log)
+    newest, goes_on = _newest(log)
     if newest is None:
-        return Pending("unknown", "no record of this file system in its log")
+        return Pending("unknown", "no whole record of this file system in its log")
     if L.unmounted(log, newest):
-        return Pending()
+        # an unmount record is the end of a log only where nothing newer was begun after it
+        return Pending("unknown", "its newest records are damaged") if goes_on else Pending()
     found = Pending("pending")
+    if goes_on:
+        found.damaged.append("the log goes on after its newest whole record, with what was written in part or is "
+                             "damaged")
     tail, behind = newest.tail & 0xFFFFFFFF, newest.lsn - newest.tail
     if newest.tail > newest.lsn or tail >= log.blocks or behind >> 32 > 1:
         return Pending("unknown", f"its newest record gives a tail ({L.lsn_text(newest.tail >> 32, tail)}) that "
@@ -180,7 +184,7 @@ def _ring(start: int, count: int, blocks: int) -> list[tuple[int, int]]:
 
 
 def _newest(log):
-    """The log's newest whole record. The first word of every block is the cycle it was written in (a header's is its
+    """(the log's newest whole record or None, whether the log goes on after it). The first word of every block is the cycle it was written in (a header's is its
     second), so the place where it steps down is found by halving, as Linux does, and only what lies around it is
     read: a log can be 2 GiB, on a disk far away. The whole log is read where that finds no record."""
     def cycle(block):
@@ -190,7 +194,7 @@ def _newest(log):
 
     low, high = 0, log.blocks - 1
     if log.blocks < 2:
-        return None
+        return None, False
     first = cycle(low)
     if cycle(high) != first:
         while high - low > 1:
@@ -211,11 +215,12 @@ def _newest(log):
                 recs.append(rec)
                 if len(recs) >= 4 * MAX_TORN:
                     recs = sorted(recs, key=lambda r: -r.lsn)[:MAX_TORN]
-        for rec in sorted(recs, key=lambda r: -r.lsn)[:MAX_TORN]:
+        for n, rec in enumerate(sorted(recs, key=lambda r: -r.lsn)[:MAX_TORN]):
             log.load(rec)
             if rec.state in ("checksum good", "no checksum"):       # one written in part is not there to Linux either
-                return rec
-    return None
+                end = (rec.block + rec.xheads + rec.nblocks) % log.blocks
+                return rec, n > 0 or cycle(end) == rec.cycle + (end <= rec.block)
+    return None, False
 
 
 class _XfsState:
