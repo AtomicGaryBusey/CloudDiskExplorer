@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import argparse
 import collections
+import errno
+import io
 import itertools
 import json
 import multiprocessing
@@ -30,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent.parent))
 import volcases  # noqa: E402
+import voldamage  # noqa: E402, F401 (more cases)
 
 BLOCK = 1 << 20
 
@@ -39,7 +42,7 @@ def boot(build: Path, work: Path, names: list[str], seed: int, limit: int = 1500
         tmp = Path(tmp)
         (tmp / "job.json").write_text(json.dumps({"now": time.time(), "cases": [{"name": n, "seed": seed} for n in names]}))
         with tarfile.open(tmp / "job.tar", "w") as tar:
-            for path in (HERE / "volguest.py", HERE / "volcases.py", tmp / "job.json"):
+            for path in (HERE / "volguest.py", HERE / "volcases.py", HERE / "voldamage.py", tmp / "job.json"):
                 tar.add(path, arcname=path.name)
         out = tmp / "out.raw"
         with open(out, "wb") as f:
@@ -175,6 +178,9 @@ def compare(folder: Path) -> Report:
     name = case["case"]
     paths = [str(folder / d) for d in case["disks"]]
     info = case["info"]
+    if name.startswith("damage-"):
+        compare_damage(report, case, paths)
+        return report
     if name.startswith("lvm-") or name.startswith("stack-lvm") or name in ("stack-luks-on-lvm", "stack-md-on-lvm"):
         compare_lvm(report, case, paths)
         return report
@@ -301,6 +307,71 @@ def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
     if name == "stack-md-on-lvm":
         report.compare("md on lvm", *next(((vol.fh, vol.size) for _, vol in listed if vol.label.endswith(":md")),
                                           (None, 0)), folder / "v0.img")
+
+
+class Holed(io.FileIO):
+    """An image with 8 sectors that cannot be read, as the VM's dm-error target gives them."""
+
+    def __init__(self, path: str, bad: int):
+        super().__init__(path)
+        self.bad, self.size = bad, Path(path).stat().st_size
+
+    def read(self, n: int = -1) -> bytes:
+        at = self.tell()
+        end = self.size if n < 0 else min(self.size, at + n)
+        if at < self.bad + 4096 and self.bad < end:
+            raise OSError(errno.EIO, "Input/output error")
+        return super().read(n)
+
+
+def compare_damage(report: Report, case: dict, paths: list[str]) -> None:
+    """voldamage.py's cases, 4 KiB at a time, with where each of the two gives an error. What Linux does not start or
+    gives other bytes for has to come with words; SILENT is what comes without."""
+    from cdexp import cli
+    from cdexp.disk import detect_encryption, unlock, volumes
+
+    info, layer = case["info"], case["case"].split("-")[1]
+    given = "+".join(paths[n] for n in info.get("given", range(len(paths))))
+    made = {v["name"]: v for v in case["volumes"]}
+    for name in info["linux"]:
+        report.checked += 1
+        try:
+            if layer == "luks":
+                disk = Holed(paths[0], info["bad"]) if "bad" in info else cli.open_any(paths[0])
+                volume, = volumes(disk, detect=False)
+                volume.encryption = detect_encryption(volume.fh)
+                key = volcases.PASS if name in ("plain", "key 0") else "another 2"
+                unlock(volume, {"passphrase": key})
+                fh, said = volume.fh, [volume.description] if "bad" in info or "header" in volume.description else []
+            else:
+                fh = cli.open_any(f"md:{given}" if layer == "md" else f"vg:{given}#{name}")
+                said = fh.said
+        except (SystemExit, Exception) as exc:
+            text = f"{exc}"[:400].replace(str(report.folder), "")
+            report.add("REFUSED" if name in made else "ok", name, text if name in made else f"neither opens it: {text}")
+            continue
+        size = getattr(fh, "size", 0) or 0
+        want = (report.folder / made[name]["file"]).read_bytes() if name in made else b""
+        errors = set(info["errors"][name]) if name in made else set()
+        count = collections.Counter()
+        for at in range(0, max(size, len(want)), 4096):
+            try:
+                fh.seek(at)
+                got = fh.read(4096)
+            except OSError:
+                got = None
+            if name not in made:
+                count["an error" if got is None else "read"] += 1
+            elif at in errors or got is None:
+                count["an error in both" if at in errors and got is None else
+                      "an error in Linux only" if at in errors else "an error in cdexp only"] += 1
+            else:
+                count["alike" if got == want[at:at + 4096] else "other bytes"] += 1
+        text = ", ".join(f"{n} blocks {what}" for what, n in count.items()) + f"; cdexp says: {'; '.join(said) or 'nothing'}"
+        alike = name in made and set(count) <= {"alike", "an error in both"}
+        report.add("ok" if alike else "WARNED" if said or set(count) <= {"alike", "an error in both", "an error",
+                                                                         "an error in cdexp only"} else "SILENT",
+                   name, ("" if name in made else "Linux does not start it: ") + text)
 
 
 def judge(job: tuple) -> tuple:

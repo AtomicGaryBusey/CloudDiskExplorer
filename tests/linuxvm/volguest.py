@@ -186,6 +186,7 @@ def main() -> None:
                    "dm-delay"):
         subprocess.run(["modprobe", module], capture_output=True)
     import volcases
+    import voldamage  # noqa: F401 (more cases)
 
     with open(sys.argv[2], "r+b", buffering=1 << 20) as out:
         for case in job["cases"]:
