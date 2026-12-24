@@ -948,7 +948,7 @@ F2FS_DELETED_COLUMNS = ["path", "name", "kind", "size", "state", "node_id", "par
                         "file_type", "type_mismatch", "sha256"]
 
 
-REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "transaction",
+REISERFS_DELETED_COLUMNS = ["path", "name", "kind", "size", "object", "parent_object", "name_note", "transaction",
                             "journal_block", "leaf_block", "modified", "changed", "accessed", "data", "data_runs", "unread_bytes",
                             "data_map", "runs_complete", "live_overlap", "reused_by", "file_type", "type_mismatch",
                             "sha256", "found_in"]

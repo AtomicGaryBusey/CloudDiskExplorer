@@ -5869,7 +5869,7 @@ lists every file and folder whose stat data a logged leaf holds and the live tre
 its name and folder from a logged directory entry, its times, and the data its logged items name (a direct item's
 bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`, `reused_by`). The journal
 is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
-`object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
+`object` and `parent_object` (dir_id/objectid keys), `name_note`, `transaction`, `journal_block` (the copy used) and
 `leaf_block` (the block it was a copy of) in place of `state`, `node_id`, `parent_inode`, `copies` and `inode_block`,
 no `created`, and `found_in`; `data_map` and `runs_complete` as `f2fs-deleted`'s. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
 
@@ -5878,7 +5878,12 @@ the bitmaps mark free are read too, and one that still looks like a leaf is read
 (`found_in`: `journal` or `free space`, or, on a volume that was not unmounted, `journal, not replayed yet: not
 deleted` for a file Linux puts in the tree when it next mounts the volume, which indexing says too; a free-space find has no `transaction`, and where both hold an object the
 journal's newest copy is used, and of copies in free space alone the one with the newest change time). A file is given as
-its newest copy left has it, which need not be its last state. On a volume Linux wrote with 1,200 files deleted with their folder
+its newest copy left has it, which need not be its last state.
+
+ReiserFS soon gives a deleted object's key to another one. `name_note` says where that leaves the name or the folder
+uncertain: a name found only in free space, in another leaf than the file, may be another file's; and a file whose folder
+was deleted, and the folder's key given to a new one, is listed as `(folder DIR_ID/OBJECTID)/NAME`, not under the new
+folder (told by the generation number in the folders' stat data; without one, the note says it may be so). On a volume Linux wrote with 1,200 files deleted with their folder
 (`make-reiserfs-busy.sh`), free space alone gives back all 1,200 objects and 1,127 of their names, every content
 identical; the journal's copies give all 1,200. At most 16,777,216 free blocks are read (a note says when there are
 more).

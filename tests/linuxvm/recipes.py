@@ -286,6 +286,21 @@ def reiserfs_cut(root, remount):
     write(root + "/small", text("small", 300))
 
 
+def reiserfs_numbers(root, remount):
+    os.mkdir(root + "/kept")
+    os.mkdir(root + "/old")
+    for n in range(4):
+        write(f"{root}/old/a{n}", text(f"a{n}", 300))
+        write(f"{root}/kept/k{n}", text(f"k{n}", 300))
+    os.sync()
+    remove(root, *(f"old/a{n}" for n in range(4)))
+    os.rmdir(root + "/old")
+    os.sync()
+    os.mkdir(root + "/new")                 # given the key of /old
+    os.sync()
+    remove(root, *(f"kept/k{n}" for n in range(4)))
+
+
 def f2fs_reused(root, remount):
     for n in range(8):
         write(f"{root}/old{n}", text(f"old{n}", 1 << 20))
@@ -407,6 +422,7 @@ RECIPES = {
     "erofs-512-deflate": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "512", "-z", "deflate", "-E", "legacy-compress"],
                           erofs_compressed),
     "jffs2": ("jffs2", 2, JFFS2, jffs2),
+    "reiserfs-numbers": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_numbers),
     "reiserfs-moved": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_moved),
     "reiserfs-cut": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_cut, "cut"),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),

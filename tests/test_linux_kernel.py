@@ -805,3 +805,14 @@ def test_erofs_damaged_cluster_sizes_are_refused_or_read_never_more():
 def test_jffs2_folder_times(differences):
     """A name made or removed writes no inode node: the folder's times are in the entry."""
     assert of(differences("jffs2"), "mtime", "ctime", "atime", "contents", "not opened") == []
+
+
+def test_reiserfs_deleted_gives_no_file_a_later_folder_with_the_key_of_its_own(analysis):
+    """/new was given the key of the deleted /old: /old's files were listed in it."""
+    rows = {r["name"]: r for r in analysis("reiserfs-numbers", "reiserfs-deleted")[0]}
+    assert len(rows) == 8 and len({rows[f"a{n}"]["parent_object"] for n in range(4)}) == 1
+    for n in range(4):
+        gone, kept = rows[f"a{n}"], rows[f"k{n}"]
+        assert gone["path"] == f"(folder {gone['parent_object']})/a{n}"
+        assert gone["name_note"] == "its folder is deleted: the live folder with that key is a later one"
+        assert (kept["path"], kept["name_note"]) == (f"/kept/k{n}", None)

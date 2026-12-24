@@ -874,6 +874,80 @@ def _reiserfs_reused(fs, found: list[dict]) -> tuple[list, bool]:
     return out, not claims.exhausted
 
 
+def _reiserfs_names(fs, found: list[dict]) -> list[tuple[bool, str | None]]:
+    """(whether its folder is the live one with that key, or may be; what is not certain of its name and folder, or
+    None) for each deleted object. ReiserFS gives a deleted object's key to the next one made in the folder, so a name
+    in one copied leaf and stat data in another may be two files', and a live folder may have a deleted one's key.
+
+    In the journal the newest of each go together: every change logs both leaves. Leaves in free space have no order, so
+    there a name is the file's only where one leaf holds both. A folder is the live one where its stat data, as copied
+    when the name was, has the live one's generation (a count of deletions, kept in 3.6's stat data)."""
+    from ..names import escape_component
+    from ..reiserfs import ROOT, TYPE_DIRECTORY, TYPE_STAT, ReiserError
+
+    named = {item["object"]: item for item in found if item["name"]}
+    above = {item["parent"] for item in named.values() if item["parent_path"] is not None} - {ROOT}
+
+    def look(raw, number):
+        """({folder: generation or None}, {object: its name is here}) of a leaf."""
+        kept, held = {}, set()
+        if len(raw) < 4 or struct.unpack_from("<H", raw, 0)[0] != 1:
+            return kept, held
+        for (dir_id, objectid, _, kind), v2, count, body, _ in fs._leaf_items(raw, number, None):
+            key = dir_id, objectid
+            if kind == TYPE_STAT and key in above:
+                kept[key] = struct.unpack_from("<I", body, 40)[0] if v2 and len(body) >= 44 else None
+            elif kind == TYPE_DIRECTORY:
+                for name, child, _ in fs._entries_of(body, count):
+                    item = named.get(child)
+                    if item is not None and item["parent"] == key and \
+                            escape_component(name.decode("utf-8", "backslashreplace")) == item["name"]:
+                        held.add(child)
+        return kept, held
+
+    copied: dict = {}                   # folder -> {transaction: its generation then}
+    last: dict = {}                     # object -> the newest transaction that has its name
+    for trans, real, _, raw in fs.journal_copies():
+        kept, held = look(raw, real)
+        for key, generation in kept.items():
+            copied.setdefault(key, {})[trans] = generation
+        for child in held:
+            last[child] = max(trans, last.get(child, trans))
+    now: dict = {}
+    for number in fs.tree_nodes if above else ():
+        try:
+            now.update(look(fs.block(number), number)[0])
+        except ReiserError:
+            continue
+    out = []
+    for item in found:
+        child, parent = item["object"], item["parent"]
+        if not item["name"]:
+            out.append((True, None))
+            continue
+        then, tied = None, child in last and item["transaction"] is not None
+        if child in last:
+            earlier = [t for t in copied.get(parent, ()) if t <= last[child]]
+            then = copied[parent][max(earlier)] if earlier else None
+        elif item["transaction"] is None:
+            try:
+                kept, held = look(fs.block(item["leaf"]), item["leaf"])
+            except ReiserError:
+                kept, held = {}, set()
+            tied = child in held
+            then = kept.get(parent) if tied else None
+        said, same = [], True
+        if not tied:
+            said.append("the name may be an earlier or later file's with this key: it is from another leaf than the file")
+        if parent in above and (then is None or now.get(parent) is None):
+            said.append("the folder may be a later one with the key of the file's own")
+        elif parent in above and then != now[parent]:
+            same = False
+            said.append("its folder is deleted: the live folder with that key is a later one")
+        out.append((same, "; ".join(said) or None))
+    return out
+
+
 def _xfs_block_owner(fs, daddr: int) -> int | None:
     """The owner of the v5 directory block now at `daddr` (512-byte units) of the volume, if it is one."""
     try:
@@ -969,11 +1043,12 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
     hashing = not getattr(opts, "no_hash", False)
     overlaps = _live_overlap(fs.entries())
     reused, compared = _reiserfs_reused(fs, found)
+    names = _reiserfs_names(fs, found)
     result = Result("reiserfs-deleted", [(c, c.replace("_", " ")) for c in REISERFS_DELETED_COLUMNS], [], {})
     budget = {"bytes": _ops.MAX_TOTAL_HASHED}
 
     def rows():
-        for item, reused_by in zip(found, reused):
+        for item, reused_by, (same_folder, name_note) in zip(found, reused, names):
             info = item["stat"]
             mode = info.get("mode")
             kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
@@ -995,13 +1070,13 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                     for chunk in _read_pieces(fs.fh, pieces, size):
                         sha.update(chunk)
                     digest = sha.hexdigest()
-            parent = item["parent_path"]
+            parent = item["parent_path"] if same_folder else None
             path = (f"{parent.rstrip('/')}/{name}" if parent is not None else
                     f"(folder {item['parent'][0]}/{item['parent'][1]})/{name}" if item["parent"] else f"?/{name}")
             yield {"path": path, "name": item["name"], "kind": kind, "size": size if kind != "dir" else None,
                    "object": f"{item['object'][0]}/{item['object'][1]}",
                    "parent_object": f"{item['parent'][0]}/{item['parent'][1]}" if item["parent"] else None,
-                   "transaction": item["transaction"], "journal_block": item["journal_block"],
+                   "name_note": name_note, "transaction": item["transaction"], "journal_block": item["journal_block"],
                    "leaf_block": item["leaf"],
                    "modified": cli._time_full(_ns_or_none(info.get("mtime"))),
                    "changed": cli._time_full(_ns_or_none(info.get("ctime"))),

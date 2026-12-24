@@ -379,3 +379,59 @@ def test_of_copies_in_free_space_the_newest_is_given(blocks):
     fs = ReiserFS(io.BytesIO(data))
     found, = fs.history()
     assert (found["name"], _content(fs, found), found["leaf"]) == ("namen", b"newer", blocks[1])
+
+
+def _with_generation(stat: bytes, generation: int) -> bytes:
+    return stat[:40] + struct.pack("<I", generation) + stat[44:]
+
+
+def _free_space_rows(leaves, live_generation=7):
+    """reiserfs-deleted's rows by name: `leaves` in free space, and a live folder /new with the key 2/7."""
+    from types import SimpleNamespace
+
+    from cdexp.analyses import linuxfs
+
+    entry = rw.key(1, 2, 1, rw.DIRECTORY, v2=False)
+    folder = rw.stat_v2(rw.S_IFDIR | 0o755, 48, 1_600_000_000)
+    if live_generation is not None:
+        folder = _with_generation(folder, live_generation)
+    live = rw.leaf([(rw.key(1, 2, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 48, 1_600_000_000), 0xFFFF),
+                    (entry, 0, *rw.directory([(b".", 1, 2), (b"..", 0, 1), (b"new", 2, 7)])),
+                    (rw.key(2, 7, 0, rw.STAT) if live_generation is not None else rw.key(2, 7, 0, rw.STAT, v2=False),
+                     1 if live_generation is not None else 0, folder if live_generation is not None else
+                     struct.pack("<HHHHIIIIII", rw.S_IFDIR | 0o755, 2, 0, 0, 48, 1, 1, 1, 0, 0), 0xFFFF)])
+    data = bytearray(rw.image({100: live}, 100, 2))
+    for block, raw in leaves.items():
+        data[block * rw.BS:(block + 1) * rw.BS] = raw
+    fs = ReiserFS(io.BytesIO(data))
+    assert "/new" in {e.path for e in fs.entries()}
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="reiserfs", fs=fs, offset=0), disk=None)
+    return {r["name"]: r for r in linuxfs.run_reiserfs_deleted(session, SimpleNamespace(no_hash=True), print).rows}
+
+
+def _gone(objectid, dir_id=2):
+    return rw.key(dir_id, objectid, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, 0, 1_600_000_100), 0xFFFF
+
+
+def test_a_name_from_another_leaf_of_free_space_may_be_another_files():
+    root = rw.key(1, 2, 1, rw.DIRECTORY, v2=False)
+    rows = _free_space_rows({
+        300: rw.leaf([(root, 0, *rw.directory([(b"together", 2, 9), (b"apart", 2, 10)])), _gone(9)]),
+        301: rw.leaf([_gone(10)])})
+    assert rows["together"]["name_note"] is None and rows["together"]["path"] == "/together"
+    assert rows["apart"]["name_note"].startswith("the name may be an earlier or later file's with this key")
+
+
+@pytest.mark.parametrize("then, now, path, note", [
+    (7, 7, "/new/x", None),
+    (6, 7, "(folder 2/7)/x", "its folder is deleted"),
+    (None, 7, "/new/x", "the folder may be a later one"),            # its stat data is not in the leaf
+    (6, None, "/new/x", "the folder may be a later one")])           # 3.5's stat data has no generation
+def test_a_folder_is_told_from_a_later_one_with_its_key_by_its_generation(then, now, path, note):
+    items = [(rw.key(2, 7, 1, rw.DIRECTORY, v2=False), 0, *rw.directory([(b"x", 7, 9)])), _gone(9, 7)]
+    if then is not None:
+        folder = _with_generation(rw.stat_v2(rw.S_IFDIR | 0o755, 48, 1_600_000_000), then)
+        items.insert(0, (rw.key(2, 7, 0, rw.STAT), 1, folder, 0xFFFF))
+    row = _free_space_rows({300: rw.leaf(items)}, now)["x"]
+    assert row["path"] == path
+    assert row["name_note"] is None if note is None else row["name_note"].startswith(note)
