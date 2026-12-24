@@ -145,6 +145,48 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261224: 4c15fc47 (named 2026-12-24, tag object `793ef5f9`)
+
+The twenty-seventh named build, named on my own judgment under the owner's standing word of 2026-12-19: it mends most of what was
+known to be wrong in `stable-20261223c`. 269 commits after it. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can hide evidence:** an XFS or ext4 volume that was not shut down cleanly now says that its journal was not replayed, with
+  figures. **Added:** for ext3 and ext4, `LABEL@replayed` is the volume as Linux would show it after its replay, computed in memory.
+- **Fixed, can affect results:** `sqlite` against SQLite itself: rows left out, rows of a transaction that was rolled back given as
+  live, and records of SQLite's own list of tables given as a user's rows.
+- **Fixed, can hide evidence:** registry text in Russian, Chinese and other scripts, and lists of strings that ended at an empty one.
+  **Run again the reports that read the registry.**
+- **Fixed, can affect results:** what is concluded while a disk's source does not answer. `owner` keeps no table built then.
+- **Fixed, can hide evidence:** volumes with a damaged boot sector, file table or folder, and what an earlier use left in a disk's first bytes.
+- **Fixed, can affect results:** the draft report a person signs says when a copy is not the whole file.
+
+ext, XFS, F2FS, ReiserFS, EROFS, JFFS2, FAT, exFAT and ReFS volumes are indexed again when next opened.
+
+**Known in it.** Those marked * are fixed after it, on `main` or the development branch.
+
+- LVM snapshots, striped and thin volumes, and Linux RAID arrays with a missing or out-of-date member, can be read wrong with
+  no warning, as in every build before. Check such a volume with another tool.
+- For XFS*, and for ext4 with fast commits, there is no view with the journal replayed. Keep the image as it is, mount a second copy
+  in Linux, which replays the journal, and examine both.
+- `xfs-log` says that a transaction without its commit would be replayed on the next mount. Linux does not replay it*.
+- `ls` on ext and XFS can show a deleted name with the size, link target or times of a later file that had the same inode number (on test
+  volumes 6 of 133 names on XFS, 10 of 100 on ext2)*. `ext-deleted` can give a later file's data as a long symlink's target*.
+- An unpartitioned disk with a ZIP over its start and another ZIP in its last 64 KiB is listed as one archive, and its file system is
+  not named*. A LUKS2 volume whose first header is written over is listed as empty*.
+- `ext-deleted`: 1 to 2% of recovered contents on random test volumes were another file's, where the journal never showed the reuse.
+
+Commit `4c15fc47086978e1d5bd8a77b2b94e74d2257baa`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 7,377 passed, 0 failed, 0 errors, 118 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 894 of 894 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 75 min |
+| Windows 11 x64, Azure VM (a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 7,386 passed, 0 failed, 0 errors, 109 skipped (96 in `stable-20261223c`'s run; the new ones need `mkfs` tools or a Unix shell), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261223c`'s | 894 of 894 | 3.11.18, 3.12.10, 3.13.14 and 3.14.6: 190 passed each; both installs passed | 105 min |
+| Linux ARM64 | 2 | (pending) | | | | | |
+| Windows 11 ARM64 | 2 | (pending) | | | | | |
+
+Not verified: 12 cases that compare cdexp with FAT and NTFS volumes made by Linux's `mkfs` have not run on Windows. The cloud
+commands were not run against live accounts for this build.
+
 ### stable-20261223c: a5077c8c (named 2026-12-23, tag object `1591b684`)
 
 The twenty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19: earlier builds leave
