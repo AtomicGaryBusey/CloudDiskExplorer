@@ -189,7 +189,7 @@ def test_a_system_records_reparse_point_is_compared_as_it_is(monkeypatch):
     record = types.SimpleNamespace(in_use=True, segment=11, sequence=11, reparse_tag=0xA0000003, attributes=None,
                                    object_id=None)
     key = struct.pack("<IQ", 0xA0000003, 11 | (11 << 48))
-    monkeypatch.setattr(extendcheck, "parse_mft", lambda stream, size: {11: record})
+    monkeypatch.setattr(extendcheck, "parse_mft", lambda stream, size, corrupt=None: {11: record})
     monkeypatch.setattr(extendcheck, "_entries", lambda fs, path, name: [types.SimpleNamespace(key=key)]
                         if name == "$R" else None)
     fs = types.SimpleNamespace(mft=types.SimpleNamespace(get=lambda n: types.SimpleNamespace(open=lambda: None)),

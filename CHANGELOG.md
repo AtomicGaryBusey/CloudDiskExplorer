@@ -136,6 +136,8 @@ to 10 and Server, and logs of a running computer, were not compared.
   `diff` says `cut short on side A` or `B`, also without `--hash`. The export's log and job message count such copies, and the
   case record no longer marks a view of one as complete.
 - **Fixed:** a range past what is there of a cut `.gz` ends with an error.
+- **Fixed, can affect results:** on Python 3.13.17 and 3.14.10, a tar file whose recorded size is not a number (a damaged or
+  crafted archive) had its contents read as headers. Files inside an inner tar could be listed as if they were in the outer one.
 
 ### Deleted ext files by file, account changes in the logs, and finding files by content (2026-12-23)
 
@@ -164,8 +166,24 @@ Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts
 
 ### Analyses whose source stops answering (2026-12-23)
 
+- **Fixed, can affect results:** on Windows, a damaged sector of a disk or image that is read directly is said to be damage, and
+  what is around it is read. It was taken for a source that went away, or for an error of no kind.
+- **Fixed, can affect results:** `owner`, and what uses its table (`find --shared`, `nonzero-map --live`, the files `check-image`
+  names), kept a table built while the disk's source did not answer: files were missing from it, and their bytes said to be in no
+  file, in every later run too. The build stops with an error now, nothing is kept, and tables kept before are built again.
 - **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
   no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
+
+### Damaged volumes: the boot sector, FAT and exFAT folders (2026-12-23)
+
+- **Added:** an NTFS, FAT32 or exFAT volume whose boot sector is damaged opens by the copy of it that these keep, where nothing
+  else is recognised there. The volume's description says so: if it was formatted again, this is what it held before.
+- **Fixed, can hide evidence:** a damaged sector in a FAT or exFAT folder costs what lies in it, not the rest of the folder, and
+  what is lost is said. The second FAT is read where the first is damaged. These volumes are indexed again.
+- **Fixed, can affect results:** where the FAT or the bitmap cannot be read, a deleted file's clusters are "not known", no longer
+  "in use". exFAT entries whose checksum is wrong are counted.
+- **Fixed:** `check-volume` and `check-times` go on past NTFS file records that cannot be read, and count them.
+- **Changed:** an NTFS boot sector with no file record behind it is said to be that, and no volume opens by it.
 
 ### Packages (2026-12-23)
 

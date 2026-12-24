@@ -1689,6 +1689,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         index = getattr(session, "index", None)
         if index is None:               # no index to name a holder by
             return "", None
+        if holders.get("unknown"):      # the source did not answer: not asked again for every block
+            return "", None
         if holders["looked"] >= MAX_HOLDER_LOOKUPS:
             holders["cut"] = holders.get("cut", 0) + 1
             return "", None
@@ -1697,6 +1699,9 @@ def run_ext_deleted(session, opts, log) -> Result:
             if holders["table"] is None:
                 holders["table"] = owner.build(session.volume, index, lambda m: None)
             found = owner.lookup(session.volume, index, holders["table"], block * bs)
+        except owner.NotBuilt:
+            holders["unknown"] = True
+            return "", None
         except Exception:      # noqa: BLE001 - a name is an aside: the counts stand without it
             return "", None
         live = [o for o in found["owners"] if not o["deleted"]]

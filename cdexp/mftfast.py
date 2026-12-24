@@ -207,6 +207,7 @@ class Corrupt(list):
         super().__init__()
         self.blank: dict[int, bool] = {}
         self.unread: set[int] = set()
+        self.budget = damaged.Budget(damaged.MAX_TABLE)     # `spent`: some of `unread` were not looked at
 
 
 def _sound_sectors(raw: bytes) -> int:
@@ -390,7 +391,7 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
             if not around or damage(exc) is None:
                 raise
             at = segment * record_size + len(leftover)
-            chunk, bad = damaged.around(stream, at, want)
+            chunk, bad = damaged.around(stream, at, want, corrupt.budget)
             stream.seek(at + len(chunk))
             bad = _unread_records(bad, record_size)
             corrupt.unread.update(bad)

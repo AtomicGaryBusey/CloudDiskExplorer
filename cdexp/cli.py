@@ -2841,9 +2841,13 @@ def exfat_empty_note(session, entry) -> str | None:
         else f", and the next {size - 32} bytes are zeros"))
 
 
+HOLDER_UNKNOWN = "not known: the disk's source did not answer while the files' locations were read; run it again"
+
+
 def _held_now(session, row, cluster, table=None) -> str | None:
     """FAT and exFAT: the live files whose data is in a deleted entry's clusters now (its first cluster and size, as
-    owner.py places it), or None. `table` is owner.build's, when the caller asks for many (built here otherwise)."""
+    owner.py places it), or None; HOLDER_UNKNOWN when that could not be read. `table` is owner.build's, when the caller
+    asks for many (built here otherwise)."""
     from . import owner
 
     if not isinstance(cluster, int) or cluster < 2:
@@ -2856,6 +2860,8 @@ def _held_now(session, row, cluster, table=None) -> str | None:
         table = table if table is not None else owner.build(session.volume, session.index, log)
         end = start + max(1, -(-(row["size"] or 0) // unit)) * unit
         found, more = owner.overlapping(session.index, table, start, end)
+    except owner.NotBuilt:
+        return HOLDER_UNKNOWN
     except Exception:
         return None
     live = []
@@ -2894,6 +2900,8 @@ def reused_note(session, row) -> str | None:
     if "in use again" not in str(state.get("contents") or ""):
         return None
     held = _held_now(session, row, state.get("cluster"))
+    if held == HOLDER_UNKNOWN:
+        return f"its clusters are in use again, by which file is {held}"
     return (f"its clusters are held now by {held}" if held else
             "its clusters are in use again by data no indexed file holds (an orphaned directory's file, or metadata)")
 

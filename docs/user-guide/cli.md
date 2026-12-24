@@ -1136,6 +1136,25 @@ How the index is built depends on the filesystem:
 | ReFS | ReFS 3.x: the root page of every directory's table (listed in the object table) in one batch of parallel requests, then their child pages level by level (when contiguous). ReFS 1.x: none | Cloud Disk Explorer's own reader (`cdexp/refs`) | Yes: entries still in the directory pages' node slack (see [index-slack on ReFS](#index-slack-on-refs)) |
 | Archives; Amiga and Commodore disks | None (the archive's file list is read when it is opened) | Cloud Disk Explorer's own readers (`cdexp/archive`) | Commodore disks only: scratched files |
 
+#### Damaged FAT and exFAT volumes
+
+A damaged part of a FAT or exFAT volume costs what lies in it, and the build says what that was:
+
+- **Boot sector.** When nothing else is recognised, a FAT32 volume opens by the copy in its sector 6, and an exFAT volume
+  by the copy that starts at its sector 12 when that copy's checksum is right. The volume's description says so. FAT12 and
+  FAT16 keep no copy.
+- **FAT.** Where a sector of the first FAT cannot be read, or an entry in it leads nowhere, the second FAT's entry is
+  used. The build counts these. This is not done on FAT32 when mirroring is off. exFAT has one FAT.
+- **Folders.** What is in the damaged part is lost and the rest is listed, also after a sector of zeros, where Windows stops.
+  A folder whose cluster chain breaks is listed up to the break. `ls` and the build's warning give the reason, with "in
+  part".
+- **Reads that fail.** At most 16,384 may fail while a volume's folders are read, as a failing disk can take seconds over
+  each. After that a folder is listed up to its first bad place, and its note says that the rest was not looked at.
+- **exFAT checksums.** A live entry set whose checksum is wrong is listed, and its folder's note counts it.
+
+A sector of zeros at the end of a folder looks the same as a folder that ends there, so its loss is not said.
+[`check-volume`](#check-volume) can show it: the clusters of the lost files belong to no file.
+
 #### Deleted FAT entries
 
 Deleting a file on FAT overwrites the first byte of its directory entries with 0xE5 and frees its clusters in the
@@ -1191,6 +1210,8 @@ NTFS details:
   their paths when that record is lost. A file in use with no name left is listed as `/$Orphan/(MFT record N)`.
 - The first four records are read from `$MFTMirr` where `$MFT`'s copy is damaged. A volume whose `$Secure` or change
   journal cannot be looked up is opened without it, and the build says so.
+- An NTFS boot sector with no record in `$MFT` past those `$MFTMirr` has is not opened as a volume, as nothing could be
+  listed. Its description says so.
 - Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
   number) are placed under `/$Orphan`.
 - An extension record is merged into its base record only if the base is in use, has the sequence
@@ -2489,8 +2510,8 @@ A deleted entry that matches is read where its data was, which may be another fi
 document whose parts are named later is `zip-based` but not `word`.
 
 ```sh
-cdexp find pc -v 1 '*' --under /Users --type image
-cdexp find pc -v 1 '*' --type zip-based --type-mismatch
+cdexp find web01 -v 1 "*" --under /Users --type image
+cdexp find web01 -v 1 "*" --type zip-based --type-mismatch
 ```
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
@@ -5915,6 +5936,14 @@ the sector just past the partition. On a BitLocker data volume it was also past 
 encrypted with the volume, so `check-volume` reads it through the volume key. All three places are
 tried.
 
+A volume whose own boot sector cannot be read, or holds zeros or something else, is opened by the copy in either of the
+first two places. The volume's description, the index build and the `boot` check say so, with the copy's place. Formatting a volume again
+leaves the old copy at its end, so this is done only where nothing else is recognised (no other file system, encryption,
+container, RAID or LVM member, or swap); what is listed may still be what an earlier format held.
+
+Where `$MFT` has damaged records, the checks go on without them. An index entry that names one is not reported, as there
+is nothing to compare it with, and `unowned` clusters may be those of its file.
+
 `--extract-bad DIR` writes each bad-cluster run to `DIR/badclus-LCN-COUNT.bin` with its MD5 and
 SHA-256.
 
@@ -7224,7 +7253,7 @@ The check is optional because it reads every directory's `$I30` index buffers, t
 and the allocated part of the journal: 110-185 MiB on a Windows Server system volume, about a minute
 from outside Azure (20 s once cached). Each check prints its coverage. The journal and the log only
 reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
-changed earlier is checked by `i30` alone. A file whose times were also changed through the API is
+changed earlier is checked by `i30` alone. MFT records that are damaged in an older copy are counted, not compared. A file whose times were also changed through the API is
 excused by `usn` and `logfile`, since that change explains a difference; `i30` still checks it.
 
 When neither the journal nor the log is left to compare with (no journal records, and no logged creation of any
