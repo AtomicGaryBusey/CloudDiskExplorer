@@ -739,14 +739,15 @@ def _copied(kind: str) -> bytes:
 
 
 @pytest.mark.parametrize("kind", ["ntfs", "fat", "exfat"])
-def test_a_leftover_in_sector_0_of_a_volume_with_a_copy(env, kind):
-    """Its boot sector gone, the volume can be what an archive was put over, or what the disk held before a later use:
-    an archive keeps volume 0, with the volume beside it. The start of a ZIP or of a disk image alone does not."""
+def test_a_leftover_in_sector_0_of_a_volume_with_a_copy(env, kind, capsys):
+    """Its boot sector gone, the volume can be what an archive was put over, or what the disk held before a later use.
+    It is volume 0 either way, a whole archive or the start of one is beside it, and the note says both."""
     from test_archive_forms import _lines, _pyzip
 
     data, zipped = _copied(kind), _pyzip({"a.txt": _lines(40)})
-    for head, wanted in ((_tar()[:512], [("0", "archive"), (start.FS_LABEL, kind)]),
-                         (zipped, [("0", "archive"), (start.FS_LABEL, kind)]),
+    assert len(zipped) <= 512
+    for head, wanted in ((_tar()[:512], [("0", kind), ("0:tar", "archive")]),
+                         (zipped, [("0", kind), ("0:zip", "archive")]),
                          (zipped[:250], [("0", kind), ("0:zip", "archive")]),
                          (HEADS["a VHDX"], [("0", kind)]), (HEADS["a qcow image"], [("0", kind)]),
                          (b"", [("0", kind)])):
@@ -754,7 +755,14 @@ def test_a_leftover_in_sector_0_of_a_volume_with_a_copy(env, kind):
         image.write_bytes(head.ljust(512, b"\0") + data[512:])
         rows = _rows(image)
         assert [row[:2] for row in rows] == wanted, head[:8]
-        assert "opened by the copy of" in "".join(row[-1] for row in rows)
+        assert "opened by the copy of" in rows[0][-1] and "this is what it held before" in rows[0][-1]
+        found = diskmod.volumes(_Unanswered(image.read_bytes()))
+        assert ("a whole zip archive lies over its start: volume 0:zip" in (found[0].trouble or "")) == (head == zipped)
+        assert ("archive lies over its start" in found[0].trouble) == (len(wanted) == 2)
+        capsys.readouterr()
+        cli.main(["ls", str(image)])                    # no -v: the volume, and its note with it
+        shown = capsys.readouterr()
+        assert "a.txt" not in shown.out.split() and found[0].trouble in " ".join(shown.err.split()), shown.err
 
 
 @pytest.mark.parametrize("kind", ["tar", "gzip"])

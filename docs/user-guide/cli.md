@@ -238,8 +238,8 @@ cannot tell which of the two is the present one:
 - A disc with HFS+ and ISO 9660 (made for both Macs and PCs) keeps its trees as `0`, `0:joliet`, ..., and the HFS+
   file system is `0:fs`. The same holds for a file system that cdexp only knows by its signature.
 - A FAT32, exFAT or NTFS volume whose boot sector is gone, and which opens by the copy it keeps of it, can be the volume
-  from before a later use: a whole archive at the first byte stays volume `0`, and the volume is `0:fs`. Where only the
-  start of a ZIP, or of a disk image that does not open, is there, the volume is `0`.
+  from before a later use. It is volume `0` all the same, and an archive over its start is beside it (`0:zip`, whole or
+  cut short; `0:tar`, ...). The volume's note, which the commands show too, says both.
 - An archive at the start of a CD image is `0:tar` beside the image's trees.
 
 Without `-v`, commands never choose the volumes listed beside volume `0`.
