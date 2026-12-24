@@ -399,6 +399,7 @@ class Group:
         if kind == "integrity":
             if "meta_dev" not in segment:
                 raise LvmError("its integrity data lies among its own: this layout is not read")
+            said.append("its integrity checksums are not checked: Linux gives an error where one does not match")
             return self._open(_text(segment, "origin"), depth, said)
         if kind == "zero":
             return AlignedZeros(size)
@@ -523,7 +524,7 @@ class Group:
             sb = known.get(n)
             why = None
             if sb is None:
-                why = "has no superblock: it was not part of the RAID yet"
+                why = "has no superblock (it was not part of the RAID yet, or that is lost)"
             elif sb.events + 1 < newest.events:
                 why = f"is stale, {newest.events - sb.events} events behind"
             elif newest.failed >> n & 1:

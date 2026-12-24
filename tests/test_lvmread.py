@@ -162,6 +162,7 @@ far { s1 { start_extent = 0 extent_count = 1 type = "striped" stripes = ["pv0", 
 many { s1 { start_extent = 0 extent_count = 2 type = "striped" stripe_size = 8 stripes = ["l0", 0, "l0", 0] } }
 %s
 odd { s1 { start_extent = 0 extent_count = 1 type = "vdo" } }
+checked { s1 { start_extent = 0 extent_count = 2 type = "integrity" origin = "good" meta_dev = "half" } }
 pool { s1 { start_extent = 0 extent_count = 1 type = "thin" thin_pool = "good" device_id = 1 } }
 raid { s1 { start_extent = 0 extent_count = 1 type = "raid5" device_count = 3 raids = ["good", "good"] } }
 } }"""
@@ -186,6 +187,8 @@ raid { s1 { start_extent = 0 extent_count = 1 type = "raid5" device_count = 3 ra
         "far": "an extent far outside physical volume pv0",
         "raid": "RAID raid does not name its 3 images"}
     assert got["lvm:vg0/good"][0][0] == 2 * 512 * 512
+    assert "integrity" not in got["lvm:vg0/good"][1]
+    assert "its integrity checksums are not checked" in got["lvm:vg0/checked"][1]      # it was read with no word
 
 
 def test_the_metadata_text():
