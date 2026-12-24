@@ -11,7 +11,7 @@ import struct
 import hivewriter as hw
 import pytest
 
-from cdexp import registry
+from cdexp import hivecells, registry
 
 U16 = "utf-16-le"
 
@@ -358,6 +358,31 @@ def _with_cells(raw: bytes, *cells: bytes) -> tuple[bytearray, list[int]]:
         offsets.append(start + 32)
     struct.pack_into("<I", raw, 40, len(raw) - 4096)
     return raw, offsets
+
+
+def test_a_value_with_a_long_name_is_read_whole():
+    """A value's record is first read as far as a name of 256 bytes goes."""
+    root = hw.Key("ROOT")
+    names = ["n" * size for size in (255, 256, 257, 5000)]
+    for name in names:
+        root.value(name, hw.REG_DWORD, len(name))
+    key = hivecells.Hive(hw.hive(root)).root()
+    assert [(v.name, v.value) for v in key.values()] == [(name, len(name)) for name in names] and not key.problems
+
+
+def test_lists_that_name_no_key_are_counted_for_the_whole_hive(monkeypatch):
+    """Keys that share a list of empty lists: each gives no key, so what counts keys never ended a walk of them."""
+    monkeypatch.setattr(hivecells, "MAX_EMPTY_LISTS", 500)
+    raw = _family()
+    root = raw.index(b"nk")
+    made, (empty,) = _with_cells(raw, b"li\0\0")
+    made, (top,) = _with_cells(made, b"ri" + struct.pack("<H", 400) + struct.pack("<I", empty) * 400)
+    struct.pack_into("<I", made, root + 28, top)
+    hive = hivecells.Hive(bytes(made))
+    assert list(hive.root().subkeys()) == [] and hive.empty_lists == 400
+    key = hive.cell(hive.root().offset)
+    assert list(key.subkeys()) == [] and hive.empty_lists == 501
+    assert any("more than 500 lists of subkeys in this hive name none" in text for text in key.problems)
 
 
 def test_a_crafted_list_costs_no_more_than_the_hive_is_large():

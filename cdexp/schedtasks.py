@@ -32,7 +32,8 @@ MAX_TASKS = 100_000
 MAX_TREE_KEYS = 200_000         # keys of the Tree looked at: a Windows 10 had 228 with a task
 MAX_TREE_TEXT = 32 << 20        # characters of the paths kept from it
 MAX_TREE_DEPTH = 32
-MAX_NAME = 100                  # characters kept of a Tasks key's name: a GUID has 38
+MAX_NAME = 1000                 # characters kept of a Tasks key's name: more than an Id that is read can have (256 bytes)
+SHOWN = 100                     # and those given in a note: a GUID has 38
 # Of the values: each key may look at KEY_LOOKS and read KEY_PATH bytes of path whatever the others took, and more from
 # what is common to all, so that no key, however it is filled, costs another its reading.
 MAX_LOOKS, KEY_LOOKS = 500_000, 20      # a Tasks key of Windows 11 has 13 values at most
@@ -92,7 +93,7 @@ def parse_xml(raw: bytes) -> dict:
 
 class Entries(dict):
     """{path (lower case): what the registry holds}. `whole` is False where some of the keys were not seen, so that a path
-    or GUID which is not here may still be in the registry. Of Tasks also `named`, {GUID (lower case): its path, or None
+    or GUID which is not here may still be in the registry. Of Tasks also `named`, {GUID (as Windows compares names): its path, or None
     where the key names none that could be read}: every key seen."""
 
     def __init__(self):
@@ -117,33 +118,37 @@ class _Reader:
         """({name: data} of those of `names` the key has, the first of each as Windows' search goes, and Unread for one that
         was not read, as SD never is; whether all the key's values were seen, so that one not given is not there)."""
         wanted, found, whole = {registry.fold(name): name for name in names}, {}, True
-        looks = self.looks + KEY_LOOKS
-        looks -= key.cell.ValueList.Count // 256        # its list is read at once
-        if looks > 0:
-            for value in key.values():
-                looks -= 1 + len(value.name or "") // 256
+        entries, looks = key.value_entries(), self.looks + KEY_LOOKS
+        if entries // 256 >= looks:                     # its list is read at once: this one is not, and costs nothing
+            whole = False
+        else:
+            looks -= entries // 256
+            seen = min(entries, looks)
+            whole = seen == entries
+            looks -= seen                               # each entry, also one that leads to no value
+            for value in key.values(most=seen):
+                looks -= len(value.name or "") // 256
                 if looks < 0:
+                    whole = False
                     break
                 name = wanted.get(registry.fold(value.name or ""))
                 if name in found:
-                    self.twice.add(f"{name} of {key.name[:MAX_NAME]!r}")
+                    self.twice.add(f"{name} of {key.name[:SHOWN]!r}")
                 elif name is not None:
                     found[name] = value
-        if looks < 0 or looks == 0 and key.cell.ValueList.Count:
-            whole = False
-            self.cut.add(repr(key.name[:MAX_NAME]))
-        self.looks = max(0, min(self.looks, looks))
+            self.looks = max(0, min(self.looks, looks))
+        if not whole:
+            self.cut.add(repr(key.name[:SHOWN]))
         for name, value in found.items():
             found[name] = Unread
             if name == "SD":
                 continue
             types, most = WANTED[name]
-            if name == "Path":
-                most = min(most, self.paths + KEY_PATH)
-                self.paths = max(0, self.paths - value.size)
-            if value.type not in types or value.size > most:
-                self.odd.add(f"{name} of {key.name[:MAX_NAME]!r}, type {value.type}, {value.size} bytes")
+            if value.type not in types or value.size > most or name == "Path" and value.size > self.paths + KEY_PATH:
+                self.odd.add(f"{name} of {key.name[:SHOWN]!r}, type {value.type}, {value.size} bytes")
                 continue
+            if name == "Path":                          # only what is read is charged
+                self.paths = max(0, self.paths - value.size)
             try:
                 found[name] = value.value
             except Exception:           # why is among the hive's notes
@@ -259,16 +264,16 @@ def registry_tasks(software, notes: list) -> tuple[Entries, Entries]:
                     notes.append(f"more than {MAX_TASKS} keys in TaskCache\\Tasks: the rest are not read")
                     break
                 guid = key.name[:MAX_NAME]
-                tasks.named.setdefault(guid.lower(), None)
+                tasks.named.setdefault(registry.fold(guid), None)
                 try:
                     values, whole = reader.values(key, ("Path", "Hash", "DynamicInfo"))
                 except Exception:
                     values, whole = {}, False
                 path = values.get("Path")
                 if not isinstance(path, str) or not path:
-                    lost.add(repr(guid))
+                    lost.add(repr(guid[:SHOWN]))
                     continue
-                tasks.named[guid.lower()] = path
+                tasks.named[registry.fold(guid)] = path
                 found = {"guid": guid, "path": path, "hash": values.get("Hash"),
                          "partly": not whole or Unread in values.values(), **dynamic_info(values.get("DynamicInfo"))}
                 if path.lower() in tasks:
@@ -298,7 +303,7 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
     """One row per task the files, the Tasks keys or the Tree entries know, with what they say and disagree on.
     `xml_files`: {path in the Tasks folder, as \\A\\B (lower case): (path, raw bytes)}."""
     tasks_whole, tree_whole = getattr(tasks, "whole", True), getattr(tree, "whole", True)
-    named = {t["guid"].lower(): t["path"] for first in tasks.values() for t in [first, *first.get("others", [])]}
+    named = {registry.fold(t["guid"]): t["path"] for first in tasks.values() for t in [first, *first.get("others", [])]}
     named = {**getattr(tasks, "named", {}), **named}
     pathless = sum(path is None for path in named.values())
     rows = []
@@ -308,7 +313,8 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
         others = (task or {}).get("others", [])
         notes = []
         if others:
-            notes.append(f"{len(others) + 1} TaskCache\\Tasks keys name this path ({', '.join(t['guid'] for t in [task, *others])}): "
+            notes.append(f"{len(others) + 1} TaskCache\\Tasks keys name this path ({', '.join(t['guid'][:SHOWN] for t in [task, *others][:8])}"
+                         f"{', ...' if len(others) > 7 else ''}): "
                          "a task registered twice, which can hide one behind the other; each has a row")
         fields = {}
         if raw is not None:
@@ -330,7 +336,7 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
             notes.append("registered, but it has no Tree entry, as every task of a sound registry has: the entry was removed, or the "
                          "task was put there by hand")
         if same := (entry or {}).get("others"):
-            notes.append(f"{len(same) + 1} Tree entries have this path (Ids {', '.join(e['id'] or 'not read' for e in [entry, *same][:8])}), "
+            notes.append(f"{len(same) + 1} Tree entries have this path (Ids {', '.join((e['id'] or 'not read')[:SHOWN] for e in [entry, *same][:8])}), "
                          f"{sum(e['sd'] is False for e in [entry, *same])} of them with no SD value: the first is read, as Windows does")
         # each said on its own: one never hides another (D-418)
         if (task or {}).get("partly"):
@@ -339,18 +345,18 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
         if entry is not None and own is None:
             notes.append("its Tree entry's Id cannot be read, so which task it names is not known, nor whether it is a task's or a "
                          "folder's")
-        elif entry is not None and own.lower() not in named:
+        elif entry is not None and registry.fold(own) not in named:
             removed = tasks_whole
             notes.append("a Tree entry whose task is gone: a task removed, its name left" if tasks_whole else
-                         f"a Tree entry whose task ({own}) is not among those read: removed, or one of the Tasks keys that could "
+                         f"a Tree entry whose task ({own[:SHOWN]}) is not among those read: removed, or one of the Tasks keys that could "
                          f"not be read")
         elif entry is not None and task is None:
-            path = named[own.lower()]
-            notes.append(f"its Tree entry names a Tasks key ({own}) that " +
+            path = named[registry.fold(own)]
+            notes.append(f"its Tree entry names a Tasks key ({own[:SHOWN]}) that " +
                          ("has no path that can be read: a task all the same, altered or damaged" if path is None else
                           f"names another path ({path[:200]})"))
-        elif entry is not None and own.lower() not in {t["guid"].lower() for t in [task, *others]}:
-            notes.append(f"its Tree entry's Id ({own}) is another task's, not this path's ({task['guid']})")
+        elif entry is not None and registry.fold(own) not in {registry.fold(t["guid"]) for t in [task, *others]}:
+            notes.append(f"its Tree entry's Id ({own[:SHOWN]}) is another task's, not this path's ({task['guid'][:SHOWN]})")
         if raw is None and task is not None:
             notes.append("registered, but its XML file is not in the Tasks folder")
         if raw is not None and task is None:
@@ -380,6 +386,6 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
                          "last_result": other.get("last_result"), "user": None, "run_level": None, "triggers": None,
                          "actions": None, "tree_written": (entry or {}).get("written"), "xml_file": None,
                          "guid": other["guid"],
-                         "note": f"another TaskCache\\Tasks key naming this path (the first is {task['guid']})",
+                         "note": f"another TaskCache\\Tasks key naming this path (the first is {task['guid'][:SHOWN]})",
                          "removed": False})
     return rows

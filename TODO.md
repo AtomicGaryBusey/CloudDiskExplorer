@@ -391,8 +391,6 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
-- A registry key whose list of subkeys is a list of 65,535 empty lists yields no key, so nothing that counts keys counts it
-  (`hivecells._Subkeys._entries`): many keys naming one such list would keep any walk of a hive busy. Not tried; bound it there.
 - [ ] A record of the source's reliability in every result and export manifest (after the account of failed reads per run):
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the

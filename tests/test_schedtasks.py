@@ -231,7 +231,7 @@ def test_a_list_of_values_longer_than_the_limit_is_not_read(monkeypatch):
     monkeypatch.setattr(schedtasks, "MAX_LOOKS", 0)
     monkeypatch.setattr(schedtasks, "KEY_LOOKS", 1)
     listed, values = [], KeyNode.values
-    monkeypatch.setattr(KeyNode, "values", lambda key: listed.append(key.name) or values(key))
+    monkeypatch.setattr(KeyNode, "values", lambda key, most=None: listed.append(key.name) or values(key, most))
     tree, notes = _read(_padded(300))
     assert not listed
     assert tree["\\evil"]["id"] is None and tree["\\evil"]["sd"] is None and "('Evil')" in notes
@@ -245,6 +245,59 @@ def test_the_paths_read_are_bounded_and_a_short_one_always_is(monkeypatch):
     tree, notes = _read(_software())
     assert set(_read.tasks) == {"\\ghost", "\\edited"} and _read.tasks.whole
     assert "1 value(s) in TaskCache\\Tasks not read" in notes and "1 key(s) in TaskCache\\Tasks name no path" in notes
+    monkeypatch.setattr(schedtasks, "MAX_PATHS", 20)    # as many as \\Updater has: what is read is charged
+    monkeypatch.setattr(schedtasks, "KEY_PATH", 0)
+    _read(_software())
+    assert set(_read.tasks) == {"\\updater"}
+
+
+def test_only_what_is_read_is_charged(monkeypatch):
+    """The review of 83ea1434: a value refused, or a count its list does not have, spent what others were to be read with."""
+    monkeypatch.setattr(schedtasks, "MAX_PATHS", 20000)
+    monkeypatch.setattr(schedtasks, "KEY_PATH", 0)
+    root = hw.Key("SOFTWARE")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    tasks = cache.key("Tasks")
+    for n in range(3):
+        tasks.key(f"a{n}").value("Path", hw.REG_BINARY, bytes(15000)).value("Hash", hw.REG_BINARY, bytes(15000))
+        tasks.key(f"b{n}").value("Path", hw.REG_SZ, "x" * 9000)
+    tasks.key("{1}").value("Path", hw.REG_SZ, "\\Evil")
+    _, notes = _read(hw.hive(root))
+    assert set(_read.tasks) == {"\\evil"} and "9 value(s) in TaskCache\\Tasks not read" in notes
+
+    data = _tree()
+    _, at = _lists(data)
+    struct.pack_into("<I", data, at[b"A"] + 36, 0xF0000000)
+    monkeypatch.setattr(schedtasks, "MAX_LOOKS", 0)
+    tree, notes = _read(data)
+    assert tree["\\a"]["id"] == "{A}" and tree["\\b"]["sd"] is False and "more values than" not in notes
+
+
+def test_entries_that_lead_to_no_value_are_counted(monkeypatch):
+    monkeypatch.setattr(schedtasks, "MAX_LOOKS", 0)
+    data = bytearray(_padded(40))
+    at = next(n for n in range(4100, len(data)) if data[n:n + 2] == b"nk" and data[n + 76:n + 80] == b"Evil")
+    values, = struct.unpack_from("<I", data, at + 40)
+    struct.pack_into("<40I", data, 4096 + values + 4, *[0x7FFFFFF0] * 40)
+    reads, cell = [], Hive._cell_data
+    monkeypatch.setattr(Hive, "_cell_data", lambda hive, offset, *most: reads.append(offset) or cell(hive, offset, *most))
+    tree, notes = _read(data)
+    assert reads.count(0x7FFFFFF0) == schedtasks.KEY_LOOKS and tree["\\evil"]["id"] is None and "('Evil')" in notes
+
+
+def test_a_long_key_name_and_its_id_are_compared_whole():
+    """The same review: a name cut at 100 characters never met its Id, so its task was said to be gone."""
+    root = hw.Key("SOFTWARE")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    tasks, entries = cache.key("Tasks"), cache.key("Tree")
+    name = "a" * 120
+    tasks.key(name).value("Path", hw.REG_SZ, "\\Long")
+    entries.key("Long").value("Id", hw.REG_SZ, name.upper()).value("SD", hw.REG_BINARY, b"\x01")
+    entries.key("Cut").value("Id", hw.REG_SZ, name[:100]).value("SD", hw.REG_BINARY, b"\x01")
+    tree, notes = _read(hw.hive(root))
+    row = _row({}, tree, "\\Long")
+    assert row["guid"] == name and not row["removed"] and "is gone" not in (row["note"] or "")
+    assert _row({}, tree, "\\Cut")["removed"] is True
 
 
 def test_a_tasks_key_with_no_path_is_said_where_its_task_is():

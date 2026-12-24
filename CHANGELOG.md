@@ -13,6 +13,8 @@
   Windows does, and the row's note names both.
 - **Fixed:** a task key filled with other values, or with one that Windows would not write, cannot keep itself or another task
   out of the list: each key has its own share of what is read, and a key that is not wholly read is named, with a row in Tree.
+- **Fixed:** registry keys that share a list of 65,535 empty lists of subkeys could keep every command that walks a hive busy.
+  Such lists are counted for the whole hive, and what is left out is said.
 - **Changed:** `hidden` is empty, not false, for a task whose Tree entry was not read while part of the Tree could not be. A row's
   note now also says when a registered task has no Tree entry, when its values could not all be read, and when its Tree entry
   names a Tasks key with no path or with another one. A Windows 10 registry gives the same rows as before.
