@@ -1549,6 +1549,7 @@ volumes:
 | `written` | Only for Azure page blobs: bytes in written page ranges, and the number of ranges |
 | `cache` | Only for remote disks: the cache directory |
 | `volumes` | One line per volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
+| `note:` (indented, under a volume) | A problem noted when the volume was indexed: something that could not be read or is odd, or a [journal that was not replayed](#a-journal-that-was-not-replayed). The first 20, then how many more there are. `ls`, `find`, `cp` and `collect` say on stderr how many there are, and an export's manifest has them in its `notes` |
 
 `KIND` is the filesystem (for example `ntfs`, `refs 3.4`, `ext`, `xfs`, `fat`, `exfat`, `hfs`, `apfs`,
 `udf`, `iso9660`, or `archive` for an archive or a disk read as a file tree), `-` if none was recognized, or for
@@ -1625,8 +1626,8 @@ Serial numbers are shown as Windows shows them: on NTFS, FAT32 and exFAT volumes
 | FAT12/16/32 | The subtype, decided by the cluster count as Microsoft's specification says (not by the boot sector's type string, which is shown too); the OEM name; the serial number (`XXXX-XXXX`, as `dir` shows it); the boot sector's label and the root directory's label, which is the one Windows shows, each also as its 11 bytes in hex (`boot_sector_label_hex`, `label_hex`: what the text can hide, such as rm#2's `IAMAN $_@`), and when the label entry was written (`label_written_local`, the writer's wall clock: formatting writes it, so it is often the format's time, as rm#2's 2015-03-24 17:02:36); the geometry; the hidden sectors; on FAT32 the FSInfo free count, the backup boot sector, and whether the FATs are mirrored (`fat_mirroring`; `active_fat` when not: cdexp reads the first FAT, and a note says when another is the current one); where the FAT, the root directory (FAT12/16) and the data area start, in bytes (`fat_offset`, `root_directory_offset`, `data_area_offset`: cluster N starts at `data_area_offset + (N - 2) × bytes_per_cluster`) |
 | exFAT | Serial number, label, revision, the volume flags (dirty, media failure), percent in use, the partition offset it records, whether the boot region's checksum checks, and whether cdexp could read an allocation bitmap (`allocation_bitmap`: without one, a deleted contiguous file is read with no free check, and says so); where the FAT and the cluster heap start, in bytes (`fat_offset`, `fat_length_bytes`, `cluster_heap_offset`: cluster N starts at `cluster_heap_offset + (N - 2) × bytes_per_cluster`) |
 | NTFS | Serial number (as `vol` shows it, and the full 64 bits as `fsutil fsinfo ntfsinfo` does); `$Volume`'s label, NTFS version and flags (dirty, modified by chkdsk, ...); the geometry; `$MFT` and `$MFTMirr` clusters; hidden sectors; whether the backup boot sector in the last sector matches |
-| ext2/3/4 | UUID, label, the directory it was last mounted on, when it was created, last mounted, last written and checked, mount count, state, `clean_unmount` (false where the superblock records no clean unmount, so its free counts can lag), the creating OS, the feature flags, lifetime writes, and the errors the kernel recorded; the block size and count, `free_blocks` (and `free_bytes`), `reserved_blocks` and `free_inodes` as the superblock gives them, which Linux writes at unmount (a note when the volume was not unmounted cleanly: they can be behind its block groups') |
-| XFS | UUID, label, version, block size |
+| ext2/3/4 | UUID, label, the directory it was last mounted on, when it was created, last mounted, last written and checked, mount count, state, `clean_unmount` (false where the superblock records no clean unmount, so its free counts can lag), the creating OS, the feature flags, lifetime writes, and the errors the kernel recorded; the block size and count, `free_blocks` (and `free_bytes`), `reserved_blocks` and `free_inodes` as the superblock gives them, which Linux writes at unmount (a note when the volume was not unmounted cleanly: they can be behind its block groups'); `journal_clean` (false when Linux would replay the journal at its next mount, null where that is not known), and then `journal_transactions_to_replay` and `journal_blocks_not_in_place`: what the journal holds that the volume does not have yet (see the notes below) |
+| XFS | UUID, label, version, block size; `journal_clean` (false when Linux would replay the log at its next mount, null where that is not known), and then `journal_transactions_to_replay` and `journal_blocks_not_in_place`, `journal_inodes_not_in_place`: what the log holds that the volume does not have yet (see the notes below) |
 | UDF | The logical volume label, the volume and volume set identifiers, the logical volume information (often an owner or organization), the implementation and application that wrote it (with the OS class they record), when, and **the UTC offset recorded with each time**; from the integrity descriptor, the last writer, whether it was closed, the file and directory counts it recorded (`files`, `directories`, with `counts_from` saying so) and UDF revisions; the live tree's own counts beside them (`live_files`, `live_directories`, the root counted), with a note when they differ: on rm#3's disc the descriptor records 0 files with 3 live; its partitions (`partitions`: number, first block, blocks), with a note when one runs past the end of the image: on a write-once disc (one with a VAT) that is blank media, never recorded, as on rm#3's CD-R (a 736 MB partition, a 107 MB image); otherwise the image is short, or the disc was still open |
 | ISO 9660 | System, volume, volume set, publisher, data preparer and application identifiers (also Joliet's), and the creation, modification, expiration and effective dates with their recorded UTC offsets |
 | HFS+ | Label, the Volume UUID macOS shows (derived from the volume ID as macOS does), who last mounted it (Mac OS X, fsck, Linux), attributes, the creation date (which HFS+ keeps in local time, without an offset) and the modification, backup and check dates, counts |
@@ -1647,7 +1648,7 @@ Below the fields, notes say what disagrees or needs care:
   the boot sector was edited after formatting;
 - a FAT root directory label that differs from the boot sector's, deleted label entries, and a type string that
   disagrees with the cluster count;
-- dirty flags (NTFS, exFAT), a journal that needs recovery (ext), an open UDF integrity descriptor, an HFS+ volume not
+- dirty flags (NTFS, exFAT), a journal or log not replayed (ext, XFS; [below](#a-journal-that-was-not-replayed)), an open UDF integrity descriptor, an HFS+ volume not
   unmounted cleanly: the volume was in use, or not shut down, when it was imaged;
 - for a volume read at an offset (`-v at:OFFSET`), the partitions the table lists over it
   (`listed_partitions_over_it`, `bytes_under_listed_partitions`): where they may have written over it, as on rm#2,
@@ -1661,6 +1662,31 @@ cdexp volinfo usb01
 cdexp volinfo -v 1 --json web01
 cdexp volinfo -v at:32256 usb01      # a file system the partition table does not list
 ```
+
+#### A journal that was not replayed
+
+ext3, ext4 and XFS write each change of metadata to a journal first and to its place later. After a crash, a pulled
+plug or an image taken while the volume was in use, Linux replays the journal at the next mount. cdexp reads the
+volume as it lies and never writes to it, so what is only in the journal is not in the listing: a file can be missing,
+still be listed though it was deleted or renamed, or have an older size, times or contents than Linux would show. On
+XFS this can be most of the files: it keeps much more in its log.
+
+`volinfo` says so in a note, with the number of transactions Linux would replay and of blocks (on XFS inodes too) whose
+newest copy in the journal differs from the volume. The index keeps the same note among its problems, which `info`
+shows. There is no such note when the volume was unmounted cleanly or has no journal; when all that would be replayed
+is in place already, `volinfo` alone says that. With `data=journal`, ext4 logs contents too: the note then says that a
+file whose size and times are right can have older contents.
+
+[`xfs-log`](#xfs-log) and [`ext-journal`](#ext-journal) list what the journal holds. Files listed here that Linux would
+no longer show after its replay are evidence and stay listed.
+
+Limits: ext4's fast commits are counted, not compared. On XFS, quota changes and operations left half done (such as
+freeing a deleted file's blocks) are not counted. Whether a journal on another device holds changes is said to be not
+known. ext's journal checksums are not checked, except those of fast commits. A damaged log is said to be damaged, and
+the figures can then be too low.
+
+Checked against Linux 6.8 on random volumes cut off while mounted, by the sectors its replay wrote
+(`tests/linuxvm`).
 
 ### index
 
@@ -1683,7 +1709,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
-| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them |
+| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
@@ -5712,7 +5738,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `output` | Absolute path of the output file; for an export into a folder held open by its identity (the GUI API's `output_identity`, which the MCP server uses), the path below that folder, with "output is relative to the output folder held open" and the folder's device and inode in `notes` |
 | `ref` | MFT segment or inode number; on exFAT and FAT the directory entry offset |
 | `command` | `cp`, `collect TARGET,...`, or `gui` |
-| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output) |
+| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output). Where the volume's index has problems (see [`info`](#info)), the first row an export writes ends with them (the first 20), and every other row with their number |
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
 | `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |

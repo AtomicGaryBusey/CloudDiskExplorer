@@ -548,6 +548,8 @@ Response `200`:
 | `volumes[].key_saved` | `true` if a key is saved for this volume |
 | `volumes[].locked` | `true` for an encrypted volume that cannot be opened: no key is saved, or no filesystem is recorded and the saved key failed when tried. Unlock it with [`POST .../unlock`](#post-apidisksdiskvolumeslabelunlock). |
 | `volumes[].indexed` | `true` if a complete index exists |
+| `volumes[].problem_count` | How many problems were noted when the volume was indexed, such as a part that could not be read or a [journal that was not replayed](../user-guide/cli.md#a-journal-that-was-not-replayed); absent when there are none or no index |
+| `volumes[].problems` | The first 20 of them, as text; absent likewise |
 
 Errors: `404 no_disk`, `423 image_locked` (an encrypted DMG, sparse image or sparse bundle with no saved password:
 the body has `unlock`, the equivalent `cdexp unlock NAME -v image` command; give the password with

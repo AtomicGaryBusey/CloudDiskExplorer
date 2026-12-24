@@ -160,7 +160,9 @@ and below each disk, as before: volumes → the filesystem root → folders.
   SAS token), size, format (VHD type or raw image; for an EnCase image also what it records about the
   acquisition, see [EnCase images](#encase-images)), written size, and a table of volumes with their
   filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
-  buttons.
+  buttons. Under the index state, **N problems noted** opens what was noted when the volume was indexed, such as a
+  part that could not be read or a [journal that was not replayed](cli.md#a-journal-that-was-not-replayed). An
+  export's manifest has the same notes.
 - Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, `lvm:VG/LV`, or for optical
   and Apple images labels such as `0:joliet` or `0:apfs0`, see
   [Optical and Apple disk images](#optical-and-apple-disk-images)), the filesystem, the size, and
