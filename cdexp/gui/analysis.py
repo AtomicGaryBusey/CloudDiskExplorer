@@ -298,7 +298,7 @@ class StoredResult:
         self.path = results_dir() / f"{os.getpid()}-{job.id}-{secrets.token_hex(4)}.jsonl"
         self.offsets: list[int] = []
         self.lock = threading.Lock()
-        self.partial = False        # cancelled: the rows before the cancel
+        self.partial = False        # cancelled, or ended early (account.Stopped): the rows before that
 
     def fill(self, job: Job) -> None:
         fd = private.open_new(self.path, os.O_WRONLY | os.O_EXCL)
@@ -1281,6 +1281,7 @@ class Analyses:
                     with self.lock:
                         self.results[job.id] = stored
                     stored.fill(job)
+                    stored.partial = result.account is not None and bool(result.account.stopped)
                     if kind == "hashset" and label is not None:     # asked about before a download (server.py)
                         self.app.note_known_bad(name, label, stored.rows())
             except Cancelled:
@@ -1289,6 +1290,8 @@ class Analyses:
                 if stored is not None:
                     stored.partial = True
                     where = job.message.strip()
+                    if result.account is not None:
+                        result.account.tell(result)
                     result.summary["cancelled"] = True
                     result.notes.insert(0, f"cancelled: these {len(stored.offsets)} row(s) are what was found before "
                                            f"the cancel, not the whole result" + (f"; it had {where}" if where else "")
@@ -1348,6 +1351,9 @@ class Analyses:
                 result.summary["chunks_not_decoded"] = undecoded
             if result.summary.get("missing_readers"):   # evidence this install could not read (mail without libpff)
                 job.meta["missing_readers"] = result.summary["missing_readers"]
+            if result.account is not None and result.account.reads:     # its note comes first of all
+                result.account.tell(result)
+                job.meta["source_failures"] = result.summary["source_failures"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
             return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
@@ -1482,6 +1488,7 @@ class Analyses:
                 "read_from": read_from, "job": {"id": job.id, "started": utc(job.started), "finished": utc(job.finished),
                                                 "status": job.status, "rows": len(stored.offsets),
                                                 "partial": stored.partial},
+                **({"source_failures": job.meta["source_failures"]} if "source_failures" in job.meta else {}),
                 "written_at": utc(time.time()), "size": size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
     def forget(self, job_ids) -> None:

@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import bounded
+from . import account, bounded
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
@@ -6337,10 +6337,11 @@ def _when(text: str | None) -> int | None:
         int(finer[1].ljust(3, "0")) if finer else 0)
 
 
-def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
+def provenance_of(path: Path, analysis: str, fmt: str, failures: dict | None = None) -> dict:
     """What OUTPUT.provenance.json says of an output file: the analysis and format, the disks and volumes it was
     read from (`read_from`: each Session this command opened), when it was written, its size and SHA-256 (so a later change to the file shows), and the build that wrote it (build.stamp: version with
-    commit, whether the tree had changes, parser library versions)."""
+    commit, whether the tree had changes, parser library versions). `failures`: what the disk's source did not give
+    (account.Account.summary), said only where there is any."""
     import hashlib
 
     from . import build
@@ -6350,6 +6351,7 @@ def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
         for block in iter(lambda: fh.read(1 << 20), b""):
             digest.update(block)
     return {"output": path.name, "analysis": analysis, "format": fmt,
+            **({"source_failures": failures} if failures else {}),
             "read_from": [dict(s) for s in {json.dumps(o, sort_keys=True): o for o in OPENED}.values()],
             # sources with no strong version marker, as opened: the output cannot be tied to one version of them
             "sources_not_strongly_versioned": __import__("cdexp.blob", fromlist=["x"]).not_pinned_lines(),
@@ -6357,13 +6359,13 @@ def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
             "size": path.stat().st_size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
 
-def write_provenance(path: Path, analysis: str, fmt: str) -> Path | None:
+def write_provenance(path: Path, analysis: str, fmt: str, failures: dict | None = None) -> Path | None:
     """Write OUTPUT.provenance.json beside an output file (replacing an earlier run's, as the output was).
     Not for a device or pipe given as --output (/dev/stdout): there is no file to describe. Returns its path."""
     if not path.is_file():
         return None
     side = path.with_name(path.name + ".provenance.json")
-    side.write_text(json.dumps(provenance_of(path, analysis, fmt), indent=1) + "\n", encoding="utf-8")
+    side.write_text(json.dumps(provenance_of(path, analysis, fmt, failures), indent=1) + "\n", encoding="utf-8")
     return side
 
 
@@ -6430,8 +6432,10 @@ def _emit(result, fmt: str, output: str | None = None) -> None:
         tty = getattr(sys.stdout, "isatty", lambda: False)()
         for chunk in result.render(fmt):
             sys.stdout.write(_terminal(chunk) if tty else chunk)
+    if result.account is not None:          # a format that needs no rows did not read them to their end
+        result.account.tell(result)
     if output:
-        write_provenance(Path(output), result.analysis, fmt)
+        write_provenance(Path(output), result.analysis, fmt, result.summary.get("source_failures"))
     for note in result.notes:
         log(note)
 
@@ -9419,13 +9423,15 @@ def _warn_not_pinned(prog: str) -> None:
         print(f"{prog}: warning: the source {_printable(line)}", file=sys.stderr)
 
 
-def _warn_failed_reads(prog: str, before: int) -> None:
+def _warn_failed_reads(prog: str, before: int, run: account.Account) -> None:
     """A read that failed after every retry (a server error, a lost connection) leaves out what it held; the command
     names that in its own messages, among others, so say it last, where it is seen."""
     from .blob import FAILED_REQUESTS
 
     failed = FAILED_REQUESTS.count - before
-    if failed:
+    if run.reads:
+        print(f"{prog}: warning: {run.note()}", file=sys.stderr)
+    elif failed:            # a request that was no read of the disk (is there another part of the set?)
         print(f"{prog}: warning: {failed} read(s) from the disk's source failed after every retry: "
               "what they held is missing from this output (the messages above name it); run it again",
               file=sys.stderr)
@@ -9485,6 +9491,7 @@ def main(argv=None, prog: str = "cdexp"):
     from .blob import FAILED_REQUESTS
 
     failed_before = FAILED_REQUESTS.count
+    run = account.Account()                 # of what the disk's source does not give this command
     blob.NOT_PINNED.clear()
     if getattr(args, "strict_source", False):
         os.environ["CDEXP_STRICT_SOURCE"] = "1"
@@ -9502,12 +9509,13 @@ def main(argv=None, prog: str = "cdexp"):
     else:
         started = case._now()
     try:
-        returned = args.func(args)
+        with account.use(run):
+            returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)
         returned = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
         _flush_stdout()         # before the status is set: output that cannot be written is not a command's success
-        status = returned
+        status = returned or (account.EXIT_STATUS if run.reads else 0)
     except KeyboardInterrupt:
         status = 130
         sys.exit(130)
@@ -9551,7 +9559,7 @@ def main(argv=None, prog: str = "cdexp"):
             except Exception as exc:        # said, not passed over
                 log(f"warning: closing a {type(thing).__name__} the command opened: {type(exc).__name__}: {exc}")
         _warn_not_pinned(prog)
-        _warn_failed_reads(prog, failed_before)     # last: what is missing from this output is said last of all
+        _warn_failed_reads(prog, failed_before, run)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n, files.NOT_WHOLE.get(p, 0)) for p, n in files.EXPORTED.items()]
             case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)

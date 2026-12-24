@@ -32,6 +32,7 @@ from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, dete
                     volumes_for)
 from ..index import SCHEMA, Index, meta_problems, other_kind, row_factory
 from .. import seeking
+from ..unread import met
 from ..winpath import sqlite_path, sqlite_uri
 
 
@@ -470,7 +471,13 @@ class DiskView(io.RawIOBase):
     def read(self, n=-1):
         if n is None or n < 0:
             n = self.size - self._pos
-        n = max(0, min(n, self.size - self._pos))
+        try:
+            return self._read(max(0, min(n, self.size - self._pos)))
+        except OSError as exc:
+            met(exc, self.disk)
+            raise
+
+    def _read(self, n: int) -> bytes:
         out = bytearray()
         disk = self.disk
         while n:

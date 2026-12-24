@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import hashlib
 import io
 import re
@@ -38,7 +39,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import proclock, seeking, sparse, winpath
+from . import account, proclock, seeking, sparse, unread, winpath
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -91,6 +92,8 @@ class _Failures:
 
     def add(self, source: str | None = None, byte_range: tuple[int, int] | None = None) -> None:
         mine = _JOB_FAILURES.get()
+        if mine is not None and mine.get("apart"):
+            return
         with self.lock:
             self.count += 1
             if mine is not None:
@@ -103,6 +106,17 @@ class _Failures:
                     mine["requests"].append({"source": SOURCE, "file": file,
                                              "offset": byte_range[0] if byte_range else None,
                                              "length": byte_range[1] - byte_range[0] + 1 if byte_range else None})
+
+    @contextlib.contextmanager
+    def apart(self):
+        """For requests whose failure loses nothing (a read made ahead of the one that counts, a question whether the
+        source is there): counted nowhere, and never waited out."""
+        token = _JOB_FAILURES.set({"apart": True, "recovered": 0})
+        try:
+            with account.use(None):
+                yield
+        finally:
+            _JOB_FAILURES.reset(token)
 
     @contextlib.contextmanager
     def counted(self, patient: bool = False, stop: threading.Event | None = None, waiting=None,
@@ -803,6 +817,7 @@ class RemoteDisk(io.RawIOBase):
     # reads an immutable source: its bytes are kept and given again. Without this default every such reader failed
     # at its first read (the whole run on the merge of the security fixes, 2026-12-04: 11 tests, all AWS).
     reuse = True
+    _answered = (0, 511)        # the last range the source gave; before any, its first bytes
 
     def __init__(
         self,
@@ -1002,6 +1017,8 @@ class RemoteDisk(io.RawIOBase):
             if round_:
                 with FAILED_REQUESTS.lock:
                     mine["recovered"] += 1
+            if byte_range is not None and url is None:
+                self._answered = byte_range
             clear()
             return response
         raise AssertionError("unreachable")
@@ -1217,6 +1234,20 @@ class RemoteDisk(io.RawIOBase):
         for i in range(count):
             self._remember(first + i, data[i * self.page : (i + 1) * self.page])
 
+    def answers(self) -> bool:
+        """Whether the source still gives a block it gave before, asked of it itself (nothing kept is looked at), with
+        the usual retries. (account.py: a source that is gone, or one bad place of it?)"""
+        with FAILED_REQUESTS.apart():
+            try:
+                self._ask_again()
+                return True
+            except (OSError, requests.RequestException):
+                return False
+
+    def _ask_again(self) -> None:
+        first, last = self._answered
+        self._request("GET", (first, min(last, first + 511)))
+
     def _ask(self, offset: int, n: int) -> bytes:
         """`n` bytes at `offset` straight from the source, kept nowhere: how a source that is not strongly versioned
         is read unless the examiner chose reuse. In requests of at most the largest run."""
@@ -1411,6 +1442,21 @@ class RemoteDisk(io.RawIOBase):
         super().close()
 
 
+def _told(read):
+    """A RemoteDisk's own read, whose failure is told to whoever keeps account of what the source did not give."""
+    @functools.wraps(read)
+    def reading(self, *args, **kwargs):
+        try:
+            return read(self, *args, **kwargs)
+        except RemoteError as exc:
+            unread.met(exc, self)
+            raise
+    return reading
+
+
+RemoteDisk._ask, RemoteDisk._ensure = _told(RemoteDisk._ask), _told(RemoteDisk._ensure)
+
+
 def _doserrno():
     """Windows: the C runtime's errno function for the Windows error of its last failed call on this thread (None
     where there is none to ask). Looked up once, before any read, so that asking it after a failure calls nothing else
@@ -1456,18 +1502,34 @@ def _numbered(read, *args):
 class LocalDisk(io.FileIO):
     """A local image file with the same small interface as RemoteDisk."""
 
-    if winpath.on_windows():
-        # Each read error carries its Windows number, taken from the C runtime at once (unread.damage tells a damaged
-        # sector from a source gone by it). Raised outside the except clause, so that the C runtime's error is not
-        # chained to it
-        def read(self, size=-1):
-            return _numbered(super().read, size)
+    # On Windows each read error carries its Windows number, taken from the C runtime at once (unread.damage tells a
+    # damaged sector from a source gone by it). A share, server or drive that went away is told to the run's account
+    def read(self, size=-1):
+        return self._given(super().read, size)
 
-        def readinto(self, buffer):
-            return _numbered(super().readinto, buffer)
+    def readinto(self, buffer):
+        return self._given(super().readinto, buffer)
 
-        def readall(self):
-            return _numbered(super().readall)
+    def readall(self):
+        return self._given(super().readall)
+
+    def _given(self, read, *args):
+        try:
+            return _numbered(read, *args) if winpath.on_windows() else read(*args)
+        except OSError as exc:
+            unread.met(exc, self)
+            raise
+
+    def answers(self) -> bool:
+        """Whether the file can still be read where it is: opened again and its first block read, which the system is
+        told not to keep (where it can be), so that a network share is asked."""
+        try:
+            with open(self.name, "rb", buffering=0) as fh:
+                if hasattr(os, "posix_fadvise"):
+                    os.posix_fadvise(fh.fileno(), 0, 4096, os.POSIX_FADV_DONTNEED)
+                return bool(fh.read(512))
+        except (OSError, ValueError):
+            return False
 
     def __init__(self, path):
         super().__init__(path, "rb")

@@ -22,7 +22,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import private
+from . import account, private
 from .winpath import remove_tree
 
 TYPES = ("jpg", "png", "gif", "bmp", "tif")      # PhotoRec's names for the picture types asked by default
@@ -264,6 +264,7 @@ def free_ranges(session, notes: list) -> list[tuple[int, int]]:
         raise CarveError(f"--free-only: {exc}") from None
 
 
+@account.analysis
 def run(session, opts, log, out_dir: Path):
     """Carve the disk, or the volume given, with PhotoRec into out_dir; the rows of an ops.Result, and the
     carved files' rows appended to out_dir/cdexp-manifest.csv."""
@@ -464,7 +465,9 @@ def run(session, opts, log, out_dir: Path):
                 # review, 2026-12-17)
                 # the warning first: a case record keeps the first 500 characters of a job's message, and PhotoRec's own
                 # output in the error could push it past them (Codex's review of 3e9b87e6)
-                raise CarveError(f"{said}; and the carve failed: {failure}") from None
+                error = CarveError(f"{said}; and the carve failed: {failure}")
+                error.cdexp_whole = True        # said as it is, whatever failed
+                raise error from None
     result = ops.Result("carve", [(c, c.replace("_", " ")) for c in COLUMNS], [], {},
                         {"carved": len(rows), "thumbnails": sum(r["thumbnail"] for r in rows), "tool": tool,
                          "command": argv, "input": where, "bytes": size,

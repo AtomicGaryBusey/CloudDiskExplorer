@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -16,7 +17,7 @@ from typing import BinaryIO, Iterator
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
 from .winpath import LONG_PATH, _extended, io_path, sqlite_path, sqlite_uri  # noqa: F401 (re-exported)
-from . import private, rawread, seeking, sparse
+from . import account, private, rawread, seeking, sparse
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -149,6 +150,20 @@ def _udf_unit(fs, default: int) -> int:
     return block if isinstance(block, int) and block > 0 else default
 
 
+def _on_account(opens):
+    """An entry's contents, known by its path to the run's account (account.py): a read of them that gets no answer
+    from the disk's source is that file's."""
+    @functools.wraps(opens)
+    def opened(volume, entry, *args, **kwargs):
+        run = account.current()
+        found = opens(volume, entry, *args, **kwargs)
+        if run is not None:
+            run.opened(found[0], str(entry["path"]))
+        return found
+    return opened
+
+
+@_on_account
 def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None,
                raw: bool = False, before_recall: bool = False) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
     """Return (file object, extents in filesystem units, unit size) for an index entry.

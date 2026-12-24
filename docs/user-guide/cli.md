@@ -8730,7 +8730,23 @@ has none: use `--output` for a file you will cite.
 | `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... \| head`). |
 | `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied, and `check-image` when the image does not verify (with `--sample`: when the sample finds damage). |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
+| `3` | Finished, but incomplete: something of the disk was not read because its source did not answer (a server error or a lost connection after every retry, or a network share that went away). Its first note, and the last line on stderr, begin with `INCOMPLETE:` and say what is missing. A command that fails keeps its `1` or `2`. Damage of the disk itself is no such failure: it is said with its place, and the status stays as it is. |
 | `130` | Interrupted with Ctrl+C. |
+
+When the source does not answer, an analysis names the files it could not read:
+
+```
+INCOMPLETE: 2 files were not read because the source did not answer: /Users/x/a.db, /Users/x/b.db. Run it again
+```
+
+It goes on with the next file as long as the source is there. After each read that failed, cdexp asks the source again
+for a block it gave earlier, past everything it has kept. If that fails too, the source is gone: the analysis stops at
+once, since every read after it would wait out its retries as well, and keeps the rows it found before; the note says
+so. It also stops after 3 files in a row that could not be read though the source answers. An analysis that needs what
+it could not read (a journal, a table of the file system) ends with the source's error and status `2` instead, never
+with "there is none". With `-o FILE`, `FILE.provenance.json` has the same account as `source_failures`: the number of
+failed `reads`, of `files` not read, the first 100 of their `paths`, and `stopped` with the reason when the run was
+ended early.
 
 An unexpected error is printed as one line, followed by a hint:
 

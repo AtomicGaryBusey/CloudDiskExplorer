@@ -98,7 +98,7 @@ class SubFile(io.RawIOBase):
             data = self.parent.read(n)
         except OSError as exc:
             place(exc, self.offset + self._pos, n)      # where, for whoever says what could not be read
-            met(exc)
+            met(exc, self.parent)
             raise
         self._pos += len(data)
         return data

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import cli, private, rawread, registry
+from . import account, cli, private, rawread, registry
 from .winpath import exists, io_path, sqlite_path
 
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
@@ -43,6 +43,7 @@ class Result:
     renderers: dict[str, Renderer]          # format -> text chunks
     summary: dict = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)   # what the CLI logs to stderr afterwards
+    account: account.Account | None = None  # of the reads the disk's source did not answer (account.analysis)
 
     @property
     def formats(self) -> list[str]:
@@ -2190,3 +2191,6 @@ from .analyses.volumes import (run_free_search, run_nonzero_map, run_pageranges,
 from .analyses.casework import (_diff_by_folder, _diff_category, _diff_into_images, _diff_root, run_collect_dry, run_diff, run_hashset, run_timeline)  # noqa: E402,F401
 from .analyses.winruns import (_clock_sessions, _command_folders, _count_after, _uninstall_of, run_clock_changes, run_launched, run_ps_history)  # noqa: E402,F401
 from .analyses.inventory import (run_crypto_inventory, run_explorer, run_owner, run_sqlite)  # noqa: E402,F401
+
+for _name in [name for name in globals() if name.startswith("run_")]:      # each keeps account of what it was not given
+    globals()[_name] = account.analysis(globals()[_name])

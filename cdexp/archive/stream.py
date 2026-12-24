@@ -21,6 +21,7 @@ import threading
 import zlib
 
 from .. import seeking
+from ..blob import FAILED_REQUESTS
 
 _progress = threading.local()   # this thread's hook for long decompressions (progress_hook)
 PROGRESS_EVERY = 1 << 30        # output bytes between calls of the hook
@@ -72,9 +73,10 @@ class Prefetcher:
         stop = offset + AHEAD if end is None else min(end, offset + AHEAD)
         if stop > offset:
             try:
-                self.prefetch([(self.base + offset, stop - offset)])
+                with FAILED_REQUESTS.apart():
+                    self.prefetch([(self.base + offset, stop - offset)])
             except Exception:
-                pass  # a plain read follows anyway
+                pass  # a plain read follows anyway, and is the one that counts
             self.until = stop
 
 

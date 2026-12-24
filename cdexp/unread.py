@@ -20,6 +20,7 @@ import re
 import sys
 import threading
 
+from . import account
 from .bounded import Capped
 
 SECTOR = 512
@@ -74,12 +75,14 @@ class _Watch:
 _watches = threading.local()        # .open: the _Watch of each `answered` this thread is in
 
 
-def met(exc: OSError) -> None:
-    """Note a failed read for the `answered` blocks it happened in, when it is a source that did not answer."""
+def met(exc: OSError, reader=None) -> None:
+    """Note a failed read for the `answered` blocks it happened in, and for the run's account (account.py), when it is a
+    source that did not answer. `reader`: what the failed read was asked of."""
     watches = getattr(_watches, "open", None)
-    if watches and (found := unanswered(exc)) is not None:
-        for watch in watches:
+    if (watches or account.current() is not None) and (found := unanswered(exc)) is not None:
+        for watch in watches or ():
             watch.first = watch.first or found
+        account.met(found, reader)
 
 
 @contextlib.contextmanager

@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import bounded
+from . import account, bounded
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
@@ -826,16 +826,17 @@ def _remote_failure(exc: BaseException) -> bool:
 def retry_remote(read, on_retry=None):
     """read(), tried again after each of DIR_RETRY_WAITS while it fails on a remote read (_remote_failure); any other
     failure, or the last remote one, is raised. on_retry(exc, wait) is told before each wait."""
-    for wait in DIR_RETRY_WAITS:
-        try:
-            return read()
-        except Exception as exc:
-            if not _remote_failure(exc):
-                raise
-            if on_retry is not None:
-                on_retry(exc, wait)
-            time.sleep(wait)
-    return read()
+    with account.made_again():
+        for wait in DIR_RETRY_WAITS:
+            try:
+                return read()
+            except Exception as exc:
+                if not _remote_failure(exc):
+                    raise
+                if on_retry is not None:
+                    on_retry(exc, wait)
+                time.sleep(wait)
+        return read()
 
 
 def _asked(read, on_retry=None):
