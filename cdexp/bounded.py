@@ -10,6 +10,9 @@ guard, so one forged value ends the whole run. These helpers make the bounded fo
 - `local_time`: a nanosecond time from the evidence as a datetime, or None (with the reason) where no clock
   holds it; `utc` and `utc_text` take seconds. All count from the epoch, as Windows' fromtimestamp refuses any time
   before 1970 or past January 3001 with OSError.
+- `Notes`: a reader's notes, the first `limit` of them and a count; `always` for one that must be seen.
+- `Blocks`: a volume's folder blocks, each read once and a few times more; `Paths`: room for a listing's paths. A
+  crafted image names one block in many folders, and nests long names, so that a few kilobytes fill the memory.
 - `wildcard`: a * and ? pattern as a compiled regex whose work grows with the text, not with a power of its stars.
 
 tests/test_bounded.py holds the raw forms (`len(x) < MAX_...` caps, bare `fromtimestamp`) at their count of
@@ -17,6 +20,7 @@ tests/test_bounded.py holds the raw forms (`len(x) < MAX_...` caps, bare `fromti
 """
 from __future__ import annotations
 
+import bisect
 import datetime
 import re
 
@@ -86,6 +90,125 @@ class Distinct:
 
     def said(self, sep: str = ", ", show=str) -> str:
         return sep.join(show(value) for value in self.values) + self.more()
+
+
+def short(text: str, most: int = 2000) -> str:
+    """`text`, or its start and end when it is longer than `most`: a note that names a path thousands long."""
+    return text if len(text) <= most else f"{text[:most // 2]} [...] {text[-(most // 2):]}"
+
+
+class Notes(list):
+    """A reader's notes for the examiner: the first `limit` as they come, then one line that counts the rest, so an
+    image with a million damaged entries does not give a million notes. `always` adds one whatever came before: a
+    listing that stopped early must not be lost among the notes that filled the list."""
+
+    def __init__(self, limit: int = 1000):
+        super().__init__()
+        self.limit, self.kept, self.dropped, self.counted_at = limit, 0, 0, 0
+
+    def append(self, text: str) -> None:
+        if self.kept < self.limit:
+            self.kept += 1
+            super().append(short(text))
+            return
+        self.dropped += 1
+        if self.dropped == 1:
+            self.counted_at = len(self)
+            super().append("")
+        self[self.counted_at] = f"and {self.dropped} more notes, not listed"
+
+    def always(self, text: str) -> None:
+        super().append(text)
+
+
+class Blocks:
+    """The blocks of a volume's folders. A real volume gives each block to one folder, once; a crafted one can name a
+    block of names in every folder it has, or a thousand times in one. The first `again` repeats are read again (the
+    names are listed in each place that holds them), those past it are not: `take` says which, `notes` tells both."""
+
+    __slots__ = ("first", "again", "repeats", "example")
+
+    def __init__(self, again: int = 256):
+        self.first: dict = {}
+        self.again, self.repeats, self.example = again, 0, None
+
+    def take(self, block, folder: str) -> bool:
+        """Whether to read `block` for the folder at path `folder`."""
+        before = self.first.get(block)
+        if before is None:
+            self.first[block] = folder
+            return True
+        self.repeats += 1
+        if self.example is None:
+            self.example = (block, before, folder)
+        return self.repeats <= self.again
+
+    @property
+    def spent(self) -> bool:
+        """Whether the repeats are so many that a folder made of them is no longer gone through."""
+        return self.repeats > 1_000_000
+
+    def notes(self) -> list[str]:
+        if not self.repeats:
+            return []
+        block, before, folder = self.example
+        return [f"{self.repeats} time(s) a folder names a block another folder has, or the same block twice, as no "
+                f"undamaged volume does; the first: block {block} of {before}, named again by {folder}"
+                + (f". Past the first {self.again} they were not read again: the names in them are listed only where "
+                   f"the block was read first" if self.repeats > self.again else "")]
+
+
+class Paths:
+    """Room for the paths of one listing, in characters. A path is kept whole for each entry, so folders nested
+    `n` deep hold n * n / 2 names: 3,000 of them in an image of 752 KB held 862 MB. A path longer than `longest`
+    (Windows' limit, and the index's: such an entry was never shown) is refused, and those over 4,096 characters
+    (Linux's PATH_MAX) have a room of their own, so a chain of long names does not use up the other entries'. The
+    room is that of 10 million entries whose paths average 107 characters, ten times a phone's."""
+
+    LONG = 4096
+
+    __slots__ = ("longest", "room", "long_room", "refused", "example")
+
+    def __init__(self, longest: int = 32767, room: int = 1 << 30, long_room: int = 1 << 27):
+        self.longest, self.room, self.long_room = longest, room, long_room
+        self.refused, self.example = 0, ""
+
+    def take(self, path: str) -> bool:
+        """Whether an entry with this path is listed."""
+        size = len(path)
+        if size > self.LONG:
+            fits = size <= self.longest and size <= self.long_room
+            self.long_room -= size if fits else 0
+        else:
+            fits = size <= self.room
+            self.room -= size if fits else 0
+        if not fits:
+            self.refused += 1
+            self.example = self.example or path[:120]
+        return fits
+
+    def notes(self) -> list[str]:
+        return [f"{self.refused} entries are not listed, nor what is below them: their paths are over {self.longest} "
+                f"characters, or past the room kept for all paths; the first starts {self.example!r}"
+                ] if self.refused else []
+
+
+def in_order(values: list[int]) -> set[int]:
+    """The positions of the most values that rise from one to the next: where each entry of a folder says where its
+    name starts, one after another, the others are the damaged ones. (Taking the first that breaks the order would
+    blame every entry after one whose damaged value is too far on.)"""
+    if all(a < b for a, b in zip(values, values[1:])):
+        return set(range(len(values)))
+    ends, last, before = [], [], [-1] * len(values)     # ends[n]: the least value that ends a run of n + 1
+    for i, value in enumerate(values):
+        n = bisect.bisect_left(ends, value)
+        before[i] = last[n - 1] if n else -1
+        ends[n:n + 1], last[n:n + 1] = [value], [i]
+    kept, i = set(), last[-1]
+    while i >= 0:
+        kept.add(i)
+        i = before[i]
+    return kept
 
 
 def wildcard(pattern: str) -> re.Pattern:

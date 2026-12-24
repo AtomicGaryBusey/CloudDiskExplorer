@@ -267,9 +267,9 @@ def _session(tmp_path, monkeypatch, contents):
                                  volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
 
 
-def _opts(path=None, kinds=None, after=None, before=None, search_once=False, visits_once=False):
+def _opts(path=None, kinds=None, after=None, before=None, search_once=False, visits_once=False, search_urls=False):
     return types.SimpleNamespace(path=path, kinds=kinds, after=after, before=before, search_once=search_once,
-                                 visits_once=visits_once)
+                                 visits_once=visits_once, search_urls=search_urls)
 
 
 CHROME = "/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History"
@@ -465,7 +465,7 @@ def test_the_command_reads_a_webcache(tmp_path, monkeypatch):
     assert [(r["browser"], r["user"], r["profile"], r["database"], r["kind"], r["time"]) for r in rows] == [
         ("Internet Explorer", "John", "WebCache", WEBCACHE, "download",
          "2023-02-24T13:38:04.225983Z")]
-    rows = list(ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None).rows)
+    rows = list(ops.run_browser_history(session, _opts(path=["/users/john"], search_urls=True), lambda m: None).rows)
     assert len(rows) == 60 + 6 and {r["browser"] for r in rows} == {"Internet Explorer"}
     # The MCP server's round r1216: the History container's visits are also in the daily MSHist one, in the same
     # file, and were listed twice with nothing to say so. The MSHist copies name the History container
@@ -759,7 +759,7 @@ def test_search_once_gives_one_row_per_terms(tmp_path, monkeypatch):
     con.commit()
     con.close()
     session = _session(tmp_path, monkeypatch, {CHROME: path.read_bytes()})
-    every = [r for r in ops.run_browser_history(session, _opts(kinds=["search"]), lambda m: None).rows]
+    every = [r for r in ops.run_browser_history(session, _opts(kinds=["search"], search_urls=True), lambda m: None).rows]
     assert len(every) == 3 and all(r["times_seen"] is None for r in every)
     result = ops.run_browser_history(session, _opts(kinds=["search"], search_once=True), lambda m: None)
     (row,) = list(result.rows)
@@ -794,7 +794,7 @@ def test_the_host_the_search_terms_source_and_xps_copies_of_one_visit(tmp_path, 
                         _url_record(":2024030120240302: Mr. Evil@http://other.example/", FT, FT - 5 * HOUR)])
     session = _session(tmp_path, monkeypatch, {f"{IE_HISTORY}/MSHist012024030120240302/index.dat": daily,
                                                f"{IE_HISTORY}/index.dat": main})
-    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    result = ops.run_browser_history(session, _opts(search_urls=True), lambda m: None)
     rows = list(result.rows)
     first = [r for r in rows if r["database"] == f"{IE_HISTORY}/index.dat"]
     copies = [r for r in rows if r["database"] != f"{IE_HISTORY}/index.dat"]
@@ -1089,9 +1089,9 @@ def test_visits_once_leaves_the_marked_copies_out(tmp_path, monkeypatch):
     MSHist copies) with no switch to see each once. --visits-once leaves the rows marked same_as out, and says how
     many; without it every copy is listed, marked."""
     session = _session(tmp_path, monkeypatch, {WEBCACHE: _webcache()})
-    every = ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None)
+    every = ops.run_browser_history(session, _opts(path=["/users/john"], search_urls=True), lambda m: None)
     all_rows = list(every.rows)
-    once = ops.run_browser_history(session, _opts(path=["/users/john"], visits_once=True), lambda m: None)
+    once = ops.run_browser_history(session, _opts(path=["/users/john"], visits_once=True, search_urls=True), lambda m: None)
     rows = list(once.rows)
     assert len(all_rows) - len(rows) == 10 + 15 + 4 and not any(r["same_as"] for r in rows)  # MSHist, Low/Medium, searches
     assert any("visits_once: 29 of them left out" in n for n in once.notes)
@@ -1274,3 +1274,152 @@ def test_a_webcache_local_time_takes_the_zone_the_system_log_names_for_then():
     jumped = event()
     ops._state_in_utc(jumped, utc_zone, [dict(pacific, out_of_order=5)])
     assert jumped.modified_ns == local
+
+
+TOR = "/Users/alice/Desktop/Tor Browser/Browser/TorBrowser"
+
+
+def _tor(tmp_path, monkeypatch, extra, name, **kw):
+    contents = {f"{TOR}/Data/Browser/profile.default/bookmarks.html": b"x", f"{TOR}/Data/Tor/torrc": b""} | extra
+    folder = tmp_path / name
+    folder.mkdir()
+    session = _session(folder, monkeypatch, contents)
+    if kw.pop("deleted", None):
+        session.index.db.execute("UPDATE entries SET deleted = 1 WHERE name = 'prefs.js'")
+    result = ops.run_browser_history(session, _opts(**kw), lambda m: None)
+    rows = list(result.rows)
+    return rows, result.summary.get("tor_browsers"), [n for n in result.notes if "Tor Browser at" in n]
+
+
+def test_a_tor_browser_that_was_never_started_is_said(tmp_path, monkeypatch):
+    """The MCP server's round r1224: Tor Browser was installed on the Windows 10 image and never started, and
+    browser-history said nothing of it."""
+    rows, (tor,), (note,) = _tor(tmp_path, monkeypatch, {}, "unused")
+    assert rows == [] and (tor["path"], tor["user"], tor["started"], tor["history"]) == (TOR, "alice", False, False)
+    assert "its profile was not used" in note
+    prefs = {f"{TOR}/Data/Browser/profile.default/prefs.js": b"x", f"{TOR}/Data/Tor/state": b"x"}
+    _, (tor,), (note,) = _tor(tmp_path, monkeypatch, prefs, "started")
+    assert tor["started"] is True and tor["written_at_start"] == ["prefs.js", "state"]
+    assert "started at least once (prefs.js, state written)" in note and "no history database says" in note
+    del prefs[f"{TOR}/Data/Tor/state"]
+    _, (tor,), (note,) = _tor(tmp_path, monkeypatch, prefs, "gone", deleted=True)
+    assert tor["started"] is None and "only deleted files show it was started (prefs.js)" in note
+    make_firefox(tmp_path / "places.sqlite")
+    history = {f"{TOR}/Data/Browser/profile.default/places.sqlite": (tmp_path / "places.sqlite").read_bytes()}
+    rows, (tor,), (note,) = _tor(tmp_path, monkeypatch, history, "history")
+    assert {r["browser"] for r in rows} == {"Tor Browser"} and tor["history"] and "few visits in its database" in note
+    # a folder named: only those under it; a TorBrowser folder with no Data is not one
+    assert _tor(tmp_path, monkeypatch, {}, "under", path=["/users/ALICE/Desktop"])[1]
+    assert _tor(tmp_path, monkeypatch, {"/Users/bob/x": b""}, "elsewhere", path=["/Users/bob"])[1] is None
+    monkeypatch.setattr(browsers, "MAX_TOR_ENTRIES", 1)
+    assert _tor(tmp_path, monkeypatch, {}, "many")[1][0]["started"] is None
+
+
+def test_ad_hosts_are_matched_by_whole_names():
+    for host, want in (("googleads.g.doubleclick.net", "doubleclick.net"), ("DoubleClick.net.", "doubleclick.net"),
+                       ("notdoubleclick.net", None), ("doubleclick.net.example.org", None), ("trc.taboola.com", "trc.taboola.com"),
+                       ("www.taboola.com", None), ("ad.turn.com", "ad.turn.com"), ("turn.com", None), ("net", None),
+                       ("", None), (None, None), ("192.168.1.1", None)):
+        assert browsers.ad_domain(host) == want, host
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
+    assert not [d for d in browsers.AD_DOMAINS if f"`{d}`" not in guide]          # what is left out is listed
+
+
+def test_ad_hosts_are_left_out_only_when_asked_and_counted(tmp_path, monkeypatch):
+    """The MCP server's round r1224: a filter for browser-history's advertising and tracking hosts, on Windows 7's Internet
+    Explorer 37 of 618 rows."""
+    db = tmp_path / "History"
+    make_chrome(db)
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO urls VALUES (30,'https://ad.doubleclick.net/click','Ad',1,0,?,0)", (WEBKIT,))
+    con.execute("INSERT INTO urls VALUES (31,'https://notdoubleclick.net/','Not',1,0,?,0)", (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (40,30,?,0,1)", (WEBKIT,))
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (41,31,?,0,1)", (WEBKIT,))
+    con.execute("UPDATE downloads SET tab_url = 'https://ad.doubleclick.net/file.exe'")
+    con.execute("UPDATE downloads_url_chains SET url = 'https://ad.doubleclick.net/file.exe'")
+    con.commit()
+    con.close()
+    session = _session(tmp_path, monkeypatch, {CHROME: db.read_bytes()})
+
+    def run(**kw):
+        opts = _opts()
+        opts.__dict__.update(kw)
+        result = ops.run_browser_history(session, opts, lambda m: None)
+        return list(result.rows), result
+    every, plain = run()
+    assert "ad_hosts_left_out" not in plain.summary and not any("no_ad_hosts" in n for n in plain.notes)
+    rows, result = run(no_ad_hosts=True)
+    assert len(rows) == len(every) - 1 == result.summary["shown"]
+    assert {(r["kind"], r["host"]) for r in rows if "doubleclick" in (r["host"] or "")} == {
+        ("visit", "notdoubleclick.net"), ("download", "ad.doubleclick.net")}      # a download is evidence whatever its host
+    assert result.summary["ad_hosts_left_out"] == {"doubleclick.net": 1}
+    assert any("no_ad_hosts: 1 visit(s)" in n and "(1 doubleclick.net)" in n for n in result.notes)
+
+
+def test_no_ad_hosts_is_an_option_of_both():
+    from cdexp import cli
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    assert cli.build_parser().parse_args(["browser-history", "--no-ad-hosts", "d"]).no_ad_hosts is True
+    assert cli.build_parser().parse_args(["browser-history", "d"]).no_ad_hosts is False
+    assert analysis.Analyses._options("browser-history", {"no_ad_hosts": True}).no_ad_hosts is True
+    assert analysis.Analyses._options("browser-history", {}).no_ad_hosts is False
+    with pytest.raises(ApiError):
+        analysis.Analyses._options("browser-history", {"no_ad_hosts": "yes"})
+
+
+def test_a_time_past_64_bits_does_not_end_the_history(tmp_path, monkeypatch):
+    """The commit review of the Tor Browser note: the index keeps such a time as text, and iso_ns raised on it."""
+    make_chrome(tmp_path / "History")
+    contents = {f"{TOR}/Data/Tor/torrc": b"", CHROME: (tmp_path / "History").read_bytes()}
+    session = _session(tmp_path, monkeypatch, contents)
+    for value in (str(1 << 70), 1e30, "junk"):
+        session.index.db.execute("UPDATE entries SET btime = ? WHERE name = 'TorBrowser'", (value,))
+        result = ops.run_browser_history(session, _opts(), lambda m: None)
+        assert len(list(result.rows)) == 5 and result.summary["tor_browsers"][0]["started"] is False, value
+    monkeypatch.setattr(browsers, "tor_browsers", lambda *a: (_ for _ in ()).throw(ValueError("crafted")))
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert len(list(result.rows)) == 5 and any("Tor Browser folders were not looked for: " in n for n in result.notes)
+
+
+def test_a_second_data_folder_hides_no_use_of_tor(tmp_path, monkeypatch):
+    """A folder "DATA" beside "Data", which a case-sensitive folder can hold: the first was the only one walked."""
+    for n, (empty, used) in enumerate((("DATA", "Data"), ("Data", "data"))):
+        extra = {f"{TOR}/{empty}/x": b"", f"{TOR}/{used}/Tor/state": b"x"}
+        _, (tor,), (note,) = _tor(tmp_path, monkeypatch, extra, f"twice{n}")
+        assert tor["started"] is True and tor["data_folders"] == 2 and "2 folders named Data" in note
+
+
+def test_a_host_of_many_labels_costs_no_more():
+    """The commit review of --no-ad-hosts: every suffix of the host was joined, quadratic in its labels."""
+    class Counted(frozenset):
+        asked = 0
+
+        def __contains__(self, item):
+            Counted.asked += 1
+            return super().__contains__(item)
+    counted = Counted(browsers.AD_DOMAINS)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(browsers, "AD_DOMAINS", counted)
+        assert browsers.ad_domain("a." * 100 + "doubleclick.net") == "doubleclick.net"
+        assert browsers.ad_domain("a." * 100 + "example.org") is None and Counted.asked <= 6
+        asked = Counted.asked
+        assert browsers.ad_domain("a." * 5000 + "doubleclick.net") is None and Counted.asked == asked   # no DNS name
+    assert browsers.ad_domain("x." * 119 + "doubleclick.net") == "doubleclick.net"                      # 253 characters
+
+
+def test_tor_folders_are_a_few_and_each_once(tmp_path, monkeypatch):
+    second = TOR.replace("TorBrowser", "Other/TorBrowser")
+    session = _session(tmp_path, monkeypatch, {f"{TOR}/Data/Tor/torrc": b"", f"{second}/Data/Tor/torrc": b""})
+    index = session.index
+    columns = [c[1] for c in index.db.execute("PRAGMA table_info(entries)")]
+    row = dict(index.db.execute("SELECT * FROM entries WHERE name = 'TorBrowser' ORDER BY path").fetchone())
+    row |= {"deleted": 1} | ({"id": 10**6} if "id" in columns else {})          # a deleted entry of the same path
+    index.db.execute(f"INSERT INTO entries ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                     [row[c] for c in columns])
+    found, more = browsers.tor_browsers(index)
+    assert len(found) == 2 and len({f["path"] for f in found}) == 2 and more is False
+    monkeypatch.setattr(browsers, "MAX_TOR", 1)
+    found, more = browsers.tor_browsers(index)
+    assert len(found) == 1 and more is True

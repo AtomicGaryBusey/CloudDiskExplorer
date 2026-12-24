@@ -14,7 +14,8 @@ and to the hive later, so the newest data can be only in the log:
   applied unless asked (`out_of_sequence`): then from the first of them on, flagged as unverified, since they can show
   keys older than the hive's own.
 
-Nothing is written to the evidence: the replay works on a copy in memory. Hives are parsed by dissect.regf. The
+Nothing is written to the evidence: the replay works on a copy in memory. Hives are parsed by dissect.regf, and their
+names and values decoded as Windows does by hivecells.py. The
 rules above follow Maxim Suhanov's "Windows registry file format specification"; regipy's recovery code (MIT) was
 read for comparison, and regipy is the independent reader the tests check this module against.
 """
@@ -24,6 +25,9 @@ from __future__ import annotations
 import collections
 import struct
 from dataclasses import dataclass, field
+
+from .bounded import Capped
+from .names import decode_utf16, escape_lone_surrogates
 
 BASE_BLOCK = 4096
 LOG_HEADER = 512                     # a log file starts with a copy of the base block's first 512 bytes
@@ -49,6 +53,11 @@ class Replay:
     sequence: tuple[int, int] = (0, 0)       # the hive's sequence numbers after replay
     notes: list[str] = field(default_factory=list)
     out_of_sequence: bool = False            # entries applied that did not follow the hive's sequence (on request)
+    warnings: list[str] = field(default_factory=list)    # the notes on what is lost or taken on trust: also in `notes`
+
+    def warn(self, text: str) -> None:
+        self.notes.append(text)
+        self.warnings.append(text)
 
 
 def _rotl(x: int, n: int) -> int:
@@ -94,30 +103,82 @@ def _sequences(block: bytes) -> tuple[int, int]:
     return struct.unpack_from("<II", block, 4)
 
 
+def _base_from_logs(logs: list[bytes]) -> bytes | None:
+    """The log whose copy of the base block stands in for a hive's own: of those whose copy checks and belongs to the
+    log's first entry, the one its entries and the other logs' lead furthest from, the oldest if several do. Windows
+    11 recovers so whichever file holds the older entries, and from the newer log where entries between are missing."""
+    starts, sequences = {}, set()
+    for log in logs:
+        at, first = LOG_HEADER, None
+        while at + HVLE_HEADER <= len(log) and log[at:at + 4] == b"HvLE":
+            size, _flags, sequence = struct.unpack_from("<III", log, at + 4)
+            if size < HVLE_HEADER or size % 512:
+                break
+            first = sequence if first is None else first
+            sequences.add(sequence)
+            at += size
+        if first is not None and _base_block_ok(log) and _sequences(log)[1] == first:
+            starts.setdefault(first, log)
+
+    def end(sequence: int) -> int:
+        while sequence in sequences:
+            sequence += 1
+        return sequence
+
+    best = max(starts, key=lambda first: (end(first), -first), default=None)
+    return None if best is None else starts[best]
+
+
 def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> tuple[bytes | bytearray, Replay]:
     """The hive with its transaction logs applied (`logs`: the contents of .LOG, .LOG1 and .LOG2, in any order;
     empty ones are ignored), and what was done. `out_of_sequence`: new-format entries that do not follow the hive's
     secondary sequence number are applied too, from the first of them, and the report says so."""
+    logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
+    rebuilt = None
+    if BASE_BLOCK < len(primary) <= MAX_HIVE and primary[:4] != b"regf" and primary[BASE_BLOCK:BASE_BLOCK + 4] == b"hbin":
+        rebuilt = _base_from_logs(logs)
+    if rebuilt is not None:
+        primary = rebuilt[:LOG_HEADER].ljust(BASE_BLOCK, b"\0") + primary[BASE_BLOCK:]
     if len(primary) < BASE_BLOCK or len(primary) > MAX_HIVE or primary[:4] != b"regf":
         raise HiveError("not a registry hive (no regf base block)")
     seq1, seq2 = _sequences(primary)
     report = Replay(dirty=seq1 != seq2, sequence=(seq1, seq2))
-    if not _base_block_ok(primary):
+    if rebuilt is not None:
+        report.dirty = True
+        named = decode_utf16(rebuilt[48:112]).split("\0")[0]
+        report.warn(f"the hive's base block is damaged: the copy in its transaction log is used in its place, as "
+                    f"Windows does (sequence number {seq2}, for a hive named {named!r}); the hive itself no longer "
+                    f"says whether that log is its own")
+        older = [first for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE" and len(log) >= LOG_HEADER + 16
+                 and (first := struct.unpack_from("<I", log, LOG_HEADER + 12)[0]) < seq2]
+        if older:
+            report.warn(f"the logs also hold entries from {min(older)} on that do not lead up to {seq2}: not applied, so "
+                        f"their changes are missing here if the hive file never got them")
+    base_ok = _base_block_ok(primary)
+    if not base_ok:
         report.notes.append("the hive's base block checksum does not match")
-    logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
     new = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"HvLE"]
     old = [log for log in logs if log[LOG_HEADER:LOG_HEADER + 4] == b"DIRT"]
     # A hive grows in a replay only by pages its logs carry: never allocate more than the hive and its logs hold,
     # however large a (crafted) log says the hive bins area is.
     limit = min(MAX_HIVE, len(primary) + sum(len(log) for log in logs))
+    data: bytes | bytearray = primary
     if new:
-        return _replay_new(primary, new, report, limit, out_of_sequence)
-    if old and report.dirty:
-        return _replay_old(primary, old, report, limit)
-    if old:
+        data, report = _replay_new(primary, new, report, limit, out_of_sequence)
+        if report.applied and not report.dirty and base_ok and not report.out_of_sequence:
+            # a copy whose hive was read before its logs, or a hive Windows had not marked yet
+            report.notes.append(f"the hive's sequence numbers match, so Windows would load it without its logs, but "
+                                f"their {report.applied} entries follow on from it and are applied: what is shown is "
+                                f"newer than the hive file alone")
+    elif old and report.dirty:
+        data, report = _replay_old(primary, old, report, limit)
+    elif old:
         report.format = "old"
         report.notes.append("the hive's last write finished; its log was not needed")
-    return primary, report
+    if report.dirty and not report.applied:
+        report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}), and no log "
+                    f"applied here completes it: its newest changes are missing, and it can be inconsistent")
+    return data, report
 
 
 def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
@@ -170,7 +231,9 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
         report.notes.append(f"the logs hold entries {later[0]} to {later[-1]}, which do not follow the hive's "
                             f"secondary sequence number ({report.sequence[1]}), so none was applied; Windows may have "
                             f"rewritten the hive since (applying them anyway can roll it back; `reg "
-                            f"--apply-unordered-logs`, or the API's out_of_sequence, does, flagged as unverified)")
+                            f"--apply-unordered-logs`, or the API's out_of_sequence, does, flagged as unverified)"
+                            + ("; Windows itself does apply such entries when it loads a hive whose last write did "
+                               "not finish, as this one's" if report.dirty else ""))
     elif later:
         report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
                             f"or damaged")
@@ -235,13 +298,13 @@ def _replay_old(primary: bytes, logs: list[bytes], report: Replay, limit: int) -
 def open_hive(primary: bytes, logs: list[bytes] = (), out_of_sequence: bool = False):
     """(dissect.regf RegistryHive, Replay) for a hive's contents and its logs' contents (`out_of_sequence`: see
     replay)."""
-    import io
-
-    from dissect.regf import regf
+    from . import hivecells
 
     data, report = replay(primary, list(logs), out_of_sequence)
+    for text in hivecells.bin_problems(data):
+        report.warn(text)
     try:
-        return regf.RegistryHive(io.BytesIO(data)), report
+        return hivecells.Hive(data), report
     except Exception as exc:
         raise HiveError(f"the hive cannot be parsed: {type(exc).__name__}: {exc}") from None
 
@@ -269,14 +332,33 @@ def key_written_ns(key) -> int | None:
 
 
 def value_json(value) -> dict:
-    """A value as {name, type, data}: strings and numbers as they are, binary data as hex."""
+    """A value as {name, type, data}: strings and numbers as they are, binary data as hex. The key's default value,
+    which has no name, is named "(Default)" with `default` true. Where `data` does not hold everything the value's
+    bytes do (bytes after a string's end, half a surrogate pair), or they are, or may be, 8-bit text or numbers
+    (hivecells.eight_bit), `data_hex` gives them all and `note` says why; a value that cannot be read as its type has
+    `error`, with `data_hex` when its bytes can be."""
+    from .hivecells import decode
+
+    out = {"name": value.name, "type": TYPES.get(value.type, str(value.type))}
+    if value.default:
+        out.update(name="(Default)", default=True)
+    raw = None
     try:
-        data = value.value
+        raw = bytes(value.data)
+        data, left_out = decode(value.type, raw, value.default)
     except Exception as exc:
-        return {"name": value.name, "type": TYPES.get(value.type, str(value.type)), "error": str(exc)}
-    if isinstance(data, (bytes, bytearray)):
-        data = bytes(data).hex()
-    return {"name": value.name, "type": TYPES.get(value.type, str(value.type)), "data": data}
+        out["error"] = str(exc)
+        if raw is not None:
+            out["data_hex"] = raw.hex()
+            if value.problem:
+                out["note"] = value.problem
+        return out
+    out["data"] = data.hex() if isinstance(data, bytes) else data
+    if left_out:
+        out["data_hex"] = raw.hex()
+    if left_out or value.problem:
+        out["note"] = "; ".join(filter(None, (left_out, value.problem)))
+    return out
 
 
 MAX_SEGMENTS = 512
@@ -285,9 +367,40 @@ MAX_LOOKUP_NOTES = 1000      # notes kept on a hive (lookup_notes)
 MAX_INDEXED = 1_000_000      # subkeys indexed and kept per hive, all keys together (least recently used go)
 
 
+# Windows' upper-case table, as runs FIRST:LAST:STEP:DELTA (hexadecimal, UTF-16 units). Python's has 244 characters
+# more or other: it takes U+0131 (dotless i) for I and U+017F (long s) for S, which Windows keeps apart, so a hive can
+# hold both names. Read from RtlUpcaseUnicodeChar on Windows 11 (build 28000), whose kernel took each of the 1190
+# pairs either table joins as one name or two just as this one does (docs/research-log.md).
+_UPCASE_RUNS = (
+    "61:7a:1:-20 e0:f6:1:-20 f8:fe:1:-20 ff:ff:1:+79 101:12f:2:-1 133:137:2:-1 13a:148:2:-1 14b:177:2:-1 "
+    "17a:17e:2:-1 180:180:1:+c3 183:185:2:-1 188:188:1:-1 18c:18c:1:-1 192:192:1:-1 195:195:1:+61 199:199:1:-1 "
+    "19a:19a:1:+a3 19e:19e:1:+82 1a1:1a5:2:-1 1a8:1a8:1:-1 1ad:1ad:1:-1 1b0:1b0:1:-1 1b4:1b6:2:-1 1b9:1b9:1:-1 "
+    "1bd:1bd:1:-1 1bf:1bf:1:+38 1c6:1c6:1:-2 1c9:1c9:1:-2 1cc:1cc:1:-2 1ce:1dc:2:-1 1dd:1dd:1:-4f 1df:1ef:2:-1 "
+    "1f3:1f3:1:-2 1f5:1f5:1:-1 1f9:21f:2:-1 223:233:2:-1 23c:23c:1:-1 242:242:1:-1 247:24f:2:-1 250:250:1:+2a1f "
+    "251:251:1:+2a1c 253:253:1:-d2 254:254:1:-ce 256:257:1:-cd 259:259:1:-ca 25b:25b:1:-cb 260:260:1:-cd "
+    "263:263:1:-cf 268:268:1:-d1 269:269:1:-d3 26b:26b:1:+29f7 26f:26f:1:-d3 271:271:1:+29fd 272:272:1:-d5 "
+    "275:275:1:-d6 27d:27d:1:+29e7 280:280:1:-da 283:283:1:-da 288:288:1:-da 289:289:1:-45 28a:28b:1:-d9 "
+    "28c:28c:1:-47 292:292:1:-db 371:373:2:-1 377:377:1:-1 37b:37d:1:+82 3ac:3ac:1:-26 3ad:3af:1:-25 3b1:3c1:1:-20 "
+    "3c3:3cb:1:-20 3cc:3cc:1:-40 3cd:3ce:1:-3f 3d7:3d7:1:-8 3d9:3ef:2:-1 3f2:3f2:1:+7 3f8:3f8:1:-1 3fb:3fb:1:-1 "
+    "430:44f:1:-20 450:45f:1:-50 461:481:2:-1 48b:4bf:2:-1 4c2:4ce:2:-1 4cf:4cf:1:-f 4d1:523:2:-1 561:586:1:-30 "
+    "1d79:1d79:1:+8a04 1d7d:1d7d:1:+ee6 1e01:1e95:2:-1 1ea1:1eff:2:-1 1f00:1f07:1:+8 1f10:1f15:1:+8 1f20:1f27:1:+8 "
+    "1f30:1f37:1:+8 1f40:1f45:1:+8 1f51:1f57:2:+8 1f60:1f67:1:+8 1f70:1f71:1:+4a 1f72:1f75:1:+56 1f76:1f77:1:+64 "
+    "1f78:1f79:1:+80 1f7a:1f7b:1:+70 1f7c:1f7d:1:+7e 1f80:1f87:1:+8 1f90:1f97:1:+8 1fa0:1fa7:1:+8 1fb0:1fb1:1:+8 "
+    "1fb3:1fb3:1:+9 1fc3:1fc3:1:+9 1fd0:1fd1:1:+8 1fe0:1fe1:1:+8 1fe5:1fe5:1:+7 1ff3:1ff3:1:+9 214e:214e:1:-1c "
+    "2170:217f:1:-10 2184:2184:1:-1 24d0:24e9:1:-1a 2c30:2c5e:1:-30 2c61:2c61:1:-1 2c65:2c65:1:-2a2b "
+    "2c66:2c66:1:-2a28 2c68:2c6c:2:-1 2c73:2c73:1:-1 2c76:2c76:1:-1 2c81:2ce3:2:-1 2d00:2d25:1:-1c60 a641:a65f:2:-1 "
+    "a663:a66d:2:-1 a681:a697:2:-1 a723:a72f:2:-1 a733:a76f:2:-1 a77a:a77c:2:-1 a77f:a787:2:-1 a78c:a78c:1:-1 "
+    "ff41:ff5a:1:-20")
+_UPCASE = list(range(0x10000))      # a list: str.translate takes ten times as long over a dict that lacks most characters
+for _first, _last, _step, _delta in (_run.split(":") for _run in _UPCASE_RUNS.split()):
+    for _c in range(int(_first, 16), int(_last, 16) + 1, int(_step)):
+        _UPCASE[_c] = _c + int(_delta, 16)
+
+
 def fold(name: str) -> str:
-    """A key or value name as Windows compares them: each character upper-cased on its own (no "ß" to "SS")."""
-    return "".join(u if len(u := c.upper()) == 1 else c for c in name)
+    """A key or value name as Windows compares them: each UTF-16 unit upper-cased on its own by Windows' own table (no
+    "ß" to "SS", and nothing past U+FFFF)."""
+    return name.upper() if name.isascii() else name.translate(_UPCASE)        # ASCII is the same in either
 
 
 def _names(key) -> tuple[dict, dict, bool]:
@@ -348,6 +461,8 @@ def _note(key, notes: list | None, text: str) -> None:
             return
     if len(kept) < MAX_LOOKUP_NOTES:
         kept[text] = None
+    elif text not in kept:
+        kept[f"more than {MAX_LOOKUP_NOTES} notes on this hive: the rest are not given (reg gives a key's own)"] = None
 
 
 def lookup_notes(*hives) -> list[str]:
@@ -374,6 +489,7 @@ def _child(key, name: str, shown: str, notes: list | None, exact_first: bool = F
     `reg query` of Run, RUN and run alike, and listed no RUN (docs/research-log.md). `exact_first` (`reg`, where
     the examiner names the key) takes the one named exactly instead. Either way a note names them all."""
     by_name, by_fold, capped = _names(key)
+    name = escape_lone_surrogates(name)         # as names are given (hivecells): half a surrogate pair as \\uD83D
     matches = by_fold.get(fold(name), [])
     if capped:
         _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, the rest not looked through")
@@ -422,6 +538,10 @@ def child(key, name: str, notes: list | None = None):
 
 
 MAX_VALUES = 100_000         # values of one key read by values()
+HELD_EACH = 64               # bytes of memory counted for one value or string, whatever is in it
+BIG_SEGMENT = 16344          # bytes of one segment of big data (CM_KEY_VALUE_BIG)
+MAX_QUOTED = 255             # characters of a name quoted in a note under max_bytes (a key's longest, for Windows)
+REG_MULTI_SZ = 7
 
 
 class Values(dict):
@@ -431,6 +551,7 @@ class Values(dict):
     def __init__(self):
         super().__init__()
         self._by_fold: dict = {}
+        self.held = 0                # what they hold in memory, counted only under values()' max_bytes
 
     def _key(self, name):
         return self._by_fold.get(fold(name), name) if isinstance(name, str) else name
@@ -449,15 +570,45 @@ class Values(dict):
         return super().__contains__(self._key(name))
 
 
-def values(key, notes: list | None = None, unreadable: list | None = None, limit: int = MAX_VALUES) -> Values:
+def held_bytes(data) -> int:
+    """About how much memory a value holds: its data (text as UTF-16), and HELD_EACH for the value itself and for each
+    string of a REG_MULTI_SZ, as a million empty or one-letter ones are not nothing."""
+    if isinstance(data, (list, tuple)):
+        return HELD_EACH + sum(held_bytes(item) for item in data)
+    return HELD_EACH + (2 * len(data) if isinstance(data, str) else len(data)
+                        if isinstance(data, (bytes, bytearray)) else 0)
+
+
+def _most_held(value) -> int:
+    """The most a value can hold, from what it declares, before its data is read: big data (over 16 KiB) is read in
+    segments, whose number is its own and can be more than the size needs; a REG_MULTI_SZ is at worst a string for
+    every 4 bytes."""
+    size = value.size
+    if value.is_big_value:
+        segments = getattr(value.hive.cell(value.cell.Data).cell, "Count", 0)
+        size = max(size, segments * BIG_SEGMENT)
+    return HELD_EACH + size + (size // 4 * HELD_EACH if value.type == REG_MULTI_SZ else 0)
+
+
+def _short_repr(name: str) -> str:
+    return repr(name) if len(name) <= MAX_QUOTED else f"{name[:MAX_QUOTED]!r}... ({len(name)} characters)"
+
+
+def values(key, notes: list | None = None, unreadable: list | None = None, limit: int = MAX_VALUES,
+           max_bytes: int | None = None) -> Values:
     """{name: data} of a key's values, as Windows reads them by name: of several whose names differ only in case
     (Windows writes none; a crafted hive can), the first in the key's value list, as Windows' search goes, with a
     note naming the others. Before, readers here took the first or the last, depending on the reader. A value that
-    cannot be read is left out (its name to `unreadable`), and still hides any later one of its name."""
+    cannot be read is left out (its name to `unreadable`), and still hides any later one of its name.
+
+    With `max_bytes` a value that could hold more than is left of it is not read, and a note says so: values can share
+    one cell, so their sum is not bounded by the hive's size. `held` of what is returned is then what they hold."""
     found, first, others = Values(), {}, {}
+    quoted = repr if max_bytes is None else _short_repr
+    skipped, skipped_bytes = Capped(8), 0
     for i, value in enumerate(key.values()):
         if i >= limit:
-            _note(key, notes, f"key {key.name!r}: more than {limit} values, the rest not read")
+            _note(key, notes, f"key {quoted(key.name)}: more than {limit} values, the rest not read")
             break
         name = value.name or ""
         folded = fold(name)
@@ -466,14 +617,34 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
             continue
         first[folded] = name
         try:
-            found._put(name, value.value)
+            if max_bytes is not None:
+                most = _most_held(value) + 2 * len(name)
+                if found.held + most > max_bytes:
+                    skipped.add(_short_repr(name))
+                    skipped_bytes += value.size
+                    continue
+            data = value.value
+            if max_bytes is not None:
+                holds = held_bytes(data) + 2 * len(name)
+                if found.held + holds > max_bytes:      # text can grow as it is decoded: 8-bit text, half surrogate pairs
+                    skipped.add(_short_repr(name))
+                    skipped_bytes += value.size
+                    continue
+                found.held += holds
+            found._put(name, data)
         except Exception:
             if unreadable is not None:
                 unreadable.append(name)
+        for text in getattr(value, "notes", ()):         # also on the hive already (hivecells.KeyValue.value)
+            _note(key, notes, text)
     for folded, names in others.items():
-        _note(key, notes, f"key {key.name!r}: {len(names) + 1} values whose names differ only in case "
-                          f"({', '.join(repr(n) for n in [first[folded], *names][:8])}); the first, "
-                          f"{first[folded]!r}, is read, as Windows reads it")
+        _note(key, notes, f"key {quoted(key.name)}: {len(names) + 1} values whose names differ only in case "
+                          f"({', '.join(quoted(n) for n in [first[folded], *names][:8])}); the first, "
+                          f"{quoted(first[folded])}, is read, as Windows reads it")
+    if skipped.items:
+        _note(key, notes, f"key {_short_repr(key.name)}: {len(skipped) + skipped.dropped} value(s) not read, "
+                          f"{skipped_bytes} bytes as declared, more than the {max_bytes - found.held} left to this "
+                          f"analysis: {skipped.said()}")
     return found
 
 
@@ -495,14 +666,31 @@ def value(key, name: str, notes: list | None = None):
     return found[name]
 
 
+def lost_beside(hive, parts: list[str]) -> str:
+    """For a key that was not found: what could not be read of the last key above it that was, as one text (the key
+    may be among it), or ""."""
+    key = hive.root()
+    try:
+        for name in parts:
+            key = _child(key, name, name, None, exact_first=True)
+    except Exception:
+        pass
+    return "; ".join(f"key {key.name!r}: {text}" for text in key.problems)
+
+
 def _case_duplicates(items: list[dict]) -> None:
     seen: dict = {}
     for item in items:
-        seen.setdefault(fold(item["name"] or ""), []).append(item)
+        seen.setdefault("" if item.get("default") else fold(item["name"] or ""), []).append(item)
     for group in seen.values():
         if len(group) > 1:
             for item in group:
                 item["case_duplicate"] = True
+
+
+def path_parts(path: str) -> list[str]:
+    """The key names of a path as typed, with backslashes or slashes."""
+    return [p for p in path.replace("/", "\\").split("\\") if p]
 
 
 def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = None) -> dict:
@@ -516,17 +704,25 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
             raise KeyError("/".join(segments[:3]))
         parts = [str(s) for s in segments]
     else:
-        parts = [p for p in path.replace("/", "\\").split("\\") if p]
+        parts = path_parts(path)
     try:
         key, notes = open_key(hive, parts, exact_first=True)
     except Exception:
         raise KeyError(parts if segments is not None else path) from None
-    subkeys = []
-    for i, sub in enumerate(key.subkeys()):
-        if i >= limit:
+    subkeys, values = [], []
+    for sub in key.subkeys():
+        if len(subkeys) >= limit:
+            notes.append(f"only the first {limit} subkeys are listed: the key's record counts "
+                         f"{key.cell.SubKeyCounts[0]}")
             break
         subkeys.append({"name": sub.name, "written": key_written_ns(sub)})
-    values = [value_json(v) for i, v in zip(range(limit), key.values())]
+    for value in key.values():
+        if len(values) >= limit:
+            notes.append(f"only the first {limit} values are listed: the key's record counts "
+                         f"{key.cell.ValueList.Count}")
+            break
+        values.append(value_json(value))
+    notes.extend(key.problems)
     _case_duplicates(subkeys)
     _case_duplicates(values)
     for kind, items in (("subkeys", subkeys), ("values", values)):
@@ -540,7 +736,7 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
         # java_data), beside what the hive stores (the MCP server's eval round r1205, item 10)
         undecoded = 0
         for item in subkeys + values:
-            decoded = javaprefs.decode(item["name"])
+            decoded = item["name"] if item.get("default") else javaprefs.decode(item["name"])
             undecoded += decoded is None
             if decoded is not None and decoded != item["name"]:
                 item["java_name"] = decoded

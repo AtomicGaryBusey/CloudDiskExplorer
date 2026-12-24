@@ -319,3 +319,37 @@ def test_a_raid10_member_missing_reads_its_near_copy_or_is_said(env):
     array.disk_map = {3: (0, Member(3))}
     with pytest.raises(mdraid.MdError, match="member 0 is missing"):
         mdraid._raid10_read(array, 0, 512)
+
+
+def test_a_member_on_a_disk_partitioned_before_is_not_listed_by_the_old_partitions(env):
+    """mdadm writes over a disk's first sectors; the backup GPT of an earlier partitioning stays at its end."""
+    from test_gptcheck import _gpt
+
+    from cdexp.disk import volumes
+
+    with gzip.open(FIXTURES / "md-raid5-1.bin.gz", "rb") as src:
+        member = bytearray(src.read())
+    member += bytes(-len(member) % (1 << 20)) + bytes(1 << 20)
+    member[-33 * 512:] = _gpt(sectors=len(member) // 512)[-33 * 512:]
+    out = env / "member.img"
+    out.write_bytes(member)
+    opened = cli.open_any(str(out))
+    try:
+        (whole,) = volumes(opened)
+        assert (whole.label, whole.size) == ("0", len(member))
+        assert "this is a Linux MD RAID member" in whole.description
+    finally:
+        opened.close()
+
+
+def test_a_failed_request_is_not_read_as_no_member():
+    import io
+
+    from cdexp.blob import RemoteError
+
+    class Gone(io.BytesIO):
+        def read(self, *_):
+            raise RemoteError("the disk's source answered 503")
+
+    with pytest.raises(RemoteError):
+        is_md(Gone(bytes(1 << 20)))

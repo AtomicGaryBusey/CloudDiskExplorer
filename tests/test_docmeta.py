@@ -89,12 +89,13 @@ def test_damaged_property_sets_do_not_raise(seed):
 def test_the_command_leaves_out_recycle_bin_records(monkeypatch):
     rows = {("/a/report.doc", 0): {"path": "/a/report.doc"},
             ("/$RECYCLE.BIN/$I8FAFWF.doc", 0): {"path": "/$RECYCLE.BIN/$I8FAFWF.doc"},
-            ("/old.docx", 1): {"path": "/old.docx"}}
+            ("/old.docx", 1): {"path": "/old.docx", "deleted": 1, "kind": "file", "size": 9}}
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: (dict(rows), []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
     monkeypatch.setattr(docmeta, "read", lambda data, *_: {"format": "OLE", "author": "NG_01", "created": 10 ** 18}
                         if data == b"/a/report.doc" else (_ for _ in ()).throw(ValueError("no data")))
-    result = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="hfs"))
+    result = ops.run_doc_meta(session, types.SimpleNamespace(path=None), lambda m: None)
     found = list(result.rows)
     assert [(r["file"], r["deleted"], r["author"]) for r in found] == [("/a/report.doc", False, "NG_01"),
                                                                       ("/old.docx", True, None)]
@@ -104,7 +105,7 @@ def test_the_command_leaves_out_recycle_bin_records(monkeypatch):
     # a longer one, so a PDF's whole text was taken to be out of reach)
     assert any("text_preview is the start of a document's text, 300 characters at most" in n
                and f"asks for up to {docmeta.MAX_PREVIEW} characters" in n for n in result.notes)
-    longer = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None, preview=5000), lambda m: None)
+    longer = ops.run_doc_meta(session, types.SimpleNamespace(path=None, preview=5000), lambda m: None)
     list(longer.rows)
     assert any("5000 characters at most" in n for n in longer.notes)
 
@@ -379,7 +380,7 @@ def test_a_recovered_document_says_what_is_known_of_its_blocks(monkeypatch):
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({}, []))
     session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fh=io.BytesIO(bytes(512) + ole)))
     found, = ops.run_doc_meta(session, types.SimpleNamespace(path=None, recovered=True), lambda m: None).rows
-    assert found["file"] == "/x/a.doc" and "): partly reallocated: 1 of 9 blocks are in use now" in found["note"]
+    assert found["file"] == "/x/a.doc" and found["recovery"] == row["recovery"]
 
 
 def test_the_api_takes_recovered():

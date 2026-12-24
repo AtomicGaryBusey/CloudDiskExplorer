@@ -399,7 +399,7 @@ def readers_under(disk) -> list:
         if isinstance(one, RemoteDisk):
             found.append(one)
             continue
-        for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "extents", "members",
+        for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "disks", "extents", "members",
                      "children", "segments", "files"):
             value = getattr(one, name, None)
             if isinstance(value, (list, tuple)):
@@ -747,6 +747,32 @@ def _plain_failure(exc: Exception, host: str) -> str | None:
     if isinstance(exc, requests.exceptions.SSLError):
         return f"the TLS connection to {host} failed (a proxy or certificate problem?)"
     return None
+
+
+_PLANNING = threading.local()
+
+
+@contextlib.contextmanager
+def planning(plan):
+    """While this holds in this thread, prefetch_ranges fetches nothing: each remote reader tells `plan` the pages it
+    would have fetched (plan.wanted(reader, spans)). Asked of a volume's disk, every layer over the reader (an image
+    format, a disk inside a file) maps the ranges to its source's as it does for a read, so the pages are the read's
+    own (diff --hash-estimate)."""
+    before = getattr(_PLANNING, "plan", None)
+    _PLANNING.plan = plan
+    try:
+        yield plan
+    finally:
+        _PLANNING.plan = before
+
+
+def not_mapped() -> int:
+    """What a layer returns from prefetch_ranges when it cannot say where in its source the ranges lie: told to a
+    plan, which then counts the file as one whose fetch is not known, never as one that fetches nothing."""
+    plan = getattr(_PLANNING, "plan", None)
+    if plan is not None:
+        plan.unmapped = True
+    return 0
 
 
 def _disjoint(ranges):
@@ -1185,7 +1211,7 @@ class RemoteDisk(io.RawIOBase):
         end = min((first + count) * self.page, self.size)
         data = self._request("GET", (start, end - 1)).content
         if len(data) != end - start:
-            raise OSError(f"short read at {start}: {len(data)} of {end - start} bytes")
+            raise RemoteError(f"short read at {start}: {len(data)} of {end - start} bytes")
         if self.store:
             self.store.put_run(first, data)
         for i in range(count):
@@ -1199,7 +1225,7 @@ class RemoteDisk(io.RawIOBase):
             length = min(n, most)
             data = self._request("GET", (offset, offset + length - 1)).content
             if len(data) != length:
-                raise OSError(f"short read at {offset}: {len(data)} of {length} bytes")
+                raise RemoteError(f"short read at {offset}: {len(data)} of {length} bytes")
             out += data
             offset += length
             n -= length
@@ -1295,7 +1321,7 @@ class RemoteDisk(io.RawIOBase):
                     break
                 wanted.append(nxt)
             self._ensure(wanted)
-        raise OSError(f"page {page} could not be read")
+        raise RemoteError(f"page {page} could not be read")
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """Fetch every page overlapping the given (offset, length) ranges, using parallel requests.
@@ -1314,6 +1340,10 @@ class RemoteDisk(io.RawIOBase):
                 spans[-1][1] = max(spans[-1][1], stop)
             else:
                 spans.append([first, stop])
+        plan = getattr(_PLANNING, "plan", None)
+        if plan is not None:
+            plan.wanted(self, spans)
+            return 0
         total = sum(stop - first for first, stop in spans)
         if total <= PREFETCH_BATCH:
             return self._ensure([p for first, stop in spans for p in range(first, stop)], parallel=True,
@@ -1381,11 +1411,68 @@ class RemoteDisk(io.RawIOBase):
         super().close()
 
 
+def _doserrno():
+    """Windows: the C runtime's errno function for the Windows error of its last failed call on this thread (None
+    where there is none to ask). Looked up once, before any read, so that asking it after a failure calls nothing else
+    of the C runtime first."""
+    global _DOSERRNO
+    if _DOSERRNO is False:
+        try:
+            import ctypes
+
+            function = ctypes.CDLL("ucrtbase").__doserrno
+            function.restype = ctypes.POINTER(ctypes.c_ulong)
+            _DOSERRNO = function
+        except (OSError, AttributeError):
+            _DOSERRNO = None
+    return _DOSERRNO
+
+
+_DOSERRNO = False
+
+
+def _with_windows_error(exc: OSError, code) -> OSError:
+    """A read error through the C runtime (FileIO, os.read) with the Windows error number it was made from, as
+    winerror: the C runtime gives only the errno it maps that to, EACCES for 19-36 (a CRC error and a sector not found
+    among them) and EINVAL for most others, so a damaged sector read as access denied or as nothing in particular.
+    With no number (0, or none to ask), the error as it was."""
+    if not code or getattr(exc, "winerror", None):
+        return exc
+    new = OSError(exc.errno, exc.strerror, exc.filename, code)
+    new.__traceback__ = exc.__traceback__
+    return new
+
+
+def _numbered(read, *args):
+    """read(*args), its OSError given the Windows number the C runtime keeps, taken from it at once."""
+    try:
+        return read(*args)
+    except OSError as exc:
+        found = _doserrno()
+        error = _with_windows_error(exc, found()[0] if found is not None else 0)
+    raise error
+
+
 class LocalDisk(io.FileIO):
     """A local image file with the same small interface as RemoteDisk."""
 
+    if os.name == "nt":
+        # Each read error carries its Windows number, taken from the C runtime at once (unread.damage tells a damaged
+        # sector from a source gone by it). Raised outside the except clause, so that the C runtime's error is not
+        # chained to it
+        def read(self, size=-1):
+            return _numbered(super().read, size)
+
+        def readinto(self, buffer):
+            return _numbered(super().readinto, buffer)
+
+        def readall(self):
+            return _numbered(super().readall)
+
     def __init__(self, path):
         super().__init__(path, "rb")
+        if os.name == "nt":
+            _doserrno()                 # looked up now, not after a failure
         self.size = os.path.getsize(path)
         self.cache_path = None
         self.allocated = None

@@ -645,7 +645,7 @@ def test_the_execution_command(tmp_path, monkeypatch):
     (tmp_path / "w7").mkdir()
     win7 = ops.run_execution(_session(tmp_path / "w7", monkeypatch, contents), types.SimpleNamespace(sources=["amcache"]),
                              lambda m: None)
-    assert list(win7.rows) == [] and win7.summary == {"amcache": 0, "problems": 0}       # the round 17 question
+    assert list(win7.rows) == [] and win7.summary == {"amcache": 0, "problems": 0, "no_rows": "not found"}    # round 17
     assert any("no Amcache.hve" in n and "RecentFileCache.bcf is here" in n for n in win7.notes)
     only = ops.run_execution(session, types.SimpleNamespace(sources=["shimcache"]), lambda m: None)
     assert {r["source"] for r in only.rows} == {"shimcache"} and set(only.summary) == {"shimcache", "problems"}
@@ -761,6 +761,58 @@ def test_launched_says_why_a_first_run_is_later_than_the_last(monkeypatch):
     # review of 64f67037)
     said, = note("15:14:10", "15:14:05", last="(out of range: 9 ns since 1970)")
     assert "on 1 row(s), by 5 s at most" in said
+
+
+def _launched_note(monkeypatch, last, created, modified, changes=(), summary=None):
+    """The note of a program run once, its prefetch file made at `created`; and how often the event logs were read."""
+    asked = []
+
+    def clock(session, opts, log):
+        asked.append(1)
+        return types.SimpleNamespace(rows=list(changes), summary={"logs": 2} if summary is None else summary)
+    prefetch = [{"executable": f"{name}.EXE", "run_count": 1, "last_run": last, "file_created": created,
+                 "file_modified": modified} for name in ("ONE", "TWO")]
+    monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=[], notes=[]))
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=prefetch))
+    monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    monkeypatch.setattr(ops, "run_clock_changes", clock)
+    rows = list(ops.run_launched(types.SimpleNamespace(), types.SimpleNamespace(), lambda m: None).rows)
+    assert rows[0]["note"] == rows[1]["note"]
+    return rows[0]["note"], len(asked)
+
+
+def test_launched_says_in_the_row_why_its_first_run_is_later(monkeypatch):
+    """Only a note of the whole result said it, not the row. On a Windows 7 image one file was made 2,650.6 s after the
+    run it holds: the System log has the clock set 2,640.4 s forward in between, which leaves the usual 10 s."""
+    ran, made = "2015-03-25T13:29:36.9259729Z", "2015-03-25T14:13:47.5086009Z"
+    change = {"logged": "2015-03-25T14:13:47.009900Z", "old_time": "2015-03-25T13:29:46.5667898Z",
+              "new_time": "2015-03-25T14:13:47.0099002Z", "jump_seconds": 2640.443, "record": 1549,
+              "source": "System log, Kernel-General 1"}
+    twin = {**change, "source": "Security log, 4616", "record": 1161}
+    note, asked = _launched_note(monkeypatch, ran, "2015-03-25T13:29:47.0000000Z", "2015-03-25T13:29:47.0000000Z")
+    assert note.startswith("prefetch_first is 10.1 s after last_run: Windows writes") and not asked
+    assert _launched_note(monkeypatch, ran, "2015-03-25T13:00:00.0000000Z", ran) == (None, 0)
+    note, asked = _launched_note(monkeypatch, ran, made, made, [change, twin])      # logged twice, one change
+    assert "2650.6 s" in note and "the clock was set +2640.4 s between the two" in note and "leaves 10.1 s" in note
+    assert asked == 1                           # two rows needed the logs: read once
+    # last written before it was created: then the logs are not needed
+    note, asked = _launched_note(monkeypatch, ran, made, "2015-03-25T13:29:47.0000000Z", [change])
+    assert "last modified at 2015-03-25T13:29:47.0000000Z, before it was created" in note and not asked
+
+
+def test_launched_does_not_guess_at_a_gap_nothing_explains(monkeypatch):
+    ran, made = "2015-03-25T13:00:00.0000000Z", "2015-03-25T14:00:00.0000000Z"
+    change = {"logged": "x", "old_time": "2015-03-25T13:10:00.0000000Z", "new_time": "2015-03-25T13:20:00.0000000Z",
+              "jump_seconds": 600.0, "record": 1, "source": "System log, Kernel-General 1"}
+    for changes, summary, words in (
+            ([], None, "no clock change is logged between them: why is not known"),
+            ([change], None, "1 clock change(s) logged between them, +600.0 s in all, do not account for it"),
+            ([{**change, "old_time": "2015-03-25T12:00:00.0000000Z"}], None, "no clock change is logged between"),
+            ([{**change, "logged": None}], None, "no clock change is logged between"),       # not a clock change
+            ([], {"logs": 0}, "could not be told (no System or Security event log was found)"),
+            ([], {"logs": 2, "logs_not_read_whole": ["Security.evtx"]}, "an event log was not read whole")):
+        note, _ = _launched_note(monkeypatch, ran, made, made, changes, summary)
+        assert "3600.0 s after last_run, more than" in note and words in note, note
 
 
 def test_launched_joins_the_sources_by_program(monkeypatch):

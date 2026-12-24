@@ -57,7 +57,7 @@ from dissect.qnxfs.qnx6 import QNX6, INode6, _find_sb
 from dissect.util.stream import RunlistStream
 
 from . import bounded
-from .names import escape_component
+from .names import entry_name, escape_component
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -245,7 +245,7 @@ def _left_name(raw: bytes) -> tuple[bytes, bool] | None:
     if length > c_qnx6.QNX6_SHORT_NAME_MAX:
         return None
     name = held[:length] if length else held.split(b"\0", 1)[0]
-    if not name or b"\0" in name or b"/" in name or name in (b".", b".."):
+    if not name or b"\0" in name or b"/" in name:
         return None
     return name, not length
 
@@ -359,8 +359,9 @@ def _cut(runs: list, size: int, unit: int) -> list:
 
 class QnxFS:
     def __init__(self, fh: BinaryIO):
-        self.problems: list[str] = []
+        self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
+        self._blocks, self._paths = bounded.Blocks(), bounded.Paths()
         self._volume_blocks = None
         try:
             fh.seek(0)
@@ -417,55 +418,59 @@ class QnxFS:
 
     # -- directories --
 
-    def _listdir(self, node) -> list[tuple[str, object]]:
-        """A directory's (name, inode) pairs, "." and ".." among them, read within its size."""
+    def _take(self, block: int, path: str) -> bool:
+        """Whether a folder's block is read: one that many folders name is read only so many times (bounded.Blocks)."""
+        if self._blocks.take(block, path):
+            return True
+        if self._blocks.spent:
+            raise QnxError("it is made of blocks named over a million times: not gone through")
+        return False
+
+    def _listdir(self, node, path: str) -> list[tuple[str, object]]:
+        """The (name, inode) pairs of the directory at `path`, "." and ".." among them, read within its size."""
         if not node.is_dir():
             raise QnxError(f"inode {node.inum} is not a directory")
         out = []
         if self.version == 4:
             remaining = min(node.size, MAX_DIR_BYTES) // c_qnx4.QNX4_DIR_ENTRY_SIZE
             fh = self.fs.fh
-            for block, count in self._runs(node, MAX_DIR_BYTES):
-                for i in range(count * c_qnx4.QNX4_INODES_PER_BLOCK):
-                    if remaining <= 0:
-                        return out
-                    remaining -= 1
-                    fh.seek(block * self.fs.block_size + i * c_qnx4.QNX4_DIR_ENTRY_SIZE)
-                    raw = fh.read(c_qnx4.QNX4_DIR_ENTRY_SIZE)
-                    if len(raw) != c_qnx4.QNX4_DIR_ENTRY_SIZE:
-                        raise QnxError("a directory entry is cut short")
-                    status = raw[-1]
-                    if raw[0] and not status & (c_qnx4.QNX4_FILE_USED | c_qnx4.QNX4_FILE_LINK | c_qnx4.QNX4_FILE_BUSY):
-                        # a name left in a slot that is not in use: a deleted file's entry (_deleted_slots). Not a
-                        # BUSY one: QNX's dinit leaves /lost+found BUSY (0x04) with no mode, as the test image shows
-                        self._slots.setdefault(node.inum, []).append(
-                            (raw[:c_qnx4.QNX4_SHORT_NAME_MAX].split(b"\x00")[0].decode(errors="surrogateescape"),
-                             block * c_qnx4.QNX4_INODES_PER_BLOCK + i, status))
+            for block, i in ((start + n, i) for start, count in self._runs(node, MAX_DIR_BYTES) for n in range(count)
+                             if self._take(start + n, path) for i in range(c_qnx4.QNX4_INODES_PER_BLOCK)):
+                if remaining <= 0:
+                    return out
+                remaining -= 1
+                fh.seek(block * self.fs.block_size + i * c_qnx4.QNX4_DIR_ENTRY_SIZE)
+                raw = fh.read(c_qnx4.QNX4_DIR_ENTRY_SIZE)
+                if len(raw) != c_qnx4.QNX4_DIR_ENTRY_SIZE:
+                    raise QnxError("a directory entry is cut short")
+                status = raw[-1]
+                if raw[0] and not status & (c_qnx4.QNX4_FILE_USED | c_qnx4.QNX4_FILE_LINK | c_qnx4.QNX4_FILE_BUSY):
+                    # a name left in a slot that is not in use: a deleted file's entry (_deleted_slots). Not a
+                    # BUSY one: QNX's dinit leaves /lost+found BUSY (0x04) with no mode, as the test image shows
+                    self._slots.setdefault(node.inum, []).append(
+                        (raw[:c_qnx4.QNX4_SHORT_NAME_MAX].split(b"\x00")[0].decode(errors="surrogateescape"),
+                         block * c_qnx4.QNX4_INODES_PER_BLOCK + i, status))
+                    continue
+                if not raw[0] or not status & (c_qnx4.QNX4_FILE_USED | c_qnx4.QNX4_FILE_LINK):
+                    continue
+                if status & c_qnx4.QNX4_FILE_LINK:
+                    info = c_qnx4.qnx4_link_info(raw)
+                    if not info.dl_inode_blk or info.dl_inode_ndx >= c_qnx4.QNX4_INODES_PER_BLOCK:
                         continue
-                    if not raw[0] or not status & (c_qnx4.QNX4_FILE_USED | c_qnx4.QNX4_FILE_LINK):
-                        continue
-                    if status & c_qnx4.QNX4_FILE_LINK:
-                        info = c_qnx4.qnx4_link_info(raw)
-                        if not info.dl_inode_blk or info.dl_inode_ndx >= c_qnx4.QNX4_INODES_PER_BLOCK:
-                            continue
-                        inum = (info.dl_inode_blk - 1) * c_qnx4.QNX4_INODES_PER_BLOCK + info.dl_inode_ndx
-                        if info.dl_lfn_blk:
-                            fh.seek((info.dl_lfn_blk - 1) * self.fs.block_size)
-                            name = c_qnx4.qnx4_longfilename_entry(fh).lfn_name
-                        else:
-                            name = raw[:c_qnx4.QNX4_NAME_MAX]
+                    inum = (info.dl_inode_blk - 1) * c_qnx4.QNX4_INODES_PER_BLOCK + info.dl_inode_ndx
+                    if info.dl_lfn_blk:
+                        fh.seek((info.dl_lfn_blk - 1) * self.fs.block_size)
+                        name = c_qnx4.qnx4_longfilename_entry(fh).lfn_name
                     else:
-                        inum = block * c_qnx4.QNX4_INODES_PER_BLOCK + i
-                        name = raw[:c_qnx4.QNX4_SHORT_NAME_MAX]
-                    out.append((name.split(b"\x00")[0].decode(errors="surrogateescape"), self.fs.inode(inum)))
+                        name = raw[:c_qnx4.QNX4_NAME_MAX]
+                else:
+                    inum = block * c_qnx4.QNX4_INODES_PER_BLOCK + i
+                    name = raw[:c_qnx4.QNX4_SHORT_NAME_MAX]
+                out.append((name.split(b"\x00")[0].decode(errors="surrogateescape"), self.fs.inode(inum)))
             return out
         c = self.fs._c_qnx
-        stream = self._stream(node, MAX_DIR_BYTES)
         long_blocks = -(-self.fs.sb.Longfile.size // self.fs.block_size)
-        for _ in range(stream.size // c_qnx6.QNX6_DIR_ENTRY_SIZE):
-            raw = stream.read(c_qnx6.QNX6_DIR_ENTRY_SIZE)
-            if len(raw) < c_qnx6.QNX6_DIR_ENTRY_SIZE:
-                break
+        for raw in self._qnx6_slots(node, path):
             entry = c.qnx6_dir_entry(raw)
             if not entry.de_inode or not entry.de_size:
                 left = _left_name(raw)
@@ -490,6 +495,38 @@ class QnxFS:
             out.append((name.decode(errors="surrogateescape"), self.fs.inode(entry.de_inode)))
         return out
 
+    def _qnx6_slots(self, node, path: str):
+        """The 32 bytes of each slot of a QNX6 directory that holds anything: one of zeros never held a name."""
+        step, left = c_qnx6.QNX6_DIR_ENTRY_SIZE, min(node.size, MAX_DIR_BYTES)
+        for start, count in self._runs(node, MAX_DIR_BYTES):
+            for block in range(start, start + count):
+                size = min(left, self.fs.block_size)
+                left -= size
+                if not self._take(block, path):
+                    continue
+                self.fs.fh.seek(block * self.fs.block_size)
+                data = self.fs.fh.read(size)
+                if not any(data):
+                    continue
+                for at in range(0, len(data) - step + 1, step):
+                    raw = data[at:at + step]
+                    if any(raw):
+                        yield raw
+
+    def _own(self, name: str, child, node, above) -> bool:
+        """Whether an entry named "." or ".." is the folder's own: "." names the folder `node`, ".." the one `above`
+        it. (Every entry of those names was passed by, so a file given one of them was not listed.)"""
+        if name not in (".", ".."):
+            return False
+        named = node if name == "." else above
+        try:
+            # QNX4: another entry of the same folder too, which is one of the same size and all the same blocks (one
+            # that only starts with the folder's block may hold more names)
+            return child.inum == named.inum or self.version == 4 and child.is_dir() and child.size == named.size and (
+                self._runs(child) == self._runs(named))
+        except (QnxError, *_READ_ERRORS):
+            return False
+
     @staticmethod
     def _kind(node) -> str:
         if node.is_dir():
@@ -511,15 +548,23 @@ class QnxFS:
         if self._entries is not None:
             return self._entries
         out: list[Entry] = []
-        walked: set[int] = {self._root_inode.inum}
-        stack: list[tuple[str, object, int, bool]] = [("", self._root_inode, 0, False)]
+        walked: set[int] = set()
+        # (path, inode, the inode of the folder it is in, depth, whether it is deleted)
+        stack: list[tuple[str, object, object, int, bool]] = [("", self._root_inode, self._root_inode, 0, False)]
+        gone_folders: list[tuple[str, object, object, int, bool]] = []     # deleted ones: after every live one, as a
+        #                      folder is walked once, and what a live one names too must not be listed as deleted
         count = 0
         self._next_ref = DELETED_REF
         self._mapped, self._said_full = 0, False
-        while stack:
-            parent_path, node, depth, gone = stack.pop()
+        while stack or gone_folders:
+            parent_path, node, above, depth, gone = (stack or gone_folders).pop()
+            if node.inum in walked:
+                self.problems.append(f"{parent_path}: a directory (inode {node.inum}) already walked; listed but not "
+                                     f"descended (a cycle in the image)")
+                continue
+            walked.add(node.inum)
             try:
-                listing = self._listdir(node)
+                listing = self._listdir(node, parent_path or "/")
             except (QnxError, *_READ_ERRORS) as exc:
                 self.unreadable[parent_path or "/"] = str(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
@@ -532,29 +577,36 @@ class QnxFS:
                     self._left += [(parent_path, name, cut)][:MAX_ENTRIES - len(self._left)]
             seen_names: set[str] = set()
             for name, child, slot_deleted in listing:
-                if name in (".", "..") or (name, slot_deleted) in seen_names:
+                if self._own(name, child, node, above):
                     continue
+                text, odd = entry_name(name)
+                if (name, slot_deleted) in seen_names:
+                    odd = "; ".join(filter(None, [odd, "another entry of this folder has the same name"]))
                 seen_names.add((name, slot_deleted))
                 deleted = gone or slot_deleted
-                text = escape_component(name)
                 path = f"{parent_path}/{text}"
+                if not self._paths.take(path):
+                    continue
+                if odd:
+                    self.problems.append(f"{path}: {odd}")
                 try:
                     kind = self._kind(child)
                     ref = child.inum
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_ns(child.ftime), mtime=_ns(child.mtime), ctime=_ns(child.ctime),
                                   atime=_ns(child.atime), link=self._link(child, path) if kind == "symlink" else None,
-                                  attributes=child.mode, uid=child.uid, gid=child.gid)
+                                  attributes=child.mode, uid=child.uid, gid=child.gid, note=odd)
                 except (QnxError, *_READ_ERRORS) as exc:
                     self.problems.append(f"{path}: not read ({exc})")
-                    out.append(Entry(path, text, "other", 0, -(len(out) + 1)))
+                    out.append(Entry(path, text, "other", 0, -(len(out) + 1), note=odd))
                     continue
                 if deleted:
                     entry.deleted = True
                     entry.note = ("deleted: its QNX4 directory entry is not in use (status "
                                   f"{child.inode.di_status:#04x}) but still holds its name and extents"
                                   + ("" if slot_deleted else ", in a deleted folder")
-                                  + "; how QNX itself clears an entry was not seen on a volume it wrote")
+                                  + "; how QNX itself clears an entry was not seen on a volume it wrote"
+                                  + (f"; {odd}" if odd else ""))
                     self._deleted_from[self._next_ref] = (self, child)
                     entry.ref = self._next_ref
                     self._next_ref += 1
@@ -567,23 +619,28 @@ class QnxFS:
                 if count > MAX_ENTRIES:
                     self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
                     self._qnx4_deleted_notes(out)
+                    self._said_at_the_end()
                     self._entries = out
                     return out                  # no deleted pass: the limit is reached
                 if kind == "dir":
-                    if ref in walked:
-                        self.problems.append(f"{path}: a directory (inode {ref}) already walked; listed but not "
-                                             f"descended (a cycle in the image)")
-                    elif depth >= MAX_DEPTH:
-                        self.problems.append(f"{path}: directories nested deeper than {MAX_DEPTH}; not descended")
+                    if depth >= MAX_DEPTH:
+                        self.unreadable[path] = f"directories nested deeper than {MAX_DEPTH}; not descended"
+                        self.problems.append(f"{path}: {self.unreadable[path]}")
                     else:
-                        walked.add(ref)
-                        stack.append((path, child, depth + 1, deleted))
+                        # one named "." or "..", or a second of its name, last: a folder is listed at its own place first
+                        folders = gone_folders if deleted else stack
+                        folders.insert(0 if odd else len(folders), (path, child, node, depth + 1, deleted))
         self._count, self._said_full = count, False
         if self.version == 6 and not self._view:
             self._qnx6_deleted(out)
         self._qnx4_deleted_notes(out)
+        self._said_at_the_end()
         self._entries = out
         return out
+
+    def _said_at_the_end(self) -> None:
+        for said in self._blocks.notes() + self._paths.notes():
+            self.problems.always(said)
 
     def _qnx4_deleted_notes(self, out: list[Entry]) -> None:
         """QNX4: each deleted file's note says how many of its blocks /.bitmap has in use."""
@@ -637,7 +694,7 @@ class QnxFS:
         """QNX6: what the earlier snapshot holds that the current one does not, then inodes the table marks deleted
         that no name reaches. Power-Safe writes each change beside the tree, then switches superblocks: the other
         superblock (its checksum holding, its serial lower) names the tree as it was one snapshot before."""
-        live_path = {e.path: e.ref for e in out}
+        live = {(e.path, e.ref) for e in out}         # not by path alone: two entries can have one name
         live_ref = {}
         for e in out:
             live_ref.setdefault(e.ref, e.path)
@@ -656,14 +713,15 @@ class QnxFS:
             view = QnxFS.__new__(QnxFS)
             view.__dict__.update(self.__dict__)
             view.fs, view._root_inode, view._view = older, older.root, True
-            view._entries, view.problems, view.unreadable = None, [], {}
+            view._entries, view.problems, view.unreadable = None, bounded.Notes(), {}
+            view._blocks, view._paths = bounded.Blocks(), bounded.Paths()     # it shares the live tree's blocks
             view._by_ref, view._inodes, view._slots, view._deleted_from = {}, {}, {}, {}
             view._left, view._name_only = [], set()
             then, now = older.sb.sb_serial, self.fs.sb.sb_serial
             for e in view.entries():
                 if self._full():
                     break
-                if live_path.get(e.path) == e.ref or e.ref < 0:
+                if (e.path, e.ref) in live or e.ref < 0:
                     continue                    # the same inode at the same path: not deleted
                 node = view._inodes.get(e.ref)
                 if node is None:
@@ -671,9 +729,10 @@ class QnxFS:
                 where = live_ref.get(e.ref)
                 how = (f"inode {e.ref} is at {where} now (moved, renamed, or its number given again)" if where
                        else "deleted, or renamed and deleted, since")
+                odd = f"; {e.note}" if e.note else ""
                 e.note = (f"in the earlier snapshot (superblock serial {then}), not in the current one ({now}): "
                           f"{how}; read from the earlier snapshot's tree"
-                          + self._blocks_note(view, node, e, bitmap))
+                          + self._blocks_note(view, node, e, bitmap) + odd)
                 shown.add(e.ref)                # the inode number (before _add_deleted gives the entry its ref)
                 self._add_deleted(out, e, view, node)
             for problem in view.problems:
@@ -691,18 +750,22 @@ class QnxFS:
         for e in out:
             (listed if e.deleted else live).add(e.path)
         for parent_path, name, cut in left:
-            text = escape_component(name.decode(errors="surrogateescape"))
+            text, odd = entry_name(name.decode(errors="surrogateescape"))
             path = f"{parent_path}/{text}"
             if path in listed:
                 continue
             if self._full():
                 return
+            if not self._paths.take(path):
+                continue
             listed.add(path)
             note = (f"the name only: {where} still holds it"
                     + (", its length cleared (read to its first zero byte)" if cut else "")
                     + ". The entry was removed or renamed; which inode it named, its kind, size, times and contents "
                       "are not known (the size shown is not its size). How QNX itself clears a slot was not seen on "
                       "a volume it wrote")
+            if odd:
+                note += f"; {odd}"
             if path in live:
                 note += f"; a live entry of this folder has this name too: the path {path} opens that one, not this"
             entry = Entry(path, text, "other", 0, self._next_ref, deleted=True, note=note)
@@ -782,6 +845,8 @@ class QnxFS:
         return True
 
     def _add_deleted(self, out: list[Entry], entry: Entry, reader, node) -> None:
+        if not self._paths.take(entry.path):        # the earlier snapshot's paths too: one room for all that is listed
+            return
         self._count += 1
         entry.deleted = True
         entry.ref = self._next_ref

@@ -184,7 +184,7 @@ def test_an_attachment_cut_short_or_damaged_gets_no_hash(monkeypatch):
                b"Content-Disposition: attachment; filename=\"docs.zip\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
                + body + b"--b--\r\n")
     row = mbox.message(message, "Inbox", 1, 0)
-    assert row["attachments"] == [{"name": "docs.zip", "size": None, "sha256": None}]
+    assert row["attachments"] == [{"name": "docs.zip", "size": None, "sha256": None, "cut": "cut short"}]
     assert "not hashed, as the bytes here are not the whole file: docs.zip (the message is cut short)" in row["note"]
     monkeypatch.setattr(mbox, "MAX_MESSAGE", 64 << 20)
     whole = mbox.message(message, "Inbox", 1, 0)["attachments"][0]

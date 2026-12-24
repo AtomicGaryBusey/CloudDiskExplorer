@@ -5,6 +5,8 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from .. import registry
 from collections import Counter
 import json
@@ -37,10 +39,10 @@ def run_recent(session, opts, log) -> Result:
             sources.append((home["name"], None, finder))
     sources.sort(key=lambda s: (s[0], s[1] is None, s[1] or "", s[2]["path"]))
     log(f"reading {len(sources)} recent item list(s)")
+    notes: list = []
 
     def rows(result):
         counts: Counter = Counter()
-        notes = []
         for user, name, row in sources:
             try:
                 if (row["size"] or 0) > recent.MAX_LIST:
@@ -71,7 +73,9 @@ def run_recent(session, opts, log) -> Result:
             result.notes.append("no recent item lists found (open the Data volume, or macOS as it boots)")
         result.notes.extend(notes)
 
-    return _simple_result("recent", RECENT_COLUMNS, rows)
+    return norows.explained(session, _simple_result("recent", RECENT_COLUMNS, rows), lambda: [
+        Looked("macOS recent item lists", len(sources), notes, places=["/Users", "/private/var/root"],
+               hint="open the Data volume, or macOS as it boots")])
 
 
 def _link_row(link) -> dict:
@@ -137,7 +141,7 @@ def _usb_volume_matcher(session, problems: list):
             try:
                 from .. import winsys
                 for finding in winsys.find_usb(session.volume, session.disk, session.index):
-                    devices = {d["serial"].upper(): d for d in finding.get("devices") or () if d.get("serial")}
+                    devices = {d["key"]: d for d in finding.get("devices") or ()}
                     for v in finding.get("volume_names") or ():
                         if v.get("volume_serial"):
                             usb_volumes.setdefault(v["volume_serial"], []).append((v, devices))
@@ -157,11 +161,14 @@ def _usb_volume_matcher(session, problems: list):
                 level = new
         for v, devices in usb_volumes.get(serial, ()):
             text = "EMDMgmt" + (f": label {v['label']!r}" if v.get("label") else "")
-            device = devices.get((v.get("device_serial") or "").upper())
+            device = devices.get(v.get("device_key"))
             if v.get("device_serial"):
                 name = device and (device.get("friendly_name") or " ".join(
                     x for x in (device.get("vendor"), device.get("product")) if x))
                 text += f"; device {v['device_serial']}" + (f" ({name})" if name else "")
+                if v.get("device_candidates"):
+                    text += (f" ({len(v['device_candidates']) + (v.get('device_candidates_more') or 0)} listed device(s) have this serial: which it was is not "
+                             f"known)")
                 text += f", paired by {v['paired_by']}" if v.get("paired_by") else ""
                 if mine:            # both said: a USB volume can carry any serial, the examined one's too
                     text += "; the volume examined has this serial too"
@@ -278,8 +285,12 @@ def run_lnk(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
+    def looked():
+        return [Looked("shortcut files", len(found), problems, aside=sum(elsewhere.values()), missing=missing,
+                       places=opts.path or None, asked="the users' Recent folders, Desktops and NetHood; --all reads every one")]
+
     if not corrected:
-        return _simple_result("lnk", LNK_COLUMNS, rows)
+        return norows.explained(session, _simple_result("lnk", LNK_COLUMNS, rows), looked)
 
     def corrected_rows(result):
         yield from _ops.clock_corrected(session, rows(result), ("lnk_modified", "lnk_created", "lnk_accessed"), result,
@@ -287,7 +298,7 @@ def run_lnk(session, opts, log) -> Result:
         result.notes.append("--clock-corrected: a file copied to this volume can keep a time another computer wrote, "
                             "which this correction does not fit; target_* times are left as the shortcut holds them, "
                             "with no note: they are the target's, which another computer can have written")
-    return _simple_result("lnk", LNK_COLUMNS + CORRECTED_COLUMNS, corrected_rows)
+    return norows.explained(session, _simple_result("lnk", LNK_COLUMNS + CORRECTED_COLUMNS, corrected_rows), looked)
 
 
 def run_jumplists(session, opts, log) -> Result:
@@ -358,7 +369,11 @@ def run_jumplists(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("jumplists", JUMPLIST_COLUMNS, rows)
+    result = _ops.with_clock(session, opts, log, _simple_result("jumplists", JUMPLIST_COLUMNS, rows), ("last_access",),
+                             "the jump list", "target_* times are left as the entry's shortcut holds them, with no note: "
+                                              "they are the target's, which another computer can have written")
+    return norows.explained(session, result, lambda: [
+        Looked("jump list files", len(found), problems, missing=missing, places=opts.path or None)])
 
 
 def run_shellbags(session, opts, log) -> Result:
@@ -374,7 +389,7 @@ def run_shellbags(session, opts, log) -> Result:
     found, missing = _ops._artifact_files(session, opts, shortcuts.USER_HIVES, lambda name: hive_kind(name) is not None)
     found = {k: v for k, v in found.items() if not v["deleted"]}
     log(f"reading {len(found)} user hive(s)")
-    problems = []
+    problems, unread = [], []       # unread: of the problems, those that leave something unread
 
     def rows(result):
         for (path, _deleted), row in sorted(found.items()):
@@ -383,6 +398,7 @@ def run_shellbags(session, opts, log) -> Result:
                 hive, _replayed, _logs = timezone.load_hive(session.volume, session.disk, session.index, row)
             except Exception as exc:
                 problems.append(f"{cli._printable(path)}: {cli._printable(winsys._hive_error(path, exc))}")
+                unread.append(problems[-1])
                 continue
             told = []
             for root in shortcuts.USRCLASS_BAGS if kind == "usrclass" else shortcuts.NTUSER_BAGS:
@@ -406,6 +422,7 @@ def run_shellbags(session, opts, log) -> Result:
                            "mft_entry": ref & 0xFFFFFFFFFFFF if ref else None,
                            "mft_sequence": ref >> 48 if ref else None, "device": bag.device, "note": note}
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in registry.add_lookup_notes(told, hive))
+            unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
         result.summary.update(hives=len(found), problems=len(problems))
         result.notes.append(f"{len(found)} user hive(s), transaction logs replayed; times are UTC; key_written is the "
                             f"key holding the value (its last write; on the row at mru_position 0 that is "
@@ -422,4 +439,10 @@ def run_shellbags(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
-    return _simple_result("shellbags", SHELLBAG_COLUMNS, rows)
+    result = _ops.with_clock(session, opts, log, _simple_result("shellbags", SHELLBAG_COLUMNS, rows),
+                             ("key_written", "folder_written"), "the hive", _ops.REGISTRY_ELSEWHERE,
+                             "item_* times are left as the shell item holds them, with no note: they are the folder's, "
+                             "which another computer can have written")
+    return norows.explained(session, result, lambda: [
+        Looked("users' NTUSER.DAT and UsrClass.dat hives, live", len(found), unread, missing=missing,
+               places=opts.path or None)])

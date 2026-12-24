@@ -516,6 +516,11 @@ body {
   word-break: normal;   /* a sentence, inside a value that breaks anywhere */
   overflow-wrap: anywhere;
 }
+/* Beside each warning, so that its colour is not all that says it is one */
+.warn-icon {
+  margin-right: 4px;
+  vertical-align: text-bottom;
+}
 
 /* -- activities pane ---------------------------------------------------------------------------- */
 .activities {
@@ -1085,6 +1090,10 @@ body {
 
 /* Windows' contrast themes (and any forced-colours mode) drop backgrounds and shadows, which is all that marked these. */
 @media (forced-colors: active) {
+  .grid-row:hover {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
   .grid-row.selected {
     forced-color-adjust: none;
     background: Highlight;
@@ -1097,14 +1106,56 @@ body {
     outline: 2px solid CanvasText;
     outline-offset: -2px;
   }
+  /* CanvasText hardly shows on Highlight: only HighlightText is sure to */
+  .grid-row.selected.focused {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
   .grid:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
-  .tab.active,
+  /* What is open has a bar on one side, never an outline: that is the focus's, and would hide it */
+  .activitybar .active,
   .panebar button[aria-current],
-  .activitybar .active {
-    outline: 2px solid Highlight;
-    outline-offset: -2px;
+  .tab.active,
+  .tab.active .tab-button,
+  .tree-active > .fui-TreeItemLayout {
+    position: relative;
+  }
+  .activitybar .active::before,
+  .panebar button[aria-current]::before,
+  .tab.active::before,
+  .tree-active > .fui-TreeItemLayout::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 0 solid Highlight;
+    border-left-width: 4px;
+    pointer-events: none;
+  }
+  .panebar button[aria-current]::before,
+  .app.narrow .activitybar .active::before {
+    border-width: 0 0 4px;
+  }
+  .tab.active::before {
+    border-width: 4px 0 0;
+  }
+  /* A pressed button is Highlight, and its colours change places under the pointer: its icon follows its text */
+  .fui-ToggleButton[aria-pressed="true"] .fui-ToggleButton__icon {
+    color: inherit;
+  }
+  /* Highlight on a CanvasText track hardly shows how far it is */
+  .fui-ProgressBar.fui-ProgressBar {
+    box-sizing: border-box;
+    height: 6px;
+    background: Canvas;
+    border: 1px solid CanvasText;
   }
 }
+
+/* the diff dialog's estimate of what hashing would read */
+.diff-estimate { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.diff-estimate > .results-table-wrap, .diff-estimate > details { align-self: stretch; flex: none; }
+.diff-estimate [role="status"]:empty { display: none; }
+.diff-estimate caption { text-align: left; padding: 4px 8px; }

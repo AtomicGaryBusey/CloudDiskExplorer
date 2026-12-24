@@ -75,15 +75,15 @@ KINDS = {
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
-                               "visits_once": False, "clock_corrected": False, "format": "csv",
-                               "output": None}),
+                               "search_urls": False, "visits_once": False, "no_ad_hosts": False, "clock_corrected": False,
+                               "format": "csv", "output": None}),
     "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "clock_corrected": False, "format": "csv", "output": None}),
-    "jumplists": (None, {"path": None, "format": "csv", "output": None}),
+    "jumplists": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
     "ps-history": (None, {"path": None, "format": "csv", "output": None}),
-    "shellbags": (None, {"path": None, "format": "csv", "output": None}),
+    "shellbags": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
     "exif": (None, {"path": None, "format": "csv", "output": None}),
-    "explorer": (None, {"path": None, "format": "csv", "output": None}),
+    "explorer": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
     "sticky-notes": (None, {"path": None, "format": "csv", "output": None}),
     "google-drive": (None, {"path": None, "format": "csv", "output": None}),
     "packages": (None, {"format": "csv", "output": None}),
@@ -92,7 +92,7 @@ KINDS = {
     "zfs-history": (("zfs",), {"format": "csv", "output": None}),
     "clock-changes": (None, {"check_times": None, "format": "csv", "output": None}),
     "burns": (("ntfs",), {"format": "csv", "output": None}),
-    "launched": (None, {"format": "csv", "output": None}),
+    "launched": (None, {"clock_corrected": False, "format": "csv", "output": None}),
     "forte-agent": (None, {"format": "csv", "output": None}),
     "hashset": (None, {"path": None, "sets": None, "set_files": None, "show": "matches", "deleted": False,
                        "max_size": None, "format": "csv", "output": None}),
@@ -110,9 +110,9 @@ KINDS = {
                         "run_counts": False,
                         "clock_corrected": False, "format": "csv",
                         "output": None}),
-    "execution": (None, {"sources": None, "format": "csv", "output": None}),
+    "execution": (None, {"sources": None, "clock_corrected": False, "format": "csv", "output": None}),
     "srum": (None, {"path": None, "tables": None, "format": "csv", "output": None}),
-    "tasks": (None, {"format": "csv", "output": None}),
+    "tasks": (None, {"clock_corrected": False, "format": "csv", "output": None}),
     "tcc": (None, {"format": "csv", "output": None}),
     "biome": (None, {"streams": None, "format": "csv", "output": None}),
     "quarantine": (None, {"all": False, "format": "csv", "output": None}),
@@ -140,7 +140,7 @@ KINDS = {
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
-                    "hash_max_size": None, "folder_depth": 3, "into_images": False, "older_first": False,
+                    "hash_max_size": None, "hash_estimate": False, "folder_depth": 3, "into_images": False, "older_first": False,
                     "atime": False, "label_a": None,
                     "label_b": None, "json": False}),
 }
@@ -174,6 +174,10 @@ def _carve(session, opts, log, job=None):
             opts.anchor.close()
 
 
+# analyses whose times are the registry's or a jump list's: --clock-corrected is a plain switch (ops.with_clock)
+CLOCKED = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
+
+
 class GuiSession(cli.Session):
     """A cli.Session over the GUI's shared disk: the same code paths, its own volume and index."""
 
@@ -196,6 +200,16 @@ class GuiSession(cli.Session):
 
     def note(self, message: str) -> None:
         self.notes.append(message)
+
+    def zone(self):
+        """As cli.Session.zone, after the zone the examiner set for this session only (save false), which the browsing
+        routes use: an analysis' local times went without it."""
+        if self._zone is ...:
+            library = getattr(self._state.disk_state, "library", None)
+            found = library.session_zone(self.disk_name, self._state.label) if library is not None else None
+            if found is not None:
+                self._zone = found
+        return super().zone()
 
     @property
     def index(self):
@@ -637,12 +651,16 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            for key in ("search_once", "visits_once", "clock_corrected"):
+            for key in ("search_once", "search_urls", "visits_once", "no_ad_hosts", "clock_corrected"):
                 if not isinstance(body.get(key, False), bool):
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
+            if body.get("search_once") and body.get("search_urls"):
+                raise ApiError(400, "search_once and search_urls cannot both be given", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download", "host"}),
                         after=text("after"), before=text("before"), search_once=body.get("search_once") is True,
-                        visits_once=body.get("visits_once") is True, clock_corrected=body.get("clock_corrected") is True)
+                        search_urls=body.get("search_urls") is True,
+                        visits_once=body.get("visits_once") is True, no_ad_hosts=body.get("no_ad_hosts") is True,
+                        clock_corrected=body.get("clock_corrected") is True)
         elif kind in ("lnk", "jumplists", "ps-history", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")
@@ -961,9 +979,16 @@ class Analyses:
             if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
                 raise ApiError(400, "hash_max_size must be a whole number of bytes, at least 1", "bad_request")
             opts["hash_max_size"] = cap
+            if not isinstance(body.get("hash_estimate", False), bool):      # refused, not run as a whole hashed diff
+                raise ApiError(400, "hash_estimate must be true or false", "bad_request")
+            opts["hash_estimate"] = body.get("hash_estimate", False)
             opts["into_images"] = body.get("into_images") is True
             opts["atime"] = body.get("atime") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True
+        if kind in CLOCKED:
+            if not isinstance(body.get("clock_corrected", False), bool):
+                raise ApiError(400, "clock_corrected must be true or false", "bad_request")
+            opts["clock_corrected"] = body.get("clock_corrected") is True
         return argparse.Namespace(**opts)
 
     def _indexed_volumes(self, disk_state) -> list:
@@ -1264,9 +1289,20 @@ class Analyses:
                     job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
                 raise
             except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
-                raise ApiError(400, str(exc.code), "analysis_failed") from None
+                said = str(exc.code)
+                if failures["count"]:       # "there is none" of what could not be looked for is no answer
+                    said += (f" ({failures['count']} read(s) from the disk's source failed while it was looked for, so this "
+                             f"may be for want of them, not what the disk holds: run it again)")
+                raise ApiError(400, said, "analysis_failed") from None
             finally:
                 job.meta.pop("source_waiting", None)
+                # however the job ends: one that says "there is none" because it could not look, or was cancelled, had
+                # no sign of its failed reads in the API (the cdexp MCP server, 2026-12-23)
+                if failures["count"]:
+                    job.meta["read_failures"] = failures["count"]
+                    job.meta["failed_reads"] = failures["requests"]
+                if waits is not None and round(waits.waited(), 1):
+                    job.meta["outage_waited_seconds"] = round(waits.waited(), 1)
                 for session in getattr(job, "sessions", []):
                     session.close()
             result.notes[:0] = [n for session in getattr(job, "sessions", []) for n in session.notes]
@@ -1279,7 +1315,6 @@ class Analyses:
                 # the job's time includes its waits, so a pace taken from it would be too slow (asked by the MCP
                 # server, 2026-11-12): the seconds in which a read of this job was waiting out an outage
                 result.summary["outage_waited_seconds"] = waited
-                job.meta["outage_waited_seconds"] = waited
             if failures.get("recovered"):
                 result.summary["reads_recovered"] = failures["recovered"]
                 job.meta["reads_recovered"] = failures["recovered"]
@@ -1297,8 +1332,6 @@ class Analyses:
                                           if len(failures["requests"]) < failed else "")
                                        + "; a note below names a file left out only where the analysis saw one. "
                                          "Run it again")
-                job.meta["read_failures"] = failed
-                job.meta["failed_reads"] = failures["requests"]
             # event-log chunks with a record that could not be decoded (evtx.py says so per chunk, in every analysis
             # that reads a log): counted as a field, not left to a client to count the notes' words (the MCP server's
             # list of notes it matched by their words, 2026-12-19, item 7)
@@ -1309,7 +1342,7 @@ class Analyses:
                 job.meta["missing_readers"] = result.summary["missing_readers"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
-            return f"{len(stored.offsets)} row(s)" + (f". {notes}" if notes else "")
+            return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
 
         job = self.app.jobs.start("analysis", title, work, disk=name, volume=label, analysis=kind)
         return {"job": job.to_json()}

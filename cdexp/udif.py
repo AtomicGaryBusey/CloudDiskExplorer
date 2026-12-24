@@ -46,6 +46,10 @@ class UdifError(Exception):
     pass
 
 
+class UdifReadError(UdifError, OSError):
+    """A chunk that cannot be read, met while the disk is."""
+
+
 @dataclass
 class Chunk:
     sector: int          # first disk sector
@@ -366,17 +370,20 @@ class UdifDisk(io.RawIOBase):
         c = self.chunks[i]
         size = c.sectors * SECTOR
         if size > MAX_CHUNK or c.length > MAX_CHUNK + (1 << 20):   # stored as well as compressed: both are built whole
-            raise UdifError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk of {size} bytes ({c.length} stored) is larger "
+            raise UdifReadError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk of {size} bytes ({c.length} stored) is larger "
                             f"than any hdiutil writes; refused (at most {MAX_CHUNK >> 20} MiB)")
         raw = b""
         for start, length in self._in_file(c.offset, c.length):   # a chunk may span two segments
             self.fh.seek(start)
             raw += self.fh.read(length)
         if len(raw) < c.length:
-            raise UdifError(f"short read of a chunk at {c.offset}")
-        data = raw if c.kind == RAW else _decompress(c.kind, raw, size)
+            raise UdifReadError(f"short read of a chunk at {c.offset}")
+        try:
+            data = raw if c.kind == RAW else _decompress(c.kind, raw, size)
+        except UdifError as exc:
+            raise UdifReadError(str(exc)) from None
         if len(data) < size:   # zero-filled before the zlib truncation audit: other bytes for a damaged chunk
-            raise UdifError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk at {c.offset} gives {len(data)} bytes, not "
+            raise UdifReadError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk at {c.offset} gives {len(data)} bytes, not "
                             f"the {size} its sectors need")
         data = data[:size]
         with self._lock:

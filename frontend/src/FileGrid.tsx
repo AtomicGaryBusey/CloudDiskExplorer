@@ -167,6 +167,11 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
                 <Warning16Filled /> known-bad
               </span>
             )}
+            {e.cut_short && !e.stream && (
+              <span className="deleted-flag" title={`not the whole file: ${printable(e.cut_short)}`}>
+                <Warning16Filled /> cut short
+              </span>
+            )}
           </>
         ),
       },

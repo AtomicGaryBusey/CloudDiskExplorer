@@ -5,8 +5,11 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from collections import Counter
 import itertools
+import math
 import bisect
 import functools
 import re
@@ -143,6 +146,50 @@ def _per_path_text(per_path: dict) -> str | None:
 PREFETCH_WRITTEN_WITHIN = 60       # seconds after a run its prefetch file can be new without a word
 
 
+def _seconds_after(later: str, earlier: str) -> float | None:
+    """How many seconds `later` is after `earlier`, two times as the rows write them; None where one is no date (the
+    evidence's "(out of range: ...)")."""
+    import datetime as _dt
+
+    try:
+        a, b = (_dt.datetime.fromisoformat(t[:26].rstrip("Z")) for t in (later, earlier))
+        return (a - b).total_seconds()
+    except (ValueError, TypeError):
+        return None
+
+
+def _prefetch_made_after(last: str, first: str, modified: str | None, changes) -> str:
+    """Why a program's first prefetch file was created (`first`) after its last recorded run: what is known of it, for
+    its row's note. On four images (Windows XP, two of 7, and 10) 204 prefetch files were created after the last run
+    they hold: 202 of them by at most 28 s, one by 2,650.6 s with the clock set 2,640.4 s forward in between, and one
+    whose contents were last written before it was created. `changes`: called only for a gap the delay does not
+    explain, it gives (the clock changes logged, as clock-changes' rows; why they were not read, or None)."""
+    gap = _seconds_after(first, last)
+    if gap <= PREFETCH_WRITTEN_WITHIN:
+        return (f"prefetch_first is {gap:.1f} s after last_run: Windows writes a program's prefetch file up to some "
+                f"seconds after it starts (about 10 s, as a rule), so the file's creation follows the run it records")
+    said = f"prefetch_first is {gap:.1f} s after last_run, more than Windows takes to write the file"
+    if (written := _seconds_after(first, modified)) is not None and written > 0:
+        return said + (f": the file was last modified at {modified}, before it was created, so it was not first written "
+                       f"where it is now and its creation is no time of a run")
+    logged, unread = changes()
+    between = {}                    # the System and the Security log can each have one change: once by its times
+    for row in logged:
+        old, new, jump = row.get("old_time"), row.get("new_time"), row.get("jump_seconds")
+        inside = [_seconds_after(old, last), _seconds_after(first, new)] if row.get("logged") and jump else [None]
+        if all(x is not None and x >= 0 for x in inside):
+            between.setdefault((old, new), row)
+    set_by = sum(row["jump_seconds"] for row in between.values())
+    if between and 0 <= gap - set_by <= PREFETCH_WRITTEN_WITHIN:
+        named = "; ".join(f"{row['source']}, record {row['record']}" for row in list(between.values())[:3])
+        return said + (f": the clock was set {set_by:+.1f} s between the two ({named}), which leaves {gap - set_by:.1f} s, "
+                       f"the time Windows takes to write it")
+    return said + (f"; whether the clock was set in between could not be told ({unread}), so why is not known" if unread else
+                   f"; the {len(between)} clock change(s) logged between them, {set_by:+.1f} s in all, do not account for "
+                   f"it: why is not known" if between else
+                   "; no clock change is logged between them: why is not known")
+
+
 def run_launched(session, opts, log) -> Result:
     """Every program Windows recorded as run, one row each, across Prefetch (run counts and last run), UserAssist (a
     user's launches from Explorer), BAM (last run, per user), the Shimcache and Amcache (files Windows saw, which is
@@ -150,7 +197,6 @@ def run_launched(session, opts, log) -> Result:
     summary, put together by hand from five analyses before. Executables are joined by file name, cut at 29
     characters as Prefetch cuts them, so two programs of one name in different folders are one row (paths lists
     them); jump lists name a program by its AppID, not its file, and are rows of their own."""
-    import datetime as _dt
     import types as _types
 
     from ..gui.analysis import KINDS
@@ -158,12 +204,20 @@ def run_launched(session, opts, log) -> Result:
     programs: dict = {}
     notes: list = []
     left_out = Counter()
+    silent: list = []           # why each source gave nothing, as no_rows takes the reasons
+
+    def heard(name, result):
+        """What a source, its rows read, says of having none, or of what it did not read."""
+        said = norows.of_result(name, result)
+        if not said and (problems := (getattr(result, "summary", None) or {}).get("problems")):
+            said = [("not read", f"{name}: {problems} problem(s) in reading it, which `{name}` gives")]
+        silent.extend(said)
 
     def entry(key, name):
         got = programs.get(key)
         if got is None:
             got = programs[key] = {"program": name, "sources": set(), "paths": [], "prefetch_runs": None,
-                                   "prefetch_files": 0, "prefetch_first": None, "prefetch_last": None,
+                                   "prefetch_files": 0, "prefetch_first": None, "first_modified": None, "prefetch_last": None,
                                    "userassist_runs": None, "userassist_last": None, "bam_last": None,
                                    "users": set(), "shimcache": 0, "amcache": 0, "jumplist": False,
                                    "per_path": {}}
@@ -221,13 +275,17 @@ def run_launched(session, opts, log) -> Result:
                     got["users"].add(row["user"])
             elif row["source"] in ("shimcache", "amcache"):
                 got[row["source"]] += 1
-        notes.extend(f"execution: {n}" for n in execution.notes if "not found" in n or "not read" in n)
+        notes.extend(f"execution: {n}" for n in execution.notes
+                     if ("not found" in n or "not read" in n) and not n.startswith("0 rows: "))
+        heard("execution", execution)
     except SystemExit as exc:
         notes.append(f"the registry's execution evidence not read: {exc}")
+        silent.append(("not read", notes[-1]))
     log(f"read {LAUNCHED_SHARES[0]} of 100 (source 2 of 4); reading Prefetch's run counts")
     try:
         prefetch_opts = _types.SimpleNamespace(**{**KINDS["prefetch"][1], "list_only": True, "run_counts": True})
-        for row in _ops.run_prefetch(session, prefetch_opts, lambda m: None).rows:
+        listed = _ops.run_prefetch(session, prefetch_opts, lambda m: None)
+        for row in listed.rows:
             known = _program_key(row["executable"], cut=True)
             if known is None:
                 left_out["prefetch"] += 1
@@ -240,9 +298,11 @@ def run_launched(session, opts, log) -> Result:
                 got["prefetch_runs"] = (got["prefetch_runs"] or 0) + row["run_count"]
             got["prefetch_last"] = later(got["prefetch_last"], row["last_run"])
             if row["file_created"] and (got["prefetch_first"] is None or row["file_created"] < got["prefetch_first"]):
-                got["prefetch_first"] = row["file_created"]
+                got["prefetch_first"], got["first_modified"] = row["file_created"], row.get("file_modified")
+        heard("prefetch", listed)
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
+        silent.append(("not read", notes[-1]))
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from .. import winsys
@@ -255,7 +315,8 @@ def run_launched(session, opts, log) -> Result:
     log(f"read {sum(LAUNCHED_SHARES[:3])} of 100 (source 4 of 4); reading jump lists")
     apps: dict = {}
     try:
-        for row in _ops.run_jumplists(session, _types.SimpleNamespace(**KINDS["jumplists"][1]), lambda m: None).rows:
+        listed = _ops.run_jumplists(session, _types.SimpleNamespace(**KINDS["jumplists"][1]), lambda m: None)
+        for row in listed.rows:
             app = row.get("application") or "unknown AppID"
             if app == "unknown AppID":
                 app = f"unknown AppID {row.get('app_id')}"
@@ -264,8 +325,25 @@ def run_launched(session, opts, log) -> Result:
             got["last"] = later(got["last"], row.get("last_access"))
             if row.get("user"):
                 got["users"].add(row["user"])
+        heard("jumplists", listed)
     except SystemExit as exc:
         notes.append(f"jump lists not read: {exc}")
+        silent.append(("not read", notes[-1]))
+    clock: list = []
+
+    def clock_changes() -> tuple[list, str | None]:
+        """run_clock_changes' rows, read once and only when a row needs them (it reads whole event logs)."""
+        if not clock:
+            log("reading the clock changes logged, for a prefetch file made long after the run it records")
+            try:
+                read = _ops.run_clock_changes(session, _types.SimpleNamespace(**KINDS["clock-changes"][1]),
+                                              lambda m: None)
+                rows, partly = list(read.rows), read.summary.get("logs_not_read_whole")
+                clock.append((rows, "no System or Security event log was found" if not read.summary.get("logs") else
+                              "an event log was not read whole" if partly else None))
+            except (SystemExit, Exception) as exc:      # noqa: BLE001 - said in the row; the programs are still listed
+                clock.append(([], cli._printable(str(exc))[:200]))
+        return clock[0]
 
     def rows():
         made, after = [], []
@@ -276,12 +354,12 @@ def run_launched(session, opts, log) -> Result:
                                  (got["bam_last"], "bam")):
                 if value is not None and (last is None or value > last):
                     last, came = value, where
-            if last is not None and got["prefetch_first"] is not None and got["prefetch_first"] > last:
-                try:
-                    after.append((_dt.datetime.fromisoformat(got["prefetch_first"][:19])
-                                  - _dt.datetime.fromisoformat(last[:19])).total_seconds())
-                except ValueError:
-                    pass        # the evidence's time is no date ("(out of range: ...)"): its row says so, uncounted
+            why = None
+            if last is not None and got["prefetch_first"] is not None:
+                gap = _seconds_after(got["prefetch_first"], last)      # None: a time that is no date, uncounted
+                if gap is not None and gap > 0:
+                    after.append(gap)
+                    why = _prefetch_made_after(last, got["prefetch_first"], got["first_modified"], clock_changes)
             entry, how = _uninstall_of(got["paths"], got["program"], uninstall)
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "uninstall_entry": entry, "uninstall_match": how,
@@ -298,7 +376,7 @@ def run_launched(session, opts, log) -> Result:
                                          for p in got["paths"]}) or None,
                          "per_path": _per_path_text(got["per_path"]),
                          "jump_list": None,
-                         "note": None if ran else "only the Shimcache or Amcache: a file Windows saw, which is not "
+                         "note": why if ran else "only the Shimcache or Amcache: a file Windows saw, which is not "
                                                   "a run"})
         for app, got in apps.items():
             # an AppID cdexp computed from an executable's path names that executable: joined to its row (the
@@ -346,8 +424,8 @@ def run_launched(session, opts, log) -> Result:
                 f"writes a program's prefetch file some seconds after the program starts (about 10 s, sooner if it "
                 f"ends first), so for a program run once the file's creation comes after the run it records; "
                 f"last_run is the time of the run"
-                + (f". {long} of them by more than {PREFETCH_WRITTEN_WITHIN} s, which that delay does not explain: a "
-                   f"clock set in between, or a prefetch file copied there, are possible" if long else ""))
+                + (f". {long} of them by more than {PREFETCH_WRITTEN_WITHIN} s, which that delay does not explain"
+                   if long else "") + ". Each such row's note says what is known of it")
         joined = sorted(r["program"] for r in made if (r.get("folders") or 0) > 1)
         result.summary["joined_folders"] = joined[:MAX_RAN_NOT_INSTALLED]
         if joined:
@@ -377,7 +455,12 @@ def run_launched(session, opts, log) -> Result:
     result.rows = rows()
     result.renderers = {"csv": lambda rows, _s: (_csv_line(r) for r in [LAUNCHED_COLUMNS] + [
         [x[c] if x[c] is not None else "" for c in LAUNCHED_COLUMNS] for x in rows]), "json": _jsonl}
-    return result
+    result = _ops.with_clock(session, opts, log, result, ("last_run", "bam_last", "prefetch_first"), "each source",
+                             _ops.REGISTRY_ELSEWHERE, "a time in per_path or note is as recorded")
+    if left_out:
+        silent.append(("left out", f"{sum(left_out.values())} entry(ies) read that name no .exe file: " + ", ".join(
+            f"{source} {n}" for source, n in sorted(left_out.items()))))
+    return norows.explained(session, result, list, silent)
 
 
 def run_ps_history(session, opts, log) -> Result:
@@ -527,7 +610,8 @@ def run_ps_history(session, opts, log) -> Result:
 
     from ..shortcuts import user_of as shortcuts_user
 
-    return _simple_result("ps-history", PS_HISTORY_COLUMNS, rows)
+    return norows.explained(session, _simple_result("ps-history", PS_HISTORY_COLUMNS, rows), lambda: [
+        Looked("PowerShell history files", len(found), problems, missing=missing, places=opts.path or None)])
 
 
 def _count_after(records: list, asked: list) -> list[int]:
@@ -563,19 +647,92 @@ def _count_after(records: list, asked: list) -> list[int]:
     return out
 
 
-def _clock_sessions(boots: list, bigs: list) -> list:
+def _clock_runs(records: list, numbers: list, starts: list, sets: list) -> tuple[list, dict]:
+    """One log read in its record order: (the stretches its clock ran after a large change set it, what each start says).
+
+    A stretch is {from, until, last, ended, by, change}: from the change's new time to the next boot ("boot"), the next
+    large change ("change", which `by` is) or the log's last record ("log end"); `last`, its last record's time. Each
+    start's time gives (floor, last): the latest time a clock that had been set reached before that boot, which the
+    boot, being later, cannot really have been before; and the last record's time before the next boot or change. `records`: sorted (number, UTC ns), and
+    `numbers` their numbers; `starts`: (number, UTC ns, kind); `sets`: (number, old, new, change). Read once, so linear
+    in the log after the sort."""
+    marks = sorted([(record, 0, at, None, kind) for record, at, kind in starts]
+                   + [(record, 1, new, old, change) for record, old, new, change in sets], key=lambda m: m[:2])
+    stretches, said = [], {}
+    floor = opened = booted = None      # opened: the stretch being read; booted: this boot's first start, on its clock now
+    kinds: set = set()
+    mine: list = []                     # this boot's start times, whose last record is not known yet
+    last = None
+
+    def close(ended, until, by=None):
+        nonlocal opened
+        if opened is not None:
+            times = [t for t in (until, opened["last"], opened["from"]) if t is not None]
+            opened.update(until=max(times) if ended != "change" else until, ended=ended, by=by)
+            stretches.append(opened)
+            opened = None
+
+    for k, (record, is_set, at, old, what) in enumerate(marks):
+        if is_set:
+            for start in mine:
+                said[start] = (said[start][0], last)
+            mine = []
+            # one that set a clock back below what the clock before had reached says that one was wrong
+            floor = at if floor is None or at < floor else max(floor, at)
+            close("change", old, what)
+            opened = {"from": at, "last": None, "change": what}
+            if booted is not None:
+                booted += at - old
+        elif booted is None or what in kinds or abs(at - booted) > BOOT_EVENTS_NS:
+            close("boot", at)
+            for start in mine:
+                said[start] = (said[start][0], last)
+            booted, kinds, mine, last = at, {what}, [at], None
+            said.setdefault(at, (floor, None))
+        else:                                       # another start event of the same boot (6005, then Kernel-General 12)
+            kinds.add(what)
+            said.setdefault(at, (said[mine[0]][0] if mine else None, None))
+            mine.append(at)
+        # the records from this mark to the next; a boot's own first records can come before its start event
+        upto = marks[k + 1] if k + 1 < len(marks) else None
+        lo = bisect.bisect_left(numbers, record)
+        hi = bisect.bisect_left(numbers, upto[0]) if upto is not None else len(records)
+        for number, when in records[lo:hi]:
+            ahead = (upto is not None and not upto[1] and number >= upto[0] - BOOT_START_WITHIN
+                     and 0 <= upto[2] - when <= BOOT_EVENTS_NS)
+            if ahead:
+                continue
+            if opened is None:
+                last = when if last is None else max(last, when)
+            else:
+                opened["last"] = when if opened["last"] is None else max(opened["last"], when)
+                floor = max(floor, when)
+    for start in mine:
+        said[start] = (said[start][0], last)
+    close("log end", None)
+    return stretches, said
+
+
+def _clock_sessions(boots: list, bigs: list, known: dict | None = None) -> list:
     """One row per session, from a boot to the next (the MCP server's round r1218: 18 verdict lines, some read as
     contradicting each other, where a report wanted "boot, offset at boot, corrected or not"): its large changes
     logged in it, the first one's offset as the offset at boot ("fast": the clock was set back, so times before it
     read late), and for a session with none logged, the offset the other sessions' first corrections agree on (two or
     more within a minute), offered as an estimate, never measured. `bigs`: (old, new, change) of each large change,
-    once. Boot times are as logged, on the clock of their session. Each session's changes found by bisection."""
+    once. Boot times are as logged, on the clock of their session. Each session's changes found by bisection.
+    `known`: boot time -> what each log says of it (_clock_runs): an estimate that would put a boot before a time the
+    set clock had already reached is wrong, and is not offered (2026-12-23: on the Windows 10 image it moved the
+    whole last session two hours back, to before the change that set the clock 81 s earlier)."""
+    known = known or {}
     # one boot logs several start events seconds apart (Kernel-General 12, EventLog 6005, Security 4608): those
     # within BOOT_EVENTS_NS of the first are one boot (on the Data Leakage PC each boot was three sessions)
     grouped: list = []
+    events_of: list = []            # each boot's start events' times
     for at in boots:
         if not grouped or at - grouped[-1] > BOOT_EVENTS_NS:
             grouped.append(at)
+            events_of.append([])
+        events_of[-1].append(at)
     boots = grouped
     changes = sorted(((old, new, c) for old, new, c in bigs if old is not None and new is not None),
                      key=lambda t: (t[0], t[1]))
@@ -602,12 +759,28 @@ def _clock_sessions(boots: list, bigs: list) -> list:
         agree = [m for m in measured if abs(m - middle) <= SESSION_OFFSET_AGREE_NS]
         if len(agree) >= 2:
             seconds = round(sum(agree) / len(agree) / 1e9)
-            for row in out:
-                if not row["corrections"]:
-                    row["estimate_seconds"] = seconds       # positive: the clock was fast
-                    row["estimate"] = (f"about {abs(seconds)} s {'fast' if seconds > 0 else 'slow'}, as {len(agree)} "
-                                       f"of the {len(measured)} corrected sessions were at their boot: an estimate, "
-                                       f"not measured in this session")
+            within = max(1, *(math.ceil(abs(m / 1e9 - seconds)) for m in agree))
+            for i, row in enumerate(out):
+                if row["corrections"]:
+                    continue
+                reached, last = _at_boot(events_of[i], known)
+                if last is not None:
+                    row["last_logged"] = _ns_text(last)
+                if reached is not None and boots[i] - seconds * 10**9 + SESSION_OFFSET_AGREE_NS < reached:
+                    over = (boots[i] - reached) / 1e9
+                    row["offset_at_boot"] = (f"not known: no correction logged; not the other sessions' {abs(seconds)} s "
+                                             f"fast, as a clock a logged change had set already read "
+                                             f"{_ns_text(reached)} before this boot: "
+                                             + (f"at most {math.ceil(over)} s fast" if over >= 0 else
+                                                f"at least {int(-over)} s slow, if that change set it right"))
+                    row["most_fast_seconds"] = math.ceil(over)      # negative: the clock was that slow, at least
+                    row["set_clock_read"] = _ns_text(reached)
+                    continue
+                row["estimate_seconds"] = seconds       # positive: the clock was fast
+                row["estimate_within_seconds"] = within
+                row["estimate"] = (f"about {abs(seconds)} s {'fast' if seconds > 0 else 'slow'}, as {len(agree)} "
+                                   f"of the {len(measured)} corrected sessions were at their boot (to within {within} s): "
+                                   f"an estimate, not measured in this session")
     # one verdict per session, in a few words (the MCP server's round r1221: 8 runs found the verdicts long or
     # self-contradicting; a change made seconds after boot read as "written on a clock 18002 s slow"): a first
     # correction within SET_AT_BOOT_NS of the boot is the clock set at boot, its records after it on the right clock
@@ -624,9 +797,27 @@ def _clock_sessions(boots: list, bigs: list) -> list:
                                   f"corrected")
         elif row.get("estimate"):
             row["verdict"] = "estimated " + row["estimate"].split(",")[0] + " (no correction logged)"
+        elif "most_fast_seconds" in row:
+            most = row["most_fast_seconds"]
+            row["verdict"] = ("unknown: no correction logged, " + (f"at most {most} s fast" if most >= 0 else
+                                                                   f"at least {-most} s slow")
+                              + " by the clock set before it")
         else:
             row["verdict"] = "unknown: no correction logged"
     return out
+
+
+def _at_boot(starts: list, known: dict) -> tuple[int | None, int | None]:
+    """Of a boot's start events: (the latest time a set clock had reached before it, the last record's time before the
+    next boot). The first only where every log that has a set clock before one of them has it before each: two boots
+    can have read the same time, one of them before the clock was set."""
+    logs: dict = {}
+    for at in starts:
+        for path, floor, last in known.get(at, ()):
+            logs.setdefault(path, []).append((floor, last))
+    floors = [min(f for f, _ in found) for found in logs.values() if all(f is not None for f, _ in found)]
+    lasts = [last for found in logs.values() for _, last in found if last is not None]
+    return max(floors) if floors else None, max(lasts) if lasts else None
 
 
 def _written_late(records: list, i: int, services: list, kernels: list) -> tuple | None:
@@ -732,6 +923,7 @@ def run_clock_changes(session, opts, log) -> Result:
                         if f"{EVTX_DEFAULT}/{name}".lower() not in {r["path"].lower() for r in logs}]  # read, or in part
         starts_seen: dict = {}          # log path: [(record number, UTC ns)] of every start, and of every shutdown:
         stops_seen: dict = {}           # uncapped, as `events` drops the later ones, the last session's
+        marked: dict = {}               # log path: [(record number, UTC ns, kind)] of every start: see _clock_runs
         services: dict = {}             # log path: [(record number, UTC ns)] of the event log service's starts, and
         kernels: dict = {}              # of Kernel-General 12, the boot's: see _written_late
         for row in logs:
@@ -758,6 +950,8 @@ def run_clock_changes(session, opts, log) -> Result:
                 if WINDOW_EVENTS.get(key) in STARTS | STOPS and rec.time_created is not None and rec.record is not None:
                     seen = starts_seen if WINDOW_EVENTS[key] in STARTS else stops_seen
                     seen.setdefault(row["path"], []).append((rec.record, ns(rec.time_created)))
+                    if seen is starts_seen:
+                        marked.setdefault(row["path"], []).append((rec.record, ns(rec.time_created), WINDOW_EVENTS[key]))
                     own = {"event log started": services, "system start": kernels}.get(WINDOW_EVENTS[key])
                     if own is not None:
                         own.setdefault(row["path"], []).append((rec.record, ns(rec.time_created)))
@@ -1233,7 +1427,20 @@ def run_clock_changes(session, opts, log) -> Result:
                             "clock_moved_seconds": round((new - old) / 1e9), "change_logged": c["logged"],
                             "change": f"{c['source']} (record {c['record']})"})
         result.summary["affected_windows"] = windows
-        sessions = _clock_sessions(sorted(set(boots)), bigs)
+        # what each clock a change set went on to, for a time after it: a session table that said "then corrected"
+        # and a check of a time that said "not known" were one output's (the MCP server's rounds)
+        known: dict = {}
+        for path, found_records in ordered.items():
+            if path in unread or not marked.get(path):      # a boot not read, or none: where a stretch ends is not known
+                continue
+            stretches, said = _clock_runs(found_records, numbers[path], [m for m in marked[path] if m[1] is not None], [
+                (c["record"], old, new, c) for c, old, new in changes
+                if c["log"] == path and c["large"] and c["record"] is not None])
+            for stretch in stretches:
+                stretch["change"]["_set"] = {**stretch, "change": None}
+            for at, (floor, last) in said.items():
+                known.setdefault(at, []).append((path, floor, last))
+        sessions = _clock_sessions(sorted(set(boots)), bigs, known)
         if sessions:
             result.summary["sessions"] = sessions
             estimated = sum(1 for s in sessions if s.get("estimate"))
@@ -1450,10 +1657,11 @@ def run_clock_changes(session, opts, log) -> Result:
             except (Exception, SystemExit) as exc:      # the rows are read: kept, whatever the check meets
                 why = cli._printable(str(exc))[:200] or type(exc).__name__
                 checked = [{"time": given, "utc": _ns_text(at), "verdict": "not_checked", "corrected": None,
-                            "note": f"the check failed: {why}"} for given, at in asked]
+                            "estimated": None, "note": f"the check failed: {why}"} for given, at in asked]
             result.summary["checked_times"] = checked
             result.notes[:0] = [f"checked: {cli._printable(c['time'])}: {c['verdict']}"
-                                + (f", {c['corrected']}" if c["corrected"] else "") + f" ({c['note']})"
+                                + (f", {c['corrected']}" if c["corrected"] else "")
+                                + (f", {c['estimated']} by an estimate" if c["estimated"] else "") + f" ({c['note']})"
                                 for c in checked]
             yield from kept
         result.rows = then_checked()

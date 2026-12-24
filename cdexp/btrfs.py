@@ -29,6 +29,7 @@ from dissect.btrfs.exceptions import Error as _DissectBtrfsError
 from dissect.util.stream import AlignedStream
 
 from .names import escape_component
+from .unread import unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -131,6 +132,128 @@ def _install_decoder() -> None:
 
 _install_decoder()
 
+
+# dissect.btrfs walks a tree by what its nodes say, with no check: a node of 0 items made its binary search go round
+# for ever (one zeroed sector: a root item gone, so the tree's root was address 0, which it reads as zeros), and so
+# could a node that points to itself or to one above it, or a chunk none of whose devices is here. Linux refuses such
+# nodes (fs/btrfs/disk-io.c, tree-checker.c); what is checked here is what makes every walk end.
+MAX_LEVEL = 7                       # BTRFS_MAX_LEVEL - 1: the highest level a tree's root can have
+
+
+class _TreeDamage(_DissectBtrfsError):
+    """A tree that cannot be walked further. Never a ValueError: dissect.btrfs takes one for the end of the tree."""
+
+
+def _key(key) -> tuple[int, int, int]:
+    return key.objectid, key.type, key.offset
+
+
+def _tree_classes():
+    from dissect.btrfs.c_btrfs import c_btrfs
+    from dissect.btrfs.stream import ChunkStream
+    from dissect.btrfs.tree import BTree, Cursor
+
+    header_size = len(c_btrfs.btrfs_header)
+    sizes = {False: len(c_btrfs.btrfs_item), True: len(c_btrfs.btrfs_key_ptr)}
+
+    class CheckedCursor(Cursor):
+        """dissect.btrfs's cursor, each step of which goes down one level or on to a greater key, or is an error: so
+        no node is met twice at one place of the tree, and the walk ends."""
+
+        def reset(self) -> None:
+            self._floor = None          # the key the walk last went on from
+            self._address = None
+            self._addresses = []
+            self._at_root = True
+            super().reset()
+
+        def _damage(self, address, what) -> _TreeDamage:
+            which = "root" if self._at_root else "node"
+            return _TreeDamage(f"damaged Btrfs tree: its {which} at logical address {address:#x}: {what}")
+
+        def push(self, address: int, initial_index: int = 0) -> None:
+            above = None if self._node is None else (self._header.level, _key(self._read_key(self._index)))
+            self._at_root = above is None
+            chunks = self.btree.btrfs._logical_fh
+            k = bisect.bisect_right(chunks._chunk_offsets, address) - 1
+            node_size = self.btree.btrfs.node_size
+            if k < 0 or address + node_size > chunks.chunks[k].offset + chunks.chunks[k].length:
+                raise self._damage(address, "no chunk of the volume holds that address")
+            try:
+                super().push(address, initial_index)
+            except ValueError as exc:
+                raise self._damage(address, str(exc)) from exc
+            except EOFError as exc:
+                raise self._damage(address, "the volume ends before it") from exc
+            self._addresses.append(self._address)
+            self._address = address
+            header, items = self._header, self._header.nritems
+            if len(self._node) != node_size:
+                raise self._damage(address, f"{len(self._node)} of its {node_size} bytes could be read")
+            if header.bytenr != address:
+                raise self._damage(address, f"its header gives its address as {header.bytenr:#x}")
+            if above is None and header.level > MAX_LEVEL or above is not None and header.level != above[0] - 1:
+                raise self._damage(address, f"its level is {header.level}, " + (
+                    f"more than {MAX_LEVEL}" if above is None else f"under a node of level {above[0]}"))
+            if items > (node_size - header_size) // sizes[header.level > 0]:
+                raise self._damage(address, f"its header counts {items} items, more than it has room for")
+            if not items and (above is not None or header.level):       # only a whole tree can be empty
+                raise self._damage(address, "it holds no items")
+            if above is not None and _key(self._read_key(0)) < above[1]:
+                raise self._damage(address, "its first key is less than the one that leads to it")
+
+        def pop(self) -> None:
+            super().pop()
+            self._address = self._addresses.pop()
+
+        def next_node(self) -> None:
+            if not self._header.nritems:
+                raise ValueError("Reached end")
+            address, before = self._address, _key(self._read_key(self._index))
+            if self._floor is not None and before <= self._floor:
+                raise self._damage(address, f"its keys are out of order at item {self._index}")
+            self._floor = before
+            super().next_node()                     # ValueError: the end of the tree
+            if _key(self._read_key(self._index)) <= before:
+                raise self._damage(self._address, f"its keys are out of order at item {self._index}")
+
+        def search(self, objectid=None, type=None, offset=None) -> bool:
+            if not self._header.nritems:
+                self._index = None
+                return False
+            return super().search(objectid, type, offset)
+
+        def walk(self, objectid=None, type=None, offset=None):
+            self.reset()
+            if self._header.nritems:
+                yield from super().walk(objectid, type, offset)
+
+    class CheckedTree(BTree):
+        def cursor(self):
+            return CheckedCursor(self)
+
+    class CheckedChunks(ChunkStream):
+        def add(self, offset: int, chunk) -> None:
+            # dissect.btrfs lets a RAID1 chunk miss a device without counting its stripes; its read then looks for
+            # one that is here, for ever when none is
+            if all(self.btrfs.devices.get(stripe.devid) is None for stripe in chunk.stripe):
+                raise _DissectBtrfsError(f"damaged Btrfs chunk at logical address {offset:#x}: none of its "
+                                         f"{chunk.num_stripes} stripes is on a device that is here")
+            super().add(offset, chunk)
+
+    return CheckedTree, CheckedChunks
+
+
+def _install_trees() -> None:
+    from dissect.btrfs import btrfs as _btrfs_module
+
+    if not getattr(_btrfs_module.BTree, "cdexp", False):
+        _btrfs_module.BTree, _btrfs_module.ChunkStream = _tree_classes()
+        _btrfs_module.BTree.cdexp = True
+
+
+_install_trees()
+
 # A damaged image can fail inside dissect.btrfs beyond its own Error, including a decompressor's error (extents and
 # some metadata are compressed) and NotImplementedError for a feature it does not support; a partial failure lists
 # what it can rather than crashing.
@@ -140,6 +263,15 @@ from .zstdframe import ZstdUnavailable as _ZstdUnavailable  # noqa: E402
 
 _READ_ERRORS = (_DissectBtrfsError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
                 KeyError, zlib.error, lzma.LZMAError, _ZstdUnavailable, ZeroDivisionError)
+
+
+def _damage(exc: Exception) -> str:
+    """What to say of a read that failed, for whoever goes on without it. A source that did not answer is raised
+    instead: it says nothing of the volume, and what is listed without it would pass for all there is."""
+    gone = unanswered(exc)
+    if gone is not None:
+        raise gone
+    return str(exc)
 
 
 def _walk_key(node) -> tuple:
@@ -235,7 +367,8 @@ def is_btrfs(fh: BinaryIO) -> bool:
     try:
         fh.seek(SB_OFFSET + 0x40)
         return fh.read(len(MAGIC)) == MAGIC
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        _damage(exc)
         return False
 
 
@@ -261,7 +394,7 @@ class BtrfsFS:
                                     ctime=_time(root, "ctime"), atime=_time(root, "atime"), attributes=root.mode,
                                     uid=root.uid, gid=root.gid)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
         self._root_inode = root
         self._by_ref: dict[int, Entry] = {0: self.root_entry}
         self._inodes: dict[int, INode] = {0: root}
@@ -319,7 +452,7 @@ class BtrfsFS:
                 objectid=(1 << 64) - 5, type=c_btrfs.BTRFS_ORPHAN_ITEM_KEY)} if any(
                 refs == 0 for _, refs in found.values()) else set()
         except _READ_ERRORS as exc:
-            self.problems.append(f"the subvolumes not reached from a folder were not looked for ({exc})")
+            self.problems.append(f"the subvolumes not reached from a folder were not looked for ({_damage(exc)})")
             orphans = set()
         out = []
         for oid, (readonly, refs) in sorted(found.items()):
@@ -365,7 +498,7 @@ class BtrfsFS:
                     folders.append(name(c_btrfs.btrfs_inode_ref(bytes(ref_data)).name))
                     inum = ref_item.key.offset
             except _READ_ERRORS as exc:
-                raise BtrfsError(f"subvolume {oid}: its back-reference was not read ({exc})") from exc
+                raise BtrfsError(f"subvolume {oid}: its back-reference was not read ({_damage(exc)})") from exc
             path = [*reversed(folders), name(root_ref.name), *path]
             if sum(len(part) + 1 for part in path) > MAX_SUBVOLUME_PATH:
                 raise BtrfsError(f"subvolume {start}: its path is longer than {MAX_SUBVOLUME_PATH} characters")
@@ -377,8 +510,20 @@ class BtrfsFS:
         folder leads to (the top level when another subvolume is the default, as openSUSE's snapper sets it; a
         snapshot whose folder was removed; one deleted and not yet cleaned up), under `/(subvolume ID)` or
         `/(deleted subvolume ID)`, whose entries are marked deleted."""
-        if self._entries is not None:
-            return self._entries
+        if self._entries is None:
+            from .index import retry_remote
+
+            said = len(self.problems)
+
+            def again():
+                del self.problems[said:]            # of a walk its source cut short
+                self.unreadable.clear()
+                return self._list()
+
+            self._entries = retry_remote(again)
+        return self._entries
+
+    def _list(self) -> list[Entry]:
         out: list[Entry] = []
         # directories entered, so a cycle is not re-followed: by subvolume and inode number, since each subvolume
         # numbers its own inodes (its root is 256 in every one), and a subvolume is entered from a folder of another
@@ -390,7 +535,6 @@ class BtrfsFS:
         self.readonly: set[int] = {oid for oid, readonly, _ in items if readonly}
         self.deleted_subvolumes: set[int] = {oid for oid, _, deleted in items if deleted}
         if not self._walk([("", self._root_inode, 0, root_subvolume in self.deleted_subvolumes)], out, walked):
-            self._entries = out
             return out
         taken = {e.path for e in out if e.path.count("/") == 1}
         for oid, readonly, deleted in items:
@@ -411,7 +555,7 @@ class BtrfsFS:
                               ctime=_time(node, "ctime"), atime=_time(node, "atime"), attributes=node.mode,
                               uid=node.uid, gid=node.gid, deleted=deleted)
             except _READ_ERRORS as exc:
-                self.unreadable[path] = str(exc)
+                self.unreadable[path] = _damage(exc)
                 self.problems.append(f"{path}: not listed ({exc})")
                 continue
             out.append(entry)
@@ -422,7 +566,6 @@ class BtrfsFS:
             walked.add(_walk_key(node))
             if not self._walk([(path, node, 1, deleted)], out, walked):
                 break
-        self._entries = out
         return out
 
     def _walk(self, stack: list, out: list[Entry], walked: set[tuple]) -> bool:
@@ -435,7 +578,7 @@ class BtrfsFS:
             try:
                 children.extend(self._children(node))
             except _READ_ERRORS as exc:         # those before the damage are listed
-                self.unreadable[parent_path or "/"] = str(exc)
+                self.unreadable[parent_path or "/"] = _damage(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed{' whole' if children else ''} ({exc})")
             for name, child in children:
                 if name in (".", ".."):
@@ -475,7 +618,7 @@ class BtrfsFS:
                                   link=self._link(child, path) if kind == "symlink" else None,
                                   attributes=child.mode, uid=child.uid, gid=child.gid, deleted=deleted_here)
                 except _READ_ERRORS as exc:
-                    self.problems.append(f"{path}: not read ({exc})")
+                    self.problems.append(f"{path}: not read ({_damage(exc)})")
                     entry = Entry(path, text, "other", 0, ref, deleted=deleted_here)
                 out.append(entry)
                 self._by_ref[ref] = entry
@@ -518,7 +661,7 @@ class BtrfsFS:
                 try:
                     child = self.fs.open_subvolume(oid, node).root
                 except _READ_ERRORS as exc:
-                    child = _NoSubvolume(oid, str(exc))
+                    child = _NoSubvolume(oid, _damage(exc))
                 yield name, child
             else:
                 raise NotImplementedError(f"an entry of an unknown type ({item.location.type}): {name!r}")
@@ -537,7 +680,7 @@ class BtrfsFS:
         except KeyError:
             return False
         except _READ_ERRORS as exc:
-            self.problems.append(f"subvolume {oid}: its place was not checked ({exc})")
+            self.problems.append(f"subvolume {oid}: its place was not checked ({_damage(exc)})")
             return True
         return ref.dirid == node.inum and bytes(ref.name) == name.encode("utf-8", "surrogateescape")
 
@@ -562,7 +705,7 @@ class BtrfsFS:
         try:
             stream = _open_inode(self.fs, inode)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
         entry.runs = self._runs(stream)
         return _Reader(stream)
 
@@ -644,18 +787,18 @@ class _Reader(io.RawIOBase):
         try:
             return self._inner.seek(offset, whence)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
 
     def read(self, size: int = -1) -> bytes:
         try:
             return self._inner.read(size)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
 
     def readinto(self, buffer) -> int:
         try:
             data = self._inner.read(len(buffer))
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
         buffer[: len(data)] = data
         return len(data)

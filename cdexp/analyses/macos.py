@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from collections import Counter
 import json
 import re
 import uuid
+from .. import ops as _ops
 from ..ops import (BIOME_COLUMNS, DS_STORE_COLUMNS, DS_STORE_RECORD_COLUMNS, FSEVENTS_COLUMNS, QUARANTINE_COLUMNS, Result, SPOTLIGHT_COLUMNS, TCC_COLUMNS, UNIFIED_LOG_COLUMNS, UNIFIED_LOG_FOLDERS, _VOLUME_STORE, _ns_text, _simple_result)
 
 
@@ -157,8 +160,10 @@ def run_quarantine(session, opts, log) -> Result:
         return b"".join(files.stream(session.volume, session.disk, row))
 
     notes, by_user = [], {}
+    databases, unread, usual = 0, [], [0]       # of the databases, then of the marked files; marked files read and not listed
     for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND path LIKE ?",
                                 ("%" + quarantine.EVENTS_DB,)):
+        databases += 1
         user = quarantine.user_of(row["path"])
         told: list = []
         try:
@@ -171,6 +176,8 @@ def run_quarantine(session, opts, log) -> Result:
             told.append(f"not read: {str(exc)[:200]}")
         notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told
                      if not t.startswith("write-ahead log applied"))
+        unread.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in norows.trouble_of(told))
+    of_databases = len(notes)
     marked = _one_copy(index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND streams LIKE ?",
                                         (f'%"{quarantine.ATTRIBUTE}"%',)))
     log(f"reading {len(marked)} marked file(s) and {len(by_user)} quarantine event database(s)")
@@ -192,6 +199,7 @@ def run_quarantine(session, opts, log) -> Result:
                 continue
             download = bool(attr["event"] or froms)
             if not download and not every:
+                usual[0] += 1
                 continue
             user = quarantine.user_of(row["path"])
             event = by_user.get(user, {}).get(attr["event"]) if attr["event"] else None
@@ -223,7 +231,10 @@ def run_quarantine(session, opts, log) -> Result:
                             "an event or a where-from), not the files sandboxed apps wrote, which macOS marks too")
         result.notes.extend(notes)
 
-    return _simple_result("quarantine", QUARANTINE_COLUMNS, rows)
+    return norows.explained(session, _simple_result("quarantine", QUARANTINE_COLUMNS, rows), lambda: [
+        *([Looked("files marked with quarantine", len(marked), notes[of_databases:], usual[0],
+                  asked="downloads; --all lists every marked file")] if marked or not databases else []),
+        Looked("quarantine event databases", databases, unread)])
 
 
 def _quarantine_event(event) -> dict:
@@ -240,19 +251,23 @@ def run_biome(session, opts, log) -> Result:
 
     index = session.index
     wanted = {s.lower() for s in (getattr(opts, "streams", None) or [])}
-    found = []
+    found, others = [], 0
     for row in _one_copy(index.db.execute(
             "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
             "(path LIKE '%/Biome/streams/%' OR path LIKE '/private/var/db/biome/streams/%')")):
         where = biome.place(row["path"])
         if where is not None and (not wanted or where[0].lower() in wanted):
             found.append((where, row))
+        else:
+            others += where is not None
     found.sort(key=lambda item: (item[0][1], item[0][0], item[1]["path"]))
     log(f"reading {len(found)} Biome segment(s) of {len({w[:2] for w, _ in found})} stream(s)")
 
+    notes: list = []
+
     def rows(result):
         counts: Counter = Counter()
-        notes, streams = [], set()
+        streams = set()
         for (stream, owner, _scope, tombstone), row in found:
             told: list = []
             try:
@@ -283,7 +298,9 @@ def run_biome(session, opts, log) -> Result:
                                 "/private/var/db/biome/streams: open the Data volume, or macOS as it boots)")
         result.notes.extend(notes)
 
-    return _simple_result("biome", BIOME_COLUMNS, rows)
+    return norows.explained(session, _simple_result("biome", BIOME_COLUMNS, rows), lambda: [
+        Looked("Biome segments", len(found), notes, aside=others, asked="the streams named",
+               hint="macOS 14 and later keep them on the Data volume")])
 
 
 def _spotlight_scope(folder: str) -> str:
@@ -322,6 +339,7 @@ def run_spotlight(session, opts, log) -> Result:
     for r in stores:
         by_folder.setdefault(r["parent_path"], {})[r["name"]] = r
     log(f"reading {len(by_folder)} Spotlight store(s)")
+    notes: list = []
 
     def read(row, limit):
         if (row["size"] or 0) > limit:
@@ -350,7 +368,6 @@ def run_spotlight(session, opts, log) -> Result:
         import unicodedata
 
         counts: Counter = Counter()
-        notes: list = []
         from ..apple import DATA_TAG, MOUNT_TAG
 
         tags = DATA_TAG | MOUNT_TAG
@@ -481,7 +498,10 @@ def run_spotlight(session, opts, log) -> Result:
                                 "/.Spotlight-V100/Store-V2: open the Data volume, or an external drive's volume)")
         result.notes.extend(notes)
 
-    return _simple_result("spotlight", SPOTLIGHT_COLUMNS, rows)
+    result = _simple_result("spotlight", SPOTLIGHT_COLUMNS, rows)
+    return norows.explained(session, result, lambda: [
+        Looked("Spotlight stores", len(by_folder), notes, result.summary.get("items", 0),
+               hint="macOS keeps one per volume, on the Data volume and on external drives")])
 
 
 def run_ds_store(session, opts, log) -> Result:
@@ -501,6 +521,7 @@ def run_ds_store(session, opts, log) -> Result:
               if not under or fold(r["path"]) == fold(under + "/.DS_Store") or fold(r["path"]).startswith(fold(under + "/"))]
     stores.sort(key=lambda r: r["path"])
     log(f"reading {len(stores)} .DS_Store file(s)")
+    notes: list = []
 
     def present(folder: str) -> set:
         names = {r["name"] for r in index.db.execute(
@@ -509,7 +530,6 @@ def run_ds_store(session, opts, log) -> Result:
 
     def rows(result):
         counts: Counter = Counter()
-        notes = []
         for row in stores:
             folder = row["path"].rsplit("/", 1)[0] or "/"
             try:
@@ -585,7 +605,40 @@ def run_ds_store(session, opts, log) -> Result:
             result.notes.append("no .DS_Store files found")
         result.notes.extend(notes)
 
-    return _simple_result("ds-store", DS_STORE_RECORD_COLUMNS if per_record else DS_STORE_COLUMNS, rows)
+    return norows.explained(
+        session, _simple_result("ds-store", DS_STORE_RECORD_COLUMNS if per_record else DS_STORE_COLUMNS, rows), lambda: [
+            Looked(".DS_Store files" + (f" in {cli._printable(under)}" if under else ""), len(stores), notes,
+                   places=[under] if under else None)])
+
+
+def _no_page_files(session, folder: str) -> tuple[str, str]:
+    """(why there is no FSEvents page file to read in `folder`, which of ops.NO_ROWS that is): no such folder, one the
+    index could not list, and one that is there without page files are three facts."""
+    from .. import fsevents
+
+    index, shown = session.index, cli._printable(folder)
+    start = f"no FSEvents page files in {shown}"
+    if (above := index.unread_above(folder)) is not None:
+        return (f"{start} could be looked for: {cli._printable(above[0])} could not be read when the volume was indexed "
+                f"({cli._printable(str(above[1]))[:200]}), so whether it holds any is not known"), "not read"
+    there = [r for r in index.lookup_all(folder, case_insensitive=session.case_insensitive) if not r["deleted"]]
+    if not there:
+        return (f"{start}: there is no such folder on this volume (each volume macOS mounts keeps its own: open the Data "
+                f"volume for the user's files, or an external drive's volume)"
+                + (f"; {n} folder(s) of the volume that could not be read are not named, so it may be in one"
+                   if (n := index.unread_unnamed()) else "")), "not found"
+    if there[0]["kind"] != "dir":
+        return f"{start}: it is a {there[0]['kind']}, not a folder", "not found"
+    held = index.db.execute("SELECT name, deleted FROM entries WHERE parent_path = ?"
+                            + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)).fetchall()
+    gone = sum(1 for r in held if r["deleted"] and fsevents.NAME.match(r["name"]))
+    live = sorted(r["name"] for r in held if not r["deleted"])
+    return (f"{start}: the folder is there and holds "
+            + (", ".join(cli._printable(n)[:80] for n in live[:5]) + (f" and {len(live) - 5} more" if len(live) > 5 else "")
+               or "nothing")
+            + (f"; {gone} deleted page file(s) are listed there, and not read here (export them to read them)"
+               if gone else "")
+            + "; page files reach the disk when a page fills and at a clean shutdown"), "not found"
 
 
 def run_fsevents(session, opts, log) -> Result:
@@ -604,18 +657,15 @@ def run_fsevents(session, opts, log) -> Result:
         "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND parent_path = ?"
         + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)) if fsevents.NAME.match(r["name"])),
         key=lambda r: int(r["name"], 16))
-    none_here = (f"no FSEvents page files in {folder} (each volume macOS mounts keeps its own: open the Data volume "
-                 "for the user's files, or an external drive's volume)")
+    none_here, missing = _no_page_files(session, folder) if not pages else ("", "")
     # said as the run starts, in its first progress message, not only in the result's notes (the MCP server's
     # round r1203: agents ran it to learn the volume had none)
     log(none_here if not pages else f"reading {len(pages)} FSEvents page file(s) in {folder}")
 
     def rows(result):
         counts: Counter = Counter()
-        if not pages:
-            result.notes.append(none_here)
         notes, found = [], []
-        before = None
+        unread, damaged, before = 0, 0, None
         for row in pages:
             told: list = []
             try:
@@ -625,8 +675,13 @@ def run_fsevents(session, opts, log) -> Result:
                 for r in fsevents.records(data, told):
                     counts[r["version"]] += 1
                     found.append({**r, "page_file": row["name"], "after": before, "written": row["mtime"]})
+                damaged += bool(told)
+                if not data and row["size"] and not told:
+                    told.append(f"none of its {row['size']} bytes hold a page")
+                    damaged += 1
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200]}")
+                told.append(f"not read: {str(exc)[:200] or type(exc).__name__}")
+                unread += 1
             notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
             before = row["mtime"]
         found.sort(key=lambda r: r["event_id"])
@@ -650,6 +705,18 @@ def run_fsevents(session, opts, log) -> Result:
                      if r["kind"] == "file" and not r["deleted"]), None)
         result.summary.update(page_files=len(pages), records=len(found), shown=shown, renames_paired=len(pairs) // 2,
                               **{f"pages_{v}": counts[v] for v in sorted(counts)})
+        if not pages:
+            norows.no_rows(result, [(missing, none_here)])
+        elif not found and (unread or damaged):
+            norows.no_rows(result, [("not read", f"{len(pages)} FSEvents page file(s) found in {folder}, and no record could "
+                                   f"be read: {unread} not read, {damaged} damaged or cut short, "
+                                   f"{len(pages) - unread - damaged} read whole and empty")])
+        elif not found:
+            norows.no_rows(result, [("empty", f"{len(pages)} FSEvents page file(s) in {folder} read whole, and they hold no "
+                                   f"record")])
+        elif not shown:
+            norows.no_rows(result, [("left out", f"{len(found)} FSEvents record(s) read, none of them with the path text or "
+                                   f"the flags asked for")])
         if uuid is not None and (uuid["size"] or 0) <= 4096:
             text = b"".join(files.stream(session.volume, session.disk, uuid)).decode("ascii", "replace").strip()
             result.notes.append(f"fseventsd-uuid: {cli._printable(text)} (names the history these event IDs "
@@ -686,7 +753,7 @@ def run_tcc(session, opts, log) -> Result:
 
     found = {row["path"]: row for row in _one_copy(index.db.execute(
         "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name = 'TCC.db'")) if tcc.is_tcc_db(row["path"])}
-    users, notes = {}, []
+    users, notes, unread = {}, [], []
     folder = index.lookup_all("/private/var/db/dslocal/nodes/Default/users", case_insensitive=session.case_insensitive)
     if folder and folder[0]["kind"] == "dir":
         for row in index.walk(folder[0]["path"]):
@@ -741,6 +808,7 @@ def run_tcc(session, opts, log) -> Result:
                        **{k: _seconds_text(g[k]) for k in ("last_modified", "last_reminded", "expired_at")}}
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told
                          if not t.startswith("write-ahead log applied"))
+            unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
         result.summary.update(counts)
         result.notes.append("times are UTC; access and reason are TCC's auth_value and auth_reason (reason names as "
                             "public research reads them: Apple does not document them); requirement is the code "
@@ -752,7 +820,8 @@ def run_tcc(session, opts, log) -> Result:
                                 "macOS as it boots)")
         result.notes.extend(notes)
 
-    return _simple_result("tcc", TCC_COLUMNS, rows)
+    return norows.explained(session, _simple_result("tcc", TCC_COLUMNS, rows), lambda: [
+        Looked("TCC.db databases", len(found), unread, hint="macOS keeps them on the Data volume")])
 
 
 def _seconds_text(seconds):

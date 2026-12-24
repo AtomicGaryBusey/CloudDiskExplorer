@@ -15,6 +15,7 @@ import {
   Tab,
   TabList,
 } from "@fluentui/react-components";
+import { Warning16Regular } from "@fluentui/react-icons";
 import { ApiError, startDownload, viewFile, type Entry, type Viewed } from "./api";
 
 const TEXT = new Set(["txt", "log", "csv", "tsv", "json", "xml", "ini", "inf", "cfg", "conf", "md", "html", "htm",
@@ -97,7 +98,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
   const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes) : null), [bytes, mode]);
   const imageUrl = useMemo(() => {
     // an image only where the whole file was read: a cut one would draw as broken
-    if (!viewed || mode !== "image" || viewed.cut || !IMAGES[ext]) return null;
+    if (!viewed || mode !== "image" || viewed.cut || viewed.cutShort || !IMAGES[ext]) return null;
     return URL.createObjectURL(new Blob([viewed.bytes], { type: IMAGES[ext] }));
   }, [viewed, mode, ext]);
   useEffect(() => () => {
@@ -136,10 +137,16 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                   {decoded ? ` Read as ${decoded.encoding}.` : ""}
                   {mode === "hex" && viewed.bytes.byteLength > HEX_SHOWN ? ` Hex shows the first ${sizeText(HEX_SHOWN)}.` : ""}
                 </span>
+                {viewed.cutShort && (
+                  <span data-testid="viewer-cut-short" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    {`Cut short, not the whole file: ${viewed.cutShort}.`}
+                  </span>
+                )}
                 {viewed.recovery && (viewed.recovery === "unknown" || viewed.recovery.inUse > 0) && (
                   <span data-testid="viewer-recovery" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    <Warning16Regular className="warn-icon" aria-label="Warning" />
                     {viewed.recovery === "unknown"
-                      ? "Deleted file: whether its clusters are in use again is not known, so this may be a later file's data."
+                      ? "Deleted file: whether its clusters still hold its own bytes is not known, so this may be a later file's data."
                       : `Deleted file: ${viewed.recovery.inUse} of its ${viewed.recovery.clusters} clusters are in use again, so this is most likely a later file's data, in whole or in part.`}
                   </span>
                 )}

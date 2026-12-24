@@ -402,16 +402,20 @@ def test_a_cleared_qnx6_slot_that_keeps_a_name_is_listed_by_name_alone(name, cle
 
 def test_a_cleared_qnx6_slot_with_no_usable_name_is_not_listed():
     """A length past a short name's 27 (a long name's slot holds no name), a zero byte inside the length, a slash,
-    "..", and nothing: none of them is listed, and a live name beside a cleared slot of the same name says so."""
+    and nothing: none of them is listed (".." is, flagged as a live one is), and a live name beside a cleared slot of the same name says so."""
     data = bytearray(_image("qnx6-le"))
     at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
     struct.pack_into("<I", data, at, 0)
-    for length, held in ((0xFF, b"file.txt"), (28, b"x" * 27), (8, b"fi\0e.txt"), (3, b"a/b"), (2, b".."), (0, b"")):
+    for length, held in ((0xFF, b"file.txt"), (28, b"x" * 27), (8, b"fi\0e.txt"), (3, b"a/b"), (0, b"")):
         bad = bytearray(data)
         bad[at + 4] = length
         bad[at + 5:at + 32] = held.ljust(27, b"\0")
         fs = QnxFS(io.BytesIO(bytes(bad)))
         assert not any(e.deleted for e in fs.entries()), (length, held)
+    bad = bytearray(data)
+    bad[at + 4:at + 32] = b"\x02..".ljust(28, b"\0")
+    e, = [e for e in QnxFS(io.BytesIO(bytes(bad))).entries() if e.deleted]
+    assert e.path == "/\\x2E\\x2E" and "which only a folder itself or its parent has" in e.note
     data = bytearray(_image("qnx6-le"))
     at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
     (block, count), = QnxFS(io.BytesIO(bytes(data)))._runs(QnxFS(io.BytesIO(bytes(data)))._root_inode)
@@ -645,3 +649,149 @@ def test_the_bitmap_check_has_a_budget_for_all_deleted_files(monkeypatch):
     notes = [e.note for e in fs.entries() if e.deleted and e.kind == "file"]
     assert any("not checked against the bitmap" in n for n in notes)
     assert sum("not checked against the bitmap" in p for p in fs.problems) == 1
+
+
+def _renamed(name: str, new: bytes) -> bytearray:
+    """A QNX6 image whose live /file.txt is given another name."""
+    data = bytearray(_image(name))
+    at = _root_slot(bytes(data), name, b"file.txt")
+    data[at + 4:at + 32] = (bytes([len(new)]) + new).ljust(28, b"\0")
+    return data
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+def test_qnx6_dot_and_repeated_names_are_listed_and_an_export_stays_in_its_folder(name, env, capsys):
+    """A file named as the folder's parent, or as another entry, was not listed, with no note; and /directory, of a
+    name given to a file before it, not either, with what is in it."""
+    before = {e.path for e in QnxFS(io.BytesIO(_image(name))).entries()}
+    for new, shown in ((b"..", "/\\x2E\\x2E"), (b".", "/\\x2E"), (b"directory", "/directory")):
+        data = _renamed(name, new)
+        fs = QnxFS(io.BytesIO(bytes(data)))
+        live = [e for e in fs.entries() if not e.deleted]
+        assert len(live) == len(before) and before - {"/file.txt"} <= {e.path for e in live}
+        odd, = [e for e in live if e.note]
+        assert odd.path == shown and len(fs.problems) == 1
+        assert not any(e.deleted for e in fs.entries())
+    assert sum(e.path == "/directory" for e in live) == 2 and "another entry of this folder" in odd.note
+    data = _renamed(name, b"..")
+    image, out = env / "dots.img", env / "a" / "out"
+    image.write_bytes(data)
+    cli.main(["cat", str(image), "/\\x2E\\x2E"])
+    assert capsys.readouterr().out.encode() == FILES["/file.txt"]
+    cli.main(["cp", "-r", str(image), "/", "-o", str(out)])
+    written = [p for p in env.rglob("*") if p.is_file() and p.read_bytes() == FILES["/file.txt"]]
+    assert written and all(p.is_relative_to(out) for p in written)
+
+
+def test_a_duplicate_name_in_both_qnx6_snapshots_is_not_called_deleted():
+    """Both superblocks name one tree, with two entries of one name in it: neither is only in the earlier snapshot."""
+    data = _renamed("qnx6-le", b"directory")
+    first, second = _superblocks(data, "<")
+    data[first + 72:first + 512] = data[second + 72:second + 512]          # the roots of the inodes, bitmap and names
+    _set_serial(data, first, 3, "<")
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    assert fs.fs.older is not None
+    entries = fs.entries()
+    assert sum(e.path == "/directory" for e in entries) == 2 and not any(e.deleted for e in entries)
+
+
+def test_qnx6_folder_blocks_named_over_and_over_are_bounded(monkeypatch):
+    """Folders of 4 MiB whose every block is one block: 131,072 slots read again for each folder of 128 bytes."""
+    import cdexp.qnxfs as Q
+
+    data = bytearray(_image("qnx6-le"))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    root, base = fs._root_inode, fs.fs._blocks_offset
+    (block, _count), *_ = fs._runs(root)
+    (table, _), *_ = fs.fs._inodes.runlist
+    names = len([1 for at in range(block * 1024, block * 1024 + 1024, 32) if any(data[at:at + 32])])
+    at = table * 1024                                                       # inode 1, the root's
+    struct.pack_into("<Q", data, at, 16 * 1024)
+    struct.pack_into("<16I", data, at + 36, *[block - base] * 16)
+    monkeypatch.setattr(Q.bounded.Blocks.__init__, "__defaults__", (3,))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    live = [e for e in fs.entries() if not e.deleted and e.path.count("/") == 1]
+    assert 0 < len(live) <= names * 4 and len(live) % 4 == 0
+    assert any("Past the first 3" in p for p in fs.problems)
+
+
+def test_a_name_only_entry_takes_its_path_from_the_same_room(monkeypatch):
+    """The names cleared slots hold were listed past the room for paths, and what is refused is said."""
+    import cdexp.qnxfs as Q
+
+    data = bytearray(_image("qnx6-le"))
+    struct.pack_into("<I", data, _root_slot(bytes(data), "qnx6-le", b"file.txt"), 0)
+    room = sum(len(e.path) for e in QnxFS(io.BytesIO(bytes(data))).entries() if not e.deleted)
+    monkeypatch.setattr(Q.bounded.Paths.__init__, "__defaults__", (32767, room + len("/file.txt") - 1, 1 << 27))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    assert fs.entries() and not any(e.deleted for e in fs.entries())
+    assert any(p.startswith("1 entries are not listed") and "/file.txt" in p for p in fs.problems)
+    monkeypatch.setattr(Q.bounded.Paths.__init__, "__defaults__", (32767, room + len("/file.txt"), 1 << 27))
+    assert [e.path for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.deleted] == ["/file.txt"]
+
+
+def test_a_path_of_the_earlier_qnx6_snapshot_takes_from_the_same_room(monkeypatch):
+    import cdexp.qnxfs as Q
+
+    data = bytearray(_image("qnx6-le"))
+    inum = next(e.ref for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path == "/file.txt")
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    (block, count), = fs._runs(fs._root_inode)
+    free = next(at for at in range(block * 1024, (block + count) * 1024, 32) if not any(data[at:at + 32]))
+    struct.pack_into("<IB9s", data, free, inum, 9, b"moved.txt")        # a path the earlier snapshot does not have
+    whole = QnxFS(io.BytesIO(bytes(data))).entries()
+    room = sum(len(e.path) for e in whole) - 1                 # each snapshot's own listing takes less
+    assert any(e.path == "/moved.txt" for e in whole)
+    monkeypatch.setattr(Q.bounded.Paths.__init__, "__defaults__", (32767, room, 1 << 27))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    assert len(fs.entries()) == len(whole) - 1 and any("1 entries are not listed" in p for p in fs.problems)
+
+
+def _qnx4_link(name: bytes, slot: int) -> bytes:
+    """A QNX4 directory entry that links to the entry in `slot` (its block, from 0, times 8, plus its place)."""
+    entry = bytearray(64)
+    entry[:len(name)] = name
+    struct.pack_into("<IB", entry, 48, slot // 8 + 1, slot % 8)
+    entry[63] = 0x08                                                    # QNX4_FILE_LINK
+    return bytes(entry)
+
+
+def test_a_qnx4_dot_entry_that_only_starts_like_its_folder_is_listed():
+    """/directory's "." made to name another folder, whose first block is /directory's and which goes on after it: it
+    was taken for the folder's own, and what it holds past that block was never listed."""
+    data = bytearray(_image("qnx4"))
+    data += _qnx4_link(b"more", 31).ljust(512, b"\0")                    # /file.txt's slot, by another name
+    extra = len(data) // 512                                            # that block, counted from 1
+    other = _qnx4_slot(bytes(data), b"dir")
+    struct.pack_into("<I", data, other + 16, 1024)                      # as long as /directory, one block of it shared
+    struct.pack_into("<IIII", data, other + 20, 0x2D, 1, 0, 0)
+    mode = struct.unpack_from("<H", data, _qnx4_slot(bytes(data), b"directory") + 50)[0]
+    struct.pack_into("<HH", data, other + 48, 2, mode)
+    # its second extent, in an extent block as in _qnx4_two_extents
+    struct.pack_into("<I", data, other + 28, 901)
+    assert not any(data[900 * 512:901 * 512])
+    struct.pack_into("<IIB", data, 900 * 512, 0, 0, 1)
+    struct.pack_into("<II", data, 900 * 512 + 16, extra, 1)
+    data[900 * 512 + 16 + 60 * 8:900 * 512 + 16 + 60 * 8 + 8] = b"IamXblk\0"
+    at = 44 * 512
+    assert data[at:at + 2] == b".\0"
+    data[at:at + 64] = _qnx4_link(b".", other // 64)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    got = {e.path: e for e in fs.entries()}
+    assert "/directory/\\x2E" in got and got["/directory/\\x2E"].note
+    assert any(p.endswith("/more") for p in got)
+
+
+def test_a_live_qnx4_folder_that_a_deleted_one_names_too_is_not_listed_as_deleted():
+    """The deleted folder comes after the live one, so it was gone through first, and took the live one's names."""
+    data = bytearray(_image("qnx4"))
+    live, gone = _qnx4_slot(bytes(data), b"directory"), _qnx4_slot(bytes(data), b"dir")
+    data += _qnx4_link(b"too", live // 64).ljust(512, b"\0")
+    struct.pack_into("<I", data, gone + 16, 512)
+    struct.pack_into("<II", data, gone + 20, len(data) // 512, 1)
+    struct.pack_into("<HH", data, gone + 48, 1, struct.unpack_from("<H", data, live + 50)[0])
+    data[gone + 63] = 0
+    got = {e.path: e for e in QnxFS(io.BytesIO(bytes(data))).entries()}
+    assert not got["/directory/another.txt"].deleted and got["/dir"].deleted and got["/dir/too"].deleted
+    assert "/dir/too/another.txt" not in got

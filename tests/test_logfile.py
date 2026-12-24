@@ -288,3 +288,39 @@ def test_a_folder_keeps_its_long_name_after_its_8dot3_entry(tmp_path, monkeypatc
     cli.main(["logfile", str(path)])
     rows = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
     assert [r["path"] for r in rows] == ["/compressed", "/COMPRE~1", "/compressed/text.txt"]
+
+
+def test_a_record_used_again_is_not_given_its_present_folder_before_that(tmp_path, monkeypatch, capsys):
+    """Where the log has not named a folder's record, a row's path took the folder that has the record now. A
+    record freed and used again in the log held another folder before that, so rows before its last initialization
+    (from the start of that transaction: a new entry is logged just before its record's initialization) or, where
+    that is no longer in the log, its last deallocation begin with @record."""
+    import argparse
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = tmp_path / "ntfs-logfile.vhd"
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="auto"))
+    session.index._insert([("/newdir", "/", "newdir", "dir", 0, 900, 0), ("/other", "/", "other", "dir", 0, 910, 0)])
+    session.index.db.commit()
+    session.close()
+    capsys.readouterr()
+
+    def add(lsn, transaction, record, parent, name):
+        return logfile.Operation(lsn, transaction, "AddIndexEntryRoot", "DeleteIndexEntryRoot", record=record,
+                                 parent=parent, name=name, namespace=3)
+
+    ops = [add(1, 1, 901, 900, "old.txt"),                                         # record 900 held another folder
+           logfile.Operation(2, 2, "DeallocateFileRecordSegment", "Noop", record=900),
+           add(3, 3, 903, 900, "early.txt"),                                       # the same transaction as ...
+           logfile.Operation(4, 3, "InitializeFileRecordSegment", "Noop", record=900),   # ... 900's initialization
+           add(5, 4, 902, 900, "new.txt"),
+           add(6, 5, 911, 910, "a.txt"),                                           # 910: its initialization is gone,
+           logfile.Operation(7, 6, "DeallocateFileRecordSegment", "Noop", record=910),   # its deallocation is not
+           add(8, 7, 912, 910, "b.txt")]
+    monkeypatch.setattr(logfile, "operations", lambda log, cluster_size, record_size: ops)
+    cli.main(["logfile", "--format", "json", str(path)])
+    paths = {r["lsn"]: r["path"] for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert paths == {1: "@900/old.txt", 2: "", 3: "/newdir/early.txt", 4: "", 5: "/newdir/new.txt",
+                     6: "@910/a.txt", 7: "", 8: "/other/b.txt"}

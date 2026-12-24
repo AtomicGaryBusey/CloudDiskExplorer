@@ -153,6 +153,8 @@ def load_hive(volume, disk, index, row):
     log_paths = [r["path"] for r in log_rows]
     hive, replayed = registry.open_hive(primary, logs)
     replayed.notes[:0] = log_notes
+    for text in [*log_notes, *replayed.warnings]:       # with the hive's own notes too: most analyses give only those
+        registry._note(hive.root(), None, f"hive {row['path']}: {text}")
     return hive, replayed, log_paths
 
 

@@ -14,6 +14,8 @@ from __future__ import annotations
 import io
 from typing import TYPE_CHECKING
 
+from .unread import answered
+
 if TYPE_CHECKING:
     from typing import BinaryIO
 
@@ -34,6 +36,7 @@ def _vg_name(device) -> str | None:
     return next((k for k, v in device.metadata.items() if isinstance(v, dict)), None)
 
 
+@answered()
 def is_pv(fh: BinaryIO) -> bool:
     """True if the volume carries an LVM2 physical-volume label and metadata."""
     try:
@@ -89,6 +92,7 @@ class LvmDisk(io.RawIOBase):
         return f"LVM logical volume {self.name!r} (assembled across its physical volumes)"
 
 
+@answered()
 def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
     """Open ``vg:NAME1+NAME2[+...][#vg/lv]``: the disks/partitions holding a volume group's PVs, by saved name, URL
     or path. ``#vg/lv`` names the logical volume (``#lv`` when only one VG is present)."""

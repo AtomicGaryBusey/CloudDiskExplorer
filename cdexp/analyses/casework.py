@@ -11,9 +11,11 @@ import argparse
 import collections
 import json
 import time
-from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_windows, diff_order, seconds_with_fraction, select_collect)
+from ..bounded import Capped
+from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_judged, diff_order, seconds_with_fraction, select_collect)
 
 MAX_ACCESSED_NAMED = 20     # files whose accessed time alone changed that diff's summary names, the first by path
+MAX_ESTIMATE_NAMED = 5      # disk images --hash-estimate names that only their contents could tell apart
 MAX_ACCESSED_SAID = 5       # and of them, those its note names
 
 
@@ -75,11 +77,12 @@ def _diff_category(path: str) -> str | None:
     return next((name for name, pattern in DIFF_CATEGORIES if pattern.search(path)), None)
 
 
-def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
+def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None) -> list:
     """The changes inside each changed disk image (`images`: (row in A, row in B)), one level deep: each side's
     image opened where it lies (inner:SOURCE#VOLUME:PATH), its largest file system's index built in the cache, and the
     two compared as diff compares volumes; their rows' paths IMAGE#PATH (the cdexp MCP server's carried-over ask:
-    diff into nested images). Counted per image in `inside`; an image that cannot be opened says why."""
+    diff into nested images). Counted per image in `inside`; an image that cannot be opened says why. With `plan`
+    (--hash-estimate) nothing is hashed and there are no rows: the plan is told what would be."""
     import argparse
 
     rows = []
@@ -111,9 +114,13 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
                                      "unambiguously: compare it by hand")
                 log(f"opening the image {cli._printable(row['path'])} on side {'A' if session is a else 'B'}")
                 sides.append(cli.Session(argparse.Namespace(disk=source, volume="auto", rebuild=False)))
+            if plan is not None:
+                nested._plan = (plan, after["path"])
             result = _ops.run_diff(*sides, nested, inner_log)
             found = list(result.rows)
         except (SystemExit, Exception) as exc:   # a damaged or locked image: said, the rest of the diff kept
+            if plan is not None:
+                plan.drop(after["path"])
             message = exc.code if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
             # a side's source can be a URL with a SAS token, which an error can quote (the commit security review)
             inside[after["path"]] = {"error": cli._printable(cli.scrub(str(message)))[:300]}
@@ -139,6 +146,76 @@ def _diff_into_images(a, b, images, opts, inside: dict, log) -> list:
         inside["(more)"] = {"error": f"{len(images) - MAX_INNER_DIFFS} more changed images not looked inside: the "
                                      f"first {MAX_INNER_DIFFS} were"}
     return rows
+
+
+def _estimate(plan, labels, opts, if_changed, inside: dict, unread, not_compared: int) -> Result:
+    """--hash-estimate's result: the plan's table, and in words what it cannot know."""
+    rows = plan.rows()
+
+    def as_text(rows, _summary):
+        def cell(row, key):
+            if key == "where":
+                return cli._printable(row[key])
+            if key == "max_size":
+                return "no limit" if row[key] is None else str(row[key])
+            return "" if row[key] is None else str(row[key])
+        # Lined up as columns, as the limit is chosen by looking down one. `where` last: a path can be long
+        keys = [k for k in DIFF_ESTIMATE_COLUMNS[1:] if plan.remote or not k.startswith("fetch")] + ["where"]
+        lines = [keys] + [[cell(row, key) for key in keys] for row in rows]
+        widths = [max(len(line[i]) for line in lines) for i in range(len(keys))]
+        for line in lines:
+            yield "  ".join(text.rjust(width) for text, width in zip(line[:-1], widths)) + "  " + line[-1] + "\n"
+
+    def as_json(rows, _summary):
+        yield json.dumps(list(rows), indent=1) + "\n"
+
+    whole = [row for row in rows if row["max_size"] == plan.cap and row["where"] == rows[-1]["where"]][-1]
+    files, size = whole["files_a"] + whole["files_b"], whole["bytes_a"] + whole["bytes_b"]
+    result = Result("diff", [(c, c) for c in DIFF_ESTIMATE_COLUMNS], rows, {"txt": as_text, "json": as_json},
+                    {"estimate": True, "a": labels[0], "b": labels[1], "max_size": plan.cap, "files": files,
+                     "bytes": size, "possible_files": whole["possible_files"],
+                     "possible_bytes": whole["possible_bytes"], "fetch_bytes": whole["fetch_both"],
+                     "fetch_unknown_files": whole["fetch_unknown_files"],
+                     "fetch_unknown_bytes": whole["fetch_unknown_bytes"]})
+    note = result.notes.append
+    note(f"an estimate, no file's contents read: --hash with "
+         + ("no --hash-max-size" if plan.cap is None else f"--hash-max-size {plan.cap}")
+         + f" would read {files} files, {size} bytes ({cli._size(size)}), both sides together"
+         + (f", and at most {whole['possible_files']} more, {whole['possible_bytes']} bytes "
+            f"({cli._size(whole['possible_bytes'])}), to match moved files by their contents"
+            if whole["possible_files"] else "") + ". Each row is what a --hash-max-size of max_size would read")
+    if not plan.remote:
+        note("no remote source was found under these disks, so what would be fetched is not given")
+    else:
+        note(f"fetch is what would come from the remote source, in the reader's whole pages, less what the cache "
+             f"holds already, possible files included; a page both sides need is in fetch_both once. With this limit "
+             + ("it is not known" if whole["fetch_both"] is None else
+                f"{whole['fetch_both']} bytes ({cli._size(whole['fetch_both'])})")
+             + ". A file's own metadata and read-ahead can add to it"
+             + (f"; NOT in it, as where they lie is not known (fetch_unknown): {whole['fetch_unknown_files']} files of "
+                f"{whole['fetch_unknown_bytes']} bytes" if whole["fetch_unknown_files"] else ""))
+        if plan.asks_again:
+            note("a source here is not strongly versioned, so what is read is not kept: a page several files share is "
+                 "fetched again for each, and the fetch can be more than this")
+        if plan.stopped:
+            note("the estimate stopped looking for where files lie at its limit, so the rest are among those whose "
+                 "fetch is not known")
+    for image, said in inside.items():
+        note(f"inside {cli._printable(image)}: " + (f"not estimated: {said['error']}" if "error" in said else
+             f"volume {said['volume_a']} against {said['volume_b']}"))
+    if inside:
+        result.summary["inside_images"] = inside
+    if if_changed:
+        result.summary["images_if_changed"] = len(if_changed)
+        note(f"{len(if_changed)} disk image(s) have the same size and times on both sides"
+             + (": --into-images looks inside one only if its contents turn out to differ, and that is not in the "
+                "estimate: " if getattr(opts, "into_images", False) else ", and are read whole: ") + if_changed.said(
+                    show=cli._printable))
+    if unread:
+        result.summary["not_compared"] = not_compared
+        note(f"warning: {len(unread)} directories could not be read when an index was built: the {not_compared} "
+             f"entries under them are not compared, and not in the estimate")
+    return result
 
 
 def _inner_source(session, path: str, placeholder: str) -> str | None:
@@ -193,14 +270,25 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     ignored = TM_XATTRS if in_backup else set()
     slack = TM_TIME_SLACK if in_backup else 0
     with_deleted = bool(getattr(opts, "deleted", False))
-    hashing = bool(getattr(opts, "hash", False))
+    # --hash-estimate: every step of a hashed diff but the reading, each file it would hash told to the plan instead.
+    # An image inside gets its own place in the plan of the diff it is in (_diff_into_images)
+    plan = place = None
+    if getattr(opts, "hash_estimate", False):
+        from .. import hashplan
+
+        plan, where = getattr(opts, "_plan", None) or (hashplan.Plan(getattr(opts, "hash_max_size", None)), "(volumes)")
+        nested_plan = getattr(opts, "_plan", None) is not None
+        place = plan.place(where)
+    if_changed = Capped(MAX_ESTIMATE_NAMED)     # images only their contents can tell apart, named by --hash-estimate
+    hashing = bool(getattr(opts, "hash", False)) or plan is not None
     # --hash-max-size: files larger than this are not read for --hash (the MCP server's round r1205, item 1: a hashed
     # diff of two large images spent its time on a few big files); each says so in its hash column
     hash_cap = getattr(opts, "hash_max_size", None)
     over_cap = f"not hashed: larger than {hash_cap} bytes (--hash-max-size)"
 
     def too_big(row) -> bool:
-        return hash_cap is not None and (row["size"] or 0) > hash_cap
+        # an estimate gives every limit's reads, so it leaves out none
+        return hash_cap is not None and plan is None and (row["size"] or 0) > hash_cap
     # --under and --exclude, on paths as compared (relative to the roots), as find's filters are.
     keep_inside = cli.find_filter(getattr(opts, "under", None), None, getattr(opts, "exclude", None) or (),
                                   case_insensitive)
@@ -301,13 +389,25 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         if force or now - progress["said"] >= 2:
             progress["said"] = now
             log(f"read {progress['done']} of {progress['total']} paths compared"
-                + (f", {progress['hashed']} bytes hashed" if hashing else ""))
+                + (f", {progress['hashed']} bytes hashed" if hashing and plan is None else ""))
+
+    digests: dict[int, str | None] = {}     # by id() of a row a move may be matched by: each is read once
+
+    def moved_digest(session, row) -> str | None:
+        """digest, kept: several files that left a path can be held against the same ones that appeared, and each of
+        those was read again for every one of them (from the source, for one not strongly versioned)."""
+        if id(row) not in digests:
+            digests[id(row)] = digest(session, row)
+        return digests[id(row)]
+
+    from .. import files
+
+    cut_rows: set = set()       # id() of each row whose contents end where its archive is cut short (digest)
+    archives = "archive" in (a.volume.fs_type, b.volume.fs_type)
 
     def digest(session, row) -> str | None:
-        """SHA-256 of a file's contents (--hash), or None when they cannot be read."""
+        """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there."""
         import hashlib
-
-        from .. import files
 
         found = hashlib.sha256()
         try:
@@ -315,9 +415,31 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 found.update(data)
                 progress["hashed"] += len(data)
                 tell()          # inside a large file too: a cancel need not wait for its end
+        except files.CutShort:
+            cut_rows.add(id(row))
+            return None
         except Exception:       # a cancel (jobs.Cancelled, a BaseException) goes through
             return None
         return found.hexdigest()
+
+    def not_read(before, first, after, second) -> str:
+        """Why two files' contents were not compared: `first` and `second` are their digests, None for what could
+        not be read, or is cut short: what there is of a file is never compared as if it were the whole."""
+        why = [None if mine is not None else "cut short" if id(row) in cut_rows else "unreadable"
+               for row, mine in ((before, first), (after, second))]
+        if why[0] == why[1]:
+            return f"{why[0]} on both sides"
+        return "; ".join(f"{said} on side {side}" for said, side in zip(why, "AB") if said)
+
+    def cut_apart(before, after) -> str | None:
+        """What the index alone says of a pair of files whose archives are cut short inside them, not alike. A tar's
+        cut member has the size and time the tar records for the whole, so nothing else would tell it from that."""
+        if not archives or before["kind"] != "file" or after["kind"] != "file":
+            return None
+        cut = files.cut_short(before), files.cut_short(after)
+        if cut[0] == cut[1]:
+            return None
+        return "cut short on " + ("both sides, not at the same place" if all(cut) else "side A" if cut[0] else "side B")
 
     old, new = entries(a, roots[0]), entries(b, roots[1])
     # A directory either index could not read (a remote read that kept failing, damage) holds entries one side does
@@ -332,6 +454,15 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     def under_unread(key: str) -> bool:
         return any(key != gap and (gap == "/" or key.startswith(gap + "/")) for gap in unread)
+
+    def nothing_under() -> list[str]:
+        """--under naming nothing said, not a silent 0 rows (the MCP server's round r1217)."""
+        if named is None or any(key_of(p) == key_of(named) or key_of(p).startswith(key_of(named) + "/")
+                                for side in (old, new) for p in side):
+            return []
+        return [f"--under {cli._printable(named)}: nothing at or inside that path on either side (relative to each "
+                f"side's root)" + ("" if with_deleted else "; deleted entries were not compared (--deleted compares "
+                                                           "them)")]
 
     not_compared = 0
     if unread:
@@ -424,18 +555,26 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     hashed[id(after)] = "not hashed: sizes differ"
                 elif hashing and before["kind"] == after["kind"] == "file" and too_big(after):
                     hashed[id(after)] = over_cap
+                elif plan is not None and before["kind"] == after["kind"] == "file":
+                    place.add(a, before, 0, after["size"])
+                    place.add(b, after, 1, after["size"])
+                    if not what and after["name"].lower().endswith(INNER_IMAGES):
+                        if_changed.add(after["path"])
                 elif hashing and before["kind"] == after["kind"] == "file":
                     # The same size and times can hide new contents (a forged timestamp): compare them.
                     first, second = digest(a, before), digest(b, after)
                     if first is None or second is None:
-                        side = "both sides" if first == second else "side A" if first is None else "side B"
-                        what.append("contents not readable on " + side)
-                        hashed[id(after)] = "unreadable on " + side
+                        hashed[id(after)] = said = not_read(before, first, after, second)
+                        what.append(f"contents not compared: {said}" if "cut short" in said else
+                                    f"contents not readable{said.removeprefix('unreadable')}")
                     elif first != second:
                         what.append("contents differ (SHA-256)")
                         hashed[id(after)] = "differs"
                     else:
                         hashed[id(after)] = "same"
+                cut = cut_apart(before, after)
+                if cut and "cut short" not in hashed.get(id(after), ""):
+                    what.append(cut)
                 if not what and before["atime"] is not None and after["atime"] is not None \
                         and not same_time(before["atime"], after["atime"]):
                     # its accessed time alone (the MCP server's round r1220: $I8FAFWF.doc read 07-03 -> 07-05,
@@ -478,6 +617,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         added_by_size.setdefault(c[1]["size"], []).append(c)
     moves = []
     used = set()
+    settled = set()         # --hash-estimate: the changes whose reads are certain, by id()
+    by_contents = set()     # --hash-estimate: the sizes at which a file's contents would decide what matches it
     for gone in removed:
         row = gone[1]
         candidates = [c for c in added_by_size.get(row["size"], ()) if id(c) not in used]
@@ -491,14 +632,43 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         if not found and row["btime"] is not None:
             found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
         if not found and hashing and candidates and len(candidates) <= 16 and not too_big(row):
-            mine = digest(b if gone[0] == "deleted" else a, row)   # a deleted row is B's
-            found = [c for c in candidates if mine is not None and digest(b, c[1]) == mine]
+            if plan is not None:
+                by_contents.add(row["size"])
+                continue
+            mine = moved_digest(b if gone[0] == "deleted" else a, row)   # a deleted row is B's
+            found = [c for c in candidates if mine is not None and moved_digest(b, c[1]) == mine]
             how = "same contents (SHA-256) and size"
         if len(found) == 1:
+            if plan is not None and row["size"] not in by_contents:
+                # What a run reads of a file matched by its record or created time: its copy in A and the moved one,
+                # or, where A never had it, the moved one and its old deleted entry
+                in_first = gone[1] if gone[0] == "removed" else in_a.get(id(gone[1]))
+                place.add(a if in_first is not None else b, in_first if in_first is not None else gone[1],
+                          0 if in_first is not None else 1, row["size"])
+                place.add(b, found[0][1], 1, row["size"])
+                settled.update((id(gone), id(found[0])))
             used.add(id(found[0]))
             moves.append((gone, found[0], how))
             if how.startswith("same contents"):
                 hashed[id(found[0][1])] = "same"
+    if plan is not None:
+        # Once contents decide a match at some size, what they turn out to be decides the rest of the matches at that
+        # size too: a run reads some of these files, each at most once
+        for change in removed + added:
+            row = change[1]
+            if row["size"] in by_contents and id(change) not in settled:
+                place.add(a if change[0] == "removed" else b, row, 0 if change[0] == "removed" else 1, row["size"], True)
+                if change[0] == "deleted" and id(row) in in_a:
+                    place.add(a, in_a[id(row)], 0, row["size"], True)
+        place.finish()
+        inside = {}
+        if into_images and images:
+            _diff_into_images(a, b, images, opts, inside, log, plan)
+        if nested_plan:
+            return Result("diff", [], [], {})
+        result = _estimate(plan, labels, opts, if_changed, inside, unread, not_compared)
+        result.notes.extend(nothing_under())
+        return result
     moved_ids, moved_rows = set(), []
     for gone, arrived, how in moves:
         if hashing and id(arrived[1]) not in hashed:
@@ -507,8 +677,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             # Side A's copy: the removed row itself, or, for a file deleted in B, the live row A had (B's deleted
             # entry is often unreadable). A file made after A and moved before B has no copy on side A at all.
             source = gone[1] if gone[0] == "removed" else in_a.get(id(gone[1]))
-            first = digest(a, source) if source is not None and not too_big(arrived[1]) else None
-            second = digest(b, arrived[1]) if not too_big(arrived[1]) else None
+            first = moved_digest(a, source) if source is not None and not too_big(arrived[1]) else None
+            second = moved_digest(b, arrived[1]) if not too_big(arrived[1]) else None
             if too_big(arrived[1]):
                 hashed[id(arrived[1])] = over_cap
             elif source is None and gone[0] == "deleted":
@@ -516,7 +686,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 # was, often still readable (the MCP server's round r1218: two moved PDFs said only "not on side A",
                 # so "the same before and after the move" had to be shown another way). Its clusters may have been
                 # reused since, so a difference says that, not that the file changed
-                old_entry = digest(b, gone[1])
+                old_entry = moved_digest(b, gone[1])
                 if old_entry is None and same_clusters(b, gone[1], arrived[1]):
                     # its clusters are in use again, held by the moved file: the two entries name one first cluster
                     # and size, as a move leaves them (the MCP server's round r1221: "unreadable", though the old
@@ -538,12 +708,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             elif source is None:
                 hashed[id(arrived[1])] = "not on side A: made after A"
             elif first is None or second is None:
-                hashed[id(arrived[1])] = "unreadable on " + (
-                    "both sides" if first == second else "side A" if first is None else "side B")
+                hashed[id(arrived[1])] = not_read(source, first, arrived[1], second)
             else:
                 hashed[id(arrived[1])] = "same" if first == second else "differs"
                 if first != second:
                     how += "; contents differ (SHA-256)"
+        cut = cut_apart(in_a.get(id(gone[1]), gone[1]), arrived[1])
+        how += f"; {cut}" if cut else ""
         moved_ids.update((id(gone), id(arrived)))         # taken out once, below (each remove() was O(n))
         if gone[0] == "deleted":
             how += "; the old one is a deleted entry in B" + (
@@ -693,12 +864,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         result.notes.append(f"{mac_writes} change(s) in /.fseventsd: macOS keeps its file-system event log there, so a "
                             f"Mac mounted this volume between the sides (listed as noise; the fsevents analysis reads "
                             f"what it recorded)")
-    if named is not None and not any(key_of(p) == key_of(named) or key_of(p).startswith(key_of(named) + "/")
-                                     for side in (old, new) for p in side):
-        # said, not a silent 0 rows (the MCP server's round r1217)
-        result.notes.append(f"--under {cli._printable(named)}: nothing at or inside that path on either side "
-                            f"(relative to each side's root)" + ("" if with_deleted else "; deleted entries were "
-                                                                  "not compared (--deleted compares them)"))
+    result.notes.extend(nothing_under())
     if unread:
         result.summary["not_compared"] = not_compared
         result.summary["unread_directories"] = {p: sides for p, sides in sorted(unread.items())}
@@ -782,17 +948,25 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
     zone = session.zone() if fs_type in ("fat", "exfat") else None
     wall_seen = [0]
     fractions = bool(getattr(opts, "fractions", False))
-    windows = None
+    windows = clock = None
     clock_notes: list = []
-    corrected, ambiguous = collections.Counter(), collections.Counter()
+    corrected, ambiguous, outside = collections.Counter(), collections.Counter(), collections.Counter()
     if getattr(opts, "clock_corrected", False):
-        windows = clock_windows(session, log, notes=clock_notes)
+        clock = _ops.clock_known(session, log, notes=clock_notes)
+        windows = clock.windows
 
     def correct(ns, said: list, key: str):
         """The time, less its clock's error where it falls in a wrong clock's stretch (noted in `said`)."""
-        if not windows or ns is None:
+        if clock is None or ns is None:
             return ns
-        for w in windows:
+        # judged as every --clock-corrected row and check_times are: a time an estimate alone covers was passed by
+        # with nothing in its name, beside corrected ones (the MCP server's evaluation rounds)
+        verdict, _fixed, offered, _why = clock_judged(clock, ns)
+        if verdict in ("estimated", "measured"):
+            outside[verdict] += 1
+            said.append(f"{key} not corrected, {verdict} {_ops._offered_text(offered) or 'only'}")
+            return ns
+        for w in windows if verdict not in (None, "after_correction") else ():
             if w["since"] <= ns <= w["old"]:
                 if w["both"][0] <= ns <= w["both"][1]:
                     ambiguous[w["since"], w["old"], w["error"]] += 1
@@ -804,6 +978,11 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
                 corrected[w["since"], w["old"], w["error"]] += 1
                 said.append(f"{key} {-w['error'] / 1e9:+.0f} s")
                 return ns - w["error"]
+        if verdict in ("slow", "ambiguous"):
+            outside[verdict] += 1
+            said.append(f"{key} not corrected, may be on a wrong clock (clock-changes --check-time says how)")
+        elif verdict == "not_known":
+            outside[verdict] += 1
         return ns
 
     def seconds(ns, wall=False):
@@ -822,7 +1001,7 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
     def times(row, keys, wall):
         said: list = []
         out = {out: seconds(correct(row[key], said, out), key in wall) for out, key in keys}
-        return out, (f" (clock-corrected estimate: {', '.join(said)})" if said else "")
+        return out, (f" (clock-corrected: {', '.join(said)})" if said else "")
 
     def rows():
         for row in session.index.timeline(include_deleted=not opts.no_deleted):
@@ -860,7 +1039,14 @@ def run_timeline(session, opts, log=lambda message: None) -> Result:
                                          f"large clock change set the clock right, and the clock had been wrong since "
                                          f"the boot or change before it (clock-changes' wrong_since); a corrected "
                                          f"entry's name says which times and by how much: {shown}"
-                                         if windows else "no large clock change with a known start: nothing corrected"))
+                                         if windows else "no large clock change with a known start: nothing corrected")
+                + (f"; {n} time(s) in a session whose correction is only estimated or measured, left as written, their "
+                   f"names giving the estimate, which holds to some seconds at best: do not compare one with a corrected "
+                   f"time as if both were known" if (n := outside["estimated"] + outside["measured"]) else "")
+                + (f"; {n} that may be on a wrong clock, left as written, said in their names"
+                   if (n := outside["slow"] + outside["ambiguous"]) else "")
+                + (f"; {n} on a clock not known, left as written and not marked in their names"
+                   if (n := outside["not_known"]) else ""))
             result.notes.extend(clock_notes)
         if wall_seen[0]:
             result.notes.append(
@@ -901,6 +1087,9 @@ def _hashset_row(row: dict, item: dict) -> tuple[str, str]:
     return ("md5-only", "md5") if equal else ("none", "")
 
 
+MAX_CUT_NAMED = 10       # files cut short named in hashset's note
+
+
 def run_hashset(session, opts, log) -> Result:
     """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256, SHA-384) and looked up in hash sets
     (hashset.py): registered sets by name (opts.sets), and on the CLI set files given directly (opts.set_files, as
@@ -935,6 +1124,7 @@ def run_hashset(session, opts, log) -> Result:
     total = sum(row["size"] or 0 for row in entries if max_size is None or (row["size"] or 0) <= max_size)
     log(f"hashing {len(entries)} file(s), {total} bytes, against {len(sets)} hash set(s)")
     hashed: list[dict] = []
+    cut: list[str] = []             # files not hashed because their archive is cut short inside them
     done = 0
     for n, row in enumerate(entries, 1):
         item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
@@ -961,6 +1151,9 @@ def run_hashset(session, opts, log) -> Result:
                         f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most "
                         f"likely not the file's hash" if recovery[1] else
                         "deleted: its clusters are free now, so this is most likely the file's hash")
+            except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
+                item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
+                cut.append(row["path"])
             except Exception as exc:
                 item["note"] = f"not read: {_cli._printable(str(exc))[:200]}"
         hashed.append(item)
@@ -1015,6 +1208,10 @@ def run_hashset(session, opts, log) -> Result:
         if counts["conflicts"]:
             result.notes.append(f"{counts['conflicts']} file(s) share a weak hash (MD5 or SHA-1) with a set's row whose "
                                 f"other hashes differ: not the file the set names; look at them (verdict conflict)")
+        if cut:             # said whatever `show` lists: these can match nothing, so no row need name them
+            result.notes.append(f"{len(cut)} file(s) not hashed, so in no set: cut short, not the whole file, as their "
+                                f"archive ends inside them: " + ", ".join(_cli._printable(p) for p in cut[:MAX_CUT_NAMED])
+                                + (f", and {len(cut) - MAX_CUT_NAMED} more" if len(cut) > MAX_CUT_NAMED else ""))
         result.notes.extend(notes)
 
     result.rows = rows()

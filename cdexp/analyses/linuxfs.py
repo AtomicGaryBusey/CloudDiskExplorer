@@ -1746,18 +1746,20 @@ def run_ext_deleted(session, opts, log) -> Result:
 
     found_earlier: dict = {}
 
-    def earlier(number, now):
-        """(transaction, inode, a later copy's transaction, that copy): the latest intact journal copy of the same
-        file (same generation and type) that still gives its data, and the latest one with a name where that is
+    def split(number, now):
+        return extdeleted.files_of_number(copies.get(number, ()), now, layout.inodes_count)
+
+    def earlier(number, own_copies):
+        """(transaction, inode, a later copy's transaction, that copy): the latest journal copy of the same file
+        (`own_copies`, from files_of_number) that still gives its data, and the latest one with a name where that is
         another, whose data is lost: what the first gives is then an older state of the file."""
-        key = number, now["generation"], statmod.S_IFMT(now["mode"])
+        if not own_copies:
+            return None, None, None, None
+        key = number, own_copies[0][0].order, own_copies[-1][0].order
         if key not in found_earlier:
             found_earlier[key] = None, None, None, None
             later = None, None
-            for tx, inode in reversed(copies.get(number, [])):
-                if not (tx.intact and inode["generation"] == now["generation"]
-                        and statmod.S_IFMT(inode["mode"]) == statmod.S_IFMT(now["mode"])):
-                    continue
+            for tx, inode in reversed(own_copies):
                 if inode["size"] and (extdeleted.inline_data(inode) or extdeleted.extents(
                         inode, node_reader(tx.order, [], set()))):
                     found_earlier[key] = tx, inode, *later
@@ -1789,23 +1791,18 @@ def run_ext_deleted(session, opts, log) -> Result:
     budget = {"checks": _ops.MAX_TOTAL_BITMAP_CHECKS, "bytes": _ops.MAX_TOTAL_HASHED}
     other_files = {"rows": 0, "omitted": 0}
 
-    def earlier_files(number, now):
-        """A row for each other file the journal's copies show held this inode number before its last file (another
-        generation, or another creation time): its own times, size, data and likely name, from its latest intact
-        copy (the cdexp MCP server's round 14). Not hashed or typed: read data_runs where wanted."""
-        others: dict = {}
-        for tx, inode in copies.get(number, []):
-            if not tx.intact or not inode.get("mode") or (inode["generation"] == now["generation"]
-                                                           and inode.get("crtime") == now.get("crtime")):
-                continue
-            others[(inode["generation"], inode.get("crtime"))] = (tx, inode)     # the latest copy of each
+    def earlier_files(number, files, own, keys):
+        """A row for each other file the journal's copies show held this inode number (files_of_number): its own
+        times, size, data and likely name, from its latest intact copy (the cdexp MCP server's round 14). Not hashed
+        or typed: read data_runs where wanted."""
+        others = [(group[-1], group, keys[i]) for i, group in enumerate(files) if i != own]     # the latest copy
         # the newest by the journal's own order (not by crtime, which is the inode's: an edit could move it), and
         # what the cap leaves out counted and said (the commit security review)
-        by_order = sorted(others.items(), key=lambda kv: kv[1][0].order)
+        by_order = sorted(others, key=lambda o: o[0][0].order)
         newest = by_order[max(0, len(by_order) - _ops.MAX_EARLIER_FILES):]      # ([-0:] would keep them all)
         other_files["omitted"] += len(others) - len(newest)
-        ordered = sorted(newest, key=lambda kv: kv[1][0].order)
-        for i, ((generation, made), (tx, inode)) in enumerate(ordered):
+        for i, ((tx, inode), group, (key, key_note)) in enumerate(newest):
+            generation, made = inode["generation"], inode.get("crtime")
             other_files["rows"] += 1
             # i_dtime is a link in the orphan list, not a time, when it is no more than the inode count and the inode
             # has no links: as for the last file, so an earlier file's is not taken as a moment in 1970 (its name
@@ -1814,7 +1811,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             dtime = None if orphan else inode["dtime"]
             # its name: live in a copy committed while it held the inode, from its making to its deletion (with a
             # second's grace, as the deletion time is whole seconds), and before the next file of the number was made
-            ends = [t for t in (ordered[i + 1][0][1] if i + 1 < len(ordered) else now.get("crtime"),
+            ends = [t for t in (newest[i + 1][0][1].get("crtime") if i + 1 < len(newest) else
+                                found[number].get("crtime"),
                                 dtime * 1_000_000_000 + 1_000_000_000 if dtime else None)
                     if t is not None]
             until = min(ends) if ends else None
@@ -1824,7 +1822,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             name, name_at = max(live, key=lambda x: (x[0], x[1]))[1:] if live else (None, None)
             # its data by its last copy that gives it: the latest copy is mostly from after the deletion, which clears
             # an inode's size and list of blocks
-            data_tx, data, later_tx, later = earlier(number, inode)
+            data_tx, data, later_tx, later = earlier(number, group)
             data_tx, data = (data_tx, data) if data else (tx, inode)
             inline = extdeleted.inline_data(data)
             runs, recovery, holder = None, None, None
@@ -1862,7 +1860,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                    if inline else None,
                    "data_runs": ";".join(f"{o}+{n}" for o, n in runs) if runs else None,
                    "unread_bytes": unread_in_runs(session, runs) if runs else None, "held_now_by": holder,
-                   "generation": generation,
+                   "generation": generation, "file_key": key, "file_key_note": key_note, "file_copies": len(group),
                    "earlier_file": (f"an earlier file of inode {number} (generation {generation}), from the "
                                     f"journal's copy of its inode; the row before is the inode's last file")}
 
@@ -1888,6 +1886,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         index = getattr(session, "index", None)
         if index is None:               # no index to name a holder by
             return "", None
+        if holders.get("unknown"):      # the source did not answer: not asked again for every block
+            return "", None
         if holders["looked"] >= MAX_HOLDER_LOOKUPS:
             holders["cut"] = holders.get("cut", 0) + 1
             return "", None
@@ -1896,6 +1896,9 @@ def run_ext_deleted(session, opts, log) -> Result:
             if holders["table"] is None:
                 holders["table"] = owner.build(session.volume, index, lambda m: None)
             found = owner.lookup(session.volume, index, holders["table"], block * bs)
+        except owner.NotBuilt:
+            holders["unknown"] = True
+            return "", None
         except Exception:      # noqa: BLE001 - a name is an aside: the counts stand without it
             return "", None
         live = [o for o in found["owners"] if not o["deleted"]]
@@ -1992,6 +1995,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         if tree_notes:
             text += "; " + "; ".join(dict.fromkeys(tree_notes))
         return text, runs if whole else None, extents, holder, taken
+
+    listed = {"rows": 0, "numbers": 0}
 
     def rows():
         for number, now in found.items():
@@ -2150,7 +2155,10 @@ def run_ext_deleted(session, opts, log) -> Result:
             heard = [f"{extdeleted.name_text(name)}{' [likely its name when deleted]' if name == likely else ''} "
                      f"(dir block {block}, {how}, {seen_in(txs)})"
                      for (name, block, how), txs in heard.items()]
-            tx, then, later_tx, later = earlier(number, now)
+            files, own = split(number, now)
+            keys = extdeleted.file_keys(number, [(group[-1][1] if group else now)["generation"] for group in files],
+                                        now.get("crtime") is not None)
+            tx, then, later_tx, later = earlier(number, files[own])
             recovery, runs, digest, earlier_extents, holder = None, None, None, None, None
             kind, taken = {"file_type": None, "type_mismatch": None}, 0
             # the name a file type is judged against: the likely one, where there is one (not the first heard)
@@ -2218,7 +2226,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                                     "zeros; " + recovery)
             # the inode's earlier files, read first so its row can count them (--no-earlier-files leaves them out: the
             # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
-            others = list(earlier_files(number, now))
+            others = list(earlier_files(number, files, own, keys))
             orphaned = bool(now["dtime"] and now["dtime"] <= layout.inodes_count and not now["links"])
             modified, modified_from = own_modified(number, now)
             main = {"inode": number, "kind": now["kind"], "permissions": now["permissions"], "uid": now["uid"],
@@ -2257,15 +2265,25 @@ def run_ext_deleted(session, opts, log) -> Result:
                    if now_names.get(number) else None,
                    "names_now_basis": EXT_SLACK_BASIS if now_names.get(number) else None, "earlier_files_count": len(others), "held_now_by": holder,
                    # with the inode number, which file a row is (the MCP server's round r1225)
-                   "generation": now["generation"]}
+                   "generation": now["generation"],
+                   # which rows are one file: journal_copies counts the copies of the number, whichever file's
+                   "file_key": keys[own][0], "file_key_note": keys[own][1], "file_copies": len(files[own])}
             if others:      # the inodes with most earlier files, named in a note, so a churning path can be left out
                 churn.append((len(others), number, main.get("likely_name") or main.get("folder")))
+            listed["numbers"] += 1
+            listed["rows"] += 1
             yield main
             if no_earlier:
                 left_out["count"] += len(others)
             else:
+                listed["rows"] += len(others)
                 yield from others
-        recoverable = sum(1 for n, now in found.items() if earlier(n, now)[1] is not None)
+        recoverable = 0
+        for n, now in found.items():
+            files, own = split(n, now)
+            recoverable += earlier(n, files[own])[1] is not None
+        # every row is one file, by construction: the inode numbers are fewer where numbers were used again
+        result.summary.update(rows=listed["rows"], files=listed["rows"], inode_numbers=listed["numbers"])
         result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs),
                               earlier_files=other_files["rows"], earlier_files_omitted=other_files["omitted"],
                               named_now=len(now_names))
@@ -2412,7 +2430,8 @@ def run_ext_journal(session, opts, log) -> Result:
                     diff = jbd2.inode_diff(then, layout.read_inode(number), _ext_time)
                     if diff:
                         changes.append(f"inode {number}: " + "; ".join(diff))
-                        listed_changes.append({"inode": number, "changes": diff})
+                        # the generation of the file this copy is of: one number is many files over time
+                        listed_changes.append({"inode": number, "generation": then["generation"], "changes": diff})
                 row["changes"] = " | ".join(changes) or None
                 row["changes_json"] = json.dumps(listed_changes, separators=(",", ":"),
                                                  ensure_ascii=False) if listed_changes else None

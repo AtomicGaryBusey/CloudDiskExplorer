@@ -32,6 +32,22 @@ class ShortRead(ContentsUnavailable):
     Raised at the end of stream(), so a partial copy is never reported (or hashed) as the whole file."""
 
 
+class CutShort(ShortRead):
+    """The file is in an archive that is cut short inside it: what there is of it was read, and is all there is.
+
+    The handle says so (`cut`, in words): extract() keeps such a copy, with that note; every other reader of stream()
+    gets the exception, as for any short read."""
+
+
+def cut_short(entry) -> str | None:
+    """What the index says of an entry whose archive is cut short inside it (its extra column's `cut_short`)."""
+    try:
+        said = json.loads(entry["ntfs"] or "{}").get("cut_short")
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return None
+    return said if isinstance(said, str) else None
+
+
 _DEDUP, _CLOUD_MASK = 0x80000013, 0x9000001A
 DEDUP_TAG = _DEDUP
 
@@ -144,6 +160,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     fs = volume.fs
     # A name only in the metadata log: the one kind of ReFS file the index has with no file ID (the commit security
     # review: a path prefix alone would also refuse a real folder of that name)
+    if (volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir" and "deleted" in entry.keys()
+            and entry["deleted"]):
+        raise ContentsUnavailable("deleted, and known only from ReFS's metadata log: the log holds its name, times and "
+                                  "size, not its data")
     if volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir":
         raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
                                   "Windows would replay it at its next mount): the log holds its name, times and size, "
@@ -614,8 +634,9 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
             from . import fatdeleted
 
             state = json.loads(entry["ntfs"] or "{}")
-            contents = (state.get("exfat_deleted" if volume.fs_type == "exfat" else "fat_deleted") or {}).get("contents")
-            if contents == fatdeleted.READABLE:
+            state = state.get("exfat_deleted" if volume.fs_type == "exfat" else "fat_deleted") or {}
+            # free, but claimed by another deleted entry too (fatdeleted.Claims): the bytes may be that one's
+            if state.get("contents") == fatdeleted.READABLE and not state.get("shared_with"):
                 return -(-entry["size"] // volume.fs.cluster_size), 0
         if volume.fs_type in ("udf", "qnx", "jffs2") and not stream:
             return volume.fs.in_use_again(volume.fs.entry(entry["ref"]))
@@ -628,8 +649,8 @@ def recovery_said(recovery, what: str = "copy") -> str:
     """deleted_clusters' answer in words, where what was read may be a later file's; "" where it need not be said."""
     if recovery is None or not isinstance(recovery, str) and not recovery[1]:
         return ""
-    if isinstance(recovery, str):
-        return f"deleted: whether its clusters are in use again is not known, so the {what} may hold a later file's bytes"
+    if isinstance(recovery, str):       # not worked out, or another deleted entry claims the same clusters
+        return f"deleted: whether its clusters still hold its own bytes is not known, so the {what} may hold a later file's bytes"
     return (f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so the {what} most likely holds "
             f"a later file's bytes")
 
@@ -870,6 +891,9 @@ def _stream_open(volume, disk, entry, fh, runs, unit, size, attr_type, start, le
             break
         offset += len(data)
         yield data
+    cut = getattr(fh, "cut", None)
+    if cut:
+        raise CutShort(f"cut short after {offset} bytes: {cut}")
     if offset < size:
         raise ShortRead(f"short read: only {offset} of {size} bytes could be read (the image ends inside this "
                         f"file's data, or its runs point past the end); the copy is incomplete")
@@ -905,12 +929,49 @@ def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: i
             prefetched_to = window_end
         data = fh.read(READ if stop is None else min(READ, stop - offset))
         if not data:
+            cut = getattr(fh, "cut", None)
+            if cut:         # past what is there, also where that is all the size recorded (a cut .gz tells no other);
+                #             a range that ends in what is there is whole, and does not come here
+                raise CutShort(f"cut short after {offset - start} bytes of the range: {cut}")
             if offset < need:
                 raise ShortRead(f"short read: only {offset - start} of {need - start} bytes could be read (the "
                                 f"image ends inside this file's data, or its runs point past the end)")
             return
         offset += len(data)
         yield data
+
+
+def fetch_ranges(volume: Volume, entry) -> list[tuple[int, int]] | None:
+    """The disk ranges stream() reads for a file's whole contents, from its runs alone: no contents are read. [] when
+    its bytes are in its own record, read with it; None where the ranges are not known (a reader that gives no runs, a
+    volume not on the disk in one piece, contents that cannot be opened). An archive's members are not opened, as
+    opening one can decompress it: only a ZIP's and a plain tar's are known (ArchiveFS.placed)."""
+    size = entry["size"] or 0
+    if not size:
+        return []
+    if not volume.is_contiguous:
+        return None
+    try:
+        if volume.fs_type == "archive":
+            runs = volume.fs.placed(volume.fs.entry(entry["ref"]))
+            return list(_disk_ranges(volume, runs, 1, 0, sum(count for _, count in runs))) or None
+        fh, runs, unit = open_entry(volume, entry)
+        if volume.fs_type == "fat":     # runs of the data area, not of the volume, as owner.py turns them into bytes
+            from . import fatdeleted
+
+            base, cluster = fatdeleted.cluster_offset(volume.fs, 2), volume.fs.cluster_size
+            runs, unit = [(base + start * cluster, count * cluster)
+                          for start, count in getattr(fh, "runlist", None) or []], 1
+    except Exception:       # noqa: BLE001 - damaged or refused: its fetch is not known, and the caller says so
+        return None
+    if isinstance(fh, io.BytesIO) or volume.fs_type == "ntfs" and not runs and type(fh).__name__ == "RangeStream":
+        return []           # (what dissect.ntfs opens a resident attribute as: a range of the record)
+    if not runs or getattr(fh, "cdexp_unaligned_bytes", 0):     # or a piece of it no run describes
+        return None
+    end = getattr(fh, "prefetch_size", None)        # WOF: the runs describe the compressed stream
+    if end is None:
+        end = min(size, fh.valid) if isinstance(getattr(fh, "valid", None), int) else size
+    return list(_disk_ranges(volume, runs, unit, 0, end))
 
 
 def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, progress=None) -> None:
@@ -1205,8 +1266,13 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
                       + (f"; {problem}" if problem else ""))
-    copy(stream(volume, disk, entry, size=size, ads=ads))
-    notes = []
+    notes, cut = [], False
+    try:
+        copy(stream(volume, disk, entry, size=size, ads=ads))
+    except CutShort as exc:
+        cut = True
+        notes.append(f"CUT SHORT, not the whole file: the size and the hashes are of the {total} bytes that are there "
+                     f"({exc})")
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
     if attributes and attributes & 0x4000 and not ads and getattr(volume, "fs_type", "ntfs") in ("ntfs", "refs"):
         # EFS encrypts in 512-byte blocks: the last block's ciphertext runs past the file size.
@@ -1242,7 +1308,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-            "sha384": sha384.hexdigest(), "notes": "; ".join(notes)}
+            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
@@ -1602,6 +1668,71 @@ def allocated_bytes(volume, entry) -> int | None:
     if not runs and not loose:
         return None
     return sum(length for start, length in runs if start is not None) * unit + loose
+
+
+MAX_TYPE_READS = 100_000     # files find --type reads the start of, at most
+
+
+def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> tuple[dict, dict]:
+    """Of `rows` (index entries), the files whose contents are one of the `wanted` types (filetype.wanted_types):
+    ({position in rows: {"file_type", "type_mismatch"}}, counts). The start of each file is read, so the caller gives
+    only what its other filters left; at most MAX_TYPE_READS files, and no further once more than `stop_after` match.
+    counts: read, matched, unread (could not be opened or read), empty, unrecognized (read, of no type known here),
+    not_reached (files past a bound, not read), deleted (matches that are deleted entries)."""
+    from . import filetype
+    from .unread import unanswered
+
+    counts = dict.fromkeys(("read", "matched", "unread", "empty", "unrecognized", "not_reached", "deleted"), 0)
+    kept: dict = {}
+    for at, row in enumerate(rows):
+        if row["kind"] != "file":
+            continue
+        if not row["size"]:
+            counts["empty"] += 1
+            continue
+        if counts["read"] + counts["unread"] >= MAX_TYPE_READS or (stop_after is not None and len(kept) > stop_after):
+            counts["not_reached"] += 1
+            continue
+        try:
+            fh, _, _ = open_entry(volume, row)
+
+            def read(offset: int, length: int) -> bytes:
+                fh.seek(offset)
+                return fh.read(length)
+
+            if not read(0, 1):
+                raise OSError("no bytes")
+            found = filetype.identify(read, row["size"])
+        except Exception as exc:    # noqa: BLE001 - one unreadable file is counted and said, never an end to the search
+            if unanswered(exc) is not None:         # but the source is gone: every other file would fail like it
+                raise
+            counts["unread"] += 1
+            continue
+        counts["read"] += 1
+        if found is None:
+            counts["unrecognized"] += 1
+        elif found["type"] in wanted:
+            kept[at] = {"file_type": found["type"], "type_mismatch": filetype.mismatch(row["name"], found)}
+            counts["matched"] += 1
+            counts["deleted"] += bool(row["deleted"])
+    return kept, counts
+
+
+def by_type_note(counts: dict) -> str:
+    """What a find by type read and did not, in words."""
+    note = (f"by type: the start of {counts['read']} file(s) read, {counts['matched']} of the type(s) asked for, "
+            f"{counts['unrecognized']} of no type known here")
+    if counts["unread"]:
+        note += f"; {counts['unread']} file(s) could not be read, so their type is not known"
+    if counts["empty"]:
+        note += f"; {counts['empty']} empty"
+    if counts["not_reached"]:
+        note += (f"; {counts['not_reached']} more NOT read (at most {MAX_TYPE_READS} a search, and no more once the "
+                 f"result list is full): narrow with the name pattern, --under or the other filters")
+    if counts["deleted"]:
+        note += (f"; {counts['deleted']} of the matches are deleted: what is read where they were may be another "
+                 f"file's")
+    return note
 
 
 def file_type(volume, entry) -> dict:

@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import bounded, gptcheck, private
+from .unread import Lost, Soft, damage
 
 SECTOR = 512
 SCAN = 1 << 20
@@ -114,7 +115,7 @@ def _partitions(disk) -> list[tuple[int, int, str]]:
     from .disk import volumes
 
     return sorted((v.offset, v.offset + v.size, v.label) for v in volumes(disk, detect=False)
-                  if v.offset is not None and v.size)
+                  if v.offset is not None and v.size and not v.aside)
 
 
 def _outside(size: int, partitions: list[tuple[int, int, str]]) -> list[tuple[int, int]]:
@@ -135,7 +136,10 @@ def _allocation(disk) -> tuple[list[tuple[int, int]] | None, str]:
     if disk.allocated is not None:
         return disk.allocated, "Get Page Ranges"
     if hasattr(disk, "allocated_ranges"):
-        found = disk.allocated_ranges()
+        try:
+            found = disk.allocated_ranges()
+        except OSError as exc:              # a damaged table: what it leaves out is not known to be empty
+            return None, f"a scan for non-zero sectors (the image's allocation tables are not whole: {_why(exc)})"
         if found is not None:
             return found, "the image's allocation tables"
     why = getattr(disk, "no_allocation", None)      # a source that cannot say (Google Cloud), and why
@@ -154,12 +158,13 @@ def _written(disk, gaps: list[tuple[int, int]], allocated=None) -> list[tuple[in
         return sorted(found)
     found = []
     for gap_start, gap_end in gaps:
-        position = gap_start
-        while position < gap_end:
-            disk.seek(position)
-            data = disk.read(min(SCAN, gap_end - position))
-            if not data:
-                break
+        for position, stop, data, why in _pieces(disk, gap_start, gap_end):
+            if why:                     # not known to be empty: looked at, and said, with the written ones
+                if found and found[-1][1] == position:
+                    found[-1] = (found[-1][0], stop)
+                else:
+                    found.append((position, stop))
+                continue
             for i in range(0, len(data), SECTOR):
                 if any(data[i:i + SECTOR]):
                     lo = position + i
@@ -167,8 +172,75 @@ def _written(disk, gaps: list[tuple[int, int]], allocated=None) -> list[tuple[in
                         found[-1] = (found[-1][0], lo + SECTOR)
                     else:
                         found.append((lo, lo + SECTOR))
-            position += len(data)
     return found
+
+
+UNREADABLE = "not readable: "
+
+
+def unreadable_kind(kind: str) -> bool:
+    """Whether a region is one that could not be read: what it holds is not known, not that it is empty."""
+    return kind.startswith(UNREADABLE)
+
+
+def _pieces(disk, start: int, end: int):
+    """(start, end, bytes, "") of each readable part of the range in turn, at most SCAN bytes of it, and (start, end,
+    b"", why) of each that cannot be read, by whole sectors. Inside a damaged MiB every sector is asked for; of each
+    further MiB of the same damaged area only its first, middle and last, so an image with a large part missing is not
+    asked for it sector by sector. A source that does not answer is raised."""
+    position, why = start, ""               # why: of the damaged area `position` is in, "" outside one
+    whole = False                           # whether the last window was unreadable from end to end
+    while position < end:
+        stop = min(end, position + SCAN)
+        try:
+            data = _read(disk, position, stop)
+        except OSError as exc:
+            reason = _why(exc)
+        else:
+            if not data:
+                return
+            yield position, position + len(data), data, ""
+            position, why, whole = position + len(data), "", False
+            continue
+        if whole and all(_sector(disk, at, end)[1] for at in
+                         (position, position + (stop - position) // 2 // SECTOR * SECTOR, (stop - 1) // SECTOR * SECTOR)):
+            yield position, stop, b"", why
+            position = stop
+            continue
+        first, run, good = position, position, bytearray()      # the run of sectors alike, from `run`
+        for at in range(position, stop, SECTOR):
+            data, reason = _sector(disk, at, stop)
+            if reason:
+                if good:
+                    yield run, at, bytes(good), ""
+                    run, good = at, bytearray()
+                why = why or reason
+            elif not data:                  # the disk ends inside the window
+                stop = end = at
+                break
+            else:
+                if not good and at > run:
+                    yield run, at, b"", why
+                    run = at
+                why = ""
+                good += data
+        if run < stop:
+            yield run, stop, bytes(good), why
+        whole, position = run == first and not good, stop
+
+
+def _why(exc: OSError) -> str:
+    found = damage(exc)
+    if found is None:
+        raise exc
+    return " ".join(str(found).split())[:200] or type(found).__name__
+
+
+def _sector(disk, at: int, end: int) -> tuple[bytes, str]:
+    try:
+        return _read(disk, at, min(end, at + SECTOR)), ""
+    except OSError as exc:
+        return b"", _why(exc)
 
 
 def _read(disk, start: int, end: int) -> bytes:
@@ -179,36 +251,37 @@ def _read(disk, start: int, end: int) -> bytes:
 
 
 def survey(disk) -> dict:
-    """Classify everything written outside the partitions."""
+    """Classify everything written outside the partitions. What cannot be read there is a region too, never counted as
+    empty; `inside`: what could not be read in the volumes, where a volume's first sector was asked for."""
     size = disk.size
+    seen = Soft(disk, Lost())
     footer = 0
     if size >= SECTOR:          # a disk under one sector has no footer; seeking before its start raised (D-606)
-        disk.seek(size - SECTOR)
-        if disk.read(8) == b"conectix":
+        if _read(seen, size - SECTOR, size)[:8] == b"conectix":
             footer = SECTOR
     partitions = _partitions(disk)
     first = partitions[0][0] if partitions else size - footer
-    copies = gptcheck.check(disk, usable=size - footer)
+    copies = gptcheck.check(seen, usable=size - footer)
     gpt = (copies.primary or copies.backup) is not None and copies.sector0 != "mbr"
     known: list[tuple[int, int, str]] = [(0, SECTOR, "MBR (protective MBR on a GPT disk)" if gpt else "MBR")]
     if footer:
         known.append((size - footer, size, "VHD footer"))
     front = SECTOR
     if gpt:
-        known += gptcheck.areas(disk, copies, size - footer)
+        known += gptcheck.areas(seen, copies, size - footer)
         front += gptcheck.USUAL_ENTRIES + (copies.primary or copies.backup).sector
     gap = (front, first)  # the boot loader area: only GRUB is expected there
     for start, end, label in partitions:
-        boot = _read(disk, start, start + SECTOR)
+        boot = _read(seen, start, start + SECTOR)
         if boot[3:11] == b"NTFS    ":
             total = struct.unpack_from("<Q", boot, 0x28)[0] * struct.unpack_from("<H", boot, 0x0B)[0]
             backup = start + total
-            if backup >= end and _read(disk, backup, backup + SECTOR) == boot:
+            if backup >= end and _read(seen, backup, backup + SECTOR) == boot:
                 known.append((backup, backup + SECTOR, f"NTFS backup boot sector of volume {label}"))
 
-    boots = Boots(partitions, lambda lo, hi: _read(disk, lo, hi))
+    boots = Boots(partitions, lambda lo, hi: _read(seen, lo, hi))
     after_partition = {end: label for _, end, label in partitions}
-    bitlocker = {end: label for start, end, label in partitions if _read(disk, start, start + 11)[3:11] == b"-FVE-FS-"}
+    bitlocker = {end: label for start, end, label in partitions if _read(seen, start, start + 11)[3:11] == b"-FVE-FS-"}
     regions: list[Region] = []
     allocated, written_from = _allocation(disk)
     for lo, hi in _written(disk, _outside(size, partitions), allocated):
@@ -217,7 +290,7 @@ def survey(disk) -> dict:
             cover = next(((s, e, k) for s, e, k in known if s <= position < e), None)
             if cover is not None:
                 stop = min(hi, cover[1])
-                regions.append(_region(disk, position, stop, cover[2]))
+                regions += _region(disk, position, stop, cover[2])
                 position = stop
                 continue
             stop = min([s for s, _, _ in known if s > position] + [hi])
@@ -225,10 +298,15 @@ def survey(disk) -> dict:
             position = stop
     regions = _merge(regions)
     unexplained = [r for r in regions if unexplained_kind(r.kind) and r.nonzero]
+    inside = Lost()
+    for start, end, why in seen.lost.places:
+        if any(lo < end and start < hi for lo, hi, _ in partitions):
+            inside.add(start, end - start, OSError(why))
     return {"size": size, "partitions": [(s, e, label) for s, e, label in partitions], "gpt": gpt,
             "file_systems": boots.found,
             "page_ranges": allocated is not None, "written_from": written_from, "regions": regions,
-            "unexplained": unexplained,
+            "unexplained": unexplained, "unreadable": [r for r in regions if unreadable_kind(r.kind)],
+            "inside": inside.said(),
             "unpartitioned": sum(e - s for s, e in _outside(size, partitions))}
 
 
@@ -245,11 +323,7 @@ def _stale_entries(disk, start: int, end: int) -> list[tuple[int, int]]:
     """The partition entries each stale GPT header in a run declares (an earlier layout of the disk). A backup
     header follows its entries, so the run is scanned for headers before it is classified."""
     entries: list[tuple[int, int]] = []
-    position = start
-    while position < end:
-        data = _read(disk, position, min(end, position + SCAN))
-        if not data:
-            break
+    for position, _stop, data, _why_not in _pieces(disk, start, end):
         k = data.find(b"EFI PART")
         while k != -1:
             if k % SECTOR == 0 and k + 0x58 <= len(data):
@@ -257,7 +331,6 @@ def _stale_entries(disk, start: int, end: int) -> list[tuple[int, int]]:
                 if 0 < count <= 1024 and size in (128, 256, 512):
                     entries.append((lba * SECTOR, lba * SECTOR + count * size))
             k = data.find(b"EFI PART", k + 1)
-        position += len(data)
     return entries
 
 
@@ -266,7 +339,7 @@ def _prefetch_list(disk, offset: int, end: int, count: int) -> tuple[int, int]:
     not an extent of this disk (start sector << 23 | length), and never past the 2 MiB VhdePref area, so the
     header's count alone cannot make a long run of other data count as part of the list."""
     limit = min(end, offset + PREF_AREA, offset + 0x50 + 8 * count)
-    data = _read(disk, offset, limit)
+    data = _read(Soft(disk, Lost()), offset, limit)         # up to a damaged sector, which is a region of its own
     valid = 0
     for k in range(0x50, len(data) - 7, 8):
         value = struct.unpack_from("<Q", data, k)[0]
@@ -591,11 +664,10 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
     entries = _stale_entries(disk, start, end)
     out: list[Region] = []
     span_kind, span_end = None, start  # a structure that covers several sectors (a ferP list, a core.img)
-    position = start
-    while position < end:
-        data = _read(disk, position, min(end, position + SCAN))
-        if not data:
-            break
+    for position, stop, data, why in _pieces(disk, start, end):
+        if why:
+            _append(out, Region(position, stop, UNREADABLE + why))
+            continue
         for i in range(0, len(data), SECTOR):
             offset = position + i
             sector = data[i:i + SECTOR]
@@ -645,7 +717,6 @@ def _classify(disk, start: int, end: int, gap: tuple[int, int], after_partition:
                 tally.add(offset, 1, _fill_unit(sector))
             _append(out, Region(offset, offset + len(sector), kind or "unexplained",
                                 len(sector) - sector.count(0), sector[:32], tally))
-        position += len(data)
     return out
 
 
@@ -657,17 +728,13 @@ def _stale_footer(raw: bytes, offset: int) -> str:
             f"most likely, the disk was resized after it was written")
 
 
-def _region(disk, start: int, end: int, kind: str) -> Region:
-    """A region of a known structure, its non-zero bytes counted window by window."""
-    nonzero, head, position = 0, b"", start
-    while position < end:
-        data = _read(disk, position, min(end, position + SCAN))
-        if not data:
-            break
-        nonzero += len(data) - data.count(0)
-        head = head or data[:32]
-        position += len(data)
-    return Region(start, end, kind, nonzero, head)
+def _region(disk, start: int, end: int, kind: str) -> list[Region]:
+    """The region of a known structure, its non-zero bytes counted window by window, less what cannot be read."""
+    out: list[Region] = []
+    for position, stop, data, why in _pieces(disk, start, end):
+        _append(out, Region(position, stop, UNREADABLE + why) if why else
+                Region(position, stop, kind, len(data) - data.count(0), data[:32]))
+    return out
 
 
 def _append(out: list[Region], r: Region) -> None:

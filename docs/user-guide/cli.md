@@ -87,6 +87,24 @@ Windows, **write output files with `-o FILE`**, in any shell: every command that
 with OUTPUT.provenance.json beside them. `cmd.exe`'s `>` and pipes also pass the bytes through unchanged. (Checked on
 Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes, as did PowerShell 7.7.1's `>`.)
 
+**The examples' shell syntax.** They are written for a POSIX shell (macOS, Linux) and quote with double quotes, which
+PowerShell and `cmd.exe` read the same way. On Windows:
+
+- **In Git Bash, set `MSYS_NO_PATHCONV=1` first** (`export MSYS_NO_PATHCONV=1`). Git Bash rewrites an argument that
+  starts with `/` into a Windows path, so `cdexp ls web01 /Users` asks for `C:/Program Files/Git/Users` and says it is
+  not found. With the setting, give files of this computer as `C:/...`, not `/c/...`.
+- **Keep the quotes around `@...` in PowerShell** (`"@115912"`, `"@web01.sas"`). Bare, `@disk.sas` is a parse error,
+  and `@115912` or `@at:104861696` is **dropped without a message**: `cp ... /a.txt @115912` then copies `/a.txt`
+  alone and reports success.
+- In `cmd.exe` use double quotes only. It passes single quotes to cdexp as part of the word, so `find web01
+  '*.evtx'` finds nothing, and does not take `#` as the start of a comment: leave the examples' comments off.
+- A name holding `$`, such as `$Recycle.Bin` or `$MFT`, goes in single quotes in a POSIX shell and PowerShell (inside
+  double quotes both replace `$...`), and in double quotes or none in `cmd.exe`.
+- PowerShell has no `< FILE`: write `Get-Content pw.txt | cdexp unlock ... --password-stdin`, or use
+  `--password-file pw.txt`. A line ending in `\` goes on in the next one: PowerShell ends such a line with a
+  backtick, `cmd.exe` with `^`. The programs some examples pipe into (`less`, `plutil`, `mactime`) are not Windows'
+  own, and `rm -r` there is `Remove-Item -Recurse` (PowerShell) or `rmdir /s` (cmd).
+
 ## Command summary
 
 | Command | What it does | Needs the index |
@@ -227,11 +245,11 @@ flat into one folder opens as it is. Only that file name is taken from an absolu
 the machine the disk came from. If the parents are in another folder, name it, or name the chain:
 
 ```sh
-cdexp add vm 'parents:/cases/42/vms#checkpoint.avhdx'          # look there too (each parent and grandparent)
-cdexp add vm 'parents:/cases/42/vms+/cases/42/old#checkpoint.avhdx'   # several folders, tried in order
-cdexp add vm 'parents:https://acct.blob.core.windows.net/vms/?SAS#child-blob'   # a URL's folder, its query kept
-cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'                  # paths, URLs or saved names, child first
-cdexp add vm 'chain:child-blob+parent-blob'
+cdexp add vm "parents:/cases/42/vms#checkpoint.avhdx"          # look there too (each parent and grandparent)
+cdexp add vm "parents:/cases/42/vms+/cases/42/old#checkpoint.avhdx"   # several folders, tried in order
+cdexp add vm "parents:https://acct.blob.core.windows.net/vms/?SAS#child-blob"   # a URL's folder, its query kept
+cdexp add vm "chain:checkpoint.avhdx+vm.vhdx"                  # paths, URLs or saved names, child first
+cdexp add vm "chain:child-blob+parent-blob"
 ```
 
 A parent found this way is checked as any other: it must be the child's parent by identity (below).
@@ -279,8 +297,8 @@ one.
 
 | Label | Meaning |
 |---|---|
-| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. |
-| `0` (description `whole disk`) | The disk has no partition table, so the whole disk is treated as one volume. |
+| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
+| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
@@ -292,6 +310,46 @@ one.
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
 | `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
 | `auto` | The default. See below. |
+
+### Odd partition tables
+
+Everything a partition table names is listed, or named in the description of volume `0` with the reason it cannot be.
+A volume keeps the number it had in earlier versions, as its index and saved key hang on it, so what those did not
+list comes after the others: the partitions of a second extended partition, a BSD slice itself (the volumes before it
+are its own partitions), and an entry that says it is unused but still gives a place. Where the table could not be
+followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
+volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
+
+The description says what is odd about one:
+
+| It says | What it means |
+|---|---|
+| `starts past the end of the disk`, `runs past the end of the disk, which holds N of its M bytes` | The image was cut short, or the table is wrong. What is there is read |
+| `overlaps volume N` | Two entries give the same bytes; both are read as the table has them |
+| `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
+| `listed by an extended boot record with no 55 AA signature` | Linux does not read such a record; what it lists was there once, or was put there |
+| `an entry of type 0 ...`, `its type is all zeros ...` | The table marks the entry unused. `check-disk` still reports what is written there |
+| `its entry starts at LBA 0 ...` | No partition can start where the table is; the volume is what the entry says |
+| `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
+| `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
+| `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
+| `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
+
+### Parts of the image that cannot be read
+
+A damaged part of an image (a changed entry in a qcow2, VHDX or VDI block table, a DMG chunk that does not decompress, a
+bad sector of a local drive) costs only what lies in it: the other volumes are listed and read. What could not be read
+is said where it matters, with its place on the disk and the reason, and is never read as zeros:
+
+| It says | What it means |
+|---|---|
+| `not all of the disk could be read: N bytes at byte X (REASON); what is there of its volumes is not known` | On the first volume of the list. A backup partition table, a VHD footer or the like may be there and is not in the list |
+| `not all of it could be read: ...` | The same of one volume, whose file system was found all the same: a RAID, LVM or ZFS label there would not be seen |
+| `what it holds is not known: ...` | The volume's first sectors could not be read. That is not "no file system" |
+| `no file system found in what could be read; ... could not` | The start was read and shows nothing known; the part named could not be asked |
+
+A source that does not answer (a network fault, an expired link) is not damage: the command stops with that error, or
+tries again, as elsewhere.
 
 `auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
 is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,
@@ -335,7 +393,8 @@ from what the flash still holds: a deleted name with the inode it named, read fr
 `recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names
 under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
 `(inode N)`; a name deleted while its file lives on (one name of a hard-linked file, a renamed file's old name) is
-listed as a name whose note gives the live file's path; extended attributes are listed as the file's streams
+listed as a name whose note gives the live file's path; names whose folder nothing on the flash reaches any more are
+listed under `/(inode N)`, not as deleted, since that is not known; extended attributes are listed as the file's streams
 (`ls -l`'s `[+N streams]`, `stat`'s `stream :NAME`) and read with `cat PATH:NAME`, a deleted file's too, and a value
 since changed or an attribute since removed, which JFFS2 leaves on the flash, is `stat`'s `earlier attribute`
 (the API's `attribute_history`); a deleted file whose nodes garbage collection partly erased says which bytes no node left covers (they read as
@@ -481,9 +540,9 @@ A Windows Storage Spaces pool spreads a virtual disk over several physical disks
 are data disks of one VM, so take a snapshot of every member disk, save each one, and combine them:
 
 ```sh
-cdexp add data1 @data1.sas
-cdexp add data2 @data2.sas
-cdexp add pool 'spaces:data1+data2#SqlData'
+cdexp add data1 "@data1.sas"
+cdexp add data2 "@data2.sas"
+cdexp add pool "spaces:data1+data2#SqlData"
 cdexp info pool
 ```
 
@@ -501,7 +560,7 @@ copy only, to see both versions:
 
 ```sh
 cdexp check-disk pool                                          # "mirror copies: 1 range(s) differ"
-cdexp add pool-c1 'spaces:data1+data2+data3+data4#SqlData,copy=1'
+cdexp add pool-c1 "spaces:data1+data2+data3+data4#SqlData,copy=1"
 ```
 
 A mirror imaged while Windows repairs it (a member brought back, or the space moved onto a new disk) holds marked
@@ -536,6 +595,11 @@ Members can be VHD or VHDX files as well as disks.
 These images read like disks, locally or remotely (a blob SAS URL or any HTTPS server with range
 requests): only the directories and files you open are fetched.
 
+**Damaged folders and odd names.** On UDF, JFFS2, ReiserFS, EROFS, F2FS and QNX volumes a damaged folder entry costs only its
+own name, and the notes say what was lost. An entry named `.` or `..` that is not the folder itself or its parent is
+listed as `\x2E` or `\x2E\x2E`, one with no name as `\(empty)`, and a second entry of a name already in the folder is
+listed as well; `stat`'s `note` says so for each. No system writes such names, and most tools pass them by.
+
 **ISO and UDF images.** Each directory tree an image carries is its own volume, because the trees can
 disagree (a file left out of one, or named differently in each):
 
@@ -551,6 +615,9 @@ cdexp info winsrv              # [0] udf ... [0:iso9660] iso9660 ...   (a Window
 cdexp ls ubuntu -v iso:joliet /
 ```
 
+A file that runs past the end of the image (a disc copied only in part) keeps the size its record states, is
+counted when the volume is indexed, and is refused when read.
+
 UDF covers File and Extended File Entries, small files stored inside their entry, fragmented and sparse
 files, deleted file identifiers (listed as deleted), the metadata partition of UDF 2.50+, and the
 virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs, and the sparable partitions of rewritable
@@ -559,7 +626,9 @@ Windows writes for alternate data streams) are listed and read as on NTFS (`cat 
 `cp`), on files, directories and the root directory; a stream removed in Windows leaves a deleted identifier,
 which is not listed. A Macintosh resource fork that macOS wrote to UDF (as an extended attribute) is listed as a
 stream named `rsrc` (`cat FILE:rsrc`, `FILE[rsrc]` in `cp`). A UDF volume in a hard disk partition (Windows'
-`format /FS:UDF`, 512-byte blocks) is found like any other.
+`format /FS:UDF`, 512-byte blocks) is found like any other. A damaged identifier or file entry costs only itself: the
+names after it are listed, a file whose file entry cannot be read is listed by its name alone (`cat` and `cp` say why they
+cannot read it, and never give an empty file), and the notes, `stat`'s `note` and `check-volume` say what was damaged.
 
 **Raw CD images** hold 2352-byte sectors (sometimes 2448 or 2368, with subchannel data), modes 1 and 2
 form 1. A single data track is recognized from its sector sync patterns, so a `.bin`, `.mdf` or `.img`
@@ -567,10 +636,10 @@ opens on its own, as does a Nero `.nrg`, which carries its track table at its en
 several tracks, give the descriptor too:
 
 ```sh
-cdexp add game 'optical:game.bin+game.cue'          # CDRWIN cue sheet
-cdexp add disc 'optical:disc.mdf+disc.mds'          # Alcohol 120%
-cdexp add clone 'optical:disc.img+disc.ccd'         # CloneCD
-cdexp add second 'optical:disc.mdf+disc.mds#2'      # track 2 instead of the first data track
+cdexp add game "optical:game.bin+game.cue"          # CDRWIN cue sheet
+cdexp add disc "optical:disc.mdf+disc.mds"          # Alcohol 120%
+cdexp add clone "optical:disc.img+disc.ccd"         # CloneCD
+cdexp add second "optical:disc.mdf+disc.mds#2"      # track 2 instead of the first data track
 ```
 
 Each part is a saved name, URL or path; in Azure, each blob needs its own SAS. A data track in a later
@@ -597,7 +666,10 @@ segment ID. Encrypted ones (`hdiutil create -encryption`, AES-128 or AES-256) op
 
 **Extended attributes** on HFS+ and APFS (files, directories, symlinks and the root directory) are listed and read as
 streams, under the names macOS's `xattr` shows, the resource fork as `com.apple.ResourceFork` (on HFS+ it is a fork
-of its own; macOS lists it the same way). They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
+of its own; macOS lists it the same way), and HFS+'s Finder information (type and creator codes, the invisible flag, a
+label's colour), which its catalog holds, as `com.apple.FinderInfo` where any is set. An HFS+ attribute stored under
+one of these two names, which macOS never does, or a second one of any name, is listed beside the other as
+`NAME\attributes-file`, with a note when the volume is indexed. They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
 with `cat PATH:NAME`, a name with `:` in it included, and copied by `cp` as `NAME[STREAM]`:
 
 ```sh
@@ -650,7 +722,8 @@ A ZIP is found from its end, so a file near the end of a disk with no partition 
 one. What the disk starts with decides. If that is a volume (a file system, a raw CD image, an encrypted volume, a
 RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
 without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
-never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`. On a disk with partitions or optical
+never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`.
+The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either. On a disk with partitions or optical
 trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
@@ -676,6 +749,29 @@ time zone and is shown as UTC; zip's NTFS extra field and pax records give full 
 taken from its NTFS extra field (0x000a), its extended timestamp (0x5455) or Info-ZIP's old Unix field (0x5855), all
 UTC, before its MS-DOS time, which is the writer's local clock: `stat` says which (`times from`), and the archive's
 description counts the members with only an MS-DOS time.
+
+A `.gz`, `.bz2`, `.xz` or `.zst` that is cut short (a copy that stopped, an image that ends inside it) is read as far
+as it goes, and marked as cut short, since what is there is not the whole file: its size in the listing is that of
+what is there (`ls -l` adds `[cut short]`, `tree` `(cut short)`), and `stat` has a `cut short` line. `cat` writes what
+there is and ends with an error (with `--offset` and `--length` too, once the range goes past what is there), so a
+hash of its output is not taken for the file's; `cp` and the GUI's export keep the copy, with `CUT SHORT, not the
+whole file` in the manifest's notes beside its size and hashes, and say so in their log and their last lines;
+`hashset`, `bookmark --hash` and the other commands that hash give no hash, and `hashset` names in a note the files it
+could not hash for this; `diff` says `cut short on side A` (or `B`) and compares no contents of such a file;
+`check-archive` calls it `bad`. So with a member of a tar, plain or compressed, that is cut inside it, whose size is
+the one the tar records. A file cut exactly between two joined streams cannot be told from a whole one, by cdexp or by
+gzip.
+
+A zip has its list of members (the central directory) at its end, so one that is cut short, or whose end is written
+over, has lost it. Its members are then listed from the local header in front of each one's data, and the volume's
+notes and `check-archive` say so, with what those headers cannot tell: which members were deleted or replaced before (an
+updated zip can still hold their data), attributes (a symbolic link is listed as a file), comments, and the system the
+zip was made on. `stat` has `listed from its local header` on each such member. What is left of the directory is used
+where it is there. The member the zip ends inside is marked `cut short` as above; when its size was only to come behind
+its data (a zip written to a pipe), the size shown is that of what is there. Members inside a zip stored in the cut one
+are not taken for its own; where that cannot be told, `stat` has a `caution`. bsdtar (from a pipe) and 7-Zip list a cut
+zip in the same way, `unzip` refuses it. A damaged record in the directory no longer hides the members after it: the
+listing goes on at the next record, and members the directory does not name any more come from their local headers.
 
 A damaged tar is listed as far as it can be. After a header that cannot be read the listing goes on at the next one,
 as GNU tar does ("Skipping to next header"); the volume's notes and `check-archive` say where, and what the damaged
@@ -967,9 +1063,9 @@ the same way, by the file name it gives, beside the child in the same source: an
 differencing VHDX in an archive. Nothing named inside evidence is looked for on this computer.
 
 ```sh
-cdexp info 'inner:evidence.zip#/images/web01.vhdx'         # a VHDX in a zip
-cdexp ls 'inner:web01#1:/Users/bob/Downloads/loot.7z' /    # a 7z on volume 1 of a saved disk
-cdexp add web01-in-zip 'inner:https://acct.blob.core.windows.net/case/evidence.zip?sv=...#/images/web01.vhdx'
+cdexp info "inner:evidence.zip#/images/web01.vhdx"         # a VHDX in a zip
+cdexp ls "inner:web01#1:/Users/bob/Downloads/loot.7z" /    # a 7z on volume 1 of a saved disk
+cdexp add web01-in-zip "inner:https://acct.blob.core.windows.net/case/evidence.zip?sv=...#/images/web01.vhdx"
 ```
 
 A file stored unchanged in the outer source (a stored member, any file of a file system) is read straight
@@ -1053,6 +1149,11 @@ FAT; the rest of the entry stays until the slot is reused. The index lists such 
 - **Contents.** The FAT chain is gone, so a deleted file is read as one contiguous run from its first cluster, and
   only while every cluster of that run is still free; a fragmented file read this way is wrong after its first
   fragment, which nothing on the volume can show. Files whose clusters are in use again are listed but not read.
+  Free clusters can also hold a later file's data, when that file was deleted too. Where another deleted entry names
+  some of the same clusters, `stat` says `clusters also claimed by` with its path, and `cat`, `cp` and `hashset` say
+  that the bytes may be another file's. Where the later file's own entry is gone, nothing on the volume can show it.
+  In 45 random volumes written by macOS, with many files written over deleted ones, 128 of 1,339 deleted files were
+  read wrong, and this marked 78 of those (and 189 of the 1,211 read right). exFAT entries are marked the same way.
 - **FAT32.** Windows clears the high 16 bits of the first cluster when it deletes a file (checked on Windows 11). On a
   volume of more than 65535 clusters such a file could start at any of several clusters 65536 apart. When exactly
   one of them has its whole run free in the FAT and a first cluster that is not all zeros (zeros: never written, on
@@ -1079,10 +1180,17 @@ number (FAT) are tracked by their first cluster instead, and exFAT directories b
 
 NTFS details:
 
-- Malformed MFT records are counted, not dropped silently. A torn record (its update sequence does not match) is
-  skipped. A record whose attributes stop short of their end marker keeps what it held before the damage, for
-  example a file's name. The build prints `warning: N MFT records could not be parsed (segments ...)` and
-  `corrupt_records` counts both kinds; it does not fail.
+- Damaged MFT records are counted, not dropped silently, and cost only themselves. The build prints
+  `warning: N MFT records could not be parsed (segments ...)` and does not fail; `corrupt_records` counts them.
+  A record whose later sectors are torn (the update sequence does not match) or cannot be read, or whose attributes
+  stop short of their end marker, keeps what it held before the damage, for example a file's name; `stat` says so
+  (`note`). One damaged in its first sector is lost, as is one where `$MFT`'s bitmap says a record is and none begins:
+  its file is not listed, and a second warning gives the count and the segments (`lost_records`).
+- What names a lost record as its folder is listed under `/$Orphan/(MFT record N, sequence S)`, so a folder's files stay
+  together; the folder's name and place are not known (`lost_folders`). The root is always record 5, so its files keep
+  their paths when that record is lost. A file in use with no name left is listed as `/$Orphan/(MFT record N)`.
+- The first four records are read from `$MFTMirr` where `$MFT`'s copy is damaged. A volume whose `$Secure` or change
+  journal cannot be looked up is opened without it, and the build says so.
 - Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
   number) are placed under `/$Orphan`.
 - An extension record is merged into its base record only if the base is in use, has the sequence
@@ -1143,6 +1251,22 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
 - **SAS tokens are not printed.** URLs are shown without their query string, for example
   `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
   removed too (see [Exit status](#exit-status)).
+- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `ds-store`,
+  `evtx`, `execution`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `installs`, `jumplists`, `launched`, `lnk`,
+  `mail`, `pcap`, `prefetch`, `ps-history`, `quarantine`, `recent`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
+  `srum`, `sticky-notes`, `tasks` and `tcc`) say why when they give no row: a first note that starts `0 rows:`, with what
+  was looked for and how much of it was found, and one word in the summary's `no_rows`:
+
+  | `no_rows` | Meaning |
+  | --- | --- |
+  | `not read` | Something of the kind is there and was not read, or perhaps not whole; or a folder that may hold it could not be read when the volume was indexed. |
+  | `left out` | There are records or files of the kind, all outside what was asked for (a filter, or the default places). |
+  | `not found` | Nothing of the kind was found on the volume. |
+  | `empty` | All that was found was read whole, and holds no record. |
+
+  Where several reasons apply, `no_rows` is the first of them in this order, and the note gives each: a volume is not
+  called `empty` while anything that was looked for was not read. `launched` gives the reasons of the analyses it joins.
+  `not found` and `empty` say what the volume holds now, not that something never was there.
 
 ### Timestamps
 
@@ -1323,7 +1447,7 @@ evidence under that name; they are not used`). On success, stderr shows `saved N
 query string, `URL in FILE`, or the image path.
 
 ```sh
-cdexp add web01 @./web01.sas
+cdexp add web01 "@./web01.sas"
 az snapshot grant-access ... --query accessSAS -o tsv | cdexp add web01 -
 cdexp add lab ./images/lab.vhd
 ```
@@ -1556,8 +1680,10 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 |---|---|---|
 | `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
+| `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
+| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
@@ -1601,7 +1727,7 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 | 2 | Size |
 | 3 | Modified time (`mtime`) |
 | 4 | Created time (`btime`) |
-| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
+| 5 | Name; ` -> TARGET` for symbolic links (` -> (its target could not be read)` on ext and XFS where it lies in a damaged part of the disk; `stat` says why); `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
 
 Names that read like something else are printed in single quotes, as a shell would need them: a
 leading space, or a trailing dot or space (`'...'`, `'. '`, `'b '`, `'file. .'`). Windows strips
@@ -1775,6 +1901,13 @@ so the newest data can be only in a log. cdexp replays the logs in memory (the e
 - the new format (Windows 8.1 and later) from the hive's secondary sequence number on, entry by entry, each only if
   both of its Marvin32 hashes check, stopping at the first that does not follow.
 
+A note says when Windows would do otherwise as it loads the hive (checked on Windows 11): a hive whose sequence numbers
+match is loaded without its logs, though cdexp applies the entries that follow it; one whose numbers differ is loaded
+with the logs' entries even where they do not follow it. A dirty hive that no log completes is noted, and a hive whose
+base block is damaged is read with the copy its log starts with, as Windows does: the note names the hive that copy is
+of, since nothing left in the hive can tie the log to it. Every analysis that reads the hive gives these notes on
+damage, not only `reg`.
+
 Log entries that do not continue the hive's sequence are reported, not applied. On a real Windows image (Magnet
 Virtual Summit 2023, a dirty SYSTEM hive whose logs hold entries 3024 to 3059 against the hive's 2804), applying the
 logs anyway would have made the hive's newest key 14 minutes older (17:14 to 17:00 UTC): the logs were older than the
@@ -1815,8 +1948,10 @@ zone was in force. Record 521 is: it is the earliest zone, not a brief change on
 The local user accounts and groups of each Windows installation on a volume, decoded from its SAM hive.
 
 ```
-cdexp accounts [-v LABEL] [--json] DISK
+cdexp accounts [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 Hives are found as for [`timezone`](#timezone) (`.../System32/config/SAM` at any depth, Windows' own location
 first), and their transaction logs are replayed the same way. For each account:
@@ -1891,6 +2026,32 @@ compared), the counts `added`, `changed` and `moved`, `removed` (the accounts), 
 `change` (`added`, `removed` or `changed`), `gid`, and `members`, or `joined` and `left` (with `gid_was` where its gid
 changed).
 
+**The log lines of the changes.** Each Linux account is linked to the lines of `/var/log/auth.log` and `secure`
+(rotated copies too, gzip, bzip2 and xz among them; other compressions are named as not read) that the account tools
+wrote naming it: `useradd`, `usermod`, `userdel`, `groupadd`, `groupmod`, `groupdel`, `passwd`, `chpasswd`, `chage`,
+`gpasswd`, `chfn`, `chsh`, `newusers`, and `sudo`'s line where it ran one of them (`by` says who). Each account's
+`log_lines` gives the `file`, `line`, `time` (UTC; `time_local` and `year_from`, how the year was found, as
+[`text-logs`](#text-logs) has them), `program`, `action`, the ids, home, shell or groups the line names, and `basis`,
+why it is linked: the user name; the same uid, or another one (an earlier account of the name, or a forged line); the
+uid only, under another name; within 60 s of the last write of `passwd`, `shadow`, `group` or `gshadow`; on the day
+shadow gives for the last password change. At most 50 an account, the oldest and the newest (`log_lines_left_out`).
+The accounts `passwd-` has and `passwd` does not (`removed`) and the group changes get theirs too.
+
+`account_logs` has the `files` read (`path`, `lines`, `events`, `first`, `last`), `first` and `last` of them all,
+`log_only` (accounts and groups the tools' lines name that `passwd` and `group` do not have now: added and removed
+again, or renamed), `without_creation_line` (accounts no line creates: made at installation, before the logs begin, or
+by hand) and `notes`: how far back the logs go, and when they do not reach the change the backup shows. A `log_note`
+on an account says its password was last changed before the logs begin.
+
+**A link, not proof.** Any program can write any tag (`logger -t useradd`), lines can be removed, logs are rotated
+away, and a name or uid is used again. No line is shown as written: each entry is put together from the known fields, so
+a password or hash on a command line is never repeated. A machine that logs only to systemd's journal has no such file
+(a note says so; see [`systemd-journal`](#systemd-journal)). Feature `linux-account-logs`.
+
+The logs are read up to 256 MiB decompressed in all, one file at most half of that, and wtmp's boot times (which date
+syslog lines) from at most 50 files and 256 MiB; a note says what was left out. A log that cannot be read or dated is
+named in a note and the others are still read; where the linking itself fails, the accounts are listed all the same.
+
 **macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
 In `--json` a macOS finding has `system` `macos`, `artifact` (the local directory), `users`, `groups` and
 `deleted_records`; each user `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`,
@@ -1905,8 +2066,10 @@ The computer's name, network adapters and remembered networks of each Windows in
 root's host name, configured interfaces and DHCP leases.
 
 ```
-cdexp network [-v LABEL] [--json] DISK
+cdexp network [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 Each FileZilla profile on the volume (a folder named `FileZilla`: Windows' `AppData/Roaming/FileZilla`, Linux and
 macOS's `.config/filezilla`) is a finding of its own, `system` `file-transfer`: its `user`, the `servers` it connected
@@ -1915,6 +2078,13 @@ with `host`, `port`, `protocol` (FTP, SFTP, FTPS...), `user`, `logon_type` in wo
 `tabs` when it last closed (filezilla.xml): `host`, `connected`, `remote_path` (decoded from FileZilla's form, kept as
 `remote_path_raw` too) and `local_path`. A stored password's value is never given. On the Windows 10 image: John Doe's
 recent server 192.168.1.20:21 (FTP, user kali, the password asked for), and a connected tab in /home/kali/Documents.
+
+Its `queue` is what still waited to be transferred (queue.sqlite3): `transfers`, each with `host`, `port`, `protocol`,
+`user`, `password_stored`, `source_file`, `target_file`, `local_path`, `remote_path`, `size`, `errors` and `flags` (as
+written: which way a file goes is in them, not decoded), `count`, and `said`, the same in words. An empty queue is said
+too: `ever` is SQLite's own count of the rows its table was given, null where there is none, as where no row ever was
+(such a count can be deleted). `whole` is false where the table could not be read to its end: then nothing is said to be
+empty. A queue says nothing of the transfers done. On the Windows 10 image it is empty, with no such count.
 
 From the SYSTEM hive (in the control set `Select\Current` names): the computer name, the host name and domain, and
 for each adapter under `Services\Tcpip\Parameters\Interfaces` its connection name (`Control\Network`), its DHCP
@@ -2021,8 +2191,14 @@ keys by their own names) and `keys_not_read`.
 The USB storage devices each Windows installation on a volume saw.
 
 ```
-cdexp usb [-v LABEL] [--json] DISK
+cdexp usb [-v LABEL] [--clock-corrected] [--json] DISK
 ```
+
+`--clock-corrected` (NTFS) lists every time in the finding at its end, each once: whether Windows wrote it on a wrong clock,
+the corrected or the estimated time where there is one, and the fields that hold it. In `--json` that is `clock_times`
+(`fields`, `time`, `verdict`, `corrected`, `estimated`, `note`; the verdicts are [`clock-changes`](#clock-changes)'), and
+the times themselves stay as recorded. A hive made elsewhere (a copied profile) keeps another computer's times. It reads
+`clock-changes` first.
 
 From the SYSTEM hive (the control set `Select\Current` names): each device under `Enum\USBSTOR` with its vendor,
 product, revision and serial (an instance whose second character is `&` has a serial Windows made: the device has
@@ -2030,7 +2206,8 @@ none), its friendly name, its USB vendor and product IDs (`Enum\USB\VID_xxxx&PID
 times under `Properties\{83da6326-97a6-4088-9453-a1923f573b29}`: installed (0064), first installed (0065), and on
 Windows 8 and later last arrival (0066) and last removal (0067). `MountedDevices`, each value decoded: a device path,
 an MBR disk signature with the partition's byte offset, or a GPT partition GUID. From SOFTWARE, the volume labels and
-serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT, the volumes (and shares) their Explorer mounted
+serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT (with several Windows installations on the volume,
+each finding has the users of its own, and a note where whose a profile is cannot be told), the volumes (and shares) their Explorer mounted
 (`MountPoints2`), with the key's last-written time and the drive letter where MountedDevices gives one. From
 `Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time; where
 there is none, Windows XP's `Windows/setupapi.log` (below).
@@ -2059,13 +2236,43 @@ which need not be about this device) or `no success line`. Times are local, with
 so "first" means the first the log still holds, and a device with no time may still have been installed. Sections
 that give only hardware IDs, and messages in a language other than English, are not matched.
 
-A volume recorded by MBR disk signature is tied to its device by the signature in the device's own first sector
+Each `MountedDevices` value is tied to its device too, and `tied_by` says how, strongest first:
+
+1. Recorded: the value names the USBSTOR device, or on Windows XP holds the device's `ParentIdPrefix` (read as
+   practitioners document it; no Windows XP image with a USB device was there to check it on).
+2. The disk examined itself: its MBR signature, or a partition's GPT GUID, read from the disk, is the value's.
+   `this_disk_volume` names the volume, so no USB device is looked for. An EMDMgmt volume with the serial of one of the
+   disk's own volumes is said to be that, as ReadyBoost lists fixed volumes too.
+3. Not proven: a volume paired with a device was mounted from it, or a user's MountPoints2 key for it was written within
+   5 seconds of an event of exactly one device (its install, its last arrival, or the last write of its USBSTOR key; not the SetupAPI logs'
+   times, which are local with no zone).
+   Every value with one MBR disk signature is the same disk, so what ties one ties them all. Several devices are
+   listed as `candidates`.
+4. Elimination, not proven: one disk and one device are left. The device is in `candidates`, never in
+   `device_serial`, as a device whose key is gone is not counted.
+
+An EMDMgmt volume left without a device takes its mount's (`paired_by` begins `signature, not proven`). Each mount point
+has its `device_serial` and `tied_by`. Windows 10 names a volume of an MBR disk by the signature and the partition's
+offset, `{b41f7a44-0000-0000-0000-300300000000}`: `volume_guid_is` says so, and the drive letter is matched by them.
+
+Cheap devices share serial numbers, so a serial alone does not name a device where several have it. A record that names
+one is matched by its class too (vendor, product and revision; `usbstor`), and gives its key as `device_key`. A record
+nothing tells apart has no `device_key`: `device_candidates` lists the key of each device it may be, and a note names the
+devices that share a serial. At most 8 are listed in this and in `candidates` and `usb_candidates`, and
+`device_candidates_more`, `candidates_more` and `usb_candidates_more` count the rest. The USB IDs (`vid`, `pid`) are those of the `Enum\USB` key with the device's serial; where
+several have it, the one with the device's `ContainerID`, which Windows 7 and later give to every key of one device, and
+where that does not tell either, `usb_candidates` lists them. A `MountedDevices` value cdexp cannot decode (kind `unknown`) is never
+taken for another value's volume.
+
+A volume recorded by MBR disk signature is proven to be its device's by the signature in the device's own first sector
 (bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
 4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
 E: (signature e221034c, partition at 64 KiB) mounted by the user informant; rm#2's own first sector holds that
 signature, and its media serial is the second stick's. There `usb` pairs "Authorized USB" with the first stick and
 the first "IAMAN $_@" with the second, by time (1.5 and 0.8 seconds from each one's first install), and gives
-B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. On the Africa DFIR 2021 Windows 10
+B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. The other signature, e22103d8, is
+tied to the first stick: informant's MountPoints2 key for it was written 0.2 seconds from that stick's last USBSTOR key
+write. Elimination then leaves e221034c to the second stick, as rm#2's own serial confirms. On the Africa DFIR 2021 Windows 10
 desktop, the portable devices are "HACKPLANET" (the LGE USB Drive AA00000000000873), "USB STICK" (a SanDisk Cruzer
 Blade) and "LG Q7", a phone over MTP (USB 1004:633E, serial LMQ725K2C1B72A).
 
@@ -2074,13 +2281,15 @@ In `--json` (and the API's `found`), a finding has `artifact` (the SYSTEM hive),
 Each device: `key`, `key_written`, `class`, `vendor`, `product`, `revision`, `vid`, `pid`, `serial`,
 `serial_from_device`, `friendly_name`, `installed`, `first_installed`, `last_arrival`, `last_removal`,
 `setupapi_first_install_local`, and where the log read is XP's also `setupapi_log` (`setupapi.log`),
-`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path). Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
-`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `device_key` (the device of that serial),
-`volume_guid` and `drive_letter`. Each volume name: `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`,
+`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path); `usb_candidates`. Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
+`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `usbstor`, `device_key`, `device_candidates`,
+`volume_guid`, `drive_letter`, `device_serial`, `tied_by`, `candidates` and `this_disk_volume`. Each volume name:
+`this_disk_volume`, `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`, `device_key`, `device_candidates`, `usbstor`,
 `paired_by`, `candidates`, `unpaired`, `friendly_name`, `first_installed`, `installed`) and the mount (`volume_guid`,
 `drive_letter`, `disk_signature`, `partition_offset`, `mounted_by`, `mount_paired_by`). Each portable device: `key`,
-`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `device_key` and
-its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `share` and `drive_letter`.
+`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `usbstor`, `device_key`, `device_candidates` and
+its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `volume_guid_is`,
+`share`, `drive_letter`, `device_serial`, `device_key`, `device_candidates` and `tied_by`.
 
 **macOS.** macOS keeps no registry of the USB devices it saw. On a Mac volume with no Windows on it the command says so, and that the unified logs ([`unified-log`](#unified-log)) are where a device's arrival is recorded.
 
@@ -2090,8 +2299,10 @@ The product, version, registered owner, install date, last shutdown and installe
 installation on a volume.
 
 ```
-cdexp system [-v LABEL] [--json] [--against LABEL] DISK
+cdexp system [-v LABEL] [--clock-corrected] [--json] [--against LABEL] DISK
 ```
+
+`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
 
 `--against LABEL` compares the installed programs with another volume of the same disk, a shadow copy such as
 `1@vss1` or the volume of an earlier image: the programs added, removed and changed between them, matched by their
@@ -2186,10 +2397,11 @@ flagged as unverified (see [Transaction logs](#transaction-logs)); nothing is wr
 
 `--clock-corrected` (NTFS) says beside each key's time whether Windows wrote it on a wrong clock, by the rules `evtx
 --clock-corrected` follows: `(corrected TIME: ...)` where a logged change set the clock right, else `(clock note N)`,
-the notes listed below. In `--json`, `written_corrected` (as `written`, in ns), `clock_note` and `written_estimated` on the key and each
+the notes listed below; a session with only an estimate gives `(estimated TIME, not corrected: clock note N)`. In
+`--json`, `written_corrected` (as `written`, in ns), `clock_note` and `written_estimated` on the key and each
 subkey, and `clock_corrected`, the counts. It reads `clock-changes` first, which takes up to some minutes. A hive made
 elsewhere (Windows' installation image, a copied profile) keeps the key times another computer wrote. The API's registry
-route does not have it: `clock-changes`' `check_times` judges the times given to it.
+route takes it as `clock_corrected=1`.
 
 `HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
 backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown. A key
@@ -2200,7 +2412,32 @@ At or below a `JavaSoft\Prefs` key, each subkey and value also carries `java_nam
 `java_data`, where they differ from what is stored: the name and value as the Java program gave them (`feeder.ip/Range`
 is `feeder.ipRange`; decoded as OpenJDK's `WindowsPreferences` does). `name` and `data` stay as the hive stores them,
 and a name in Java's second encoding (`/!...`) is not decoded: a note counts those.
-Strings and numbers are printed as they are, binary data as hex. The hive is read with **dissect.regf**.
+Strings and numbers are printed as they are, binary data as hex. The hive's records are parsed with **dissect.regf**;
+names and values are decoded as Windows' registry API gives them, compared key by key on Windows 11
+([research log 89](../research-log.md)):
+
+- A string is UTF-16 up to its first NUL. What follows the NUL, half a surrogate pair (shown as `\uD83D`) and an odd
+  last byte are not in the text: the line says so, and `--json` has the value's bytes in `data_hex` and the reason in
+  `note`. A `REG_MULTI_SZ` keeps the empty strings between others, and one at its end
+  (`PendingFileRenameOperations` marks a deletion so); more NULs than that at the end are said in `note`.
+- Some programs write 8-bit text into a string value, which Windows then shows as other characters (`path` as `慰桴`).
+  Here cdexp differs from Windows: text of 16 or more bytes that are all printable ASCII is read as 8-bit; from 8 bytes
+  if its length is odd. (The NULs at the end are no part of the text, but count in the length; tabs and line ends are not
+  printable ASCII here.) The note then says that it was stored as 8-bit text and what a Windows program reads. Any other
+  value is what Windows shows, and from 4 bytes the note gives the 8-bit text that it "may be": two Chinese characters can
+  be four ASCII letters. `reg`, the API and every analysis give the same reading, and `data_hex` has the bytes in both
+  cases.
+- The default values under `SAM\Domains\...\Aliases\Members` hold group numbers, with their count where the type goes, so
+  one group's number says `REG_SZ` and is no text. A default value of that shape has a note with the numbers.
+- A number whose size is not its type's (an empty `REG_DWORD`) is an error with its bytes, never 0.
+- The key's default value has no name: it is shown as `(Default)`, with `"default": true` in `--json`. A value really
+  named `(Default)` has no such mark, and its line says what it is.
+- At most 10,000 subkeys and 10,000 values are listed; a note says when there are more.
+
+A damaged hive gives what can be read, and notes count the rest: subkeys and values whose records are lost, counts that
+do not agree with the lists (a count of 0 beside a list too), data shorter than its value says, cells marked free, a list that names another key's
+subkey (a loop), a hive cut short, and pages in no valid hive bin. A subkey out of its list's order is listed with a
+note: Windows 11 drops such a key as it loads the hive. A crafted key lists no more than the hive has room for. Where a key is not found, the message gives those notes too.
 
 A name in KEY is matched as Windows matches it, ignoring case, by looking through the subkeys themselves (not the
 list's hash or name hint, which a crafted or damaged hive can get wrong). Windows never writes two subkeys, or two
@@ -2233,10 +2470,28 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
 | `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
 | `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
 | `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc` (see [File types](#file-types)). Reads the first bytes of each file the other filters leave; each line ends with `[contents: TYPE]` |
+| `--type WHAT` | Only files whose **contents** are of this type, whatever their name or extension (repeatable; commas between several, any of which will do): `image`, `audio`, `video`, `archive`, `zip-based` (a ZIP, and every format that is one: Office Open XML, OpenDocument, APK, JAR), `ole` (the OLE2 compound files), `office`, `document`, `executable`, `database`, `capture`, `text`; one format (`jpeg`, `png`, `gif`, `bmp`, `tiff`, `webp`, `heic`, `psd`, `pdf`, `rtf`, `word`, `excel`, `powerpoint`, `zip`, `sqlite`, `pst`, `msg`, `lnk`, `evtx`, `registry`, `apk`, `jar`, `plist`, `xml`); or a type exactly as cdexp names it (`"JPEG image"`). The types are those of [File types](#file-types). See [By type](#find-by-type) below |
 | `--mode BITS` | Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): entries with every one of these mode bits, by word (`setuid`, `setgid`, `sticky`, `world-writable`) or in octal (`4000`, `2000`, `0002`). Refused on a file system that keeps no mode (NTFS, FAT, exFAT, ...). ext and XFS indexes built before 2026-12-06 kept no mode: they are built again once, on next use |
 | `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
 | `--created-after TIME`, `--created-before TIME`, `--modified-after TIME`, `--modified-before TIME`, `--changed-after TIME`, `--changed-before TIME` | Entries created (modified; changed: the inode change time on ext, XFS, HFS+ and APFS, the MFT entry's modified time on NTFS, none on FAT) at or after, or before, an ISO 8601 time (UTC unless it gives an offset: `2012-07-10T16:00Z`); an entry without that time is left out. Applied as the index is read, before any limit. FAT times, and exFAT times recorded without an offset, are the writer's local time and are compared as if UTC (a note says so) |
 | `-o`, `--output FILE` | Write the list to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
+
+#### Find by type
+
+`--type` reads the start of each file the other filters leave (8 KiB; a few sectors more for an OLE2 file), so narrow
+first where the volume is large: the name pattern, `--under`, `--kind`, `--exclude`, the times, `--with`, `--mode` and
+`--utc-offset` are all applied before anything is read. At most 100,000 files are read in one search. A note on stderr
+says how many were read and matched, how many are of no type cdexp knows, how many are empty, how many **could not be
+read** (their type is not known: they are not shown, and are not thereby something else) and how many were not reached.
+A deleted entry that matches is read where its data was, which may be another file's now; the note counts them. With
+`--type-mismatch`, only the files of the type whose extension does not say so. Alternate data streams are not typed
+(`stream contents` are not the file's). A ZIP-based type is told from the names in the file's first 8 KiB, so a
+document whose parts are named later is `zip-based` but not `word`.
+
+```sh
+cdexp find pc -v 1 '*' --under /Users --type image
+cdexp find pc -v 1 '*' --type zip-based --type-mismatch
+```
 
 `*` matches any run of characters and `?` matches one character. Other characters are literal.
 Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not
@@ -2277,8 +2532,8 @@ shown as if it were UTC. macOS writes the offset with its sign inverted (see [ti
 UTC-04:00 shows as `UTC+04:00`.
 
 ```sh
-cdexp find web01 '*.evtx'
-cdexp find web01 'ConsoleHost_history.txt'
+cdexp find web01 "*.evtx"
+cdexp find web01 "ConsoleHost_history.txt"
 ```
 
 ### stat
@@ -2377,7 +2632,10 @@ $FILE_NAME created   2024-03-04T17:44:08.1416823Z
 $FILE_NAME modified  2024-03-04T17:44:08.1416823Z
 $FILE_NAME changed   2024-03-04T17:44:08.1416823Z
 $FILE_NAME accessed  2024-03-04T17:44:08.1416823Z
+zone                 none: local times are not shown; set one with `cdexp zone web01 -v 1 ZONE`
 time pattern         $FN.A = $FN.B = $FN.C = $FN.M = $SI.B < $SI.A = $SI.C = $SI.M
+file type            PDF document
+attributes           0x20 (archive)
 stream :Zone.Identifier  26
 ```
 
@@ -2446,8 +2704,8 @@ are refused. The network statistics line goes to stderr.
 
 ```sh
 cdexp cat web01 /Windows/System32/drivers/etc/hosts
-cdexp cat web01 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
-cdexp cat web01 @115912 > invoice.pdf
+cdexp cat web01 "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
+cdexp cat web01 "@115912" > invoice.pdf
 ```
 
 For evidence you intend to keep, use `cp`, which also records hashes.
@@ -2537,6 +2795,30 @@ volume`, or the shadow copy's label). A folder's `contents_type` is `folder`, no
 empty, and nothing beyond the records is read. On the Hacking Case it types and hashes Mr. Evil's four installers
 (Windows executables) from the volume.
 
+`folder_was_empty` says whether a recycled folder was empty when it was deleted, for a folder that is empty now or gone
+as much as for one that holds files. It starts with `no`, `yes` or `cannot be told`, and gives the basis:
+
+- `no`: it holds files now or in a shadow copy; its `$I` record gives a size above 0 (the size of everything in it);
+  the change journal has files deleted from it, or moved out of it, after it was recycled and not put there after; or
+  `$LogFile` has such an entry taken out of its index.
+- `yes`: only from the change journal. It must have the folder's move into the bin, and nothing taken out of it from
+  then to the folder's own deletion, or, for a folder still there and empty, to the journal's end.
+- `cannot be told`: with what there is. A `$I` size of 0 alone does not say it, as empty files and folders have no
+  bytes. Names the folder held at some time (its index's slack, deleted files' records) are given, but not when they
+  left it. `$LogFile` never gives a `yes`: its older records have gaps.
+
+The work has limits, and an answer that one of them leaves open is `cannot be told`, with which one: 10,000 recycled
+folders and 200,000 files in them followed in the journal, a `$LogFile` of 128 MiB, and 4 MiB of one folder's index.
+
+It is empty for a file, and for an item nothing on the volume says was a folder. The journal is read a second time
+only for a folder the sizes and contents do not settle. On the Data Leakage PC all five recycled folders are `no` by
+their sizes. With the sizes and shadow copies set aside, the journal alone gives `no` for the four recorded on the
+volume, naming 2, 4, 6 and 3 files. No image tested has a folder that was empty when recycled, so `yes` rests on
+built records.
+
+An item Windows 10 or later deleted from the bin is `purged`, though the journal has it first as a rename into
+`$Extend\$Deleted` (that read as moved out of the bin before 2026-12-23).
+
 A recycled folder's row gives `members`, its files on the volume (each `path` within the folder and `size`, at
 most 100), and `members_total`, how many there are; null for a file, or a folder not on the volume.
 
@@ -2556,8 +2838,11 @@ Scheduled tasks: every task's XML file (`/Windows/System32/Tasks`) and the Task 
 (`TaskCache` in each SOFTWARE hive), side by side, with where they disagree.
 
 ```
-cdexp tasks [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp tasks [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_run`, `tree_written` and `stored`. `registration_date` and the triggers' times are the task's own text. It reads `clock-changes` first.
 
 One row per task the files or the registry know: `path`, what its file says (`author`, `registration_date`, `user`,
 `run_level`, `enabled`, `hidden_setting`, `triggers` by kind, `actions`: each program with its arguments, or a COM
@@ -2987,6 +3272,10 @@ What a record is:
 - **`rename_pair`** is the other name of a rename, where its two records are adjacent: both renamed, the same node,
   event IDs one apart. In the VM's test the lower event ID's was the old name. Most renames are not paired: their
   records took later changes.
+- **0 rows** are said to be one of four things, first in the notes and in the summary's `no_rows`: `not found` (no such
+  folder, or the folder there with no page file; deleted page files listed in it are counted), `not read` (page files
+  damaged or not readable, or a folder that could not be read when the volume was indexed), `empty` (page files read
+  whole, holding no record) and `left out` (records read, none with the path or flags asked for).
 - The notes give the folder's `fseventsd-uuid`, which names the history the event IDs belong to.
 
 Checked on a macOS 27.0.1 VM against Apple's own API: replaying the volume's history with
@@ -3314,17 +3603,18 @@ cdexp clock-changes [-v VOLUME] [--check-time TIME]... [--format csv|json] [-o F
 `--check-time` (repeatable, at most 200) says of a time from anywhere (a registry key's, a file's, a mail's) whether this
 Windows wrote it on a wrong clock, by the rules `--clock-corrected` follows. The time is ISO 8601, read as UTC unless it
 gives an offset. The answers are the first messages, and `summary.checked_times` (each `time` as given, `utc`, `verdict`,
-`corrected`, `note`). The verdicts:
+`corrected`, `estimated`, `note`). The verdicts:
 
 | Verdict | Meaning |
 |---|---|
 | `corrected` | on a clock a logged change set right; `corrected` is the time without that error |
+| `after_correction` | after a logged change set the clock, before the next boot or change: no correction applies, if that change set it right |
 | `ambiguous` | the clock ran that stretch twice, so the time may be right or wrong; not corrected |
 | `inferred` | in a stretch only the logs' record order shows, with no change logged; not corrected |
 | `slow` | on a clock a logged change set forward; not corrected, as an earlier session can have written the same time |
-| `measured` | in an inner image's last session: the offset at its shutdown, offered in `note` |
-| `estimated` | in a session with no correction logged: the other sessions' offset, offered in `note` |
-| `not_known` | nothing covers the time, and the clock was off elsewhere, or a log is not there or was not read whole |
+| `measured` | in an inner image's last session: the offset at its shutdown; `estimated` is the time by it, never `corrected` |
+| `estimated` | in a session with no correction logged: the other sessions' offset, to within the seconds `note` says; `estimated` is the time by it, never `corrected` |
+| `not_known` | nothing covers the time, and the clock was off elsewhere, or a log is not there or was not read whole; `note` gives what is known: the most the clock can have been fast, or why a time is not judged as the session table reads (a clock set forward may have stopped before that, rather than been slow since the boot) |
 | `not_checked` | the check itself failed, for the reason in `note`; the rows are given all the same |
 | `no_wrong_clock_shown` | the logs show no wrong clock at all, which does not prove it was right |
 
@@ -3377,10 +3667,16 @@ machine, so compare them.
 events, seconds apart, are one): `boot`, `until`, the `corrections` logged in it (when, how many seconds, whether the
 clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
 was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
-of that offset, labelled as not measured there, and `estimate_seconds` (positive: the clock was fast). Each session has one `verdict` in a few words, and the first note gives
+of that offset, labelled as not measured there, `estimate_seconds` (positive: the clock was fast) and
+`estimate_within_seconds`, how far those sessions differ from it (at least 1). No estimate is given where it would put the
+boot before a time that a clock already set by a logged change had reached, by the log's record order: the session then has
+that time as `set_clock_read`, and `most_fast_seconds`, the most its clock can have been fast (negative: the least it was
+slow). On the Windows 10 image all four sessions with no correction logged are such, each booted 53 to 1,700 s after a set
+clock, where the others' 7,198 s had been given before. Each session has one `verdict` in a few words, and the first note gives
 them as a table, a line a session, before the prose: `set forward|back N s at boot (T)` where its first correction came
 within two minutes of the boot (its times after that on the corrected clock), `N s fast|slow from boot until T, then
-corrected`, `estimated about N s fast|slow (no correction logged)`, or `unknown: no correction logged`. On the Windows
+corrected`, `estimated about N s fast|slow (no correction logged)`, `unknown: no correction logged, at most N s fast by the clock set
+before it`, or `unknown: no correction logged`. On the Windows
 10 image the 04-29 19:58 session reads `set forward 18002 s at boot`.
 
 `summary.last_session` is the last boot by the log's own record order (`boot`), not by its time, which a clock running
@@ -3608,6 +3904,25 @@ found too, where the lengths in the row or its freed space confirm how many valu
 SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed as any other; their deleted rows are
 looked for on their own pages only.
 
+**What a `-wal` keeps from before.** When all of a `-wal` is in the database, SQLite starts the log again from its
+front and writes over it little by little: the frames after the new ones are pages of the database as it was. They are
+read as older rows, never as live: `state` is `older copy` or `deleted`, `where` names the frame, and the note says how
+many times the log was started again since (SQLite counts that in the log's marks). So is a transaction's part that SQLite
+does not use, with the note saying so: rolled back, not finished, or after a frame whose checksum does not hold; its
+rows may never have been in the database. The frames in use are told as SQLite tells them: the log's marks, checksums that
+run on from the header's, up to the last commit. A frame's checksum runs on from the one before it, so the first frame left
+after the new ones cannot be checked, and its rows' notes say that. A row that is live, or found in what the database
+holds now, is given once, as that. A note counts these frames, and says when part of a `-wal` was not read, whether or not
+there are rows.
+
+0 rows are said to be one of four things, first in the notes and in the summary's `no_rows`: `not read` (found, and not a
+database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, or a frame it
+kept from before that is not shown to be empty; or pages with data that no table, list of free pages or map has), `left out` (records read, none of the table or state asked
+for), `not found` (one of several files is not on the volume; when none is, the command fails) and `empty` (the
+list of tables and every table's pages were reached and hold no record; pages that still hold bytes of what was deleted
+are counted). With several files the first of these that any
+file has is the summary's, and the note gives each file's own. A file that cannot be read stops no other.
+
 `--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
 asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that
 is **not read**: a `WITHOUT ROWID` table whose key this reader does not parse (open an exported copy
@@ -3731,12 +4046,16 @@ List what Explorer remembers a user did: searches, typed paths, programs run, do
 Open and Save dialogs, and how Windows burns discs.
 
 ```
-cdexp explorer [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp explorer [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `key_written` and `opened`. It reads `clock-changes` first.
 
 With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
 folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
-recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, under
+recent), `value`, `text`, `target`, `key_written`, `opened`, `note`, and for `RecentDocs` `used_estimate`,
+`used_not_before`, `used_not_after`, `used_basis`. The lists, under
 `Software\Microsoft\Windows\CurrentVersion\Explorer` unless named:
 
 - `WordWheelQuery`: what was typed in Explorer's search box (Windows 7 and later).
@@ -3759,7 +4078,35 @@ recent), `value`, `text`, `target`, `key_written`, `opened`, `note`. The lists, 
   2007 kept the path alone, with no time. `opened` is empty for the other lists.
 
 Each list is ordered by its `MRUListEx` or `MRUList` value. `key_written` is the key's last-written time (UTC): for
-a list, when its position 0 entry was added or moved to the front; the other positions are not dated. On the Data
+a list, when its position 0 entry was added or moved to the front; the registry keeps no time for the other positions.
+
+For `RecentDocs`, cdexp works out when each entry was last used, as an estimate and bounds, never as a recorded time
+(UTC). `used_basis` says how:
+
+- An entry at position 0 has its key's last write. Windows puts a document in two lists, the one of everything and its
+  extension's (a folder in `Folder`), so an extension's list also dates its first entry further down the list of
+  everything.
+- The list of everything is in the order of last use, so an entry lies between the dated ones on each side of it:
+  `used_not_after` and `used_not_before`. The first holds whatever wrote the key; the second is likely only, as
+  removing an entry writes a key too. Where the times do not follow the order, there is no lower bound and `note` says so.
+- Another entry has the last modification of the shortcut it names in the user's `Recent` folder, which Windows writes
+  again at each use, where that lies within the bounds. A shortcut outside them was written for something else, and
+  `note` says so. Only NTFS volumes' shortcuts are used, as FAT keeps local times.
+
+An entry with none of these has its bounds alone. On four Windows XP, 7 and 10 images, 112 of 113 entries have an
+estimate; where a list and a shortcut both date an entry, they agree within 11 milliseconds. A clock that was wrong
+moves them all (`clock-changes`).
+
+An order is a few bytes, easily emptied or damaged while the values it orders stay. So a value that no order names is
+listed too, with no `position` and with why in `note`; for `RecentDocs` it has only `used_not_after`, its key's last
+write. A key that has both `MRUListEx` and `MRUList`, which Windows does not write together, is read by the first of them
+that names a value it holds (`RunMRU` by `MRUList` first, as Windows writes it), and a note says which.
+
+A slot that a list names more than once, which Windows does not write, is given once, and a note says how many times it
+was named. At most 32 MiB of values is held from one hive's lists: one that declares more than is left is not read, and
+a note names it. A name longer than 32,767 characters is cut, and an order is read to 10,000 slots; notes say so.
+
+On the Data
 Leakage PC, informant's `WordWheelQuery` holds one search, "secret" (key written 2015-03-23 18:40:17 UTC); `RunMRU`
 holds `\\10.11.11.128\secured_drive` and `cmd`; `DefaultToMastered` is 0.
 
@@ -3793,16 +4140,25 @@ One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `
 `application`, `producer` (a PDF's), `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
 `category`, `text_preview` (an OOXML document's first 300 characters of text (its text parts read as a stream, up to
 8 MiB in all, so a large document's preview comes from its start), or as many as `--preview N` gives
-(at most 65,536), cut at a word: a Word document's paragraphs, a workbook's shared strings, a presentation's slides in their order; so a document recovered from a range shows what it says; and a Word 97-2003 `.doc`'s main text, read through its piece table as [MS-DOC] gives it, fields shown as their results, not their codes (where the main text is empty, the text of its headers and footers, text boxes and notes, each marked `[part]`; where it is only pictures, `text_note` says so, naming an INCLUDEPICTURE field's source, as for the USB case's NGDC_blank.doc, whose 7 words Word counted are the field's code); an Excel 97-2003 `.xls`'s shared strings, the text typed into its cells, in the order it was first typed, not the cells' order (numbers and formula results are not read), and a PDF's text, the strings its pages and the form XObjects they draw show, in page order, decoded through each font's ToUnicode map, else as single-byte text (not read: a two-byte font with no ToUnicode map, a content stream under a filter other than FlateDecode, an encrypted PDF; checked on a macOS Quartz PDF and on macOS's own PDFs); a PowerPoint 97-2003 `.ppt`'s text, in its stream's order, which after an edit can still hold text since removed from a slide: both read from Microsoft's specifications and checked on hand-built streams only, not on files Excel or PowerPoint wrote; an encrypted `.doc`, or one of Word 6 or 95, has none; a row with no preview always says why in its `note`: `no text preview: ...` the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file's text is not read, a stream or part could not be read, or the format's text is not read here), and `note`. A document whose own `created` is more than a minute after its `last_saved` gets a note
+(at most 65,536), cut at a word: a Word document's paragraphs, a workbook's shared strings, a presentation's slides in their order; so a document recovered from a range shows what it says; and a Word 97-2003 `.doc`'s main text, read through its piece table as [MS-DOC] gives it, fields shown as their results, not their codes (where the main text is empty, the text of its headers and footers, text boxes and notes, each marked `[part]`; where it is only pictures, `text_note` says so, naming an INCLUDEPICTURE field's source, as for the USB case's NGDC_blank.doc, whose 7 words Word counted are the field's code); an Excel 97-2003 `.xls`'s shared strings, the text typed into its cells, in the order it was first typed, not the cells' order (numbers and formula results are not read), and a PDF's text, the strings its pages and the form XObjects they draw show, in page order, decoded through each font's ToUnicode map, else as single-byte text (not read: a two-byte font with no ToUnicode map, a content stream under a filter other than FlateDecode, an encrypted PDF; checked on a macOS Quartz PDF and on macOS's own PDFs); a PowerPoint 97-2003 `.ppt`'s text, in its stream's order, which after an edit can still hold text since removed from a slide: both read from Microsoft's specifications and checked on hand-built streams only, not on files Excel or PowerPoint wrote; an encrypted `.doc`, or one of Word 6 or 95, has none; a row with no preview always says why in its `note`: `no text preview: ...` the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file's text is not read, a stream or part could not be read, or the format's text is not read here), `note`, and `recovery`. A document whose own `created` is more than a minute after its `last_saved` gets a note
 (the times it keeps disagree: a clock changed, its properties edited, or a tool that set one and not the other), and
 the summary counts them (`created_after_last_save`); on the Data Leakage PC, 13 of Office's own QuickStyles
 templates.
 
+`recovery` says how far a deleted document's bytes can be taken for its own: they are read from the clusters it had,
+which another file may have used since. On FAT and exFAT it is `stat`'s words: `contiguous and free` (an assumption: the
+FAT chain is gone), and `clusters also claimed by PATH` where another deleted file names the same clusters, so that the
+contents may be that one's. Elsewhere it says how many of its clusters are in use again, or that this is not known, and
+is empty where none is. A recovered document (below) has the words of the analysis that recovered it. A note counts the
+documents that have a `recovery`; a live one never has.
+
 `--recovered` also reads the documents the volume's recovery finds, which exist only as data runs: it runs
-[`fat-orphans`](#fat-orphans) on FAT and exFAT, [`udf-history`](#udf-history) on UDF and
+[`fat-orphans`](#fat-orphans) on FAT, [`udf-history`](#udf-history) on UDF and
 [`ext-deleted`](#ext-deleted) on ext, takes the recovered files whose first bytes are an OLE file's or a zip's, and
-reads each from its runs through the volume (`deleted` true; `note` names the recovery and the runs). A PATH keeps
-those under it. On NTFS, deleted files are in the index already, so it adds nothing. On the Data Leakage case's
+reads each from its runs through the volume (`deleted` true; `note` names the recovery and the runs, and says `short read` where
+the runs hold less than the recorded size). `recovery` is then `ext-deleted`'s `recovery`, `udf-history`'s `contents`, or
+`fat-orphans`' `contents` and `end_check`, and says how many of the bytes lie in sectors the image's acquisition could
+not read. A PATH keeps those under it. On NTFS and exFAT, deleted files are in the index already, so it adds nothing. On the Data Leakage case's
 burned CD (rm#3), `udf-history` recovers 17 files from earlier versions of the disc's directories, all Office
 documents, and `doc-meta --recovered` reads all 17; on the reformatted USB stick (rm#2) `fat-orphans` recovers 18
 files and 17 of them are the same documents.
@@ -4091,7 +4447,8 @@ fields (also what found it, and an error only where its code is not 0), checked 
 protection's change from 0x1 to 0x0 in a 5007. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Those logon events (4624, 4625, 4634, 4647, 4648) also fill `account` (DOMAIN\\user: logged on, off or failed; for 4648 the account whose credentials were used), `logon_type` and `logon_address`, empty for every other event, so a filter on the account need not search `decoded`'s text: on the Windows 10 image, 643 of 741 logons are SYSTEM's service logons. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `linked_logon` (Windows can give one logon two sessions, one elevated and one not, as it does an administrator's, and logs a 4624 for each, so the logon has two rows: this names the other one's logon ID and record. Windows 10 and later write the other's ID in the event; on older Windows it is told from the next record having the same time, account, type and process, and the text says `likely`. Count such a pair as one logon; `summary.linked_logons` counts the rows shown that are in one. With a logon ID and no record, no record beside it matched: look for that logon ID first; `summary.linked_logons_unmatched` counts those), `chunk` (the 64 KiB chunk it was read from) and
 `recovered`.
 
-Records are decoded by [dissect.eventlog](https://github.com/fox-it/dissect.eventlog). Every chunk in the file is
+Records are decoded on [dissect.eventlog](https://github.com/fox-it/dissect.eventlog)'s reader of their binary XML's
+elements; cdexp reads the templates and values itself. Every chunk in the file is
 read, whatever the file header says, and each chunk's header and records are checked against their CRC32s:
 
 - a record in a chunk past the ones the file header counts, or whose record header is numbered at or past its next
@@ -4099,9 +4456,11 @@ read, whatever the file header says, and each chunk's header and records are che
   event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
   `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
   closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk or record that fails its checksum, a record that cannot be decoded (the chunk's other records are still
-  read, except those that use a template or a name the bad record holds, which may be its damaged part), or fewer records decoded than the chunk's record headers chain through,
-  is named in the notes, by chunk number and file offset, and reading carries on;
+- a chunk that fails a checksum, a record that cannot be decoded (the chunk's other records are still read, except
+  those that use a template or a name the bad record holds, which may be its damaged part) and a stretch with no whole
+  record in it (treated the same way) are named in the notes, by chunk number and file offset, and reading carries on.
+  Where fewer records were read than the chunk's own header counts, the note gives how many, and the first ten numbers.
+  A chunk the file header counts and that is all zeros, or has no chunk header, is said too;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
 **Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the
@@ -4134,8 +4493,14 @@ or not yet counted, are listed after the live ones with `recovered` saying so. T
 Microsoft's `EVENTLOGRECORD` documentation and Joachim Metz's libevt format description; on the CFReDS Hacking Case's
 three logs it returns what dissect.eventlog's own EVT reader does, record for record.
 
-Records in a chunk's free space after its last record (older, overwritten in part) and chunks elsewhere on the volume
-are not searched for.
+A chunk's free space can still hold whole records right after its last one. Windows writes a chunk over the one
+before it, so in an exported log these can be that chunk's last records a second time: exact copies are left out
+and counted in a note (earlier versions listed them twice). Any other is listed with `recovered` saying that it was
+left from an earlier use of the chunk, or that it follows on from the chunk's records and the chunk's header may be
+behind; its time and number may be another record's, as Windows can begin to write the next record there before it
+moves it to a new chunk. Where the log has that next record, the mixed one is left out and counted, as is one whose
+template or names were written over. Records further into the free space
+(older, overwritten in part) and chunks elsewhere on the volume are not searched for.
 
 `--ranges` gives one row per log instead of its records: `oldest_record` and `newest_record`, the lowest and highest
 record number the log holds, with `oldest_written` and `newest_written`, the time each was written (UTC). It decodes
@@ -4158,7 +4523,7 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   the header is marked so. `doubt` names, space-separated, why the numbers may not be the log's: `cut_short` (the
   file ends inside a chunk, or before the chunks its header counts), `last_record_header_missing` (a chunk's last
   record has no header where the chunk says: the newest may be later than given), `chunk_checksum_failed` (chunks
-  not counted), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
+  not counted), `chunk_header_missing` (chunks the file header counts are zeroed or written over), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
   nothing of the numbers, and are not among them.
 - Oldest and newest are by record number, not by time. Where the clock was set back, a record between them can be
   the log's latest, and the oldest can be written after the newest: the note says so, and the two times then do not
@@ -4171,6 +4536,39 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   seconds apart on the Hacking Case's first System record).
 - `time_created` and the other FILETIMEs in a record's data are read exactly. dissect.eventlog converts them through
   a float, which gave 10 of the two test logs' 25 event times a microsecond early and dropped the 100 ns digit.
+
+**How `data` names and writes a value.** A `<Data Name="x">` goes by its name, any other element by its path below
+`EventData` or `UserData` (`EventXML_Param1`), an attribute by its element's name and its own (`EventData_Name`). A
+name used again in the event gets `_1`, `_2` and so on, and an array's values are a list. A value the event leaves
+null is not listed. A name is the event's own even where a system field has the same one (`Version`, `Task`,
+`Level`): earlier versions called these `Version_1` and so on, and left out those whose names begin with `Security_`,
+`Provider_`, `Execution_`, `Correlation_` or `TimeCreated_`. Where the writer kept the event's message with it, that
+is `RenderingInfo_Message`, beside its other words (`RenderingInfo_Level`). A value is written as Windows does (`wevtutil qe
+/lf:true`) unless this says otherwise:
+
+- a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
+  order, so earlier versions gave each GUID of an event's data with its first three parts' bytes reversed.
+- an ANSI string as text (earlier versions gave most as hex). The log does not record its code page: it is read as
+  UTF-8 where it is valid UTF-8 (plain ASCII is), or else as Windows-1252, and a note counts those; Windows reads it in the code page of the
+  machine it is opened on. Binary data is hex, in small letters (Windows writes capitals).
+- a SYSTEMTIME as its own year to millisecond, with a `Z` as Windows writes it, though the type itself does not say
+  UTC or local. Earlier versions took it for the examining machine's local time and moved it to UTC. Fields that are
+  no date (all zeros) are given as they are; Windows shows 1601-01-01 for them.
+- a true or false value as its number, 1 or 0 (Windows writes `true` and `false`), and a float with every digit
+  that tells it from the next one (Windows rounds to 6 or 15); one that is no number as the text `nan`, `inf` or
+  `-inf`.
+- a FILETIME past the year 9999 (the largest one is often written for "never") as `past the year 9999: FILETIME N`;
+  Windows shows a year such as 0828 for it. Half a surrogate pair in a text, which is no character, as `\uD800`
+  (Windows: `_`), and control characters as they are (Windows: `_`), as is text after a NUL, which Windows leaves out.
+- an element or attribute whose own text stands beside a value (`x %1`) as its parts, each under the name (`a`,
+  `a_1`), in the order they are stored; Windows writes them as one text, not always in that order. A processing
+  instruction (`<?name text?>`) goes by its path and `?name`.
+- a value that cannot be read as its type (too few bytes, a type not known) as `<not read: type 0x08, bytes 0102>`,
+  counted in a note.
+- an event's own time that is no FILETIME up to the year 9999 (a text, say) as `TimeCreated_SystemTime` in `data`, with
+  `time_created` empty.
+
+An event whose template names a value the record does not have is not read, and said so.
 
 Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
 (records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data
@@ -4265,7 +4663,7 @@ List browser history: the visits, searches and downloads of Chromium browsers (C
 Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-once] [--visits-once] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-urls | --search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
@@ -4276,12 +4674,60 @@ like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Librar
 `index.dat` under a `History.IE5` folder (Internet Explorer 4 to 9's, in `Local Settings/History/History.IE5/` on
 Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`'s cache, `Cookies`) are not history:
 a note counts them. Each PATH is a database, or a folder for every one of these under it.
+`--no-ad-hosts` leaves out visits (and `:Host:` records) to hosts that only serve advertisements or measure visits:
+Internet Explorer records a page's frames as visits, so a page of news lists several. It is off unless asked for, and
+a note and `summary.ad_hosts_left_out` count what was left out, by domain. The list is short and matched by whole
+names, the domain itself or a host under it: `2mdn.net`, `2o7.net`, `ad.turn.com`, `adnxs.com`, `adsafeprotected.com`,
+`adsrvr.org`, `agkn.com`, `amazon-adsystem.com`, `atdmt.com`, `betrad.com`, `bluekai.com`, `casalemedia.com`,
+`cdn.turn.com`, `criteo.net`, `demdex.net`, `doubleclick.net`, `everesttech.net`, `google-analytics.com`,
+`googleadservices.com`, `googlesyndication.com`, `googletagmanager.com`, `googletagservices.com`, `mathtag.com`,
+`moatads.com`, `omtrdc.net`, `openx.net`, `quantserve.com`, `rubiconproject.com`, `scorecardresearch.com`,
+`serving-sys.com`, `sitescoutadserver.com`, `smartadserver.com`, `trc.taboola.com`. A search or a download is always
+given, whatever its host. Look at them too before a conclusion: a click on an advertisement goes through one. On the
+Data Leakage PC it leaves out 37 of 618 rows.
+A Tor Browser folder (`Tor Browser/Browser/TorBrowser/Data`) is said in a note and in `summary.tor_browsers` whether or
+not it has a history: `started` is true where its profile or Tor's data folder has a file they write as they start
+(`written_at_start`), false where none is there, live or deleted, and null where only deleted ones are or not all of it
+was looked at (5,000 entries). Folders named `Data` that differ only in case are read together (`data_folders`). Tor Browser
+keeps no history unless set to, so an empty one says nothing of its use. On the Africa DFIR 2021 Windows 10 desktop it was
+installed and its profile never used, which agrees with `launched`: Windows recorded no run of its `firefox.exe`. macOS'
+`TorBrowser-Data` folder is not looked for.
 `--kind` can be given more than once (`host`: Internet Explorer's `:Host:` records, one per site a day, which
 are not visits, given by default as kind `host` so a count of visits leaves them out); `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
-unless they say otherwise. `--search-once` gives one search row per terms in each database (compared casefolded,
-within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and `last_time` (the
-latest of their times), in place of one per page load of the results, which lists the address bar's search and the
-results page's, and every reload, as near-duplicates. A search made again days later is merged into the first too:
+unless they say otherwise.
+
+**One row per search.** One search on a web search engine leaves several URLs: the address bar's and the results page
+it became, further pages of results, the same terms among images or videos, reloads, going back. By default they are
+one `search` row. Rows are one search when all of these hold:
+
+- the terms are the same, upper and lower case alike and runs of spaces as one. Terms that differ are never put
+  together, even where one is the start of the other: `red shoes` and `red shoes size 9` are two searches.
+- the engine (`search_engine`) is the same: `Bing`, `Google` (its sites in every country), `Yahoo`, `DuckDuckGo`,
+  `MSN and Live Search`, `Ask`, `Baidu` or `Yandex`. For any other site whose search Chromium recorded, such as
+  YouTube, it is the site's host.
+- the browser and its profile are the same (its database; all of a user's `History.IE5` folders are one profile).
+- each visit is at most 30 minutes after the one before. So the same terms a day later are another search, and so are the
+  same terms 31 minutes after their last visit.
+
+The row is the first visit's, with `last_time` (the last visit's time), `times_seen` (how many visits it stands for),
+`search_url_count` (how many different URLs) and `search_copies` (Internet Explorer's copies of those visits, which
+`same_as` marks, over and above `times_seen`). `times_seen` is not how often the person searched: one search typed in
+Chrome's address bar is often two visits, a second apart. `state` says when the first visit was a reload or a step
+back (the search itself may be an earlier one), and when other visits have another state or another source of the
+terms than the first. A row with no time or no terms is never put with another. `--after` and `--before` are applied
+first, so a search that began before `--after` starts at its first visit in range. Of `index.dat` files, the search
+rows come after the last file's other rows, as one search can be in several. At most 200,000 search rows of a database are put
+together; more are listed singly, and a note says so. `summary.search_rows` and `summary.searches` count the rows
+before and after.
+
+`--search-urls` lists every visit's row instead, as versions before this option did. To see what one search
+stands for, give it with `--kind search`, `--after` the row's `time` and `--before` just past its `last_time`. On the four real
+images tested, 8 rows are 4 searches (the Hacking Case), 66 are 36 (the Data Leakage PC), 69 are 32 (a Windows 10 PC)
+and 18 are 3 (a Windows 7 PC).
+
+`--search-once` gives one search row per terms in each database, however far apart and whatever the engine (compared
+casefolded, within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and
+`last_time` (the latest of their times). A search made again days later is merged into the first too:
 `times_seen` and `last_time` say so. Internet Explorer's search rows that `same_as` marks as copies of one another
 `index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out. `--visits-once`
 lists each Internet Explorer visit once: the copies its daily and weekly MSHist files (or a WebCache's MSHist
@@ -4293,16 +4739,16 @@ correction, of `time`, `end_time` and `last_time`; `time` keeps what the browser
 same stretch twice, nothing is corrected and the note says so, as `timeline --clock-corrected` does. A visit synced
 from another device is corrected as well, so read the profile's sync state for it. `summary.clock_corrected` counts
 both. A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
-`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one and offered, never applied; on
-the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast).
+`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one, with how many seconds it holds to,
+and offered, never applied. A time after its session's correction, and one no correction is known for, say so there too.
 `time_estimated` is `time` less that estimate, or less the offset measured for the last session of a virtual disk's
-guest: a field to sort and filter by, in whole seconds, as an estimate holds to about a minute. It is empty where
+guest: a field to sort and filter by, in whole seconds, as an estimate holds to some seconds at best (`clock_note` says how many). It is empty where
 `time_corrected` or no estimate applies, and it is not a corrected time: say it is estimated where you report it.
 `evtx`, `prefetch`, `lnk` and `journal` have the same three columns, `reg --json` has `written_estimated`.
 
 One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
 (the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
-its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_from` (where a search's terms come from: `the
+its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_engine`, `search_from` (where a search's terms come from: `the
 browser's keyword_search_terms table: the terms as typed`, or `decoded from the visit's URL: HOST's NAME parameter,
 in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts), `transition`, `visit_id`,
 `from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and
@@ -4326,8 +4772,8 @@ counts them, and a note names those that are not web sites.
   (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is
   its visit type (`LINK`, `TYPED`, `BOOKMARK`, `REDIRECT_PERMANENT`, ...). Safari's `history_visits` with
   `history_items`; `from_visit` is the visit that redirected to it.
-- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, one row per visit of the
-  search's URL, at that visit's time. The others keep no search table, so a visit to a search engine's results page
+- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, from each visit of the
+  search's URL, at that visit's time (one row per search, unless `--search-urls`: above). The others keep no search table, so a visit to a search engine's results page
   (Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex) gives a search row too, with the terms
   decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`. A
   URL's fragment is read before its query string: Google Instant keeps the search actually run there
@@ -4419,8 +4865,26 @@ Message text that no record points to is listed too, `orphan` true. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
 its recipients from the recipient table, the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of
-`attachments`, `-` for one not hashed: larger than 256 MiB, or deleted or detached from the copy), and the body. A
-message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
+`attachments`, `-` for one not hashed: larger than 256 MiB, deleted or detached from the copy, or not readable whole),
+and the body.
+
+`cut_short` says what of a message is not whole in its store, and why; it is empty for a whole one. Where an attachment
+is cut, its size and SHA-256 are of what is there, not of the file that was sent: they stay, `attachments` says `cut
+short` (or `not whole`) after the size, and the hash will match nothing. A note, given first, counts these messages
+(`summary.cut_short`). What is looked at:
+
+- mbox, and a `.dbx` message's text: a message in parts that ends with no closing boundary. The part it ends in is cut;
+  the parts before it are whole. (A few programs leave that boundary out of a whole message.)
+- `.dbx`: a message whose blocks stop before the last one, or give less than the size in its index record; and one
+  rebuilt from freed blocks, which lose 4 bytes of each 512, so none of its attachments is whole.
+- `.pst`, `.ost`: an attachment of which libpff can read less than its recorded size (not hashed), and a body it cannot
+  read. A store shorter than its own header says is named in a note: libpff opens it and lists what it can, without a
+  word of the rest.
+
+A message in one part, in an mbox, has no end mark: one cut there cannot be told from a whole one. `mail` reads no
+loose `.eml` or `.msg` file.
+
+A message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
 or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In an mbox the message's
 own MIME structure narrows it: one that is not `multipart/mixed` has no part an attachment could have been in, so the note
 says that most likely none was attached (not for a message read in part, nor one with a uuencoded file in its text), and
@@ -4462,7 +4926,8 @@ body with its links), "Watch out!" (spy to iaman, Inbox), and replies to "Last r
 and "Good job, buddy." (whose subnode block was written over), each with its recipients' addresses.
 
 When a message is recovered, `mail` also reads Windows Search's index on the same volume
-(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, as `search-index` does) and looks for an
+(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, and `Windows.db` there on Windows 11, as
+`search-index` does; both, where an upgrade left both) and looks for an
 Outlook message with the same subject and the same sent time (or received time), within 1 s. The note then names
 that item and what the index says of it: its folder when indexed, sender, recipients, attachments with their sizes,
 and its indexed text where the recovered body is gone. What the recovered message lost is filled from that item: `to`
@@ -4475,7 +4940,11 @@ When the volume holds Outlook stores and Windows Search's index, the Outlook mes
 in the stores (by subject and sent or received time) are listed too, last: messages indexed from a store since gone,
 or from parts of these stores not read. Each such row's `store` is the index's path, its `note` starts "only in
 Windows Search's index", `filled_from_index` is `every field (only in the index)`, and its fields are the index's (sender, recipients, folder as indexed, sent and received
-times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). On the
+times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). Notes
+name each index looked at, with its items and Outlook messages, and what of it was not read; or say that none was found,
+or that one is there and was not looked at because no Outlook message is listed to compare with it.
+`summary.search_index` is the path of the index read, empty for none; `indexed_only` is there only when one was. The
+reading of `Windows.db` is checked on databases built by the tests only, not on one Windows 11 wrote. On the
 Data Leakage PC that is one, "RE: Last request" from spy, sent 2015-03-24 13:33:45 UTC, indexed from the Inbox ("No
 problem. U can directly deliver storage devices..."), which the OST no longer holds; `search-index` gives all the index
 holds of it. With `--message`, every message of the stores is still compared, and an index-only row is listed only
@@ -4522,8 +4991,8 @@ that store only (feature `mail-message-store`), or give the store as PATH; one n
 
 ```
 $ cdexp mail cfreds_2015_data_leakage_pc.E01
-store,user,deleted,folder,orphan,subject,sender,from,...
-/Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost,informant,False,/Root - Mailbox/IPM_SUBTREE/Deleted Items,False,RE: It's me,spy,spy <spy.conspirator@nist.gov>,...
+store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subject,sender,from,...
+/Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost,1,informant,False,/Root - Mailbox/IPM_SUBTREE/Deleted Items,False,,mail,,RE: It's me,spy,spy <spy.conspirator@nist.gov>,...
 ```
 
 `kind` is `news` for a newsgroup post (its `Newsgroups` header, or for Outlook Express the groups its `Xref` names,
@@ -4611,6 +5080,11 @@ The header is read by [dissect.shellitem](https://github.com/fox-it/dissect.shel
 reading a damaged or truncated shortcut as far as it goes, and says in `note` what the file ends in. Half of a UTF-16
 surrogate pair, which Windows allows in names, is written `\uD83D`, as in the index's paths.
 
+Microsoft's format ([MS-SHLLINK] 2.4) allows 260 characters in each of the description, relative path, working folder
+and icon strings; the arguments have no limit. Where one of the four is longer, `note` names it and its length, as the
+file counts it (`description is 300 characters long; the format allows 260, so other programs may show this shortcut
+differently`). The whole string is shown as stored. `jumplists` gives the same note for its shortcuts.
+
 Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial `1A3A-D55E`; the share
 `\\4.12.220.254\TEMP`; the machine `n-1a9odn6zxk4lq`) and the Data Leakage Case PC's 24 (Windows 7).
 
@@ -4619,8 +5093,11 @@ Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial 
 List the entries of jump lists (Windows 7 and later): what each application's taskbar menu remembers.
 
 ```
-cdexp jumplists [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp jumplists [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_access`. The `target_*` times are the target's, which another computer can have written: they are left, with no note. It reads `clock-changes` first.
 
 Each PATH is an `.automaticDestinations-ms` or `.customDestinations-ms` file, or a folder for every one under it. With
 no PATH it reads every one in `Users\*\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations` and
@@ -4702,8 +5179,11 @@ List the folders Explorer kept view settings for: shellbags, which remain after 
 gone.
 
 ```
-cdexp shellbags [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp shellbags [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `key_written` and `folder_written`. The `item_*` times are the folder's own: they are left, with no note. It reads `clock-changes` first.
 
 Each PATH is an `NTUSER.DAT` or `UsrClass.dat`, or a folder for every one under it. With no PATH it reads every user's:
 `Users\*\NTUSER.DAT`, `Users\*\AppData\Local\Microsoft\Windows\UsrClass.dat`, and XP's `Documents and Settings\*\NTUSER.DAT`
@@ -4770,6 +5250,8 @@ images read, which is also where a GUI job's cancel takes effect. One row per fi
 - `orientation` (the number and its meaning), `width`, `height` (the EXIF image size); `duration` (a video's, in
   seconds);
 - `media`: `image`, or `video`;
+- `copied`, `copied_basis`: when the file was created on this volume (UTC), where it is a copy that kept its source's
+  modification time, and how that shows; see below;
 - `note`: what could not be read, and why.
 
 MP4 and QuickTime videos (`.mp4`, `.m4v`, `.mov`, `.qt`, `.3gp`, `.3g2`, or any file whose first bytes are an MP4
@@ -4796,6 +5278,18 @@ seconds), no GPS time (a fix records one), and a file changed more than a minute
 DateTimeOriginal), with the software that saved it. `stat` shows them as `GPS edit sign`. On the Africa DFIR 2021
 Windows 10 image, the two photos with GPS, from an LG phone, show all three: GIMP 2.10.18 saved them 13 minutes after
 they were taken, at (-16, 23) and (10, 11).
+
+**Copies from a phone (`copied`, NTFS volumes only).** A photo or video copied from a phone over MTP keeps the phone's
+modification time, which has whole seconds and no zone. So the copy is created later than it was modified, at a whole
+second, and that second is the camera's own (`datetime_original`) to within 3 seconds, or a whole number of quarter hours
+from it, a zone's offset. `copied` is given only where all of that holds, and is when the copy was made, not when the
+picture was taken. A copy from a camera's card, an archive or a sync program looks the same, so the closing note says
+that the file does not tell which, how many have an odd second (FAT's modification times and a plain ZIP's are even),
+and the MTP devices the volume's registry names; `summary.copies` counts them. A file saved again after it was copied
+no longer shows it, and one with no `datetime_original` cannot. On the Africa DFIR 2021 Windows 10 desktop, 13 of the 15
+files in `Pictures/Contact` are such copies, made in six seconds on 2021-04-30 from 00:18:25 UTC, 20 seconds after
+`shellbags` has the phone's storage (an LG Q7) opened; the other two are the photos GIMP saved. On the Hacking Case
+and the Data Leakage PC, with 413 and 3,847 image files, none is.
 
 ### carve
 
@@ -4887,6 +5381,15 @@ encryption), `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (**as wri
 UTC**), `mtime`, `atime`, `ctime` (from the NTFS or Unix extra field, UTC), `data_offset` (where the member's data
 starts), `central_offset`, `external_attributes`, `comment`, `mismatch` and `note`.
 
+**What each offset is counted from.** `offset_base` says it for `offset`, `data_offset` and `central_offset`: `file`
+(with a PATH: the file's first byte, not the `--offset` the scan began at) or `disk` (the disk's first byte, with
+`--disk-offset` or with `--offset` and no PATH). A scan of the volume's bytes (`--offset`, no PATH) gives the same
+places from the volume's start too, in `volume_offset`, `volume_data_offset` and `volume_central_offset` (empty
+otherwise). A position a note names (a data descriptor's) is counted as the row's offsets are; `cd_offset` in an end
+record's note and a central entry's local header offset are from the archive's start, and say so. The summary has
+`offsets_from` and, when the scan was cut, `next_offset_from`; for a volume scan `next_offset` is the disk's (give it to
+`--disk-offset`) and `next_volume_offset` is the one `--offset` takes (feature `zipscan-offset-base`).
+
 An end record's `implausible` says why it is not confirmed to be one: a Zip64 locator of disk N of 0 disks, or of a
 disk past the count, or one whose Zip64 EOCD offset would put the archive's start before byte 0 of the file or disk;
 or an EOCD whose central directory would, with no central directory entry found where it says its directory is.
@@ -4912,8 +5415,8 @@ cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--files-matching GLOB ...
 on a wrong clock that a large clock change later set right, with its correction), as `timeline --clock-corrected`
 does; `last_run` and `run_times` keep what the file recorded. It reads `clock-changes` first. Not with `--list`.
 A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
-`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one and offered, never applied; on
-the Windows 10 image, 22 Prefetch rows are in such a session (about 7,198 s fast).
+`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one, with how many seconds it holds to,
+and offered, never applied. A time after its session's correction, and one no correction is known for, say so there too.
 
 Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
 default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by
@@ -4963,8 +5466,11 @@ to eight), the Tor Browser installer among them, and files of more than 64 KiB d
 List the program execution evidence in the registry: UserAssist, the Shimcache, Amcache, and BAM/DAM.
 
 ```
-cdexp execution [-v LABEL] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
+cdexp execution [-v LABEL] [--clock-corrected] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `time`. A Shimcache time is the file's last modified time, which a file copied here can have from another computer. It reads `clock-changes` first.
 
 `--source` can be given more than once; the default is all four. Hives are read with their transaction logs
 replayed. One row per entry: `source`, `path`, `time` and `time_is` (what the time is), `run_count`, `focus_count`
@@ -5010,8 +5516,11 @@ seen on a machine here (none is Modern Standby); it is read the same way.
 ### launched
 
 ```
-cdexp launched [-v LABEL] [--format csv|json] [-o FILE] DISK
+cdexp launched [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `last_run`, `bam_last` and `prefetch_first`. The times in `per_path` and `note` are as recorded. It reads `clock-changes` first.
 
 Every program Windows recorded as run, one row each, put together from `prefetch --list --run-counts`, `execution`
 (UserAssist, BAM, the Shimcache, Amcache) and `jumplists`. Executables are joined by file name, upper-cased and cut at
@@ -5024,7 +5533,9 @@ run, and none of the others records one),
 `last_run` and `last_run_from` (the latest of Prefetch's last run, UserAssist's and BAM's), `prefetch_runs` (summed over
 its prefetch files), `prefetch_files`, `prefetch_first` (the earliest prefetch file's creation: as a rule the first run
 Prefetch kept; Windows writes the file about 10 s after the program starts, so for a program run once it is later than
-`last_run`, which a note counts and which is the time of the run), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
+`last_run`, which a note counts and which is the time of the run; the row's `note` gives the seconds and what is known: that
+delay; for more than 60 s, a clock set in between, by the event logs' own record of it, or a file last written before
+it was created, whose creation is then no time of a run; or that why is not known), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
 `paths`, and `uninstall_entry` and `uninstall_match`: the installed programs (Uninstall keys) whose InstallLocation
 holds its path (with no InstallLocation, as on most of Windows XP's, the folder a file of its UninstallString or
 DisplayIcon is in, said as an inference: `PROGRA~1` is read as Program Files), the most specific first, the drives compared where both are known (a path in BAM's device form
@@ -5165,7 +5676,9 @@ Behavior:
 - **Errors.** A path given that is not in the volume stops the command before anything is copied: `not found:
   PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
-  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`. A copy that
+  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`; a member of an archive that is cut
+  short is not: its copy is kept, and the manifest says `CUT SHORT`, as do its `  note:` line and a last `warning: N of
+  them cut short` (see [Archives](#archives)). A copy that
   fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
   left at the name. A file that failed still has a manifest row: its `notes` begin `NOT EXPORTED:` with the reason,
   and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
@@ -5328,7 +5841,8 @@ name, method, CRC-32 or size that differs is a `warning`. Archive tools read one
 archive can show one name in a listing and extract another. A local header whose member the central directory does not
 list (deleted from the directory only, hidden, or of a zip that another was appended to) and bytes after the end of
 the archive (a 7z's too) are `warning` rows for `(archive)`, with the member's name and offset. Problems met while listing (a listing that
-stopped early, Zip64 counts that disagree) are `bad` rows for `(archive)`. A member read through `bsdtar` or
+stopped early, Zip64 counts that disagree, a zip whose own list is lost or damaged) are `bad` rows for `(archive)`. A member the archive is cut short inside is
+`bad` too, whatever it holds: no checksum is said to match. A member read through `bsdtar` or
 7-Zip must match its stored CRC-32 too.
 
 The report lists the members that are not `ok` (`--all`: every member, with its recorded time) after a count by
@@ -5539,7 +6053,8 @@ CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-seq
 `attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
 the change for a service such as replication), `security_id`, `version`, `renamed_from` (on a RENAME_NEW_NAME record,
 the path its RENAME_OLD_NAME record gave the same file), `file_now` (on NTFS: whether the record's own file, its MFT
-segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file), and
+segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file),
+`took_name_of`, `name_taken_by`, `path_before_delete` and `path_now` (as under `--lifecycles`), `recycled` (below), and
 `rules` with `--rules`. `path` is the one the journal gives the file then, not today's, so two files can have one
 path: on the Africa DFIR 2021 Windows 10 desktop, Chrome made and deleted a placeholder `SDelete.zip` (1307-14) as the
 download started, then renamed the download (1179-10) to that name; `file_now` shows the first deleted, its record now
@@ -5549,6 +6064,37 @@ its new one in the same run.
 A name that starts with `=`, `+`, `-` or `@` is written with a `'` in front (see
 [Output conventions](#output-conventions)); in a bodyfile, `%` and `|` in names are written as `%25` and
 `%7C`, as for [`timeline`](#timeline).
+
+**Where the file is now.** `file_now` and `path_now` are about the record's own file, by MFT segment and sequence
+number, so a file that reused the segment is never taken for it. `path_now` is empty for a file that is gone.
+Junctions and symbolic links have it too.
+
+**The Recycle Bin.** Explorer deletes a file by renaming it into the bin, which writes no `FILE_DELETE`. That comes
+only when the bin is emptied, under the bin's name for the file (`$RABCDEF.txt`). So a list of `FILE_DELETE` records
+does not show when the user deleted the file, and a namesake's delete (a download's placeholder, an earlier copy) is
+easily taken for it. `recycled` says what a record has to do with a bin, and on what basis:
+
+- on a rename into a bin: `moved into the Recycle Bin from PATH`, by the journal's rename.
+- on a delete inside a bin: `deleted from the Recycle Bin, not from where it was kept`, with where it, or the recycled
+  folder it lay in, was moved from and when. The basis is the journal's rename or, where the journal no longer has it, the
+  bin's own record of the item (`$I...` or `INFO2`, a deleted one too, which is then said). With neither, it says that
+  nothing tells where the file was before.
+- on a delete outside a bin: `perhaps a move into the Recycle Bin, not certain`, when a record of the bin names the same
+  path (its drive letter is not compared) within 60 s of the delete, and the journal has no rename to that item's name
+  in the bin. The file may have been copied into the bin and the original deleted; a file made under the item's name is
+  named where the journal has one. It can also be another file of the same path. A file elsewhere on the volume that has the item's name does not
+  count as that rename: only its whole path in the bin does. Where a limit or a missing folder leaves something
+  untold, the row says so. No real image tested has such a row.
+- empty: neither the journal nor the bin's records tie the record to a bin. That does not say the user did not recycle
+  the file.
+
+`summary.moved_to_bin` counts the moves in the whole journal, before any filter, and a note says when a
+`--reason FILE_DELETE` list leaves them out. On the CFReDS Data Leakage PC, 33 deletes were from the bin, all of
+them with the rename, about 19 hours before. On the DFIR CTF 2021 Windows 10 image, the one file recycled is a rename
+at 18:22:17, and the only `FILE_DELETE` of its path, at 18:19:55, is another file's.
+
+`took_name_of` and `name_taken_by` need no option. They cost little: about a second of processor time in ten on the
+Data Leakage PC's 317,137 records.
 
 One change to a file is written as several records, each repeating the reasons so far; the last one
 adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.
@@ -5912,7 +6458,7 @@ the browser. `include` is refused there, as an API client never names a file on 
 holds at most 1 MiB of rules; for larger sets, use the command line.
 
 ```sh
-cdexp yara webserver --rules ~/rules/ --under /var/www --exclude '*/node_modules/*'
+cdexp yara webserver --rules ~/rules/ --under /var/www --exclude "*/node_modules/*"
 ```
 
 Columns not named above: `note`.
@@ -6157,9 +6703,17 @@ cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name 
                   [--exclude GLOB ...] [--no-earlier-files] [--format csv|json] [-o FILE] DISK
 ```
 
-A row is one file that held an inode number: `inode` with `generation`, the number ext4 gives an inode each time it is
-used for a new file, says which. An inode's last file comes first, then the earlier ones the journal still has a copy
-of (`earlier_file` says so).
+A row is one file that held an inode number. The journal holds many copies of one inode, and a number is used again
+for new files: the copies of one file (the same generation, the number ext4 gives an inode each time it is used for a
+new file; the same creation time and type) are one row, which counts them in `file_copies`, while `journal_copies`
+counts the copies of the number, whichever file's. `file_key` names the file, to group rows by (across `--name` or
+`--uid` runs of one disk): `INODE-GENERATION`, or `INODE-GENERATION-N` (N counts in journal order) where that would name
+two files or the generation is 0, `file_key_note` then saying what it cannot tell. Generation 0 (images written by
+`mke2fs -d`, `debugfs` and some tools) and ext3, which records no creation time, leave less to tell files apart by: a
+copy that is alive after one that was deleted starts another file, but two files that had the number one after another
+with no deleted copy between them can be taken for one. An inode's last file comes first, then the earlier ones the
+journal still has a copy of (`earlier_file` says so). The summary's `rows` and `files` (distinct `file_key`s, the same:
+one row a file) stand beside `inode_numbers`, the numbers they had. In the API: feature `ext-deleted-file-key`.
 
 `--exclude GLOB` (repeatable) leaves out a deleted inode whose folder (`parent_dir`) or likely path matches, any
 case, with its earlier files, before any of its data is read: a service's churn, as PostgreSQL's
@@ -6296,10 +6850,12 @@ contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `in
   `live then, gone now`, or `deleted (in slack)` (an entry left in the slack of the entry before it, where a deleted
   name stays until it is overwritten). `entries_changed` keeps only those that are not `live, still`: what that
   copy of the block held differently from the volume now.
-- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "changes": [...]}]`)
+- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "generation", "changes": [...]}]`: the generation is the copy's, so which file of that
+  number it is)
   and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
 - Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
 - Volumes with `meta_bg` (as resize2fs leaves a volume grown past its reserved descriptor blocks) are read with each metadata group's own descriptors, which dissect.extfs does not find (`cdexp/extfix.py`): every command, not only these.
+- Directories are read block by block by our own code (`cdexp/extfix.py`), with folders and files kept in their own inode (`inline_data`). A damaged block costs only what it held, and the folder is named among those not read whole.
 - An external journal (on another device: `mke2fs -O journal_dev`, the volume holding only its UUID) is read from the volume of the same disk named with `--journal-volume LABEL` (API `journal_volume`), on `ext-deleted` and `ext-journal`, after checking that its UUID is the one the file system names. Its jbd2 superblock is in the block after its own ext superblock, and its block numbers are the device's, as the kernel reads them. Without the option, a note says the journal is on another device and gives its UUID.
 
 `state` is `intact` when the commit block was found and no other transaction's block lies between the descriptor and
@@ -6489,6 +7045,7 @@ says why. Each region gets a name:
 | Boot sector of a file system the partition table does not list | A FAT12/16/32, exFAT or NTFS boot sector (55 AA and a plausible parameter block): an earlier format of the disk, or a hidden volume. It names the `-v at:OFFSET:SIZE` label that opens it and the partitions it overlaps, and a note repeats it. For each partition it overlaps it says which came first: `earlier than partition N` when the partition starts inside one of its structures (its FATs, say) and the partition's first sector does not read as that structure, so the partition was written over it; otherwise `likely earlier`, since only the partition table speaks for the partition, and an edit of the table can change that. The JSON's `file systems not listed` rows carry it as `later`: `{"partition", "earlier": true or null, "evidence"}`. What its fields place is named after it: a FAT32's FSInfo, boot code and backup boot sectors, the FATs (FAT12/16: and the root directory), exFAT's boot and backup boot regions and FAT, NTFS's backup boot sector. A backup whose main boot sector is gone is told by its hidden-sectors field (its volume's place on the disk); one of a listed volume, past its end, means the partition is smaller than its file system. On CFReDS's Data Leakage rm#2, a FAT32 over the whole stick at 16384, under the partition made later at 64 KiB (`earlier than partition 0`: the partition starts inside its FATs): its root directory was in that partition, so little of it remains |
 | Fill (still unexplained) | Sectors each holding one short byte pattern repeated (1 to 16 bytes), as fill and wipe tools write: `unexplained: each sector one short byte pattern repeated`, or `unexplained: FF bytes repeated` (erased flash, or a wipe). Different patterns are named alike, so a run filled in turn is one region (rm#2's 1 MiB at 2002255872 alternates `cc 33` and `c3` sectors). They stay findings, flagged and extracted with the rest: up to 16 bytes a sector can still carry data, and which tool wrote one is not known. `fill_pattern` gives the first sector's repeated unit (`cc 33`) and, where it is one, the single-byte pass of Gutmann's method that writes the same bytes (`same_bytes_as`): the same bytes, not an attribution, since one byte repeated is a common fill. A pattern on no such pass is said to match none. It also gives every sector's: `by_sector` (each repeated unit, how many sectors, the first one's offset), `other_units_sectors` (of units past the first 16), `runs` (the first 16 runs of one unit, in order) and `runs_total`; the text output says the same in a line under the region |
 | Written, all zeros | Written but empty |
+| `not readable: REASON` | A part of the image that cannot be read (see [Parts of the image that cannot be read](#parts-of-the-image-that-cannot-be-read)), marked `!`: what it holds is not known. It is counted neither as written nor as zeros, and is not extracted |
 | **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
 
 A region that lies in a FAT or exFAT file system found outside the partition table (a reformatted disk's earlier
@@ -6496,6 +7053,13 @@ one) has `placed`: that file system's offset, the region's bytes within its `-v 
 (reserved sectors, FATs, root directory, clusters N to M, or past its last cluster). It is by that boot sector's
 fields, so it assumes they describe what was there, and does not show whether the bytes are that file system's or
 were written over it since.
+
+Where part of the space cannot be read, the rest is checked, and the report says how many bytes were not read (`not
+readable`, and `not readable in a volume` for a volume's first sector or sector 0, by which a backup boot sector or the
+partition table is known). Data next to such a row may be `unexplained` only because the start of its structure was
+lost. Past the first MiB of one damaged area, three sectors of each further MiB are tried; when none can be read, the
+whole MiB counts as not readable. Of a split set read only to its missing part, `incomplete` says which part is missing:
+the disk goes on past what was checked.
 
 A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
 runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures
@@ -6752,11 +7316,13 @@ mactime -b web01.body -d -z UTC > web01-timeline.csv
 
 `--clock-corrected` (NTFS) corrects the times Windows wrote on a fast clock that a large clock change later set back:
 those from `clock-changes`' `wrong_since` to the change's old time, less the jump. The entry's name says which times
-and by how much (`/a.txt (clock-corrected estimate: crtime -10800 s)`). Every file-system time in the stretch is
+and by how much (`/a.txt (clock-corrected: crtime -10800 s)`). Every file-system time in the stretch is
 shifted, including a time that came from another machine (an archive extracted, or a copy that keeps its times),
 which was never written on the wrong clock: check such files before relying on their corrected times. Where the log shows the clock ran that stretch again after the
 change (`logged_again`), a time there may have been written either before or after it: it is left as written, and
-the name gives the corrected time as the alternative. A note lists each stretch and its counts. It rests on the
+the name gives the corrected time as the alternative. A time in a session whose offset is only estimated or measured
+is left as written too, and the name gives the time that offset would make it (`atime not corrected, estimated TIME`). A
+time on a clock a change set forward, or on a clock not known, is left as written and counted in the note. A note lists each stretch and its counts. It rests on the
 inference that each change set the clock right; the bodyfile's times are otherwise as recorded.
 ### diff
 
@@ -6765,7 +7331,8 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES]
+           [--hash-estimate] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--json] DISK_A DISK_B
 ```
 
@@ -6816,6 +7383,43 @@ counts each image's changes, or says why one could not be opened, and the rest o
 the inner disks for certain (an inner disk shows a moment no later than its image's acquisition), with
 `images_older` (which image was acquired first) and, where the contents suggest it, `likely_older`, an inference.
 
+#### What a hashed diff would read
+
+`--hash` reads whole files on both sides, and with `--into-images` inside each changed image too: hours, or money, for
+large files on a cloud disk. `--hash-estimate` (API `hash_estimate`) says how much before it is run. Give it the options
+the run will have (`--into-images`, `--deleted`, `--under`, `--exclude`, ...); `--hash` itself is not needed. It reads no
+file's contents. It opens and indexes the images inside as the run would, reading their file systems' tables, and the run
+then uses the same indexes.
+
+```sh
+$ cdexp diff before.vhd after.vhd --deleted --hash-estimate
+max_size  files_a  bytes_a  files_b  bytes_b  possible_files  possible_bytes  where
+    4096       15     9565       15     9565               7            2602  (volumes)
+   65536       17    83293       17    83293               7            2602  (volumes)
+ 1048576       19   476509       19   476509               7            2602  (volumes)
+ 4194304       22  6767965       22  6767965               7            2602  (volumes)
+no limit       22  6767965       22  6767965               7            2602  (volumes)
+```
+
+Each row is what a `--hash-max-size` of `max_size` would read, smaller files included, so choose the limit by looking
+down the table. A limit given with `--hash-max-size` gets a row of its own, and the notes speak of it. `--json` gives the
+rows as a list.
+
+| Column | Meaning |
+|---|---|
+| `where` | `(volumes)`: the two volumes compared; an image's path: the files inside it; `(all)`: these together, when there are images |
+| `max_size` | The limit in bytes; `no limit` (null in JSON) for a run without one |
+| `files_a`, `bytes_a`, `files_b`, `bytes_b` | What is certainly read on each side: files of one size at one path, and files matched as moved by record or created time |
+| `possible_files`, `possible_bytes` | The most that is read beside them, both sides together: files that left one path and files of the same size that appeared at another, which `--hash` matches by contents. How many of them are read depends on those contents |
+| `fetch_a`, `fetch_b`, `fetch_both` | For a remote source (a cloud disk, a URL), the bytes that would be fetched for these files, the possible ones included: whole pages of cdexp's cache, less what it holds already and what the disk never wrote. `fetch_both` counts a page both sides need once. Empty for a side where no file's place is known, and on a local source |
+| `fetch_unknown_files`, `fetch_unknown_bytes` | Files not in the `fetch` columns, as where they lie on the disk is not known: those of a shadow copy, of an unlocked volume whose sectors do not map to the disk one to one, inside a RAR, 7z or compressed tar, on some file systems |
+
+What it cannot know: a file's own metadata and the reader's read-ahead (up to 1 MiB, where it reads a file without
+knowing its place) can add to the fetch; a file that turns out unreadable is read less far; and a disk image of the same
+size and times on both sides is looked inside only if its contents turn out to differ, which a note says, naming the
+first 5. Its files are then not in the table. On a source with no strong version marker nothing read is kept, so a page
+several files share is fetched for each (a note says so).
+
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and
 counts the entries (`not_compared` and `unread_directories` in the JSON summary).
@@ -6832,6 +7436,7 @@ counts the entries (`not_compared` and `unread_directories` in the JSON summary)
 | `--deleted` | Include deleted entries (see below) |
 | `--hash` | Compare contents (SHA-256) where kind, size and times agree, and find moved copies by contents. Reads those files on both sides |
 | `--hash-max-size BYTES` | With `--hash`, read no file larger than this: its `hash` column says `not hashed: larger than BYTES bytes (--hash-max-size)`, and no move is matched by its contents |
+| `--hash-estimate` | Read no file's contents and compare nothing: print what `--hash` would read under each maximum size (see [below](#what-a-hashed-diff-would-read)) |
 | `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |
 | `--older-first-likely` | As `--older-first`, and also when only the sides' own file times say B is likely the earlier (`sides_order`'s `likely_older`, an inference): the summary's `swapped_on` and a note say so |
 | `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |
@@ -6846,7 +7451,10 @@ time, MFT segment or inode number, or set of streams differs, and with `--hash` 
 differ (SHA-256)`): a file rewritten with the same size and a forged timestamp shows up only with `--hash`.
 With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
 `same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
-sizes already say they differ), or `unreadable on side A` (`B`, `both sides`); a file moved by its contents is
+sizes already say they differ), `unreadable on side A` (`B`, `both sides`), or `cut short on side A` (`B`, `both
+sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole. Without
+`--hash` too, a file cut short on one side only (or not at the same place on both) is **modified**, with that detail,
+though its size and time are those the archive records for the whole; a file moved by its contents is
 `same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents
 differ (SHA-256)` in its detail when they do: a file moved and then changed). Side A's copy is the file A had: for a
 file deleted in B (`--deleted`), A's live entry, not B's deleted one; a file made after A and moved before B has none
@@ -8189,10 +8797,10 @@ This downloads the filesystem metadata once. Later commands are local except for
 
 ```sh
 cdexp ls web01 -v 1 /Users -l
-cdexp find web01 -v 1 '*.ps1'
-cdexp tree web01 -v 1 /ProgramData/Microsoft/Windows/Start\ Menu -d 3
+cdexp find web01 -v 1 "*.ps1"
+cdexp tree web01 -v 1 "/ProgramData/Microsoft/Windows/Start Menu" -d 3
 cdexp stat web01 -v 1 /Users/alice/Downloads/invoice.pdf
-cdexp cat web01 -v 1 '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
+cdexp cat web01 -v 1 "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
 ```
 
 Look for `x` flags (deleted) and `/$Orphan`. Compare `created` with `$FILE_NAME created` in `stat`.
@@ -8207,8 +8815,8 @@ cdexp collect web01 -v 1 -o ./case42
 **8. Extract anything else of interest.** Address deleted or same-path entries by number.
 
 ```sh
-cdexp cp web01 -v 1 -o ./case42 /Users/alice/Downloads/invoice.pdf '/Users/alice/Downloads/invoice.pdf:Zone.Identifier'
-cdexp cp web01 -v 1 -o ./case42 --deleted @115912
+cdexp cp web01 -v 1 -o ./case42 /Users/alice/Downloads/invoice.pdf "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
+cdexp cp web01 -v 1 -o ./case42 --deleted "@115912"
 ```
 
 **9. Build a timeline.**

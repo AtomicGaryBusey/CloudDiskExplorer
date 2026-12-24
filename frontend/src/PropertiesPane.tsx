@@ -1,5 +1,5 @@
 import { Button, Checkbox, Input, Radio, RadioGroup, Tooltip } from "@fluentui/react-components";
-import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluentui/react-icons";
+import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular, Warning16Regular } from "@fluentui/react-icons";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { api, startDownload, type DownloadVariant, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
@@ -46,7 +46,7 @@ function Prop({
       <span className="key">{name}</span>
       <span className={`value${mono ? " mono" : ""}${prose ? " prose" : ""}`}>
         {value}
-        {warn && <div className="warn">{warn}</div>}
+        {warn && <div className="warn"><Warning16Regular className="warn-icon" aria-label="Warning" />{warn}</div>}
       </span>
       {copy !== undefined ? (
         <span className="copy-buttons">
@@ -76,6 +76,37 @@ function Prop({
         <span />
       )}
     </div>
+  );
+}
+
+/** Another deleted entry claims some of this one's clusters, in cdexp stat's words (cli.py, _shared_said). */
+function SharedClusters({ state }: { state: { shared_with?: string; shared_same_time?: boolean } }) {
+  if (!state.shared_with) return null;
+  return (
+    <Prop
+      name="Clusters also claimed by"
+      value={printable(state.shared_with)}
+      mono
+      warn={state.shared_same_time
+        ? "Deleted too, with the same first cluster and time created: an earlier name of this file, or another file, whose contents these may be"
+        : "Deleted too: one was written over the other, so these contents may be that one's"}
+    />
+  );
+}
+
+/** What is left of a deleted ext inode, or of a deleted name in a folder's directory blocks. */
+function ExtRecovery({ found }: { found: NonNullable<Entry["ext_recovery"]> }) {
+  // a small number in dtime is the next orphan inode's, not a time
+  const deleted = found.dtime !== null && found.dtime > 100_000_000 ? new Date(found.dtime * 1000).toISOString() : null;
+  return (
+    <>
+      {found.inode !== null && <Prop name="Inode it named" value={found.inode} mono />}
+      {found.uid !== null && <Prop name="Owner in the inode" value={`uid ${found.uid}, gid ${found.gid}`} />}
+      {found.mode !== null && <Prop name="Mode in the inode" value={found.mode} mono />}
+      {found.links !== null && <Prop name="Links in the inode" value={found.links} mono />}
+      {deleted && <Prop name="Inode deleted" value={formatTimeFull(deleted, 0)} mono />}
+      {found.block !== null && <Prop name="Name found at" value={`byte ${found.offset_in_block} of directory block ${found.block}`} />}
+    </>
   );
 }
 
@@ -222,7 +253,12 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         </span>
       )}
       {both?.note && <span className="zone-note">{both.note}</span>}
-      {both?.flag && <span className="time-flag">{both.flag.charAt(0).toUpperCase() + both.flag.slice(1)}</span>}
+      {both?.flag && (
+        <span className="time-flag">
+          <Warning16Regular className="warn-icon" aria-label="Warning" />
+          {both.flag.charAt(0).toUpperCase() + both.flag.slice(1)}
+        </span>
+      )}
       {(ntfs || volumeInfo?.fs_type === "apfs") && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
       {which && !both && zoneNote(which, iso) && <span className="zone-note">{zoneNote(which, iso)}</span>}
     </span>
@@ -268,6 +304,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         <Prop key={`folder-class-${c.key}`} name="Shows its folder as"
               value={`${c.name ?? "A CLSID cdexp has no name for"} (${c.key} {${c.clsid}})`} prose />
       ))}
+      {entry.entry_note && <Prop name="Note" value={entry.entry_note} prose />}
       {entry.recovery_note && <Prop name="Recovered" value={entry.recovery_note} prose />}
       {(entry.attribute_history ?? []).map((h, i) => (
         <Prop key={`attr-history-${i}`} name="Earlier attribute"
@@ -306,12 +343,54 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
               }
               warn={
                 entry.fat_recovery.contents === "contiguous and free"
-                  ? "The FAT chain was freed: a fragmented file is wrong after its first fragment."
+                  ? "The FAT chain was freed: a fragmented file is wrong after its first fragment, and so is one written over by a file deleted since."
                   : undefined
               }
             />
           )}
+          <SharedClusters state={entry.fat_recovery} />
         </>
+      )}
+      {entry.exfat_recovery && (
+        <>
+          <Prop name="First cluster" value={entry.exfat_recovery.cluster ?? "None recorded"} mono />
+          <Prop
+            name="Contents"
+            prose
+            value={
+              (entry.exfat_recovery.contents === "contiguous and free"
+                ? "Read as one contiguous run from the first cluster (all its clusters are free)"
+                : printable(entry.exfat_recovery.contents)) +
+              (entry.exfat_recovery.now_at ? `; a live directory starts there now: ${printable(entry.exfat_recovery.now_at)}` : "")
+            }
+          />
+          <SharedClusters state={entry.exfat_recovery} />
+        </>
+      )}
+      {entry.carved && <Prop name="Read from" value={printable(entry.carved)} prose />}
+      {entry.ext_recovery && <ExtRecovery found={entry.ext_recovery} />}
+      {entry.xfs_recovery && (
+        <>
+          <Prop name="Inode it named" mono
+                value={entry.xfs_recovery.inode ?? (entry.xfs_recovery.inode_low32 === null ? "Not left"
+                  : `Its low 32 bits only: ${entry.xfs_recovery.inode_low32}`)} />
+          {entry.xfs_recovery.offset_in_directory !== null && (
+            <Prop name="Entry at" value={`byte ${entry.xfs_recovery.offset_in_directory} of the folder's directory data`} />
+          )}
+        </>
+      )}
+      {entry.udf_recovery && entry.udf_recovery.entry_offset !== null && (
+        <Prop name="File Entry at" value={`byte ${entry.udf_recovery.entry_offset}${entry.udf_recovery.unique_id !== null ? `, unique ID ${entry.udf_recovery.unique_id}` : ""}`} mono />
+      )}
+      {entry.owner ? (
+        <>
+          <Prop name="Owner" value={`${printable(entry.owner.user ?? "no name")} (uid ${entry.owner.uid}), group ${printable(entry.owner.group ?? "no name")} (gid ${entry.owner.gid})`} />
+          <Prop name="Permissions" value={`${entry.owner.permissions} (${entry.owner.mode})`} mono />
+          <Prop name="Links" value={entry.owner.links} mono />
+          {entry.owner.dtime && <Prop name="Inode deleted" value={formatTimeFull(entry.owner.dtime, 0)} mono />}
+        </>
+      ) : (
+        entry.unix_owner && <Prop name="Owner" value={`uid ${entry.unix_owner.uid}, gid ${entry.unix_owner.gid}`} />
       )}
       {entry.ntfs_recovery && (
         <Prop

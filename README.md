@@ -124,7 +124,7 @@ cdexp aws open snap-0a1b2c3d4e5f60718 --name app01 --profile case42
 cdexp aws open app01-data --snapshot --name app01-data  # snapshot a volume first (writes to AWS)
 cdexp aws preserve app01 --sha256 --lock-days 365        # evidence copy in your account, verified, locked
 cdexp aws close app01-data --delete-snapshot            # forget it, and delete the snapshot cdexp made
-cdexp add app01 'ebs://snap-0a1b2c3d4e5f60718?region=eu-west-1&profile=case42'   # or by hand
+cdexp add app01 "ebs://snap-0a1b2c3d4e5f60718?region=eu-west-1&profile=case42"   # or by hand
 ```
 
 As on Azure, a volume is never read directly: `--snapshot` is required before anything is created,
@@ -195,9 +195,9 @@ sectors, mode 1 or mode 2 form 1, recognized from the sector sync patterns), or 
 descriptor for multi-track discs, as `optical:DATA+DESCRIPTOR[#TRACK]`:
 
 ```sh
-cdexp add game 'optical:game.bin+game.cue'          # saved names, URLs (each blob its own SAS) or paths
-cdexp add disc 'optical:disc.mdf+disc.mds'
-cdexp add clone 'optical:disc.img+disc.ccd'           # CloneCD; a Nero .nrg opens on its own
+cdexp add game "optical:game.bin+game.cue"          # saved names, URLs (each blob its own SAS) or paths
+cdexp add disc "optical:disc.mdf+disc.mds"
+cdexp add clone "optical:disc.img+disc.ccd"           # CloneCD; a Nero .nrg opens on its own
 ```
 
 Apple disk images (DMG) work the same way: the chunk tables are read from the end of the file and only
@@ -261,7 +261,7 @@ its log: they are replayed in memory, as the specification requires, and the ima
 
 ```sh
 cdexp info vm.vhdx                                    # parents beside it are found
-cdexp add vm 'chain:checkpoint.avhdx+vm.vhdx'         # or give the chain, child first
+cdexp add vm "chain:checkpoint.avhdx+vm.vhdx"         # or give the chain, child first
 cdexp info shared.vhds                                # a Hyper-V VHD Set: the .avhdx it names, beside it
 ```
 
@@ -384,8 +384,8 @@ A disk image inside an archive, or an archive inside a disk, opens with
 reads it, then opened like any image (VHD, VHDX, DMG and a one-segment E01 unwrapped, archives browsed):
 
 ```sh
-cdexp info 'inner:evidence.zip#/images/web01.vhdx'
-cdexp ls 'inner:web01#1:/Users/bob/Downloads/loot.7z' /
+cdexp info "inner:evidence.zip#/images/web01.vhdx"
+cdexp ls "inner:web01#1:/Users/bob/Downloads/loot.7z" /
 ```
 
 To get an Azure SAS URL by hand:
@@ -508,10 +508,10 @@ have no wheel there, and what they add: `aws login` credentials, Apple's fast LZ
 decoded in Python, slower), saved gzip seek points and a bundled libpq ([docs/platforms.md](docs/platforms.md)).
 
 ```sh
-cdexp add web01 @disk.sas                 # save the URL under a short name (file mode 0600)
+cdexp add web01 "@disk.sas"               # save the URL under a short name (file mode 0600)
 cdexp info web01                          # VHD footer, partitions, filesystems, written ranges
 cdexp ls web01 /Windows/System32/config -l
-cdexp find web01 '*.evtx'
+cdexp find web01 "*.evtx"
 cdexp tree web01 /Users -d 2
 cdexp cat web01 /Windows/System32/drivers/etc/hosts
 cdexp stat web01 /Users/alice/Downloads/invoice.pdf  # all timestamps, MFT reference, streams
@@ -531,7 +531,7 @@ directory no longer exists are listed under `/$Orphan`.
 
 Several entries can share a path (a deleted file and its live replacement, or orphans with the
 same name). Commands then use the live entry and print a note listing the others. Any entry can
-be addressed by its MFT segment or inode number as `@N` (for example, `cdexp stat web01 @115912`).
+be addressed by its MFT segment or inode number as `@N` (for example, `cdexp stat web01 "@115912"`; the quotes are for PowerShell, which reads a bare `@...` as its own syntax).
 NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat PATH:STREAM`.
 
 ### Graphical browser
@@ -754,6 +754,7 @@ listed here.
 | [libyal libscca](https://github.com/libyal/libscca) documentation by Joachim Metz | The Prefetch format, which the ported parser was corrected against | Documentation |
 | [libyal dtformats](https://github.com/libyal/dtformats) by Joachim Metz ("Jump lists format"); Eric Zimmerman's [AppIDs.txt](https://github.com/EricZimmerman/JumpList); Hexacorn's ["JumpLists file names and AppID calculator"](https://www.hexacorn.com/blog/2013/04/30/jumplists-file-names-and-appid-calculator/) (Adam) | The DestList layout; the names of common jump list AppIDs; the AppID's CRC-64 polynomial and folder normalization | Documentation; the AppID table |
 | [libyal libevt](https://github.com/libyal/libevt) documentation by Joachim Metz ("Windows Event Log (EVT) format"); Microsoft's `EVENTLOGRECORD` documentation | The `.evt` layout `evtx` reads for Windows NT to XP (written from those descriptions, then checked against dissect.eventlog on the CFReDS Hacking Case's logs) | Documentation |
+| [libyal libevtx](https://github.com/libyal/libevtx) documentation by Joachim Metz ("Windows XML Event Log (EVTX) format"); Microsoft's MS-EVEN6 | The templates, names and values of an `.evtx` record's binary XML (`binxml.py`), and the test logs' writer, checked against Windows' own `wevtutil` | Documentation |
 | [libyal libmsiecf](https://github.com/libyal/libmsiecf) documentation by Joachim Metz ("MSIE Cache File (index.dat) format") | The `index.dat` record layout `browser-history` reads (written from what that documentation describes, then checked byte by byte against the CFReDS Hacking Case's files) | Documentation |
 | Adobe's [PDF Reference](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf) (the text ISO 32000-1 was made from) and its XMP specification | The document information dictionary, object streams, incremental updates and the XMP packet `doc-meta` reads from PDFs | Documentation |
 | [poppler](https://poppler.freedesktop.org/)'s `pdfinfo` | The independent reader `doc-meta`'s PDF metadata was checked against (titles, authors, tools, dates and page counts of five PDFs) | Verification |

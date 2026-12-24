@@ -197,6 +197,47 @@ def test_sparse_tar_reads_holes_as_zeros(tmp_path):
     assert data[:5] == b"start" and data[-3:] == b"end" and not data[5:-3].strip(b"\0")
 
 
+def test_tar_hard_links_have_the_contents_extraction_gives(tmp_path):
+    """The member stored last at that path before the link, through a link to a link, "./b" being "b" (tar -x of
+    these members on macOS gave the same). The first member of the name was read, with the last one's size."""
+    import tarfile
+
+    path = tmp_path / "links.tar"
+    with tarfile.open(path, "w") as tar:
+        def add(name, data=None, link=None):
+            info = tarfile.TarInfo(name)
+            if link is None:
+                info.size = len(data)
+            else:
+                info.type, info.linkname = tarfile.LNKTYPE, link
+            tar.addfile(info, io.BytesIO(data or b""))
+
+        add("l0", link="late")
+        add("a", b"the first copy")
+        add("l1", link="a")
+        add("a", b"second")
+        add("l2", link="a")
+        add("a", b"third, the longest copy")
+        add("l3", link="l2")
+        add("./b", b"bee")
+        add("l4", link="b")
+        add("l5", link="/b")
+        add("a", link="b")
+        add("l6", link="a")
+        add("late", b"late")
+        add("self", link="self")
+    fs = open_archive(_open(path))
+    found = {m.path: m for m in fs.entries()}
+    want = {"/l1": b"the first copy", "/l2": b"second", "/l3": b"second", "/l4": b"bee", "/l5": b"bee", "/a": b"bee",
+            "/l6": b"bee", "/l0": b"late"}
+    assert {p: (found[p].size, _read(fs, found[p])) for p in want} == {p: (len(d), d) for p, d in want.items()}
+    assert "stored after it" in found["/l0"].info["note"] and "note" not in found["/l1"].info
+    with pytest.raises(ArchiveError, match="not in the archive"):
+        fs.open(found["/self"])
+    fresh = open_archive(_open(path))                   # one member read by its ref, with no list yet
+    assert _read(fresh, fresh.entry(found["/l3"].ref)) == b"second"
+
+
 def test_7z_crcs_and_methods():
     seen = set()
     for name in ("solid.7z", "nonsolid.7z", "deflate.7z", "copy.7z", "bcj-lzma.7z"):
@@ -224,13 +265,15 @@ def test_hostile_counts_and_damage():
     archive = b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(start)) + start + header
     with pytest.raises(ArchiveError):
         open_archive(io.BytesIO(archive)).entries()
-    # a zip cut short: the end record is gone
-    with pytest.raises(ArchiveError, match="central directory"):
-        open_archive(io.BytesIO((HERE / "basic.zip").read_bytes()[:-30]), "zip")
-    # a gzip stream cut short: reading says so
+    # a zip cut short: the end record is gone, and what is left of its directory is read
+    whole = open_archive(io.BytesIO((HERE / "basic.zip").read_bytes()), "zip")
+    fs = open_archive(io.BytesIO((HERE / "basic.zip").read_bytes()[:-30]), "zip")
+    assert sorted(m.stored for m in fs.members()) == sorted(m.stored for m in whole.members())
+    assert "the end of the archive is missing" in fs.problems[0]
+    # a gzip stream cut short: read as far as it goes, and marked
     fs = open_archive(io.BytesIO((HERE / "notes.txt.gz").read_bytes()[:-500]))
-    with pytest.raises(ArchiveError):
-        fs.entries()
+    member, = fs.entries()
+    assert "ends before its end mark" in member.info["cut"] and "cut short" in fs.problems[0]
 
 
 def test_decompressed_keeps_zlib_states(tmp_path):

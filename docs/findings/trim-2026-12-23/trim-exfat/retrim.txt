@@ -1,0 +1,4 @@
+Invoking retrim on trim-exfat (C:\Users\USER\cdx64-runs\ntfs-vs-win\mnt\trim-exfat)...
+
+This volume cannot be optimized.
+Activity ID: {f612204e-92d0-0001-b322-12f6d092dd01}

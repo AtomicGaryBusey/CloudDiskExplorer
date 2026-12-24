@@ -10,13 +10,17 @@ import datetime
 import io
 import json
 import struct
+import subprocess
+import sys
+import time
 import types
 import zlib
 from pathlib import Path
 
 import pytest
 
-from cdexp import cli, evtx, files, ops
+import evtxwriter as made
+from cdexp import binxml, cli, evtx, files, ops
 from cdexp.index import Index
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -121,6 +125,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
         (f"{LOGS}/Sub/Other.EVTX", 5, 5), (f"{LOGS}/TestLogX.evtx", 5, 5)]
     assert result.summary["events"][0]["provider"] == "TestAppX" and sum(
         e["records"] for e in result.summary["events"]) == 10
+    assert any("times are UTC, to the 100 ns an .evtx holds" in n for n in result.notes)     # as the next line shows
     first = rows[0]
     assert first["time_created"] == "2021-07-22T15:44:21.4167183Z" and first["provider"] == "TestAppX"
     assert first["data"] == '{"Data":["Test log message, information"]}'      # compact JSON
@@ -960,3 +965,597 @@ def test_random_damage_gives_only_records_of_the_log_and_ends(seed):
             data[at + 24] = rnd.choice((0xEE, data[at + 24]))
         records, _ = _read(bytes(data))
         assert len(records) <= 20 and {repr(r.data) for r in records} <= {repr(t.data) for t in _read(good)[0]}
+
+
+def _event_data(*values, log=None):
+    """A log (or one more record of `log`) whose EventData holds `values`, (name, type, bytes) each."""
+    log = log or made.Log()
+    log.add([("EventData", [], [made.data(name, made.sub(made.FIRST + n, kind)) for n, (name, kind, _) in
+                                enumerate(values)])], [(kind, raw) for _, kind, raw in values])
+    return log
+
+
+def _windows_events(tmp_path, log: bytes) -> list[str]:
+    """Each event of a log as Windows itself reads it, as XML."""
+    path = tmp_path / "made.evtx"
+    path.write_bytes(log)
+    out = subprocess.run(["wevtutil", "qe", str(path), "/lf:true", "/f:xml", "/uni:true"], capture_output=True,
+                         check=True).stdout.decode("utf-16-le")
+    return [part + "</Event>" for part in out.split("</Event>")[:-1]]
+
+
+GUIDS = (("Id", made.GUID, bytes(range(16))),
+         ("Ids", made.ARRAY | made.GUID, bytes(range(16)) + bytes(range(16, 32))))
+
+
+def test_a_guid_is_read_in_its_own_byte_order():
+    """A GUID's first three parts are little-endian: dissect.eventlog read its 16 bytes in order, so every GUID of an
+    event's data (5,322 values in 100 logs of a Windows 11 machine) was another GUID than the one Windows shows."""
+    records, problems = _read(_event_data(*GUIDS).bytes())
+    assert problems == [] and records[0].data == {
+        "Id": "{03020100-0504-0706-0809-0A0B0C0D0E0F}",
+        "Ids": ["{03020100-0504-0706-0809-0A0B0C0D0E0F}", "{13121110-1514-1716-1819-1A1B1C1D1E1F}"]}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
+def test_windows_reads_the_same_guids(tmp_path):
+    log = _event_data(*GUIDS).bytes()
+    shown = _windows_events(tmp_path, log)[0].upper()
+    data = _read(log)[0][0].data
+    assert all(f">{guid}<" in shown for guid in [data["Id"], *data["Ids"]])
+
+
+def test_an_ansi_string_is_text_and_binary_data_is_hex():
+    """dissect.eventlog gives an ANSI string and binary data both as bytes, and cdexp showed both as hex, except a
+    string that looked like hex: a program's name in an event was a row of digits."""
+    records, problems = _read(_event_data(
+        ("Text", made.ANSI, b"services.exe\0"), ("Hex", made.ANSI, b"cafe"), ("Empty", made.ANSI, b""),
+        ("Utf8", made.ANSI, "caf\u00e9".encode()), ("Cp1252", made.ANSI, b"caf\xe9 \x80 \x81"),
+        ("Several", made.ARRAY | made.ANSI, b"a\0bc\0"),
+        ("Raw", made.BINARY, b"cafe"), ("None", made.BINARY, b""), ("Bytes", made.BINARY, b"\x00\xAB")).bytes())
+    assert len(problems) == 1 and problems[0].startswith(f"1 {evtx.CODE_PAGE_NOTE}")
+    assert not evtx.read_in_part(problems)              # nothing is missing
+    assert records[0].data == {
+        "Text": "services.exe", "Hex": "cafe", "Empty": "", "Utf8": "caf\u00e9", "Cp1252": "caf\u00e9 \u20ac \x81",
+        "Several": ["a", "bc"], "Raw": "63616665", "None": "", "Bytes": "00ab"}
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the process's time zone cannot be set on Windows")
+def test_a_systemtime_does_not_depend_on_the_examiners_time_zone(monkeypatch):
+    log = _event_data(("At", made.SYSTEMTIME, struct.pack("<8H", 2024, 7, 1, 1, 13, 14, 15, 16))).bytes()
+    for zone in ("UTC0", "PST8PDT", "IST-5:30"):
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+        try:
+            assert _read(log)[0][0].data == {"At": "2024-07-01T13:14:15.0160000Z"}
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+
+
+def test_a_systemtime_is_its_own_fields():
+    """It was taken for the examiner's local time and moved to UTC: 8 hours late on a machine in Pacific time (44 of
+    44 in one log). A date that is none lost the chunk's later records."""
+    def st(*fields):
+        return struct.pack("<8H", *fields)
+
+    log = _event_data(("At", made.SYSTEMTIME, st(2024, 7, 1, 1, 13, 14, 15, 16)),
+                      ("Two", made.ARRAY | made.SYSTEMTIME, st(1999, 12, 5, 31, 23, 59, 59, 999) + st(*[1] * 8)),
+                      ("Zero", made.SYSTEMTIME, bytes(16)), ("Month13", made.SYSTEMTIME, st(2023, 13, 0, 30, 25, 61, 61, 1000)))
+    records, problems = _read(_event_data(("After", *made.u32(5)), log=log).bytes())
+    assert problems == [] and [r.data for r in records] == [
+        {"At": "2024-07-01T13:14:15.0160000Z",
+         "Two": ["1999-12-31T23:59:59.9990000Z", "0001-01-01T01:01:01.0010000Z"],
+         "Zero": "0000-00-00T00:00:00.0000000Z", "Month13": "2023-13-30T25:61:61.10000000Z"}, {"After": 5}]
+
+
+def test_sids_booleans_and_floats_as_windows_reads_them():
+    """A SID's authority was its last byte alone, an array of BOOLs had four values for each, and a float that is no
+    number made `data` no JSON."""
+    def sid(authority, *parts):
+        return bytes([1, len(parts)]) + authority.to_bytes(6, "big") + struct.pack(f"<{len(parts)}I", *parts)
+
+    record = _read(_event_data(
+        ("Sid", made.SID, sid(5, 21, 1, 2, 3, 500)), ("Authority", made.SID, sid(300, 7)),
+        ("Large", made.SID, sid(0x010203040506, 1)),
+        ("Sids", made.ARRAY | made.SID, sid(5, 18) + sid(300, 1, 2)),
+        ("Yes", made.BOOL, struct.pack("<I", 1)), ("High", made.BOOL, struct.pack("<I", 256)),
+        ("Bools", made.ARRAY | made.BOOL, struct.pack("<3I", 1, 0, 1)),
+        ("Nan", made.DOUBLE, struct.pack("<d", float("nan"))), ("Inf", made.FLOAT, struct.pack("<f", float("-inf"))),
+        ("Half", made.FLOAT, struct.pack("<f", 0.5))).bytes())[0][0]
+    assert record.data == {
+        "Sid": "S-1-5-21-1-2-3-500", "Authority": "S-1-300-7", "Large": "S-1-0x10203040506-1",
+        "Sids": ["S-1-5-18", "S-1-300-1-2"], "Yes": 1, "High": 256, "Bools": [1, 0, 1], "Nan": "nan", "Inf": "-inf",
+        "Half": 0.5}
+    json.dumps(record.data, allow_nan=False)
+
+
+def _numbered(count, log=None):
+    """A log (or `count` more records in `log`) of records that each hold their own number, and where each starts."""
+    log, starts = log or made.Log(), []
+    for _ in range(count):
+        if not log.chunks:
+            log.new_chunk()
+        starts.append(len(log.chunks[-1]))
+        _event_data(("N", *made.u32(log.next)), log=log)
+    return log, starts
+
+
+def test_a_record_that_cannot_be_decoded_loses_no_other():
+    """dissect.eventlog stops a chunk at the first record it cannot decode: the later ones were lost, and the note
+    did not say how many."""
+    log, starts = _numbered(9)
+    for n in (3, 5):
+        log.chunks[0][starts[n - 1] + 24 + 4] = 0x1F          # no such token, where the template's would be
+    records, problems = _read(log.bytes())
+    assert [(r.record, r.number, r.data) for r in records] == [(n, n, {"N": n}) for n in (1, 2, 4, 6, 7, 8, 9)]
+    assert len(problems) == 1 and evtx.UNDECODED_MARK in problems[0] and \
+        "2 not decoded in this one 64 KiB chunk (record header number 3, 5)" in problems[0]
+
+
+@pytest.mark.parametrize("field", [0, 4, -4], ids=["signature", "size", "closing size"])
+def test_a_damaged_record_header_loses_no_other(field):
+    log, starts = _numbered(9)
+    at = starts[4] if field >= 0 else starts[5]
+    log.chunks[0][at + field] ^= 0xFF
+    records, problems = _read(log.bytes())
+    assert [r.record for r in records] == [1, 2, 3, 4, 6, 7, 8, 9]
+    assert problems == [f"chunk 0 (offset 4096): no whole record in bytes {starts[4]} to {starts[5]} of it, inside its "
+                        f"records: what was there is lost",
+                        "chunk 0 (offset 4096): its header counts records 1 to 9, and 1 of them are not read: 5"]
+
+
+def test_a_record_whose_header_is_damaged_does_not_take_the_ones_after_it():
+    """Nor are those read that use its template or names, as with a record that cannot be decoded."""
+    good = WINDOWS_LOG.read_bytes()
+    truth, _ = _read(good)
+    given = []
+    for n, (at, _size) in enumerate(_record_places(good), 1):
+        data = bytearray(good)
+        data[at + 5] ^= 0xFF                # its size
+        records, problems = _read(bytes(data))
+        assert {(r.record, repr(r.data)) for r in records} <= {(t.record, repr(t.data)) for t in truth}
+        assert any(f"{20 - len(records)} of them are not read: " in p for p in problems)
+        given.append(len(records))
+    assert given == [0, 19, 19, 15] + [19] * 16
+
+
+def test_what_a_cut_or_overwritten_chunk_lost_is_counted():
+    log, starts = _numbered(9)
+    whole = log.bytes()
+    records, problems = _read(whole[:4096 + starts[6] + 50])
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 6]
+    assert "its header counts records 1 to 9, and 3 of them are not read: 7, 8, 9" in problems[-1]
+    log.chunks[0][starts[2]:starts[7]] = bytes(starts[7] - starts[2])
+    records, problems = _read(log.bytes())
+    assert [r.record for r in records] == [1, 2, 8, 9]
+    assert "and 5 of them are not read: 3, 4, 5, 6, 7" in problems[-1]
+
+
+def test_a_chunk_of_any_bytes_does_not_raise():
+    import random
+
+    rng = random.Random(1223)
+    whole = _numbered(12, _event_data(*GUIDS, ("S", made.ARRAY | made.ANSI, b"a\0b\0")))[0].bytes()
+    used = 4096 + 512 + sum(len(c) - 512 for c in _numbered(12)[0].chunks)
+    for _ in range(300):
+        bad = bytearray(whole)
+        for _ in range(rng.choice((1, 3, 40))):
+            bad[rng.randrange(4096 + 512, used)] = rng.randrange(256)
+        records, problems = _read(bytes(bad))
+        assert len(records) == 13 or problems
+        json.dumps([r.data for r in records])
+
+
+def test_an_events_own_value_named_as_a_system_field_is_kept():
+    """An event's own Version, Task, EventID or Level was renamed Version_1 and so on, and one whose name began with
+    Security_, Provider_, Execution_, Correlation_ or TimeCreated_ was left out of `data`, with no note."""
+    names = ["Version", "Task", "EventID", "Level", "Computer", "Security_ID", "Provider_Name", "Execution_Time",
+             "Correlation_Id", "TimeCreated_SystemTime"]
+    records, problems = _read(_event_data(*((name, *made.u32(100 + n)) for n, name in enumerate(names))).bytes())
+    assert problems == [] and records[0].data == {name: 100 + n for n, name in enumerate(names)}
+    assert (records[0].event_id, records[0].level, records[0].provider, records[0].computer, records[0].record) == (
+        7, 4, "cdexp-made", "MADE-PC", 1)
+
+
+def test_values_of_one_name_are_all_kept():
+    records, problems = _read(_event_data(
+        *((name, *made.u32(n)) for n, name in enumerate(["a", "a_1", "a", "a_1", "a"]))).bytes())
+    assert problems == [] and records[0].data == {"a": 0, "a_1": 1, "a_2": 2, "a_1_1": 3, "a_3": 4}
+
+
+def test_names_in_user_data_are_paths():
+    log = made.Log()
+    value = [made.sub(made.FIRST + n, made.UINT32) for n in range(4)]
+    log.add([("UserData", [], [("Ev", [("kind", value[0])], [
+        ("P", [], [value[1]]), ("P", [], [value[2]]), ("Q", [("n", "1")], [("R", [], [value[3]])]), ("Lit", [], ["x"])])]),
+             ("System", [], [("Level", [], ["2"])])], [made.u32(n) for n in range(4)])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].level == 4 and records[0].data == {
+        "Ev_P": 1, "Ev_P_1": 2, "Ev_Q_R": 3, "Q_n": "1", "Ev_Lit": "x", "Ev_kind": 0, "Level": "2"}
+
+
+def _shared(*given):
+    """Records of one template, whose EventData is <Data Name="a">value 4</Data><Data Name="b">value 5</Data>."""
+    log = made.Log()
+    for values in given:
+        log.add([("EventData", [], [made.data("a", made.sub(4, made.UINT32)), made.data("b", made.sub(5, made.UINT32))])],
+                values, template="t")
+    return log
+
+
+def test_each_record_of_a_template_has_its_own_values():
+    """dissect.eventlog keeps one place for a template's values, whichever record they are of: a value a record does
+    not have was the one of the record before it."""
+    null = (made.UINT32, None)
+    records, problems = _read(_shared([made.u32(1), made.u32(2)], [null, made.u32(4)], [made.u32(5)]).bytes())
+    assert [r.data for r in records] == [{"a": 1, "b": 2}, {"b": 4}]     # Windows, too, does not give the third
+    assert len(problems) == 1 and "(record header number 3)" in problems[0]
+
+
+def test_a_value_a_template_uses_twice_is_given_twice():
+    log = made.Log()
+    log.add([("EventData", [], [made.data(name, made.sub(4, made.UINT32)) for name in "ab"])], [made.u32(9)])
+    assert _read(log.bytes())[0][0].data == {"a": 9, "b": 9}
+
+
+def test_a_template_is_read_where_the_record_says():
+    """The record a template was first written in may be one that cannot be read: where the chunk passes its checksum,
+    so that it is as it was written, the later ones that use the template are read all the same."""
+    log = _shared(*[[made.u32(n), made.u32(n)] for n in (1, 2, 3)])
+    log.chunks[0][512 + 4] ^= 0xFF                      # the first record's size
+    records, problems = _read(log.bytes())
+    assert [r.data for r in records] == [{"a": 2, "b": 2}, {"a": 3, "b": 3}] and "are not read: 1" in problems[-1]
+    log = _shared(*[[made.u32(n), made.u32(n)] for n in (1, 2)])
+    log.chunks[0][512 + 24 + 14 + 4] ^= 0xFF           # the template's GUID: it is not the one the records name
+    records, problems = _read(log.bytes())
+    assert records == [] and "2 not decoded" in problems[0]
+
+
+def test_every_element_of_a_value_that_is_xml_is_read():
+    """An event's second part, RenderingInfo (its message as text), was left out."""
+    log = made.Log()
+    log.add([made.sub(4, made.BINXML)], [(made.BINXML, [
+        ("EventData", [], [made.data("a", "x")]),
+        ("RenderingInfo", [("Culture", "en-US")], [("Message", [], ["It began"]), ("Level", [], ["Info"])])])])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].level == 4 and records[0].data == {
+        "a": "x", "RenderingInfo_Message": "It began", "RenderingInfo_Level": "Info", "RenderingInfo_Culture": "en-US"}
+
+
+def test_a_value_that_cannot_be_read_moves_no_other():
+    """A value of a type dissect.eventlog does not know was not passed over, so each value after it was read from the
+    wrong place; an array of nulls never ended; half a surrogate pair, too few bytes, or a time past the year 9999
+    ("never" is often written as the largest) lost the chunk's later records."""
+    log = _event_data(("Handle", 0x20, bytes(8)), ("Nulls", made.ARRAY, b"\1\2"), ("Short", made.UINT32, b"\1\2"),
+                      ("Odd", made.STRING, b"a\0b"), ("Xml", made.EVTXML, "<x/>".encode("utf-16-le")),
+                      ("Half", *made.text("x\ud800y")), ("Never", made.FILETIME, struct.pack("<Q", 2 ** 63 - 1)),
+                      ("NoNumber", made.UINT32, b""), ("After", *made.u32(5)))
+    records, problems = _read(_numbered(1, log)[0].bytes())
+    assert records[0].data == {
+        "Handle": "<not read: type 0x20, bytes 0000000000000000>", "Nulls": "<not read: type 0x80, bytes 0102>",
+        "Short": "<not read: type 0x08, bytes 0102>", "Odd": "<not read: type 0x01, bytes 610062>", "Xml": "<x/>",
+        "Half": "x\\uD800y", "Never": f"past the year 9999: FILETIME {2 ** 63 - 1}", "After": 5}
+    assert records[1].data == {"N": 2}
+    assert len(problems) == 1 and "4 value(s) could not be read as their type" in problems[0]
+    json.dumps(records[0].data, ensure_ascii=False).encode()
+
+
+def test_templates_in_templates_do_not_multiply_without_end():
+    """Each level uses the one below twice: 60 levels in one record of a few KiB would be 2^60 values."""
+    value = made.u32(1)
+    for level in range(60):
+        use = made.sub(0, value[0])
+        value = made.BINXML, (("Data", [("Name", "a")], [("X", [], [use]), ("Y", [], [use])]), [value], f"level{level}")
+    log = made.Log()
+    log.add([("EventData", [], [made.sub(4, made.BINXML)])], [value])
+    records, problems = _read(_numbered(2, log)[0].bytes())
+    assert [r.data for r in records] == [{"N": 2}, {"N": 3}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
+
+
+@pytest.mark.parametrize("kind, raw, given", [
+    (made.STRING, "2024-01-02".encode("utf-16-le"), "2024-01-02"), (made.UINT64, struct.pack("<Q", 5), 5),
+    (made.FILETIME, struct.pack("<Q", 2 ** 63 - 1), f"past the year 9999: FILETIME {2 ** 63 - 1}")])
+def test_a_record_whose_time_is_no_filetime_is_given_with_it(monkeypatch, kind, raw, given):
+    """One with another type of time was not listed, and one past the year 9999 had no time and no word of why."""
+    system = made._system()
+    system[2][7] = ("TimeCreated", [("SystemTime", made.sub(4, kind))], [])
+    log = made.Log()
+    with monkeypatch.context() as patched:
+        patched.setattr(made, "_system", lambda: system)
+        log.add([("EventData", [], [made.data("a", "x")])], [(kind, raw)])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].time_created is None and records[0].record == 1
+    assert records[0].data == {"a": "x", "TimeCreated_SystemTime": given}
+
+
+def _calls(monkeypatch, owner, name):
+    """How often `name` is called, as a list of one number."""
+    count, real = [0], getattr(owner, name)
+
+    def counted(*args, **kwargs):
+        count[0] += 1
+        return real(*args, **kwargs)
+    monkeypatch.setattr(owner, name, counted)
+    return count
+
+
+def test_records_that_are_each_too_much_do_not_add_up(monkeypatch):
+    """A record that failed for its size was not counted against its chunk: each of a chunk's hundreds of records
+    could go through 50,000 values first."""
+    value = made.u32(1)
+    for level in range(20):
+        use = made.sub(0, value[0])
+        value = made.BINXML, (("Data", [("Name", "a")], [("X", [], [use]), ("Y", [], [use])]), [value], f"level{level}")
+    log = made.Log()
+    while not log.chunks or len(log.chunks[0]) < 62_000:
+        log.add([("EventData", [], [made.sub(4, made.BINXML)])], [value], template="t")
+    visited = _calls(monkeypatch, evtx, "_collect")
+    records, problems = _read(log.bytes())
+    assert records == [] and f"{log.next - 1} not decoded" in problems[0] and log.next > 60
+    assert visited[0] < binxml.MAX_CHUNK_NODES + 100 * log.next
+
+
+def test_a_long_name_used_over_and_over_has_a_limit():
+    """An element's name goes in the name of each value below it: 60 KB of names within names came to 120 MB."""
+    long = "N" * 20_000
+    element = (long, [], [(long, [], ["v"]) for _ in range(300)])
+    for _ in range(20):
+        element = (long, [], [element])
+    log = made.Log()
+    log.add([("EventData", [], [element])], [])
+    records, problems = _read(_numbered(1, log)[0].bytes())
+    assert [r.data for r in records] == [{"N": 2}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
+
+
+@pytest.mark.parametrize("kind, raw", [(made.STRING, b"a\0" * 20_000), (made.ARRAY | made.INT8, b"a" * 40_000)],
+                         ids=["text", "array"])
+def test_a_long_value_used_over_and_over_has_a_limit(kind, raw):
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", made.sub(4, kind)) for _ in range(300)])], [(kind, raw)])
+    records, problems = _read(_numbered(1, log)[0].bytes())
+    assert [r.data for r in records] == [{"N": 2}] and "1 not decoded in this one 64 KiB chunk (record header number 1)" in problems[0]
+
+
+def test_a_template_that_cannot_be_read_is_tried_once(monkeypatch):
+    """Each record that used it read it again up to its fault: a minute and more for one 64 KiB chunk."""
+    log = made.Log()
+    while not log.chunks or len(log.chunks[0]) < 60_000:
+        log.add([("EventData", [], [("b", [], ["c"]) for _ in range(1000)])], [], template="t")
+    log.chunks[0][log.chunks[0].rindex(b"\x05\x01\x01\x00c\0")] = 0x1F
+    read = _calls(monkeypatch, binxml.Reader, "read_token")
+    records, problems = _read(log.bytes())
+    assert records == [] and f"{log.next - 1} not decoded" in problems[0] and log.next > 100
+    assert read[0] < 5000
+
+
+def test_overlapping_names_and_tokens_have_a_limit(monkeypatch):
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", "x")])], [])
+    log = _numbered(3, log)[0].bytes()
+    assert len(_read(log)[0]) == 4
+    for limit, value in (("MAX_NAMES", 150), ("MAX_TOKENS", 150), ("MAX_NODES", 20), ("MAX_CHUNK_NODES", 60),
+                         ("MAX_TEXT", 100), ("MAX_CHUNK_TEXT", 600)):
+        with monkeypatch.context() as patched:
+            patched.setattr(binxml, limit, value)
+            records, problems = _read(log)
+            assert len(records) < 4 and evtx.UNDECODED_MARK in problems[0]
+
+
+def test_a_text_with_an_entity_in_it_is_one_value():
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", "x ", ("entity", "amp"), " y", ("char", 0x263A))])], [])
+    records, problems = _read(log.bytes())
+    assert problems == [] and records[0].data == {"a": "x & y\u263a"}
+
+
+def _content(*content, attribute=None):
+    """The data of an event with <X k=attribute><Data Name="a">content</Data><After>1</After></X>, and the notes."""
+    log = made.Log()
+    log.add([("UserData", [], [("X", [("k", attribute)] if attribute is not None else [],
+                                [made.data("a", *content), ("After", [], ["1"])])])], [made.u32(5)])
+    records, problems = _read(log.bytes())
+    return [r.data for r in records], problems
+
+
+def test_text_with_values_cdata_and_instructions_in_it_is_read():
+    """Windows reads each of these; a text that a value follows, CDATA, a processing instruction or an attribute of
+    more than one part lost the record."""
+    five = made.sub(4, made.UINT32)
+    for content, given in (([("more", "x "), five, " y"], {"a": "x ", "a_1": 5, "a_2": " y"}),
+                           (["p", ("cdata", "<x>&"), "q"], {"a": "p<x>&q"}),
+                           ([("pi", "tgt", "body"), "2"], {"X_Data_?tgt": "body", "a": "2"})):
+        assert _content(*content) == ([{**given, "X_After": "1"}], [])
+    for attribute, given in ((["x ", ("entity", "amp"), "y"], {"X_k": "x &y"}), ([], {"X_k": ""}),
+                             ([("more", "x "), five], {"X_k": "x ", "X_k_1": 5})):
+        assert _content("2", attribute=attribute) == ([{"a": "2", "X_After": "1", **given}], [])
+
+
+@pytest.mark.parametrize("token", [0, 2, 3, 15], ids=["end", "close", "close empty", "fragment"])
+def test_a_token_out_of_its_place_is_not_a_value(token):
+    """The number of a closing token inside an element was given as one of the event's values ("a": 2)."""
+    log = made.Log()
+    log.add([("EventData", [], [made.data("a", "\u0101")])], [])
+    at = log.chunks[0].index(b"\x05\x01\x01\x00\x01\x01\x04")
+    log.chunks[0][at:at + 6] = bytes([token]) * 6
+    records, problems = _read(log.bytes())
+    assert records == [] and evtx.UNDECODED_MARK in problems[0]
+
+
+def test_xml_in_an_attribute_is_not_a_value():
+    """It was written as Python shows it, for some with an address in memory, which differs from run to run."""
+    log = made.Log()
+    log.add([("EventData", [("k", made.sub(4, made.BINXML))], [])], [(made.BINXML, [("X", [], ["q"])])])
+    records, problems = _read(log.bytes())
+    assert records == [] and evtx.UNDECODED_MARK in problems[0]
+    records, problems = _content("2", attribute=[("X", [], ["q"])])         # an element written there itself
+    assert records == [] and evtx.UNDECODED_MARK in problems[0]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
+def test_windows_reads_the_same_values(tmp_path):
+    """One record for each kind of value, as text the way Windows writes it."""
+    import re
+
+    log = made.Log()
+    for kind, raw in ((made.INT8, b"\xff"), (made.UINT8, b"\xff"), (made.INT16, b"\xfb\xff"), (made.INT64, b"\xff" * 8),
+                      (made.UINT64, b"\xff" * 8), (made.SIZET, bytes(range(8))), (made.HEX32, bytes(range(4))),
+                      (made.HEX64, bytes(8)), (made.FILETIME, struct.pack("<Q", made.WRITTEN + 1)), (made.DOUBLE, struct.pack("<d", 0.1)),
+                      (made.SYSTEMTIME, struct.pack("<8H", 2024, 2, 4, 29, 13, 14, 15, 16)), made.text("  a b "),
+                      (made.ANSI, b"ansi"), (made.SID, b"\1\1\0\0\0\0\1\x2c\7\0\0\0"),
+                      (made.ARRAY | made.STRING, "a\0\0b\0".encode("utf-16-le"))):
+        _event_data(("V", kind, raw), ("W", kind, raw), log=log)
+    shown = [re.findall("<Data Name='[VW]'>([^<]*)</Data>", event) for event in _windows_events(tmp_path, log.bytes())]
+    ours = [[str(v) for name in "VW" for v in (r.data[name] if isinstance(r.data[name], list) else [r.data[name]])]
+            for r in _read(log.bytes())[0]]
+    assert ours == shown and len(ours) == 15
+
+
+def test_what_an_earlier_use_of_a_chunk_left_is_not_the_logs_own():
+    """Windows writes a chunk over the one before it, and an exported log had that one's last records after its own:
+    they were given a second time, as live records (332 in 8 of 141 logs)."""
+    log, _ = _numbered(9)
+    log.new_chunk()
+    _numbered(3, log)
+    whole = log.bytes(under={1: bytes(log.chunks[0])})
+    records, problems = _read(whole)
+    assert [r.record for r in records] == list(range(1, 13)) and not any(r.recovered for r in records)
+    assert len(problems) == 1 and problems[0].startswith(f"6 {evtx.LEFT_NOTE}: 6 are copies of records")
+    assert not evtx.read_in_part(problems)              # nothing of the log itself is missing
+    # The same left in a log that does not have them (it wrapped, say): given, and marked. Their names and templates
+    # are in what was written over only where they say so
+    log.chunks[0][:] = log.chunks[0][:512]
+    records, problems = _read(log.bytes(under={1: bytes(_numbered(9)[0].chunks[0])}))
+    left = [r for r in records if r.left]
+    assert [r.record for r in records if not r.left] == [10, 11, 12]
+    assert left and all(r.data == {"N": r.record} and "left from an earlier use of the chunk" in r.recovered for r in left)
+    assert any(f"{len(left)} are given" in p and f"{6 - len(left)} could not" in p for p in problems)
+
+
+def test_a_name_written_over_in_what_an_earlier_use_left_is_not_given():
+    """A name has its own hash beside it: one that no longer fits is not the one the event had."""
+    old, starts = made.Log(), []
+    old.next = 50
+    for n in range(4):
+        starts.append(len(old.chunks[0]) if old.chunks else 512)
+        old.add([("EventData", [], [(f"Only{n}", [], ["v"])])], [], template="t%d" % n)
+    log = made.Log()
+    log.next = 60
+    log.add([("EventData", [], [("Only0", [], ["v"])])], [], template="t0")
+    assert len(log.bytes()) and len(log.chunks[0]) == starts[1]         # so what is left starts where its record ends
+    under = bytearray(old.chunks[0])
+    records, _ = _read(log.bytes(under={0: bytes(under)}))
+    assert [r.data for r in records] == [{"Only0": "v"}, {"Only1": "v"}, {"Only2": "v"}, {"Only3": "v"}]
+    at = under.index("Only2".encode("utf-16-le"))
+    under[at] ^= 1
+    records, problems = _read(log.bytes(under={0: bytes(under)}))
+    assert [r.data for r in records] == [{"Only0": "v"}, {"Only1": "v"}, {"Only3": "v"}]
+    assert any("1 could not be decoded (what they need was written over)" in p for p in problems)
+
+
+def test_a_record_the_chunk_header_does_not_count_yet_is_marked():
+    log, starts = _numbered(9)
+    late = bytes(log.chunks[0])
+    del log.chunks[0][starts[7]:]
+    log.next = 8
+    records, _ = _read(log.bytes(under={0: late}))
+    assert [r.record for r in records] == list(range(1, 10)) and [bool(r.recovered) for r in records] == [False] * 7 + [True] * 2
+    assert all("the chunk's header may be behind" in r.recovered for r in records[7:])
+
+
+def test_a_live_record_the_chunk_header_does_not_count_is_lost_with_a_word():
+    """One that could not be decoded was counted with what an earlier use left, "written over", as no loss."""
+    log, starts = _numbered(9)
+    log.chunks[0][starts[7] + 24 + 4] = 0x1F
+    late = bytes(log.chunks[0])
+    del log.chunks[0][starts[6]:]
+    log.next = 7
+    records, problems = _read(log.bytes(under={0: late}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 6, 7, 9]
+    assert evtx.read_in_part(problems) and "1 not decoded in this one 64 KiB chunk (record header number 8)" in problems[0]
+    assert all("the chunk's header may be behind" in r.recovered for r in records[6:])
+    # and it does not stand for one that the header counts
+    log.chunks[0][starts[2]:starts[3]] = bytes(starts[3] - starts[2])
+    records, problems = _read(log.bytes(under={0: late[:starts[2]] + bytes(starts[3] - starts[2]) + late[starts[3]:]}))
+    assert [r.record for r in records] == [1, 2, 4, 5, 6, 7, 9]
+    assert any("counts records 1 to 6, and 1 of them are not read: 3" in p for p in problems)
+
+
+def test_a_chunk_whose_header_counts_no_record_yet():
+    """Its records are the log's newest, not "left from an earlier use"."""
+    log, _ = _numbered(4)
+    log.new_chunk()
+    log, starts = _numbered(3, log)
+    late = bytearray(log.chunks[1])
+    del log.chunks[1][512:]
+    log.next = 5
+    records, problems = _read(log.bytes(under={1: bytes(late)}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 6, 7]
+    assert all(evtx.NEWER in r.recovered and evtx.EARLIER_USE not in r.recovered for r in records[4:])
+    late[starts[1] + 24 + 4] = 0x1F
+    records, problems = _read(log.bytes(under={1: bytes(late)}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, 7]
+    assert evtx.read_in_part(problems) and any("could not be decoded: record header number 6" in p for p in problems)
+
+
+def test_a_record_begun_after_a_chunks_last_that_went_to_the_next_one_is_not_given():
+    """As the next one, with its record header's number written too: it is the next chunk's first, not one more."""
+    log, starts = _numbered(4)
+    late = bytes(log.chunks[0])
+    del log.chunks[0][starts[3]:]
+    log.next = 4
+    log.new_chunk()
+    _event_data(("Other", *made.u32(7)), log=log)
+    records, problems = _read(log.bytes(under={0: late}))
+    assert [r.record for r in records] == [1, 2, 3, 4] and records[3].data == {"Other": 7}
+    assert any("1 have the time and number of a record the log has" in p for p in problems)
+
+
+def test_a_record_begun_over_an_old_ones_bytes_is_not_given():
+    """A record that did not fit in its chunk had its time and number written over an old record's there before it
+    went to the next chunk: cdexp gave the old one's message with the new one's time."""
+    old = made.Log()
+    old.next = 50
+    _, starts = _numbered(9, old)
+    log, _ = _numbered(3)
+    log.new_chunk()
+    _numbered(2, log)
+    under = bytearray(old.chunks[0])
+    records, _ = _read(log.bytes(under={0: bytes(under)}))
+    given = [r.record for r in records if r.left]
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, *given] and given == list(range(59 - len(given), 59)) and given
+    fourth = next(r for r in records if r.record == 4)
+    at = under.index(struct.pack("<Q", given[0]), starts[given[0] - 50] + 24)       # its data: the time, the number
+    struct.pack_into("<QQ", under, at - 8, fourth.time_created.ns // 100 + evtx.FILETIME_EPOCH, 4)
+    records, problems = _read(log.bytes(under={0: bytes(under)}))
+    assert [r.record for r in records] == [1, 2, 3, 4, 5, *given[1:]]
+    assert any("1 have the time and number of a record the log has" in p for p in problems)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="wevtutil is Windows' own reader")
+def test_windows_does_not_give_what_an_earlier_use_left(tmp_path):
+    log, _ = _numbered(9)
+    log.new_chunk()
+    _numbered(3, log)
+    assert len(_windows_events(tmp_path, log.bytes(under={1: bytes(log.chunks[0])}))) == 12
+
+
+@pytest.mark.parametrize("over", [bytes(evtx.CHUNK_SIZE), b"garbage!"], ids=["zeroed", "signature"])
+def test_a_chunk_the_file_header_counts_and_is_not_there_is_said(over):
+    """A chunk of zeros was passed over in silence, as one never used is; --ranges was silent for any lost chunk."""
+    log, _ = _numbered(4)
+    for _ in range(2):
+        log.new_chunk()
+        _numbered(4, log)
+    data = bytearray(log.bytes())
+    at = 4096 + 2 * evtx.CHUNK_SIZE
+    data[at:at + len(over)] = over
+    records, problems = _read(bytes(data))
+    assert [r.record for r in records] == list(range(1, 9)) and evtx.read_in_part(problems)
+    assert len(problems) == 1 and problems[0].startswith(f"chunk 2 (offset {at}): ")
+    told = []
+    row = evtx.record_range(lambda offset, length: bytes(data[offset:offset + length]), len(data), told)
+    assert row["newest_record"] == 8 and row["doubt"] == "chunk_header_missing"
+    assert len(told) == 1 and told[0].startswith("1 of the 3 chunk(s) the file header counts have no chunk header")
+    # chunks the header does not count and never used (a log's file is made larger than it needs) are no loss
+    assert _read(log.bytes() + bytes(evtx.CHUNK_SIZE))[1] == []

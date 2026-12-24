@@ -203,3 +203,22 @@ def test_with_no_log_left_the_records_still_speak(env, clean, tmp_path, monkeypa
     cli.main(["check-times", str(clean)])
     captured = capsys.readouterr()
     assert "nothing independent" not in captured.err + captured.out          # the logs were there to compare with
+
+
+def test_times_past_64_bits_are_compared_as_recorded(tmp_path):
+    """A time past 2262 is kept rounded in its column and exactly in `exact`; the checks read it rounded, so
+    9999-12-31T23:59:59, at a whole second, read as 23:59:58.999986176. On a Windows 11 volume whose dates were set
+    by SetFileTime, the $I30 check called three such files' $SI changed outside NTFS (NTFS had written both); here,
+    eight whole-second times must be seen as whole seconds."""
+    from cdexp.index import Index
+
+    index = Index(tmp_path / "i.sqlite")
+    y9999 = 253_402_300_799_000_000_000
+    index._insert([("/", None, "", "dir", 0, 5, 0, *([None] * 7)),
+                   ("/f.txt", "/", "f.txt", "file", 1, 64, 0, y9999, y9999, y9999, y9999, y9999, y9999, None, None,
+                    None, None, None, y9999, y9999)])
+    index._finish({"fs_type": "ntfs"})
+    report = timecheck.check_records(index.db, None, {})
+    assert report.coverage == {"files checked": 1, "all eight times at whole seconds": 1}
+    assert "9999-12-31T23:59:59" in report.findings[0].detail
+    index.db.close()

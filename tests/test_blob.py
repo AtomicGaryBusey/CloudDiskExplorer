@@ -341,6 +341,35 @@ def test_a_gui_job_that_read_past_a_failed_request_says_so_first():
     assert job.message.startswith("2 row(s). 1 read(s) from the disk's source failed")
 
 
+@pytest.mark.parametrize("lost", [0, 2])
+def test_a_job_that_ends_without_a_result_says_its_reads_failed(lost):
+    """An analysis that ends with "there is none" because it could not look: the job has read_failures, and its error
+    says what the answer is worth; without a failed read, neither."""
+    import time as _time
+
+    from cdexp import blob
+    from cdexp.gui.analysis import Analyses
+    from cdexp.gui.jobs import JobManager
+
+    class App:
+        jobs = JobManager()
+
+    def build(job, log):
+        for _ in range(lost):
+            blob.FAILED_REQUESTS.add()
+        raise SystemExit("this volume has no change journal")
+
+    job = App.jobs.jobs[Analyses(App())._run("Test", "test", "d", "0", build)["job"]["id"]]
+    for _ in range(200):
+        if job.status != "running":
+            break
+        _time.sleep(0.01)
+    said = json.dumps(job.to_json())
+    assert job.status == "error" and "this volume has no change journal" in said
+    assert job.meta.get("read_failures") == (lost or None) and len(job.meta.get("failed_reads", ())) <= lost
+    assert ("2 read(s) from the disk's source failed while it was looked for" in said) == bool(lost)
+
+
 def test_a_rows_read_error_does_not_name_the_source(tmp_path, monkeypatch, capsys):
     """The cdexp MCP server's eval round r1104: exif rows' notes read "not read: HTTP 500 Internal Server Error from
     https://archive.org/.../001Win10.E14": row data, which goes into reports, named the host and the image's segment.
@@ -910,7 +939,7 @@ def test_a_remote_disk_whose_first_read_fails_is_closed_when_the_command_ends(tm
     assert all(disk.audit is None or disk.audit.closed for disk in made)
 
 
-def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(tmp_path, monkeypatch):
+def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(tmp_path, monkeypatch, capsys):
     """The Linux ARM64 session, 2026-12-03: a read that failed after every retry was followed by "no volume with a
     recognized filesystem", which reads as a verdict on the format. When reads failed while the volumes were probed,
     that is what is said. Here a .tar.bz2 read by its blocks (as NIST's carving archive is) cannot be read in its middle."""
@@ -942,9 +971,10 @@ def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(
 
     server, url, gets = _faulty_server(archive, fault)
     try:
-        with pytest.raises(SystemExit, match=r"no volume could be recognized: \d+ read\(s\) from the disk's source "
-                                             r"failed"):
+        with pytest.raises(SystemExit):
             cli.main(["ls", url, "/"])
+        said = capsys.readouterr().err          # the failure itself, which ends the probe (unread.answered)
+        assert "HTTP 500 Internal Server Error from the disk's source" in said and "recognized" not in said
     finally:
         server.shutdown()
         server.server_close()

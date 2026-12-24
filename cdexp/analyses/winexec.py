@@ -5,6 +5,8 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from .. import registry
 import collections
 import fnmatch
@@ -63,6 +65,12 @@ def run_prefetch(session, opts, log) -> Result:
     if corrected and session.volume.fs_type != "ntfs":
         raise SystemExit("--clock-corrected reads the clock changes this Windows volume logged: an NTFS volume's")
     columns = PREFETCH_COLUMNS + (_ops.CORRECTED_COLUMNS if corrected else [])
+    problems, unmatched = [], [0]
+
+    def looked():
+        return [Looked("prefetch files", len(found), problems, unmatched[0], aside=skipped, missing=missing,
+                       places=opts.path or [PREFETCH_DEFAULT], asked="the names or the loaded files given")]
+
     if getattr(opts, "list_only", False):
         # --list: which programs have a prefetch file, from the files' own names and times in the index, with no
         # file read (the cdexp MCP server's rounds to r1113: a whole read of Windows 10's Prefetch was refused for
@@ -113,15 +121,13 @@ def run_prefetch(session, opts, log) -> Result:
                 f"the last run are read with --run-counts (API run_counts); all run times and loaded files with "
                 f"--name (API name), without --list")
             result.notes.extend(_ops.not_read_paths(session, missing))
-        return _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed)
+        return norows.explained(session, _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed), looked)
     log(f"reading {len(found)} prefetch file(s)")
-    problems = []
 
     with_files = bool(getattr(opts, "files", False))
     # files_matching: a filter on each element of a run's loaded files (the MCP server's round r1218: files could only
     # be taken whole, so "which programs loaded a file from E:" meant reading every list)
     loaded_globs = [g.lower() for g in getattr(opts, "files_matching", None) or []]
-    unmatched = [0]
 
     def matching(pf) -> list | None:
         if not loaded_globs:
@@ -263,7 +269,7 @@ def run_prefetch(session, opts, log) -> Result:
     result.rows = (clock_corrected(session, rows(), ("last_run", "run_times"), result, log, "the prefetch file")
                    if corrected else rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, looked)
 
 
 def _userassist_count_note(entry: dict) -> str | None:
@@ -288,6 +294,18 @@ def run_execution(session, opts, log) -> Result:
     index, volume, disk = session.index, session.volume, session.disk
     sources = [s for s in EXECUTION_SOURCES if s in (opts.sources or EXECUTION_SOURCES)]
     problems, counts = [], {s: 0 for s in sources}
+    looked: list[Looked] = []       # what each source was looked for in, as it is read
+
+    def looking(source, what, found, more=False, places=None):
+        looked.append(Looked(f"{what} ({source})", len(found), ["more of them are here, not read"] if more else [],
+                             places=places))
+        if not found and what != "RecentFileCache.bcf" and what != "Amcache.hve":     # Amcache.hve has a note of its own
+            informed.append(f"no {what} found on this volume: no {source} read")
+
+    def trouble(said, unread=True):
+        problems.append(said)
+        if unread:
+            looked[-1].trouble.append(said)
 
     def row(source, path, **fields):
         counts[source] += 1
@@ -305,9 +323,11 @@ def run_execution(session, opts, log) -> Result:
             found, notes = read(hive)
             notes = registry.add_lookup_notes(list(notes), hive)
         except Exception as exc:     # a crafted hive can fail anywhere in the parser
-            problems.append(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
+            trouble(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
             return None
-        problems.extend(f"{cli._printable(hive_row['path'])}: {cli._printable(n)}" for n in notes)
+        kept = norows.trouble_of(notes)
+        for n in notes:
+            trouble(f"{cli._printable(hive_row['path'])}: {cli._printable(n)}", n in kept)
         return found
 
     informed: list = []
@@ -316,6 +336,7 @@ def run_execution(session, opts, log) -> Result:
         if "userassist" in sources:
             hives, more = execution.user_hives(index)
             log(f"reading UserAssist from {len(hives)} NTUSER.DAT hive(s)")
+            looking("userassist", "NTUSER.DAT hives", hives, more)
             if more:
                 problems.append(f"more than {execution.MAX_USER_HIVES} NTUSER.DAT files: only the first ones read")
             for hive_row in hives:
@@ -329,12 +350,13 @@ def run_execution(session, opts, log) -> Result:
         if "shimcache" in sources:
             hives, more = timezone.config_hives(index, "system")
             log(f"reading the Shimcache from {len(hives)} SYSTEM hive(s)")
+            looking("shimcache", "SYSTEM hives", hives, more)
             for hive_row in hives:
                 for key, data in hive_of(hive_row, execution.shimcache_values) or ():
                     try:
                         what, entries = execution.shimcache(data)
                     except Exception as exc:
-                        problems.append(f"{cli._printable(hive_row['path'])} {key}: {cli._printable(str(exc))[:200]}")
+                        trouble(f"{cli._printable(hive_row['path'])} {key}: {cli._printable(str(exc))[:200]}")
                         continue
                     for e in entries:
                         yield row("shimcache", e["path"], time=when(e["last_modified"]), time_is="file last modified",
@@ -343,6 +365,7 @@ def run_execution(session, opts, log) -> Result:
         if "amcache" in sources:
             hives, more = execution.amcache_hives(index)
             log(f"reading {len(hives)} Amcache.hve hive(s)")
+            looking("amcache", "Amcache.hve", hives, more)
             if not hives:
                 recent = index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'file' AND "
                                           "lower(name) = 'recentfilecache.bcf' LIMIT 1").fetchone()
@@ -359,13 +382,16 @@ def run_execution(session, opts, log) -> Result:
             # Windows 7's list of programs the Application Experience service saw start since its last inventory
             # run (the MCP server's round r1221: named and left unread). Its entries carry no time: the file's own
             # last write is given, and said to be the file's
-            for cache in execution.recentfilecache_files(index):
+            caches = execution.recentfilecache_files(index)
+            looking("recentfilecache", "RecentFileCache.bcf", caches)
+            for cache in caches:
                 try:
                     paths, notes = execution.recentfilecache(_ops._read_capped(session, cache, execution.MAX_RFC_FILE))
                 except Exception as exc:
-                    problems.append(f"{cli._printable(cache['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                    trouble(f"{cli._printable(cache['path'])}: not read: {cli._printable(str(exc))[:200]}")
                     continue
-                problems.extend(f"{cli._printable(cache['path'])}: {n}" for n in notes)
+                for n in notes:
+                    trouble(f"{cli._printable(cache['path'])}: {n}")
                 for position, path in enumerate(paths):
                     yield row("recentfilecache", path, time=when(cache["mtime"]),
                               time_is="the cache file's last write (its entries carry no time)", position=position,
@@ -375,6 +401,7 @@ def run_execution(session, opts, log) -> Result:
         if "bam" in sources:
             hives, more = timezone.config_hives(index, "system")
             log(f"reading BAM and DAM from {len(hives)} SYSTEM hive(s)")
+            looking("bam", "SYSTEM hives", hives, more)
             for hive_row in hives:
                 for e in hive_of(hive_row, execution.bam) or ():
                     note = "DAM (Desktop Activity Moderator)" if e["service"] == "DAM" else None
@@ -397,4 +424,7 @@ def run_execution(session, opts, log) -> Result:
     result = Result("execution", [(c, c.replace("_", " ")) for c in EXECUTION_COLUMNS], [], {})
     result.rows = rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    result = _ops.with_clock(session, opts, log, result, ("time",), "each source", _ops.REGISTRY_ELSEWHERE,
+                             "a Shimcache time is the file's last modified time, which a file copied here can have from "
+                             "another computer")
+    return norows.explained(session, result, lambda: looked)

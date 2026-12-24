@@ -5,6 +5,257 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Partition tables with odd or damaged entries (2026-12-23)
+
+- **Fixed, can hide evidence:** one partition entry that cannot be followed no longer hides the others. What was not listed
+  before is numbered after the volumes that were, so saved indexes and volume numbers keep their meaning.
+- **Fixed, can affect results:** BSD partitions are placed where they are on the disk. They were placed as if their slice began
+  at byte 0. The slice itself is listed too.
+- **Added:** a second extended partition's partitions, unused MBR entries that still name a place, and GPT entries at LBA 0
+  are listed and marked.
+- **Added:** descriptions say when a partition overlaps another, runs past the disk's end or ends before it starts, and when a
+  table counts in 4096-byte sectors.
+
+### Indexes made by an earlier version (2026-12-23)
+
+- **Fixed:** in the development version since commit 68bb7822 of this day, a volume indexed by an earlier version did not
+  open ("no such column: exact"). It is indexed again, as intended. No stable build had this fault.
+
+### Linux volumes against Linux itself (2026-12-23)
+
+ext, XFS and Btrfs were compared with Linux 6.8 on hundreds of random volumes. No difference in live files is left on any
+volume tried. These volumes are indexed again when next opened.
+
+- **Fixed, can hide evidence:** one unreadable inode kept a whole ext or XFS volume from being indexed. Folder entries of ext
+  were left out, most with a note and some without one. ext4 volumes with bigalloc did not open.
+- **Fixed, can affect results:** times before 1970 (ext, XFS, Btrfs) and past 2038 (ext4) were wrong. Small ext4 files kept in
+  their inode were cut at 60 bytes. Some Btrfs files read short or with another extent's data.
+- **Fixed, can affect results:** `ext-deleted` gave the deletion's time as `modified` on most rows, and some names of an
+  earlier file. `modified_from` says where the time is from. Blocks that held other data since, and older states, are said.
+- **Fixed, can affect results:** `xfs-deleted` checks its names and blocks against the log. Some rows had other files' data.
+
+### Damaged file systems list what is left (2026-12-23)
+
+- **Fixed, can hide evidence:** on UDF, JFFS2, ReiserFS and EROFS, one damaged folder entry no longer hides other names, and
+  what was lost is said. JFFS2 names whose folder cannot be reached are listed under `/(inode N)`.
+- **Fixed, can hide evidence:** files named `.` or `..`, and second entries of one name, are listed with a note on UDF, JFFS2,
+  ReiserFS, EROFS, F2FS and QNX.
+- **Fixed:** these readers bound repeated blocks, long paths and shared runs, and say when a limit is reached.
+- **Fixed:** on QNX and JFFS2, a folder still in use is no longer listed as deleted because a deleted folder names it too.
+
+### Wrong clocks (2026-12-23)
+
+- **Fixed, can affect results:** `clock-changes` offered an estimated offset even where the order of the log's records rules it
+  out. Such a session now gets the most its clock can have been fast. Run a report again if it says "about N s fast" for a
+  session with no logged correction.
+- **Added:** `--clock-corrected` for `execution`, `explorer`, `jumplists`, `launched`, `shellbags`, `tasks`, `usb`, `accounts`,
+  `network` and `system`. `timeline` names a time that has only an estimate. Its prefix is now `(clock-corrected: ...)`.
+- **Added:** the verdict `after_correction` for a time written after the clock was set right.
+- **Fixed:** the GUI kept "no zone of record" until it was restarted, and an analysis ignored a zone set for the session only.
+
+### Windows artifacts and hashed comparisons (2026-12-23)
+
+- **Added:** `usb` ties each MountedDevices value to its device and says how. Devices that share a serial number are told
+  apart. With two Windows installations on a volume, each lists its own users.
+- **Added:** `explorer` estimates when each RecentDocs entry was last used, with bounds. It is never given as a recorded time.
+- **Added:** `browser-history --no-ad-hosts`, and a Tor Browser that was never used is said. `network` says when FileZilla's queue
+  is empty. `exif` tells photos and videos copied from a phone.
+- **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
+- **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
+
+### NTFS volumes with a damaged file table (2026-12-23)
+
+- **Fixed, can hide evidence:** a sector of `$MFT` that cannot be read costs the records in it. It kept the whole volume from being
+  indexed. A record damaged after its first sector keeps its name.
+- **Fixed, can affect results:** the files of a folder whose own record is lost were listed among those of deleted folders. They
+  are together under `/$Orphan/(MFT record N, sequence S)`, with a warning, and the root's files stay in place.
+- **Fixed, can hide evidence:** lost records are counted and said (`unread_records`, `lost_records`, `lost_folders`), also those
+  that hold only zeros. The first four records are read from `$MFTMirr` when the table's own are damaged.
+- **Fixed:** a volume whose `$Secure` or change journal cannot be found opens without it, and says so.
+- Volumes whose index counted damaged records are indexed again. **An index made earlier of a volume with records of zeros can
+  lack this warning:** delete the index and build it again.
+
+### SQLite's write-ahead log, and why there are no rows (2026-12-23)
+
+- **Fixed, can affect results:** `sqlite` gave rows as `live` that SQLite itself does not use: those of a transaction that was
+  rolled back, and those after a frame whose checksum does not hold. They are older rows now, and a note says that they were
+  perhaps never in the database.
+- **Added:** `sqlite` reads what a `-wal` file keeps from before it was last started again, as older rows with a note. It says
+  when a `-wal` was read only in part.
+- **Changed:** 26 more analyses say why they give no row: not read, left out by what you asked for, not found, or empty. The
+  word "empty" is used only when everything was read. `execution` names the hives it lacks also when it has rows.
+
+### Web searches, the Recycle Bin and ReFS file sizes (2026-12-23)
+
+- **Added:** `lnk` and `jumplists` say in `note` when a shortcut's description, relative path, working folder or icon string is
+  longer than the 260 characters the format allows, with its length. The whole string is shown, as before.
+- **Changed:** `browser-history` gives one row per web search: the same words, search engine and profile, with visits within 30
+  minutes of each other. `search_url_count` says how many addresses it stands for, and `--search-urls` lists each one as before.
+- **Fixed, can affect results:** `recycle-bin` no longer says that an item was restored or moved out when Windows 10 or later had
+  deleted it from the bin for good.
+- **Added:** `recycle-bin` says whether a recycled folder was empty when it was deleted (`folder_was_empty`: no, yes or cannot be
+  told), and what that rests on.
+- **Added:** `journal` says when a rename is a move into the Recycle Bin. For a file deleted from the bin, it says where the
+  file was before and when it was recycled. `path_now` is given for junctions too.
+- **Fixed, can affect results:** `mlog` gives each ReFS file the size logged in its own life. The first of two files with one name
+  had the later one's size, and a hard link or a moved file had none.
+- **Added:** Properties in the browser shows a deleted exFAT file's first cluster and the state of its contents, and which other
+  entry claims a deleted FAT or exFAT file's clusters. It shows an ext file's owner and permissions, too.
+
+### Windows event logs against Windows' own reader (2026-12-23)
+
+Compared with `wevtutil` on 141 logs of a Windows 11 computer: 256,400 records, none of their values wrong. Logs of Windows 7
+to 10 and Server, and logs of a running computer, were not compared.
+
+- **Fixed, can affect results:** a time that an event keeps in its own data as a SYSTEMTIME was moved by the examining computer's
+  time zone, in every version since 2026-10-22, v0.1.0 included. On a computer set to UTC it was right. **If you reported such
+  a time, look at it again.** Few events have one: LsaSrv 45058, Eventlog 108, LSA 200, Windows Filtering Platform
+  connections 2000 and 2001, BitLocker 805, 806 and 843, and VolumeSnapshot-Driver 106 among them. The time an event was
+  logged, and `clock-changes`, were not affected.
+- **Fixed, can affect results:** a GUID in an event's data had its first three parts in the wrong byte order.
+- **Fixed, can affect results:** SIDs with a large authority, ANSI strings and arrays of BOOL are read as Windows reads them.
+  Values an event holds twice, or lacks, are no longer mixed with another record's, and an event's own `Version` or `Level`
+  keeps its name (it was `Version_1`).
+- **Fixed, can hide evidence:** a damaged record header no longer ends its chunk, and lost records and chunks are counted.
+- **Fixed:** copies that an earlier use of a chunk left in it are counted, not listed as further records.
+
+### Disk images with a damaged area, and sources that do not answer (2026-12-23)
+
+- **Fixed, can hide evidence:** a disk image damaged in one place lists what the rest of it holds. A place that cannot be read is
+  named, with the reason, and a volume whose start is lost says that what it holds is not known.
+- **Fixed, can affect results:** a volume is no longer listed as "recognised but not read", or left out, when the disk's source
+  did not answer. The command stops with the source's error, and trying again opens the volume.
+- **Fixed, can hide evidence:** `check-disk` ended at the first part of an image that cannot be read. That part is a row of its
+  own now, the rest is checked, and the report says how many bytes were not read.
+- **Fixed, can affect results:** an ext or XFS symbolic link whose target could not be read says so. It was shown with no target.
+- **Added:** `check-disk`'s `fill_pattern` is in the browser's table.
+
+### Files cut short inside an archive (2026-12-23)
+
+- **Fixed, can affect results:** a file whose archive ends inside it is said to be cut short. `hashset` names it in a note, and
+  `diff` says `cut short on side A` or `B`, also without `--hash`. The export's log and job message count such copies, and the
+  case record no longer marks a view of one as complete.
+- **Fixed:** a range past what is there of a cut `.gz` ends with an error.
+- **Fixed, can affect results:** on Python 3.13.17 and 3.14.10, a tar file whose recorded size is not a number (a damaged or
+  crafted archive) had its contents read as headers. Files inside an inner tar could be listed as if they were in the outer one.
+
+### Deleted ext files by file, account changes in the logs, and finding files by content (2026-12-23)
+
+- **Fixed, can affect results:** `ext-deleted` could take a journal copy of another file that had the same inode number for the
+  file's own. Each row is one file now: `file_key`, `file_key_note` and `file_copies` tell them apart, and the summary counts
+  rows, files and inode numbers.
+- **Added:** `accounts` on Linux links each account, removed account and changed group to the lines of `auth.log` and `secure`
+  that record it (file, line, time, and why it is linked). Names that only the logs hold are listed, and it says how far back the
+  logs go. No line is quoted, so no password or hash is shown.
+- **Added:** `find --type image` (or `pdf`, `archive`, `document`, ...) finds files by their contents, whatever they are named.
+- **Added:** `zipscan` gives each offset from the start of the volume too, and says what every offset counts from.
+
+### Registry names and values as Windows gives them (2026-12-23)
+
+Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts`, `system`, `execution`, `tasks`, `shellbags`.
+
+- **Fixed, can hide evidence:** registry text that begins with a Russian, Chinese, Japanese, Arabic or other letter past U+00FF was
+  garbled and cut short. It is read as Windows reads it.
+- **Fixed, can hide evidence:** a list of strings (REG_MULTI_SZ) ended at its first empty string, which hid pending file deletions.
+- **Fixed, can affect results:** a number with no data was shown as 0. It is an error now.
+- **Changed:** 16 or more bytes that are all printable ASCII are read as 8-bit text (from 8 bytes if their number is odd), and a
+  note gives the other reading.
+- **Added:** what a damaged hive has lost is said in every analysis that reads it, and by the key asked for. A hive whose first
+  block is damaged is opened with the copy in its transaction log, as Windows does. Crafted lists no longer hang.
+- **Fixed, can affect results:** `shellbags` showed a phone or camera whose name is not all ASCII with its name cut, or as a GUID.
+
+### Analyses whose source stops answering (2026-12-23)
+
+- **Fixed, can affect results:** on Windows, a damaged sector of a disk or image that is read directly is said to be damage, and
+  what is around it is read. It was taken for a source that went away, or for an error of no kind.
+- **Fixed, can affect results:** `owner`, and what uses its table (`find --shared`, `nonzero-map --live`, the files `check-image`
+  names), kept a table built while the disk's source did not answer: files were missing from it, and their bytes said to be in no
+  file, in every later run too. The build stops with an error now, nothing is kept, and tables kept before are built again.
+- **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
+  no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
+
+### Packages (2026-12-23)
+
+- **Fixed:** the macOS and Linux packages no longer hold the path or time of their build.
+
+### Mail and documents that are not whole (2026-12-23)
+
+- **Fixed, can hide evidence:** `mail` cut the end off an Outlook Express message longer than about 16 KB. It is read whole.
+- **Fixed, can hide evidence:** `doc-meta --recovered` passed over ext files whose deleted inode has size 0 without a word. They are
+  read at the size the journal gives. On exFAT it no longer stops with an error.
+- **Added:** `mail` has a `cut_short` column: a message or attachment that is not whole in its store says so and why, and its size
+  and SHA-256 are marked as of what is there. An Outlook data file shorter than its own header says is named in a note.
+- **Added:** `doc-meta` has a `recovery` column: what stat, or the analysis that recovered the document, says of its contents.
+- **Added:** `mail` compares Outlook's messages with Windows 11's search index too, and its notes name the index looked at.
+
+### ReFS files deleted within the metadata log (2026-12-23)
+
+- **Fixed, can hide evidence:** files and folders deleted within ReFS's metadata log, with no copy left in the volume's tables, are
+  listed under `/$LogOnly` as deleted, with the times and size the log gives. ReFS volumes are indexed again.
+- **Fixed, can affect results:** an entry that ReFS's metadata log deletes, renames or moves after the last checkpoint stays
+  listed, with a note of what the log has and at which LSN: Windows would have applied it.
+
+### LVM and Linux RAID (2026-12-23)
+
+- **Known fault, can affect results:** LVM snapshots, striped volumes and thin volumes can be read wrong, with no warning. So can
+  Linux RAID arrays with a missing or out-of-date member. This version and all earlier ones have this fault. Until it is fixed,
+  check what you read from such volumes with another tool.
+- **Fixed, can hide evidence:** when LVM's own records cannot be followed, the partition says that its volumes are not all
+  listed, and why. They were missing with no word.
+
+### Btrfs volumes with a damaged tree (2026-12-23)
+
+- **Fixed, can hide evidence:** one damaged sector could keep a Btrfs volume from ever being listed: `cdexp info` did not end. The
+  released versions have this fault. A damaged tree is reported with the place of the damage.
+- **Fixed, can hide evidence:** when a cloud disk's source stopped answering, a Btrfs volume could list fewer files or be called
+  unreadable. The source's error is given instead.
+
+### FAT, exFAT, HFS+, APFS and ISO against the systems that write them (2026-12-23)
+
+- **Fixed, can hide evidence:** on FAT, a folder still in use was left out with all it held when a deleted entry named the same
+  first cluster. Every earlier version has this fault, v0.1.0 included. FAT volumes are indexed again when next opened.
+- **Fixed, can affect results:** an ISO 9660 image cut short listed a file past its end with the size left of it, and hashed it
+  with no warning. The file keeps its recorded size, and reading it is an error.
+- **Fixed, can affect results:** `owner` no longer names blocks as belonging to a short ext symbolic link or an inline file.
+- **Fixed:** APFS times before 1970 were shown as after 2262.
+- **Fixed:** some files of an HFS+ volume's root folder were listed but could not be read.
+- **Fixed:** an ISO image written by macOS opens when a name in it has an odd version number.
+- **Added:** a deleted FAT or exFAT file says when another deleted entry claims the same clusters, as its contents may be that
+  file's. Not every such file can be told: one written over by a file whose own entry is gone carries the general caution only.
+- **Added:** HFS+ files list their Finder information and the date they were added to their folder. A hard link in a tar or
+  RAR archive says when its member is stored after it.
+
+### Reused MFT records, and numbers past 64 bits (2026-12-23)
+
+- **Fixed, can affect results:** `logfile` no longer gives a row from before an MFT record's reuse the folder that has the
+  record now. Its path begins with `@RECORD`, as the earlier folder is not known.
+- **Fixed, can affect results:** `check-times` compares times outside 1677 to 2262 as recorded. A file dated 9999-12-31 was said
+  to have been changed outside NTFS.
+- **Fixed, can affect results:** on ReFS, `mlog` lists a file whose delete had to wait (open in a program, most likely) as
+  deleted. It was "name removed", after a second "create" that never happened.
+- **Fixed:** a ReFS folder ID past 2^63 (a crafted one) no longer ends `mlog`, and `journal` gives the paths below it.
+
+### The Explorer tree and the systemd journal in the browser (2026-12-23)
+
+- **Fixed:** in contrast themes, pressed buttons, the keyboard focus, the open disk or folder, a job's progress and the current
+  row show.
+- **Fixed:** a warning in Properties or the file viewer has an icon that a screen reader reads as "Warning". Only its color said
+  so.
+- **Added:** Compare shows what hashing would read before it is run, and takes a largest file size. Check image can check a
+  sample of the chunks.
+- **Added:** ten more analyses offer correcting times by the logged clock changes, among them the change journal, event logs,
+  shortcuts and Prefetch.
+- **Added:** the systemd journal is in the Analyze menu, under Linux, with the command's options.
+- **Fixed:** Enter on a disk or a volume in the Explorer tree opens its tab, as a click does.
+- **Fixed:** a menu entry in the Explorer tree no longer also clicks its row: "Open in new tab" on a volume opened two tabs.
+
+### Command output and the documentation's examples (2026-12-23)
+
+- **Fixed:** on Windows, piping cdexp into a program that stops reading early (`| head`, `| Select-Object -First`) ends quietly.
+  On every platform, a reader that has gone no longer gives status 120 and "Exception ignored".
+- **Fixed:** output that cannot be written as a command ends is an error, and the examination record says so.
+- **Changed:** the documentation's command examples work in PowerShell and cmd where they can, and the tests run them.
+
 ### Archives and Linux images against the tools that make them (2026-12-23)
 
 - **Fixed, can hide evidence:** a tar's listing goes on after a damaged header, and lists members stored after the

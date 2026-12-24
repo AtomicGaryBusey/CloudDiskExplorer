@@ -14,6 +14,9 @@ import io
 import struct
 from typing import TYPE_CHECKING
 
+from .blob import RemoteError
+from .unread import answered
+
 if TYPE_CHECKING:
     from typing import BinaryIO
 
@@ -24,13 +27,28 @@ class MdError(Exception):
     pass
 
 
+def _patch(mdmod) -> None:
+    """A member's superblock is in one of four places: one that cannot be read says nothing of the others."""
+    from .unread import soft
+
+    original = mdmod.find_super_block
+    if not getattr(original, "cdexp", False):
+        def find_super_block(fh):
+            return original(soft(fh))
+        find_super_block.cdexp = True
+        mdmod.find_super_block = find_super_block
+
+
 def is_md(fh: BinaryIO) -> bool:
     """True if the volume carries an MD RAID member superblock (0.90 or 1.x)."""
     from dissect.volume.md import md as mdmod
 
+    _patch(mdmod)
     try:
         fh.seek(0)
         return mdmod.find_super_block(fh)[0] is not None
+    except RemoteError:
+        raise                               # a failed request says nothing of what is there
     except (OSError, ValueError, struct.error, EOFError):
         return False
 
@@ -41,6 +59,9 @@ DDF_MAGIC = b"\xde\x11\xde\x11"
 def is_ddf(fh: BinaryIO) -> bool:
     """True if the volume's last sector holds a SNIA DDF anchor header (the on-disk RAID format of hardware
     controllers, and of mdadm --metadata=ddf)."""
+    from .unread import soft
+
+    fh = soft(fh)
     try:
         size = fh.seek(0, io.SEEK_END)
         if size < 512:
@@ -154,7 +175,9 @@ class MdDisk(io.RawIOBase):
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """None: the array's ranges are not mapped to its members' (the RAID geometry), so a planner's batch is read
         as the walk reads it."""
-        return 0
+        from .blob import not_mapped
+
+        return not_mapped()
 
     def describe(self) -> str:
         kind = _LEVEL_NAMES.get(self.level, f"level {self.level}")
@@ -341,6 +364,7 @@ def array_size(vd) -> int:
     return vd.size                                  # linear and RAID0 (dissect sums the members), RAID1
 
 
+@answered()
 def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
     """Open ``md:NAME1+NAME2[+...][#set]``: member disks by saved name, URL or path; ``#set`` picks one array when
     the members hold more than one."""

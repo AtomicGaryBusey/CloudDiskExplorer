@@ -1,0 +1,12 @@
+ntfs after-delete deleted 6 files {'clusters': 1093, 'own': 1093, 'zeros': 0, 'other': 0} files zeroed in part: 0
+ntfs after-delete live 6 files {'clusters': 3220, 'own': 3220, 'zeros': 0, 'other': 0} files zeroed in part: 0
+ntfs after-retrim deleted 6 files {'clusters': 1093, 'own': 1092, 'zeros': 0, 'other': 1} files zeroed in part: 0
+ntfs after-retrim live 6 files {'clusters': 3220, 'own': 3220, 'zeros': 0, 'other': 0} files zeroed in part: 0
+exfat after-delete deleted 6 files {'clusters': 1093, 'own': 1093, 'zeros': 0, 'other': 0} files zeroed in part: 0
+exfat after-delete live 6 files {'clusters': 3220, 'own': 3220, 'zeros': 0, 'other': 0} files zeroed in part: 0
+exfat after-retrim deleted 6 files {'clusters': 1093, 'own': 1088, 'zeros': 4, 'other': 1} files zeroed in part: 1
+exfat after-retrim live 6 files {'clusters': 3220, 'own': 3220, 'zeros': 0, 'other': 0} files zeroed in part: 0
+refs after-delete deleted 6 files {'clusters': 1093, 'own': 1093, 'zeros': 0, 'other': 0} files zeroed in part: 0
+refs after-delete live 6 files {'clusters': 3220, 'own': 3220, 'zeros': 0, 'other': 0} files zeroed in part: 0
+refs after-retrim deleted 6 files {'clusters': 1093, 'own': 1093, 'zeros': 0, 'other': 0} files zeroed in part: 0
+refs after-retrim live 6 files {'clusters': 3220, 'own': 3220, 'zeros': 0, 'other': 0} files zeroed in part: 0

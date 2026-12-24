@@ -302,7 +302,7 @@ class ArchiveFS:
         if self._targets is None:
             targets: dict[int, Member] = {}
             last: dict[tuple, Member] = {}
-            waiting: dict[tuple, list[int]] = {}
+            waiting: dict[tuple, list[Member]] = {}
             for m in self.members() if members is None else members:
                 if m.kind == "dir":
                     continue
@@ -310,13 +310,15 @@ class ArchiveFS:
                 if m.hardlink and m.link is not None:
                     named = tuple(split_name(m.link, m.backslash)[0])
                     if named not in last:
-                        waiting.setdefault(named, []).append(m.ref)
+                        waiting.setdefault(named, []).append(m)
                         continue
                     targets[m.ref] = last[own] = last[named]
                 else:
                     last[own] = m
-                    for ref in waiting.pop(own, ()):
-                        targets[ref] = m
+                    for link in waiting.pop(own, ()):
+                        targets[link.ref] = m
+                        link.info.setdefault("note", "the member this hard link names is stored after it: extraction "
+                                                     "in order would not find it")
             self._targets = targets
         return self._targets
 
@@ -324,6 +326,11 @@ class ArchiveFS:
         """(offset, length) ranges of the volume holding the member's bytes, after `open`: the data itself when
         stored, or its compressed bytes; [] when they are not the volume's own bytes."""
         return [(o, n) for o, n in member.runs if o is not None]
+
+    def placed(self, member: Member) -> list[tuple[int, int]]:
+        """The ranges volume_runs gives after `open`, found without opening the member, as that can decompress it; []
+        where only that tells (files.fetch_ranges)."""
+        return []
 
     def details(self, member: Member) -> list[tuple[str, str]]:
         """Archive facts about one member, for `stat` and the GUI."""
@@ -335,6 +342,7 @@ class ArchiveFS:
         for key, label in (("method", "compression"), ("packed", "packed size"), ("crc32", "CRC-32"),
                            ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
                            ("host", "made on"), ("time", "times from"), ("comment", "comment"), ("note", "note"), ("caution", "caution"), ("copies", "copies"),
+                           ("cut", "cut short"),
                            ("offset", "data offset"), ("stream_offset", "data offset in the decompressed tar"),
                            ("volumes", "stored"), ("entry", "entry"), ("attributes", "attributes"),
                            ("ltree", "ltree"), ("split", "split")):
@@ -534,7 +542,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
             stream = IndexedZstd(fh)   # a file of several frames, read by its frames
         else:
             first = past_skippable(fh, 0) if kind == "zstd" else 0     # pzstd's skippable frames before the first
-            stream = Decompressed(fh, first, None, FACTORIES[kind], multi=kind)
+            stream = Decompressed(fh, first, None, FACTORIES[kind], multi=kind, partial=True)
         stream.seek(0)
         head = stream.read(512)
         if len(head) == 512 and is_tar(head):

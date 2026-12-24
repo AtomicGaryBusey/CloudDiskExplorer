@@ -6,11 +6,35 @@ from .. import ops as _ops
 
 from .. import cli
 from .. import rawread
+from ..bounded import Distinct
 from collections import Counter
 import fnmatch
 import json
 import time
 from ..ops import (DOC_EXTENSIONS, DOC_META_COLUMNS, EXIF_COLUMNS, GREP_COLUMNS, GREP_MAX_SIZE, MAX_RECOVERED_NAMED, OTHER_VIDEO, PROGRESS_SECONDS, Result, YARA_COLUMNS, YARA_MAX_SIZE, _csv_line, _jsonl, _ns_text, _simple_result, recovered_documents)
+
+
+def _mtp_devices(session) -> str:
+    """The phones and cameras Windows on this volume knew over MTP, for the note on copied photos."""
+    from .. import winsys
+
+    named = Distinct(8)
+    try:
+        found = winsys.find_usb(session.volume, session.disk, session.index)
+        for finding in found:
+            for p in finding.get("portable_devices") or ():
+                if p.get("kind") == "device (MTP)":
+                    named.add(f"{cli._printable(p.get('friendly_name') or '?')} (serial "
+                              f"{cli._printable(p.get('device_serial') or '?')})")
+    except Exception as exc:
+        return f". The registry's MTP devices were not read: {cli._printable(str(exc))[:200]}"
+    unread = [f for f in found if f.get("error") or f.get("software_error") or not f.get("software")]
+    if not len(named):
+        return (". This volume's registry names no MTP device" if found and not unread else
+                ". This volume's MTP devices are not known: " + ("a SYSTEM or SOFTWARE hive was not read" if found else
+                                                                 "no Windows registry was found on it"))
+    return (f". MTP devices this volume's Windows knew: {named.said()}; `shellbags` has the folders of one that were "
+            f"opened, and when")
 
 
 def run_exif(session, opts, log) -> Result:
@@ -81,8 +105,8 @@ def run_exif(session, opts, log) -> Result:
             found[(row["path"], row["deleted"], row["ref"])] = row
     log(f"reading EXIF from {len(found)} file(s)")
     counts = {"files": len(found), "with_exif": 0, "with_gps": 0, "unreadable": 0, "videos": 0,
-              "videos_not_read": len(skipped)}
-    local = set()
+              "videos_not_read": len(skipped), "copies": 0}
+    local, odd = set(), [0]
 
     def rows():
         for done, (key, row) in enumerate(sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1]))):
@@ -106,6 +130,10 @@ def run_exif(session, opts, log) -> Result:
             counts["with_exif"] += photo.exif
             counts["with_gps"] += photo.latitude is not None
             local.update(photo.local_times)
+            copy = exif.kept_time(photo, row["btime"], row["mtime"]) if session.volume.fs_type == "ntfs" else None
+            if copy:
+                counts["copies"] += 1
+                odd[0] += copy["odd_second"]
             yield {"file": row["path"], "deleted": bool(row["deleted"]), "media": photo.media, "make": photo.make, "model": photo.model,
                    "software": photo.software, "datetime_original": photo.datetime_original,
                    "datetime_digitized": photo.datetime_digitized, "datetime": photo.datetime,
@@ -114,6 +142,7 @@ def run_exif(session, opts, log) -> Result:
                    "gps_time": photo.gps_time, "map_datum": photo.map_datum,
                    "gps_edit_signs": "; ".join(photo.gps_edit_signs) or None, "orientation": photo.orientation,
                    "width": photo.width, "height": photo.height, "duration": photo.duration,
+                   "copied": _ns_text(row["btime"]) if copy else None, "copied_basis": copy["says"] if copy else None,
                    "note": "; ".join((["found by its contents: its name is not an image's"] if key in sniffed else [])
                                      + photo.notes) or None}
         result.summary.update(counts)
@@ -127,6 +156,14 @@ def run_exif(session, opts, log) -> Result:
                             f"{counts['with_exif']} with EXIF (or a video's movie header), {counts['with_gps']} with "
                             f"a GPS position; latitude and longitude are decimal degrees (south and west negative), "
                             f"altitude metres (below sea level negative), gps_time UTC")
+        if counts["copies"]:
+            result.notes.append(
+                f"{counts['copies']} file(s) are copies that kept their source's modification time (copied: when each was "
+                f"created on this volume). Files copied from a phone over MTP look so, as Windows takes the phone's "
+                f"local time for its own; so do ones from a camera's card, an archive or a sync program, and the file "
+                f"does not say which"
+                + (f". {odd[0]} of them were modified at an odd second, which FAT and a plain ZIP cannot record"
+                   if odd[0] else "") + _mtp_devices(session))
         if local:
             result.notes.append(f"{', '.join(sorted(local))} without an offset (OffsetTime*) are the local "
                                 f"clock of the camera or the software that wrote them, in no stated zone: given "
@@ -222,7 +259,8 @@ def run_zipscan(session, opts, log) -> Result:
         (f": {asked} bytes asked for, the first {zipscan.MAX_SCAN_BYTES} ({zipscan.MAX_SCAN_BYTES >> 20} MiB) only, "
          f"the most one scan reads" if capped else ""))
     data, read_notes = zipscan.read_range(fh, size, start, length)
-    found = zipscan.scan(data)
+    found = zipscan.scan(data, start)
+    counted_from = "file" if path else "disk"
     confirmed, centrals = zipscan.zip64_ends(found.ends), zipscan.central_offsets(found)
     counts = {"bytes": len(data), "members": len(found.members),
               "paired": sum(m.record == "both" for m in found.members),
@@ -232,17 +270,25 @@ def run_zipscan(session, opts, log) -> Result:
               # back by the longest a record can be (its header, name and extra field), so one that straddles the
               # cap is whole in the next scan; records in that overlap are then given by both (the adversarial
               # review of 2026-11-12: such a record was in neither)
-              "next_offset": max(start, start + len(data) - _ops.ZIPSCAN_OVERLAP) if capped else None}
+              "next_offset": max(start, start + len(data) - _ops.ZIPSCAN_OVERLAP) if capped else None,
+              # what the rows' offsets and next_offset are counted from
+              "offsets_from": counted_from, "next_offset_from": counted_from if capped else None}
+    if volume_start is not None:
+        # --offset takes the volume's: next_offset, the disk's, given back to it would scan the wrong bytes
+        counts["next_volume_offset"] = counts["next_offset"] - volume_start if capped else None
     result = Result("zipscan", [(c, c.replace("_", " ")) for c in zipscan.COLUMNS], [], {}, dict(counts))
 
     def rows():
-        yield from zipscan.rows(found, start)
+        yield from zipscan.rows(found, start, counted_from, volume_start)
         result.notes.append(f"{counts['bytes']} bytes of {where} from {start}: {counts['members']} member(s), "
                             f"{counts['paired']} with both a local header and a central entry, "
                             f"{counts['mismatched']} where the two disagree, {counts['end_records']} end record(s); "
                             f"offsets are {'the disk' if not path else 'the file'}'s"
                             + (f" (the volume starts at disk byte {volume_start}: subtract it for the volume's "
-                               f"offset; volume offset {start - volume_start} was asked for)"
+                               f"offset; volume offset {start - volume_start} was asked for"
+                               + (f"; scan on with --offset {counts['next_volume_offset']}, or --disk-offset "
+                                  f"{counts['next_offset']}" if capped else "")
+                               + "); the volume_ columns are counted from the volume's start"
                                if volume_start is not None else "")
                             + "; dos_time is as written (local, no zone), mtime, atime and ctime from the extra "
                               "fields are UTC")
@@ -312,7 +358,7 @@ def run_doc_meta(session, opts, log) -> Result:
 
     created_after_saved = [0]
 
-    def meta_row(path, deleted, meta, note):
+    def meta_row(path, deleted, meta, note, recovery=None):
         made, saved = meta.get("created"), meta.get("last_saved")
         if isinstance(made, int) and isinstance(saved, int) and made - saved > 60 * 1_000_000_000:
             # The cdexp MCP server's round 32: times the document keeps that disagree
@@ -324,10 +370,10 @@ def run_doc_meta(session, opts, log) -> Result:
         if not why and not meta.get("text_preview") and meta.get("format"):      # a document that was read
             why = f"no text preview: the text of this {meta['format']} document is not read here"
         note = "; ".join(filter(None, [note, why]))
-        return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
+        return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-2]},
                 **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
                    for k, v in meta.items() if k in DOC_META_COLUMNS},
-                "note": note or None}
+                "note": note or None, "recovery": recovery}
 
     owners: dict = {}
 
@@ -342,15 +388,28 @@ def run_doc_meta(session, opts, log) -> Result:
 
             try:
                 owners["table"] = owner.build(session.volume, session.index, log)
-            except Exception:
+            except Exception as exc:
                 owners["table"] = None
+                owners["unknown"] = isinstance(exc, owner.NotBuilt)
+        if owners.get("unknown"):
+            return f"its clusters in use again, by which file is {cli.HOLDER_UNKNOWN}"
         held = cli._held_now(session, row, state.get("cluster"), owners["table"]) if owners["table"] is not None \
             else None
         return f"its clusters held now by {held}" if held else \
             "its clusters in use again by data no indexed file holds (an orphaned directory's file, or metadata)"
 
+    def recovery_of(row) -> str | None:
+        """What stat says of a deleted document's contents: on FAT and exFAT the index's words, with the other deleted
+        file that claims its clusters too; elsewhere whether its clusters are in use again (files.deleted_clusters)."""
+        extra = cli._ntfs_extra(row)
+        state = extra.get("fat_deleted") or extra.get("exfat_deleted")
+        if state:
+            return "; ".join(filter(None, [state.get("contents"),
+                                           *(f"{what} {who}" for what, who in cli._shared_said(state))])) or None
+        return files.recovery_said(files.deleted_clusters(session.volume, row), "document") or None
+
     def rows(result):
-        read = zips = 0
+        read = zips = doubted = 0
         for (path, deleted), row in sorted(found.items()):
             try:
                 meta = docmeta.read(_ops._read_capped(session, row, docmeta.MAX_FILE), getattr(opts, "preview", None))
@@ -365,17 +424,22 @@ def run_doc_meta(session, opts, log) -> Result:
                 meta, note = {}, f"not read: {str(exc)[:200]}"
             if meta.get("pdf_note"):
                 note = "; ".join(filter(None, [note, meta.pop("pdf_note")]))
+            recovery = None
             if deleted:
                 note = "; ".join(filter(None, [note, reused(row)]))
-            yield meta_row(path, deleted, meta, note)
+                recovery = recovery_of(row)
+                doubted += recovery is not None
+            yield meta_row(path, deleted, meta, note, recovery)
         recovered_read = recovered_listed = 0
         from ..bounded import Capped
         recovered_zips = Capped(MAX_RECOVERED_NAMED)     # zips that are not OOXML packages: named, not dropped unsaid
         for item in (recovered or {}).get("items", []):
-            where = f"recovered by {item['source']} from its data runs ({item['runs_text']})" + (
-                f": {item['state']}" if item.get("state") else "")
+            where = f"recovered by {item['source']} from its data runs ({item['runs_text']})"
             try:
-                meta = docmeta.read(item["read"](), getattr(opts, "preview", None))
+                data = item["read"]()
+                if len(data) < item["size"]:        # a hole in its runs, or the end of the image
+                    where += f"; short read: only {len(data)} of {item['size']} bytes could be read"
+                meta = docmeta.read(data, getattr(opts, "preview", None))
                 recovered_read += 1
                 note = where
             except docmeta.NotOOXML:
@@ -386,7 +450,8 @@ def run_doc_meta(session, opts, log) -> Result:
             if meta.get("pdf_note"):
                 note = f"{note}; {meta.pop('pdf_note')}"
             recovered_listed += 1
-            yield meta_row(item["path"], True, meta, note)
+            doubted += item["recovery"] is not None
+            yield meta_row(item["path"], True, meta, note, item["recovery"])
         result.summary.update(documents=len(found) - zips, read=read)
         if created_after_saved[0]:
             result.summary["created_after_last_save"] = created_after_saved[0]
@@ -400,13 +465,16 @@ def run_doc_meta(session, opts, log) -> Result:
             if "source" in recovered:
                 result.notes.append(f"{recovered_listed} document(s) among the files {recovered['source']} recovers "
                                     f"({recovered['checked']} looked at by their first bytes), {recovered_read} read "
-                                    f"from their data runs; a recovered file's runs may hold other data since, which "
-                                    f"its reading shows")
+                                    f"from their data runs; a recovered file's runs may hold other data since: "
+                                    f"recovery gives what {recovered['source']} says of each")
             result.notes.extend(recovered["notes"])
             if len(recovered_zips) or recovered_zips.dropped:
                 result.notes.append(f"{len(recovered_zips) + recovered_zips.dropped} recovered zip file(s) looked at "
                                     f"are not OOXML packages (no [Content_Types].xml): "
                                     + recovered_zips.said(show=cli._printable))
+        if doubted:
+            result.notes.append(f"{doubted} deleted document(s) have a recovery: how far the bytes read can be taken "
+                                f"for the document's own, in the words of stat, or of the analysis that recovered it")
         if by_content:
             result.summary["by_content"] = len(sniffed) - zips
             result.notes.append(f"{len(sniffed) - zips} document(s) found by their contents under names that are not "
