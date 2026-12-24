@@ -34,9 +34,6 @@ _WINDOWS = {23, 27, 483, 1117}      # a cyclic redundancy check, a sector not fo
 _GONE = {getattr(errno, name) for name in ("ESTALE", "ETIMEDOUT", "EHOSTDOWN", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH",
                                            "ENOTCONN", "ENODEV", "ENXIO", "EBADF", "EACCES") if hasattr(errno, name)}
 _WINDOWS_GONE = {21, 53, 55, 59, 64, 67, 121, 1167, 1231}   # not ready, a network path, name or share gone, a time-out
-# A read refused (access denied, a range locked by another process): neither damage nor a source gone, which an error
-# with its Windows number would otherwise be taken for by its errno (EACCES): the error goes on to the user
-_WINDOWS_REFUSED = {5, 33}
 _LIBRARIES = {"requests", "urllib3", "urllib", "botocore", "ssl", "socket"}     # whose OSErrors have no number
 
 
@@ -59,7 +56,7 @@ def unanswered(exc: BaseException) -> OSError | None:
     for one in _chain(exc):
         # the Windows number first, where there is one (blob.LocalDisk keeps it): the errno it maps to says less
         winerror = getattr(one, "winerror", None) if isinstance(one, OSError) else None
-        if winerror in _WINDOWS or winerror in _WINDOWS_REFUSED:
+        if winerror in _WINDOWS:        # damage. A read refused (5, 33: EACCES) stays below: it is no answer either
             return None
         if isinstance(one, (RemoteError, ProbeFailed, TimeoutError, ConnectionError)) or isinstance(one, OSError) and (
                 type(one).__module__.partition(".")[0] in _LIBRARIES or one.errno in _GONE

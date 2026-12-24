@@ -75,13 +75,15 @@ def test_a_device_or_share_gone_is_a_source_gone(winerror):
 
 
 @pytest.mark.parametrize("winerror", [5, 33])
-def test_a_refused_read_is_neither_damage_nor_a_source_gone(winerror):
-    """Access denied, or a range locked by another process: the read was refused, and the user is to see that, not
-    have it passed over as damage or as a source that did not answer."""
+def test_a_refused_read_is_no_answer_and_no_damage(winerror):
+    """Access denied, or a range locked by another process, says nothing of what the disk holds: a parser that makes
+    "none here" of it does not have the last word (unread.answered raises it), and it is not a damaged place."""
     from cdexp import unread
 
     exc = _Windows(winerror, errno.EACCES)
-    assert unread.damage(exc) is None and unread.unanswered(exc) is None
+    assert unread.damage(exc) is None and unread.unanswered(exc) is exc
+    with pytest.raises(_Windows), unread.answered():
+        unread.met(exc)                 # as disk.py does for a failed read; the parser then swallows it
 
 
 def test_eacces_with_no_windows_number_is_a_source_gone_as_before():
