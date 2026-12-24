@@ -10,10 +10,18 @@ gets bytes. The two know nothing of each other.
 
 from __future__ import annotations
 
+import io
 import json
+import re
+import threading
 from array import array
 from bisect import bisect_right
+from collections import deque
 from dataclasses import dataclass, field
+from itertools import islice
+from types import ModuleType
+
+from dissect.util.stream import AlignedStream
 
 MAX_SPOTS = 8               # places named of one file; the rest are counted
 
@@ -78,19 +86,22 @@ class Gap:
     bytes: int = 0
     of: int = 0                 # the file's size
     stored: bool = False        # counted in the file as it is stored (compressed), whose places are not the file's
+    watched: bool = False       # counted in what was read to get at it, by a Look: at most this many
     spots: list = field(default_factory=list)       # (offset in the file or None, offset on the disk, length)
+    names: list = field(default_factory=list)       # of each spot: the image it is in, "" for the disk itself
     more: int = 0               # places past MAX_SPOTS
     part: bool = False          # of a range of the file that was read, not of all of it
 
-    def add(self, at: int | None, disk_at: int, length: int) -> None:
+    def add(self, at: int | None, disk_at: int, length: int, name: str = "") -> None:
         self.bytes += length
         if self.spots:
             last = self.spots[-1]
-            if last[1] + last[2] == disk_at and (at is None if last[0] is None else at == last[0] + last[2]):
+            if last[1] + last[2] == disk_at and self.names[-1] == name and (at is None if last[0] is None else at == last[0] + last[2]):
                 self.spots[-1] = (last[0], last[1], last[2] + length)
                 return
         if len(self.spots) < MAX_SPOTS:
             self.spots.append((at, disk_at, length))
+            self.names.append(name)
         else:
             self.more += 1
 
@@ -99,7 +110,12 @@ class Gap:
         zeros in the image, but noise once an encrypted volume is decrypted. files.NOT_WHOLE_NOTES knows how it
         begins."""
         places = ", ".join((f"file bytes {at}-{at + n - 1} at " if at is not None else "") +
-                           f"disk bytes {disk_at}-{disk_at + n - 1}" for at, disk_at, n in self.spots)
+                           (f"bytes {disk_at}-{disk_at + n - 1} of {name}" if name else
+                            f"disk bytes {disk_at}-{disk_at + n - 1}")
+                           for (at, disk_at, n), name in zip(self.spots, self.names))
+        if self.watched:
+            return (f"up to {self.bytes} of the bytes read for it lie on sectors the acquisition could not read, so are "
+                    f"not the evidence's: {places}" + (f", and {self.more} more places" if self.more else ""))
         what = "the bytes it is stored in" if self.stored else f"the {self.of} bytes read" if self.part else \
             f"its {self.of} bytes"
         return (f"{self.bytes} of {what} lie on sectors the acquisition could not read, so are not the evidence's: "
@@ -110,15 +126,98 @@ def of_file(volume, disk, entry, stream: str = "", size: int | None = None, attr
             start: int = 0, length: int | None = None, raw: bool = False) -> Gap | None:
     """What of a file's contents (or a stream's) nobody read, from where its data lies: none of it is read. With
     `start` and `length`, of that range of it (of all it is stored in, where that cannot be told apart). None for
-    nothing, for an image with no record, and where the file's place on the disk is not known (files.placed)."""
-    record = recorded(disk)
-    if not record:
-        return None
-    from . import files
+    nothing, for an image with no record, and where the file's place on the disk is not known (Look tells which)."""
+    return Look(volume, disk, entry, stream, size, attr_type, start, length, raw).gap
 
-    found = files.placed(volume, entry, stream, size, attr_type, raw)
-    if found is None:
-        return None
+
+class Look:
+    """What of a file nobody read: at once where its place on the disk is known (files.placed), and where it is not
+    (a volume put together from several places, a compressed or packed file, an image inside another), from what the
+    images under it are asked for while it is read: `over` the chunks of files.stream, then `gap`.
+
+    `pending`: only reading it, which has not ended, will tell. What is asked for while a file is read is at least all it is made of,
+    and mostly a little more (a whole block, or the file system's own maps), so that gap says "up to"."""
+
+    def __init__(self, volume, disk, entry, stream: str = "", size: int | None = None, attr_type: int | None = None,
+                 start: int = 0, length: int | None = None, raw: bool = False, before_recall: bool = False):
+        self.gap: Gap | None = None
+        self.pending = False
+        images = _beneath(disk)
+        if not images:
+            return
+        from . import files
+
+        found = None if before_recall or not recorded(disk) else \
+            files.placed(volume, entry, stream, size, attr_type, raw)
+        # the disk itself needs no watching where the file's place on it is known; an image it is kept in does
+        self._watched = {id(d): d for d in images if found is None or d is not disk}
+        self.pending = bool(self._watched)
+        self._seen: dict[int, set] = {}
+        self._volume, self._disk = volume, disk
+        if found is not None:
+            self.gap = _placed_gap(recorded(disk), found, start, length)
+
+    def over(self, chunks):
+        """The chunks, each read with the images watched, and the gap told once they end."""
+        if not self.pending:
+            yield from chunks
+            return
+        chunks, end = iter(chunks), object()
+        _forget(self._volume)
+        try:
+            while (chunk := self._watching(lambda: next(chunks, end))) is not end:
+                yield chunk
+        finally:
+            self._told()
+
+    def during(self, read):
+        """What `read` returns, called with the images watched, and the gap told."""
+        if not self.pending:
+            return read()
+        _forget(self._volume)
+        try:
+            return self._watching(read)
+        finally:
+            self._told()
+
+    def _watching(self, read):
+        """In this thread only: what another one reads meanwhile is not this file's."""
+        before, _reading.look = getattr(_reading, "look", None), self
+        try:
+            return read()
+        finally:
+            _reading.look = before
+
+    def _told(self) -> None:
+        self.pending = False
+        if self.gap is not None or not self._seen:
+            return
+        self.gap = Gap(watched=True)
+        for key, ranges in self._seen.items():
+            image = self._watched[key]
+            joined = Record(ranges)
+            for start, end in zip(joined.starts, joined.ends):
+                self.gap.add(None, start, end - start, "" if image is self._disk else _name(image))
+
+    def asked(self, disk, offset: int, length: int) -> None:
+        if id(disk) in self._watched:
+            lost = list(recorded(disk).within(offset, length))
+            if lost:
+                self._seen.setdefault(id(disk), set()).update(lost)
+
+
+_reading = threading.local()
+
+
+def note(disk, offset: int, length: int) -> None:
+    """Called by an image that keeps a record of what was not read, for each read of it: any file being looked at in
+    this thread hears of it."""
+    look = getattr(_reading, "look", None)
+    if look is not None:
+        look.asked(disk, offset, length)
+
+
+def _placed_gap(record: Record, found, start: int, length: int | None) -> Gap | None:
     places, logical, size = found
     end = size if length is None else min(size, start + length)
     gap = Gap(of=max(0, end - start), stored=not logical, part=start > 0 or end < size)
@@ -131,18 +230,95 @@ def of_file(volume, disk, entry, stream: str = "", size: int | None = None, attr
     return gap if gap.bytes else None
 
 
-def of_entry(volume, disk, entry) -> list[tuple[str, Gap]]:
-    """The gaps of a file and of its alternate streams, as (stream name, "" for the contents; its Gap)."""
-    if entry["kind"] != "file" or not recorded(disk):
+_WALKED = 5000              # objects looked through for the images a disk is read from
+_HELD = 256                 # and of one list
+
+
+def _held(thing) -> list:
+    """The objects another holds in its attributes, those in its lists and tables too."""
+    values = list(getattr(thing, "__dict__", {}).values())
+    raw = getattr(thing, "raw", None) if isinstance(thing, io.BufferedReader) else None
+    out = [] if raw is None else [raw]
+    for value in values:
+        if isinstance(value, dict):
+            value = list(islice(value.values(), _HELD))
+        many = value[:_HELD] if isinstance(value, (list, tuple)) else (value,)
+        out.extend(v for v in many if hasattr(v, "__dict__") and not isinstance(v, (type, ModuleType))
+                   or isinstance(v, io.BufferedReader))
+    return out
+
+
+def _reached(first, without=()) -> list:
+    """`first` and every object it is made of, a bounded number of them."""
+    out, seen, waiting = [], set(), deque([first])
+    while waiting and len(out) < _WALKED:
+        at = waiting.popleft()
+        if id(at) not in seen and not isinstance(at, without):
+            seen.add(id(at))
+            out.append(at)
+            waiting.extend(_held(at))
+    return out
+
+
+def _beneath(disk) -> list:
+    """The images a disk is read from, itself among them, that record sectors not read: a set's members, an image
+    inside another. Found once, through the objects each reads from."""
+    found = getattr(disk, "cdexp_images_beneath", None)
+    if isinstance(found, list):
+        return found
+    found = [at for at in _reached(disk) if recorded(at)]
+    try:
+        disk.cdexp_images_beneath = found
+    except AttributeError:
+        pass
+    return found
+
+
+def _forget(volume) -> None:
+    """Drop what the volume's readers keep of data read before: a file read from there would ask nothing of the image.
+    That is a block of a RAID's, a logical volume's or a shadow copy's stream (dissect's), EROFS's packed file and the
+    chunks of a deduplicated volume's stores; what a file system keeps of its own structures stays."""
+    kept = getattr(volume, "cdexp_streams", None)
+    if kept is None:
+        kept = volume.cdexp_streams = [at for at in _reached(volume.fh) if isinstance(at, AlignedStream)]
+    for stream in kept:
+        stream._buf = None
+    fs = getattr(volume, "fs", None)
+    for cache in (getattr(fs, "_packed_cache", None),
+                  *(store._chunks for store in (getattr(fs, "_cdexp_dedup_stores", None) or {}).values())):
+        if cache:
+            cache.clear()
+
+
+def _name(image) -> str:
+    """What an image under the disk is called, for the places in it."""
+    for held in ("segments", "files", "containers"):
+        for first in (getattr(image, held, None) or [])[:1]:
+            name = getattr(getattr(first, "fh", first), "name", None)
+            if isinstance(name, str) and name:
+                return re.sub(r"[;,\s]+", " ", re.split(r"[/\\]", name)[-1])
+    return "an image under this one"
+
+
+NOT_KNOWN = ("not known without reading it: the image has sectors its acquisition could not read, and where this "
+             "lies on the disk is not known")
+
+
+def of_entry(volume, disk, entry) -> list[tuple[str, Gap | None]]:
+    """The gaps of a file and of its alternate streams, as (stream name, "" for the contents; its Gap, or None where
+    only reading it would tell: NOT_KNOWN)."""
+    if entry["kind"] != "file" or not _beneath(disk):
         return []
-    found = [(name, of_file(volume, disk, entry, name)) for name in ("", *json.loads(entry["streams"] or "{}"))]
-    return [(name, gap) for name, gap in found if gap]
+    looks = [(name, Look(volume, disk, entry, name)) for name in ("", *json.loads(entry["streams"] or "{}"))]
+    return [(name, look.gap) for name, look in looks if look.gap or look.pending]
 
 
-def refuse_hash(volume, disk, entry) -> None:
-    """Raise files.NeverRead where a hash of the contents would not be the file's."""
-    gap = of_file(volume, disk, entry)
-    if gap:
-        from . import files
+def hash_of(volume, disk, entry) -> str:
+    """The SHA-256 of a file's contents; files.NeverRead where it would not be the file's."""
+    from . import case, files
 
-        raise files.NeverRead(f"not hashed: {gap.said()}")
+    look = Look(volume, disk, entry)
+    found = "" if look.gap else look.during(lambda: case.sha256_of(files.open_entry(volume, entry)[0]))
+    if look.gap:
+        raise files.NeverRead(f"not hashed: {look.gap.said()}")
+    return found

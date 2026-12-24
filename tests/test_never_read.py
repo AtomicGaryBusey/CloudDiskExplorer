@@ -180,7 +180,8 @@ def test_places_past_the_first_eight_are_counted():
     gap.add(1024 * 11 + 512, 5000 + 1024 * 11 + 512, 512)
     assert gap.said().endswith(", and 5 more places") and gap.said().count("file bytes") == 8 and "; " not in gap.said()
     assert files.not_whole({"notes": f"renamed; {gap.said()}"}) == gap.said()
-    gap = neverread.Gap(bytes=512, of=9, stored=True, spots=[(None, 1024, 512)])
+    gap = neverread.Gap(of=9, stored=True)
+    gap.add(None, 1024, 512)
     assert gap.said() == f"512 of the bytes it is stored in {SAID}: disk bytes 1024-1535"
     assert files.not_whole({"notes": gap.said()}) == gap.said()
 
@@ -269,8 +270,8 @@ def test_a_moved_file_partly_unread_is_not_said_to_be_the_same(tmp_path, monkeyp
                                 ("/sub/made.pdf", "file", 5, 4100, 9 * SEC, 9 * SEC, 0)])
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([b"alike"]))
     lost = {"/sub/x.pdf", "/made.pdf"}
-    monkeypatch.setattr(neverread, "of_file", lambda volume, disk, row: neverread.Gap(bytes=512, of=4)
-                        if row["path"] in lost else None)
+    monkeypatch.setattr(neverread, "Look", lambda volume, disk, row: SimpleNamespace(
+        gap=neverread.Gap(bytes=512, of=4) if row["path"] in lost else None, over=lambda chunks: chunks))
     rows = compared(_session(a, "fat", "a"), _session(b, "fat", "b"), hash=True, deleted=True)[1]
     said = {r["path"]: r["hash"] for r in rows if r.get("from")}
     assert said["/sub/x.pdf"] == "cannot be told: 512 bytes on side B lie on sectors the acquisition could not read"

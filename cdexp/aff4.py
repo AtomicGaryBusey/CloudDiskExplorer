@@ -52,7 +52,7 @@ import zlib
 from collections import OrderedDict
 from urllib.parse import unquote
 
-from . import seeking
+from . import neverread, seeking
 
 AFF4 = "http://aff4.org/Schema#"
 RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
@@ -1062,6 +1062,7 @@ class Aff4Disk(_Streams, io.RawIOBase):
     def readinto(self, buffer):
         want = min(len(buffer), max(0, self.size - self.pos))
         data = self.read_at(self.pos, want) if want else b""
+        neverread.note(self, self.pos, len(data))
         buffer[:len(data)] = data
         self.pos += len(data)
         return len(data)

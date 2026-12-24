@@ -38,7 +38,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import bounded
+from . import bounded, neverread
 from .blob import RemoteError
 from . import seeking
 
@@ -564,6 +564,7 @@ class EwfDisk(io.RawIOBase):
             if not data:
                 break
             out += data
+        neverread.note(self, offset, len(out))
         return bytes(out)
 
     def chunk_data(self, i: int) -> bytes:
@@ -645,6 +646,7 @@ class EwfDisk(io.RawIOBase):
             n = min(want - done, len(data) - inside)
             buffer[done:done + n] = data[inside:inside + n]
             done += n
+        neverread.note(self, self.pos, done)
         self.pos += done
         return done
 

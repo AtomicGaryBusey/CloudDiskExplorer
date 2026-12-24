@@ -1422,8 +1422,7 @@ class App:
                 raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
             with fs_locked(state):
                 try:
-                    neverread.refuse_hash(state.open_volume(), state.disk_state.disk, row)
-                    sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                    sha256 = neverread.hash_of(state.open_volume(), state.disk_state.disk, row)
                     doubt = files.recovery_said(files.deleted_clusters(state.open_volume(), row), "SHA-256")
                 except (files.CutShort, files.NeverRead) as exc:
                     raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
@@ -1479,7 +1478,8 @@ class App:
         result["never_read"] = []           # what of it lies on sectors the acquisition could not read (as stat)
         try:
             with fs_locked(state):
-                result["never_read"] = [{"stream": name, "bytes": gap.bytes, "said": gap.said()} for name, gap in
+                result["never_read"] = [{"stream": name, "bytes": gap and gap.bytes,
+                                         "said": gap.said() if gap else neverread.NOT_KNOWN} for name, gap in
                                         neverread.of_entry(state.open_volume(), state.disk_state.disk, row)]
         except ApiError as exc:
             if exc.code == "source_waiting":   # never an answer with its details silently missing
@@ -2551,6 +2551,18 @@ def _with_zone(rows: list, zone) -> list:
     return rows
 
 
+READ_AHEAD = 16 << 20       # of a download read before its headers are sent, where only reading it tells what they say
+
+
+def _ahead(first: bytes, chunks, limit: int):
+    """(the first chunks as one, up to `limit` bytes and the chunk that passes it, and the rest)."""
+    held, size = [first], len(first)
+    while size <= limit and (chunk := next(chunks, None)) is not None:
+        held.append(chunk)
+        size += len(chunk)
+    return b"".join(held), chunks
+
+
 def _up_to_the_cut(chunks, at_cut):
     """`chunks` as far as the file goes; at_cut() is called where its archive ends inside it."""
     from .. import files
@@ -3233,6 +3245,12 @@ class Handler(BaseHTTPRequestHandler):
                 told["X-Cdexp-Slack"] = json.dumps(files.slack_layout(volume, entry, data, stream),
                                                    separators=(",", ":"))
                 chunks = iter([data])
+            look = None
+            if variant in ("", "raw", "dir-data", "before-recall"):
+                look = neverread.Look(volume, state.disk_state.disk, entry, stream, size,
+                                      files.DATA_ATTRIBUTE if variant == "dir-data" else None, start, length,
+                                      variant == "raw", variant == "before-recall")
+                chunks = look.over(chunks)
             cut = files.cut_short(entry)
             if cut:                 # an archive's member that the archive ends inside
                 told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
@@ -3241,6 +3259,8 @@ class Handler(BaseHTTPRequestHandler):
                     chunks = _up_to_the_cut(chunks, lambda: vars(self).update(_cut_sent=True, _not_whole=cut))
             try:
                 first = next(chunks, b"")
+                if look is not None and look.pending:       # only reading it tells: a small file is, before its headers
+                    first, chunks = _ahead(first, chunks, READ_AHEAD)
             except Exception as exc:
                 note = self._reused_note(state, volume, entry)
                 raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}" + (f"; {note}" if note else ""),
@@ -3249,13 +3269,12 @@ class Handler(BaseHTTPRequestHandler):
             if recovery is not None:        # a deleted file's bytes may be a later file's: said beside them
                 told["X-Cdexp-Recovery"] = recovery if isinstance(recovery, str) else "{} {}".format(*recovery)
                 self._not_whole = files.overwritten(recovery, "download")
-            if variant in ("", "raw", "dir-data"):
-                gap = neverread.of_file(volume, state.disk_state.disk, entry, stream, size,
-                                        files.DATA_ATTRIBUTE if variant == "dir-data" else None, start, length,
-                                        variant == "raw")
-                if gap:             # sectors the acquisition could not read, holding nothing of the evidence's
-                    told["X-Cdexp-Never-Read"] = quote(gap.said(), safe=" (),:'")
-                    self._not_whole = "; ".join(filter(None, [self._not_whole, gap.said()]))
+            if look is not None and look.gap:       # sectors the acquisition could not read: not the evidence's
+                told["X-Cdexp-Never-Read"] = quote(look.gap.said(), safe=" (),:'")
+                self._not_whole = "; ".join(filter(None, [self._not_whole, look.gap.said()]))
+            elif look is not None and look.pending:        # sent before it is all read
+                told["X-Cdexp-Never-Read"] = quote(neverread.NOT_KNOWN, safe=" (),:'")
+                chunks = self._told_at_the_end(chunks, look)
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
@@ -3269,6 +3288,14 @@ class Handler(BaseHTTPRequestHandler):
         self._stream("application/octet-stream", {"Content-Disposition": disposition,
                                                   "Cache-Control": "no-store", **told}, first,
                      _read_under(state.fs_lock, chunks))
+
+    def _told_at_the_end(self, chunks, look):
+        """The chunks, and then what the record's line says of sectors the acquisition could not read."""
+        try:
+            yield from chunks
+        finally:
+            if look.gap:
+                self._not_whole = "; ".join(filter(None, [self._not_whole, look.gap.said()]))
 
     @staticmethod
     def _reused_note(state, volume, entry) -> str | None:

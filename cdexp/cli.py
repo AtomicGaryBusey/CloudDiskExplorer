@@ -3129,7 +3129,7 @@ def cmd_stat(args):
     from . import neverread
 
     for name, gap in neverread.of_entry(session.volume, session.disk, row):
-        fields.append((f"not read (stream {name})" if name else "not read", gap.said()))
+        fields.append((f"not read (stream {name})" if name else "not read", gap.said() if gap else neverread.NOT_KNOWN))
     tag = row["reparse_tag"] if "reparse_tag" in row.keys() else None
     if tag is not None:
         from .mftfast import REPARSE_NAMES
@@ -4616,10 +4616,9 @@ def _bookmark_item(args) -> dict:
         from . import files, neverread
 
         try:
-            neverread.refuse_hash(session.volume, session.disk, row)
+            sha256 = neverread.hash_of(session.volume, session.disk, row)
         except files.NeverRead as exc:
             raise SystemExit(f"{_printable(args.path)}: {exc}") from None
-        sha256 = case.sha256_of(files.open_entry(session.volume, row)[0])
         doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256")
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
@@ -5301,9 +5300,13 @@ def cmd_cat(args):
         whole = attribute.seek(0, 2)
         getattr(attribute, "close", lambda: None)()
     start, length = _cat_range(args, whole)
+    from . import neverread
+
+    look = neverread.Look(session.volume, session.disk, entry, ads, size, attr_type, start, length, args.raw,
+                          args.before_recall)
     try:
-        for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
-                                 raw=args.raw, before_recall=args.before_recall, start=start, length=length):
+        for data in look.over(files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
+                                           raw=args.raw, before_recall=args.before_recall, start=start, length=length)):
             out.write(data)
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
@@ -5314,12 +5317,8 @@ def cmd_cat(args):
         raise
     out.flush()
     _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute")
-    if not args.before_recall:
-        from . import neverread
-
-        gap = neverread.of_file(session.volume, session.disk, entry, ads, size, attr_type, start, length, args.raw)
-        if gap:
-            log(f"warning: {_printable(args.path)}: {gap.said()}")
+    if look.gap:
+        log(f"warning: {_printable(args.path)}: {look.gap.said()}")
     log(str(session.disk.stats))
     session.close()
 

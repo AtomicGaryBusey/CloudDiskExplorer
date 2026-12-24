@@ -413,11 +413,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
         found = hashlib.sha256()
         try:
-            gap = neverread.of_file(session.volume, session.disk, row)
-            if gap is not None:
-                never_read[id(row)] = gap.bytes
-                return None
-            for data in files.stream(session.volume, session.disk, row):
+            look = neverread.Look(session.volume, session.disk, row)
+            for data in look.over(files.stream(session.volume, session.disk, row)) if look.gap is None else ():
                 found.update(data)
                 progress["hashed"] += len(data)
                 tell()          # inside a large file too: a cancel need not wait for its end
@@ -425,6 +422,9 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             cut_rows.add(id(row))
             return None
         except Exception:       # a cancel (jobs.Cancelled, a BaseException) goes through
+            return None
+        if look.gap is not None:
+            never_read[id(row)] = look.gap
             return None
         return found.hexdigest()
 
@@ -435,7 +435,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         not known to be the same or to differ."""
         lost = [(side, never_read[id(row)]) for side, row in (("A", before), ("B", after)) if id(row) in never_read]
         if lost:
-            return "cannot be told: " + " and ".join(f"{n} bytes on side {side}" for side, n in lost) + \
+            return "cannot be told: " + " and ".join(
+                f"{'up to ' if gap.watched else ''}{gap.bytes} bytes on side {side}" for side, gap in lost) + \
                 " lie on sectors the acquisition could not read"
         why = [None if mine is not None else "cut short" if id(row) in cut_rows else "unreadable"
                for row, mine in ((before, first), (after, second))]
@@ -1162,13 +1163,13 @@ def run_hashset(session, opts, log) -> Result:
         else:
             digests = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384())
             try:
-                gap = neverread.of_file(session.volume, session.disk, row)
-                if gap is not None:         # what the image has there is nobody's: a hash of it is not the file's
-                    raise files.NeverRead(gap.said())
-                for chunk in files.stream(session.volume, session.disk, row):
+                look = neverread.Look(session.volume, session.disk, row)
+                for chunk in look.over(files.stream(session.volume, session.disk, row)) if look.gap is None else ():
                     for digest in digests:
                         digest.update(chunk)
                     done += len(chunk)
+                if look.gap is not None:    # what the image has there is nobody's: a hash of it is not the file's
+                    raise files.NeverRead(look.gap.said())
                 item["md5"], item["sha1"], item["sha256"], item["sha384"] = (d.hexdigest() for d in digests)
                 if row["deleted"]:
                     recovery = files.deleted_clusters(session.volume, row)

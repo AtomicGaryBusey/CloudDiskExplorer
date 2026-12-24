@@ -993,6 +993,8 @@ def placed(volume: Volume, entry, stream: str = "", size: int | None = None,
                           for start, count in getattr(fh, "runlist", None) or []], 1
     except Exception:       # noqa: BLE001 - damaged or refused: its fetch is not known, and the caller says so
         return None
+    if isinstance(fh, io.BytesIO) and volume.fs_type != "ntfs":
+        return None                     # read already, from a place this does not know (jffs2, cramfs, inline data)
     if isinstance(fh, io.BytesIO) or volume.fs_type == "ntfs" and not runs and type(fh).__name__ == "RangeStream":
         return [], True, size           # (what dissect.ntfs opens a resident attribute as: a range of the record)
     if not runs or getattr(fh, "cdexp_unaligned_bytes", 0):     # or a piece of it no run describes
@@ -1290,34 +1292,38 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
             pending = 0
         return bytes(head)
 
-    def result(notes: str, attr_type: int | None = None) -> dict:
-        gap = neverread.of_file(volume, disk, entry, attr_type=attr_type) if attr_type is not None else None
+    def result(notes: str) -> dict:
+        gap = look.gap
         return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
                 "sha384": sha384.hexdigest(), "notes": "; ".join(filter(None, [notes, gap and gap.said()])),
                 "not_whole": gap.said() if gap else ""}
 
     if ads == DIR_DATA_TARGET:
-        copy(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE))
+        look = neverread.Look(volume, disk, entry, attr_type=DATA_ATTRIBUTE)
+        copy(look.over(stream(volume, disk, entry, attr_type=DATA_ATTRIBUTE)))
         return result("the directory's unnamed $DATA attribute: NTFS never creates one and Windows never shows it, "
-                      "so its contents were put there by hand (hidden data)", DATA_ATTRIBUTE)
+                      "so its contents were put there by hand (hidden data)")
     if ads == BEFORE_RECALL_TARGET:
-        copy(stream(volume, disk, entry, before_recall=True))
+        look = neverread.Look(volume, disk, entry, before_recall=True)
+        copy(look.over(stream(volume, disk, entry, before_recall=True)))
         return result("Data Deduplication: the file as the chunk store holds it, before it was last written to (the "
                       "4 KiB units written since optimization as they were then)")
     if ads == EA_TARGET:
         from .ntfsmeta import EA_ATTRIBUTE, parse_eas
 
-        head = copy(stream(volume, disk, entry, attr_type=EA_ATTRIBUTE), keep=MAX_EA)
+        look = neverread.Look(volume, disk, entry, attr_type=EA_ATTRIBUTE)
+        head = copy(look.over(stream(volume, disk, entry, attr_type=EA_ATTRIBUTE)), keep=MAX_EA)
         eas, problem = parse_eas(head)
         names = ", ".join(ea["name"] for ea in eas)
         if total > MAX_EA:
             problem = "; ".join(filter(None, [problem, f"{total} bytes, more than NTFS allows ({MAX_EA}): "
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
-                      + (f"; {problem}" if problem else ""), EA_ATTRIBUTE)
+                      + (f"; {problem}" if problem else ""))
     notes, cut, missing = [], False, []      # missing: why the copy is not the whole file
+    look = neverread.Look(volume, disk, entry, ads, size)
     try:
-        copy(stream(volume, disk, entry, size=size, ads=ads))
+        copy(look.over(stream(volume, disk, entry, size=size, ads=ads)))
     except CutShort as exc:
         cut = True
         missing.append(str(exc))
@@ -1345,7 +1351,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         if valid is not None and logical and valid < logical:
             notes.append(f"bytes {valid}-{logical} are past the valid data length and read as zeros, as on "
                          f"Windows (the clusters there may hold older data)")
-    gap = neverread.of_file(volume, disk, entry, ads, size)
+    gap = look.gap
     if gap:
         notes.append(gap.said())
         missing.append(gap.said())
@@ -1607,7 +1613,7 @@ NOT_WHOLE_NOTES = (re.compile(r"CUT SHORT, not the whole file\b.*", re.DOTALL),
                    re.compile(r"deleted: \d+ of its \d+ cluster\(s\) are in use again, so the copy most likely holds a "
                               r"later file's bytes"),
                    re.compile(r"\d+ of its \d+ bytes are in no node left \(.*", re.DOTALL),
-                   re.compile(r"\d+ of (its \d+ bytes|the bytes it is stored in) lie on sectors the acquisition could "
+                   re.compile(r"(up to )?\d+ of (its \d+ bytes|the bytes it is stored in|the bytes read for it) lie on sectors the acquisition could "
                               r"not read, .*", re.DOTALL))
 UNKNOWN_NOTE = "deleted: whether its clusters are in use again is not known"      # recovery_said of RECOVERY_UNKNOWN
 
