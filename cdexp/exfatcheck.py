@@ -27,6 +27,9 @@ from __future__ import annotations
 import struct
 from array import array
 
+from .damaged import around
+from .mftmirror import boot_sector
+
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (4 bytes each in the owner and FAT arrays)
 MAX_ENTRIES = 2_000_000         # directory entry sets walked
 MAX_DIRECTORY = 256 << 20       # the specification's largest directory
@@ -98,7 +101,7 @@ def decode_upcase(data: bytes) -> list[int]:
 class Volume:
     def __init__(self, fh):
         self.fh = fh
-        boot = self.read(0, 512)
+        boot = boot_sector(fh)
         if len(boot) < 512 or boot[3:11] != b"EXFAT   " or boot[510:512] != b"\x55\xaa":
             raise ExfatCheckError("no exFAT boot sector")
         self.boot = boot
@@ -154,8 +157,14 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
 
     # -- the boot region and its backup
     size = 12 * vol.sector
-    main, backup = vol.read(0, size), vol.read(size, size)
-    for name, region in (("main", main), ("backup", backup)):
+    if getattr(fh, "cdexp_boot", None) is not None:
+        finding("boot", "inconsistent", fh.cdexp_note)
+    (main, bad), (backup, bad_backup) = around(fh, 0, size), around(fh, size, size)
+    for name, region, unread in (("main", main, bad), ("backup", backup, bad_backup)):
+        if unread:
+            finding("boot", "inconsistent", f"{sum(end - at for at, end in unread)} bytes of the {name} boot region, at "
+                                            f"byte {unread[0][0]}, cannot be read: it is not checked")
+            continue
         if len(region) < size:
             finding("boot", "inconsistent", f"the {name} boot region is cut short")
             continue
@@ -166,7 +175,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                                             f"{11 if name == 'main' else 23}) does not match sectors "
                                             f"{'0-10' if name == 'main' else '12-22'}: one was changed after "
                                             f"formatting, or is damaged")
-    if len(backup) == size:
+    if len(backup) == size and not bad and not bad_backup:
         masked = [bytearray(r[:11 * vol.sector]) for r in (main, backup)]
         for region in masked:
             region[106:108] = b"\0\0"

@@ -664,8 +664,9 @@ class VolumeState:
                             # Never echo the underlying error: it could quote key material.
                             raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
                                                 "unlock it again", "locked") from None
-                    vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
-                    from ..disk import apply_saved_password
+                    from ..disk import apply_saved_password, detect_into
+
+                    detect_into(vol)
 
                     apply_saved_password(vol, saved)
                     inside = getattr(vol.fh, "cdexp_encrypted", None)

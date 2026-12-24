@@ -11,6 +11,7 @@ the volume (the boot sector gives both locations), and identical to $MFT.
 - `MirroredRecords` is a file object over the volume that serves the mirror's copy of a record whose
   $MFT copy is broken (bad signature or update sequence) while the mirror's is intact. `open_ntfs()`
   uses it only when dissect cannot open the volume otherwise, which is what Windows does at mount.
+- `backup_boot()` finds the copy of the boot sector, and `open_by_copy()` opens a volume by it (disk.py).
 """
 
 from __future__ import annotations
@@ -35,8 +36,7 @@ class Layout:
 
 def layout(fh) -> Layout | None:
     """Sizes and locations from the NTFS boot sector, or None if it isn't one (or is implausible)."""
-    fh.seek(0)
-    boot = fh.read(512)
+    boot = boot_sector(fh)
     if len(boot) < 512 or boot[3:11] != b"NTFS    ":
         return None
     sector, per_cluster = struct.unpack_from("<HB", boot, 0x0B)
@@ -90,28 +90,53 @@ def mirror_copies(fh, records) -> dict[int, bytes]:
     return {i: copies[i] for i in records if i < MIRROR_RECORDS and copies[i] is not None and intact(copies[i])}
 
 
+def boot_sector(fh) -> bytes:
+    """The boot sector a volume was opened by: its own, or the copy `open_by_copy` found."""
+    found = getattr(fh, "cdexp_boot", None)
+    if found is not None:
+        return found[1][:512]
+    fh.seek(0)
+    return fh.read(512)
+
+
 def backup_boot(fh, size: int) -> tuple[int, bytes] | None:
     """(where, the sector) of the copy of an NTFS boot sector that `format` puts in the partition's last sector, for a
-    volume whose first is damaged; None when there is none. The volume by its own count ends one sector before the
-    copy, which tells it from a boot sector that is a file's data. For the detector to use: nothing calls it yet."""
+    volume whose first is damaged; None when there is none. The volume by its own count ends where the copy begins,
+    which tells it from a boot sector that is a file's data. A volume made larger may count the whole partition: its
+    copy is the sector after that (volcheck.py)."""
+    disk, start = getattr(fh, "parent", None), getattr(fh, "offset", None)
     for sector in (512, 4096):
-        at = (size // sector - 1) * sector
-        if at <= 0:
-            continue
-        try:
-            fh.seek(at)
-            boot = fh.read(sector)
-        except OSError as exc:
-            if damage(exc) is None:
-                raise
-            continue
-        if len(boot) < 512 or boot[3:11] != b"NTFS    " or boot[510:512] != b"\x55\xaa":
-            continue
-        own, = struct.unpack_from("<H", boot, 0x0B)
-        total, = struct.unpack_from("<Q", boot, 0x28)
-        if own == sector and total * own == at:
-            return at, boot
+        last = (size // sector - 1) * sector
+        for source, base, at in ((fh, 0, last), (disk, start, size)):
+            if source is None or base is None or at <= 0 or at % sector:
+                continue
+            try:
+                source.seek(base + at)
+                boot = source.read(sector)
+            except (OSError, ValueError, OverflowError) as exc:
+                if isinstance(exc, OSError) and damage(exc) is None:
+                    raise
+                continue
+            if len(boot) < 512 or boot[3:11] != b"NTFS    " or boot[510:512] != b"\x55\xaa":
+                continue
+            own, = struct.unpack_from("<H", boot, 0x0B)
+            total, = struct.unpack_from("<Q", boot, 0x28)
+            if own == sector and total * own == at:
+                return at, boot
     return None
+
+
+def open_by_copy(fh, found: tuple[int, bytes]):
+    """open_ntfs over `fh` with the copy `found` (backup_boot) as its boot sector. The copy stands in only while the
+    volume is opened: what $Boot holds is read from its own place."""
+    view = Patched(fh, [(0, found[1])])
+    geometry = layout(view)
+    if geometry is None or not any(intact(_records(view, at, geometry)[0] or b"")
+                                   for at in (geometry.mft, geometry.mirror)):
+        raise ValueError("no $MFT record where the copy says it is")
+    fs, mirrored = open_ntfs(view)
+    view.patches = []
+    return fs, mirrored
 
 
 def compare(fh) -> dict:
@@ -155,13 +180,11 @@ def describe(result: dict) -> str | None:
             "a crash between the two writes, or a tool that changed only one copy")
 
 
-class MirroredRecords:
-    """The volume, with the mirror's copy served for each mirrored record whose $MFT copy is broken."""
+class Patched:
+    """`fh`, with other bytes served at some places: `patches`, [(offset, bytes)]."""
 
-    def __init__(self, fh, geometry: Layout, records: list[int], mirror: bytes):
-        self.fh, self.geometry, self.pos = fh, geometry, 0
-        self.patches = [(geometry.mft + i * geometry.record, mirror[i * geometry.record : (i + 1) * geometry.record])
-                        for i in records]
+    def __init__(self, fh, patches: list[tuple[int, bytes]]):
+        self.fh, self.patches, self.pos = fh, patches, 0
         self.size = getattr(fh, "size", None)
 
     def seek(self, offset: int, whence: int = 0) -> int:
@@ -210,6 +233,42 @@ class MirroredRecords:
         return True
 
 
+class MirroredRecords(Patched):
+    """The volume, with the mirror's copy served for each mirrored record whose $MFT copy is broken."""
+
+    def __init__(self, fh, geometry: Layout, records: list[int], mirror: bytes):
+        super().__init__(fh, [(geometry.mft + i * geometry.record,
+                               mirror[i * geometry.record : (i + 1) * geometry.record]) for i in records])
+        self.geometry = geometry
+
+
+class NoRecords(ValueError):
+    """A volume with an NTFS boot sector and no file record to open it by."""
+
+
+LOOKED_AT = 16 << 20        # bytes of $MFT
+
+
+def _holds_records(fs, record: int) -> bool | None:
+    """Whether $MFT holds any record past those that $MFTMirr has a copy of; None when it is longer than what was looked
+    at. A part that cannot be read may hold one."""
+    try:
+        stream = fs.mft.get(0).open()
+        for at in range(0, LOOKED_AT, 1 << 20):
+            stream.seek(at)
+            data = stream.read(1 << 20)
+            for start in range(0 if at else MIRROR_RECORDS * record, len(data), record):
+                if data[start:start + 4] in (b"FILE", b"BAAD"):
+                    return True
+            if len(data) < 1 << 20:
+                return False
+    except OSError as exc:
+        if damage(exc) is None:
+            raise
+        return True
+    return None
+
+
 @answered()
 def open_ntfs(fh):
     """dissect NTFS over `fh`; if that fails, over MirroredRecords. Returns (fs, mirrored record numbers). dissect
@@ -238,13 +297,19 @@ def open_ntfs(fh):
             return _exactly(NTFS(patched)), broken
         except Exception:
             fh = patched
+    if not intact(_records(fh, geometry.mft, geometry)[0] or b""):
+        raise NoRecords("neither copy of the record that says where $MFT is can be used") from first
     fh.seek(0)
     fs = _exactly(NTFS(fh, sds=io.BytesIO(), usnjrnl=io.BytesIO()))
+    held = _holds_records(fs, geometry.record)
+    if held is False:
+        raise NoRecords("$MFT holds no record" + (", but for the first ones, of which $MFTMirr has a copy" if broken else "")
+                        ) from first
     from dissect.ntfs.secure import Secure
     from dissect.ntfs.usnjrnl import UsnJrnl
 
     fs.secure = fs.usnjrnl = None
-    fs.cdexp_not_opened = []
+    fs.cdexp_not_opened = [] if held else [f"any file: the first {LOOKED_AT >> 20} MiB of $MFT hold no record"]
     for name, part, opened in (("secure", "$Secure (owners and permissions)", lambda: Secure(fs.mft.get("$Secure"))),
                                ("usnjrnl", "the change journal ($UsnJrnl)",
                                 lambda: UsnJrnl(fs.mft.get("$Extend\\$Usnjrnl").open("$J"), ntfs=fs))):

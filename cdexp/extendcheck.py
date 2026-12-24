@@ -23,7 +23,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from .mftfast import parse_mft, split_ref
+from .mftfast import Corrupt, parse_mft, split_ref
 
 REPARSE_ATTRIBUTE = 0x400          # FILE_ATTRIBUTE_REPARSE_POINT in $STANDARD_INFORMATION
 TAGS = {0xA0000003: "MOUNT_POINT (junction)", 0xA000000C: "SYMLINK", 0x80000017: "WOF",
@@ -66,13 +66,19 @@ def _nonresident_tag(fs, segment: int) -> int | None:
 def check(volume, paths: dict[int, str], log) -> tuple[dict, list[Finding]]:
     fs = volume.fs
     log("parsing $MFT for reparse points and object IDs")
-    records = parse_mft(fs.mft.get(0).open(), fs._record_size)
+    corrupt = Corrupt()
+    records = parse_mft(fs.mft.get(0).open(), fs._record_size, corrupt=corrupt)
+    damaged = set(corrupt)          # what an index says of these cannot be compared: no sign of a change outside NTFS
     where = lambda segment: paths.get(segment, f"@{segment}")  # noqa: E731
     findings: list[Finding] = []
     coverage: dict = {}
+    if damaged:
+        coverage["damaged"] = f"{len(damaged)} MFT record(s) are damaged: what the indexes say of them is not compared"
 
     def state(segment: int, seq: int):
         record = records.get(segment)
+        if record is None and segment in corrupt.blank:
+            return None, "holds no record"
         if record is None or not record.in_use:
             return None, "is free"
         if record.sequence != seq:
@@ -104,6 +110,8 @@ def check(volume, paths: dict[int, str], log) -> tuple[dict, list[Finding]]:
             tag = struct.unpack_from("<I", key)[0]
             segment, seq = split_ref(struct.unpack_from("<Q", key, 4)[0])
             indexed.add((segment, tag))
+            if segment in damaged:
+                continue
             record, why = state(segment, seq)
             if record is None:
                 findings.append(Finding("reparse", segment, where(segment),
@@ -137,6 +145,8 @@ def check(volume, paths: dict[int, str], log) -> tuple[dict, list[Finding]]:
                 continue
             segment, seq = split_ref(struct.unpack_from("<Q", data)[0])
             indexed_ids[key] = segment
+            if segment in damaged:
+                continue
             record, why = state(segment, seq)
             if record is None:
                 findings.append(Finding("objid", segment, where(segment),

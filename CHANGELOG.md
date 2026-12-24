@@ -5,6 +5,19 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### SQLite databases against SQLite itself (2026-12-23)
+
+Compared with SQLite on 130 databases of real computers: 1,788 tables and 1.26 million rows. All are the same but one table,
+which is past the limit of 1,000,000 records (said in a note).
+
+- **Fixed, can hide evidence:** `sqlite` left out rows in use that were like another in all but the rowid, and rows whose
+  column types go on on an overflow page. Neither was said.
+- **Fixed, can hide evidence:** an edited header, list of tables or first byte of a page could hide rows with no word of it.
+  The bytes a header keeps at pages' ends are searched. Pages in two tables' trees, or marked as holding no rows, are told
+  and their rows given.
+- **Fixed, can affect results:** records of SQLite's own list of tables were given as live rows of a table with five columns.
+- **Added:** rows in use that cannot be read are counted, by table and rowid.
+
 ### Partition tables with odd or damaged entries (2026-12-23)
 
 - **Fixed, can hide evidence:** one partition entry that cannot be followed no longer hides the others. What was not listed
@@ -173,6 +186,17 @@ Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts
   file, in every later run too. The build stops with an error now, nothing is kept, and tables kept before are built again.
 - **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
   no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
+
+### Damaged volumes: the boot sector, FAT and exFAT folders (2026-12-23)
+
+- **Added:** an NTFS, FAT32 or exFAT volume whose boot sector is damaged opens by the copy of it that these keep, where nothing
+  else is recognised there. The volume's description says so: if it was formatted again, this is what it held before.
+- **Fixed, can hide evidence:** a damaged sector in a FAT or exFAT folder costs what lies in it, not the rest of the folder, and
+  what is lost is said. The second FAT is read where the first is damaged. These volumes are indexed again.
+- **Fixed, can affect results:** where the FAT or the bitmap cannot be read, a deleted file's clusters are "not known", no longer
+  "in use". exFAT entries whose checksum is wrong are counted.
+- **Fixed:** `check-volume` and `check-times` go on past NTFS file records that cannot be read, and count them.
+- **Changed:** an NTFS boot sector with no file record behind it is said to be that, and no volume opens by it.
 
 ### Packages (2026-12-23)
 

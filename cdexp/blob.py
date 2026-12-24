@@ -38,7 +38,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import proclock, seeking, sparse
+from . import proclock, seeking, sparse, winpath
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -1456,7 +1456,7 @@ def _numbered(read, *args):
 class LocalDisk(io.FileIO):
     """A local image file with the same small interface as RemoteDisk."""
 
-    if os.name == "nt":
+    if winpath.on_windows():
         # Each read error carries its Windows number, taken from the C runtime at once (unread.damage tells a damaged
         # sector from a source gone by it). Raised outside the except clause, so that the C runtime's error is not
         # chained to it
@@ -1471,7 +1471,7 @@ class LocalDisk(io.FileIO):
 
     def __init__(self, path):
         super().__init__(path, "rb")
-        if os.name == "nt":
+        if winpath.on_windows():
             _doserrno()                 # looked up now, not after a failure
         self.size = os.path.getsize(path)
         self.cache_path = None
