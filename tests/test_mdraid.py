@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, mdraid
 from cdexp.mdraid import describe_member, is_md, member_info
 
 FIXTURES = Path(__file__).parent / "fixtures" / "md"
@@ -319,3 +319,17 @@ def test_a_raid10_member_missing_reads_its_near_copy_or_is_said(env):
     array.disk_map = {3: (0, Member(3))}
     with pytest.raises(mdraid.MdError, match="member 0 is missing"):
         mdraid._raid10_read(array, 0, 512)
+
+
+def test_a_source_that_fails_is_never_read_as_no_member(tmp_path):
+    """Each question asked of a member, with every read failing as a remote source does."""
+    from test_volume_layers import _damaged, members
+
+    from cdexp.blob import RemoteError
+
+    path = members(tmp_path, "md-small-raid1-inside")[0]
+    failing = _damaged([path], {0: (0, 1 << 40)}, RemoteError("the source answered 503"))
+    for asked in (mdraid.is_md, mdraid.is_ddf, mdraid.member_info, mdraid.describe_member, mdraid.raid1_view,
+                  lambda fh: mdraid.table_note(fh, [])):
+        with pytest.raises(RemoteError):
+            asked(failing(path))

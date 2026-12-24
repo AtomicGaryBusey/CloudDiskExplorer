@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, lvmvg
 from cdexp.disk import volumes
 from cdexp.lvmvg import is_pv
 
@@ -155,18 +155,18 @@ def test_info_and_unlock_say_how_the_volumes_inside_luks_open(env, capsys):
         assert digest(cli.open_any(source)) == linux("lvm-small-thin", n)
 
 
-def test_a_source_that_fails_while_a_key_is_tried_is_no_wrong_key(env, monkeypatch):
-    from cdexp import disk as diskmod
+def test_a_source_that_fails_while_a_key_is_tried_is_no_wrong_key(env):
+    """It was "could not unlock volume 0: the source answered 503", and with a vault the next key was tried."""
+    from test_volume_layers import _damaged
+
     from cdexp.blob import RemoteError
 
-    disk = _group_inside_luks(env)
-    cli.save_key(str(disk), "0", {"passphrase": "correct horse 1"})
-
-    def unlock(vol, key):
-        raise diskmod.UnlockError("could not unlock volume 0") from RemoteError("the source answered 503")
-    monkeypatch.setattr(diskmod, "unlock", unlock)
+    disk = str(_group_inside_luks(env))
+    cli.save_key(disk, "0", {"passphrase": "correct horse 1"})
+    # the key slots' area, read by nothing before the key is tried
+    failing = _damaged([disk], {0: (32768, 917504)}, RemoteError("the source answered 503"))
     with pytest.raises(RemoteError, match="503"):
-        cli.open_any(f"vg:{disk}#vg0/t")
+        lvmvg.open_vg(f"vg:{disk}#vg0/t", lambda name: name, failing)
 
 
 def test_a_group_on_an_array_opens_through_the_arrays_saved_name(env):

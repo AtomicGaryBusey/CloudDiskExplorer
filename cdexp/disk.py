@@ -1460,7 +1460,7 @@ def unlock(vol: Volume, key: dict) -> None:
             vol.offset = vol.offset + data_offset if vol.offset is not None and data_offset is not None else None
         else:
             raise UnlockError(f"volume {vol.label} is not encrypted")
-    except UnlockError:
+    except (UnlockError, RemoteError):      # a source that did not answer says nothing of the key
         raise
     except Exception as exc:
         raise UnlockError(f"could not unlock volume {vol.label}: {exc}") from exc
