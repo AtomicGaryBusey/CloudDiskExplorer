@@ -1843,10 +1843,12 @@ class Sweep:
         wide = note.count() == 1 and note.evaluate(
             "d => d.getBoundingClientRect().width >= 0.95 * d.closest('table').getBoundingClientRect().width")
         self.record("problems", "it has the table's whole width", bool(wide))
+        self.record("problems", "an XFS volume that was cut off has its replayed view beside it",
+                    page.locator(".volumes-table:visible").get_by_text("0@replayed", exact=True).count() == 1)
         self.open_disk(page, "replay-made")
         self.shot(page, "volume-replayed")
         self.record("problems", "an ext4 volume that was cut off has its replayed view beside it",
-                    page.locator(".volumes-table").get_by_text("0@replayed", exact=True).count() == 1)
+                    page.locator(".volumes-table:visible").get_by_text("0@replayed", exact=True).count() == 1)
         self.open_disk(page, "replay-none")
         self.shot(page, "volume-not-replayed")
         said = page.locator(".volume-not-replayed")
