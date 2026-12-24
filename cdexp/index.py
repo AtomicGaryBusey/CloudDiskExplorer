@@ -666,6 +666,10 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
                 log(f"note: {note}")
                 info["problems"] = json.dumps([note, *json.loads(info.get("problems") or "[]")])
             info["journal_not_replayed"] = json.dumps(verdict)
+        if getattr(volume.fh, "cdexp_boot", None) is not None:
+            # opened by its boot sector's copy: kept, as what is listed can be what was here before a format, and first
+            log(f"warning: {volume.fh.cdexp_note}")
+            info["problems"] = json.dumps([volume.fh.cdexp_note, *json.loads(info.get("problems") or "[]")])
         info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
         place = getattr(volume, "place", getattr(volume, "offset", None))
         if isinstance(place, int):
@@ -676,8 +680,6 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         if index.sizes_unknown:
             log(f"warning: {index.sizes_unknown} entries record a size of 2^63 bytes or more, which no file has; "
                 f"it is shown as {_INT64[1]}, so every size limit refuses them")
-        if getattr(volume.fh, "cdexp_boot", None) is not None:
-            log(f"warning: {volume.fh.cdexp_note}")
         for part in getattr(volume.fs, "cdexp_not_opened", None) or ():
             log(f"warning: not read, {part}")
         index._finish(info)

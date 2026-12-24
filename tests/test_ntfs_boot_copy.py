@@ -40,6 +40,8 @@ def test_a_volume_opens_by_the_copy_of_its_boot_sector(tmp_path, how, word):
     assert vol.trouble == vol.fh.cdexp_note and vol.description.count("formatted again") == 1
     volume, idx, said = _built(disk, tmp_path)
     assert set(_paths(idx)) == whole and f"warning: sector 0 {word}" in said
+    # kept with the index, so that a later ls or find says there is a problem noted; said once while it was built
+    assert idx.problems()[0] == volume.fh.cdexp_note and said.count("opened by the copy") == 1
     assert volcheck.check_boot(volume, disk)["offset"] == at and history.volume_serial(volume)
     assert allocation.survey(volume).records > 10
 

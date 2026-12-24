@@ -276,6 +276,20 @@ def test_inline_data_in_the_journals_copy_says_where_it_is(monkeypatch, on_volum
     assert b"".join(bytes(data[o:o + n]) for o, n in runs) == text
 
 
+def test_a_deletion_past_2038_on_a_small_inode_does_not_give_its_clamped_time_as_the_files():
+    """An inode of 128 bytes gets 2^31 - 1 as its mtime and ctime once the clock is past it, and i_dtime (unsigned) the
+    second itself: they differ, and the clamped one was given as the file's own (tests/linuxvm, ext2:102)."""
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * facts["bs"] + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<I", data, slot + 0x14, (1 << 31) + 80_000)           # i_dtime
+    for field in (0x0C, 0x10):                                              # i_ctime, i_mtime
+        struct.pack_into("<I", data, slot + field, (1 << 31) - 1)
+    data[slot + 0x84:slot + 0x8C] = bytes(8)                                # and no more of either
+    row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == facts["inode"])
+    assert row["modified"] is None and row["modified_from"].startswith("not known: the inode's is the deletion's")
+
+
 def test_a_deleted_fast_symlink_names_its_target():
     """The cdexp MCP server's round 31: a fast symlink's target (in i_block, no blocks of its own) given as one."""
     data, facts = _deleted_image(journal=False)
@@ -294,9 +308,17 @@ def test_a_deleted_slow_symlink_names_its_target_from_its_block():
     """A symlink whose target took a block of its own: the block the journal gives back, where none is in use, is
     the target. One with nothing left says so, not "not a file or directory"."""
     data, facts = _deleted_image(mode=0o120777)
-    row = _run(data, "ext-deleted")[0][0]
+    rows, result = _run(data, "ext-deleted")
+    row = rows[0]
     assert row["kind"] == "symlink" and row["recovery"].startswith("recoverable")
+    assert any("as of the copy earlier_from names" in n for n in result.notes)      # a later change can be unseen
     assert row["link_target"] == extdeleted.name_text(facts["content"])           # control characters escaped
+    # another file's bytes there since: the target is followed by zeros in its block, so this is none
+    at, length = map(int, row["data_runs"].split("+"))
+    other = bytearray(data)
+    other[at + length] = 0x41
+    row = _run(other, "ext-deleted")[0][0]
+    assert row["link_target"] is None and "no target left: its block does not hold a path and zeros after it" in row["recovery"]
     alone, _ = _deleted_image(journal=False, mode=0o120777)
     row = _run(alone, "ext-deleted")[0][0]
     assert row["link_target"] is None and row["recovery"].startswith("no target left")
@@ -842,10 +864,10 @@ def test_a_deleted_inode_by_its_number_and_a_folders_deleted_names(tmp_path):
                              "hold that number left them" % facts["inode"]) in json.loads(slack[0]["ntfs"])["carved"]
     # the inode's times and owner only as inode_fields, never as the name's own: they are the last holder's,
     # which may be a later file (the MCP server's round r1218: apparmor.config.NRku6G with ofs-lib.c's times);
-    # its size and @N stay, as one name alone most often is that file
+    # its size too, on a volume whose deletion left it (10 of 100 such names were not the last holder's: tests/linuxvm)
     held = json.loads(slack[0]["ntfs"])["inode_fields"]
     assert slack[0]["mtime"] is None and held["modified"] is not None and held["uid"] == 501
-    assert slack[0]["ref"] == facts["inode"]
+    assert slack[0]["ref"] == facts["inode"] and slack[0]["size"] is None and "size" in held
     shown = entry_json(slack[0], "ext")
     assert shown["carved"].startswith("a deleted name left in this folder's own directory blocks")
     assert shown["ext_recovery"]["inode"] == facts["inode"] and shown["ext_recovery"]["uid"] is None
@@ -1178,12 +1200,47 @@ def test_a_deleted_inode_whose_size_was_cleared_has_no_size_not_zero():
     extra = json.loads(row["ntfs"])
     assert row["size"] is None and extra["size_cleared"] is True and row["ref"] == facts["inode"]
     assert "its size is not known: the inode's is 0, cleared with its blocks" in extra["carved"]
+    assert extra["inode_fields"]["size"] is None                    # nor 0 among the inode's own fields
     # and ext-deleted, with no journal copy to give the size: none, said in recovery (it showed 0)
     (found,) = [r for r in _run(bytes(data), "ext-deleted")[0] if r["inode"] == facts["inode"]]
     assert found["size"] is None and "its size is not known: the inode's is 0" in found["recovery"]
     # with the journal's copy of the inode, the size is the copy's
     (kept,) = [r for r in _run(_deleted_image()[0], "ext-deleted")[0] if r["inode"] == facts["inode"]]
     assert "size is not known" not in (kept["recovery"] or "")
+
+
+def test_a_deleted_name_has_nothing_of_its_inode_as_its_own():
+    """The entry does not say which file of the inode's it named: the size (kept where the deletion did not clear it) and
+    a symlink's target were given as the name's (tests/linuxvm: 10 of 100 such names were not the last file's)."""
+    from cdexp import cli
+    from cdexp.gui.state import entry_json
+
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (facts["inode"] - 1) * fs.sb.s_inode_size
+    folder = {"kind": "dir", "ref": fs.get("/home/alice").inum, "deleted": 0, "path": "/home/alice"}
+
+    layout = extdeleted.Layout(fs)
+    block = fs.get("/home/alice").dataruns()[0][0]
+    gone = next(e for e in extdeleted.dir_entries(layout.read_block(block), layout.inodes_count, layout.filetype)
+                if e["name"] == b"notes.txt")
+
+    def listed(mode, size, target=b"", kind=1):
+        now = bytearray(data)
+        now[block * fs.block_size + gone["offset"] + 7] = kind              # the type the entry gives
+        struct.pack_into("<H", now, slot, mode)
+        struct.pack_into("<I", now, slot + 4, size)
+        now[slot + 0x28:slot + 0x64] = target.ljust(60, b"\0")
+        now[slot + 0x20:slot + 0x24] = bytes(4)                             # no extents flag: the target in place of them
+        rows, _ = cli.ext_slack_entries(types.SimpleNamespace(fs_type="ext", fs=_fs(now)), folder)
+        return next(r for r in rows if r["name"] == "notes.txt")
+    row = listed(0o100644, 1234)
+    assert row["size"] is None and json.loads(row["ntfs"])["inode_fields"]["size"] == 1234
+    row = listed(0o120777, 13, b"../target.txt", kind=7)
+    assert json.loads(row["ntfs"])["inode_fields"]["link"] == "../target.txt" and row["link"] is None
+    assert entry_json(row, "ext")["ext_recovery"]["inode_fields"]["link"] == "../target.txt"
+    # by its number the inode is itself, and has them
+    assert row["ref"] == facts["inode"]
 
 
 def _namesake_image(reused=False):
