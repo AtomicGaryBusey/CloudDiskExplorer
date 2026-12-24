@@ -1348,7 +1348,7 @@ def test_an_index_job_that_ends_at_once_leaves_no_stale_id(monkeypatch):
     from cdexp.gui import server as gui_server
 
     state = SimpleNamespace(index_job=None, fs_lock=threading.RLock(), is_indexed=lambda: False,
-                            open_volume=lambda: SimpleNamespace(fs_type=None, trouble=None),
+                            open_volume=lambda: SimpleNamespace(fs_type=None, trouble=None, fh=None, holds=[]),
                             disk_state=SimpleNamespace(source="/cases/d.img"))
     app = gui_server.App.__new__(gui_server.App)
     app.lock = threading.Lock()
