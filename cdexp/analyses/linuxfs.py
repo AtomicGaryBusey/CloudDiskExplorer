@@ -722,7 +722,8 @@ def run_xfs_log(session, opts, log) -> Result:
             state = ("committed" if committed else "not committed") + "".join(
                 f"; {s}" for s in sorted(states - {"checksum good", "no checksum"}))
             if active_from is not None and trans.lsn >= active_from:
-                state += "; in the active log: replayed on the next mount"
+                state += "; in the active log: " + ("replayed on the next mount" if committed else
+                                                   "not replayed, as its commit is not there")
             row = {**{c: None for c in XFS_LOG_COLUMNS}, "lsn": L.lsn_text(trans.lsn >> 32, trans.lsn & 0xFFFFFFFF),
                    "state": state, "transaction": f"{trans.tid:#010x}", "item": kind}
             if kind == "inode":
@@ -849,7 +850,9 @@ def run_xfs_log(session, opts, log) -> Result:
             result.notes.append("the log ends with an unmount record: the volume was unmounted cleanly")
         elif newest is not None:
             result.notes.append("the log does not end with an unmount record: the transactions from the tail on "
-                                "were not all written in place, so the volume may be older than them")
+                                "were not all written in place, so the volume may be older than them"
+                                + ("" if label else f" (`-v {session.volume.label}@replayed`, where `info` lists it, "
+                                                       "is the volume with them)"))
         if unread:
             result.notes.append("quota and realtime items in the log are not read: "
                                 + ", ".join(f"{n} {name}(s)" for name, n in sorted(unread.items())))

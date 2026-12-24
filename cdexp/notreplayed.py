@@ -2,7 +2,7 @@
 
 A volume cut off while mounted (its plug pulled, or imaged while running) has changes in its journal that were not
 written in place. Linux writes them when it next mounts the volume; cdexp writes nothing and reads the volume as it
-lies, so files can be missing, there still, or older than Linux would show them. Measured on 339 such volumes against
+lies (LABEL@replayed, replayed.py, is the volume with them), so files can be missing, there still, or older than Linux would show them. Measured on 339 such volumes against
 Linux 6.8 after its replay (tests/linuxvm, 2026-12-23): of 100 XFS volumes 99 read otherwise, on 65 of them 9 in 10
 entries were missing; of 239 of ext4, 80. On the same ext4 volumes imaged through the running Linux's own block device
 (as dd does) its last metadata was in place and contents were not: with data=journal, 59 files on 9 of 60 volumes had

@@ -178,7 +178,7 @@ and below each disk, as before: volumes → the filesystem root → folders.
   you expand them. The tree shows live folders only; deleted ones appear in the grid. A folder with
   many subfolders shows them all, up to 50,000; past that, a last line says so and opens the folder,
   whose view lists any number.
-- An ext3 or ext4 volume whose journal was not replayed has a second volume beside it, `LABEL@replayed`: the volume as
+- An ext3, ext4 or XFS (version 5) volume whose journal was not replayed has a second volume beside it, `LABEL@replayed`: the volume as
   Linux would show it after its replay, computed in memory. It is indexed, browsed and exported like any other, and
   is not what lies on the disk: see [the command-line guide](cli.md#a-volume-with-its-journal-replayed).
 - A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see

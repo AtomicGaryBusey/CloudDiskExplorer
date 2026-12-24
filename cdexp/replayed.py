@@ -578,6 +578,8 @@ def rests_on(volume, entry) -> str:
     and contents were read from. "" for any other volume."""
     if not is_view(volume):
         return ""
+    from .files import node_runs
+
     said = volume.replay.short
     number = entry["ref"]
     try:
@@ -592,7 +594,7 @@ def rests_on(volume, entry) -> str:
             at = ((getattr(gd, "bg_inode_table_hi", 0) << 32) | gd.bg_inode_table_lo) * fs.block_size
             inode = volume.fh.copies(at + index * fs.sb.s_inode_size, fs.sb.s_inode_size)
         contents, reached = [], 0
-        for start, count in fs.get_inode(number).dataruns():
+        for start, count in node_runs(fs.get_inode(number)):
             length = min(count * fs.block_size, size - reached)
             if length <= 0:
                 break
