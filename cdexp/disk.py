@@ -1612,6 +1612,7 @@ def holds_note(vol: Volume) -> str:
 LUKS2_HEADER_SIZES = frozenset(16 << 10 << n for n in range(9))
 LUKS_MAX_SLOTS = 32
 LUKS_MAX_SPLIT = 4 << 20        # bytes of key material one key slot may read (key size x stripes)
+LUKS_MAX_KEY = 1 << 10          # bytes: dm-crypt's longest are under 200, and a slot can hold a key of another use
 LUKS_MAX_PBKDF2 = 1 << 27       # iterations per key slot or digest
 LUKS_MAX_ARGON2_KIB = 4 << 20   # 4 GiB, cryptsetup's own maximum
 LUKS_MAX_ARGON2_WORK = LUKS_MAX_ARGON2_KIB * 32     # KiB x passes: 32 passes over 4 GiB, or more passes over less
@@ -1682,6 +1683,11 @@ def check_luks_costs(metadata) -> None:
         if not 0 < number(slot.key_size) * stripes <= LUKS_MAX_SPLIT:
             raise UnlockError(f"{what} declares {slot.key_size!r} x {stripes} bytes of key material (at most "
                               f"{LUKS_MAX_SPLIT >> 20} MiB here): refused")
+        # the slot's own key: PBKDF2 makes it piece by piece, each at the cost of all the iterations
+        sizes = [number(slot.key_size), number(getattr(getattr(slot, "area", None), "key_size", None))]
+        if max(sizes) > LUKS_MAX_KEY:
+            raise UnlockError(f"{what} declares a key of {max(sizes)} bytes (at most {LUKS_MAX_KEY} here): refused")
+        pieces = max(1, -(-max(sizes) // 64))
         pbkdf2_total += digest_cost         # the digest is checked after each slot's key is derived
         kdf = slot.kdf
         kind = str(getattr(kdf, "type", "") or "")
@@ -1689,7 +1695,7 @@ def check_luks_costs(metadata) -> None:
             iterations = number(kdf.iterations)
             if not 0 < iterations <= LUKS_MAX_PBKDF2:
                 raise UnlockError(f"{what} asks for {kdf.iterations!r} PBKDF2 iterations (at most 2^27 here): refused")
-            pbkdf2_total += iterations
+            pbkdf2_total += iterations * pieces
         elif kind.startswith("argon2"):
             memory, time, cpus = number(kdf.memory), number(kdf.time), number(kdf.cpus)
             if not (0 < memory <= LUKS_MAX_ARGON2_KIB and 0 < time and memory * time <= LUKS_MAX_ARGON2_WORK
