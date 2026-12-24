@@ -369,3 +369,17 @@ def test_a_read_made_again_and_answered_is_no_loss_to_the_block_around_it():
     assert ask([None, "given"]) == "given"
     with pytest.raises(RemoteError):
         ask([None, None])
+
+
+def test_a_bad_place_among_what_is_fetched_ahead_costs_nothing(source):
+    """It ended the analysis (index-slack's $MFT, a packet capture) before one byte that could be read was read."""
+    far = blob.RemoteDisk(source.url, memory_pages=256)
+    _fail(source, "f1.txt")
+    run, before = account.Account(stops=True), blob.FAILED_REQUESTS.count
+    with account.use(run):
+        assert far.prefetch_ranges([(source.at["f1.txt"], FILE), (source.at["f5.txt"], 4096)]) == 0
+    assert run.reads == 0 and blob.FAILED_REQUESTS.count == before
+    far.seek(source.at["f5.txt"])
+    assert far.read(8) == b"needle 5"
+    with blob.FAILED_REQUESTS.apart(), pytest.raises(blob.RemoteError):      # for a caller that says so (cp)
+        far.prefetch_ranges([(source.at["f1.txt"], FILE)])

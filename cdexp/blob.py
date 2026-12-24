@@ -1359,7 +1359,29 @@ class RemoteDisk(io.RawIOBase):
 
         Pages go to the disk cache, so prefetching more than fits in memory is fine. Returns the
         number of pages downloaded.
+
+        A request that fails here loses nothing, as what needs the pages asks for them again: it is not raised, nor
+        counted, and the rest is not fetched ahead. (Of some 70 callers most had no guard: one bad place among all the
+        files to be read ended the analysis before it read any.) Inside FAILED_REQUESTS.apart it is raised, for the
+        caller that has a word to say about it.
         """
+        mine = _JOB_FAILURES.get()
+        if mine is not None and mine.get("apart") or getattr(_PLANNING, "plan", None) is not None:
+            return self._prefetch(ranges, progress)
+        stop = mine.get("stop") if mine is not None else None
+
+        def told(done, total):
+            if progress:
+                progress(done, total)
+            if stop is not None and stop.is_set():
+                raise RemoteError("cancelled")          # (the job's own next step says so)
+        with FAILED_REQUESTS.apart():
+            try:
+                return self._prefetch(ranges, told)
+            except (RemoteError, requests.RequestException):
+                return 0
+
+    def _prefetch(self, ranges, progress) -> int:
         # Ranges come from the evidence (data runs, extents): clip them to the disk and merge them, so a range
         # past the end or of absurd length costs at most the disk, never a set of every page it names.
         spans: list[list[int]] = []
@@ -1449,7 +1471,9 @@ def _told(read):
         try:
             return read(self, *args, **kwargs)
         except RemoteError as exc:
-            unread.met(exc, self)
+            mine = _JOB_FAILURES.get()
+            if mine is None or not mine.get("apart"):       # one made ahead: whoever needs it asks again
+                unread.met(exc, self)
             raise
     return reading
 
