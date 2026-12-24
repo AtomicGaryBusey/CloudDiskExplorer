@@ -276,6 +276,31 @@ def test_a_place_that_cannot_be_read_is_no_answer_about_the_others(name):
     assert volume.fs_type == kind and said in volume.description, volume.description
 
 
+@pytest.mark.parametrize("gone", [2, 3, 4])
+def test_a_split_set_is_read_to_its_missing_part(gone, tmp_path, env, capsys):  # noqa: F811
+    """The disk ends where the missing part starts: said, where a later part shows that there is more, and the volumes
+    before it are listed and read."""
+    for n in range(4):
+        if n + 1 != gone:
+            (tmp_path / f"disk.img.{n + 1:03d}").write_bytes(PLAIN[n * MB:(n + 1) * MB])
+    first = str(tmp_path / "disk.img.001")
+    cli.main(["info", first])
+    out = capsys.readouterr().out
+    assert ("INCOMPLETE: part disk.img.003 is missing and disk.img.004 is here" in out) == (gone == 3)
+    assert f"size:     {(gone - 1) * MB} " in out and ("INCOMPLETE" in out) == (gone < 4)
+    opened = cli.open_any(first)
+    [volume] = disk.volumes(opened)
+    assert (volume.offset, volume.size, volume.fs_type) == (MB, 2 * MB, None if gone == 2 else "fat")
+    assert ("starts past the end of the disk" in volume.description) == (gone == 2)
+    assert ("which holds 1048576 of its 2097152 bytes" in volume.description) == (gone == 3)
+    volume.fh.seek(0)
+    assert volume.fh.read(2 * MB) == PLAIN[MB:min((gone - 1) * MB, 3 * MB)]         # what is there, and no zeros after it
+    cli.main(["check-disk", first, "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert ("INCOMPLETE" in report.get("incomplete", "")) == (gone < 4)
+    opened.close()
+
+
 # -- check-disk ----------------------------------------------------------------------------------------------------
 
 def _check(source) -> tuple[dict, str, list]:

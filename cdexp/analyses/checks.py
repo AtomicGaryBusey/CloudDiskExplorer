@@ -1124,6 +1124,9 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
         rest = max(0, report["unpartitioned"] - summary["written outside partitions"] - unread)
         summary["outside partitions, the rest"] = (f"{rest} bytes read as zeros (or were never written)" if rest
                                                    else "none: every byte outside partitions is in a region above")
+    incomplete = getattr(disk, "cdexp_incomplete", None)
+    if incomplete:                      # a split set read to its missing part: the disk is longer than was looked at
+        summary["incomplete"] = incomplete
     if unread:
         summary["not readable"] = (f"{len(report['unreadable'])} region(s), {unread} bytes outside partitions: what "
                                    f"they hold is not known")
@@ -1171,7 +1174,7 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     def as_text(rows, summary):
         rows = list(rows)
         for key in ("partitions", "gpt", "written ranges from", "unpartitioned bytes", "written outside partitions",
-                    "unexplained", "not readable", "not readable in a volume", "mirror copies", "parity", "read without"):
+                    "unexplained", "incomplete", "not readable", "not readable in a volume", "mirror copies", "parity", "read without"):
             if key in summary:
                 yield f"{key}: {summary[key]}\n"
         for r in rows:

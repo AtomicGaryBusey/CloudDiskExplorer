@@ -6703,7 +6703,8 @@ Where part of the space cannot be read, the rest is checked, and the report says
 readable`, and `not readable in a volume` for a volume's first sector or sector 0, by which a backup boot sector or the
 partition table is known). Data next to such a row may be `unexplained` only because the start of its structure was
 lost. Past the first MiB of one damaged area, three sectors of each further MiB are tried; when none can be read, the
-whole MiB counts as not readable.
+whole MiB counts as not readable. Of a split set read only to its missing part, `incomplete` says which part is missing:
+the disk goes on past what was checked.
 
 A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
 runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures
