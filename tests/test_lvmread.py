@@ -76,6 +76,15 @@ def test_a_volume_being_moved_is_read_from_its_old_place(env):  # noqa: F811
     assert listed(paths[1])["lvm:vg0/one"][0] is None
 
 
+def test_a_volume_with_the_name_of_a_physical_volume(env):  # noqa: F811
+    """LVM names the physical volumes of its text pv0, pv1, and a logical volume can be called pv1 too: a place on "pv1"
+    is on the physical one. A stripe there read the volume pv1, and the volume pv1 was made of itself."""
+    case = "lvm-small-names-of-pvs"
+    paths = members(env, case)
+    assert all(text.endswith("(assembled across its physical volumes)") for text in every_volume(paths, case))
+    assert listed(paths[0])["lvm:vg0/pv1"] == (linux(case), "LVM logical volume")
+
+
 def test_two_groups_of_one_name_are_told_apart(env):  # noqa: F811
     """They were mixed into one: the volume asked for could be the other group's."""
     a, = members(env, "lvm-small-thin")

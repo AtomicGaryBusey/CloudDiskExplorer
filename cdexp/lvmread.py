@@ -360,14 +360,15 @@ class Group:
         return opened
 
     def _area(self, area: tuple[str, int], size: int, depth: int, said: list[str]):
-        """`size` bytes from an extent of a physical or a logical volume."""
+        """`size` bytes from an extent of a physical or a logical volume. A name both have is the physical volume's
+        (text_import_areas): LVM names those itself, pv0, pv1, and a logical volume can be called the same."""
         name, extent = area
-        if name in self.lvs:
+        pv = self.meta["physical_volumes"].get(name)
+        if not isinstance(pv, dict):
+            if name not in self.lvs:
+                raise LvmError(f"no physical volume {name} in the group")
             return self._part(name, extent * self.extent, size, depth + 1, said)
         if name not in self.pvs:
-            pv = self.meta["physical_volumes"].get(name)
-            if not isinstance(pv, dict):
-                raise LvmError(f"no physical volume {name} in the group")
             raise LvmError(f"Physical volume not found: {name} (id={pv.get('id')}, device={pv.get('device')})")
         self._used.add(name)
         whole = WholeReads(self.pvs[name].fh, f"the image of physical volume {name}")

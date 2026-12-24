@@ -26,6 +26,19 @@
    }
   ]
  },
+ "lvm-small-cache-unused": {
+  "disks": [
+   23068672
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/slow",
+    "sha256": "24f45b51cb805a69dbe2167fed7724d11ad11c3a461a087ec3c204d90dea8dfc",
+    "size": 2097152
+   }
+  ]
+ },
  "lvm-small-mda-none": {
   "disks": [
    9437184,
@@ -40,6 +53,32 @@
    }
   ]
  },
+ "lvm-small-names-of-pvs": {
+  "disks": [
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/pv1",
+    "sha256": "ac1695daa3e3713a1375cd44037c68b741cd761b129d26d6fc472ae468009c56",
+    "size": 1048576
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/str",
+    "sha256": "5c2c8d8fbf3cd146c3d0c6e7c8b90ad1fb43dd88949582849bf811f3f8e2d356",
+    "size": 2097152
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/tail",
+    "sha256": "989fe77db312d77b50a74aef99bd0c0e0af683a0f52b51314a177c7da58c1e8d",
+    "size": 1048576
+   }
+  ]
+ },
  "lvm-small-pvmove": {
   "disks": [
    9437184,
@@ -51,6 +90,26 @@
     "name": "vg0/one",
     "sha256": "dfa5d83aa33c20bd260fd7c8a53c34d735e5e3abe1c67967cb79c93ac9009261",
     "size": 4194304
+   }
+  ]
+ },
+ "lvm-small-pvmove-segments": {
+  "disks": [
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/one",
+    "sha256": "561bb473d81caacf3f9fa79409aa5e859037ad6fa8fd79ed50bd4166a43af8dc",
+    "size": 4194304
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/between",
+    "sha256": "2101d61ddabaf433a5daa7dc5005e2b273adfff99e549023b1d51fc4b97f2045",
+    "size": 1048576
    }
   ]
  },
@@ -86,6 +145,49 @@
     "name": "vg0/r",
     "sha256": "0c0314b484257defc4d114cee8090de09e641d5addaa9b551b29c124f4156977",
     "size": 2097152
+   }
+  ]
+ },
+ "lvm-small-reshape-raid10": {
+  "disks": [
+   9437184,
+   9437184,
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/r",
+    "sha256": "5593bc6114b60dfb874cd712c60e496c2519ff08d67efb718301ddb0e9e47675",
+    "size": 2097152
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/after",
+    "sha256": "96eea9c50a40793bf674defda173237d216e5fb493d099c7cc45815e1a105f17",
+    "size": 1048576
+   }
+  ]
+ },
+ "lvm-small-reshape-raid5": {
+  "disks": [
+   9437184,
+   9437184,
+   9437184
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/r",
+    "sha256": "05579ba8d8d98d748b108db5d30289341376ac63572881317a7fc8a367b7e481",
+    "size": 4194304
+   },
+   {
+    "layer": "lvm",
+    "name": "vg0/after",
+    "sha256": "b8af38d3e56aad9f12a429f1a6e0d1f75aecfd26d88c63fb926aaf46d47ceb8c",
+    "size": 1048576
    }
   ]
  },
@@ -201,6 +303,19 @@
     "layer": "lvm",
     "name": "vg0/slow",
     "sha256": "92ebd551b2c4090e8b5c2aa60eb56fdff86167246892a8954a04ce788f86580a",
+    "size": 2097152
+   }
+  ]
+ },
+ "lvm-small-writecache-unused": {
+  "disks": [
+   23068672
+  ],
+  "volumes": [
+   {
+    "layer": "lvm",
+    "name": "vg0/slow",
+    "sha256": "5ec643f3c6f2c2ea2f6c599910c38609fb8533b567d76b2a14a5d4fedd4ad5fd",
     "size": 2097152
    }
   ]

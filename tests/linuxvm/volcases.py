@@ -1279,7 +1279,7 @@ def lvm_reshape(name, disks, make, *steps, size=8, delay=0, mb=40):
         g.sh(f"lvcreate -y -Wn -n r {make} -L {size}m vg0")
         settled(g)
         g.fill("/dev/vg0/r", "R")
-        lv(g, "after", 3)
+        lv(g, "after", 1 if name.startswith("small") else 3)
         for n, step in enumerate(steps):
             last = delay and n == len(steps) - 1
             if last:
@@ -1321,6 +1321,8 @@ def lvm_reshape(name, disks, make, *steps, size=8, delay=0, mb=40):
 
 
 R5 = "--type raid5_ls -i2 -I64k"
+lvm_reshape("small-reshape-raid5", 3, "--type raid5_ls -i2 -I16k", "--stripesize 32k", size=4, mb=9)
+lvm_reshape("small-reshape-raid10", 4, "--type raid10 -i2 -m1 -I16k", "--stripesize 32k", size=2, mb=9)
 lvm_reshape("reshape-raid5-stripes", 5, R5, "--stripes 3")
 lvm_reshape("reshape-raid5-stripes-cleaned", 5, R5, "--stripes 3", "--stripes 3")
 lvm_reshape("reshape-raid5-stripes-twice", 6, R5, "--stripes 3", "--stripes 4")
