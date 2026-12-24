@@ -213,3 +213,30 @@ def test_ref_paths_gives_refs_past_64_bits_exactly_on_any_connection(tmp_path):
     assert index.db.row_factory is None                        # not built yet: plain tuples
     assert ref_paths(index.db, "kind = 'dir'") == {0x600 << 32: "/", crafted: "/x"}
     index.db.close()
+
+
+def test_the_journals_note_comes_before_the_builds_warnings(tmp_path, monkeypatch):
+    """A list that shows the first few problems must not leave out that most of the files can be missing."""
+    import json
+    import lzma
+    from pathlib import Path
+
+    from cdexp import disk, index
+
+    build = index._build_ext
+
+    def warns(volume, disk, idx, log):
+        log("warning: 3 of something could not be read")
+        return {**build(volume, disk, idx, log), "problems": json.dumps(["the reader's own"])}
+
+    monkeypatch.setattr(index, "_build_ext", warns)
+    image = tmp_path / "cut.img"
+    image.write_bytes(lzma.decompress((Path(__file__).parent / "fixtures" / "kernel-ext4-cut.img.xz").read_bytes()))
+    source = disk.open_source(str(image))
+    built = index.build_index(disk.get_volume(source, "0"), source, tmp_path / "i.sqlite", log=lambda *_: None)
+    try:
+        first, *rest = built.problems()
+        assert "journal" in first and rest == ["3 of something could not be read", "the reader's own"]
+    finally:
+        built.db.close()
+        source.close()
