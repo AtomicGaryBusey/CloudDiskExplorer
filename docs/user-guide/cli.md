@@ -336,6 +336,7 @@ one.
 | `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
+| `LABEL@replayed` | The ext3 or ext4 volume `LABEL` with its journal replayed in memory: what Linux would show after its next mount. Listed by `info` only where that differs. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed). |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
 | `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |
 | `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
@@ -1746,19 +1747,59 @@ shows. There is no such note when the volume was unmounted cleanly or has no jou
 is in place already, `volinfo` alone says that. With `data=journal`, ext4 logs contents too: the note then says that a
 file whose size and times are right can have older contents.
 
-To see such a volume as Linux would show it, keep the image as it is, mount a second copy of it in Linux, which replays
-the journal, and examine both: each can list files that the other does not.
+To see an ext3 or ext4 volume as Linux would show it, open `LABEL@replayed`
+([below](#a-volume-with-its-journal-replayed)). For XFS, keep the image as it is, mount a second copy of it in Linux,
+which replays the log, and examine both: each can list files that the other does not.
 
 [`xfs-log`](#xfs-log) and [`ext-journal`](#ext-journal) list what the journal holds. Files listed here that Linux would
 no longer show after its replay are evidence and stay listed.
 
 Limits: ext4's fast commits are counted, not compared. On XFS, quota changes and operations left half done (such as
 freeing a deleted file's blocks) are not counted. Whether a journal on another device holds changes is said to be not
-known. ext's journal checksums are not checked, except those of fast commits. A damaged log is said to be damaged, and
+known. For these figures ext's journal checksums are not checked, except those of fast commits (the replayed view
+checks them all). A damaged log is said to be damaged, and
 the figures can then be too low.
 
 Checked against Linux 6.8 on random volumes cut off while mounted, by the sectors its replay wrote
 (`tests/linuxvm`).
+
+#### A volume with its journal replayed
+
+Where an ext3 or ext4 volume's journal holds changes that are not in place, `info` lists a second volume beside it,
+`LABEL@replayed`:
+
+```
+  [0] 8.0M ext whole disk @0
+  [0@replayed] volume 0, the volume as Linux would show it after its replay of the journal, computed by cdexp in memory: 2 transactions (9 to 10), 13 blocks read from the journal, 8 of them different in place
+```
+
+Every command accepts the label, as `ls -v 0@replayed`. Nothing is written to the image: cdexp notes in memory which
+blocks have a newer copy in the journal, and reads those copies in their place. Volume `0` stays as it is, is still the
+default, and still lists what Linux would no longer show. [`diff`](#diff) tells the two apart:
+`cdexp diff DISK DISK -a 0 -b 0@replayed`.
+
+What is read from the view is not what lies at those places on the disk, so each command says so on stderr, and each
+row of an export's manifest in `notes`, with the places of the journal's blocks that a file's inode and contents were
+read from. The view has its own index.
+
+- **Fast commits** (an ext4 option, off by default) are not replayed. When the journal has some, the view's note begins with
+  how many were left out: it is then not yet what Linux would show. When only fast commits are pending, there is no view.
+- **The orphan list.** After its replay Linux also frees files that were open though deleted, and finishes files being
+  cut to size. The view does not. Its note counts them.
+- **No view where Linux would not mount.** cdexp checks the journal's checksums as Linux 6.8 does. At a wrong one Linux
+  mostly refuses the mount, so there is no view and `info` gives the reason; a replay up to the damage would be a state that
+  Linux never shows. An older journal's remains after the log's end, and a last transaction not written whole, are no
+  damage: Linux ends the replay before them, and so does cdexp. A journal without checksums can be damaged with neither
+  noticing.
+- There is no view either when the journal is on another device, names more than 262,144 blocks, or names a block past the
+  volume's end or of the journal itself. A view is never given in part.
+- [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal) and searches of free space read the volume as it lies: run them on
+  `LABEL`.
+
+Making the view reads the active part of the journal, and the places of the blocks it names, each time the volume is
+opened (from the page cache for a remote disk). It was compared with Linux 6.8 after its replay on 300 random volumes
+cut off while mounted: every name, time, size and SHA-256, and the reasons for no view on more than 1,000 journals with
+damage put in (`tests/linuxvm`).
 
 ### index
 
