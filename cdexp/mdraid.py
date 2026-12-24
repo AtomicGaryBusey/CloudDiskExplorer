@@ -72,7 +72,7 @@ def whole_read(error: type[OSError], *kinds: type[Exception]):
 def end_of(fh) -> int:
     """Where the bytes there are end: a partition's window can go on past the end of a truncated image."""
     parent = getattr(fh, "parent", None)
-    if parent is None:
+    if parent is None or getattr(fh, "offset", None) is None:       # no window: a differencing disk has a parent too
         return fh.seek(0, io.SEEK_END)
     return max(0, min(fh.size, end_of(parent) - fh.offset))
 
