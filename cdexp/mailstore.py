@@ -82,24 +82,39 @@ def attachment_note(body: str | None, count: int, structure: str | None = None) 
             f"detached); a received or sent copy elsewhere may have them")
 
 
-def sha256_of(read, size: int | None) -> str | None:
-    """The SHA-256 of an attachment read by `read(length)` in pieces, or None when it is larger than
-    MAX_ATTACHMENT_HASHED or cannot be read."""
+def sha256_of(read, size: int | None) -> tuple[str | None, int]:
+    """(the SHA-256 of an attachment read by `read(length)` in pieces, or None when it is larger than
+    MAX_ATTACHMENT_HASHED or cannot be read whole; how many of its bytes could be read)."""
     import hashlib
 
     if size is None or size > MAX_ATTACHMENT_HASHED:
-        return None
+        return None, 0
     digest, left = hashlib.sha256(), size
     try:
         while left > 0:
             chunk = read(min(left, 4 << 20))
             if not chunk:
-                return None
+                return None, size - left
             digest.update(chunk)
             left -= len(chunk)
     except Exception:
+        return None, size - left
+    return digest.hexdigest(), size
+
+
+def _cut_store(data: bytes) -> str | None:
+    """A note where a PST or OST is shorter than its own header says ([MS-PST] 2.2.2.5, ROOT's ibFileEof), or None.
+    libpff opens such a file and says nothing: of a test PST cut at 40% it gave no message and no error."""
+    if data[:4] != b"!BDN" or len(data) < 0xC0:
         return None
-    return digest.hexdigest()
+    wide = int.from_bytes(data[10:12], "little") >= 23
+    whole = int.from_bytes(data[0xB8:0xC0] if wide else data[0xA8:0xAC], "little")
+    if whole <= len(data):
+        return None
+    return (f"cut short, not the whole file: its header gives {whole} bytes, and {len(data)} are here, so messages, or "
+            f"parts of those listed, may be missing")
+
+
 MAX_RECIPIENTS = 200           # listed per message
 PREVIEW = 300                  # characters of the body's text shown (at most; cut at a word, then "…")
 MAX_BODY = 1 << 20             # characters of a body's text returned when the bodies are asked for
@@ -379,6 +394,16 @@ def rtf_text(raw) -> str:
     return _lines("".join(out))
 
 
+def _body_unread(message) -> bool:
+    """Whether libpff fails to read a form of the body: an error, where a form the message lacks is None."""
+    for name in ("plain_text_body", "html_body", "rtf_body"):
+        try:
+            getattr(message, name, None)
+        except Exception:
+            return True
+    return False
+
+
 def body_of(message) -> tuple[str | None, str]:
     """(the form the body is kept in: plain, html or rtf; its text), from the first form the message has."""
     plain = _call(message, "plain_text_body")
@@ -398,6 +423,7 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
     attachments = []
     recorded = _call(message, "number_of_attachments", 0) or 0
     unread = 0              # attachments the message records that could not be opened
+    not_whole = []          # what of the message could not be read whole: the row's cut_short
     for i in range(min(recorded, MAX_ATTACHMENTS)):
         try:
             item = message.get_attachment(i)
@@ -410,14 +436,22 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
 
         def read(length, item=item):
             return item.read_buffer(length)
+        name = _text(_call(item, "name") or _call(item, "get_name"), 512)
         try:
             item.seek_offset(0)
-            digest = sha256_of(read, size) if size else None    # none for an empty one (an embedded message, a
-        except Exception:                                       # link): the hash of nothing is no file's
-            digest = None
-        attachments.append({"name": _text(_call(item, "name") or _call(item, "get_name"), 512),
-                            "size": size, "sha256": digest})
+            digest, got = sha256_of(read, size) if size else (None, 0)    # none for an empty one (an embedded message,
+        except Exception:                                                 # a link): the hash of nothing is no file's
+            digest, got = None, 0
+        partial = {}
+        if size and digest is None and size <= MAX_ATTACHMENT_HASHED:
+            partial = {"cut": "cut short"}
+            if len(not_whole) < 10:
+                not_whole.append(f"{str(name or 'an attachment')[:200]}: cut short, not the whole file: only {got} of its "
+                                 f"{size} bytes could be read, so it is not hashed")
+        attachments.append({"name": name, "size": size, "sha256": digest, **partial})
     form, body = body_of(message)
+    if form is None and _body_unread(message):
+        not_whole.insert(0, "the message: cut short: its body could not be read")
     props = _properties(message, SENDER_PROPERTIES)
     smtp = props.get("sender_smtp") or props.get("sent_representing_smtp")
     email = props.get("sender_email")
@@ -437,7 +471,7 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             "conversation_topic": _text(_call(message, "conversation_topic"), 2048),
             "attachments": attachments, "body_format": form, "body_length": len(body),
             "body_preview": preview(body),
-            "body": body[:MAX_BODY] if bodies else None,
+            "body": body[:MAX_BODY] if bodies else None, "cut_short": "; ".join(not_whole) or None,
             # attachments recorded and not opened are said, never "no attachment" (the adversarial review of
             # 2026-11-12: the note claimed none was there)
             "note": (f"{unread} of the {recorded} attachment(s) the message records could not be opened: not listed, "
@@ -556,7 +590,8 @@ def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dic
     writer.join(5)
     if timed_out and not lines:
         raise MailstoreError(f"libpff took more than {timeout} s on this file: stopped")
-    store, messages, notes = {}, [], []
+    store, messages = {}, []
+    notes = list(filter(None, [_cut_store(data)]))
     if overflow:
         notes.append(f"libpff's output passed {MAX_OUTPUT >> 20} MiB: the rest of the file was not read")
     elif timed_out:
@@ -574,7 +609,7 @@ def read(data: bytes, timeout: int = TIMEOUT, bodies: bool = False) -> tuple[dic
         elif "folders" in row:
             store["folders"] = {int(k): v for k, v in row["folders"].items() if str(k).isdigit()}
         elif "error" in row:
-            raise MailstoreError(row["error"])
+            raise MailstoreError("; ".join(filter(None, [row["error"], _cut_store(data)])))
         elif set(row) == {"note"}:
             # a note of the worker's own: a row holding a note and nothing else. A message's row has a "note" too
             # (null, or why its attachments are not all there): taken for a note, every message libpff read was

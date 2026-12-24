@@ -63,6 +63,18 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### NTFS volumes with a damaged file table (2026-12-23)
+
+- **Fixed, can hide evidence:** a sector of `$MFT` that cannot be read costs the records in it. It kept the whole volume from being
+  indexed. A record damaged after its first sector keeps its name.
+- **Fixed, can affect results:** the files of a folder whose own record is lost were listed among those of deleted folders. They
+  are together under `/$Orphan/(MFT record N, sequence S)`, with a warning, and the root's files stay in place.
+- **Fixed, can hide evidence:** lost records are counted and said (`unread_records`, `lost_records`, `lost_folders`), also those
+  that hold only zeros. The first four records are read from `$MFTMirr` when the table's own are damaged.
+- **Fixed:** a volume whose `$Secure` or change journal cannot be found opens without it, and says so.
+- Volumes whose index counted damaged records are indexed again. **An index made earlier of a volume with records of zeros can
+  lack this warning:** delete the index and build it again.
+
 ### SQLite's write-ahead log, and why there are no rows (2026-12-23)
 
 - **Fixed, can affect results:** `sqlite` gave rows as `live` that SQLite itself does not use: those of a transaction that was
@@ -75,6 +87,8 @@ volume tried. These volumes are indexed again when next opened.
 
 ### Web searches, the Recycle Bin and ReFS file sizes (2026-12-23)
 
+- **Added:** `lnk` and `jumplists` say in `note` when a shortcut's description, relative path, working folder or icon string is
+  longer than the 260 characters the format allows, with its length. The whole string is shown, as before.
 - **Changed:** `browser-history` gives one row per web search: the same words, search engine and profile, with visits within 30
   minutes of each other. `search_url_count` says how many addresses it stands for, and `--search-urls` lists each one as before.
 - **Fixed, can affect results:** `recycle-bin` no longer says that an item was restored or moved out when Windows 10 or later had
@@ -111,6 +125,45 @@ to 10 and Server, and logs of a running computer, were not compared.
   named, with the reason, and a volume whose start is lost says that what it holds is not known.
 - **Fixed, can affect results:** a volume is no longer listed as "recognised but not read", or left out, when the disk's source
   did not answer. The command stops with the source's error, and trying again opens the volume.
+- **Fixed, can hide evidence:** `check-disk` ended at the first part of an image that cannot be read. That part is a row of its
+  own now, the rest is checked, and the report says how many bytes were not read.
+- **Fixed, can affect results:** an ext or XFS symbolic link whose target could not be read says so. It was shown with no target.
+- **Added:** `check-disk`'s `fill_pattern` is in the browser's table.
+
+### Files cut short inside an archive (2026-12-23)
+
+- **Fixed, can affect results:** a file whose archive ends inside it is said to be cut short. `hashset` names it in a note, and
+  `diff` says `cut short on side A` or `B`, also without `--hash`. The export's log and job message count such copies, and the
+  case record no longer marks a view of one as complete.
+- **Fixed:** a range past what is there of a cut `.gz` ends with an error.
+
+### Deleted ext files by file, account changes in the logs, and finding files by content (2026-12-23)
+
+- **Fixed, can affect results:** `ext-deleted` could take a journal copy of another file that had the same inode number for the
+  file's own. Each row is one file now: `file_key`, `file_key_note` and `file_copies` tell them apart, and the summary counts
+  rows, files and inode numbers.
+- **Added:** `accounts` on Linux links each account, removed account and changed group to the lines of `auth.log` and `secure`
+  that record it (file, line, time, and why it is linked). Names that only the logs hold are listed, and it says how far back the
+  logs go. No line is quoted, so no password or hash is shown.
+- **Added:** `find --type image` (or `pdf`, `archive`, `document`, ...) finds files by their contents, whatever they are named.
+- **Added:** `zipscan` gives each offset from the start of the volume too, and says what every offset counts from.
+
+### Mail and documents that are not whole (2026-12-23)
+
+- **Fixed, can hide evidence:** `mail` cut the end off an Outlook Express message longer than about 16 KB. It is read whole.
+- **Fixed, can hide evidence:** `doc-meta --recovered` passed over ext files whose deleted inode has size 0 without a word. They are
+  read at the size the journal gives. On exFAT it no longer stops with an error.
+- **Added:** `mail` has a `cut_short` column: a message or attachment that is not whole in its store says so and why, and its size
+  and SHA-256 are marked as of what is there. An Outlook data file shorter than its own header says is named in a note.
+- **Added:** `doc-meta` has a `recovery` column: what stat, or the analysis that recovered the document, says of its contents.
+- **Added:** `mail` compares Outlook's messages with Windows 11's search index too, and its notes name the index looked at.
+
+### ReFS files deleted within the metadata log (2026-12-23)
+
+- **Fixed, can hide evidence:** files and folders deleted within ReFS's metadata log, with no copy left in the volume's tables, are
+  listed under `/$LogOnly` as deleted, with the times and size the log gives. ReFS volumes are indexed again.
+- **Fixed, can affect results:** an entry that ReFS's metadata log deletes, renames or moves after the last checkpoint stays
+  listed, with a note of what the log has and at which LSN: Windows would have applied it.
 
 ### LVM and Linux RAID (2026-12-23)
 
@@ -124,6 +177,8 @@ to 10 and Server, and logs of a running computer, were not compared.
 
 - **Fixed, can hide evidence:** one damaged sector could keep a Btrfs volume from ever being listed: `cdexp info` did not end. The
   released versions have this fault. A damaged tree is reported with the place of the damage.
+- **Fixed, can hide evidence:** when a cloud disk's source stopped answering, a Btrfs volume could list fewer files or be called
+  unreadable. The source's error is given instead.
 
 ### FAT, exFAT, HFS+, APFS and ISO against the systems that write them (2026-12-23)
 

@@ -118,35 +118,7 @@ def run_search_index(session, opts, log) -> Result:
         for path, row in sorted(found.items()):
             told: list = []
             try:
-                fh, _, _ = files.open_entry(session.volume, row)
-                head = fh.read(16)
-                fh.seek(0)
-                if head == winsearch.SQLITE_MAGIC:
-                    wal_rows = [w for w in index.lookup_all(path + "-wal", case_insensitive=True)
-                                if not w["deleted"] and w["kind"] == "file" and w["size"]]
-                    # The -wal is checked and opened on its own: one that cannot be applied is said and left out,
-                    # and the database read without it, never the database left unread for it (the commit
-                    # security review of 136dee47)
-                    wal = winsearch.open_wal(files, session.volume, wal_rows[0], told) if wal_rows else None
-
-                    def with_fallback(fh=fh, wal=wal, told=told):
-                        """Read with the -wal; where that fails before an item is out, again without it."""
-                        out = 0
-                        try:
-                            for item in winsearch.read_sqlite(fh, told, wal=wal):
-                                out += 1
-                                yield item
-                        except Exception as exc:
-                            if wal is None or out:
-                                raise
-                            told.append(f"read with its write-ahead log failed ({str(exc)[:200]}): read again "
-                                        f"without it")
-                            fh.seek(0)
-                            yield from winsearch.read_sqlite(fh, told)
-                    reader = with_fallback()
-                else:
-                    reader = winsearch.read(fh, told)
-                for item in reader:
+                for item in winsearch.read_entry(files, session.volume, index, row, told):
                     items += 1
                     if stores and (item["store"] or "").lower() not in stores:
                         continue

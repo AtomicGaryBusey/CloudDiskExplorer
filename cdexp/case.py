@@ -586,6 +586,11 @@ def sha256_of(fh) -> str:
     digest = hashlib.sha256()
     for chunk in iter(lambda: fh.read(1 << 20), b""):
         digest.update(chunk)
+    cut = getattr(fh, "cut", None)      # an archive member the archive ends inside: this would not be the file's hash
+    if cut:
+        from .files import CutShort
+
+        raise CutShort(f"not hashed: {cut}")
     return digest.hexdigest()
 
 

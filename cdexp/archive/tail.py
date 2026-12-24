@@ -55,6 +55,15 @@ def tail_zip(fh) -> TailZip | None:
     return TailZip(start, end, fh.read(4) in STARTS)
 
 
+def starts_a_zip_without_its_end(fh) -> bool:
+    """Whether `fh` starts as a ZIP does but has no ZIP's end: one that is cut short, or the disk whose first sectors a
+    ZIP was written over (or left in), which its volume says (disk.volumes)."""
+    from .zip import find_end
+
+    fh.seek(0)
+    return fh.read(4) in STARTS and find_end(fh) is None
+
+
 def volume_at_start(fh) -> tuple[bool, str | None]:
     """(whether `fh` starts with something cdexp opens or names as a volume, what it is when no reader opens it and none
     says why). Only what would have accepted or named the volume without the ZIP is asked, and then the signatures of

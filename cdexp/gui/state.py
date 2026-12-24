@@ -371,6 +371,12 @@ def _entry_json(row, fs_type: str | None = None) -> dict:
         "attributes": _attributes(row, fs_type),
         "reparse": _reparse(row),
     }
+    if fs_type == "archive":        # a member the archive ends inside: how much of it is there
+        from ..files import cut_short
+
+        cut = cut_short(row)
+        if cut:
+            out["cut_short"] = cut
     if fs_type in ("ext", "xfs") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
         from ..cli import _ntfs_extra
 

@@ -253,6 +253,18 @@ def test_the_command_over_a_file_and_the_disk(tmp_path, monkeypatch):
     assert [r["offset"] for r in in_volume.rows if r["record"] == "both"] == [4096, 4096 + 39]
     assert any("(the volume starts at disk byte 2048: subtract it for the volume's offset; volume offset 2048 was "
                "asked for)" in n for n in in_volume.notes)
+    # what each offset is counted from, on every row; a volume scan counts them from the volume's start too
+    again = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="2048", length=None, disk_offset=None),
+                            lambda m: None)
+    both = [r for r in again.rows if r["record"] == "both"]
+    assert {r["offset_base"] for r in both} == {"disk"} and again.summary["offsets_from"] == "disk"
+    for r in both:
+        assert [r[f"volume_{k}"] for k in ("offset", "data_offset", "central_offset")] == \
+            [r[k] - 2048 for k in ("offset", "data_offset", "central_offset")]
+    assert {(r["offset_base"], r["volume_offset"]) for r in found} == {("file", None)}
+    on_disk = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset=None, length=None, disk_offset="4096"),
+                              lambda m: None)
+    assert {(r["offset_base"], r["volume_offset"]) for r in on_disk.rows} == {("disk", None)}
     session.volume = types.SimpleNamespace(fs_type="ntfs", label="0", is_contiguous=False, offset=None, size=10)
     with pytest.raises(SystemExit, match="does not lie in one piece"):
         ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="0", length=None, disk_offset=None),
@@ -353,6 +365,15 @@ def test_the_scan_cap_is_said_before_the_read_and_names_the_next_offset(monkeypa
     # a little before the scan's end, so a record lying across it is whole in the next scan
     assert result.summary["next_offset"] == 1536 - 64 and result.summary["bytes"] == 1024
     assert any("scan on from the summary's next_offset" in n for n in result.notes)
+    assert (result.summary["offsets_from"], result.summary["next_offset_from"]) == ("disk", "disk")
+    assert "next_volume_offset" not in result.summary
+    # of the volume: next_offset is the disk's, and --offset takes the volume's, given beside it
+    session.volume = types.SimpleNamespace(is_contiguous=True, offset=256, size=3000)
+    result = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="256", length=None, disk_offset=None),
+                             lambda m: None)
+    list(result.rows)
+    assert (result.summary["next_offset"], result.summary["next_volume_offset"]) == (1536 - 64, 1536 - 64 - 256)
+    assert any("scan on with --offset 1216, or --disk-offset 1472" in n for n in result.notes)
 
 
 def test_the_gui_says_which_of_path_and_disk_offset_is_wrong():
@@ -422,3 +443,15 @@ def test_a_central_entry_far_away_confirms_no_end_record():
     fake = b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 3, 3, 0x7654321, 0x9000_0000, 0)
     ends = [r for r in _rows(real + bytes(1 << 20) + fake) if r["record"] == "eocd"]
     assert ends[0]["implausible"] is None and ends[1]["implausible"].startswith("not confirmed")
+
+
+def test_the_positions_in_notes_are_counted_as_the_rows_are():
+    """A note's "descriptor at N" was the position in the bytes scanned, beside rows counted from the file or disk."""
+    data = _streamed()
+    base = 1_000_000
+    rows = list(zipscan.rows(zipscan.scan(data, base), base, "disk"))
+    said = [r["note"] for r in rows if r["note"] and "descriptor at " in r["note"]]
+    ends = [r["data_offset"] + r["compressed_size"] for r in rows if r["record"] == "both"]
+    assert [int(n.split("descriptor at ")[1].split(";")[0]) for n in said] == ends and len(ends) == 2
+    lone = list(zipscan.rows(zipscan.scan(data[data.index(b"PK\x01\x02"):], base), base))
+    assert "local header offset 0 from the archive's start" in lone[0]["note"]

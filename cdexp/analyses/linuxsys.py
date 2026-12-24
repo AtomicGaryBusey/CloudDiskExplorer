@@ -526,7 +526,7 @@ def run_text_logs(session, opts, log) -> Result:
     import re as _re
     import zoneinfo
 
-    from .. import files, linuxlogs, textlogs, timezone
+    from .. import accountlog, files, textlogs, timezone
 
     index = session.index
     after, before = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
@@ -586,22 +586,10 @@ def run_text_logs(session, opts, log) -> Result:
         zone = zoneinfo.ZoneInfo(zone_name) if zone_name else None
     except Exception:
         zone = None
-    boots = []
-    for row in index.children("/var/log", include_deleted=False):
-        if row["kind"] == "file" and row["name"].lower().startswith("wtmp") and \
-                (row["size"] or 0) <= linuxlogs.MAX_LOGIN_FILE:
-            try:
-                data = textlogs.decompress(b"".join(files.stream(session.volume, session.disk, row)), row["name"])
-            except Exception:
-                continue
-            for rec in linuxlogs.read("utmp", data, []):
-                if rec.type == "BOOT_TIME" and rec.time_ns is not None and zone is not None:
-                    at, _why = bounded.local_time(rec.time_ns, zone)    # None: a 64-bit time past year 9999
-                    if at is not None:
-                        boots.append((at.replace(tzinfo=None), cli._time_full(rec.time_ns)))
+    problems = []
+    boots = accountlog.boots_local(session.volume, session.disk, index, zone, problems)
     log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
-    problems = []
     record_zone = [...]
 
     def mirc_utc(lines):
