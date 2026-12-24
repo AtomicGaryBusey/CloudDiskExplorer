@@ -76,6 +76,30 @@ def test_a_volume_being_moved_is_read_from_its_old_place(env):  # noqa: F811
     assert listed(paths[1])["lvm:vg0/one"][0] is None
 
 
+def test_a_volume_moved_in_part_is_read_from_both_places(env):  # noqa: F811
+    """pvmove goes segment by segment and was stopped in the second: what was written to the first after that is in its
+    new place alone. All of it was read from the old one."""
+    case = "lvm-small-pvmove-segments"
+    paths = members(env, case)
+    said = every_volume(paths, case)[0]
+    assert "already moved is read from its new place" in said and "read from its old place" in said
+    got, text = listed(paths[0])["lvm:vg0/one"]
+    assert got is None and "Physical volume not found: pv1" in text     # not the old place's bytes instead
+
+
+@pytest.mark.parametrize("moved, why", [(b"9", "9 of 4 extents moved"), (b"-4", "without its extents_moved")])
+def test_a_move_that_says_what_cannot_be_is_refused(env, moved, why):  # noqa: F811
+    def forge(image):
+        assert current(image).count(b"extents_moved = 4") == 1
+        rewrite(image, current(image).replace(b"extents_moved = 4", b"extents_moved = " + moved), 512)
+
+    paths = members(env, "lvm-small-pvmove-segments")
+    for n in (0, 1):
+        paths[n] = patched_disk(paths[n], forge)
+    with pytest.raises(SystemExit, match=why):
+        cli.open_any(f"vg:{'+'.join(paths)}#vg0/one")
+
+
 def test_a_volume_with_the_name_of_a_physical_volume(env):  # noqa: F811
     """LVM names the physical volumes of its text pv0, pv1, and a logical volume can be called pv1 too: a place on "pv1"
     is on the physical one. A stripe there read the volume pv1, and the volume pv1 was made of itself."""
@@ -103,7 +127,10 @@ def test_two_groups_of_one_name_are_told_apart(env):  # noqa: F811
 
 def patched(env, case: str, change) -> str:  # noqa: F811
     """The case's first disk, its image changed in place by change(bytearray)."""
-    path = members(env, case)[0]
+    return patched_disk(members(env, case)[0], change)
+
+
+def patched_disk(path: str, change) -> str:
     with open(path, "r+b") as f:
         image = bytearray(f.read())
         change(image)

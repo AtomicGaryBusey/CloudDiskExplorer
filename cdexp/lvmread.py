@@ -415,9 +415,17 @@ class Group:
 
     def _mirror(self, name: str, segment: dict, size: int, depth: int, said: list[str]):
         """dm-raid1. A region not in step yet is read from, and written to, the first copy only (so while pvmove
-        moves a volume, its old place stays whole until the end)."""
+        moves a segment, its old place stays whole until the end). A segment that pvmove has finished is used in its
+        new place alone (_mirrored_add_target_line), while others are still to be moved."""
         areas = _pairs(segment.get("mirrors"))
         moving = "extents_moved" in segment or name.startswith("pvmove")
+        moved = _number(segment, "extents_moved", 0)
+        if moved > segment["extent_count"] or moved and len(areas) != 2:
+            raise LvmError(f"{name}: {moved} of {segment['extent_count']} extents moved between {len(areas)} places")
+        if moved and moved == segment["extent_count"]:
+            said.append("it was being moved to another disk (pvmove): a part already moved is read from its new place, "
+                        "as Linux does")
+            return self._area(areas[1], size, depth, said)
         problems = []
         for n, area in enumerate(areas):
             try:
