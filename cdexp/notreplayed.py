@@ -3,8 +3,10 @@
 A volume cut off while mounted (its plug pulled, or imaged while running) has changes in its journal that were not
 written in place. Linux writes them when it next mounts the volume; cdexp writes nothing and reads the volume as it
 lies, so files can be missing, there still, or older than Linux would show them. Measured on 339 such volumes against
-Linux 6.8 after its replay (tests/linuxvm, 2026-12-23): of 100 XFS volumes 99 read otherwise, on 66 of them 9 in 10
-entries were missing; of 239 of ext4, 71.
+Linux 6.8 after its replay (tests/linuxvm, 2026-12-23): of 100 XFS volumes 99 read otherwise, on 65 of them 9 in 10
+entries were missing; of 239 of ext4, 80. On the same ext4 volumes imaged through the running Linux's own block device
+(as dd does) its last metadata was in place and contents were not: with data=journal, 59 files on 9 of 60 volumes had
+the right size and times and older contents.
 
 How much is told by walking what Linux would replay, and only that (from the log's tail to its head), and comparing
 the last copy of each block with the volume:
@@ -25,6 +27,8 @@ from __future__ import annotations
 
 import hashlib
 import struct
+
+from .bounded import Table
 
 MAX_BLOCKS = 1 << 18              # blocks and inodes compared, at most (each kept as two numbers)
 MAX_CHUNKS = 1 << 18              # 128-byte pieces compared by their contents (32 MiB of log)
@@ -184,9 +188,10 @@ def _ring(start: int, count: int, blocks: int) -> list[tuple[int, int]]:
 
 
 def _newest(log):
-    """(the log's newest whole record or None, whether the log goes on after it). The first word of every block is the cycle it was written in (a header's is its
-    second), so the place where it steps down is found by halving, as Linux does, and only what lies around it is
-    read: a log can be 2 GiB, on a disk far away. The whole log is read where that finds no record."""
+    """(the log's newest whole record or None, whether the log goes on after it). The first word of every block is the
+    cycle it was written in (a header's is its second), so the place where it steps down is found by halving, as Linux
+    does, and only what lies around it is read: a log can be 2 GiB, on a disk far away. The whole log is read where
+    that finds no record."""
     def cycle(block):
         head = log.blocks_at(block, 1)
         first, second = struct.unpack_from(">II", head) if len(head) >= 8 else (0, 0)
@@ -230,10 +235,10 @@ class _XfsState:
         self.fs, self.geo, self.found = fs, geo, found
         self.open: dict = {}            # a transaction's items until its commit is read, by its ordinal
         self.held = 0
-        self.buffers: dict = {}         # (byte, length) -> LSN of the last transaction with it
+        self.buffers = Table(MAX_BLOCKS)    # (byte, length) -> LSN of the last transaction with it
         self.chunks: dict = {}          # (byte, length) -> {offset: digest of its last 128 bytes}
         self.kept_chunks = 0
-        self.inodes: dict = {}          # inode -> (LSN, cluster's block, core fields (v4) or None, fork's digest)
+        self.inodes = Table(MAX_BLOCKS)     # inode -> (LSN, cluster's block, core fields (v4) or None, fork's digest)
         self.clusters: dict = {}        # an inode cluster's first 512-byte block -> its inodes
 
     def item(self, trans, regions) -> None:
@@ -282,11 +287,10 @@ class _XfsState:
                 self.kept_chunks -= len(self.chunks.pop(key, ()))
                 for ino in self.clusters.pop(key[0] // 512, ()):
                     self.inodes.pop(ino, None)
-            elif len(self.buffers) + len(self.inodes) >= MAX_BLOCKS and key not in self.buffers \
-                    and key not in self.inodes:
-                self.found.at_least = True
             elif what == "buffer":
-                self.buffers[key] = trans.lsn
+                if not self.buffers.put(key, trans.lsn, len(self.inodes)):
+                    self.found.at_least = True
+                    continue
                 mine = self.chunks.setdefault(key, {})
                 before = len(mine)
                 if self.kept_chunks + len(value) <= MAX_CHUNKS:
@@ -294,8 +298,9 @@ class _XfsState:
                     self.kept_chunks += len(mine) - before
                 else:
                     self.found.at_least = True
+            elif not self.inodes.put(key, (trans.lsn, *value), len(self.buffers)):
+                self.found.at_least = True
             else:
-                self.inodes[key] = (trans.lsn, *value)
                 self.clusters.setdefault(value[0], set()).add(key)
 
     def _inside(self, at: int, length: int) -> bool:
@@ -374,24 +379,20 @@ def _ext(fs) -> Pending | None:
     if journal is None:
         return Pending("unknown", "; ".join(notes))
     found = Pending("pending")
-    last, following = {}, journal.sequence                  # file system block -> the journal's copy (block, flags)
+    last, following = Table(MAX_BLOCKS), journal.sequence   # file system block -> the journal's copy (block, flags)
     if journal.start:
         if not journal.first <= journal.start < journal.last:
             return Pending("unknown", f"its start, block {journal.start}, is not in it")
-        revoked: dict = {}
+        revoked = Table(MAX_BLOCKS)
         order: dict = {}
         for number, (tags, revokes) in enumerate(_replayed(journal, found)):
             found.transactions += 1
             for tag in tags:
-                if len(last) >= MAX_BLOCKS and tag.fs_block not in last:
-                    found.at_least = True
-                    continue
-                last[tag.fs_block], order[tag.fs_block] = tag, number
+                if last.put(tag.fs_block, tag):
+                    order[tag.fs_block] = number
             for block in revokes:
-                if len(revoked) < MAX_BLOCKS or block in revoked:
-                    revoked[block] = number
-                else:
-                    found.at_least = True
+                revoked.put(block, number)
+        found.at_least |= last.full or revoked.full
         for block, number in revoked.items():               # not replayed from it or a transaction before it
             if order.get(block, number + 1) <= number:
                 del last[block]
