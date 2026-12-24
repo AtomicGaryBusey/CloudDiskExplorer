@@ -314,13 +314,13 @@ def test_apfs_names_the_folder_of_an_entry_that_was_not_given(apfs_plain, tmp_pa
     disk = cli.open_any(str(apfs_plain))
     volume = next(v for v in volumes(disk) if "'PLAIN'" in v.description)
     entry = next(e for e in volume.fs.entries() if e.kind == "file")
-    real = type(volume.fs.volume).inode
+    real = volume.fs.volume.inode
 
-    def failing(self, number, *args):
+    def failing(number, *args):
         if number == entry.ref:
             raise RemoteError("example.org did not answer in time")
-        return real(self, number, *args)
-    monkeypatch.setattr(type(volume.fs.volume), "inode", failing)
+        return real(number, *args)
+    monkeypatch.setattr(volume.fs.volume, "inode", failing)
     volume.fs._entries = None
     ix = indexmod.build_index(volume, disk, tmp_path / "ix")
     assert ix.lookup(entry.path) is None and ix.unanswered(entry.path) == 1
