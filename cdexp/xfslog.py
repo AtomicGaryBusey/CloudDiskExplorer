@@ -176,12 +176,16 @@ class Log:
         # the next record's header, whose first word is never a stamp. Each header checked over all it claims made
         # a log of nothing but headers take 6 seconds for each MiB
         whole, step, count = bytearray(), 4, rec.xheads + rec.nblocks
+        # the part of a record that goes on at the log's start is stamped with the next cycle (xlog_split_iclog)
+        after = (rec.cycle + 1) & 0xFFFFFFFF
+        after += after == REC_MAGIC
         while len(whole) < count * BB:
             have = len(whole) // BB
             whole += self.blocks_at(rec.block + have, min(step, count - have))
             step *= 4
             for i in range(max(have, 1), len(whole) // BB):
-                if whole[i * BB:i * BB + 4] != rec.cycle.to_bytes(4, "big"):
+                past_end = rec.block % self.blocks + i >= self.blocks
+                if whole[i * BB:i * BB + 4] != (after if past_end else rec.cycle).to_bytes(4, "big"):
                     rec.state = "partly overwritten"
                     return b""
             if len(whole) // BB < min(have + step // 4, count):

@@ -301,6 +301,27 @@ def _inodes(xlog, notes, recs=None):
     return out
 
 
+def test_a_record_that_goes_round_the_logs_end_is_read():
+    """Linux stamps the part of a record that goes on at the log's start with the next cycle, before the checksum is
+    made (found on volumes cut off while mounted: tests/linuxvm; it replayed the records cdexp gave as overwritten)."""
+    ops_ = _ops(0x1234, [_trans_header()] + _inode(200, 0o100644, 7, 5000) + [b"\0" * 900])
+    raw = bytearray(_record(5, 62, ops_, crc=False))
+    assert len(raw) > 3 * 512
+    for i in range(2, len(raw) // 512):                             # blocks 62 and 63, then the log's first ones
+        raw[i * 512:i * 512 + 4] = struct.pack(">I", 6)
+    length, = struct.unpack_from(">I", raw, 12)
+    struct.pack_into("<I", raw, 32, _crc32c.crc32c(bytes(raw[:32]) + b"\0\0\0\0" + bytes(raw[36:L.REC_HEADER_LEN])
+                                                   + bytes(raw[512:512 + length])))
+    xlog, notes = _log(64, (62, bytes(raw)))
+    rec, = xlog.records()
+    assert xlog.load(rec) and rec.state == "checksum good"
+    assert [found[1] for found in _inodes(xlog, notes, [rec])] == [200]
+    raw[2 * 512:2 * 512 + 4] = struct.pack(">I", 5)                 # the record's own cycle there: an older one's block
+    xlog, _ = _log(64, (62, bytes(raw)))
+    rec, = xlog.records()
+    assert xlog.load(rec) == b"" and rec.state == "partly overwritten"
+
+
 @pytest.mark.parametrize("order", ["<", ">"])
 def test_byte_order_and_a_region_continued_in_the_next_record(order):
     regions = [_trans_header(order)] + _inode(200, 0o100644, 7, 5000, [(0, 11, 2)], order)
@@ -311,14 +332,6 @@ def test_byte_order_and_a_region_continued_in_the_next_record(order):
     a = _record(1, 2, first)
     xlog, notes = _log(64, (2, a), (2 + len(a) // 512, _record(1, 2 + len(a) // 512, second)))
     assert _inodes(xlog, notes) == [(True, 200, 0o100644, 5000, [(0, 11, 2, False)])] and not notes
-
-
-def test_a_record_that_wraps_round_the_end_of_the_log():
-    regions = [_trans_header()] + _inode(201, 0o100644, 1, 1, [(0, 12, 1)]) + [bytes(400)] * 0
-    rec = _record(3, 62, _ops(9, regions + [struct.pack("<HH", 0x9999, 1) + bytes(600)]))
-    assert len(rec) > 1024                                  # header at 62, data on through 63 and on to 0, 1
-    xlog, notes = _log(64, (62, rec))
-    assert _inodes(xlog, notes) == [(True, 201, 0o100644, 1, [(0, 12, 1, False)])]
 
 
 def test_overwritten_torn_and_damaged_records():
