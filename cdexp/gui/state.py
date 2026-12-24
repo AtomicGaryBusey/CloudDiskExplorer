@@ -1345,9 +1345,7 @@ class DiskState:
                               "key_saved": False, "locked": False,
                               "replayed": {"of": info["label"], "note": scrub(replay.note),
                                            "transactions": replay.transactions, "blocks": replay.blocks,
-                                           "different_in_place": replay.differs,
-                                           "fast_commits_left_out": replay.fast_commits,
-                                           "orphans_not_finished": len(replay.orphans)}})
+                                           "different_in_place": replay.differs, **replay.unfinished}})
         return extra
 
     def _shadow_volumes(self, view, vols: list, keys: dict) -> list:

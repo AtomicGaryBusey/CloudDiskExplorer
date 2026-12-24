@@ -664,9 +664,9 @@ def compare(result, image) -> dict:
             report.live["cut off, and the log holds newer files"] += 1
             if not any("journal" in line or "log" in line for line in said):
                 report.add("NOTE a log to replay changes what Linux shows, and indexing does not say so", "/")
-        if result["ending"] == "cut" and result["fs"].startswith("ext"):
+        if result["ending"] == "cut" and result["fs"].startswith(("ext", "xfs")):
             compare_replayed(session, report, result, image)
-        if result["fs"] == "ext-journal":           # made on the host: no file was deleted by the guest
+        if result["fs"].endswith("-journal"):         # made on the host: no file was deleted by the guest
             return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
         DELETED.get(fs.analysis or fs.name, indexed_deleted)(session, report, result)
     finally:
@@ -693,8 +693,8 @@ def compare_replayed(session, report, result, image) -> None:
         if not why.nothing:
             report.add("NOTE no replayed view, though Linux mounts it", "/", why)
         return
-    if view.replay.fast_commits:
-        report.live["replayed views without their fast commits"] += 1
+    if view.replay.left_out:
+        report.live["replayed views with something left out"] += 1
         return
     other, _ = open_session(image, "0@replayed")
     found = Report()

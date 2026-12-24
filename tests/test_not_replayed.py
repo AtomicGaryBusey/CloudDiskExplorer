@@ -406,11 +406,11 @@ def test_the_volume_list_and_an_export_of_the_gui_say_it(cut_disk, tmp_path, ser
     from test_gui import vol_url
 
     server.json("POST", "/api/disks", {"name": "x", "url": str(cut_disk)}, expect=201)
-    before, = server.json("GET", "/api/disks/x")["volumes"]
+    before, _ = server.json("GET", "/api/disks/x")["volumes"]
     assert before["indexed"] is False and "problems" not in before and "journal_not_replayed" not in before
     job = server.json("POST", vol_url("x", "0", "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
-    volume, = server.json("GET", "/api/disks/x")["volumes"]
+    volume, _ = server.json("GET", "/api/disks/x")["volumes"]
     assert volume["indexed"] is True and volume["problem_count"] == 1 and volume["journal_not_replayed"] is True
     assert volume["problems"][0].startswith("the log was not replayed")
     out = tmp_path / "exported"

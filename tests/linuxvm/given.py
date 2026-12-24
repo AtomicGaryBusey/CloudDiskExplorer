@@ -265,3 +265,230 @@ def ext_journal(seed: int) -> bytes:
         block = place[chance.choice([0, *blocks, *blocks])]
         data[block * 1024 + chance.choice([chance.randrange(80), chance.randrange(1024)])] = chance.randrange(256)
     return bytes(data)
+
+
+# -- XFS logs ---------------------------------------------------------------------------------------------------------
+
+XFS_DAMAGE = ("", "data", "checksum", "no checksum", "length", "magic", "old block", "tail", "uuid", "format",
+              "no commit", "flags", "client", "regions", "item", "pointer", "inode", "cancel", "random", "random sealed", "later inode", "later block",
+              "later block damaged", "only record")
+XFS_BB = 512
+
+
+def xfs_log(data) -> tuple:
+    """(the log as cdexp finds it, its byte in the image, [[an item's regions]] of each transaction) of an image."""
+    from cdexp import xfsreplay as X
+
+    sb = X._Volume(io.BytesIO(data))
+    at, size = sb.byte(sb.logstart), sb.logblocks * sb.block
+    log = X.Log(X.Ring(io.BytesIO(data), at, size // XFS_BB), sb.uuid, sb.v2, sb.unit)
+    log.find()
+    return log, at, [[[r.data for r in regions] for regions in items] for _, items in log.transactions()]
+
+
+def xfs_seal(raw: bytearray) -> bytearray:
+    """A record with its checksum put right: over 328 bytes of the header, those extensions it needs, and the data."""
+    length, = struct.unpack_from(">I", raw, 12)
+    size, = struct.unpack_from(">I", raw, 320)
+    heads = max(1, -(-size // 32768))
+    raw[32:36] = bytes(4)
+    crc = crc32c(bytes(raw[:328]))
+    for x in range(1, -(-length // 32768)):
+        crc = crc32c(bytes(raw[x * XFS_BB:x * XFS_BB + 260]), crc)
+    crc = crc32c(bytes(raw[heads * XFS_BB:heads * XFS_BB + length]), crc) ^ 0xFFFFFFFF
+    struct.pack_into("<I", raw, 32, crc)
+    return raw
+
+
+def xfs_records(transactions, uuid: bytes, blocks: int, start: int, cycle: int, per: int = 32256, size: int = 32768,
+                damage: str = "", hit: int = -1, tail: int | None = None, spoil=None) -> bytes:
+    """A log of `blocks` 512-byte blocks that holds `transactions` (each a list of items, an item its regions) from block
+    `start` on, in records of at most `per` bytes of data, as fs/xfs/xfs_log.c writes them. `damage`: what is wrong in
+    record `hit`; `tail`: the transaction the log's tail is at, the first when not given. `spoil`: a function given the
+    data of record `hit` to change before it is sealed."""
+    data, firsts, records = bytearray(), [], []             # records: [(data, operations)]
+    ops = 0
+
+    def close():
+        nonlocal data, ops
+        if ops:
+            records.append((data, ops))
+        data, ops = bytearray(), 0
+
+    def put(tid, body, flags=0):
+        nonlocal ops
+        if per - len(data) < 12 + min(len(body), 4):
+            close()
+        rest = False
+        while True:
+            room = (per - len(data) - 12) // 4 * 4
+            part, body = body[:room], body[room:]
+            more = bool(body)
+            data.extend(struct.pack(">IIBBH", tid, len(part), 0x69, flags | (8 if rest else 0) | (4 if more else 0)
+                                    | (0x10 if rest and not more else 0), 0) + part)
+            ops += 1
+            if not more:
+                return
+            rest = True
+            close()
+    for n, items in enumerate(transactions):
+        tid = 0x1000 + n
+        if per - len(data) < 12:
+            close()
+        firsts.append(len(records))
+        put(tid, b"", 1)
+        put(tid, struct.pack("<4sIII", b"NART", 40, tid, len(items)))
+        for regions in items:
+            for region in regions:
+                put(tid, bytes(region))
+        if not (damage == "no commit" and n == hit % len(transactions)):
+            put(tid, b"", 2)
+    close()
+    heads, places, at = max(1, -(-size // 32768)), [], start
+    for body, _ in records:
+        places.append(at % blocks)
+        at += heads + -(-len(body) // XFS_BB)
+    if at - start >= blocks:
+        raise ValueError("the log does not hold that many transactions")
+    turn = [cycle + (p < start) for p in places]
+    lsns = [c << 32 | p for c, p in zip(turn, places)]
+    first = lsns[firsts[tail or 0]]
+    out = bytearray(blocks * XFS_BB)
+    for b in range(blocks):
+        passed = b < at - blocks if at > blocks else b < at
+        struct.pack_into(">I", out, b * XFS_BB, cycle + 1 if at > blocks and passed else cycle if passed or at > blocks
+                         else cycle - 1)
+    for n, (body, count) in enumerate(records):
+        bad = damage if n == hit % len(records) else ""
+        body = bytearray(body)
+        if n == hit % len(records) and spoil:
+            spoil(body)
+        length = len(body)
+        body += bytes(-length % XFS_BB)
+        raw = bytearray(heads * XFS_BB) + body
+        struct.pack_into(">IIIIQQ", raw, 0, 0xFEEDBABE, turn[n], 2, length, lsns[n], first)
+        struct.pack_into(">II", raw, 36, 0xFFFFFFFF if not n else places[n - 1], count)
+        struct.pack_into(">I16sI", raw, 300, 1, uuid, size)
+        for i in range(len(body) // XFS_BB):
+            x, j = divmod(i, 64)
+            block = (heads + i) * XFS_BB
+            word = (44 if not x else x * XFS_BB + 4) + 4 * j
+            raw[word:word + 4] = raw[block:block + 4]
+        for b in range(1, len(raw) // XFS_BB):              # a header's blocks are stamped with the cycle too
+            struct.pack_into(">I", raw, b * XFS_BB, turn[n] + (places[n] + b >= blocks))
+        if bad == "format":
+            struct.pack_into(">I", raw, 300, 2)
+        if bad == "uuid":
+            raw[304] ^= 1
+        if bad == "tail":
+            struct.pack_into(">Q", raw, 24, first + 1)
+        xfs_seal(raw)
+        if bad == "data":
+            raw[heads * XFS_BB + 20] ^= 0x55
+        if bad == "checksum":
+            raw[33] ^= 1
+        if bad == "no checksum":
+            raw[32:36] = bytes(4)
+        if bad == "length":
+            struct.pack_into(">I", raw, 12, 0)
+        if bad == "magic":
+            raw[0] ^= 1
+        if bad == "old block":
+            struct.pack_into(">I", raw, len(raw) - XFS_BB, turn[n] - 1)
+        for b in range(len(raw) // XFS_BB):
+            where = (places[n] + b) % blocks * XFS_BB
+            out[where:where + XFS_BB] = raw[b * XFS_BB:(b + 1) * XFS_BB]
+    return bytes(out)
+
+
+def xfs_states(data) -> tuple:
+    """(two transactions, the log, its byte): kernel-xfs-cut's one transaction with other names in one folder, and one of
+    that folder alone with its names as they were. So each state in between is a sound volume, and tells how far a replay
+    went."""
+    log, at, [items] = xfs_log(data)
+    folder = next(i for i in items if i[0][:2] == b"\x3b\x12" and len(i) > 2 and i[0][4] & 2)
+    other = [folder[0], folder[1], folder[2].swapcase()]
+    assert other[2][:6] == folder[2][:6] and other[2] != folder[2]
+    return ([other if i is folder else i for i in items], [folder]), log, at
+
+
+def xfs_journal(seed: int) -> bytes:
+    """kernel-xfs-cut with a log written anew: the two states of a folder by turns in 1 to 40 transactions, or as many as
+    fill the log, in records of any size, going round its end on some; each kind of damage by turns."""
+    chance = random.Random(f"xfs-journal:{seed}")
+    data = bytearray(lzma.decompress((FIXTURES / "kernel-xfs-cut.img.xz").read_bytes()))
+    (first, second), log, at = xfs_states(data)
+    folder = next(i for i in first if len(i) > 2 and i[0][4] & 2)
+    damage = XFS_DAMAGE[seed % len(XFS_DAMAGE)]
+    count = chance.choice([1, 2, 3, 7, 12, 40, 0])
+    per = chance.choice([500, 1000, 4096, 16000, 32256])
+    size = chance.choice([32768, 32768, 65536, 262144])
+    blocks = log.ring.blocks
+    transactions = [first] + [[second, [folder]][n % 2] for n in range(max(0, count - 1))]
+    if not count:                                           # nearly round the whole ring
+        while xfs_used(transactions, per, size) < blocks - chance.choice([200, 700]):
+            transactions += [second, [folder]] * 20
+    if damage == "cancel":                                  # a buffer freed later, and its inodes' too
+        item = chance.choice([i for i in first if i[0][:2] == b"\x3c\x12"] + [None])
+        where = item[0][8:16] + item[0][6:8] if item else struct.pack("<qH", 5184, 32)
+        transactions.append([[struct.pack("<HHHH", 0x123C, 1, 2, struct.unpack("<H", where[8:])[0]) + where[:8]
+                              + struct.pack("<I", 0)], *second])
+    if damage in ("regions", "item", "pointer", "inode"):
+        n = chance.randrange(len(transactions))
+        items = [list(map(bytearray, i)) for i in transactions[n]]
+        item = chance.choice(items)
+        if damage == "regions":
+            item[0][2] = chance.choice([0, len(item) + 1, max(1, len(item) - 1)])
+        elif damage == "item":
+            item[0][0] = chance.choice([0x30, 0x48, 0x38, 0x3E])
+        elif damage == "inode":
+            item = chance.choice([i for i in items if i[0][:2] == b"\x3b\x12"])
+            part = chance.choice(item[:2])
+            part[chance.randrange(4, len(part))] ^= 1 << chance.randrange(8)
+        else:
+            pointers = bytearray(chance.randbytes(128) if chance.random() < .3 else b"\xff" * 128)
+            if chance.random() < .5:
+                pointers[96:100] = bytes(4)
+            items.append([bytearray(struct.pack("<HHHHqII", 0x123C, 2, 1 | 8 << 11, 32, 5184, 1, 1)), pointers])
+        transactions[n] = items
+    hit = chance.choice([-1, -1, -2, -3, -9, 0, chance.randrange(1 << 16)])
+
+    def spoil(body):
+        if damage == "random sealed":
+            for _ in range(chance.choice([1, 1, 3])):
+                body[chance.randrange(len(body))] ^= 1 << chance.randrange(8)
+        ops, at = [], 0
+        while at + 12 <= len(body):
+            ops.append(at)
+            at += 12 + struct.unpack_from(">I", body, at + 4)[0]
+        if damage in ("flags", "client"):
+            op = chance.choice(ops)
+            body[op + (9 if damage == "flags" else 8)] = chance.choice([0, 1, 2, 4, 8, 0x20, 0x40, 0xAA])
+    start = chance.choice([0, chance.randrange(blocks), blocks - chance.randrange(1, 20)])
+    ring = bytearray(xfs_records(transactions, log.uuid, blocks, start, chance.choice([2, 3, 7]), per, size,
+                                 damage, hit, spoil=spoil))
+    if damage == "random":
+        used = [b for b in range(blocks) if any(ring[b * XFS_BB + 4:(b + 1) * XFS_BB])]
+        for _ in range(chance.choice([1, 1, 2, 5])):
+            ring[chance.choice(used) * XFS_BB + chance.randrange(XFS_BB)] ^= 1 << chance.randrange(8)
+    if damage == "only record":                             # as it was, with a clean unmount before it
+        block, = [r.block for r, _ in log._headers_from(log.head, log.tail)]
+        data[at + (block + 2) * XFS_BB] ^= 1
+        return bytes(data)
+    data[at:at + len(ring)] = ring
+    if damage.startswith("later"):                          # written in place after the log's copies
+        newest = xfs_log(data)[0]
+        lsn = newest.cycle << 32 | newest.head
+        place, size, fields = (5187 * 512, 512, (112, 100)) if damage == "later inode" else (1024, 512, (320, 312))
+        raw = data[place:place + size]
+        struct.pack_into(">Q", raw, fields[0], lsn)
+        raw[fields[1]:fields[1] + 4] = bytes(4)
+        struct.pack_into("<I", raw, fields[1], crc32c(bytes(raw)) ^ 0xFFFFFFFF ^ ("damaged" in damage))
+        data[place:place + size] = raw
+    return bytes(data)
+
+
+def xfs_used(transactions, per: int, size: int) -> int:
+    """About how many blocks of the log these transactions take."""
+    total = sum(24 + 28 + sum(12 + len(r) for i in t for r in i) for t in transactions)
+    return total // per * (max(1, size // 32768) + 1 + per // XFS_BB) + total // XFS_BB // 8
