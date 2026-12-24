@@ -28,6 +28,7 @@ from dissect.btrfs import Btrfs
 from dissect.btrfs.exceptions import Error as _DissectBtrfsError
 from dissect.util.stream import AlignedStream
 
+from .blob import unanswered
 from .names import escape_component
 
 if TYPE_CHECKING:
@@ -264,6 +265,15 @@ _READ_ERRORS = (_DissectBtrfsError, NotImplementedError, OSError, ValueError, st
                 KeyError, zlib.error, lzma.LZMAError, _ZstdUnavailable, ZeroDivisionError)
 
 
+def _damage(exc: Exception) -> str:
+    """What to say of a read that failed, for whoever goes on without it. A source that did not answer is raised
+    instead: it says nothing of the volume, and what is listed without it would pass for all there is."""
+    gone = unanswered(exc)
+    if gone is not None:
+        raise gone
+    return str(exc)
+
+
 def _walk_key(node) -> tuple:
     """A directory as the walk knows it: its subvolume's object ID and its inode number."""
     return getattr(getattr(node, "subvolume", None), "objectid", None), getattr(node, "inum", None)
@@ -357,7 +367,8 @@ def is_btrfs(fh: BinaryIO) -> bool:
     try:
         fh.seek(SB_OFFSET + 0x40)
         return fh.read(len(MAGIC)) == MAGIC
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        _damage(exc)
         return False
 
 
@@ -383,7 +394,7 @@ class BtrfsFS:
                                     ctime=_time(root, "ctime"), atime=_time(root, "atime"), attributes=root.mode,
                                     uid=root.uid, gid=root.gid)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
         self._root_inode = root
         self._by_ref: dict[int, Entry] = {0: self.root_entry}
         self._inodes: dict[int, INode] = {0: root}
@@ -441,7 +452,7 @@ class BtrfsFS:
                 objectid=(1 << 64) - 5, type=c_btrfs.BTRFS_ORPHAN_ITEM_KEY)} if any(
                 refs == 0 for _, refs in found.values()) else set()
         except _READ_ERRORS as exc:
-            self.problems.append(f"the subvolumes not reached from a folder were not looked for ({exc})")
+            self.problems.append(f"the subvolumes not reached from a folder were not looked for ({_damage(exc)})")
             orphans = set()
         out = []
         for oid, (readonly, refs) in sorted(found.items()):
@@ -487,7 +498,7 @@ class BtrfsFS:
                     folders.append(name(c_btrfs.btrfs_inode_ref(bytes(ref_data)).name))
                     inum = ref_item.key.offset
             except _READ_ERRORS as exc:
-                raise BtrfsError(f"subvolume {oid}: its back-reference was not read ({exc})") from exc
+                raise BtrfsError(f"subvolume {oid}: its back-reference was not read ({_damage(exc)})") from exc
             path = [*reversed(folders), name(root_ref.name), *path]
             if sum(len(part) + 1 for part in path) > MAX_SUBVOLUME_PATH:
                 raise BtrfsError(f"subvolume {start}: its path is longer than {MAX_SUBVOLUME_PATH} characters")
@@ -499,8 +510,20 @@ class BtrfsFS:
         folder leads to (the top level when another subvolume is the default, as openSUSE's snapper sets it; a
         snapshot whose folder was removed; one deleted and not yet cleaned up), under `/(subvolume ID)` or
         `/(deleted subvolume ID)`, whose entries are marked deleted."""
-        if self._entries is not None:
-            return self._entries
+        if self._entries is None:
+            from .index import retry_remote
+
+            said = len(self.problems)
+
+            def again():
+                del self.problems[said:]            # of a walk its source cut short
+                self.unreadable.clear()
+                return self._list()
+
+            self._entries = retry_remote(again)
+        return self._entries
+
+    def _list(self) -> list[Entry]:
         out: list[Entry] = []
         # directories entered, so a cycle is not re-followed: by subvolume and inode number, since each subvolume
         # numbers its own inodes (its root is 256 in every one), and a subvolume is entered from a folder of another
@@ -512,7 +535,6 @@ class BtrfsFS:
         self.readonly: set[int] = {oid for oid, readonly, _ in items if readonly}
         self.deleted_subvolumes: set[int] = {oid for oid, _, deleted in items if deleted}
         if not self._walk([("", self._root_inode, 0, root_subvolume in self.deleted_subvolumes)], out, walked):
-            self._entries = out
             return out
         taken = {e.path for e in out if e.path.count("/") == 1}
         for oid, readonly, deleted in items:
@@ -533,7 +555,7 @@ class BtrfsFS:
                               ctime=_time(node, "ctime"), atime=_time(node, "atime"), attributes=node.mode,
                               uid=node.uid, gid=node.gid, deleted=deleted)
             except _READ_ERRORS as exc:
-                self.unreadable[path] = str(exc)
+                self.unreadable[path] = _damage(exc)
                 self.problems.append(f"{path}: not listed ({exc})")
                 continue
             out.append(entry)
@@ -544,7 +566,6 @@ class BtrfsFS:
             walked.add(_walk_key(node))
             if not self._walk([(path, node, 1, deleted)], out, walked):
                 break
-        self._entries = out
         return out
 
     def _walk(self, stack: list, out: list[Entry], walked: set[tuple]) -> bool:
@@ -557,7 +578,7 @@ class BtrfsFS:
             try:
                 children.extend(self._children(node))
             except _READ_ERRORS as exc:         # those before the damage are listed
-                self.unreadable[parent_path or "/"] = str(exc)
+                self.unreadable[parent_path or "/"] = _damage(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed{' whole' if children else ''} ({exc})")
             for name, child in children:
                 if name in (".", ".."):
@@ -597,7 +618,7 @@ class BtrfsFS:
                                   link=self._link(child, path) if kind == "symlink" else None,
                                   attributes=child.mode, uid=child.uid, gid=child.gid, deleted=deleted_here)
                 except _READ_ERRORS as exc:
-                    self.problems.append(f"{path}: not read ({exc})")
+                    self.problems.append(f"{path}: not read ({_damage(exc)})")
                     entry = Entry(path, text, "other", 0, ref, deleted=deleted_here)
                 out.append(entry)
                 self._by_ref[ref] = entry
@@ -640,7 +661,7 @@ class BtrfsFS:
                 try:
                     child = self.fs.open_subvolume(oid, node).root
                 except _READ_ERRORS as exc:
-                    child = _NoSubvolume(oid, str(exc))
+                    child = _NoSubvolume(oid, _damage(exc))
                 yield name, child
             else:
                 raise NotImplementedError(f"an entry of an unknown type ({item.location.type}): {name!r}")
@@ -659,7 +680,7 @@ class BtrfsFS:
         except KeyError:
             return False
         except _READ_ERRORS as exc:
-            self.problems.append(f"subvolume {oid}: its place was not checked ({exc})")
+            self.problems.append(f"subvolume {oid}: its place was not checked ({_damage(exc)})")
             return True
         return ref.dirid == node.inum and bytes(ref.name) == name.encode("utf-8", "surrogateescape")
 
@@ -684,7 +705,7 @@ class BtrfsFS:
         try:
             stream = _open_inode(self.fs, inode)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
         entry.runs = self._runs(stream)
         return _Reader(stream)
 
@@ -766,18 +787,18 @@ class _Reader(io.RawIOBase):
         try:
             return self._inner.seek(offset, whence)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
 
     def read(self, size: int = -1) -> bytes:
         try:
             return self._inner.read(size)
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
 
     def readinto(self, buffer) -> int:
         try:
             data = self._inner.read(len(buffer))
         except _READ_ERRORS as exc:
-            raise BtrfsError(str(exc)) from exc
+            raise BtrfsError(_damage(exc)) from exc
         buffer[: len(data)] = data
         return len(data)

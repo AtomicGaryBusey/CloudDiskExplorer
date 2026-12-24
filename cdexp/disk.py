@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .blob import RemoteError
-from .blob import LocalDisk, RemoteDisk
+from .blob import LocalDisk, RemoteDisk, unanswered
 
 VHD_FOOTER = 512
 VHD_TYPES = {2: "fixed", 3: "dynamic", 4: "differencing"}
@@ -328,6 +328,8 @@ def detect_filesystem(fh, tree: str | None = None):
         try:
             return "btrfs", BtrfsFS(fh)
         except (BtrfsError, OSError, ValueError, struct.error) as exc:
+            if unanswered(exc) is not None:
+                raise             # the source did not answer: not "not read"
             fh.cdexp_unreadable = f"Btrfs, recognised by its superblock but not read: {exc}"
             return None, None
     from .vmfs import VmfsError, VmfsFS, is_vmfs
