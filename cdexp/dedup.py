@@ -34,7 +34,6 @@ volumes made by Windows Server 2012 R2, 2016, 2019, 2022 and 2025 (tests/fixture
 from __future__ import annotations
 
 import bisect
-import hashlib
 import io
 import re
 import struct
@@ -43,6 +42,7 @@ import zlib
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
+from . import bulkhash
 from .files import ContentsUnavailable
 from .unread import unanswered
 
@@ -528,7 +528,7 @@ class ChunkStore:
             data = stored
         else:
             data = _decompress(method, stored, plain_size)
-        if hashlib.sha512(data).digest()[:32] != chunk.digest:
+        if bulkhash.sha512(data).digest()[:32] != chunk.digest:
             raise DedupError(f"chunk {chunk.sequence} fails its SHA-512 digest")
         self._chunks[key] = data
         while len(self._chunks) > _CHUNK_CACHE:

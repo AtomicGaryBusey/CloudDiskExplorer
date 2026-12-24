@@ -19,6 +19,8 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import bulkhash
+
 FORMAT = "cdexp-seal/1"
 FIELDS = {"format", "kind", "subject", "counts", "build", "sealed_at", "clock", "signers"}   # a statement holds these only
 KEY_FORMAT = "cdexp-seal-key/1"
@@ -165,7 +167,7 @@ def _unlock(config: Path, passphrase: str):
 # -- sealing and verifying ---------------------------------------------------------------------------------------
 
 def _digests(path: Path) -> dict:
-    size, sha256, sha384 = 0, hashlib.sha256(), hashlib.sha384()
+    size, sha256, sha384 = 0, bulkhash.sha256(), bulkhash.sha384()
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             size += len(block)

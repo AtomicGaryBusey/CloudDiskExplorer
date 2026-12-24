@@ -428,7 +428,7 @@ def run_persistence(session, opts, log) -> Result:
                        "run_at_load": job and job["run_at_load"], "keep_alive": job and _cell_text(job["keep_alive"]),
                        "schedule": job and job["schedule"], "disabled": disabled_text(kind, scope, user, job),
                        **btm_columns(owner, r), "path": row["path"], "created": _ns_text(row["btime"]),
-                       "modified": _ns_text(row["mtime"]), "note": note}
+                       "modified": _ns_text(row["mtime"]), "changed": _ns_text(row["ctime"]), "note": note}
         system_in_view = live("/System/Library/CoreServices/SystemVersion.plist") is not None
         for owner, r in btm:
             if id(r) in used:
@@ -461,7 +461,7 @@ def run_persistence(session, opts, log) -> Result:
                     yield {**{c: None for c in PERSISTENCE_COLUMNS}, "kind": "login hook" if name == "LoginHook"
                            else "logout hook", "scope": "system", "user": "root", "label": name, "program": program,
                            "path": hooks["path"], "created": _ns_text(hooks["btime"]),
-                           "modified": _ns_text(hooks["mtime"])}
+                           "modified": _ns_text(hooks["mtime"]), "changed": _ns_text(hooks["ctime"])}
             except Exception as exc:
                 told(hooks, f"not read: {str(exc)[:200]}")
         # cron, at and periodic (macsched.py: the TODO's "not yet" since persistence was added, 2026-10-31)

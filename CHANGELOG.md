@@ -5,6 +5,55 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### CSV output that ended with an error (2026-12-24)
+
+- **Fixed:** `pcap --format csv` ended with an error at the first name or HTTP row, and `persistence --format csv` at the first
+  launchd job of a Mac, each after the rows before it. JSON was whole. Since 2026-12-20 and 2026-12-17.
+- **Added:** `persistence` gives `changed` (the inode's change time) for launchd jobs and login hooks, as it does on Linux.
+
+### Scheduled tasks: a crafted registry cannot keep `tasks` busy (2026-12-24)
+
+- **Fixed:** a key under TaskCache\Tree that lists itself was walked again and again, up to 32 deep, so a few such keys could keep
+  `tasks` busy without end. It is not followed again now, the keys and their values are counted, and what is left out is said.
+- **Fixed:** of two Tree keys with one path the last was read, so a second one could cover a hidden task. The first is read now, as
+  Windows does, and the row's note names both.
+- **Fixed:** a task key filled with other values, or with one that Windows would not write, cannot keep itself or another task
+  out of the list: each key has its own share of what is read, and a key that is not wholly read is named, with a row in Tree.
+- **Fixed:** registry keys that share a list of 65,535 empty lists of subkeys could keep every command that walks a hive busy.
+  Such lists are counted for the whole hive, and what is left out is said.
+- **Changed:** `hidden` is empty, not false, for a task whose Tree entry was not read while part of the Tree could not be. A row's
+  note now also says when a registered task has no Tree entry, when its values could not all be read, and when its Tree entry
+  names a Tasks key with no path or with another one. A Windows 10 registry gives the same rows as before.
+
+### A FAT file that was read through the second FAT says so (2026-12-24)
+
+- **Added:** where the first FAT is damaged, cdexp follows a file's cluster chain in the second. Only the index build said so, and
+  only as a count. Now `cat` says it of the file on its error output, an export says it in the manifest's `notes`, and a download
+  from the GUI's API has the header `X-Cdexp-Second-Fat` (feature `second-fat-said`), each with how many of the chain's links it was.
+
+### Windows ARM64: the hashes of disks and files are Windows' own where that is faster (2026-12-24)
+
+- **Changed, no digest changes:** on Windows ARM64 the hashes of whole disks, files, exports and manifests are computed by
+  Windows (CNG) where that is at least 1.5 times as fast as the Python cdexp runs on: SHA-256 with python.org's Python (1,891 MB/s
+  against 426), all five with uv's, which the package carries. `cp` of a 300 MiB file, which takes four hashes of it: 9.3 s
+  before and 3.4 s now with uv's Python, 3.9 s and 3.4 s with python.org's.
+- **If Windows gives an error:** before a hash begins, Python's is used, and `cdexp doctor` says so. In the middle of one, the
+  command says it, and no hash is given.
+- **New:** `CDEXP_HASHLIB=1` uses Python's own for all of them, to repeat a result both ways. `cdexp doctor` says which is used.
+- Every other platform hashes as before.
+
+### mail: a deleted Outlook Express message that never was (2026-12-24)
+
+- **Fixed, can affect results:** in an Outlook Express folder (.dbx), a freed block of message text could be taken for a deleted
+  message's index record. `mail` then listed one more deleted message, with a number and "no message text" and nothing else. On the
+  NIST Hacking Case image nothing changes (2,035 rows).
+
+### VHDX: a crafted log cannot keep a reader busy (2026-12-24)
+
+- **Fixed:** opening a VHDX with a crafted log to replay could take hours: each of its entries could claim the whole log, and each
+  was checksummed again from every start. Each is read once now. A log over 64 MiB, or one whose entries claim over 8 times its
+  length, is refused with the reason (Windows writes logs of 1 MiB).
+
 ### LVM after moves, reshapes and disks that disagree (2026-12-24)
 
 The new LVM reader, reviewed a second time and compared with Linux 6.8 on 538 sets of disks: nothing wrong without a word.

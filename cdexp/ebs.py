@@ -14,13 +14,13 @@ in memory.
 from __future__ import annotations
 
 import base64
-import hashlib
 import json
 import threading
 import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import bulkhash
 from .blob import DEFAULT_WORKERS, PageStore, RemoteDisk, RemoteError, Stats
 
 SCHEME = "ebs://"
@@ -206,7 +206,7 @@ class EbsSnapshotDisk(RemoteDisk):
         if algorithm != "SHA256" or not checksum:
             raise RemoteError(f"block {index} of {self.snapshot} came with no SHA-256 to check it by "
                               f"(checksum algorithm {algorithm!r}): not read")
-        if base64.b64encode(hashlib.sha256(data).digest()).decode() != checksum:
+        if base64.b64encode(bulkhash.sha256(data).digest()).decode() != checksum:
             raise RemoteError(f"block {index} of {self.snapshot} failed its SHA-256 check")
         declared = reply.get("DataLength")
         if declared is not None and declared != len(data):

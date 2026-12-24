@@ -21,13 +21,13 @@ given case needs is counsel's decision. The record says what was run, not why: t
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import sys
 import unicodedata
 from collections import Counter
 from pathlib import Path
 
+from . import bulkhash
 from . import build, case
 
 DRAFT = ("DRAFT for the examiner and counsel. Drafted by Cloud Disk Explorer from the examination record; it "
@@ -44,7 +44,7 @@ MAX_ROWS_LISTED = 100_000       # manifest rows listed one by one in a draft's d
 
 
 def _sha256(path: Path) -> str | None:
-    digest = hashlib.sha256()
+    digest = bulkhash.sha256()
     try:
         from .files import io_path
 
@@ -58,7 +58,7 @@ def _sha256(path: Path) -> str | None:
 
 def _digests(path: Path) -> tuple[str, str] | None:
     """(SHA-256, SHA-384) of a file, read once; None if it cannot be read."""
-    sha256, sha384 = hashlib.sha256(), hashlib.sha384()
+    sha256, sha384 = bulkhash.sha256(), bulkhash.sha384()
     try:
         from .files import io_path
 

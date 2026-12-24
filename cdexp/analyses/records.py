@@ -656,7 +656,7 @@ def run_pcap(session, opts, log) -> Result:
                        "packets": None, "bytes": None, "name": name, "detail": detail, "source_mac": None,
                        "destination_mac": None, "user_agents": agent, "http": None,
                        # an HTTP request's own METHOD path, in a column of its own (the cdexp MCP server's round 31)
-                       "request": detail if kind == "http request" else None, "status": None})
+                       "request": detail if kind == "http request" else None, "status": None, "mac_known_as": None})
             counts["http_exchanges"] = counts.get("http_exchanges", 0) + len(exchanges)
             for when, client, server, host, line, agent, bodies in exchanges:
                 if bodies["request"].get("size") and len(posted) < 50:
@@ -674,7 +674,7 @@ def run_pcap(session, opts, log) -> Result:
                        "http": json.dumps(bodies, separators=(",", ":"), ensure_ascii=False),
                        "request": line.split(" -> ", 1)[0],
                        "status": (line.split(" -> ", 1) + [None])[1] if not line.endswith("(no response captured)")
-                       else None})
+                       else None, "mac_known_as": None})
             told = [f"{capture.format}; link types {', '.join(map(str, sorted(capture.link_types)))}"]
             counts["flows_local"] = counts.get("flows_local", 0) + marked
             told.append(f"{marked} of {len(capture.flows)} conversations have an end that is this machine's"

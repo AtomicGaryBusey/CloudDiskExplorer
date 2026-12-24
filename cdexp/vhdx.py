@@ -23,8 +23,11 @@ DataWriteGuid must match the child's parent_linkage, as the specification requir
 
 from __future__ import annotations
 
+import bisect
 import errno
+import heapq
 import io
+import math
 import struct
 import sys
 import threading
@@ -55,6 +58,9 @@ SB_PRESENT = 6
 UNMAPPED_V095 = 5       # what the format's version 0.95 wrote for UNMAPPED; QEMU reads it as zeros too
 STATES = (NOT_PRESENT, UNDEFINED, ZERO, UNMAPPED, UNMAPPED_V095, FULLY_PRESENT, PARTIALLY_PRESENT)
 
+MAX_LOG = 64 * MB      # the longest log replayed: it is held in memory. The format sets no limit; Windows writes 1 MiB
+LOG_CLAIMS = 8          # its entries may claim this many times its length in all, and each is checksummed
+
 
 class VhdxError(Exception):
     pass
@@ -84,10 +90,19 @@ def _crc_ok(buf: bytes, at: int = 4) -> bool:
 
 class _LogOverlay:
     """The file's bytes with the active log sequence applied in memory (4 KiB granularity). Zeroed ranges are kept
-    as (offset, length), not as pages: a log entry may zero any length."""
+    as (start, end), not as pages: a log entry may zero any length. They are in order and do not touch."""
 
     def __init__(self, fh, sectors: dict[int, bytes], zeros: list[tuple[int, int]] = ()):
         self.fh, self.sectors, self.zeros = fh, sectors, list(zeros)
+
+    def _zeroed(self, lo: int, hi: int):
+        """The parts of [lo, hi) the log zeroes."""
+        for i in range(max(bisect.bisect_right(self.zeros, (lo, math.inf)) - 1, 0), len(self.zeros)):
+            start, end = self.zeros[i]
+            if start >= hi:
+                break
+            if end > lo:
+                yield max(start, lo), min(end, hi)
 
     def read_at(self, offset: int, length: int) -> bytes:
         self.fh.seek(offset)
@@ -95,14 +110,11 @@ class _LogOverlay:
         if len(data) < length:
             # past the end of the file only what the log writes there is known: the rest is missing, not zeros
             for page in range((offset + len(data)) // 4096 * 4096, offset + length, 4096):
-                if page not in self.sectors and not any(start <= page and page + 4096 <= start + size
-                                                        for start, size in self.zeros):
+                if page not in self.sectors and (page, page + 4096) not in self._zeroed(page, page + 4096):
                     raise VhdxReadError(f"short read at byte {max(page, offset + len(data))} of the VHDX")
             data += bytes(length - len(data))
-        for start, size in self.zeros:   # data a later entry wrote over a zeroed range is in self.sectors
-            lo, hi = max(start, offset), min(start + size, offset + length)
-            if lo < hi:
-                data[lo - offset:hi - offset] = bytes(hi - lo)
+        for lo, hi in self._zeroed(offset, offset + length):   # data written there later is in self.sectors
+            data[lo - offset:hi - offset] = bytes(hi - lo)
         for sector in range((offset // 4096) * 4096, offset + length, 4096):
             patch = self.sectors.get(sector)
             if patch is None:
@@ -313,26 +325,54 @@ class VhdxDisk(io.RawIOBase):
 
     def _replay_log(self) -> _LogOverlay:
         h = self.header
+        if h["log_length"] > MAX_LOG:
+            raise VhdxError(f"the header names a log of {h['log_length']} bytes to replay (up to {MAX_LOG} is read; "
+                            "Windows writes 1 MiB)")
         log = self._read(h["log_offset"], h["log_length"])
         size, guid = len(log), h["log_guid"]
         if size < 4096:
             # a log to replay (its GUID set) of no length: the walk's `% size` divided by zero (D-520)
             raise VhdxError(f"the header names a log to replay, but its log is {size} bytes (at least 4096)")
         best: list = []
+        # Each entry is read once, whatever the starts it is reached from, and the lengths the entries claim are
+        # added up: those of a real log hardly overlap, and a made one can claim the whole log at every 4 KiB.
+        entries: dict = {}
+        claimed = 0
+
+        def entry_at(at: int):
+            nonlocal claimed
+            if at not in entries:
+                if log[at:at + 4] == b"loge" and at + 12 <= size:
+                    claimed += min(struct.unpack_from("<I", log, at + 8)[0], size)
+                    if claimed > LOG_CLAIMS * size:
+                        raise VhdxError(f"the log's entries claim over {LOG_CLAIMS} times the log's {size} bytes: "
+                                        "corrupt, or made to keep a reader busy")
+                entries[at] = self._entry(log, at, guid)
+            return entries[at]
+
+        # The entries of sequences that do not hold their own tail, each with the tail its sequence ends on: a walk that
+        # joins one goes the same way from there, so it is not walked again unless that tail is among its own entries.
+        failed: dict[int, int] = {}
         tail = old_tail = 0
         while True:
-            seq_entries, head = [], tail
+            seq_entries, walked, head, joined = [], set(), tail, False
             while True:
-                entry = self._entry(log, head, guid)
+                entry = entry_at(head)
                 if entry is None or (seq_entries and entry[0] != seq_entries[-1][1][0] + 1):
                     break
+                if head in failed and failed[head] not in walked:
+                    joined = True
+                    break
                 seq_entries.append((head, entry))
+                walked.add(head)
                 head = (head + entry[2]) % size
                 if len(seq_entries) > size // 4096:
                     break
-            valid = bool(seq_entries) and seq_entries[-1][1][1] in {at for at, _ in seq_entries}
+            valid = not joined and bool(seq_entries) and seq_entries[-1][1][1] in walked
             if valid and (not best or seq_entries[-1][1][0] > best[-1][1][0]):
                 best = seq_entries
+            if not valid and seq_entries:
+                failed.update(dict.fromkeys(walked, failed[head] if joined else seq_entries[-1][1][1]))
             tail = (tail + 4096) % size if not valid else head
             if tail <= old_tail:
                 break
@@ -340,16 +380,28 @@ class VhdxDisk(io.RawIOBase):
         if not best:
             raise VhdxError("the header says the log holds writes, but it has no valid log sequence: corrupt")
         start = next(i for i, (at, _) in enumerate(best) if at == best[-1][1][1])
+        writes = [write for _, entry in best[start:] for write in entry[3]]
+        last = {offset: n for n, (kind, offset, _) in enumerate(writes) if kind == "data"}     # each page's last write
+        ranges = sorted((offset, offset + length, n) for n, (kind, offset, length) in enumerate(writes)
+                        if kind == "zero" and length)
+        zeros: list[tuple[int, int]] = []       # (start, end), in order, joined where they touch
+        for lo, hi, _ in ranges:
+            if zeros and lo <= zeros[-1][1]:
+                zeros[-1] = zeros[-1][0], max(hi, zeros[-1][1])
+            else:
+                zeros.append((lo, hi))
+        # In order of offset, with the ranges begun so far, the latest written first: a page is as its last write left
+        # it unless a range written after that holds it.
         sectors: dict[int, bytes] = {}
-        zeros: list[tuple[int, int]] = []
-        for _, (_, _, _, writes) in best[start:]:
-            for kind, file_offset, value in writes:
-                if kind == "data":
-                    sectors[file_offset] = value
-                    continue
-                zeros.append((file_offset, value))
-                for sector in [s for s in sectors if file_offset <= s < file_offset + value]:
-                    del sectors[sector]      # written before the range was zeroed
+        begun, at = [], 0
+        for offset in sorted(last):
+            while at < len(ranges) and ranges[at][0] <= offset:
+                heapq.heappush(begun, (-ranges[at][2], ranges[at][1]))
+                at += 1
+            while begun and begun[0][1] <= offset:
+                heapq.heappop(begun)
+            if not begun or -begun[0][0] < last[offset]:
+                sectors[offset] = writes[last[offset]][2]
         self.log_replayed = len(best) - start
         return _LogOverlay(self.fh, sectors, zeros)
 

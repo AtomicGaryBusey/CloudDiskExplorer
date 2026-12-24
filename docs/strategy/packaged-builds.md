@@ -238,7 +238,7 @@ wrapper, which Apple's tools make, holds the time of the build and the account n
   `--install "Cloud Disk Explorer"`, the name typed in full, it installs a made-up older version, the package over
   it, uses it, removes it, and looks for anything left.
 - **Slow hashing on ARM64:** its Python hashes SHA-256 at about 125 MB/s, a third of python.org's, and
-  `cdexp doctor` warns of it (below, Hashing on Windows ARM64).
+  `cdexp doctor` warns of it. The hashes of disks, files and exports are Windows' own instead (below, Hashing on Windows ARM64).
 - **What a signed one vouches for:** the pinned Python's files come unsigned, so they and the libraries would carry the
   owner's signature too: 93 programs and libraries of 94 on ARM64.
 - **Not done yet:** the licence texts of two parts that bring none (uv's launchers; yara-x, whose wheel holds only its
@@ -249,8 +249,8 @@ and cache stay in their own folders.
 
 ## Hashing on Windows ARM64
 
-An open decision for the owner. The pinned Python's OpenSSL was compiled without optimization (its own build line has no `/O2`), so
-everything cdexp does with `hashlib` is slow in the ARM64 package. Measured on one ARM64 laptop, 2026-12-23: MB/s (10^6 bytes), the best of three
+Decided by the owner on 2026-12-24: way A below, Windows' own, and built (`cdexp/bulkhash.py`). The pinned Python's OpenSSL was
+compiled without optimization (its own build line has no `/O2`), so everything cdexp does with `hashlib` is slow in the ARM64 package. Measured on one ARM64 laptop, 2026-12-23: MB/s (10^6 bytes), the best of three
 runs over 300 MiB in memory, one thread. "-" was not measured.
 
 | | SHA-256 | SHA-1 | MD5 | SHA-512 |
@@ -269,7 +269,30 @@ Unlocking a volume by its password (PBKDF2) is slow for the same reason. PBKDF2-
 each: 0.6 s with the package's Python, 0.15 s with python.org's and with the cryptography library, 0.07 s with Windows' own,
 0.03 s with pycryptodome. All gave the same key.
 
-The ways, none of them built:
+**What was built:**
+
+- **Where:** the hashes of whole disks, files, exports, manifests and image chunks. Hashes of small data in memory stay with
+  `hashlib`: under about 4 KiB the call into Windows costs more than it saves.
+- **When:** on a native Windows ARM64 Python only, for each algorithm that Windows computes at least 1.5 times as fast as that
+  Python. The two are compared once per algorithm and process, on the same 256 KiB, and must agree. With uv's Python that is all five
+  algorithms, with python.org's SHA-256 alone.
+- **On an error:** before a hash begins, `hashlib` takes over and `cdexp doctor` warns. In the middle, the error is raised and that
+  hash gives no digest.
+- **Both ways:** `CDEXP_HASHLIB=1` uses `hashlib` throughout.
+
+Measured on the same laptop, 2026-12-24, MB/s (10^6 bytes), the best of three over 64 MiB of random data:
+
+| | SHA-256 | SHA-1 | MD5 | SHA-384 | SHA-512 |
+|---|---|---|---|---|---|
+| uv's Python 3.13.18 (the package's kind), `hashlib` | 120 | 208 | 154 | 255 | 259 |
+| python.org's 3.13.17, `hashlib` | 426 | 630 | 534 | 698 | 704 |
+| Windows' own, through `cdexp/bulkhash.py` | 1,885 | 608 | 507 | 724 | 744 |
+
+Through a real command, `cdexp cp` of a 300 MiB file out of a local tar (MD5, SHA-1, SHA-256 and SHA-384 of it, starting included; the
+middle of three runs): 9.3 s with uv's `hashlib` and 3.4 s with Windows' own; 3.9 s and 3.4 s on python.org's Python. The other three hashes are
+now most of the time: SHA-256 alone gains far more than a command that takes all four.
+
+The ways that were weighed:
 
 - **A. Windows' own (CNG)** for the hashes of whole disks and files, through `ctypes`: the fastest, nothing added to the
   package. A piece of code of cdexp's own, for Windows alone, to be checked against `hashlib`. The one recommended.

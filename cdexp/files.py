@@ -14,6 +14,7 @@ import struct
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
+from . import bulkhash
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
 from .winpath import LONG_PATH, _extended, io_path, sqlite_path, sqlite_uri  # noqa: F401 (re-exported)
@@ -479,6 +480,40 @@ def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:
         if i + 1 < needed:
             cluster = fs.fat.link(cluster)
     return [(start, count) for start, count in runs]
+
+
+def second_fat(volume, entry) -> tuple[int, int] | None:
+    """(the links of a live FAT file's cluster chain that were read from the second FAT, all its links), or None where
+    there are none. Which clusters are the file's then rests on that copy: the first FAT is damaged there."""
+    if getattr(volume, "fs_type", None) != "fat" or entry["kind"] != "file" or entry["deleted"] or entry["ref"] is None:
+        return None
+    from .fatfix import from_second
+
+    fs = volume.fs
+    if not getattr(fs.fat, "cdexp_from_second", None) and not getattr(fs.fat.fh, "bad", None):
+        return None                 # nothing of the first FAT was found damaged: the chain is not walked again
+    fs.fh.seek(entry["ref"])
+    raw = fs.fh.read(32)
+    if len(raw) < 32:
+        return None
+    hi, lo, size = struct.unpack_from("<H4xHI", raw, 20)
+    runs = _fat_runs(fs, hi << 16 | lo, size)
+    links = sum(count for _, count in runs) - 1         # the last cluster's entry is not needed to read the file
+    used = sum(from_second(fs.fat, start + 2 + n) for start, count in runs for n in range(count)) \
+        - (bool(runs) and from_second(fs.fat, runs[-1][0] + runs[-1][1] + 1))
+    return (used, links) if used else None
+
+
+def second_fat_said(volume, entry) -> str:
+    """second_fat() in words, for an export's notes and cat's line on stderr; "" where there is nothing to say."""
+    try:
+        found = second_fat(volume, entry)
+    except (ContentsUnavailable, OSError, ValueError):      # its contents were read: what is not known here is not said
+        return ""
+    if not found:
+        return ""
+    return (f"the first FAT is damaged at {found[0]} of the {found[1]} links of this file's cluster chain: they were read "
+            f"from the second FAT, so which clusters are the file's rests on that copy")
 
 
 def exported_as_file(entry) -> bool:
@@ -1234,7 +1269,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     The free space where `out` is written is checked every SPACE_CHECK bytes written: a copy that would leave less than
     FREE_RESERVE stops with ENOSPC (callers delete the partial copy). A file that expands to far more than it seemed
     (a decompression bomb inside an archive) cannot fill the disk this way; sparse runs written as holes don't count."""
-    md5, sha1, sha256, sha384 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384()
+    md5, sha1, sha256, sha384 = bulkhash.md5(usedforsecurity=False), bulkhash.sha1(usedforsecurity=False), bulkhash.sha256(), bulkhash.sha384()
     total = 0
     holes = _seekable(out)
     marked = False        # the output is marked sparse at its first hole only: a file with none stays ordinary
@@ -1362,9 +1397,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                      else "Interix symlink: its stored bytes, not the target")
     from .replayed import rests_on
 
-    said = rests_on(volume, entry) if volume is not None else ""
-    if said:
-        notes.append(said)
+    notes += filter(None, (rests_on(volume, entry), second_fat_said(volume, entry)) if volume is not None else ())
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
             "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,
             "not_whole": "; ".join(missing), "zeros": zeros}

@@ -37,6 +37,7 @@ import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from . import bulkhash
 from . import seeking
 from .unread import answered
 
@@ -537,7 +538,7 @@ def verify(image: Ad1Image, entry: Entry) -> tuple[bool | None, str]:
         return None, "no hash recorded"
     # SHA-256 and SHA-384 from the same read: the format records only the collision-broken MD5 and SHA-1, so a
     # legacy file gains modern hashes when first checked (the owner's go-ahead on SHA-384 beside SHA-256, 2026-12-11)
-    digests = {name: hashlib.new(name, usedforsecurity=False) for name in [*recorded, "sha256", "sha384"]}
+    digests = {name: bulkhash.new(name, usedforsecurity=False) for name in [*recorded, "sha256", "sha384"]}
     reader = Ad1File(image, entry)
     while chunk := reader.read(1 << 20):
         for digest in digests.values():

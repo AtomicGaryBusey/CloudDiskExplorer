@@ -27,7 +27,6 @@ an evidence project). They reuse `verify`, `digests_by_reading` and `save_custod
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import random
@@ -41,6 +40,7 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
+from . import bulkhash
 from .blob import http_session
 
 API_VERSION = "2023-11-03"
@@ -159,7 +159,7 @@ class _Digests:
     """SHA-256 and SHA-384 fed together: one read gives both (SHA-384 beside SHA-256, never in its place)."""
 
     def __init__(self):
-        self.sha256, self.sha384 = hashlib.sha256(), hashlib.sha384()
+        self.sha256, self.sha384 = bulkhash.sha256(), bulkhash.sha384()
 
     def update(self, data: bytes) -> None:
         self.sha256.update(data)
@@ -364,8 +364,8 @@ def compare(source, copy, log, samples: int = SAMPLES) -> dict:
     picks = sorted(set(picks + sample_windows(eligible, seed, samples)))
     mismatched = []
     for offset, length in picks:
-        a = hashlib.sha256(_read(source, offset, length)).hexdigest()
-        b = hashlib.sha256(_read(copy, offset, length)).hexdigest()
+        a = bulkhash.sha256(_read(source, offset, length)).hexdigest()
+        b = bulkhash.sha256(_read(copy, offset, length)).hexdigest()
         if a != b:
             mismatched.append(offset)
     result["samples"] = {"count": len(picks), "bytes": sum(n for _, n in picks), "mismatched_offsets": mismatched,

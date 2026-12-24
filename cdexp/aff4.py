@@ -52,6 +52,7 @@ import zlib
 from collections import OrderedDict
 from urllib.parse import unquote
 
+from . import bulkhash
 from . import seeking
 from .unread import answered
 
@@ -1139,7 +1140,7 @@ class Aff4LogicalImage(_Streams):
         checks, failed = [], []
         wanted = {k: v for k, v in item["hashes"].items() if k in HASHES}
         if wanted:
-            digests = {k: hashlib.new(HASHES[k], usedforsecurity=False) for k in wanted}
+            digests = {k: bulkhash.new(HASHES[k], usedforsecurity=False) for k in wanted}
             for at in range(0, found.size, 1 << 20):
                 block = found.read(at, min(1 << 20, found.size - at))
                 for d in digests.values():
@@ -1162,7 +1163,7 @@ class Aff4LogicalImage(_Streams):
                     named = base64.urlsafe_b64decode(m.group(1))
                 except ValueError:
                     named = None
-                if hashlib.sha512(target.read(0, target.size)).digest() != named:
+                if bulkhash.sha512(target.read(0, target.size)).digest() != named:
                     bad += 1
             if blocks:
                 if bad:

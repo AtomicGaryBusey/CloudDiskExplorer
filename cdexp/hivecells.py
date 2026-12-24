@@ -36,8 +36,10 @@ NUMBERS = {4: ("<I", 4), 5: (">I", 4), 11: ("<Q", 8)}       # REG_DWORD, REG_DWO
 NO_CELL = (0, 0xFFFFFFFF)           # where a record names no cell
 MAX_REASONS = 3                     # reasons given in one note
 MAX_PROBLEMS = 100                  # notes kept of one key
+MAX_EMPTY_LISTS = 100_000           # lists of subkeys that name none, looked at in one hive: Windows writes none
 MAX_UNREAD = 100_000                # records of one key that cannot be read before the rest of its list is left
 KEY_CELL, VALUE_CELL = 80, 24       # the least bytes of a key's cell and of a value's: a hive has room for no more
+SHORT_VALUE = 20 + 256              # bytes of a value's record read first: more only for a longer name
 RECORD = 76 + 65535                 # the most bytes of a key's record, its name with it (a value's is shorter)
 
 
@@ -291,9 +293,10 @@ class _Subkeys:
     def _entries(self, offset: int, lost: list, root: bool = True):
         """The cell offsets a list names. A list that is damaged is said in `lost`."""
         try:
-            allocated, data = self.hive._cell_data(offset)
+            allocated, length = self.hive._cell_at(offset)
+            data = self.hive.fh.read(min(length, 4))
             step = {b"li": 4, b"lf": 8, b"lh": 8, **({b"ri": 4} if root else {})}.get(data[:2])
-            if step is None:
+            if step is None or len(data) < 4:
                 raise regf.Error(f"no subkey list at {offset:#x}")
         except Exception as exc:
             lost.append(f"a subkey list cannot be read ({_reason(exc)})")
@@ -301,13 +304,24 @@ class _Subkeys:
         if not allocated:
             lost.append("a list of its subkeys is in a cell marked free, so it may be another's")
         count = int.from_bytes(data[2:4], "little")
-        room = (len(data) - 4) // step
+        room = (length - 4) // step
         if count > room:
             lost.append(f"a subkey list of {count} has room for {room}")
+        data += self.hive.fh.read(step * min(count, room))      # no more: its cell can be the whole hive
+        room = (len(data) - 4) // step
         for i in range(min(count, room)):
             entry, = struct.unpack_from("<I", data, 4 + step * i)
             if data[:2] == b"ri":
-                yield from self._entries(entry, lost, False)
+                named = False
+                for sub in self._entries(entry, lost, False):
+                    named = True
+                    yield sub
+                if not named:       # no key comes of it, so nothing that counts keys counts it
+                    self.hive.empty_lists += 1
+                    if self.hive.empty_lists > MAX_EMPTY_LISTS:
+                        lost.append(f"more than {MAX_EMPTY_LISTS} lists of subkeys in this hive name none: those of this key "
+                                    f"after such a one are not looked at")
+                        break
             else:
                 yield entry
 
@@ -404,7 +418,16 @@ class KeyNode(regf.KeyNode):
             return None
         return _Subkeys(self)
 
-    def values(self):
+    def value_entries(self) -> int:
+        """How many entries the list of its values holds, of those its record counts; 0 where it cannot be read."""
+        count = self.cell.ValueList.Count
+        try:
+            return min(count, self.hive._cell_at(self.cell.ValueList.List)[1] // 4) if count else 0
+        except Exception:
+            return 0
+
+    def values(self, most: int | None = None):
+        """Its values: of `most` entries of its list where given, those that cannot be read among them."""
         count = self.cell.ValueList.Count
         if not count:
             if self.cell.ValueList.List not in NO_CELL:
@@ -412,7 +435,7 @@ class KeyNode(regf.KeyNode):
                           "missing here")
             return
         try:
-            allocated, data = self.hive._cell_data(self.cell.ValueList.List)
+            allocated, data = self.hive._cell_data(self.cell.ValueList.List, 4 * count)
         except Exception as exc:
             self.lost(f"its {count} values cannot be read ({_reason(exc)})")
             return
@@ -424,12 +447,16 @@ class KeyNode(regf.KeyNode):
         unread, free, listed = _Unread(), 0, min(count, room)
         try:
             for i, (offset,) in enumerate(struct.iter_unpack("<I", data[:4 * listed])):
+                if i == most:
+                    break
                 if i >= self.hive.length // VALUE_CELL or unread.count >= MAX_UNREAD:       # crafted, as in _Subkeys
                     self.lost(f"its list names {listed} values, more than the hive has room for or than can be read: "
                               f"those after the first {i} are not looked at")
                     break
                 try:
-                    allocated, record = self.hive._cell_data(offset, RECORD)
+                    allocated, record = self.hive._cell_data(offset, SHORT_VALUE)
+                    if len(record) == SHORT_VALUE and int.from_bytes(record[2:4], "little") > SHORT_VALUE - 20:
+                        record = self.hive._cell_data(offset, RECORD)[1]
                     value = KeyValue(self.hive, record)
                 except Exception as exc:
                     unread.add(exc)
@@ -447,6 +474,8 @@ class KeyNode(regf.KeyNode):
 
 
 class Hive(regf.RegistryHive):
+    empty_lists = 0                 # lists of subkeys met that name none
+
     def __init__(self, data):
         self.length = len(data)
         self._bins = [(at, at + size) for at, size in hive_bins(data)[0]]

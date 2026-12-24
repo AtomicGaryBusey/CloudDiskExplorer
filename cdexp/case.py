@@ -40,6 +40,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import bulkhash
+
 RECORD = "examination-record.jsonl"
 GENESIS = "0" * 64
 MAX_LINE = 1 << 20          # a line of the record cdexp reads back; options are short, so this is far above any
@@ -484,7 +486,7 @@ def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: 
 def manifest_summary(path: Path, rows: int, not_whole: int = 0) -> dict:
     """An export as the record names it: the manifest, the rows this command added (and how many of them are of copies
     that are not whole files, where there are any), and the manifest's SHA-256 after."""
-    digest = hashlib.sha256()
+    digest = bulkhash.sha256()
     try:
         with open(path, "rb") as fh:
             for block in iter(lambda: fh.read(1 << 20), b""):
@@ -591,7 +593,7 @@ def bookmark_item(disk: str, volume: str, fs_type: str | None, row, sha256: str 
 
 
 def sha256_of(fh) -> str:
-    digest = hashlib.sha256()
+    digest = bulkhash.sha256()
     for chunk in iter(lambda: fh.read(1 << 20), b""):
         digest.update(chunk)
     cut = getattr(fh, "cut", None)      # an archive member the archive ends inside: this would not be the file's hash

@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import needs
+from . import bulkhash, needs
 
 OK, MISSING, WARNING, NOT_HERE = "ok", "missing", "warning", "not on this platform"
 
@@ -71,11 +71,11 @@ def _windows_arm64() -> bool:
     return sys.platform == "win32" and platform.machine().upper() in ("ARM64", "AARCH64")
 
 
-def hash_speed(size: int = HASH_PROBE) -> float:
-    """SHA-256 throughput of this Python's OpenSSL, in MB/s (decimal), over `size` bytes of zeros."""
+def hash_speed(size: int = HASH_PROBE, make=hashlib.sha256) -> float:
+    """SHA-256 throughput of this Python's OpenSSL (or of `make`), in MB/s (decimal), over `size` bytes of zeros."""
     data = bytes(1 << 20)
     started = time.perf_counter()
-    digest = hashlib.sha256()
+    digest = make()
     for _ in range(max(1, size >> 20)):
         digest.update(data)
     seconds = max(time.perf_counter() - started, 1e-9)
@@ -94,12 +94,36 @@ def python_findings(speed: float | None = None) -> list[dict]:
     found.append(_finding("python", "OpenSSL", OK, ssl.OPENSSL_VERSION))
     speed = hash_speed() if speed is None else speed
     slow = speed < SLOW_HASH
+    bulk = bulk_hash_finding()
     advice = ("hashing is slow in this Python build: every hash, unlock and export check takes longer"
+              + (" (but not the SHA-256 of disks and files, which Windows computes: the next line)"
+                 if bulk and bulkhash.choice("sha256").cng else "")
               + ("; on Windows ARM64 use python.org's ARM64 build (uv's CPython hashes 3.4 to 3.8 times slower there)"
                  if _windows_arm64() else ""))
     found.append(_finding("python", "SHA-256 speed", WARNING if slow else OK, f"{speed:.0f} MB/s",
                           advice if slow else None))
-    return found
+    return found + ([bulk] if bulk else [])
+
+
+def bulk_hash_finding() -> dict | None:
+    """Which implementation hashes disks, files and exports (bulkhash), where there is a choice: Windows ARM64."""
+    if not bulkhash.offered():
+        return None
+    choices = {name: bulkhash.choice(name) for name in bulkhash.ALGORITHMS}
+    label = {"md5": "MD5", "sha1": "SHA-1", "sha256": "SHA-256", "sha384": "SHA-384", "sha512": "SHA-512"}
+    ours = [label[name] for name, c in choices.items() if c.cng]
+    rest = [label[name] for name, c in choices.items() if not c.cng]
+    said = [f"{', '.join(ours)} by Windows (CNG)"] if ours else []
+    set_so = " (CDEXP_HASHLIB is set)" if bulkhash.forced() else ""
+    said += [f"{', '.join(rest)} by this Python{set_so}"] if rest else []
+    if choices["sha256"].cng:
+        said.append(f"SHA-256 {hash_speed(make=bulkhash.sha256):.0f} MB/s")
+    failed = {f"{label[name]}: {c.why}" for name, c in choices.items() if c.failed}
+    if failed:
+        means = "Windows' hashing is not used, and this Python's is: " + "; ".join(sorted(failed))
+    else:
+        means = None
+    return _finding("python", "hashes of disks and files", WARNING if failed else OK, "; ".join(said), means)
 
 
 # The required libraries with compiled code, and the module that loads it

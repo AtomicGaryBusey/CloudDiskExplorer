@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import account, bounded
+from . import account, bounded, bulkhash
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
@@ -5585,6 +5585,8 @@ def cmd_cat(args):
     out.flush()
     _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute",
                   zeros)
+    if second := files.second_fat_said(session.volume, entry):
+        log(f"  note: {_printable(entry['path'])}: {second}")
     log(str(session.disk.stats))
     session.close()
 
@@ -6414,11 +6416,9 @@ def provenance_of(path: Path, analysis: str, fmt: str, failures: dict | None = N
     read from (`read_from`: each Session this command opened), when it was written, its size and SHA-256 (so a later change to the file shows), and the build that wrote it (build.stamp: version with
     commit, whether the tree had changes, parser library versions). `failures`: what the disk's source did not give
     (account.Account.summary), said only where there is any."""
-    import hashlib
-
     from . import build
 
-    digest = hashlib.sha256()
+    digest = bulkhash.sha256()
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             digest.update(block)

@@ -26,6 +26,7 @@ import re
 import subprocess
 import sys
 
+from . import bulkhash
 from . import seeking
 
 MAX_STORE = 2 << 30            # bytes of a mail store read into memory and passed to the worker
@@ -85,11 +86,9 @@ def attachment_note(body: str | None, count: int, structure: str | None = None) 
 def sha256_of(read, size: int | None) -> tuple[str | None, int]:
     """(the SHA-256 of an attachment read by `read(length)` in pieces, or None when it is larger than
     MAX_ATTACHMENT_HASHED or cannot be read whole; how many of its bytes could be read)."""
-    import hashlib
-
     if size is None or size > MAX_ATTACHMENT_HASHED:
         return None, 0
-    digest, left = hashlib.sha256(), size
+    digest, left = bulkhash.sha256(), size
     try:
         while left > 0:
             chunk = read(min(left, 4 << 20))

@@ -405,17 +405,16 @@ text) had these already. Left:
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
-- [ ] VHDX: bound the log replay's CRC work (a crafted 64 MiB log: about a day, by calculation).
 - [ ] Windows: make the git time limit hold with Git for Windows' `cmd\git.exe`, which starts a second git.
-- [ ] Damaged FAT: `cat` and export say when a file was read through the second FAT (only the index build counts it).
+- [ ] Damaged FAT: (done 2026-12-24: `cat`, export, the API's download) say when a file was read through the second FAT; the
+  GUI's viewer, `hash` and `stat` do not yet, nor is it said of a folder whose own chain was.
 - [ ] fatcheck and exfatcheck go on past a FAT, folder or bitmap that cannot be read.
 - [ ] A folder's sector of zeros where it could also end is not said to be damage; check-volume shows the lost clusters.
 - [ ] Damaged areas in the other readers: F2FS, ReiserFS, EROFS, JFFS2, then UDF, QNX, UFS, ZFS, HFS+, APFS, ISO.
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
-- [ ] Tasks: bound the TaskCache tree walk by the keys visited (a crafted key that lists itself).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
-- [ ] mail (.dbx): `_record` can take a freed text block for a freed index record, which gives a deleted row that never was
-  ("no message text"). Tell the two apart by the block's own fields.
+- [ ] mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
+  overwritten too is not listed, and nothing says that such text is there.
 - [ ] logfile: read `$LogFile` in pieces. It is read whole, so a crafted size takes that much memory; a plain limit would refuse
   large logs that are real.
 - [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither
@@ -1356,8 +1355,12 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   Installer takes it and that signing keeps it so, and add a test that the account's name is not in the package.
 - [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** Try install, upgrade and removal on a throwaway
   machine (the owner's choice of which); build the x64 one; the licence texts of uv's launchers and yara-x.
-- [ ] **How the Windows ARM64 package hashes and derives keys (the owner's decision).** SHA-256 with its Python does 122 MB/s,
-  against 413 with python.org's and 1,838 with Windows' own CNG; PBKDF2 is slow too. Options: docs/strategy/packaged-builds.md.
+- [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.
+- [ ] Windows ARM64: where `diff --hash` and mail attachments take any error as contents not read, an error of Windows' hashing
+  (`BulkHashError`) is said in the same words. Name it as a fault of the computer, not of the evidence.
+- [ ] **PBKDF2 through Windows' CNG on ARM64.** Tried 2026-12-24 and left out, for the little it saves: 300,000 rounds of SHA-256 in 0.42 s
+  with uv's Python and 0.06 s through CNG (python.org's 0.11 s); with SHA-1 and SHA-512 1.7 times as fast. Worth it if a volume with
+  many millions of rounds, or many passwords to try, turns up.
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Done 2026-12-21: the unsigned macOS `.pkg` (tools/package.py, arm64; Intel Macs decided against, platforms.md), the

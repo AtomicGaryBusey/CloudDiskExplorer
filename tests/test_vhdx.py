@@ -12,7 +12,9 @@ import json
 import os
 import lzma
 import struct
+import sys
 import tarfile
+import types
 
 import pytest
 
@@ -165,6 +167,162 @@ def test_a_size_of_zero_and_a_log_of_no_length_are_refused(images):
         _fix_crc(logged, header, 4096)
     with pytest.raises(vhdx.VhdxError, match="names a log to replay, but its log is 0 bytes"):
         vhdx.VhdxDisk(io.BytesIO(bytes(logged)))
+
+
+GUID = b"\x5a" * 16
+
+
+def _log_entry(seq: int, tail: int, writes, length: int = 0) -> bytes:
+    """One log entry of [MS-VHDX] 2.3.1: `writes` are ("data", offset, the 4 KiB) and ("zero", offset, length)."""
+    count = len(writes)
+    data_at = 4096 * (1 if count <= 126 else 1 + -(-(count - 126) // 128))
+    out = bytearray(length or data_at + 4096 * sum(kind == "data" for kind, _, _ in writes))
+    for i, (kind, offset, value) in enumerate(writes):
+        d = 64 + 32 * i if i < 126 else 4096 + 32 * (i - 126)
+        if kind == "zero":
+            struct.pack_into("<4sIQQQ", out, d, b"zero", 0, value, offset, seq)
+            continue
+        struct.pack_into("<4s4s8sQQ", out, d, b"desc", value[4092:], value[:8], offset, seq)
+        struct.pack_into("<4sI4084sI", out, data_at, b"data", seq >> 32, value[8:4092], seq & 0xFFFFFFFF)
+        data_at += 4096
+    struct.pack_into("<4sIIIQI", out, 0, b"loge", 0, len(out), tail, seq, count)
+    out[32:48] = GUID
+    _fix_crc(out, 0, len(out))
+    return bytes(out)
+
+
+def _replayed(log: bytes, evidence: bytes = b"", length: int = 0):
+    """The overlay cdexp makes of this log, and how many entries it replayed."""
+    disk = types.SimpleNamespace(
+        fh=io.BytesIO(evidence), header={"log_guid": GUID, "log_offset": 0, "log_length": length or len(log)},
+        _read=lambda offset, size: log[offset:offset + size], _entry=lambda *a: vhdx.VhdxDisk._entry(None, *a))
+    return vhdx.VhdxDisk._replay_log(disk), disk.log_replayed
+
+
+def test_a_logs_writes_are_applied_in_their_order():
+    """Random writes and zeroed ranges over each other, against the same applied page by page."""
+    import random
+
+    for seed in range(40):
+        rng, pages = random.Random(seed), 24
+        evidence = bytes(rng.randrange(1, 256) for _ in range(pages)) * 4096
+        evidence = b"".join(evidence[i:i + 1] * 4096 for i in range(pages))
+        expected, log = bytearray(evidence), b""
+        for seq in range(5, 5 + rng.randrange(1, 9)):
+            writes = []
+            for _ in range(rng.randrange(1, 12)):
+                at = rng.randrange(pages)
+                if rng.random() < 0.5:
+                    size = 4096 * rng.randrange(0, pages - at + 1)
+                    writes.append(("zero", at * 4096, size))
+                    expected[at * 4096:at * 4096 + size] = bytes(size)
+                else:
+                    page = rng.randbytes(4096)
+                    writes.append(("data", at * 4096, page))
+                    expected[at * 4096:at * 4096 + 4096] = page
+            log += _log_entry(seq, 0, writes)
+        overlay, count = _replayed(log.ljust(1 << 20, b"\0"), evidence)
+        assert count == seq - 4 and overlay.read_at(0, len(evidence)) == bytes(expected), seed
+        assert all(a[1] < b[0] for a, b in zip(overlay.zeros, overlay.zeros[1:]))
+        for _ in range(20):
+            at = rng.randrange(len(evidence) - 1)
+            size = rng.randrange(1, len(evidence) - at)
+            assert overlay.read_at(at, size) == bytes(expected[at:at + size]), seed
+        short, _ = _replayed(log.ljust(1 << 20, b"\0"), evidence[:4096 * 3])   # a file that ends early
+        for page in range(3, pages):
+            written = page * 4096 in short.sectors or any(a <= page * 4096 < b for a, b in short.zeros)
+            if written:
+                assert short.read_at(page * 4096, 4096) == bytes(expected[page * 4096:page * 4096 + 4096]), seed
+            else:
+                with pytest.raises(vhdx.VhdxReadError, match="short read"):
+                    short.read_at(page * 4096, 4096)
+
+
+def test_the_newest_of_two_log_sequences_is_replayed_round_the_end():
+    """An older sequence whose tail was overwritten, and the active one, which wraps round the log's end."""
+    page = [bytes([n]) * 4096 for n in range(8)]
+    old = _log_entry(3, 0, [("data", 0, page[1])]) + _log_entry(4, 0, [("data", 0, page[2])])
+    first, last = _log_entry(9, 6 * 8192, [("data", 0, page[3])]), _log_entry(10, 6 * 8192, [("data", 4096, page[4])])
+    log = bytearray(8 * 8192)
+    log[8192:8192 + len(old)] = old
+    log[6 * 8192:7 * 8192] = first
+    log[7 * 8192:] = last
+    log[:8192] = _log_entry(11, 6 * 8192, [("data", 8192, page[5])])
+    overlay, count = _replayed(bytes(log), bytes(12288))
+    assert count == 3 and overlay.read_at(0, 12288) == page[3] + page[4] + page[5]
+
+
+def test_a_crafted_logs_checksums_are_bounded(monkeypatch):
+    """Every 4 KiB of a log could claim an entry as long as the log, each checksummed whole, and valid entries were
+    checksummed again from every start: a crafted 64 MiB log took about a day (by calculation). Counted in bytes."""
+    size, summed, real = 1 << 20, [], vhdx.crc32c
+
+    def counting(data):
+        summed.append(len(data))
+        return real(data) if len(data) <= 8192 else 0
+    monkeypatch.setattr(vhdx, "crc32c", counting)
+    whole = bytearray(size)                                         # each entry claims the whole log
+    for at in range(0, size, 4096):
+        struct.pack_into("<4sIIIQI", whole, at, b"loge", 1, size, 0, 1, 0)
+        whole[at + 32:at + 48] = GUID
+    with pytest.raises(vhdx.VhdxError, match="claim over 8 times the log's 1048576 bytes"):
+        _replayed(bytes(whole))
+    assert sum(summed) <= vhdx.LOG_CLAIMS * size
+    chain = b"".join(_log_entry(n + 1, size, [], 4096) for n in range(size // 4096))    # valid, their tail nowhere
+    summed.clear()
+    with pytest.raises(vhdx.VhdxError, match="no valid log sequence"):
+        _replayed(chain)
+    assert sum(summed) == size                                      # each entry once
+    with pytest.raises(vhdx.VhdxError, match="names a log of 67112960 bytes"):     # refused before it is read
+        _replayed(b"", length=vhdx.MAX_LOG + 4096)
+
+
+def test_a_log_walk_that_joins_a_failed_one_ends_there():
+    """The commit security review of fdf0ef1e: starts beside a sequence that fails each walked it again to its end. And a
+    start whose own entry is the tail that the shared sequence names is still the valid one."""
+    size = 1 << 20
+    # entries at even places, 8 KiB each, one sequence; one of 4 KiB at each odd place, which leads into it
+    log = bytearray(size)
+    for n in range(size // 8192):
+        log[8192 * n:8192 * (n + 1)] = _log_entry(n + 1, size, [], 8192)
+        log[8192 * n + 4096:8192 * (n + 1)] = _log_entry(n + 1, size, [], 4096)
+        body = bytearray(log[8192 * n:8192 * (n + 1)])      # (inside the longer one, whose checksum covers it)
+        _fix_crc(body, 0, 8192)
+        log[8192 * n:8192 * n + 4096] = body[:4096]
+    assert [vhdx.VhdxDisk._entry(None, bytes(log), at, GUID)[2] for at in (0, 4096)] == [8192, 4096]
+    steps = []
+    sys.setprofile(lambda frame, event, _: steps.append(1) if event == "call" and frame.f_code.co_name == "entry_at"
+                   else None)
+    try:
+        with pytest.raises(vhdx.VhdxError, match="no valid log sequence"):
+            _replayed(bytes(log))
+    finally:
+        sys.setprofile(None)
+    assert size // 4096 <= len(steps) < 4 * size // 4096                # 16,000 and more when each start walked to the end
+
+    page = [bytes([n]) * 4096 for n in range(8)]
+    log = bytearray(1 << 20)
+    log[0:4096] = _log_entry(4, size, [], 4096)                                     # leads to 4096, fails
+    shared = _log_entry(5, 12 * 4096, [("data", 0, page[1])]) + _log_entry(6, 12 * 4096, [("data", 4096, page[2])])
+    log[4096:4096 + len(shared)] = shared
+    log[12 * 4096:14 * 4096] = _log_entry(3, 12 * 4096, [("data", 0, page[3])])     # alone, valid and older
+    overlay, count = _replayed(bytes(log), bytes(8192))
+    assert count == 1 and overlay.read_at(0, 4096) == page[3]
+    log[12 * 4096:] = bytes(size - 12 * 4096)
+    log[-8192:] = _log_entry(4, size - 8192, [("data", 8192, page[4])])             # wraps to 0, not the next: alone
+    log[0:len(shared)] = (_log_entry(5, size - 8192, [("data", 0, page[1])]) +
+                          _log_entry(6, size - 8192, [("data", 4096, page[2])]))
+    log[len(shared):6 * 4096] = bytes(6 * 4096 - len(shared))
+    overlay, count = _replayed(bytes(log), bytes(12288))    # 0 fails first; the walk from the end goes into it
+    assert count == 3 and overlay.read_at(0, 12288) == page[1] + page[2] + page[4]
+
+
+def test_many_separate_zeroed_ranges_are_put_in_order_once():
+    """The same review: each range was put into a sorted list on its own, which moves the list for each."""
+    writes = [("zero", 8192 * n, 4096) for n in range(30000)] + [("data", 8192 * 7, b"x" * 4096)]
+    overlay, _ = _replayed(_log_entry(1, 0, writes).ljust(2 << 20, b"\0"), bytes(8192 * 30000))
+    assert len(overlay.zeros) == 30000 and list(overlay.sectors) == [8192 * 7]
+    assert overlay.read_at(8192 * 7, 4096) == b"x" * 4096
 
 
 def test_a_dynamic_disk_has_no_parent(images):
