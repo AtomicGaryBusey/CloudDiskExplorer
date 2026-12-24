@@ -6049,7 +6049,8 @@ stopped early, Zip64 counts that disagree, a zip whose own list is lost or damag
 7-Zip must match its stored CRC-32 too.
 
 The report lists the members that are not `ok` (`--all`: every member, with its recorded time) after a count by
-status. `--json` and `--csv` give one row per member: `status` (ok, bad, warning, unchecked), `path`, `method`,
+status. `--json` and `--csv` give one row per member: `status` (ok, bad, warning, unchecked, or not read when the disk's
+source did not answer for it: nothing is known of that member then), `path`, `method`,
 `size`, `modified` and `time_basis` (where the time comes from: a zip's MS-DOS time is the writer's local clock with
 no zone, so it is given without `Z`; its UTC extra fields' times with it), `stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`. Text output
 escapes names and tool messages; CSV guards formula-like cells (see [Output conventions](#output-conventions)).

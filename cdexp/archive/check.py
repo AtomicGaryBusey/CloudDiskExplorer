@@ -21,6 +21,8 @@ import zlib
 from typing import Iterator
 
 from . import UNDER_ENCRYPTION, ArchiveError, ArchiveFS
+from ..account import NO_ANSWER, current
+from ..unread import unanswered
 
 CHUNK = 1 << 20
 
@@ -76,6 +78,8 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
     try:
         members = fs.entries()
     except ArchiveError as exc:
+        if unanswered(exc) is not None:
+            raise
         # listing it read the stream (a bare .gz is decompressed to know its size): damage there is a bad row, not
         # an unexpected error (black-box finding 5)
         yield {"path": "(archive)", "status": "bad", "method": "", "size": None, "stored_crc": "", "read_crc": "",
@@ -110,6 +114,8 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
                 yield {"path": "(archive)", "status": "bad", "method": "", "size": None, "stored_crc": "",
                        "read_crc": "", "detail": f"{stream.trailing} bytes after the compressed data"}
         except ArchiveError as exc:
+            if unanswered(exc) is not None:
+                raise
             yield {"path": f"({wrapper} stream)", "status": "bad", "method": wrapper, "size": None, "stored_crc": "",
                    "read_crc": "", "detail": str(exc)}
     # A member recorded as a FIFO or device that still holds data is checked too: Info-ZIP's `zip out.zip -` stores
@@ -152,8 +158,15 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             continue
         try:
             with fs.open(member) as stream:      # a RAR member's temporary file: closed once checked
+                if (run := current()) is not None:
+                    run.opened(stream, member.path)
                 crc, total = _crc_of(stream, member.size)
-        except ArchiveError as exc:
+        except (ArchiveError, OSError) as exc:
+            if unanswered(exc) is not None:
+                yield {**row, "status": "not read", "detail": NO_ANSWER}     # nothing is known of it, and the rest stands
+                continue
+            if not isinstance(exc, ArchiveError):
+                raise
             if cut:
                 yield {**row, "status": "bad", "detail": f"cut short: {cut}; unreadable: {exc}"}
             elif "wrong password" in str(exc) or UNDER_ENCRYPTION in str(exc):     # nothing found wrong with the data
@@ -217,6 +230,8 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
         try:
             found = fs.unlisted()
         except ArchiveError as exc:
+            if unanswered(exc) is not None:
+                raise
             found = [f"not looked through for members its directory does not list: {exc}"]
         for text in found:
             yield {"path": "(archive)", "status": "warning", "method": "", "size": None, "stored_crc": "",

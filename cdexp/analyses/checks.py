@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from .. import cli
+from ..account import NO_ANSWER
+from ..unread import needed, unanswered
 from pathlib import Path
 import json
 import time
@@ -61,7 +63,7 @@ def run_check_archive(session, opts, log) -> Result:
         counts = summary["counts"]
         yield f"{cli._printable(summary['archive'])}\n"
         yield (f"{sum(counts.values())} checked: " + ", ".join(f"{counts.get(k, 0)} {k}" for k in
-               ("ok", "bad", "warning", "unchecked")) + "\n")
+               _statuses(counts)) + "\n")
         for r in rows:
             if show_all or r["status"] != "ok":
                 when = f" (modified {r['modified']})" if show_all and r.get("modified") else ""
@@ -76,13 +78,20 @@ def run_check_archive(session, opts, log) -> Result:
                   summary)
 
 
+def _statuses(counts) -> tuple:
+    return ("ok", "bad", "warning", "unchecked", *(["not read"] if "not read" in counts else []))
+
+
 def _archive_folders(fs) -> dict:
     """{"folders": N}: the archive's members that are folders, which have no contents to check and so no row. The
     archive's own description counts every member ("zip archive, 9 members"), and 9 beside 6 rows read as rows
     missing (the cdexp MCP server's round r1112)."""
     try:
-        return {"folders": sum(1 for member in fs.members() if member.kind == "dir")}
-    except Exception:
+        with needed():
+            return {"folders": sum(1 for member in fs.members() if member.kind == "dir")}
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
         return {}
 
 
@@ -114,7 +123,10 @@ def _check_archive_folder(session, folder, opts, log, check) -> Result:
                 fh, _, _ = files.open_entry(session.volume, row)
                 fs = open_archive(fh, name_hint=row["name"])
                 fs.members()
-            except (ArchiveError, files.ContentsUnavailable, OSError, ValueError):
+            except (ArchiveError, files.ContentsUnavailable, OSError, ValueError) as exc:
+                if unanswered(exc) is not None:           # not known to be none
+                    counts["not read"] = counts.get("not read", 0) + 1
+                    yield {"archive": row["path"], "path": "", "status": "not read", "detail": NO_ANSWER}
                 continue                                  # not an archive this reads (most files): passed over
             own: dict = {}
             for found in check(fs, log=log):
@@ -130,7 +142,7 @@ def _check_archive_folder(session, folder, opts, log, check) -> Result:
         counts = summary["counts"]
         yield f"{cli._printable(summary['archive'])}: {len(summary['archives'])} archive(s)\n"
         yield (f"{sum(counts.values())} checked: " + ", ".join(f"{counts.get(k, 0)} {k}" for k in
-               ("ok", "bad", "warning", "unchecked")) + "\n")
+               _statuses(counts)) + "\n")
         for r in rows:
             if show_all or r["status"] != "ok":
                 yield (f"[{r['status']}] {cli._printable(r['archive'])} :: {cli._printable(r['path'])}"
@@ -217,6 +229,7 @@ def _check_fat_volume(session, opts, log) -> Result:
     return Result("check-volume", FINDING_COLUMNS, findings, {"txt": as_text, "json": as_json}, summary)
 
 
+@needed()
 def run_check_volume(session, opts, log) -> Result:
     from .. import extendcheck, mftmirror, volcheck
 
@@ -363,6 +376,7 @@ def run_check_volume(session, opts, log) -> Result:
     return Result("check-volume", FINDING_COLUMNS, findings, {"txt": as_text, "json": as_json}, summary)
 
 
+@needed()
 def run_check_times(session, opts, log) -> Result:
     import time
 

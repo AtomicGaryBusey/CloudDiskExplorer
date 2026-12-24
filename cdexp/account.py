@@ -28,13 +28,17 @@ MAX_HANDLES = 4096          # open files whose path is kept, the last ones opene
 MAX_FRAMES = 1000
 SAID = "INCOMPLETE: "
 EXIT_STATUS = 3             # a command that finished, with something the source did not give (cli.main)
-NOT_READ = "not read: the disk's source did not answer"    # what a row says of a file, or of a part of it
+NO_ANSWER = "the disk's source did not answer"
+NOT_READ = f"not read: {NO_ANSWER}"    # what a row says of a file, or of a part of it
 
 _current: contextvars.ContextVar = contextvars.ContextVar("cdexp_account", default=None)
 
 
 class Stopped(BaseException):
-    """The analysis ends here: its source is gone, or gives nothing of file after file."""
+    """The analysis ends here: its source is gone, or gives nothing of file after file. `needed`: or it gave no answer to
+    what the whole result rests on (unread.needed), so that there is no result."""
+
+    needed = False
 
 
 class Account:
@@ -46,6 +50,7 @@ class Account:
         self.first: OSError | None = None   # the first one's error
         self.files: dict[str, bool] = {}    # each file a failed read was for, in order
         self.stopped = ""                   # why the run was ended early
+        self.needed = 0                     # unread.needed blocks the run is in
         self._row: list[str] = []           # files not read, since one was read well
         self._last: str | None = None       # the file opened last
         self._handles: dict[int, tuple] = {}    # id(open file): (a weak reference to it, its path)
@@ -184,6 +189,10 @@ def met(exc: OSError, reader=None) -> None:
             one = one.outer
     if not account.stops:
         return
+    if account.needed:
+        stop = Stopped()
+        stop.needed = True
+        raise stop from exc
     if not account.stopped:
         with use(None):                     # the question itself is no read of the run
             answers = reader.answers() if hasattr(reader, "answers") else None
@@ -220,7 +229,9 @@ def _rows(account: Account, result, rows):
             try:
                 with _watched(account):
                     row = next(rows, _END)
-            except Stopped:
+            except Stopped as stop:
+                if stop.needed:
+                    raise account.first from None
                 break
             if row is _END:
                 break

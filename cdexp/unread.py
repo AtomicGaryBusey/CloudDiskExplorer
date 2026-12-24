@@ -105,6 +105,23 @@ def answered():
         raise watch.first
 
 
+@contextlib.contextmanager
+def needed():
+    """`answered`, for what a whole result rests on: what is compared, or what says that there is nothing. A read in it
+    that gets no answer ends the analysis there with the source's error, whatever would have been made of it: a
+    comparison with what was not read finds differences that are not on the disk, or misses those that are."""
+    run = account.current()
+    with answered():
+        if run is None:
+            yield
+            return
+        run.needed += 1
+        try:
+            yield
+        finally:
+            run.needed -= 1
+
+
 def damage(exc: BaseException) -> OSError | None:
     """The read error of a damaged place behind `exc` (itself, or what a parser made another error of), or None: a
     source that did not answer, or an error that is no read's."""

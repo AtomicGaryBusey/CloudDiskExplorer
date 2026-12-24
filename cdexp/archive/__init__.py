@@ -28,6 +28,7 @@ import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from ..unread import unanswered
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
@@ -371,7 +372,9 @@ def recognize(fh) -> str | None:
     try:
         fh.seek(0)
         head = fh.read(512)
-    except Exception:
+    except Exception as exc:
+        if unanswered(exc) is not None:         # no answer, which is no "none"
+            raise
         return None
     if head.startswith(b"7z\xbc\xaf\x27\x1c"):
         return "7z"
