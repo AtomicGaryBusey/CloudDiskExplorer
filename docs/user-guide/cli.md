@@ -1619,7 +1619,7 @@ volumes:
 | `written` | Only for Azure page blobs: bytes in written page ranges, and the number of ranges |
 | `cache` | Only for remote disks: the cache directory |
 | `volumes` | One line per volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
-| `note:` (indented, under a volume) | A problem noted when the volume was indexed: something that could not be read or is odd, or a [journal that was not replayed](#a-journal-that-was-not-replayed). The first 20, then how many more there are. `ls`, `find`, `cp` and `collect` say on stderr how many there are, and an export's manifest has them in its `notes` |
+| `note:` (indented, under a volume) | A problem noted when the volume was indexed: something that could not be read or is odd, a volume opened by the copy of its boot sector (its files can be what was there before a format), or a [journal that was not replayed](#a-journal-that-was-not-replayed). The first 20, then how many more there are. `ls`, `find`, `cp` and `collect` say on stderr how many there are, and an export's manifest has them in its `notes` |
 
 `KIND` is the filesystem (for example `ntfs`, `refs 3.4`, `ext`, `xfs`, `fat`, `exfat`, `hfs`, `apfs`,
 `udf`, `iso9660`, or `archive` for an archive or a disk read as a file tree), `-` if none was recognized, or for
