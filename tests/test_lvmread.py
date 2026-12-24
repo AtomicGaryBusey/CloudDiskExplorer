@@ -313,6 +313,7 @@ def test_a_truncated_image_is_refused_where_it_ends_and_listed_all_the_same(env)
         f.truncate(5 << 19)
     disk = cli.open_any(path)
     base = next(v for v in volumes(disk) if v.label == "lvm:vg0/base")
+    base.fh.seek(0)
     assert base.size == linux("lvm-small-snapshot")[0] and len(base.fh.read(4096)) == 4096
     with pytest.raises(OSError, match="physical volume pv0 is cut short"):
         digest(base.fh)

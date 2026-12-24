@@ -23,10 +23,10 @@ from functools import cached_property, lru_cache
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from dissect.util.stream import AlignedStream, MappingStream, RangeStream
+from dissect.util.stream import AlignedStream, RangeStream
 
 from . import seeking
-from .mdraid import WholeReads, end_of
+from .mdraid import BROKEN, WholeReads, end_of, whole_read
 from .unread import damage, hard, soft
 
 if TYPE_CHECKING:
@@ -43,6 +43,11 @@ MAX_DEPTH = 24                  # a volume made of volumes: Linux goes 5 or 6 de
 
 class LvmError(Exception):
     pass
+
+
+class LvmDamage(LvmError, OSError):
+    """A read of a volume that cannot be answered. An OSError, as every failed read of a volume is: a file system's
+    reader takes it for a damaged place, and what else the volume holds is still read."""
 
 
 # ---------------------------------------------------------------- the metadata text
@@ -203,7 +208,9 @@ class Group:
                 raise LvmError(f"two of the disks are the same physical volume {name} of {self.name}: name one")
             if here:
                 self.pvs[name] = here[0]
-        self._opens = 0
+        self._opens = self._all_opens = 0
+        self._pools: dict[str, ThinPool | None] = {}
+        self._used: set[str] = set()                # the physical volumes the volume being opened lies on
         self.lvs = {name: lv for name, lv in meta["logical_volumes"].items() if isinstance(lv, dict)}
         # what is said about a volume by other volumes' segments: a classic snapshot is a segment of a hidden one
         self.snapshots: dict[str, tuple[str, int]] = {}
@@ -273,12 +280,14 @@ class Group:
     def open(self, name: str) -> tuple[BinaryIO, list[str]]:
         """(the volume's bytes as Linux gives them, what there is to say about them)."""
         said: list[str] = []
-        self._opens = 0
+        self._opens, self._used = 0, set()
         try:
             return self._open(name, 0, said), list(dict.fromkeys(said))
         except OSError as exc:              # its own metadata, a pool's or a cache's, is damaged or past the image's end
             if damage(exc) is None:
                 raise                       # the source did not answer
+            if isinstance(exc, LvmError):
+                raise LvmError(str(exc)) from exc
             raise LvmError(f"what says where its data is could not be read: {exc}") from exc
 
     def _open(self, name: str, depth: int, said: list[str], raw: bool = False):
@@ -293,34 +302,54 @@ class Group:
             if origin not in self.lvs:
                 raise LvmError(f"the snapshot's origin {origin} is not in the group")
             return SnapshotStream(self._open(origin, depth + 1, said, raw=True),
-                                  self._open(name, depth + 1, said, raw=True), chunk)
+                                  self._store(name, depth + 1, said), chunk)
         if not raw and name in self.merging:
             store, chunk = self.merging[name]
             said.append(f"the snapshot {store} was being merged into it: read as Linux reads it, merged")
             return SnapshotStream(self._open(name, depth + 1, said, raw=True),
-                                  self._open(store, depth + 1, said, raw=True), chunk, merging=True)
-        stream, end = MappingStream(), 0
+                                  self._store(store, depth + 1, said), chunk, merging=True)
+        parts, end = [], 0
         for segment in self.segments(name):
             if segment["start_extent"] * self.extent != end:
                 raise LvmError(f"{name}: its segments do not follow each other")
             size = segment["extent_count"] * self.extent
             if size:
-                stream.add(end, size, self._segment(name, segment, size, depth + 1, said))
+                parts.append((end, self._segment(name, segment, size, depth + 1, said)))
             end += size
         if end > MAX_BYTE:
             raise LvmError(f"{name}: a size of {end} bytes")
-        return stream
+        if not parts:
+            raise LvmError(f"{name} has no extents")
+        return JoinedStream(parts, end)
+
+    def _part(self, name: str, start: int, size: int, depth: int, said: list[str]):
+        """`size` bytes from byte `start` of a volume that another one is made of. Linux does not activate one that
+        goes on past the end of what it lies on ("too small for target"); here what is there is read, and said."""
+        opened = self._open(name, depth, said)
+        if start + size > opened.size:
+            said.append(f"{name}, which it is made of, ends {start + size - opened.size} bytes too early: what would lie "
+                        "past its end is refused (Linux does not activate such a volume)")
+        return RangeStream(WholeReads(opened, f"volume {name}"), start, size)
+
+    def _store(self, name: str, depth: int, said: list[str]):
+        """A volume with a table to be read whole (a cache's, a snapshot's). No larger than the disks: a forged segment
+        list can make any size of nothing."""
+        opened = self._open(name, depth, said, raw=True)
+        if opened.size > sum(end_of(pv.fh) for pv in self.pvs.values()):
+            raise LvmError(f"{name}, with {opened.size} bytes, is larger than the disks it lies on")
+        return opened
 
     def _area(self, area: tuple[str, int], size: int, depth: int, said: list[str]):
         """`size` bytes from an extent of a physical or a logical volume."""
         name, extent = area
         if name in self.lvs:
-            return RangeStream(self._open(name, depth + 1, said), extent * self.extent, size)
+            return self._part(name, extent * self.extent, size, depth + 1, said)
         if name not in self.pvs:
             pv = self.meta["physical_volumes"].get(name)
             if not isinstance(pv, dict):
                 raise LvmError(f"no physical volume {name} in the group")
             raise LvmError(f"Physical volume not found: {name} (id={pv.get('id')}, device={pv.get('device')})")
+        self._used.add(name)
         whole = WholeReads(self.pvs[name].fh, f"the image of physical volume {name}")
         return RangeStream(whole, self._pv_byte(name, extent), size)
 
@@ -418,9 +447,8 @@ class Group:
         members, supers, problems = {}, {}, []
         for n, (meta, image) in enumerate(pairs):
             try:
-                opened = self._open(image, depth, said)
                 start = _number(segment, "data_offset", 0) * SECTOR
-                members[n] = SimpleNamespace(fh=RangeStream(opened, start, each), offset=0, size=each)
+                members[n] = SimpleNamespace(fh=self._part(image, start, each, depth, said), offset=0, size=each)
                 supers[n] = _dm_raid_super(self._open(meta, depth, said)) if meta is not None else None
             except LvmError as exc:
                 members.pop(n, None)
@@ -598,6 +626,36 @@ def _read_at(fh, offset: int, length: int) -> bytes:
     return fh.read(length)
 
 
+def _lose(lost: list[str], exc: Exception) -> None:
+    """Keeps why a part of a table is not known (the first reasons are enough); raises a source's failure to answer."""
+    if isinstance(exc, OSError) and damage(exc) is None:
+        raise exc
+    if len(lost) < 4:
+        lost.append(str(exc))
+
+
+class JoinedStream(AlignedStream):
+    """A volume's segments, one after another. dissect's MappingStream sorts them again for each one added and looks for
+    each read's from the first on: a volume of 16,000 segments took 11 s to open."""
+
+    def __init__(self, parts: list, size: int):
+        self.starts, self.parts = [start for start, _ in parts], [part for _, part in parts]
+        super().__init__(size)
+
+    @whole_read(LvmDamage, LvmError)
+    def _read(self, offset: int, length: int) -> bytes:
+        out, n = [], bisect_right(self.starts, offset) - 1
+        while length > 0:
+            end = self.starts[n + 1] if n + 1 < len(self.starts) else self.size
+            wanted = min(length, end - offset)
+            piece = _read_at(self.parts[n], offset - self.starts[n], wanted)
+            if len(piece) < wanted:
+                raise LvmDamage(f"segment {n + 1} of the volume ends {wanted - len(piece)} bytes too early")
+            out.append(piece)
+            offset, length, n = offset + wanted, length - wanted, n + 1
+        return b"".join(out)
+
+
 class _BlockStream(AlignedStream):
     """A stream whose blocks each come from one place: `_from` gives (stream, byte) for a block, None for zeros."""
 
@@ -606,17 +664,17 @@ class _BlockStream(AlignedStream):
     def _from(self, number: int):
         raise NotImplementedError
 
+    @whole_read(LvmDamage, LvmError)
     def _read(self, offset: int, length: int) -> bytes:
         out = []
-        length = min(length, self.size - offset)
         while length > 0:
             number, within = divmod(offset, self.block)
             wanted = min(length, self.block - within)
             source = self._from(number)
             piece = bytes(wanted) if source is None else _read_at(source[0], source[1] + within, wanted)
+            if len(piece) < wanted:     # later data would move up into the gap
+                raise LvmDamage(f"byte {offset} of the volume lies past the end of what it is made of")
             out.append(piece)
-            if len(piece) < wanted:
-                break                   # what it lies on ends here: no more to give
             offset += wanted
             length -= wanted
         return b"".join(out)

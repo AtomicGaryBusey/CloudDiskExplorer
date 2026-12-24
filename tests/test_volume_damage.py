@@ -7,6 +7,7 @@ import gzip
 import io
 import struct
 import zlib
+from bisect import bisect_right
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +15,9 @@ import pytest
 
 from cdexp import cli, mdraid
 from cdexp.disk import volumes
+from cdexp.lvmread import (CacheStream, Group, JoinedStream, LvmDamage, LvmError, Pv, SnapshotStream, WriteCacheStream,
+                           _Blocks, groups_of)
+from test_lvmread import PV, current, patched, rewrite
 from test_volume_layers import digest, env, linux, members, opened, write_superblock  # noqa: F401
 
 V1 = 4096                                       # where metadata 1.2 lies
@@ -35,6 +39,14 @@ def word(path, at: int, form: str = "<I") -> int:
     with open(path, "rb") as f:
         f.seek(at)
         return struct.unpack(form, f.read(struct.calcsize(form)))[0]
+
+
+def summed(block: bytes, kind: int) -> bytes:
+    """A block of a pool's or a cache's metadata with its checksum."""
+    from dissect.util.hash.crc32c import crc32c
+
+    block = bytes(block).ljust(4096, b"\0")
+    return struct.pack("<I", crc32c(block[4:]) ^ 0xFFFFFFFF ^ kind) + block[4:]
 
 
 def md(paths) -> str:
@@ -271,3 +283,122 @@ def test_a_ddf_array_whose_parity_was_never_made_says_so_when_a_disk_is_missing(
         vd.disk_map = {0: (0, SimpleNamespace(fh=None, block_size=512))}
         mdraid._ddf_places(vd, said)
         assert bool(said) == wanted
+
+
+# ---------------------------------------------------------------- LVM
+
+def extent(n: int) -> int:
+    """Where extent `n` of a fixture's physical volume is on its disk."""
+    return PV + 2048 * 512 + n * 512 * 512
+
+
+def edited(folder, case: str, *changes: tuple[str, str], also=lambda image: None) -> str:
+    """The case's first disk with its metadata text changed, as LVM would have written it."""
+    def change(image):
+        text = current(image).decode()
+        for old, new in changes:
+            assert text.count(old) == 1, (old, text.count(old))
+            text = text.replace(old, new)
+        rewrite(image, text.encode(), 512)
+        also(image)
+    return patched(folder, case, change)
+
+
+def leaf_of(image, meta: int, root: int) -> int:
+    """The number of the first leaf of a tree in the pool's metadata that begins at byte `meta` of the image."""
+    while True:
+        at = meta + root * 4096
+        if struct.unpack_from("<I", image, at + 4)[0] & 2:
+            return root
+        most = struct.unpack_from("<I", image, at + 20)[0]
+        root = struct.unpack_from("<Q", image, at + 32 + most * 8)[0]
+
+
+def mappings(image, device: int = 1) -> int:
+    """The first leaf of a thin device's mappings in lvm-small-thin."""
+    top = leaf_of(image, extent(32), struct.unpack_from("<Q", image, extent(32) + 320)[0])
+    at = extent(32) + top * 4096
+    count, most = struct.unpack_from("<II", image, at + 16)
+    keys = struct.unpack_from(f"<{count}Q", image, at + 32)
+    return leaf_of(image, extent(32), struct.unpack_from(
+        "<Q", image, at + 32 + most * 8 + 8 * keys.index(device))[0])
+
+
+def leaf_changed(value, right: bool):
+    """Changes the leaf's first two mappings, (old, old) to value(old, old); its checksum made again or not."""
+    def change(image):
+        at = extent(32) + mappings(image) * 4096
+        block = bytearray(image[at:at + 4096])
+        most = struct.unpack_from("<I", block, 20)[0]
+        struct.pack_into("<2Q", block, 32 + most * 8, *value(*struct.unpack_from("<2Q", block, 32 + most * 8)))
+        image[at:at + 4096] = summed(block, _Blocks.NODE) if right else block
+    return change
+
+
+def of(path: str, name: str) -> str:
+    return f"vg:{path}#vg0/{name}"
+
+
+def pieces(source: str, n: int = 4096) -> tuple[int, list[bytes | None]]:
+    """(size, what each `n` bytes of the volume are, None where they cannot be read)."""
+    disk = cli.open_any(source)
+    out = []
+    try:
+        for at in range(0, disk.size, n):
+            try:
+                disk.seek(at)
+                out.append(disk.read(n))
+            except OSError:
+                out.append(None)
+        return disk.size, out
+    finally:
+        disk.close()
+
+
+def test_a_mapping_past_the_pools_data_is_an_error_and_moves_nothing(env):
+    """The volume came out shorter, all that followed at a wrong place. Linux gives an error for that block only."""
+    case = "lvm-small-thin"
+    size, whole = pieces(of(members(env, case)[0], "t"))
+    path = patched(env, case, leaf_changed(lambda a, b: (a, 1 << 40), right=True))
+    again, got = pieces(of(path, "t"))
+    lost = [n for n, piece in enumerate(got) if piece is None]
+    assert again == size == linux(case)[0] and len(lost) == 16              # one block of 64 KiB
+    assert all(got[n] == whole[n] for n in range(len(whole)) if n not in lost)
+
+
+def test_a_segment_longer_than_what_it_lies_on_is_an_error_past_its_end(env):
+    case = "lvm-small-snapshot"
+    path = edited(env, case, ('"pv0", 8\n', '"base", 4\n'))                 # 9 extents from the 5th of 8
+    size, got = pieces(of(path, "base"))
+    assert None not in got
+    image = Path(path).read_bytes()
+    pv = Pv(io.BytesIO(image[PV:]))
+    pv.group["logical_volumes"].pop("snapshot0")
+    (group,), _ = groups_of([pv])
+    stream, said = group.open("snap")
+    assert any("ends 1310720 bytes too early" in what for what in said)
+    assert stream.read(4 << 18) == b"".join(got)[4 << 18:]
+    with pytest.raises(OSError, match="cut short"):
+        stream.read(4096)
+
+
+def test_a_volume_of_many_segments_is_opened_and_read_with_little_work(monkeypatch):
+    """dissect's MappingStream sorted all segments again for each one added and looked through all of them for each
+    read: 16,000 took 11 s to open."""
+    from cdexp import lvmread
+
+    count = 16000
+    parts = [(n * 512, io.BytesIO(struct.pack("<Q", n) * 64)) for n in range(count)]
+    looked = 0
+
+    def counted(starts, at):
+        nonlocal looked
+        looked += 1
+        return bisect_right(starts, at)
+    monkeypatch.setattr(lvmread, "bisect_right", counted)
+    stream = JoinedStream(parts, count * 512)
+    data = stream.read()
+    assert looked < 5 and data == b"".join(struct.pack("<Q", n) * 64 for n in range(count))
+    parts[7] = (7 * 512, io.BytesIO(b"x" * 100))
+    with pytest.raises(LvmDamage, match="segment 8 of the volume ends 412 bytes too early"):
+        JoinedStream(parts, count * 512).read()
