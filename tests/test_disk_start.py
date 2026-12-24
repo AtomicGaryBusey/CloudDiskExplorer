@@ -705,6 +705,8 @@ def test_a_mark_a_disc_and_a_gpt_copy_are_all_kept(name):
                 assert not gpt or name == "DDF" or any(v.offset == 1 << 20 for v in found) or \
                     "a GPT lists 1 partitions" in found[0].description, case
                 assert len({v.label for v in found}) == len(found), case
+                assert "Spaces" not in name or not gpt or (found[0].label, found[0].offset) == ("0", 0) and \
+                    "this is a Storage Spaces member" in found[0].description, case
 
 
 def test_what_lies_beside_is_listed_after_a_gpt_copys_partitions(monkeypatch):
