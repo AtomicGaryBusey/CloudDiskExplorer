@@ -340,7 +340,7 @@ def run_evtx(session, opts, log) -> Result:
                                 f"no record beside them matches (linked_logon gives its logon ID and no record): look for "
                                 f"that logon ID before counting the two as one logon")
         result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "
-                            f"shown; times are UTC, to the microsecond (as dissect.eventlog decodes them); level 1 "
+                            f"shown; times are UTC, to the 100 ns an .evtx holds (an .evt holds whole seconds); level 1 "
                             f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")
         if default and found:      # one of the two places is expected to be missing: XP has no winevt, 10 no .evt
             missing.clear()
