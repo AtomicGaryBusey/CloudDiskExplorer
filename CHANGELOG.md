@@ -174,6 +174,17 @@ Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts
 - **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
   no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
 
+### Damaged volumes: the boot sector, FAT and exFAT folders (2026-12-23)
+
+- **Added:** an NTFS, FAT32 or exFAT volume whose boot sector is damaged opens by the copy of it that these keep, where nothing
+  else is recognised there. The volume's description says so: if it was formatted again, this is what it held before.
+- **Fixed, can hide evidence:** a damaged sector in a FAT or exFAT folder costs what lies in it, not the rest of the folder, and
+  what is lost is said. The second FAT is read where the first is damaged. These volumes are indexed again.
+- **Fixed, can affect results:** where the FAT or the bitmap cannot be read, a deleted file's clusters are "not known", no longer
+  "in use". exFAT entries whose checksum is wrong are counted.
+- **Fixed:** `check-volume` and `check-times` go on past NTFS file records that cannot be read, and count them.
+- **Changed:** an NTFS boot sector with no file record behind it is said to be that, and no volume opens by it.
+
 ### Packages (2026-12-23)
 
 - **Fixed:** the macOS and Linux packages no longer hold the path or time of their build.
