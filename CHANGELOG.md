@@ -5,6 +5,24 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### What an earlier use left on a disk, and copies that are not whole (2026-12-23)
+
+- **Fixed, can hide evidence:** on a disk with no partition table, what an earlier use left in the first bytes (a tar, a CD image's
+  descriptors, an Amiga table, a raw CD image) no longer hides the volume there. Both are listed: the volume as `0`, the other
+  beside it. `-v` opens them, and commands never pick them by themselves.
+- **Fixed, can hide evidence:** a disk that starts with a disk image's first bytes (VHDX, E01, qcow2 and others) is read as the
+  disk it is when that image does not open or holds nothing known.
+- **Fixed, can affect results:** the draft report a person signs said only that a copy that is not whole matches its manifest row.
+  It says so now at its top, in the statements and at each row. The GUI's exports are listed and checked in the draft too.
+- **Fixed, can affect results:** `xfs-log` gave a file's path by where its folder is now. It gives the path as it was when the file
+  last had that name, as far as the log shows, and says where that is not known.
+- **Fixed, can affect results:** `reiserfs-deleted` could give a deleted file another folder's path.
+- **Fixed:** `cdexp gui --exit-on-stdin-eof` also stops when nobody reads its error output any more.
+- **Added:** the export manifest's last column, `not_whole`, says why a copy is not the whole file (its archive is cut short, its
+  clusters are in use again, or JFFS2 bytes are gone). `cp`, `collect`, the GUI's export, `case report` and `seal verify` give
+  the count.
+- **Added:** an archive or a CD image over the start of a partitioned disk: the description names the GPT left at the end.
+
 ### Deleted files that read as zeros, and Linux file systems (2026-12-23)
 
 - **Fixed, can affect results:** `hashset` called the hash of a deleted file whose clusters read as zeros "most likely the file's
