@@ -269,6 +269,12 @@ class Index:
     def meta(self) -> dict:
         return dict(self.db.execute("SELECT key, value FROM meta"))
 
+    def problems(self) -> list[str]:
+        """What the build noted as not read, odd, or not as the system that wrote the volume would show it (the
+        reader's problems, and a journal not replayed): `info`, the GUI's volume list and an export's manifest say it,
+        `ls` and `find` that there is some."""
+        return meta_problems(self.meta())
+
     def unreadable(self) -> dict:
         """{path: why} of the directories the build could not list (the first MAX_UNREADABLE_KEPT; meta's
         unreadable_dirs counts them all): what they held is missing from the index."""
@@ -483,6 +489,36 @@ def open_index(path: Path) -> Index:
     index = Index(path)
     index.db.row_factory = row_factory(index.db)
     return index
+
+
+def meta_problems(meta: dict) -> list[str]:
+    try:
+        found = json.loads(meta.get("problems") or "[]")
+    except ValueError:
+        return []
+    return [str(problem) for problem in found] if isinstance(found, list) else []
+
+
+def recorded_problems(path: Path, volume) -> list[str]:
+    """The problems a finished index of `volume` recorded, read from its file; [] where there is no such index.
+    Nothing is built or written."""
+    from types import SimpleNamespace
+
+    if not path.exists():
+        return []
+    try:
+        db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
+        try:
+            if not Index.complete.fget(SimpleNamespace(db=db)):
+                return []
+            meta = dict(db.execute("SELECT key, value FROM meta"))
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    place = getattr(volume, "place", getattr(volume, "offset", None))
+    moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
+    return [] if meta.get("volume") != volume.label or moved or other_kind(meta, volume) else meta_problems(meta)
 
 
 def other_kind(meta: dict, volume) -> bool:

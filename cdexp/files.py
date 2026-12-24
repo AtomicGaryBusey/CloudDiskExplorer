@@ -1472,16 +1472,19 @@ MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256",
 # columns go last, so a manifest an older build began keeps its own header and every row in it the same width.
 # SHA-384 beside SHA-256 (the post-quantum evidence review, 2026-12-11; the owner's go-ahead): never in place of it.
 # clusters and clusters_in_use: of a deleted file (deleted_clusters, 2026-12-23), from write_row's `recovery`.
+MAX_PROBLEM_NOTES = 20                  # an index's problems given in a manifest's notes, at most
 ROW_COLUMNS = MANIFEST_COLUMNS[:MANIFEST_COLUMNS.index("tool_version")]
 
 
-def open_manifest(path, anchor=None, sources=None):
+def open_manifest(path, anchor=None, sources=None, problems=()):
     """Open cdexp-manifest.csv for appending. Returns (file, write_row). With `anchor` (outdir.OutputDir, the output
     folder held open) it is read and appended relative to that folder, never by its path.
 
     A new file gets the current header. An existing file keeps its own column set: a manifest
     written by an older version without the `notes` column gets rows without it, so one file never
-    mixes column counts. `tool_version` (the exact build, cdexp/build.py) is filled here, not by the callers. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
+    mixes column counts. `problems` (Index.problems) of the volume copied from are in the notes: the first
+    MAX_PROBLEM_NOTES of them in the first row written, how many in every row (a manifest is read long after, without
+    cdexp, and a note can be long). `tool_version` (the exact build, cdexp/build.py) is filled here, not by the callers. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
     outputs (ops._cell): a file name like '=HYPERLINK(...)' reaches the notes and output columns.
     """
     import csv
@@ -1521,6 +1524,7 @@ def open_manifest(path, anchor=None, sources=None):
     from . import build
 
     key = str(Path(shown).resolve())
+    told: list = []                     # the problems given in full already
 
     def write_row(row, sha384=None, recovery=None):
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
@@ -1540,6 +1544,12 @@ def open_manifest(path, anchor=None, sources=None):
             # disk's; the commit review of F2 noted every opened source in every manifest), else of what this
             # process opened (a command opens the disks it names)
             said = "; ".join("source " + line for line in (sources() if sources is not None else not_pinned_lines()))
+            if problems:
+                count = f"{len(problems)} problem{'s' if len(problems) > 1 else ''} noted when the volume was indexed"
+                text = f"{count}, given in the first row of this export" if told else \
+                    f"{count}: " + " | ".join(problems[:MAX_PROBLEM_NOTES])
+                told.append(True)
+                said = "; ".join(filter(None, [said, text]))
             if said:
                 cells["notes"] = f"{cells['notes']}; {said}" if cells["notes"] else said
         writer.writerow([_cell(cells.get(column, "")) for column in columns])

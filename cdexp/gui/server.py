@@ -1864,7 +1864,7 @@ class App:
             meta = volmeta.read(volume, state.disk_state.disk if label.startswith("at:") else None)
         meta["notes"] = [scrub(note) for note in meta["notes"]]
         if at_place(label) == label:    # what the disk's own `volumes` does not list, in the same shape
-            meta["volumes"] = [dict(v, indexed=state.disk_state.volume(v["label"]).is_indexed())
+            meta["volumes"] = [dict(v, **state.disk_state.volume(v["label"]).index_said())
                                for v in self._volumes_near(name, label)]
         return {"volume": label, **meta}
 

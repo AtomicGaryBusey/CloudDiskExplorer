@@ -544,6 +544,18 @@ def index_is_complete(path: Path, label: str, offset: int | None = None, listed:
         return False
 
 
+def index_problems(path: Path) -> list[str]:
+    """The problems recorded in a finished index (Index.problems), read from its file."""
+    try:
+        db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
+        try:
+            return meta_problems(dict(db.execute("SELECT key, value FROM meta WHERE key = 'problems'")))
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+
+
 def resolve_entry(index: Index, path: str, ref=None, volume=None, deleted: bool = False):
     """The entry at `path`; with `ref`, the one with that MFT segment / inode number.
 
@@ -681,6 +693,14 @@ class VolumeState:
 
     def is_indexed(self) -> bool:
         return self.index is not None or self._complete(self.index_path)
+
+    def index_said(self, indexed: bool | None = None) -> dict:
+        """`indexed`, and of a volume whose index has problems how many (`problem_count`) and the first of them
+        (`problems`), for the volume list."""
+        indexed = self.is_indexed() if indexed is None else indexed
+        found = index_problems(self.index_path) if indexed else []
+        return {"indexed": indexed} | ({"problem_count": len(found), "problems": [
+            scrub(problem) for problem in found[:cli.MAX_PROBLEMS_SHOWN]]} if found else {})
 
     def require_index(self) -> SharedIndex:
         index = self.get_index()
@@ -1139,12 +1159,13 @@ class DiskState:
                 state = states[v["label"]]
                 offset = v.get("offset") if isinstance(v.get("offset"), int) else None
                 try:
-                    v["indexed"] = state.index is not None or index_is_complete(state.index_path, v["label"], offset, v)
+                    v |= state.index_said(state.index is not None
+                                          or index_is_complete(state.index_path, v["label"], offset, v))
                 except Exception:
                     pass                # unknown: left out, as the MCP server takes it
             return layout
         layout = self._detected()
-        layout["volumes"] = [dict(v, indexed=self.volume(v["label"]).is_indexed())
+        layout["volumes"] = [dict(v, **self.volume(v["label"]).index_said())
                              for v in layout["volumes"]]
         return layout
 
