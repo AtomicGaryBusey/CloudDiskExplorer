@@ -692,3 +692,20 @@ def test_xfs_log_folder_it_does_not_place_is_said(analysis, monkeypatch, name):
     assert moved_with(b"other") == "/moved | /zold/moved"
     # the first entry left is of its rename: what it was called before is not in the log
     assert moved_with(b"new") == f"(directory inode {zold}, now /aend: where it was then is not known)/moved | /moved"
+
+
+def test_xfs_log_version_4_file_with_only_its_deletion_logged(analysis, monkeypatch):
+    """A version 4 inode keeps no creation time, so nothing says that an older entry was that file's: it is marked."""
+    from cdexp import xfslog as L
+
+    rows, _ = analysis("xfs-folders-v4", "xfs-log")
+    late = next(r["inode"] for r in rows if r["names"] == "/aend/late")
+    assert all(r["created"] is None for r in rows)
+    real = L.inode_item
+    monkeypatch.setattr(L, "inode_item", lambda regions, order, geo: None if (copy := real(regions, order, geo)) and
+                        copy["inode"] == late and copy["mode"] else copy)
+    rows, _ = analysis("xfs-folders-v4", "xfs-log")
+    only, = [r for r in rows if r["inode"] == late]
+    assert only["mode"] == "0" and only["names"] == "/new/late" + FREED
+    rows, _ = analysis("xfs-folders-v4", "xfs-deleted")
+    assert next(r["names"] for r in rows if r["inode"] == late) is None
