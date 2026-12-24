@@ -104,6 +104,9 @@ F2FS_READER = "1"
 # ReiserFS volumes indexed by this version of reiserfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): link
 # targets that are not UTF-8, items outside their leaf's keys, and a note on a journal still to be replayed
 REISERFS_READER = "1"
+# EROFS volumes indexed by this version of erofs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
+# 1970, and link targets that are not UTF-8
+EROFS_READER = "1"
 # ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
 # its note (they were left out)
 FOLDER_READER = "1"
@@ -293,6 +296,8 @@ class Index:
             return False   # times before 1970 read 2^64 s late, and others: built again (F2FS volumes only)
         if meta.get("fs_type") == "reiserfs" and meta.get("reiserfs_reader") != REISERFS_READER:
             return False   # link targets not UTF-8 given with their bytes lost: built again (ReiserFS volumes only)
+        if meta.get("fs_type") == "erofs" and meta.get("erofs_reader") != EROFS_READER:
+            return False   # times before 1970 read 2^64 s late, and link targets: built again (EROFS volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
@@ -505,6 +510,7 @@ class Index:
         info["btrfs_reader"] = BTRFS_READER
         info["f2fs_reader"] = F2FS_READER
         info["reiserfs_reader"] = REISERFS_READER
+        info["erofs_reader"] = EROFS_READER
         info["folder_reader"] = FOLDER_READER
         info["built_at"] = str(int(time.time()))
         from . import build
