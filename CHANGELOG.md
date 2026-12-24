@@ -68,15 +68,24 @@ volume tried. These volumes are indexed again when next opened.
 Compared with `wevtutil` on 141 logs of a Windows 11 computer: 256,400 records, none of their values wrong. Logs of Windows 7
 to 10 and Server, and logs of a running computer, were not compared.
 
-- **Fixed, can affect results:** a SYSTEMTIME in an event's own data was taken for the examiner's local time and moved to UTC, so
-  it was wrong by the examiner's own time zone. The event's own time was not affected. **If you reported such a time, look at
-  it again.**
+- **Fixed, can affect results:** a time that an event keeps in its own data as a SYSTEMTIME was moved by the examining computer's
+  time zone, in every version since 2026-10-22, v0.1.0 included. On a computer set to UTC it was right. **If you reported such
+  a time, look at it again.** Few events have one: LsaSrv 45058, Eventlog 108, LSA 200, Windows Filtering Platform
+  connections 2000 and 2001, BitLocker 805, 806 and 843, and VolumeSnapshot-Driver 106 among them. The time an event was
+  logged, and `clock-changes`, were not affected.
 - **Fixed, can affect results:** a GUID in an event's data had its first three parts in the wrong byte order.
 - **Fixed, can affect results:** SIDs with a large authority, ANSI strings and arrays of BOOL are read as Windows reads them.
   Values an event holds twice, or lacks, are no longer mixed with another record's, and an event's own `Version` or `Level`
   keeps its name (it was `Version_1`).
 - **Fixed, can hide evidence:** a damaged record header no longer ends its chunk, and lost records and chunks are counted.
 - **Fixed:** copies that an earlier use of a chunk left in it are counted, not listed as further records.
+
+### Disk images with a damaged area, and sources that do not answer (2026-12-23)
+
+- **Fixed, can hide evidence:** a disk image damaged in one place lists what the rest of it holds. A place that cannot be read is
+  named, with the reason, and a volume whose start is lost says that what it holds is not known.
+- **Fixed, can affect results:** a volume is no longer listed as "recognised but not read", or left out, when the disk's source
+  did not answer. The command stops with the source's error, and trying again opens the volume.
 
 ### Btrfs volumes with a damaged tree (2026-12-23)
 
