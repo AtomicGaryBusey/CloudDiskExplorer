@@ -115,6 +115,7 @@ class JobManager:
                 print(_printable(scrub(f"cdexp gui: job {job.id} ({job.kind}) failed at {frame.filename}:"
                                        f"{frame.lineno}: {type(exc).__name__}: {exc}")), file=sys.stderr)
             finally:
+                job.account.over()
                 if "progress_phase" in job.meta:
                     job.meta["progress_phase"] = None       # a phase is of a running job: none once it has ended
                 with job._end_lock:

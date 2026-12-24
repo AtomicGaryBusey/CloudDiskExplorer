@@ -132,6 +132,12 @@ class Account:
         path = self.path_of(frame)
         return path is None or path in self._row[:PATIENT_FILES]
 
+    def over(self) -> None:
+        """The run has ended, and the account of it may be kept: its first error without the way it came, which holds the
+        disk and all that was being read."""
+        if self.first is not None:
+            self.first.__traceback__ = self.first.__context__ = self.first.__cause__ = None
+
     def not_tried(self) -> str:
         """Why a file that comes after the end was not copied, for its row."""
         return "not tried: " + ("the disk's source is gone" if self.stopped_reason == GONE else

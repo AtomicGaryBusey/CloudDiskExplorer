@@ -250,9 +250,11 @@ def http_session() -> requests.Session:
     return session
 
 
-def _remote_error(message: str, target: str, status: int | None = None) -> RemoteError:
+def _remote_error(message: str, target: str, status: int | None = None, retry: bool = False) -> RemoteError:
+    """To be raised where it is made, never from a variable: the frame would hold the error, and the error the frame and
+    its disk, whose files stayed open until the next garbage collection."""
     error = RemoteError(message)
-    error.source, error.status = target, status
+    error.source, error.status, error.retry = target, status, retry
     return error
 
 
@@ -1084,9 +1086,8 @@ class RemoteDisk(io.RawIOBase):
                     if not (status in ABSENT and getattr(_probing, "on", False)) and (
                             final or status not in RETRY_STATUS):
                         FAILED_REQUESTS.add(target, byte_range)
-                    error = _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status)
-                    error.retry = status in RETRY_STATUS        # a 5xx, 408 or 429 on the last attempt
-                    raise error
+                    raise _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status,
+                                        status in RETRY_STATUS)     # a 5xx, 408 or 429 on the last attempt
                 else:
                     if self.auth is not None:
                         self.auth.check(proof, response)
@@ -1128,9 +1129,8 @@ class RemoteDisk(io.RawIOBase):
                 if attempt == most - 1:
                     if final:
                         FAILED_REQUESTS.add(target, byte_range)
-                    error = _remote_error(f"request to {SOURCE} failed: {last_error}", target)
-                    error.retry = True      # no answer (a timeout, the connection lost): trying again can clear it
-                    raise error from None
+                    # no answer (a timeout, the connection lost): trying again can clear it
+                    raise _remote_error(f"request to {SOURCE} failed: {last_error}", target, retry=True) from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
             if deadline is not None:
@@ -1138,9 +1138,8 @@ class RemoteDisk(io.RawIOBase):
             time.sleep(wait)
         if final:
             FAILED_REQUESTS.add(target, byte_range)
-        error = _remote_error(f"giving up on {SOURCE} after {tried} attempt(s): {last_error}", target)
-        error.retry = True          # the server's 5xx or throttling every time
-        raise error
+        raise _remote_error(f"giving up on {SOURCE} after {tried} attempt(s): {last_error}", target,
+                            retry=True)     # the server's 5xx or throttling every time
 
     def _log(self, method, byte_range, status, seconds, headers):
         entry = {"t": time.time(), "method": method, "status": status, "seconds": round(seconds, 4)}

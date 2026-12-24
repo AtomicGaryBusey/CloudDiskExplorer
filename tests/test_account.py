@@ -2,6 +2,7 @@
 
 import contextlib
 import errno
+import gc
 import http.server
 import io
 import json
@@ -10,6 +11,7 @@ import sys
 import tarfile
 import threading
 import types
+import weakref
 
 import pytest
 
@@ -675,6 +677,38 @@ def test_a_report_for_people_has_the_note_too(failing):
     text = "".join(run(True).render("txt")).splitlines()
     assert text[:2] == ["rows:", text[1]] and any(line.startswith("INCOMPLETE: ") for line in text)
     assert "".join(run(False).render("csv")) == "{'n': 1}"
+
+
+def test_a_failed_read_does_not_keep_the_disk(source, monkeypatch):
+    """Its files stayed open until the next garbage collection, in a job for as long as the job was listed."""
+    _fail(source, "f1.txt")
+    held = []
+
+    def fail():
+        far = blob.RemoteDisk(source.url, memory_pages=64)
+        held.append(weakref.ref(far))
+        far.seek(source.at["f1.txt"] + (1 << 20))
+        far.read(1)
+    gc.collect()
+    gc.disable()
+    try:
+        for budget in (None, 0):                # every try, and out of time after the first
+            with contextlib.suppress(blob.RemoteError), blob.FAILED_REQUESTS.counted(patient=budget is not None,
+                                                                                     budget=budget):
+                fail()
+            assert held.pop()() is None, budget
+
+        def work(job):
+            try:
+                fail()
+            except blob.RemoteError as exc:
+                assert job.account.first is exc
+        job = jobs.JobManager().start("analysis", "grep", work)
+        while job.finished is None:
+            threading.Event().wait(0.01)
+        assert job.status == "done" and job.account.reads == 1 and held.pop()() is None
+    finally:
+        gc.enable()
 
 
 def test_an_object_of_the_whole_is_not_made_of_a_part(failing):
