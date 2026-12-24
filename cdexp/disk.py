@@ -1038,7 +1038,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             if not (under and (under.sure or under.kind)):
                 holds, said = volume_at_start(front)
                 if holds and not getattr(front, "cdexp_unknown", False):
-                    found, zipped, unread = None, second, said          # a ZIP written over the start of a disk: its volumes are listed
+                    found, zipped, unread = None, second, said          # a ZIP written over a disk's start
                 elif table and cut and _from_gpt(seen, table):
                     found = None
         if found and found[0] in ("zip", "adf", "d64"):
