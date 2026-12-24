@@ -268,5 +268,10 @@ def test_the_note_of_an_entry_the_log_deletes_is_in_the_index(images, env, capsy
     cli.main(["index", path])
     capsys.readouterr()
     cli.main(["stat", path, live])
-    assert f"the metadata log has a delete of it at LSN {1 << 40:#x}, after the last checkpoint" in \
-        capsys.readouterr().out
+    said = f"the metadata log has a delete of it at LSN {1 << 40:#x}, after the last checkpoint"
+    assert said in capsys.readouterr().out
+    from cdexp.gui.state import entry_json          # and the browser and the API, as entry_note
+
+    session = cli.Session(argparse.Namespace(disk=path, volume="auto"))
+    assert entry_json(session.index.lookup(live), "refs")["entry_note"].startswith(said)
+    session.close()

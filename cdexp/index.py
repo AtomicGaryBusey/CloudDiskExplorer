@@ -122,7 +122,7 @@ FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 NTFS_READER = "1"
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
-RECOVERY_NOTE_FS = ("ntfs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
+RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
 LINK_UNREAD = "its link target could not be read"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000

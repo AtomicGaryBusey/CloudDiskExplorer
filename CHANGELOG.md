@@ -152,6 +152,8 @@ to 10 and Server, and logs of a running computer, were not compared.
 
 - **Fixed, can hide evidence:** files and folders deleted within ReFS's metadata log, with no copy left in the volume's tables, are
   listed under `/$LogOnly` as deleted, with the times and size the log gives. ReFS volumes are indexed again.
+- **Fixed, can affect results:** an entry that ReFS's metadata log deletes, renames or moves after the last checkpoint stays
+  listed, with a note of what the log has and at which LSN: Windows would have applied it.
 
 ### LVM and Linux RAID (2026-12-23)
 
