@@ -88,7 +88,8 @@ QNX_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
-UNIX_READER = "3"
+# 4: what the journal holds that is not in place, among the index's problems (notreplayed.py)
+UNIX_READER = "4"
 UNIX_WALKED = ("ext", "xfs")
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
@@ -516,6 +517,14 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         builder = builders.get(volume.fs_type, _build_walk)
         start = time.perf_counter()
         info = builder(volume, disk, index, log)
+        if volume.fs_type in UNIX_WALKED:
+            from . import notreplayed
+
+            said = notreplayed.problems(volume)
+            for problem in said:
+                log(f"note: {problem}")
+            if said:
+                info["problems"] = json.dumps([*json.loads(info.get("problems") or "[]"), *said])
         info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
         place = getattr(volume, "place", getattr(volume, "offset", None))
         if isinstance(place, int):

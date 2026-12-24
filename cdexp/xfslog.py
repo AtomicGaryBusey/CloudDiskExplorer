@@ -130,12 +130,13 @@ class Log:
             return self.read(start * BB, count * BB)
         return self.read(start * BB, (self.blocks - start) * BB) + self.read(0, (start + count - self.blocks) * BB)
 
-    def records(self):
-        """Each record header of the log, in the order of its blocks. A data block's first word is always the cycle
-        stamp, so the magic is looked for in every block, inside records too: a newer record written over part of
-        an older one is found."""
-        for window in range(0, self.blocks, self.WINDOW // BB):
-            count = min(self.WINDOW // BB, self.blocks - window)
+    def records(self, start: int = 0, blocks: int | None = None):
+        """Each record header of the log (of `blocks` blocks from `start` on), in the order of its blocks. A data
+        block's first word is always the cycle stamp, so the magic is looked for in every block, inside records too:
+        a newer record written over part of an older one is found."""
+        end = self.blocks if blocks is None else min(self.blocks, start + blocks)
+        for window in range(start, end, self.WINDOW // BB):
+            count = min(self.WINDOW // BB, end - window)
             raw = self.read(window * BB, count * BB)
             at = raw.find(b"\xfe\xed\xba\xbe")
             while at >= 0:

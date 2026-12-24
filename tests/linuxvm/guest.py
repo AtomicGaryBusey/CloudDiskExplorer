@@ -740,6 +740,7 @@ def views(fs, source, cut_copy, out):
         finally:
             umount(RAW)
     if cut_copy and fs.replays:
+        replay_wrote(fs, cut_copy, out)
         try:
             mount(cut_copy, RAW, fs.kernel_type, "loop,noatime")
             try:
@@ -748,6 +749,35 @@ def views(fs, source, cut_copy, out):
                 umount(RAW)
         except RuntimeError as exc:
             out["replayed_error"] = str(exc)
+
+
+def replay_wrote(fs, cut_copy, out):
+    """The 512-byte sectors ([first, count]) Linux writes when it replays the log, mounted read-only so that little else
+    is: the same copy before and after, compared."""
+    other = "/tmp/replayed.img"
+    try:
+        run("cp", "--sparse=always", cut_copy, other)
+        mount(other, RAW, fs.kernel_type, "loop,ro,noatime")
+        umount(RAW)
+        runs = out["replay_wrote"] = []
+        with open(cut_copy, "rb") as a, open(other, "rb") as b:
+            at = 0
+            while one := a.read(1 << 20):
+                two = b.read(1 << 20)
+                if one != two:
+                    for i in range(0, len(one), 512):
+                        if one[i:i + 512] != two[i:i + 512]:
+                            sector = (at + i) // 512
+                            if runs and sum(runs[-1]) == sector:
+                                runs[-1][1] += 1
+                            else:
+                                runs.append([sector, 1])
+                at += len(one)
+    except RuntimeError as exc:
+        out["replay_wrote_error"] = str(exc)
+    finally:
+        if os.path.exists(other):
+            os.unlink(other)
 
 
 def run_case(case):
