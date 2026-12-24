@@ -33,9 +33,11 @@ class TailZip:
 
 def tail_zip(fh) -> TailZip | None:
     """The ZIP `fh` ends with, when it is not what `fh` starts with; None when there is none, or it starts `fh`."""
+    from ..unread import soft
     from . import ArchiveError
     from .zip import ZipFS, find_end
 
+    fh = soft(fh)
     fh.seek(0)
     if fh.read(4) in STARTS:
         return None
@@ -139,13 +141,17 @@ def _starts_a_disk(fh, size: int) -> bool:
     listed = volumes(whole, detect=False)
     if len(listed) > 1 or listed[0].tree or listed[0].offset or listed[0].size != size:
         return True
-    return volume_at_start(SubFile(fh, 0, size))[0]
+    start = SubFile(fh, 0, size)
+    return volume_at_start(start)[0] and not getattr(start, "cdexp_unknown", False)
 
 
 def foreign_trailer(fh) -> str | None:
     """What the DMG or VHD trailer `fh` ends with says it is, when it is another file's: the structures it places are
     not there, and `fh` starts with a disk or a volume of its own. None when there is no trailer, when it is `fh`'s own,
     or when nothing else is known in `fh` (a damaged DMG or VHD is still said to be one)."""
+    from ..unread import hard, soft
+
+    fh = soft(fh)                   # an end that cannot be read is no trailer's
     size, trailer = _last(fh)
     where = "ends at the end of the image; if it is a file here, inner:DISK#VOLUME:PATH opens it"
     if trailer[:4] == b"koly":
@@ -179,4 +185,4 @@ def foreign_trailer(fh) -> str | None:
             return None
     else:
         return None
-    return f"{what} {where}" if _starts_a_disk(fh, size) else None
+    return f"{what} {where}" if _starts_a_disk(hard(fh), size) else None

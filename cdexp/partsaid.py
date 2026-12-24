@@ -19,6 +19,7 @@ from uuid import UUID
 
 from . import disklabel, gptcheck, parttable
 from .bounded import Capped, Distinct
+from .unread import soft
 
 SECTOR = 512
 MAX_ADDED = 128             # volumes added to a list; what is past them is counted
@@ -198,7 +199,8 @@ def _in_4096(disk, entries: list, extended: list[int], usable: int) -> list[int]
     is where they start in 512-byte ones: an image of a 4Kn disk, whose MBR says nothing of its sector size."""
     starts = [e["start"] for e, kind in entries if e["in"] == "MBR" and kind and e["start"] and e["size"]]
     here = {e["start"] for e, _ in entries}
-    if any(known_at(disk, start, usable) for start in here) or any(_record(disk, at, usable) for at in extended):
+    disk = soft(disk)
+    if any(known_at(disk, start, usable) or disk.missed(start, 4608) for start in here) or any(_record(disk, at, usable) for at in extended):
         return []
     found = [start * 8 for start in starts if start * 8 not in here and known_at(disk, start * 8, usable)]
     for at in extended:
@@ -240,7 +242,8 @@ def _slices(disk, partitions, parts, wanted, sector, usable) -> list:
         if start not in told:
             label = disklabel.read_bsd(disk, start + sector, sector) if start <= MAX_SEEK - sector else None
             told[start] = (label, *disklabel.shift(label, start, size, known)) if label else \
-                (None, start, "no BSD disklabel in its second sector")
+                (None, start, "its second sector, where a BSD disklabel is, could not be read" if
+                 soft(disk).missed(start + sector, sector) else "no BSD disklabel in its second sector")
         return told[start]
 
     for given, part in zip(partitions, parts):

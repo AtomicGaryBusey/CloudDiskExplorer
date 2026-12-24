@@ -30,6 +30,9 @@ def _mbr_entries(raw: bytes) -> list[tuple[int, int, int, int]]:
 def read(disk) -> dict:
     """{"scheme": "mbr", "gpt" or None, "entries": [...], "notes": [...]}: each entry as the table writes it."""
     out: dict = {"scheme": None, "entries": [], "notes": []}
+    from .unread import soft
+
+    disk = soft(disk)
     try:
         size = disk.size
         disk.seek(0)
@@ -41,10 +44,14 @@ def read(disk) -> dict:
     if len(mbr) < SECTOR or mbr[510:512] != b"\x55\xaa":
         table = copies.backup or copies.primary
         if table is not None:
-            out["notes"].append(f"sector 0 holds no partition table; a GPT header is at byte {table.offset}")
+            out["notes"].append(("sector 0 could not be read" if disk.missed(0, SECTOR) else
+                                 "sector 0 holds no partition table") + f"; a GPT header is at byte {table.offset}")
             if table is copies.primary:
-                return _gpt(disk, mbr[table.offset:table.offset + 92], size, out, table.sector, copies)
+                disk.seek(table.offset)
+                return _gpt(disk, disk.read(92), size, out, table.sector, copies)
             _backup(copies, size, out)
+        elif disk.missed(0, SECTOR):
+            out["notes"].append("sector 0 could not be read: whether it holds a partition table is not known")
         return out
     whole = _volume_boot_sector(mbr)
     if any(t == 0xEE for _, t, _, _ in _mbr_entries(mbr)):
@@ -157,7 +164,7 @@ def _ebrs(disk, base: int, size: int, out: dict, sector: int = SECTOR, seen: set
             _note(out, f"EBR at sector {here} not read: {type(exc).__name__}")
             continue
         if len(raw) < SECTOR:
-            _note(out, f"EBR at sector {here} not read whole")
+            _note(out, f"EBR at sector {here} not read whole: what its chain lists from there is not known")
             continue
         entries, signed = _mbr_entries(raw), raw[510:512] == b"\x55\xaa"
         if not signed:
