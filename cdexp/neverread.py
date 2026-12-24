@@ -309,11 +309,11 @@ def _forget(volume) -> None:
 
 def _name(image) -> str:
     """What an image under the disk is called, for the places in it."""
-    for held in ("segments", "files", "containers"):
-        for first in (getattr(image, held, None) or [])[:1]:
-            name = getattr(getattr(first, "fh", first), "name", None)
-            if isinstance(name, str) and name:
-                return re.sub(r"[;,\s]+", " ", re.split(r"[/\\]", name)[-1])
+    files = (getattr(image, held, None) for held in ("segments", "files", "containers"))
+    for first in (*(held[0] for held in files if held), image):
+        name = getattr(getattr(first, "fh", first), "name", None)
+        if isinstance(name, str) and name:
+            return re.sub(r"[;,\s]+", " ", re.split(r"[/\\]", name)[-1])
     return "an image under this one"
 
 

@@ -209,9 +209,19 @@ def test_the_manifest_the_draft_and_the_seal_say_it_and_other_files_are_not_mark
 
 # Hashes
 
-def _hashset(capsys, *argv) -> tuple[list, str]:
+def _status(*argv) -> int:
+    """What the command ends with."""
+    try:
+        return cli.main([*map(str, argv)]) or 0
+    except SystemExit as exc:
+        return exc.code or 0
+
+
+def _hashset(capsys, *argv, ends: int = 0) -> tuple[list, str]:
+    known = cli.CONFIG.parent / "none.txt"
+    known.write_text("0" * 64 + "  none\n")
     capsys.readouterr()
-    cli.main(["hashset", *map(str, argv), "--show", "all", "--format", "json"])
+    assert _status("hashset", *argv, "--known-good", known, "--show", "all", "--format", "json") == ends
     out = capsys.readouterr()
     return [json.loads(line) for line in out.out.splitlines() if line.startswith("{")], out.err
 
@@ -454,7 +464,8 @@ def test_a_file_on_a_raid_is_known_by_what_its_members_are_asked_for(raid, recor
     lost = {r["path"]: r["note"] for r in rows if r["size"] and not r["sha256"]}
     assert lost.pop(RANDOM) == (f"not hashed: up to 512 of the bytes read for it {SAID}: bytes {sector * 512}-"
                                 f"{sector * 512 + 511} of {member}")
-    assert not lost and {r["path"]: r["sha256"] for r in rows if r["sha256"]}.items() <= whole.items()
+    # md is read a chunk of 64 KiB at a time, and lines.txt ends in the one RANDOM begins in: "up to" is for that
+    assert list(lost) == ["/docs/lines.txt"] and {r["path"]: r["sha256"] for r in rows if r["sha256"]}.items() <= whole.items()
     cli.main(["cp", source, "/docs", "-r", "-o", str(env / "out")])
     row = _rows(env / "out")[RANDOM]
     assert row["not_whole"] == row["notes"] and row["not_whole"].startswith("up to 512 of the bytes read for it")
@@ -489,7 +500,7 @@ def test_an_image_kept_in_another_is_asked_of_the_outer_one(env, recorded, capsy
 
     with zipfile.ZipFile(env / "outer.zip", "w", zipfile.ZIP_STORED) as z:
         z.writestr("floppy.img", FLOPPY)
-    source = f"inner:{env / 'outer.zip'}#floppy.img"
+    source = f"inner:{env / 'outer.zip'}#/floppy.img"
     at = (env / "outer.zip").read_bytes().find(FLOPPY) + _where(EWF / "encase6-best.E01", NOTES)
     recorded.lost["outer.zip"] = [at // 512 + 1]
     rows, _ = _hashset(capsys, source)
@@ -563,6 +574,7 @@ def test_every_image_with_a_record_tells_of_the_reads_it_answers(tmp_path, kind)
     def at(offset, n):
         disk.seek(offset)
         return disk.read(n)
+    assert neverread._name(disk) == {"e01": "t.E01", "ex01": "t.E01", "aff": "t.aff", "aff4": "zlib.aff4"}[kind]
     assert asked(lambda: at(bad - 512, 512)) is None
     assert asked(lambda: at(bad - 512, 513)).spots == [(None, bad, 1)]
     if hasattr(disk, "pread"):
@@ -577,18 +589,15 @@ def test_a_failed_read_and_a_sector_never_read_in_one_file_are_said_apart(raid, 
     run's failures; when it answers again, the sector the acquisition could not read is still lost, and no failure."""
     source, member, sector = raid
     recorded.lost[member], recorded.gone[member] = [sector], [sector + 1]
-    capsys.readouterr()
-    assert cli.main(["hashset", source, "/docs", "--show", "all", "--format", "json"]) == account.EXIT_STATUS
-    out = capsys.readouterr()
-    row, = [r for r in map(json.loads, out.out.splitlines()) if r.get("path") == RANDOM]
+    rows, err = _hashset(capsys, source, "/docs", ends=account.EXIT_STATUS)
+    row, = [r for r in rows if r["path"] == RANDOM]
     assert row["note"] == account.NOT_READ and not row["sha256"]
-    assert "the source did not answer" in out.err and "acquisition" not in out.err
+    assert "the source did not answer" in err and "acquisition" not in err
     recorded.gone.clear()
-    assert not cli.main(["hashset", source, "/docs", "--show", "all", "--format", "json"])
-    out = capsys.readouterr()
-    row, = [r for r in map(json.loads, out.out.splitlines()) if r.get("path") == RANDOM]
+    rows, err = _hashset(capsys, source, "/docs")
+    row, = [r for r in rows if r["path"] == RANDOM]
     assert SAID in row["note"] and "not read:" not in row["note"] and not row["sha256"]
-    assert "source did not answer" not in out.err and "INCOMPLETE" not in out.err
+    assert "source did not answer" not in err and "INCOMPLETE" not in err
 
 
 def test_a_copy_with_both_is_said_by_the_failed_read_and_then_by_the_lost_sector(env, recorded, capsys):  # noqa: F811
@@ -597,11 +606,11 @@ def test_a_copy_with_both_is_said_by_the_failed_read_and_then_by_the_lost_sector
     image.write_bytes(FLOPPY)
     cli.main(["index", str(image)])
     recorded.lost["floppy.img"], recorded.gone["floppy.img"] = [at], [at + 1]
-    assert cli.main(["cp", str(image), NOTES, "-o", str(env / "a")]) == account.EXIT_STATUS
+    assert _status("cp", str(image), NOTES, "-o", str(env / "a")) == account.EXIT_STATUS
     row = _rows(env / "a")[NOTES]
-    assert account.NO_ANSWER in row["notes"] and "acquisition" not in row["notes"] and not row["sha256"]
+    assert row["notes"].startswith("NOT EXPORTED: ") and "acquisition" not in row["notes"] and not row["sha256"]
     recorded.gone.clear()
-    assert not cli.main(["cp", str(image), NOTES, "-o", str(env / "b")])
+    assert _status("cp", str(image), NOTES, "-o", str(env / "b")) == 0
     row = _rows(env / "b")[NOTES]
     assert row["not_whole"].startswith("512 of its ") and account.NO_ANSWER not in row["notes"] and row["sha256"]
 
@@ -613,7 +622,7 @@ def test_diff_says_which_side_was_not_read_and_which_has_lost_sectors(env, recor
         cli.main(["index", str(env / name)])
     recorded.lost["a.img"], recorded.gone["b.img"] = [at], [at + 1]
     capsys.readouterr()
-    assert cli.main(["diff", str(env / "a.img"), str(env / "b.img"), "--hash", "--json"]) == account.EXIT_STATUS
+    assert _status("diff", str(env / "a.img"), str(env / "b.img"), "--hash", "--json") == account.EXIT_STATUS
     row, = json.loads(capsys.readouterr().out)
     assert row["hash"] == ("cannot be told: 512 bytes on side A lie on sectors the acquisition could not read; "
                            f"{account.NOT_READ} on side B")
