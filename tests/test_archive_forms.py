@@ -149,6 +149,15 @@ def test_tar_pax_records_that_say_nothing_leave_the_headers_fields():
     assert _read(fs, tree["/c"]) == b"3" * 700 and not fs.problems
 
 
+@pytest.mark.parametrize("size", [b"", b"x1", b"-1", b"+9", b"0x10", b"1.5"])
+def test_a_tar_pax_size_that_is_no_number_does_not_move_the_next_header(size):
+    """Newer Pythons' tarfile looks for the next header by the record itself, whatever size the member was given."""
+    fs = _open(_pax((b"size", size)) + _tar(b"a", b"3" * 700, magic=USTAR) + _tar(b"after", b"here") + END)
+    tree = _tree(fs)
+    assert {p: m.size for p, m in tree.items()} == {"/a": 700, "/after": 4} and not fs.problems
+    assert _read(fs, tree["/a"]) == b"3" * 700 and _read(fs, tree["/after"]) == b"here"
+
+
 def test_tar_sparse_member_with_a_pax_size():
     """GNU tar gives the stored size of a sparse member's data in a pax record too, past 8 GiB: it was taken for the
     file's size, and the members after it were lost."""
