@@ -10,7 +10,7 @@ import types
 import pytest
 
 from cdexp import files, ops, registry, schedtasks
-from cdexp.hivecells import Hive
+from cdexp.hivecells import Hive, KeyNode
 
 import hivewriter as hw
 from test_execution import _index
@@ -183,60 +183,111 @@ def test_the_first_of_two_tree_keys_of_one_path_is_read():
     assert row["hidden"] is True and "2 Tree entries have this path (Ids {1}, {2}), 1 of them with no SD value" in row["note"]
 
 
-def test_no_other_value_takes_the_place_of_a_task_keys_own(monkeypatch):
-    """The review of c8b13982: a thousand values, or one large one, before Id and Path left the task out unsaid."""
+def _padded(before: int, **first):
+    """A hive with the task Evil, whose keys have `before` other values before their own; `first`: keys named before it."""
     root = hw.Key("SOFTWARE")
     cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
-    task, entry = cache.key("Tasks").key("{1}"), cache.key("Tree").key("Evil")
+    tasks, tree = cache.key("Tasks"), cache.key("Tree")
+    for name, count in first.items():
+        for key in (tasks.key(name), tree.key(name)):
+            for n in range(count):
+                key.value(f"pad{n}", hw.REG_DWORD, n)
+    task, entry = tasks.key("{1}"), tree.key("Evil")
     for key in (task, entry):
-        for n in range(1200):
+        for n in range(before):
             key.value(f"pad{n}", hw.REG_DWORD, n)
         key.value("big", hw.REG_BINARY, bytes(15000))
     task.value("Path", hw.REG_SZ, "\\Evil")
     entry.value("Id", hw.REG_SZ, "{1}")
-    monkeypatch.setattr(schedtasks, "MAX_VALUE", 14000)
+    return hw.hive(root)
+
+
+def _row(xml, tree, path):
+    row, = [r for r in schedtasks.combine(xml, _read.tasks, tree) if r["path"] == path]
+    return row
+
+
+def test_no_other_value_takes_the_place_of_a_task_keys_own():
+    """The review of c8b13982: a thousand values, or one large one, before Id and Path left the task out unsaid."""
+    tree, notes = _read(_padded(1200))
+    row = _row({}, tree, "\\Evil")
+    assert row["hidden"] is True and row["guid"] == "{1}" and tree.whole and _read.tasks.whole and not notes
+
+
+def test_a_key_full_of_values_costs_no_other_key_its_reading(monkeypatch):
+    """The review of 6d4890a3: one key spent what there was for all, and the walk ended there."""
+    monkeypatch.setattr(schedtasks, "MAX_LOOKS", 100)
+    tree, notes = _read(_padded(3, Aaa=400, Bbb=30))
+    row = _row({}, tree, "\\Evil")
+    assert row["hidden"] is True and row["guid"] == "{1}" and tree.whole and _read.tasks.whole
+    for name in ("Aaa", "Bbb"):         # said of each, on its own row too: it may be a task's
+        row = _row({}, tree, f"\\{name}")
+        assert row["hidden"] is None and "Id cannot be read" in row["note"] and not row["removed"]
+    assert "2 key(s) in TaskCache\\Tree have more values than are looked through ('Aaa', 'Bbb')" in notes
+    assert "2 key(s) in TaskCache\\Tasks have more values" in notes
+
+
+def test_a_list_of_values_longer_than_the_limit_is_not_read(monkeypatch):
+    monkeypatch.setattr(schedtasks, "MAX_LOOKS", 0)
+    monkeypatch.setattr(schedtasks, "KEY_LOOKS", 1)
+    listed, values = [], KeyNode.values
+    monkeypatch.setattr(KeyNode, "values", lambda key: listed.append(key.name) or values(key))
+    tree, notes = _read(_padded(300))
+    assert not listed
+    assert tree["\\evil"]["id"] is None and tree["\\evil"]["sd"] is None and "('Evil')" in notes
+
+
+def test_the_paths_read_are_bounded_and_a_short_one_always_is(monkeypatch):
+    monkeypatch.setattr(schedtasks, "MAX_PATHS", 0)
+    _read(_software())
+    assert set(_read.tasks) == {"\\updater", "\\ghost", "\\edited"}
+    monkeypatch.setattr(schedtasks, "KEY_PATH", 17)     # \\Ghost has 14 bytes, \\Updater 18
+    tree, notes = _read(_software())
+    assert set(_read.tasks) == {"\\ghost", "\\edited"} and _read.tasks.whole
+    assert "1 value(s) in TaskCache\\Tasks not read" in notes and "1 key(s) in TaskCache\\Tasks name no path" in notes
+
+
+def test_a_tasks_key_with_no_path_is_said_where_its_task_is():
+    """The same review: an empty Path left the Tree entry's row with no note, and made every note of the hive doubtful."""
+    root = hw.Key("SOFTWARE")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    tasks, entries = cache.key("Tasks"), cache.key("Tree")
+    tasks.key("{1}").value("Path", hw.REG_SZ, "")
+    tasks.key("{2}").value("Path", hw.REG_SZ, "\\Other")
+    tasks.key("{4}").value("Path", 7, "\\Many\0\0".encode("utf-16-le"))
+    for name, guid in (("Evil", "{1}"), ("Moved", "{2}"), ("Removed", "{3}"), ("Many", "{4}")):
+        entries.key(name).value("Id", hw.REG_SZ, guid).value("SD", hw.REG_BINARY, b"\x01")
     tree, notes = _read(hw.hive(root))
-    row, = schedtasks.combine({}, _read.tasks, tree)
-    assert row["path"] == "\\Evil" and row["hidden"] is True and tree.whole and _read.tasks.whole and not notes
+    assert _read.tasks.whole and "2 key(s) in TaskCache\\Tasks name no path that can be read ('{1}', '{4}')" in notes
+    for name in ("Evil", "Many"):
+        row = _row({}, tree, f"\\{name}")
+        assert "has no path that can be read" in row["note"] and not row["removed"]
+    assert "names another path (\\Other)" in _row({}, tree, "\\Moved")["note"]
+    row = _row({"\\loose": ("\\Loose", b"")}, tree, "\\Removed")
+    assert row["removed"] is True and "task is gone" in row["note"]
+    assert "has not registered, as far as can be told: 2 of the Tasks keys" in _row({"\\loose": ("\\Loose", b"")}, tree, "\\Loose")["note"]
 
 
-def test_a_value_of_a_task_key_that_cannot_be_read_is_said(monkeypatch):
+def test_a_value_of_a_task_key_that_cannot_be_read_is_said():
     def change(tree):
         tree.key("D").value("Id", hw.REG_SZ, "{" + "9" * 5000 + "}").value("SD", hw.REG_BINARY, bytes(9000))
-        tree.key("E").value("Id", hw.REG_SZ, "{" + "9" * 200)
-    monkeypatch.setattr(schedtasks, "MAX_VALUE", 8000)
+        tree.key("E").value("Id", 7, "{1}\0\0".encode("utf-16-le")).value("SD", hw.REG_BINARY, bytes(9))
     tree, notes = _read(_tree(change))
-    assert tree["\\d"]["id"] is None and tree["\\d"]["sd"] is True and tree["\\e"]["id"] == "{" + "9" * 99
-    assert "key 'D': its value 'Id' is not read: 10006 bytes" in notes and "'SD'" not in notes and tree.whole
-    row, = [r for r in schedtasks.combine({}, {}, tree) if r["path"] == "\\D"]
-    assert row["hidden"] is False and "Id cannot be read" in row["note"] and "is gone" not in row["note"]
-
-    # a Tasks key whose Path cannot be read: its GUID is known, so the Tree entry's task is not called gone
-    monkeypatch.setattr(schedtasks, "MAX_VALUE", 13)
-    tree, notes = _read(_software())
-    assert not _read.tasks and not _read.tasks.whole and "3 key(s) in TaskCache\\Tasks name no path that can be read" in notes
-    tree = {"\\x": {"path": "\\X", "id": "{11111111-0000-0000-0000-000000000001}", "sd": True},
-            "\\y": {"path": "\\Y", "id": "{2}", "sd": True}}
-    rows = {r["path"]: r["note"] or "" for r in schedtasks.combine({"\\z": ("\\Z", b"")}, _read.tasks, tree)}
-    assert "task" not in rows["\\X"] and "not among those read" in rows["\\Y"] and "not among those read" in rows["\\Z"]
+    assert "2 value(s) in TaskCache\\Tree not read" in notes and "Id of 'D', type 1, 10006 bytes" in notes and tree.whole
+    for name in ("D", "E"):
+        row = _row({}, tree, f"\\{name}")
+        assert row["hidden"] is False and "Id cannot be read" in row["note"] and "is gone" not in row["note"]
 
 
 def test_a_task_key_that_lost_a_value_is_not_called_hidden():
-    data = _tree()
+    data = _tree(lambda tree: tree.subkeys[1].value("SD", hw.REG_BINARY, b"\x01"))
     _, at = _lists(data)
-    values, = struct.unpack_from("<I", data, at[b"B"] + 40)      # its list of values: a second, which leads nowhere
-    struct.pack_into("<I", data, at[b"B"] + 36, 2)
+    values, = struct.unpack_from("<I", data, at[b"B"] + 40)      # its list of values: the second, SD, leads nowhere now
     struct.pack_into("<I", data, 4096 + values + 8, 0x7FFFFFF0)
     tree, notes = _read(data)
-    row, = [r for r in schedtasks.combine({}, {}, tree) if r["path"] == "\\B"]
-    assert row["hidden"] is None and "not all of its values could be read" in row["note"] and not tree.whole
-
-
-def test_the_values_of_the_task_keys_are_bounded(monkeypatch):
-    monkeypatch.setattr(schedtasks, "MAX_VALUE_BYTES", 300)
-    tree, notes = _read(_software())
-    assert len(tree) == 1 and not tree.whole and "holds more than is read" in notes
-    assert len(_read.tasks) == 0 and not _read.tasks.whole and "bytes of values read: the rest are not read" in notes
+    row = _row({}, tree, "\\B")
+    assert row["hidden"] is None and "not all of its values could be read" in row["note"]
+    assert tree.whole                   # the key is known, and no other is in doubt
 
 
 def test_what_the_limits_leave_of_the_tree_is_said(monkeypatch):

@@ -412,7 +412,7 @@ class KeyNode(regf.KeyNode):
                           "missing here")
             return
         try:
-            allocated, data = self.hive._cell_data(self.cell.ValueList.List)
+            allocated, data = self.hive._cell_data(self.cell.ValueList.List, 4 * count)
         except Exception as exc:
             self.lost(f"its {count} values cannot be read ({_reason(exc)})")
             return

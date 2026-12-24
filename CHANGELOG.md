@@ -11,9 +11,11 @@
   `tasks` busy without end. It is not followed again now, the keys and their values are counted, and what is left out is said.
 - **Fixed:** of two Tree keys with one path the last was read, so a second one could cover a hidden task. The first is read now, as
   Windows does, and the row's note names both.
-- **Changed:** `hidden` is empty, not false, for a task whose Tree entry was not read while part of the Tree could not be. A
-  registered task with no Tree entry at all has a note, and so has one whose own values could not all be read. A Windows 10
-  registry gives the same rows as before.
+- **Fixed:** a task key filled with other values, or with one that Windows would not write, cannot keep itself or another task
+  out of the list: each key has its own share of what is read, and a key that is not wholly read is named, with a row in Tree.
+- **Changed:** `hidden` is empty, not false, for a task whose Tree entry was not read while part of the Tree could not be. A row's
+  note now also says when a registered task has no Tree entry, when its values could not all be read, and when its Tree entry
+  names a Tasks key with no path or with another one. A Windows 10 registry gives the same rows as before.
 
 ### A FAT file that was read through the second FAT says so (2026-12-24)
 

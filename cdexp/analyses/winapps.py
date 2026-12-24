@@ -223,7 +223,7 @@ def run_tasks(session, opts, log) -> Result:
             for r in schedtasks.combine(xml_files, tasks, tree):
                 counts["tasks"] += 1
                 counts["hidden"] += bool(r["hidden"])
-                counts["removed"] += "task is gone" in (r["note"] or "")
+                counts["removed"] += r.pop("removed")
                 counts["xml_changed"] += bool(r["xml_changed"])
                 compared[0] += r["xml_changed"] is not None
                 yield {**r, "stored": _ns_text(r["stored"]), "last_run": _ns_text(r["last_run"]),
