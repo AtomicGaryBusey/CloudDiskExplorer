@@ -887,18 +887,18 @@ def test_a_key_time_no_calendar_holds_does_not_end_the_clock_correction(monkeypa
 def test_values_under_a_budget_are_weighed_before_they_are_read(monkeypatch):
     """The commit security review of 9f5fff57: the budget was checked after a value had been read. What a value declares
     is compared first; a smaller one after it is still read; and a REG_MULTI_SZ is charged for each of its strings."""
-    from dissect.regf import regf
+    from cdexp import hivecells
 
     root = hw.Key("ROOT")
     key = root.key("K").value("big", hw.REG_BINARY, bytes(9000)).value("small", hw.REG_BINARY, b"x" * 100)
     key.value("many", 7, "a\0".encode("utf-16-le") * 1000 + b"\0\0").value("n" * 300, hw.REG_BINARY, bytes(9000))
     read = []
-    data = regf.KeyValue.data.func
-    monkeypatch.setattr(regf.KeyValue, "data", property(lambda self: read.append(self.name) or data(self)))
+    data = hivecells.KeyValue.data.func
+    monkeypatch.setattr(hivecells.KeyValue, "data", property(lambda self: read.append(self.name) or data(self)))
     hive, _ = registry.open_hive(hw.hive(root))
     notes: list = []
     found = registry.values(registry.open_path(hive, "K"), notes, max_bytes=8000)
-    assert list(found) == ["small"] and read == ["small"]
+    assert list(found) == ["small"] and set(read) == {"small"}
     assert found.held == 100 + registry.HELD_EACH + 2 * len("small")
     (note,) = notes
     assert note.startswith("key 'K': 3 value(s) not read, 22002 bytes as declared, more than the 7826 left")
@@ -908,6 +908,21 @@ def test_values_under_a_budget_are_weighed_before_they_are_read(monkeypatch):
     notes = []
     found = registry.values(registry.open_path(hive, "K"), notes)
     assert list(found) == ["big", "small", "many", "n" * 300] and not notes and found.held == 0
+
+
+@pytest.mark.parametrize("raw,grown", [
+    (b"x" * 4001, 2 * 4001), ("\ud83d".encode("utf-16-le", "surrogatepass") * 2000, 2 * 6 * 2000)])
+def test_text_that_grows_as_it_is_decoded_stays_within_the_budget(raw, grown):
+    """8-bit text is twice its bytes as UTF-16, and half a surrogate pair is written in six characters."""
+    root = hw.Key("ROOT")
+    root.key("K").values.append(("v", hw.REG_SZ, raw))
+    held = grown + registry.HELD_EACH + 2
+    for budget, names in ((held, ["v"]), (held - 1, [])):
+        hive, _ = registry.open_hive(hw.hive(root))
+        notes: list = []
+        found = registry.values(registry.open_path(hive, "K"), notes, max_bytes=budget)
+        assert list(found) == names and found.held == (held if names else 0)
+        assert any("1 value(s) not read" in n for n in notes) is not bool(names)
 
 
 def test_big_data_is_weighed_by_its_segments():

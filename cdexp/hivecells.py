@@ -30,7 +30,7 @@ from dissect.regf import regf
 from . import registry
 from .names import decode_utf16
 
-BIG_SEGMENT = 16344                 # bytes of a big value in each of its segments
+BIG_SEGMENT = registry.BIG_SEGMENT  # bytes of a big value in each of its segments
 NUMBERS = {4: ("<I", 4), 5: (">I", 4), 11: ("<Q", 8)}       # REG_DWORD, REG_DWORD_BIG_ENDIAN, REG_QWORD
 NO_CELL = (0, 0xFFFFFFFF)           # where a record names no cell
 MAX_REASONS = 3                     # reasons given in one note
@@ -272,8 +272,8 @@ class KeyValue(regf.KeyValue):
         return found
 
     def note(self, text: str) -> None:
-        name = f"value {self.name[:255]!r}" if self.name else "the default value"
-        text = f"key {self.key_name!r}: {name}" + (" " if text.startswith("cannot") else ": ") + text
+        name = f"value {registry._short_repr(self.name)}" if self.name else "the default value"
+        text = f"key {registry._short_repr(self.key_name)}: {name}" + (" " if text.startswith("cannot") else ": ") + text
         if text not in self.notes:
             self.notes.append(text)
             registry._note(self, None, text)

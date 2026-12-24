@@ -633,6 +633,15 @@ def test_other_ascii_bytes_leave_the_value_as_windows_reads_it(kind, data):
     assert ("may be 8-bit text" in value.get("note", "")) is not data.endswith(b"\x7f")
 
 
+def test_a_note_quotes_no_more_of_a_long_name_than_windows_allows():
+    root = hw.Key("ROOT")
+    root.key("k" * 5000).values.append(("v" * 5000, 4, b""))
+    hive, _ = registry.open_hive(hw.hive(root))
+    registry.values(next(iter(hive.root().subkeys())))
+    note, = registry.lookup_notes(hive)
+    assert note.count("... (5000 characters)") == 2 and len(note) < 700
+
+
 def test_a_note_gives_the_other_reading_from_4_bytes():
     assert "note" not in _value(1, b"abc\0") and "'abcd'" in _value(1, b"abcd\0")["note"]
     era = "元年\0".encode(U16)                                    # InitialEraYear: 43 51 74 5e 00 00

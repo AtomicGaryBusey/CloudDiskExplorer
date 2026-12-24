@@ -624,9 +624,14 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
                     skipped_bytes += value.size
                     continue
             data = value.value
-            found._put(name, data)
             if max_bytes is not None:
-                found.held += held_bytes(data) + 2 * len(name)
+                holds = held_bytes(data) + 2 * len(name)
+                if found.held + holds > max_bytes:      # text can grow as it is decoded: 8-bit text, half surrogate pairs
+                    skipped.add(_short_repr(name))
+                    skipped_bytes += value.size
+                    continue
+                found.held += holds
+            found._put(name, data)
         except Exception:
             if unreadable is not None:
                 unreadable.append(name)
