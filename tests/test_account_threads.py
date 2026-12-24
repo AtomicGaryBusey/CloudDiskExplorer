@@ -57,9 +57,14 @@ def _bzip2(there):
 def test_a_block_of_a_bzip2_file_not_given_is_in_the_account_and_the_files(there):
     source, reader = _bzip2(there)
     run = account.Account(stops=True)
-    run.opened(reader, "/logs/big.bz2")
+
+    class Opened:               # as an analysis has it: the reader of the blocks is under it, and not known by a path
+        def read(self):
+            return reader.read(10)
+    fh = Opened()
+    run.opened(fh, "/logs/big.bz2")
     with account.use(run), pytest.raises(OSError if there else account.Stopped):
-        reader.read(10)
+        fh.read()
     assert source.threads == {False} and run.reads and list(run.files) == ["/logs/big.bz2"] and not run.others
     assert run.stopped_reason == ("" if there else account.GONE)
 

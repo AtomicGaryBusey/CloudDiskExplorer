@@ -1884,7 +1884,7 @@ When a read gets no answer (after the reader's own five tries), a block the sour
 - It is given: only that place is missing. The directory is asked for once more, 5 s after all the others are listed.
   Readers that list the whole volume in one go (HFS+, APFS, UFS, VMFS, SquashFS, cramfs, QNX) list it once more.
 - What the whole index rests on (an NTFS `$MFT`) is not given: no index is made. So too on Btrfs, F2FS, EROFS,
-  ReiserFS, UDF and ISO 9660 and in archives, whose readers do not go on without a part of the listing.
+  ReiserFS, ZFS, UDF and ISO 9660 and in archives, whose readers do not go on without a part of the listing.
 
 A directory that is not given the second time either, or is damaged, is recorded: the build ends with a
 warning, every command that opens that index warns again, `ls` of the directory says that what it holds is missing
