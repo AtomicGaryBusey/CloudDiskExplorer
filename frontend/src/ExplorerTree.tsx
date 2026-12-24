@@ -152,13 +152,16 @@ const TreeMenuContext = createContext<{ open: { id: string; at: MenuPoint } | nu
  *  Menu key) on the item itself (its layout calls the tree's openMenu(id)). */
 function ItemMenu({ id, children }: { id: string; children: React.ReactNode }) {
   const { open, close } = useContext(TreeMenuContext);
+  // The menus are portals, but React's events still go up to this item: without stopping them here, a click on a
+  // menu entry is a click on the row too ("Open in new tab" then opened the volume twice).
+  const keep = (e: React.MouseEvent) => e.stopPropagation();
   return (
-    <>
+    <span style={{ display: "contents" }} onClick={keep} onAuxClick={keep} onDoubleClick={keep}>
       <ItemButtonMenu>{children}</ItemButtonMenu>
       <ContextMenuAt at={open?.id === id ? open.at : null} onClose={close} label="Item actions">
         {children}
       </ContextMenuAt>
-    </>
+    </span>
   );
 }
 
@@ -171,7 +174,6 @@ function ItemButtonMenu({ children }: { children: React.ReactNode }) {
           appearance="subtle"
           icon={<MoreHorizontal20Regular />}
           aria-label="More actions"
-          onClick={(e) => e.stopPropagation()}
         />
       </MenuTrigger>
       <MenuPopover>
@@ -334,6 +336,19 @@ export function ExplorerTree(props: Props) {
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null);
   const openMenu = (id: string) => (e: React.MouseEvent) => setMenu({ id, at: menuPoint(e) });
   // Shift+F10 on a focused tree item (the Menu key arrives as a contextmenu event and goes through openMenu).
+  // Enter on a tree item does what a click on its row does (a disk's or a volume's tab opens, and it expands or
+  // collapses as a click makes it); Fluent's own Enter only toggles it. The arrow keys stay the tree's. Taken on the
+  // way down, before Fluent's handler; keys on the buttons and menus inside an item are left alone.
+  const onTreeEnter = (e: React.KeyboardEvent) => {
+    const item = e.target as Element;
+    if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (item.getAttribute("role") !== "treeitem") return;
+    const row = item.querySelector<HTMLElement>(":scope > .fui-TreeItemLayout");
+    if (!row) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) row.click();
+  };
   const onTreeKey = (e: React.KeyboardEvent) => {
     if (!isMenuShortcut(e)) return;
     const item = (e.target as Element).closest("[role=treeitem]");
@@ -1197,7 +1212,7 @@ export function ExplorerTree(props: Props) {
 
   return (
     <TreeMenuContext.Provider value={menuContext}>
-    <nav className="sidebar" style={{ width: props.width }} aria-label="Explorer" onKeyDown={onTreeKey}>
+    <nav className="sidebar" style={{ width: props.width }} aria-label="Explorer" onKeyDownCapture={onTreeEnter} onKeyDown={onTreeKey}>
       <div className="pane-header">
         Explorer
         <span className="spacer" />

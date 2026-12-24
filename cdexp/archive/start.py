@@ -10,10 +10,10 @@ tail.py does the same for a ZIP known from its end.
 
 from __future__ import annotations
 
-import io
+import struct
 from dataclasses import dataclass
 
-from ..blob import RemoteError
+from ..unread import Lost, Soft, answered, hard
 
 FS_LABEL = "0:fs"           # the file system beside optical trees that keep volume 0 (a hybrid disc's HFS+)
 NAMES = {"ntfs": "NTFS", "ext": "ext2, ext3 or ext4", "xfs": "XFS", "fat": "FAT", "exfat": "exFAT", "hfs": "HFS+",
@@ -22,79 +22,33 @@ NAMES = {"ntfs": "NTFS", "ext": "ext2, ext3 or ext4", "xfs": "XFS", "fat": "FAT"
 CANNOT_TELL = "one of the two is left from an earlier use of the disk, and cdexp cannot tell which"
 
 
-class _Watched(io.RawIOBase):
-    """`fh`, keeping the first failure of the source behind it, whatever the reader above makes of it."""
-
-    def __init__(self, fh):
-        self.fh, self.failed = fh, None
-
-    def __setattr__(self, name, value):     # what detect_filesystem notes on a volume's stream is for its caller
-        if name.startswith("cdexp_"):
-            setattr(self.fh, name, value)
-        else:
-            super().__setattr__(name, value)
-
-    def __getattr__(self, name):        # what a reader asks a volume's stream for, beside its bytes
-        if name in ("size", "data_ranges") or name.startswith("cdexp_"):
-            return getattr(self.fh, name)
-        raise AttributeError(name)
-
-    def readable(self):
-        return True
-
-    def seekable(self):
-        return True
-
-    def tell(self):
-        return self.fh.tell()
-
-    def seek(self, offset, whence=io.SEEK_SET):
-        return self.fh.seek(offset, whence)
-
-    def read(self, n=-1):
-        try:
-            return self.fh.read(n)
-        except RemoteError as exc:
-            self.failed = self.failed or exc
-            raise
-
-    def readinto(self, buffer):
-        data = self.read(len(buffer))
-        buffer[:len(data)] = data
-        return len(data)
-
-
-def answered(probe, fh, *args):
-    """probe(fh, *args), which says whether something is in `fh`. A reader's recognition takes any error for a "no",
-    also that the disk's source did not answer: that failure is raised here instead, whatever the probe said."""
-    watched = _Watched(fh)
-    try:
-        found = probe(watched, *args)
-    except Exception:
-        if watched.failed is None:
-            raise
-        raise watched.failed from None
-    if watched.failed is not None:
-        raise watched.failed
-    return found
-
-
 @dataclass
 class Under:
     """The volume a disk starts with, whatever else its first bytes look like."""
     what: str               # in words: "Btrfs file system", "LUKS volume"
     kind: str | None        # its fs_type, when a reader opened it
     sure: bool              # opened, encrypted, a pool or an array's member; False for a signature no reader opens
+    unknown: bool = False   # what could not be read may be a volume's: `what` says that whole
 
 
+@answered()
 def volume_under(fh, udf: bool = True) -> Under | None:
     """What `fh` starts with that cdexp opens or names as a volume. Only what lies at the start counts: a RAID
     superblock or DDF anchor at the end can be older than all of it. `udf` False: UDF is what it was asked beside.
-    RemoteError when the disk's source did not answer, so that it is not known."""
-    return answered(_volume_under, fh, udf)
+    A part that cannot be read costs what lies in it, and where nothing is found the answer is that it is not known."""
+    from ..disk import SubFile
+
+    window = SubFile(hard(fh), 0, fh.seek(0, 2))    # what is lost while this is asked is kept on it, not on the disk
+    seen = Soft(window)
+    under = _volume_under(window, seen, udf)
+    if under is None and seen.lost:
+        return Under(f"whether the disk starts with a volume too is not known: {seen.lost.said()} could not be read",
+                     None, False, True)
+    return under
 
 
-def _volume_under(fh, udf: bool) -> Under | None:
+def _volume_under(window, fh, udf: bool) -> Under | None:
+    """volume_under's answer: `fh` is `window` for what only asks what is there."""
     from .. import lvmvg, spaces
     from ..apple import apfs_volumes, is_apfs_container
     from ..disk import describe_swap, detect_encryption, detect_filesystem
@@ -110,7 +64,7 @@ def _volume_under(fh, udf: bool) -> Under | None:
         return Under(f"{NAMES.get(kind, kind)} file system", kind, True)
     if is_adf(fh) or is_d64(fh):
         return Under("Amiga or Commodore volume", None, True)
-    for found, what in ((lambda: is_apfs_container(fh) and apfs_volumes(fh), "APFS container"),
+    for found, what in ((lambda: is_apfs_container(fh) and apfs_volumes(window), "APFS container"),
                         (lambda: looks_like_zfs(fh), "ZFS pool"),
                         (lambda: spaces.is_member(fh), "Storage Spaces member"),
                         (lambda: _md_at_start(fh), "Linux MD RAID member"),
@@ -119,10 +73,10 @@ def _volume_under(fh, udf: bool) -> Under | None:
         try:
             if found():
                 return Under(what, None, True)
-        except Exception:           # its signature is there and what it leads to is not
-            continue
-    said = getattr(fh, "cdexp_unreadable", None)
-    if not udf and getattr(fh, "cdexp_udf_reason", False):
+        except Exception as exc:    # its signature is there and what it leads to is not
+            fh.note(exc)
+    said = None if getattr(window, "cdexp_unknown", False) else getattr(window, "cdexp_unreadable", None)
+    if not udf and getattr(window, "cdexp_udf_reason", False):
         said = None
     said = said or _signature(fh)
     return Under(said, None, False) if said else None
@@ -148,34 +102,30 @@ def archive_beside(fh, kind: str) -> Under | None:
     return volume_under(fh)
 
 
+@answered()
 def whole_zip(fh) -> bool:
     """Whether the ZIP that `fh` ends with starts at its first byte."""
-    return answered(_whole_zip, fh)
-
-
-def _whole_zip(fh) -> bool:
     from . import ArchiveError
     from .zip import ZipFS, find_end
 
+    fh = Soft(hard(fh), Lost())
     if find_end(fh) is None:
         return False
     try:
         zipped = ZipFS(fh)
         return zipped.split or zipped.shift <= 0
-    except (ArchiveError, OSError, ValueError):
-        return True                 # an encrypted file list: its end record is there
+    except (ArchiveError, OSError, ValueError, struct.error):
+        return not fh.lost          # an encrypted file list: its end record is there
 
 
 # -- the first bytes of disk images -----------------------------------------------------------------------------------
 
+@answered()
 def container_head(fh) -> str | None:
     """The disk image format whose first bytes `fh` starts with, by its magic alone, as cli.open_any looks for them."""
-    return answered(_container_head, fh)
-
-
-def _container_head(fh) -> str | None:
     from .. import ad1, aff, aff4, ewf, floppy, vdi
 
+    fh = Soft(hard(fh), Lost())
     fh.seek(0)
     head = fh.read(4096)
     for magic, name in ((aff.MAGIC, "an AFF image"), (ad1.SEGMENT, "an AD1"), (ad1.ADCRYPT, "an AD-encrypted image"),

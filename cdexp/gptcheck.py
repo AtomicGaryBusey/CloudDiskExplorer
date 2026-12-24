@@ -50,12 +50,13 @@ class Checked:
     sector0: str | None
     primary: Table | None
     backup: Table | None
+    lost: str | None = None             # why there is no primary, where its place could not be read
 
     @property
     def reason(self) -> str:
         """Why the primary is not relied on."""
         if self.primary is None:
-            return "no GPT header is at LBA 1"
+            return self.lost or "no GPT header is at LBA 1"
         return "; ".join(self.primary.problems)
 
 
@@ -106,11 +107,15 @@ def _sector0(disk) -> str | None:
 def check(disk, sizes=(SECTOR, 4096), usable: int | None = None) -> Checked:
     """Both copies of the disk's GPT, its LBAs of one of `sizes` bytes (the first at which a copy is found). `usable`:
     where the disk ends, before a fixed VHD's footer. The backup is read only when the primary does not pass."""
+    from .unread import soft
+
+    disk = soft(disk)
     size = disk.size if usable is None else usable
     sector0 = _sector0(disk)
     primary = next((t for t in (_table(disk, s, s, size) for s in sizes) if t is not None), None)
     if primary is not None and not primary.problems:
         return Checked(sector0, primary, None)
+    lost = "LBA 1 could not be read" if primary is None and any(disk.missed(s, HEADER) for s in sizes) else None
     if sector0 == "mbr" and primary is None:
         return Checked(sector0, None, None)
     for sector in sizes if primary is None else (primary.sector,):
@@ -120,8 +125,14 @@ def check(disk, sizes=(SECTOR, 4096), usable: int | None = None) -> Checked:
         for place in dict.fromkeys(places):
             found = _table(disk, place, sector, size) if place > sector else None
             if found is not None and not found.problems:
-                return Checked(sector0, primary, found)
-    return Checked(sector0, primary, None)
+                return Checked(sector0, primary, found, lost)
+    return Checked(sector0, primary, None, lost)
+
+
+def cut(checked: Checked) -> bool:
+    """Whether the primary's entries came only in part, and no backup is there: those that came are the disk's list."""
+    table = checked.primary
+    return checked.backup is None and table is not None and 0 < len(table.entries) < table.count * table.entry_size
 
 
 def only_in_primary(checked: Checked) -> str:

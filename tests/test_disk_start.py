@@ -6,6 +6,7 @@ nothing said of the file system there (the project lead's request, 2026-12-23). 
 The volumes are the committed fixtures; what is written over them lies only in bytes they do not use: those their format
 leaves free, or blocks that are zero and no part of them. test_a_real_mkfs_over_an_iso has the leftovers a mkfs leaves."""
 
+import errno
 import gzip
 import io
 import json
@@ -578,12 +579,11 @@ def test_a_failed_read_is_not_a_no_beside_udf(env, monkeypatch):
     assert _fails_out(data, kind, Disk) > 10
 
 
-def test_a_failed_read_of_the_other_gpt():
-    from cdexp import gptcheck
-
-    data = _gpt_disk()
-    table = gptcheck.check(_Unanswered(data), (512,), len(data)).primary
-    assert _fails_out(data, lambda fh: diskmod._leads_to_its_backup(fh, table)) == 1
+def _first_gpt_only() -> bytes:
+    """A gzip in sector 0, the first GPT whole, and the second one there but damaged."""
+    data = bytearray(gzip.compress(b"x").ljust(512, b"\0") + _gpt_disk()[512:])
+    data[-512 + 56] ^= 1
+    return bytes(data)
 
 
 LISTED = {
@@ -592,6 +592,7 @@ LISTED = {
     "zip at its end": lambda env: _swap() + _zipped(),
     "ISO over swap": lambda env: _swap()[:32 * K] + ISO[32 * K:] + bytes(1 << 20),
     "tar over GPT": lambda env: _tar().ljust(20 * K, b"\0") + _gpt_disk()[20 * K:],
+    "gzip over GPT": lambda env: _first_gpt_only(),
     "tar over an ISO": lambda env: _tar() + ISO[len(_tar()):],
     "ISO": lambda env: ISO, "tar": lambda env: _tar().ljust(200 * K, b"\0"),
     "zip": lambda env: _zipped(200 * K), "nothing": lambda env: bytes(1 << 20)}
@@ -599,34 +600,60 @@ LISTED = {
 
 @pytest.mark.parametrize("what", list(LISTED))
 def test_a_listing_with_a_failed_read_is_none(env, monkeypatch, what):
-    """From where the partition table is known on: what the disk starts with, and what is beside it. The searches for
-    the volumes inside a whole disk (_apfs_volumes and the two like it) are not in this."""
-    from cdexp import optical, partsaid
-
+    """Partition tables, what the disk starts with, what is beside it, and what is inside: each read in turn."""
     data = LISTED[what](env)
     data = data.read_bytes() if isinstance(data, Path) else data
     listed = diskmod.volumes(_Unanswered(data), detect=False)
-    trees, begun = optical.trees, []
-
-    def first(fh):
-        begun.append(True)
-        return trees(fh)
-
-    class Disk(_Unanswered):
-        def read(self, n=-1):
-            return super().read(n) if begun else io.BytesIO.read(self, n)
-
-    def volumes(fh):
-        begun.clear()
-        return [(v.label, v.description) for v in diskmod.volumes(fh, detect=False)]
-
-    monkeypatch.setattr(optical, "trees", first)
-    for inside in ("_apfs_volumes", "_zfs_volumes", "_md_volumes"):
-        monkeypatch.setattr(diskmod, inside, lambda *_args: [])
-    monkeypatch.setattr(partsaid, "complete", lambda *_args: partsaid.Rest([], []))     # says itself what it lost
-    assert _fails_out(data, volumes, Disk) > 5
+    assert _fails_out(data, lambda fh: [(v.label, v.description) for v in diskmod.volumes(fh, detect=False)]) > 20
     monkeypatch.setattr(cli, "volumes", lambda *_args, **_kwargs: listed)
     _fails_out(data, cli.image_format)
+
+
+# -- a start that is damaged ---------------------------------------------------------------------------------------------
+
+class _Damaged(_Unanswered):
+    """A disk whose bytes from `bad` to `end` a drive cannot read."""
+
+    def __init__(self, data: bytes, bad: int, end: int):
+        super().__init__(data)
+        self.bad, self.end = bad, end
+
+    def read(self, n=-1):
+        at = self.tell()
+        if at < self.end and (n is None or n < 0 or at + n > self.bad):
+            raise OSError(errno.EIO, "Input/output error")
+        return super().read(n)
+
+
+NOT_KNOWN = "whether the disk starts with a volume too is not known"
+
+
+def test_a_gpt_whose_second_copy_is_damaged_is_said():
+    said = diskmod.volumes(_Unanswered(_first_gpt_only()), detect=False)[0].description
+    assert "a GPT lists 1 partitions" in said and "read from a GPT at byte 512" in said
+
+
+def test_a_damaged_start_is_not_a_no(env):
+    """The ext4's superblock, at byte 1024, cannot be read: the tar is all that can be listed, and that is said."""
+    data = _over(_raw(env, "linux-ext4.img.gz"), _tar(), upto=K).read_bytes()
+    under = start.volume_under(_Damaged(data, K, 2 * K))
+    assert under.unknown and not under.sure and NOT_KNOWN in under.what and "at byte 1024" in under.what
+    row = diskmod.volumes(_Damaged(data, K, 2 * K), detect=False)[0]
+    assert (row.label, row.tree) == ("0", "archive:tar") and NOT_KNOWN in row.description
+    assert "starts with a volume too: " not in row.description
+
+
+def test_a_damaged_start_under_a_discs_trees(env):
+    disk = _Damaged(_swap()[:32 * K] + ISO[32 * K:] + bytes(1 << 20), 3584, 4096)
+    rows = diskmod.volumes(disk, detect=False)
+    assert [r.label for r in rows] == ["0", "0:joliet", "0:iso9660"] and NOT_KNOWN in rows[0].description
+
+
+def test_damage_elsewhere_does_not_change_what_is_found(env):
+    data = _over(_raw(env, "btrfs-plain.img.gz"), _tar(), upto=64 * K).read_bytes()
+    whole = [(v.label, v.tree) for v in diskmod.volumes(_Unanswered(data), detect=False)]
+    assert whole == [("0", None), ("0:tar", "archive:tar")]
+    assert [(v.label, v.tree) for v in diskmod.volumes(_Damaged(data, 32 * K, 33 * K), detect=False)] == whole
 
 
 def test_a_disk_image_whose_source_failed_is_not_said_to_be_none(env, monkeypatch):

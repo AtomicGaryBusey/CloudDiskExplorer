@@ -3,12 +3,14 @@ a SQLite handle left open before a delete, and os.kill(pid, 0) as a liveness pro
 tests fail on the old code on any platform; the last two tests run only on Windows, against the real thing."""
 
 import collections
+import errno
 import io
 import os
 import sqlite3
 import subprocess
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -127,6 +129,104 @@ def test_ls_piped_on_windows_writes_utf8(tmp_path):
     assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
     assert b"\r\n" not in result.stdout
     result.stdout.decode("utf-8")
+
+
+def test_a_reader_that_quits_early_is_no_error(tmp_path):
+    # `cdexp ls ... | head`, `| more`, `| Select-Object -First 3`: on Windows the write after the reader has gone
+    # is OSError EINVAL, not BrokenPipeError, and cdexp said "error: OSError: [Errno 22] Invalid argument" and
+    # exited with 2
+    archive = tmp_path / "many.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for n in range(3000):                                    # far more than a pipe holds
+            z.writestr(f"a-long-enough-name-to-fill-the-pipe-{n:05}.txt", b"")
+    child = subprocess.Popen([sys.executable, "-m", "cdexp.cli", "ls", str(archive), "/"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child.stdout.readline()
+    child.stdout.close()
+    said = child.stderr.read().decode("utf-8", "replace")
+    child.stderr.close()
+    assert child.wait() == 0, said
+    assert "error" not in said and "Exception ignored" not in said, said
+
+
+def _with_a_reader_gone(tmp_path, body: str) -> tuple[int, str]:
+    """(status, stderr) of `cdexp sources` whose command is `body`, run once nothing reads its stdout any more."""
+    code = ("import errno, sys\nfrom cdexp import cli\nsys.stdin.read()\n"
+            f"def command(args):\n    {body}\ncli.cmd_sources = command\ncli.main(['sources'])\n")
+    child = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+    child.stdout.close()
+    child.stdin.close()
+    said = child.stderr.read().decode("utf-8", "replace")
+    child.stderr.close()
+    return child.wait(), said
+
+
+@pytest.mark.parametrize("body, status", [
+    ("print('a line that is still in the buffer as the command ends')", 0),
+    ("print('x'); raise BrokenPipeError", 0),       # macOS and Linux: what was buffered failed again at exit
+    ("print('x'); return 1", 1),                    # a command's own status is not the reader's to change
+])
+def test_output_still_buffered_when_the_reader_has_gone(tmp_path, body, status):
+    got, said = _with_a_reader_gone(tmp_path, body)
+    assert got == status and "Exception ignored" not in said and "error" not in said, (got, said)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows gives EINVAL for a reader that has gone")
+@pytest.mark.parametrize("body", [
+    "open('not?a?name', 'w')",                                     # an -o file that cannot be made
+    "raise OSError(errno.EINVAL, 'negative seek position -1')",    # a damaged image's offset
+])
+def test_another_invalid_argument_is_said_though_the_reader_has_gone(tmp_path, body):
+    got, said = _with_a_reader_gone(tmp_path, body)
+    assert got == 2 and "OSError" in said, (got, said)
+
+
+def test_a_write_that_fails_as_the_command_ends_is_recorded(monkeypatch, capsys, tmp_path):
+    # `> file` on a full disk: the last of the output was written at Python's exit, after the examination record
+    # had the command ending with 0
+    class Full(io.StringIO):
+        def flush(self):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    recorded = []
+    monkeypatch.setattr(cli, "cmd_sources", lambda args: print("x"))
+    from cdexp import case
+
+    monkeypatch.setattr(case, "record_command", lambda config, args, started, status, *a, **k: recorded.append(status))
+    full = Full()
+    monkeypatch.setattr(sys, "stdout", full)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["sources"])
+    monkeypatch.undo()
+    assert stopped.value.code == 2 and recorded == [2] and "No space left" in capsys.readouterr().err
+
+
+def test_a_cut_cat_of_an_unpinned_source_ends_quietly_too(tmp_path):
+    # cat adds a note to an error of a source whose pages were reused, and on Windows took the reader's going for one
+    archive = tmp_path / "big.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("big.bin", b"x" * (1 << 20))
+    code = ("import sys\nfrom cdexp import cli\nsys.stdin.read()\n"
+            "cli.reused_note = lambda session, entry: 'pages were reused'\n"
+            f"cli.main(['cat', {str(archive)!r}, '/big.bin'])\n")
+    child = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE)
+    child.stdout.close()          # gone before cat writes: Windows then says EINVAL, not EPIPE
+    child.stdin.close()
+    said = child.stderr.read().decode("utf-8", "replace")
+    child.stderr.close()
+    assert child.wait() == 0 and "error" not in said and "Exception ignored" not in said, said
+
+
+def test_another_invalid_argument_is_still_an_error(monkeypatch, capsys):
+    def fails(args):
+        raise OSError(errno.EINVAL, "Invalid argument")
+
+    monkeypatch.setattr(cli, "cmd_sources", fails)
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["sources"])
+    assert stopped.value.code == 2 and "Invalid argument" in capsys.readouterr().err
 
 
 def _export_sparse_img(tmp_path):

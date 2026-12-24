@@ -135,7 +135,7 @@ module's docstring says more):
 | Group | Modules |
 |---|---|
 | Sources and containers | `inner.py` (a file inside another source, as a disk), `parts.py` (split sets read as one disk), `floppy.py` (ImageDisk and Teledisk containers; DOS 1.x and Atari ST FAT floppies), `spaces.py` (Storage Spaces virtual disks), `planners.py` (batched prefetch for the optical and Apple file systems) |
-| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `partsaid.py` (what a partition table names beyond that, and what is odd in it), `disklabel.py` (BSD and Sun disk labels), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
+| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `partsaid.py` (what a partition table names beyond that, and what is odd in it), `disklabel.py` (BSD and Sun disk labels), `unread.py` (what a detector could not read, and why), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
 | Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`; `check-image` is `ops.run_check_image`), `logfile.py` (the `$LogFile`, for `logfile` and `check-times`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `dedup.py` (Data Deduplication), `journal.py` (the change journal; rules in `rules/`) |
 | Cloud evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names; the checks and the custody record that `aws preserve` and `gcp preserve` reuse) |
 | Archives (`cdexp/archive/`) | `__init__.py` (recognition, `open_archive`), `zip.py`, `tar.py`, `sevenzip.py`, `cab.py`, `rar.py` and `rardec.py`, `retro.py` (Amiga ADF and RDB, Commodore disks), `stream.py` (seekable decompression), `crypto.py` (password decryption), `external.py` (bsdtar or 7-Zip for methods not decompressed here), `check.py` (`check-archive`) |
@@ -277,6 +277,11 @@ the usable size is the footer's current size; otherwise the whole file.
   makes dissect visit each EBR once (at most 256) and refuse a GPT entry array that is not 128 x 2^n bytes
   per entry, at most 4 MiB in all. When dissect cannot read the table, `_mbr_fallback` lists the MBR's own
   entries (each EBR read once) and the reason goes into each volume's description.
+- What only asks what a place holds reads through `unread.Soft`: a read that meets damage gives the bytes before it, never
+  zeros, and the place and the reason are kept, so the list says what is not known. What opens a file system reads the
+  disk itself, where such a read is an error. A source that does not answer (`blob.RemoteError`) is raised by both, and
+  `unread.answered` raises it at the end of the listing, or of one volume's detection, where a parser on the way took it
+  for "not a file system of mine": no volume is called unreadable, or left out, because of the network.
 - `gptcheck.check` checks a GPT's two CRC-32s, which dissect does not. A primary that fails, or is gone, is read from
   the backup at the end of the disk when that passes all its checks; the first partition's description says so, and
   names any entry only the damaged primary has. With nothing in sector 0 a whole GPT is still used, unless the whole

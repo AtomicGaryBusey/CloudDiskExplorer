@@ -1163,9 +1163,9 @@ def test_a_shortcut_to_a_volume_windows_recorded_names_its_usb_device(tmp_path, 
 
     recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
     session = _session(tmp_path, monkeypatch, {f"{recent}/secret.docx.lnk": make_lnk()})
-    usb_finding = {"devices": [{"serial": "4C530012450531101593", "friendly_name": "SanDisk Cruzer Fit USB Device"}],
+    usb_finding = {"devices": [{"key": "k", "serial": "4C530012450531101593", "friendly_name": "SanDisk Cruzer Fit USB Device"}],
                    "volume_names": [{"volume_serial": "1234-ABCD", "label": "Authorized USB",
-                                     "device_serial": "4C530012450531101593",
+                                     "device_serial": "4C530012450531101593", "device_key": "k",
                                      "paired_by": "time, not proven: EMDMgmt written 1.5 s from the device's first "
                                                   "install", "unpaired": None}]}
     monkeypatch.setattr(winsys, "find_usb", lambda volume, disk, index: [usb_finding])

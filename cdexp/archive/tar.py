@@ -505,6 +505,12 @@ class TarFS(ArchiveFS):
         # in a compressed tar the runs are places in the decompressed stream, not the volume
         return [] if self.wrapper else super().volume_runs(member)
 
+    def placed(self, member: Member) -> list[tuple[int, int]]:
+        if self.wrapper:
+            return []
+        self._open(member)          # reads nothing: a tar's member is a range of it
+        return self.volume_runs(member)
+
 
 GZIP_HEADER_READ = 80 << 10     # an extra field is up to 64 KiB, and the name and comment come after it
 

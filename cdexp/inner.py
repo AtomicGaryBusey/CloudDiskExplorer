@@ -139,7 +139,9 @@ class InnerDisk(io.RawIOBase):
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """Map ranges of this file to the outer source's bytes and fetch those (when the file is stored there)."""
         if not self.runs or not getattr(self.volume, "is_contiguous", False):
-            return 0
+            from .blob import not_mapped
+
+            return not_mapped()
         from .files import _disk_ranges
 
         mapped = []
