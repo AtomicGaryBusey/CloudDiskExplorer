@@ -560,6 +560,17 @@ def test_a_physical_volume_the_chosen_volume_does_not_use_cannot_stop_it(env):
     assert "cut short" not in opened("vg:" + "+".join(paths) + "#vg0/plain")[1]
 
 
+@pytest.mark.parametrize("at, value", [(16, b"\1\2\3\4"), (8, b"\2"), (100, b"x")])
+def test_a_label_linux_does_not_accept_is_read_with_the_doubt_said(env, at, value):
+    """Neither its checksum nor the sector it names was looked at."""
+    path, = members(env, "lvm-small-thin")
+    assert "label" not in opened(of(path, "t"))[1]
+    change(path, PV + 512 + at, value)
+    got, said = opened(of(path, "t"))
+    assert got == linux("lvm-small-thin") and "disk 1: its LVM label does not match its checksum or its place" in said
+    assert "its LVM label does not match" in listed_as(path)["lvm:vg0/t"].description
+
+
 def test_a_tree_of_1500_levels_is_said_to_be_too_deep():
     blocks = _Blocks(io.BytesIO(b"".join(
         summed(struct.pack("<IIQIIII", 0, 1, n, 1, 8, 8, 0) + bytes(64) + struct.pack("<Q", n + 1), _Blocks.NODE)

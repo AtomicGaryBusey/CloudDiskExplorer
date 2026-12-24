@@ -121,9 +121,17 @@ class Pv:
         head = _read_at(fh, 0, 4 * SECTOR)
         if len(head) < 4 * SECTOR and fh.lost:      # a damaged sector before the label's, or after it
             head = b"".join(_read_at(fh, n * SECTOR, SECTOR).ljust(SECTOR, b"\0") for n in range(4))
-        at = next((n * SECTOR for n in range(4) if head[n * SECTOR:n * SECTOR + 8] == b"LABELONE"), None)
-        if at is None or len(head) < 4 * SECTOR or head[at + 24:at + 32] != b"LVM2 001":
+        labels = [] if len(head) < 4 * SECTOR else [
+            n * SECTOR for n in range(4) if head[n * SECTOR:n * SECTOR + 8] == b"LABELONE"
+            and head[n * SECTOR + 24:n * SECTOR + 32] == b"LVM2 001"]
+        if not labels:
             raise LvmError("no LVM physical volume label")
+        # label.c: a label names its own sector and has a checksum, or it is none for Linux
+        right = [at for at in labels if struct.unpack_from("<QI", head, at + 8) == (
+            at // SECTOR, _crc(head[at + 20:at + SECTOR]))]
+        at = (right or labels)[0]
+        self.doubt = None if right else ("its LVM label does not match its checksum or its place, so Linux sees no "
+                                         "physical volume here: what is read by it may be wrong")
         body = at + struct.unpack_from("<I", head, at + 20)[0]
         raw = _read_at(fh, body, SECTOR)
         if len(raw) < 40:
@@ -641,6 +649,9 @@ def groups_of(pvs: list[Pv]) -> tuple[list[Group], list[Pv]]:
             best.problems.append(f"the volume group {best.group['name']} is damaged ({exc})")
             continue
         for pv in pvs:
+            if pv in group.pvs.values() or pv is best:
+                group.said += [f"disk {pv.given}: {why}" for why in ([pv.doubt] if pv.doubt else [])]
+                group.said += [f"disk {pv.given}: one of its metadata areas is not read: {why}" for why in pv.problems]
             behind = pv.group is not None and pv.group["id"] == group.id and best.group["seqno"] - pv.group["seqno"]
             if behind:
                 group.said.append(f"disk {pv.given} holds metadata {behind} changes older than disk {best.given}'s: "
