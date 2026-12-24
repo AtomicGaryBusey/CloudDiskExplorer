@@ -175,6 +175,23 @@ class Xfs(FileSystem):
         return [command], {"block": block, "inode": inode, "v5": v5, "reflink": reflink}
 
 
+class XfsLog(Xfs):
+    """XFS version 5 with a log small enough to go round, in every record size and sector size, so that part of what it
+    holds is in place already."""
+    name = "xfs-log"
+
+    def make(self, rng, device, source=None):
+        [command], facts = super().make(rng, device, source)
+        while not facts["v5"]:
+            [command], facts = super().make(rng, device, source)
+        log = f"size={rng.choice([2, 3, 4, 6, 8, 12, 16])}m"
+        unit = rng.choice([0, 0, 16, 32, 64, 128, 256])
+        log += f",su={unit}k" if unit and unit << 10 >= facts["block"] else ""
+        command[-1:] = ["-l", log, *rng.choice([[], [], ["-s", "size=4096"]] if facts["block"] >= 4096 else [[]]), device]
+        self.mount = [f"{m},logbsize={rng.choice([32, 64, 128, 256]) if unit < 256 else 256}k" for m in self.mount]
+        return [command], {**facts, "log": log}
+
+
 class Btrfs(FileSystem):
     name = kernel_type = "btrfs"
     module = "btrfs"
@@ -490,5 +507,5 @@ class Qnx6(Given):
     name = kernel_type = module = "qnx6"
 
 
-FILESYSTEMS = {c.name: c for c in (Ext2, Ext3, Ext4, Xfs, Btrfs, Squashfs, F2fs, Erofs, Reiserfs, Jffs2, Jffs2Nand, Jffs2Image,
+FILESYSTEMS = {c.name: c for c in (Ext2, Ext3, Ext4, Xfs, XfsLog, Btrfs, Squashfs, F2fs, Erofs, Reiserfs, Jffs2, Jffs2Nand, Jffs2Image,
                                    Cramfs, ExtJournal, CramfsDirect, Ufs, F2fsCluster, Qnx4, Qnx6)}

@@ -633,7 +633,7 @@ class XfsReplay(Replay):
 class _Volume:
     """What of the superblock the replay needs, as it lies in place."""
 
-    def __init__(self, fh):
+    def __init__(self, fh, laid_over: bool = False):
         fh.seek(0)
         raw = fh.read(BB)
         if len(raw) < BB or raw[:4] != b"XFSB":
@@ -656,7 +656,7 @@ class _Volume:
             if not (512 <= self.inode <= 2048 and self.inode.bit_count() == 1 and self.inode <= self.block):
                 raise NoReplay("the volume's superblock is damaged")
             fh.seek(0)
-            if not _good(fh.read(self.sector), 224):
+            if not laid_over and not _good(fh.read(self.sector), 224):
                 raise refused("the superblock's checksum is wrong")
         self.size = self.dblocks * self.block
 
@@ -1049,7 +1049,7 @@ def replay(volume) -> tuple[Overlay, Replay]:
 
 def unlinked(view, made: XfsReplay) -> None:
     """The inodes on the unlinked lists of the replayed volume: deleted while open, which Linux then frees."""
-    fh, sb = view.fh, _Volume(view.fh)
+    fh, sb = view.fh, _Volume(view.fh, laid_over=True)
     seen = Table(MAX_ORPHANS)
     made.orphans_more = sb.agcount > MAX_AGS
     try:
