@@ -984,6 +984,11 @@ def _detect_listed(vol: Volume) -> None:
     note = getattr(vol.fh, "cdexp_note", None)
     if note:
         vol.description += f" ({note})"
+    if not vol.fs_type and not vol.tree:
+        from .luksfix import second_header
+
+        if second_header(vol.fh):
+            vol.description += " (LUKS2 by its second header: the first is overwritten or cannot be read)"
 
 
 LDM_PARTITION_TYPES = ("0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")    # MBR's dynamic disk; GPT's LDM data
@@ -1261,7 +1266,11 @@ def detect_encryption(fh) -> str | None:
         return "bitlocker"
     if head[:6] == b"LUKS\xba\xbe":
         return "luks"
-    return None
+    from .luksfix import second_header
+
+    found = second_header(fh)
+    fh.seek(0)
+    return "luks" if found else None
 
 
 class UnlockError(Exception):
@@ -1313,6 +1322,11 @@ def check_luks_header(fh) -> None:
     rest of the volume into memory, a huge one reads that much."""
     from dissect.fve.luks.luks import find_luks_headers
 
+    from .luksfix import good_header
+
+    if good_header(fh) is not None:     # the copy that is used, its size among what was checked
+        fh.seek(0)
+        return
     first, second, version = find_luks_headers(fh)
     if version != 2:
         return

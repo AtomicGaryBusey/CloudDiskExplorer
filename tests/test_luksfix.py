@@ -120,3 +120,70 @@ def test_every_hash_cryptsetup_offers_and_python_has():
         assert af.DIGEST_SIZE[name] == size and len(af.diffuse(bytes(100), name)) == 100
     with pytest.raises(ValueError):
         af.DIGEST_SIZE["no such hash"]
+
+
+# ---------------------------------------------------------------- one of the two headers lost
+
+@pytest.mark.parametrize("wiped", [(0, 6), (0, 512), (0, 0x4000), (0x4000, 6), (0x4000, 0x4000)])
+def test_a_volume_with_one_header_lost_opens_by_the_other(tmp_path, wiped):
+    """What cryptsetup opens: without the first header the volume was listed as nothing, without the second it was
+    refused ("declares a header size of 0 bytes")."""
+    path, = members(tmp_path, "luks2-small")
+    change(path, wiped[0], bytes(wiped[1]))
+    listed, = volumes(cli.open_any(path))
+    assert detect_encryption(listed.fh) == "luks"
+    assert ("LUKS2 by its second header" in listed.description) == (wiped[0] == 0)
+    assert digest(opened(path)) == linux("luks2-small")
+
+
+def test_a_first_header_that_cannot_be_read_is_replaced_and_a_failed_source_is_not(tmp_path):
+    from test_volume_layers import _damaged
+
+    from cdexp.blob import RemoteError
+
+    path, = members(tmp_path, "luks2-small")
+    disk = _damaged([path], {0: (0, 4096)})(path)
+    volume, = volumes(disk)
+    volume.encryption = detect_encryption(volume.fh)
+    assert volume.encryption == "luks" and "could not be read" in volume.description
+    unlock(volume, {"passphrase": PASS})
+    assert digest(volume.fh) == linux("luks2-small")
+    failing = _damaged([path], {0: (0, 4096)}, RemoteError("the source answered 503"))(path)
+    for asked in (detect_encryption, luksfix.good_header, luksfix.second_header):
+        with pytest.raises(RemoteError):
+            asked(failing)
+
+
+def test_a_second_header_left_under_something_else_is_no_luks_volume(tmp_path):
+    """mkfs overwrites the start; a second header further on stays."""
+    path, = members(tmp_path, "luks2-small")
+    change(path, 0, bytes(0x4000))
+    with open(path, "rb") as f:
+        assert luksfix.second_header(f)
+    for at, mark in ((0, b"XFSB"), (1080, b"\x53\xef"), (512, b"LABELONE"), (4086, b"SWAPSPACE2")):
+        change(path, 0, bytes(0x4000))
+        change(path, at, mark)
+        with open(path, "rb") as f:
+            assert not luksfix.second_header(f), mark
+
+
+@pytest.mark.parametrize("at, data", [(6, b"\0\1"), (8, b"\xff" * 8), (8, bytes(8)), (256, b"\1"), (72, b"md5\0\0\0"),
+                                      (448, b"\0" * 32), (5000, b"#")])
+def test_a_second_header_that_is_not_whole_makes_no_luks_volume(tmp_path, at, data):
+    path, = members(tmp_path, "luks2-small")
+    change(path, 0, bytes(0x4000))
+    change(path, 0x4000 + at, data)
+    listed, = volumes(cli.open_any(path))
+    assert detect_encryption(listed.fh) is None and "LUKS" not in listed.description
+
+
+def test_a_volume_cut_inside_its_second_header_is_no_luks_volume(tmp_path):
+    path, = members(tmp_path, "luks2-small")
+    change(path, 0, bytes(0x4000))
+    with open(path, "rb") as f:
+        data = f.read()
+    import io
+
+    for size in (0, 512, 0x4000, 0x4006, 0x4008, 0x5000, 0x7fff):
+        assert detect_encryption(io.BytesIO(data[:size])) is None
+    assert detect_encryption(io.BytesIO(data[:0x8000])) == "luks"

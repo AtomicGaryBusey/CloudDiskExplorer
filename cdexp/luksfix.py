@@ -33,8 +33,10 @@ SECONDARY = [0x4000 << n for n in range(9)]     # 16 KiB to 4 MiB, a header's po
 
 def good_header(fh) -> bytes | None:
     """The LUKS2 header (4 KiB and its JSON area) cryptsetup would use (hdr_read_disk): the valid copy, the later of
-    two valid ones. None when neither is valid."""
-    best = None
+    two valid ones. None when neither is valid. A copy that cannot be read is no reason not to use the other."""
+    from .unread import soft
+
+    fh, best = soft(fh), None
     for at in [0, *SECONDARY]:
         fh.seek(at)
         head = fh.read(4096)
@@ -50,6 +52,26 @@ def good_header(fh) -> bytes | None:
         if len(body) == size - 4096 and head[448:448 + len(digest)] == digest and (best is None or sequence > best[0]):
             best = sequence, head + body
     return None if best is None else best[1]
+
+
+def second_header(fh) -> bool:
+    """Whether a volume whose first bytes are not LUKS's is LUKS2 by its second header: the first is overwritten or
+    cannot be read, and cryptsetup opens it by the second. Not when anything else is recognized there: the second can
+    be left from a LUKS volume that the disk held before."""
+    from . import disk, lvmvg, mdraid, partsaid
+    from .unread import soft
+
+    fh = soft(fh)
+    if partsaid.known_at(fh, 0, fh.seek(0, io.SEEK_END)):
+        return False
+    for at in SECONDARY:
+        fh.seek(at)
+        if fh.read(8) == LUKS2_MAGIC[1] + b"\0\2":
+            break
+    else:
+        return False
+    return good_header(fh) is not None and not (disk.detect_filesystem(fh)[0] or disk.describe_swap(fh)
+                                                or lvmvg.is_pv(fh) or mdraid.is_md(fh))
 
 
 class _WithHeader:

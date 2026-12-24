@@ -507,6 +507,10 @@ newest metadata on any of them counts, as in Linux: a disk that was away while t
 Two different groups can have the same name (two installations, a system made anew on another disk): then the name is
 refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`.
 
+LUKS2 keeps its header twice. A volume whose first header is overwritten or cannot be read is recognized and opened by
+the second, as cryptsetup does, and `info` says so on the volume. Not when a file system or anything else cdexp knows is
+there: the second header can be left from what the disk held before.
+
 LVM inside LUKS, which the installers of Debian, Ubuntu and Fedora make of an encrypted disk, is opened the same way once
 the LUKS volume's key is saved: `cdexp unlock DISK -v 2 ...`, then `vg:DISK#VG/LV`. `unlock`, and `info` from then on,
 name each volume of the group as it is opened.

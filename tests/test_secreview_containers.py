@@ -305,7 +305,11 @@ def test_luks_costs_are_bounded_over_all_key_slots():
 
 
 def test_luks2_header_size_is_checked_before_dissect_reads_it(tmp_path):
-    vol, reads = _luks(tmp_path, binary=lambda data: struct.pack_into(">Q", data, 8, 0))
+    def both(data):                             # with one copy whole, that one is used (test_luksfix.py)
+        second = data.index(b"SKUL\xba\xbe")
+        for at in (0, second):
+            struct.pack_into(">Q", data, at + 8, 0)
+    vol, reads = _luks(tmp_path, binary=both)
     with pytest.raises(UnlockError, match="header size of 0 bytes"):
         unlock(vol, {"passphrase": LUKS_PASSPHRASE})
     assert max(reads, default=0) <= 4096       # not the rest of the volume
