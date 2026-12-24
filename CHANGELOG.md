@@ -9,7 +9,8 @@
 
 - **Fixed, can hide evidence:** on a disk with no partition table, what an earlier use left in the first bytes (a tar, a CD image's
   descriptors, an Amiga table, a raw CD image) no longer hides the volume there. Both are listed: the volume as `0`, the other
-  beside it. `-v` opens them, and commands never pick them by themselves.
+  beside it. `-v` opens them, and commands never pick them by themselves. A volume that opens only by its boot sector's copy is
+  `0` too, with a note that it can be from before the disk's last use.
 - **Fixed, can hide evidence:** a disk that starts with a disk image's first bytes (VHDX, E01, qcow2 and others) is read as the
   disk it is when that image does not open or holds nothing known.
 - **Fixed, can affect results:** the draft report a person signs said only that a copy that is not whole matches its manifest row.

@@ -378,6 +378,8 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
+- [ ] **Can hide evidence:** a disk with a ZIP at its first byte and another ZIP near its end (any .docx in the last 64 KiB) is
+  listed as the archive alone, and its volume is not named: `tail_zip` and `start.whole_zip` take the two for one.
 - [ ] A record of the source's reliability in every result and export manifest (after the account of failed reads per run):
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
