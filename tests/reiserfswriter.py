@@ -87,15 +87,15 @@ def sample(two_levels: bool = False) -> tuple[bytes, dict]:
         (key(2, 4, 1, DIRECT), 1, SMALL + bytes(-len(SMALL) % 8), 0xFFFF),
     ]
     items_b = [
+        (key(2, 6, 0, STAT), 1, stat_v2(S_IFLNK | 0o777, 5, 1_600_000_400), 0xFFFF),
+        (key(2, 6, 1, DIRECT), 1, b"a.txt\0\0\0", 0xFFFF),
         (key(3, 5, 0, STAT), 1, stat_v2(S_IFREG | 0o600, big_size, 1_600_000_300), 0xFFFF),
         (key(3, 5, 1, INDIRECT), 1, struct.pack("<3I", 200, 0, 202), 0),          # block 0 and 2; a hole between
         (key(3, 5, 3 * BS + 1, DIRECT), 1, TAIL, 0xFFFF),
-        (key(2, 6, 0, STAT), 1, stat_v2(S_IFLNK | 0o777, 5, 1_600_000_400), 0xFFFF),
-        (key(2, 6, 1, DIRECT), 1, b"a.txt\0\0\0", 0xFFFF),
     ]
     data = {200: b"A" * BS, 202: b"C" * BS}
     if two_levels:
-        nodes = {100: internal(2, [key(3, 5, 0, STAT)], [101, 102]), 101: leaf(items_a), 102: leaf(items_b)}
+        nodes = {100: internal(2, [key(2, 6, 0, STAT)], [101, 102]), 101: leaf(items_a), 102: leaf(items_b)}
         root, height = 100, 3
     else:
         nodes = {100: leaf(items_a + items_b)}

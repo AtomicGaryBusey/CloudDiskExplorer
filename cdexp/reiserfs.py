@@ -15,12 +15,13 @@ The whole tree is walked from the root, bounded (MAX_NODES nodes, MAX_ITEMS item
 and a damaged node is skipped with a note rather than ending the walk. The journal's committed transactions (a
 descriptor block ending "ReIsErLB", the logged blocks, a commit block with the same transaction ID and length) give
 earlier copies of leaves: `history` lists the objects whose stat data they hold and the live tree does not (deleted
-files). Not read yet: deleted items left in free blocks outside the journal, and 3.6's extended attributes (kept as
+files). Transactions Linux would replay at its next mount are not put in place here, but said (`_find_pending`). Not read yet: deleted items left in free blocks outside the journal, and 3.6's extended attributes (kept as
 files under a hidden .reiserfs_priv folder, which is listed as it is).
 """
 
 from __future__ import annotations
 
+import heapq
 import io
 import stat as statmod
 import struct
@@ -86,13 +87,14 @@ def superblock(fh) -> dict | None:
         magic = raw[52:64].split(b"\0", 1)[0]
         if magic not in MAGICS:
             continue
-        (blocks, free, root, journal, _dev, journal_size, *_rest) = struct.unpack_from("<11I", raw, 0)
+        (blocks, free, root, journal, journal_device, journal_size, *_rest) = struct.unpack_from("<11I", raw, 0)
         block_size, oid_max, oid_cur, state = struct.unpack_from("<4H", raw, 44)
         hash_code, = struct.unpack_from("<I", raw, 64)
         height, bitmaps, version = struct.unpack_from("<3H", raw, 68)
         label = raw[100:116].split(b"\0", 1)[0].decode("utf-8", "replace") if len(raw) >= 116 else ""
         return {"offset": at, "magic": magic.decode(), "version": MAGICS[magic], "block_count": blocks,
                 "free_blocks": free, "root_block": root, "journal_block": journal, "journal_size": journal_size,
+                "journal_device": journal_device,
                 "block_size": block_size, "state": state, "hash": {1: "tea", 2: "yura (rupasov)", 3: "r5"}.get(
                     hash_code, f"unknown ({hash_code})"), "tree_height": height, "bitmaps": bitmaps,
                 "fs_version": version, "label": label if at == 0x10000 else ""}
@@ -113,6 +115,39 @@ def _key(raw: bytes, at: int, v2: bool) -> tuple[int, int, int, int]:
     return dir_id, objectid, offset, V1_TYPES.get(uniqueness, -1)
 
 
+def _first_of(spans: list[tuple[int, int]]) -> list[tuple[int, int, int]]:
+    """[(which, from, to)], apart and in order: every place the spans [from, to) hold, each from the first span in the
+    list that holds it."""
+    order = sorted((lo, n) for n, (lo, hi) in enumerate(spans) if 0 <= lo < hi)
+    out: list[tuple[int, int, int]] = []
+    here: list[tuple[int, int]] = []            # a heap of (which, its end) that began at or before `at`
+    at = i = 0
+    while i < len(order) or here:
+        if not here:
+            at = max(at, order[i][0])
+        while i < len(order) and order[i][0] <= at:
+            heapq.heappush(here, (order[i][1], spans[order[i][1]][1]))
+            i += 1
+        while here and here[0][1] <= at:
+            heapq.heappop(here)
+        if not here:
+            continue
+        which, end = here[0]
+        if i < len(order):
+            end = min(end, order[i][0])
+        if out and out[-1][0] == which and out[-1][2] == at:
+            out[-1] = (which, out[-1][1], end)
+        else:
+            out.append((which, at, end))
+        at = end
+    return out
+
+
+def _node_key(node: bytes, at: int) -> tuple[int, int, int, int]:
+    """An internal node's key: of the 3.6 form where its top 4 bits are one of that form's types."""
+    return _key(node, at, node[at + 15] >> 4 in (TYPE_INDIRECT, TYPE_DIRECT, TYPE_DIRECTORY))
+
+
 class ReiserFS:
     def __init__(self, fh):
         self.fh = fh
@@ -129,6 +164,9 @@ class ReiserFS:
         self.unreadable: dict[str, str] = {}
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
+        self.pending: dict[int, int] = {}       # block -> the journal block of what a replay would put there
+        self._replayed = False                  # while reading the tree as a replay would leave it
+        self.tree_nodes: set[int] = set()       # the blocks the live tree's nodes are in, once items() has read it
         self.root_entry = Entry("/", "", "dir", 0, ROOT[0] << 32 | ROOT[1])
 
     def describe(self) -> str:
@@ -139,6 +177,8 @@ class ReiserFS:
     def block(self, number: int) -> bytes:
         if not 0 <= number < self.sb["block_count"]:
             raise ReiserError(f"block {number} is outside the volume")
+        if self._replayed:
+            number = self.pending.get(number, number)
         self.fh.seek(number * self.block_size)
         data = self.fh.read(self.block_size)
         if len(data) < self.block_size:
@@ -148,14 +188,20 @@ class ReiserFS:
     # -- the tree ----------------------------------------------------------------------------------------------
 
     def items(self):
-        """(key, item version, entry count, body) of every item in every leaf the tree reaches."""
-        stack, seen, nodes, count = [(self.sb["root_block"], 0)], set(), 0, 0
+        """(key, item version, entry count, body, volume offset of the body, whether its key is between those the nodes
+        above give its leaf) of every item in every leaf the tree reaches. Linux finds an item by those keys, so one
+        outside them is there no more to it: a tree half written, as on a volume taken while in use, has some."""
+        root = self.sb["root_block"]
+        if self._replayed and self.sb["offset"] % self.block_size == 0:
+            root, = struct.unpack_from("<I", self.block(self.sb["offset"] // self.block_size), 8)
+        stack, seen, nodes, count = [(root, 0, None, None)], set(), 0, 0
         bs = self.block_size
         while stack:
-            number, depth = stack.pop()
+            number, depth, low, high = stack.pop()
             if number in seen or depth > MAX_DEPTH:
                 continue
             seen.add(number)
+            self.tree_nodes = seen
             nodes += 1
             if nodes > MAX_NODES:
                 self.problems.append(f"more than {MAX_NODES} tree nodes: the rest are not read")
@@ -172,7 +218,11 @@ class ReiserFS:
                     continue
                 at = 24 + 16 * nr
                 children = [struct.unpack_from("<I", node, at + 8 * i)[0] for i in range(nr + 1)]
-                stack.extend((child, depth + 1) for child in reversed(children))
+                keys = [low, *(_node_key(node, 24 + 16 * i) for i in range(nr)), high]
+                for i in range(1, nr + 1):          # never wider than the node itself is given
+                    if low and keys[i] < low or high and keys[i] > high:
+                        keys[i] = low if low and keys[i] < low else high
+                stack.extend((children[i], depth + 1, keys[i], keys[i + 1]) for i in reversed(range(nr + 1)))
                 continue
             if level != 1:
                 self.problems.append(f"tree node {number}: level {level} is not a node's")
@@ -182,7 +232,18 @@ class ReiserFS:
                 if count > MAX_ITEMS:
                     self.problems.append(f"more than {MAX_ITEMS} items: the rest are not read")
                     return
-                yield item
+                yield *item, not (low and item[0] < low or high and item[0] >= high)
+
+    def _is_node(self, raw: bytes) -> bool:
+        """Whether `raw` is a whole tree node: a leaf whose every item is inside it, or an internal node whose every child
+        is a block of the volume. (With data=journal the journal holds copies of file data too.)"""
+        level, nr = struct.unpack_from("<2H", raw, 0)
+        if level == 1:
+            return nr > 0 and sum(1 for _ in self._leaf_items(raw, 0, None)) == nr
+        if not 1 < level <= MAX_DEPTH or not nr or 24 + 16 * nr + 8 * (nr + 1) > len(raw):
+            return False
+        return all(0 < struct.unpack_from("<I", raw, 24 + 16 * nr + 8 * i)[0] < self.sb["block_count"]
+                   for i in range(nr + 1))
 
     def _leaf_items(self, node: bytes, number: int, problems: list | None):
         """(key, v2, entry count or free space, body, volume offset of the body) of each item of leaf `node`, which
@@ -208,9 +269,12 @@ class ReiserFS:
 
     def _gather(self):
         stats, dirs, data = {}, {}, {}
-        for (dir_id, objectid, offset, kind), v2, count, body, where in self.items():
+        astray = []
+        for (dir_id, objectid, offset, kind), v2, count, body, where, placed in self.items():
             obj = (dir_id, objectid)
-            if kind == TYPE_STAT:
+            if not placed:
+                astray.append((obj, offset, kind, v2, count, body, where))
+            elif kind == TYPE_STAT:
                 stats.setdefault(obj, (v2, body))
             elif kind == TYPE_DIRECTORY:
                 dirs.setdefault(obj, []).extend(
@@ -219,6 +283,22 @@ class ReiserFS:
                 pieces = data.setdefault(obj, [])
                 if len(pieces) < MAX_FILE_RUNS:
                     pieces.append((offset, kind, body, where))
+        # items out of place: only what the tree has nothing else of
+        had = {TYPE_STAT: set(stats), TYPE_DIRECTORY: set(dirs), TYPE_DIRECT: set(data)}
+        used = 0
+        for obj, offset, kind, v2, count, body, where in astray:
+            if obj in had.get(TYPE_DIRECT if kind == TYPE_INDIRECT else kind, (obj,)):
+                continue
+            used += 1
+            if kind == TYPE_STAT:
+                stats.setdefault(obj, (v2, body))
+            elif kind == TYPE_DIRECTORY:
+                dirs.setdefault(obj, []).extend(self._entries_of(body, count, f"directory {obj[0]}/{obj[1]}"))
+            elif len(pieces := data.setdefault(obj, [])) < MAX_FILE_RUNS:
+                pieces.append((offset, kind, body, where))
+        if astray:
+            self.problems.append(f"{len(astray)} item(s) lie in leaves where the tree's keys do not lead to them (a tree "
+                                 f"half written, or damaged): {used} used, as nothing else is there of their objects")
         return stats, dirs, data
 
     def _entries_of(self, body: bytes, count: int, where: str | None = None):
@@ -278,6 +358,7 @@ class ReiserFS:
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
+        self._find_pending()
         stats, dirs, data = self._gather()
         self._data = data
         out: list[Entry] = []
@@ -323,7 +404,7 @@ class ReiserFS:
                         link = None
                         if kind == "symlink":
                             try:
-                                link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
+                                link = self._read(child, entry.size, 4096).decode("utf-8", "backslashreplace")
                             except ReiserError as exc:
                                 self.problems.append(f"{child_path}: link target not read: {exc}")
                         shared[child] = self._runs(child, entry.size), link
@@ -351,11 +432,17 @@ class ReiserFS:
 
     def _pieces(self, obj, size: int, items=None):
         """(file offset, length, volume offset or None for a hole, bytes for a direct item) in file order; `items`:
-        (key offset, type, body, where) of the object's data items, when not the live tree's."""
+        (key offset, type, body, where) of the object's data items, when not the live tree's: these are of several
+        times, the newest first, and an older one gives only what no newer one does."""
         out = []
         bs = self.block_size
-        for offset, kind, body, where in sorted(self._data.get(obj, []) if items is None else items,
-                                                key=lambda p: p[0]):
+        if items is not None:
+            spans = [(i[0] - 1, min(size, i[0] - 1 + (len(i[2]) if i[1] == TYPE_DIRECT else len(i[2]) // 4 * bs)))
+                     for i in items]
+            for n, lo, hi in _first_of(spans):
+                out.extend(self._item_part(items[n], lo, hi))
+            return out
+        for offset, kind, body, where in sorted(self._data.get(obj, []), key=lambda p: p[0]):
             start = offset - 1                  # key offsets start at 1
             if kind == TYPE_DIRECT:
                 out.append((start, min(len(body), max(0, size - start)), None, body))
@@ -367,6 +454,20 @@ class ReiserFS:
                     break
                 out.append((here, min(bs, size - here), number * bs if number else None, None))
         return out
+
+    def _item_part(self, item, lo: int, hi: int):
+        """The pieces, as _pieces gives them, of the part [lo, hi) of the file that one data item holds."""
+        offset, kind, body, _where = item
+        bs, start = self.block_size, offset - 1
+        if kind == TYPE_DIRECT:
+            yield lo, hi - lo, None, body[lo - start:hi - start]
+            return
+        while lo < hi:
+            n, into = divmod(lo - start, bs)
+            number, = struct.unpack_from("<I", body, 4 * n)
+            length = min(bs - into, hi - lo)
+            yield lo, length, number * bs + into if number else None, None
+            lo += length
 
     def _runs(self, obj, size: int) -> list[tuple[int, int]]:
         runs: list[list[int]] = []
@@ -470,33 +571,84 @@ class ReiserFS:
                 except ReiserError:
                     continue
 
+    def _find_pending(self):
+        """Fills `pending` from the journal's transactions that Linux would replay when it mounts the volume: from where
+        the journal's header (the block after its last) says, each with the next ID and of the newest mount. Those whose
+        blocks are in place already change nothing, and are not said."""
+        bs, start, size = self.block_size, self.sb["journal_block"], self.sb["journal_size"]
+        if self.sb["journal_device"] or not 0 < size < self.sb["block_count"] - start:
+            return
+        half, found, count = (bs - 24) // 4, {}, 0
+        try:
+            last, offset, mount = struct.unpack_from("<3I", self.block(start + size), 0)
+            offset, trans = (offset, last + 1) if last and offset < size else (0, None)     # none was put in place yet
+            left = size
+            while left > 0:
+                desc = self.block(start + offset)
+                number, length, mounted = struct.unpack_from("<3I", desc, 0)
+                if desc[bs - 12:bs - 4] != b"ReIsErLB" or trans not in (None, number) or trans and mounted != mount or \
+                        not 0 < length <= min(2 * half, size - 2):
+                    break
+                commit = self.block(start + (offset + 1 + length) % size)
+                if struct.unpack_from("<II", commit, 0) != (number, length):
+                    break
+                for i in range(length):
+                    real, = struct.unpack_from("<I", desc if i < half else commit, 12 + 4 * i if i < half else
+                                               8 + 4 * (i - half))
+                    found[real] = start + (offset + 1 + i) % size
+                count, trans, mount = count + 1, number + 1, mounted
+                offset, left = (offset + length + 2) % size, left - length - 2
+            self.pending = {real: held for real, held in found.items()
+                            if real < self.sb["block_count"] and self.block(real) != self.block(held)}
+        except ReiserError as exc:
+            self.problems.append(f"the journal's transactions not checked for ones to replay ({exc})")
+        if self.pending:
+            self.problems.append(
+                f"the journal holds changes of {len(self.pending)} block(s), in its last {count} transaction(s), that are "
+                f"not in place yet: Linux puts them there when it mounts the volume. Listed as the volume has it now, so "
+                f"files changed last may be missing or as they were (reiserfs-deleted reads the journal)")
+
     def history(self, log=lambda m: None) -> list[dict]:
         """Objects whose stat data the journal's copies of leaves, or leaves left in free space, hold and the live
         tree does not: deleted files and folders, each from its newest copy (the journal's before free space's), with
-        the name and folder a directory entry there gave it, and the data its items there name."""
+        the name and folder a directory entry there gave it, and the data its items there name. "blocks": the runs of
+        blocks its indirect items name, (first, count, the item's transaction or -1 for free space). `self.node_copies`
+        is then (transaction or -1, block) of the copies of tree nodes seen: what those blocks held at that time."""
         live = {e.ref: e for e in self.entries()}
         live[self.root_entry.ref] = self.root_entry
         noted, self.problems = self.problems, []        # entries() has said what is wrong in the live tree
+        nodes, coming = set(), {}
         try:
             stats, _, _ = self._gather()
+            nodes = self.tree_nodes
+            if self.pending:
+                self._replayed = True
+                coming, _, _ = self._gather()
         finally:
+            self.tree_nodes, self._replayed = nodes, False
             self.problems = noted
-        found: dict = {}            # obj -> (trans, v2, body, journal block, real block)
-        named: dict = {}            # obj -> (trans, parent obj, name)
-        items: dict = {}            # obj -> {key offset: (trans, type, body, where)}
+        # `rank`: (transaction, 0), or (-1, a time) of free space, whose leaves tell no other order than their times
+        found: dict = {}            # obj -> (rank, v2, body, journal block, real block)
+        named: dict = {}            # obj -> (rank, parent obj, name)
+        items: dict = {}            # obj -> {key offset: (rank, type, body, where)}
         leaves = read = 0
         full = False
+        self.node_copies: list[tuple[int, int]] = []
         def sources():                  # the journal's copies first; then leaves left in free space, ranked below
             for trans, real, where, raw in self.journal_copies():
                 yield trans, real, where, raw
             for block, raw in self.free_leaves(log):
                 yield -1, block, None, raw
         for trans, real, where, raw in sources():
+            if len(self.node_copies) < MAX_NODES and self._is_node(raw):
+                self.node_copies.append((trans, real))
             level, nr = struct.unpack_from("<2H", raw, 0)
             if level != 1 or not nr:
                 continue
             leaves += 1
             here = where if where is not None else real      # the block these bytes were read from
+            rank = trans, 0 if trans >= 0 else max((self._stat(v2, body).get("ctime", 0) for key, v2, _, body, _ in
+                                                    self._leaf_items(raw, here, None) if key[3] == TYPE_STAT), default=0)
             for (dir_id, objectid, offset, kind), v2, count, body, at in self._leaf_items(raw, here, None):
                 read += 1
                 if read > MAX_ITEMS or len(found) + len(named) + len(items) > 3 * MAX_HISTORY_OBJECTS:
@@ -504,19 +656,20 @@ class ReiserFS:
                     break
                 obj = (dir_id, objectid)
                 if kind == TYPE_STAT and obj not in stats:
-                    if obj not in found or trans > found[obj][0]:
-                        found[obj] = (trans, v2, body, where, real)
+                    own = rank if trans >= 0 else (-1, self._stat(v2, body).get("ctime", 0))
+                    if obj not in found or own > found[obj][0]:
+                        found[obj] = (own, v2, body, where, real)
                 elif kind == TYPE_DIRECTORY:
                     for name, child, _odd in self._entries_of(body, count):
                         if child not in stats and name not in (b"", b".", b"..") and (
-                                child not in named or trans > named[child][0]):
-                            named[child] = (trans, obj, name)
+                                child not in named or rank > named[child][0]):
+                            named[child] = (rank, obj, name)
                 elif kind in (TYPE_INDIRECT, TYPE_DIRECT) and obj not in stats:
                     held = items.setdefault(obj, {})
-                    if (offset not in held or trans > held[offset][0]) and len(held) < MAX_FILE_RUNS:
+                    if (offset not in held or rank > held[offset][0]) and len(held) < MAX_FILE_RUNS:
                         # the item's own place, as the leaf gives it: raw.index(body) found the first bytes like it,
                         # another item's when two were alike (the engineering review's D-516)
-                        held[offset] = (trans, kind, body, at if kind == TYPE_DIRECT else None)
+                        held[offset] = (rank, kind, body, at if kind == TYPE_DIRECT else None)
             if full:
                 self.problems.append(f"the journal's copies hold more than this keeps ({MAX_ITEMS} items, "
                                      f"{MAX_HISTORY_OBJECTS} objects): the rest are not read")
@@ -524,7 +677,7 @@ class ReiserFS:
         log(f"{leaves} leaves (the journal's copies, and stale ones in free space); {len(found)} object(s) not in the "
             f"live tree")
         out = []
-        for obj, (trans, v2, body, where, real) in found.items():
+        for obj, ((trans, _), v2, body, where, real) in found.items():
             info = self._stat(v2, body)
             name_trans, parent, name = named.get(obj, (None, None, None))
             text = (escape_component(name.decode("utf-8", "surrogateescape").encode("utf-8", "surrogateescape")
@@ -532,10 +685,27 @@ class ReiserFS:
             parent_entry = live.get(parent[0] << 32 | parent[1]) if parent else None
             out.append({"object": obj, "stat": info, "transaction": trans if trans >= 0 else None,
                         "journal_block": where, "leaf": real, "name": text, "parent": parent,
-                        "found_in": "journal" if where is not None else "free space",
+                        "found_in": "journal, not replayed yet: not deleted" if obj in coming else
+                        "journal" if where is not None else "free space",
                         "parent_path": parent_entry.path if parent_entry is not None else None,
-                        "items": [(o, k, b, w) for o, (_, k, b, w) in items.get(obj, {}).items()]})
+                        "blocks": self._blocks_named(items.get(obj, {})),
+                        "items": [(o, k, b, w) for o, (_, k, b, w) in
+                                  sorted(items.get(obj, {}).items(), key=lambda i: i[1][0], reverse=True)]})
         out.sort(key=lambda f: (f["parent_path"] or "~", f["name"] or "", -(f["transaction"] or -1)))
+        return out
+
+    def _blocks_named(self, held: dict) -> list[tuple[int, int, int]]:
+        out: list = []
+        for (trans, _), kind, body, _ in held.values():
+            if kind != TYPE_INDIRECT:
+                continue
+            for number, in struct.iter_unpack("<I", body[:len(body) & ~3]):
+                if not 0 < number < self.sb["block_count"]:
+                    continue
+                if out and out[-1][2] == trans and out[-1][0] + out[-1][1] == number:
+                    out[-1] = (out[-1][0], out[-1][1] + 1, trans)
+                else:
+                    out.append((number, 1, trans))
         return out
 
     def open(self, entry: Entry):

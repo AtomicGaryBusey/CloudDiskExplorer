@@ -81,7 +81,7 @@ def test_xfs_times_before_1970_and_no_birth_time_in_version_4(differences, name)
     assert of(differences(name), "mtime", "atime", "ctime", "btime", "btime only in cdexp") == []
 
 
-@pytest.mark.parametrize("name", ["ext4", "xfs-v4", "xfs-v5"])
+@pytest.mark.parametrize("name", ["ext4", "xfs-v4", "xfs-v5", "f2fs", "reiserfs", "erofs"])
 def test_link_target_not_utf_8_is_written_as_names_are(differences, name):
     """A name's byte E9 is shown as \\xe9; a link's target had \\uDCE9, so it did not match the name it leads to."""
     assert of(differences(name), "link target") == []
@@ -484,3 +484,324 @@ def test_xfs_deleted_file_longer_than_its_extents_is_said(analysis):
     said = {r["names"]: r["note"] or "" for r in rows}
     assert "gives 50000 bytes, more than these extents reach" in said["/d/grown"]
     assert not any("more than these extents reach" in note for name, note in said.items() if name != "/d/grown")
+
+
+def line(name, size):
+    """What recipes.py's text() writes."""
+    said = f"{name} ".encode()
+    return (said * (size // len(said) + 1))[:size]
+
+
+def test_reiserfs_deleted_says_whose_blocks_were_written_again_by_a_file_deleted_too(analysis):
+    """"b" was written in the blocks of "a2" and deleted: "a2" was given with the bytes of "b" and nothing said."""
+    rows = {r["name"]: r for r in analysis("reiserfs-reused", "reiserfs-deleted")[0]}
+    assert rows["b"]["sha256"] == hashlib.sha256(b"B" * 53_248).hexdigest() and rows["b"]["reused_by"] is None
+    assert rows["a2"]["sha256"] == hashlib.sha256(b"B" * 40_960).hexdigest() and rows["a2"]["live_overlap"] is False
+    assert rows["a2"]["reused_by"] == f"object {rows['b']['object']} (b), deleted too"
+
+
+def test_f2fs_deleted_says_whose_blocks_were_written_again(analysis):
+    """49 files written round a small volume's log, each deleted: 39 were given with the bytes of a later one."""
+    rows = analysis("f2fs-reused", "f2fs-deleted")[0]
+    sizes = {"o": 1 << 20, "n": 1 << 20, "l": 300_000}
+    whole = {r["name"]: r["sha256"] == hashlib.sha256(line(r["name"], sizes[r["name"][0]])).hexdigest() for r in rows}
+    assert len(rows) == 49 and sum(whole.values()) == 10
+    assert whole == {r["name"]: r["reused_by"] is None for r in rows}
+    said = {r["name"]: r["reused_by"] for r in rows}
+    nodes = {r["name"]: r["node_id"] for r in rows}
+    assert said["old2"] == said["new2"] == f"node {nodes['new38']} (new38, deleted too)"
+
+
+def f2fs(name):
+    from cdexp.f2fs import F2fsFS
+
+    data = bytearray(lzma.decompress((FIXTURES / f"kernel-{name}.img.xz").read_bytes()))
+    return data, F2fsFS(io.BytesIO(data))
+
+
+def test_f2fs_block_owners_from_the_summaries_and_the_checkpoint():
+    data, fs = f2fs("f2fs-reused")
+    found = {f["name"]: f for f in fs.history()}
+    last = found["last"]
+    held = struct.unpack_from("<74I", last["inode"]["raw"], last["inode"]["first"])
+    assert [fs.block_owner(b) for b in held] == [(last["nid"], i) for i in range(74)]
+    assert fs.block_owner(last["block"]) == "node"
+    assert fs.block_owner(0) is None and fs.block_owner(fs.sb["block_count"] + 5) is None
+    # a summary of zeros, or one past the volume's end, says nothing
+    segment = (struct.unpack_from("<I", found["old7"]["inode"]["raw"], found["old7"]["inode"]["first"])[0]
+               - fs.sb["main_blkaddr"]) // 512
+    at = (fs.sb["ssa_blkaddr"] + segment) * 4096
+    data[at:at + 4096] = bytes(4096)
+    _, blank = f2fs("f2fs-reused")
+    blank.fh = io.BytesIO(data)
+    assert blank.block_owner(fs.sb["main_blkaddr"] + segment * 512) is None
+    blank.sb = {**blank.sb, "ssa_blkaddr": fs.sb["block_count"]}
+    blank._summaries.clear()
+    assert blank.block_owner(fs.sb["main_blkaddr"] + segment * 512) is None
+
+
+def test_f2fs_files_that_had_one_inode_number_after_the_other_are_told_apart():
+    """The summaries know node numbers only: blocks that two found files of one number both name are the later one's."""
+    _, fs = f2fs("f2fs-reused")
+    first = next(f for f in fs.history() if f["name"] == "last")
+    second = {**first, "name": "later", "cp_version": first["cp_version"] + 1,
+              "inode": {**first["inode"], "generation": first["inode"]["generation"] + 1}}
+    key = (first["nid"], first["inode"]["generation"])
+    assert fs.later_with_its_number([first, second]) == {key: second}
+    assert fs.later_with_its_number([first]) == {}
+
+
+def test_a_reiserfs_journal_copy_counts_as_a_node_only_when_it_is_one():
+    from cdexp.reiserfs import ReiserFS
+
+    fs = ReiserFS(io.BytesIO(lzma.decompress((FIXTURES / "kernel-reiserfs-reused.img.xz").read_bytes())))
+    fs.history()
+    root = fs.block(fs.sb["root_block"])
+    assert fs._is_node(root) and fs.node_copies and fs.tree_nodes
+    assert not fs._is_node(b"A" * 4096) and not fs._is_node(bytes(4096))
+    assert not fs._is_node(struct.pack("<3H", 2, 3, 0) + bytes(4090))       # children of block 0
+    assert not fs._is_node(struct.pack("<3H", 1, 100, 0) + b"\xff" * 4090)  # items outside it
+
+
+def test_a_large_compressed_f2fs_file_is_read_as_linux_reads_it(differences):
+    """A compressed file's nodes keep whole clusters of addresses (1016 of 1018, by fours): past the inode's own every
+    cluster was put together from its neighbours' blocks too, and the wrong bytes were given with no warning."""
+    assert of(differences("f2fs-compressed"), "contents", "contents not read") == []
+
+
+def test_f2fs_addresses_of_a_compressed_file_by_cluster_size():
+    """Those of an indirect node are node numbers, all 1018 of them used; an inode of fewer than a cluster has none."""
+    _, fs = f2fs("f2fs-compressed")
+    entry = next(e for e in fs.entries() if e.name == "big.txt")
+    raw = bytearray(fs.node(entry.ref))
+    here = {}
+    for log_cluster in (2, 4, 8, 1, 9, 255):        # the last three: not a cluster F2FS has
+        struct.pack_into("<B", raw, 360 + 33, log_cluster)
+        ino = fs.parse_inode(entry.ref, bytes(raw))
+        here[log_cluster] = ino["addrs"], ino["addrs_per_block"]
+        assert ino["inline_size"] == fs.inode(entry.ref)["inline_size"]
+    whole = here[1][0]
+    assert here == {2: (whole // 4 * 4, 1016), 4: (whole // 16 * 16, 1008), 8: (whole // 256 * 256, 768),
+                    1: (whole, 1018), 9: (whole, 1018), 255: (whole, 1018)}
+    struct.pack_into("<B", raw, 360 + 33, 2)
+    nodes = []
+    fs._node_addresses = lambda nid, depth, count, owner, seen, per_block: nodes.append((depth, count, per_block)) or []
+    ino = fs.parse_inode(entry.ref, bytes(raw))
+    list(fs._addresses(ino, ino["addrs"] + 2 * 1016 + 2 * 1016 * 1018 + 8))
+    assert nodes == [(0, 1016, 1016)] * 2 + [(1, 1016 * 1018, 1016)] * 2 + [(2, 8, 1016)]
+
+
+def test_f2fs_deleted_gives_a_files_last_state(analysis):
+    """Eight files each written eight times and deleted. The footer's checkpoint version has the checkpoint's CRC in its
+    high 32 bits: compared whole, any of the eight states came first (the fourth, 24,000 bytes of 48,000)."""
+    rows = {r["name"]: r for r in analysis("f2fs-copies", "f2fs-deleted")[0]}
+    assert sorted(rows) == list("abcdefgh")
+    assert {n: (r["size"], r["sha256"]) for n, r in rows.items()} == {
+        n: (48_000, hashlib.sha256(line(f"{n}8", 48_000)).hexdigest()) for n in "abcdefgh"}
+
+
+def test_f2fs_copies_of_one_checkpoint_version_go_by_the_logs_order():
+    from cdexp.f2fs import F2fsFS
+
+    last = F2fsFS._last_written
+    assert last({3: 1600, 9: 4700}, 5, {(5, 3): 9}) == 4700
+    assert last({3: 1600, 9: 4700}, 5, {(5, 9): 3}) == 1600                 # the log went on to a lower segment
+    assert last({3: 1600, 9: 4700}, 5, {(5, 9): 6, (5, 6): 3}) == 1600      # through another
+    assert last({3: 1600, 9: 4700}, 5, {(4, 9): 3}) == 4700                 # another version's way says nothing
+    assert last({3: 1600, 9: 4700}, 5, {(5, 9): 3, (5, 3): 9}) in (1600, 4700)      # a loop ends
+    assert last({1: 600, 2: 1100, 3: 1600}, 5, {(5, n): n + 1 for n in range(4, 9999)} | {(5, 3): 1, (5, 1): 2}) == 1100
+
+
+def test_f2fs_two_copies_of_one_version_in_one_segment():
+    """The later of them is the higher: here the last copy of "a" is given the version of the one before it."""
+    data, fs = f2fs("f2fs-copies")
+    found = next(f for f in fs.history() if f["name"] == "a")
+    older = [at for at in range(fs.sb["main_blkaddr"] * 4096, len(data), 4096)
+             if struct.unpack_from("<II", data, at + 4072) == (found["nid"],) * 2 and at != found["block"] * 4096]
+    for at in older:
+        data[at + 4084:at + 4092] = data[found["block"] * 4096 + 4084:found["block"] * 4096 + 4092]
+    again = next(f for f in fs.history() if f["name"] == "a")
+    assert len(older) >= 2 and again["block"] == max(found["block"], *(at // 4096 for at in older))
+
+
+def test_f2fs_times_before_1970_and_in_its_first_second(differences):
+    """Seconds were read as unsigned (a time before 1970 came out in the year 584 billion), and 0 seconds with some
+    nanoseconds as no time."""
+    assert of(differences("f2fs"), "mtime", "atime", "ctime", "btime", "no mtime", "no atime") == []
+
+
+def test_f2fs_with_a_large_nat_bitmap_opens(differences):
+    """mkfs.f2fs -i: the checkpoint's checksum is before the bitmap and covers it too. Such a volume was not opened."""
+    assert differences("f2fs-large-nat") == []
+
+
+def test_f2fs_checkpoint_checksum_covers_the_bytes_after_it():
+    from cdexp.f2fs import _checkpoint_sound
+
+    _, fs = f2fs("f2fs-large-nat")
+    raw = bytearray(fs.block(fs.cp["start"]))
+    at, = struct.unpack_from("<I", raw, 164)
+    assert at == 192 and _checkpoint_sound(raw)
+    for byte in (0, 100, 193, 300, 4095):
+        assert not _checkpoint_sound(raw[:byte] + bytes([raw[byte] ^ 1]) + raw[byte + 1:]), byte
+    for bad in (0, 191, 4093, 0xFFFFFFFF):
+        struct.pack_into("<I", raw, 164, bad)
+        assert not _checkpoint_sound(raw)
+
+
+def test_f2fs_files_synced_after_the_checkpoint_are_said_and_not_called_deleted(differences, analysis):
+    """Linux puts them in place when it mounts the volume. Nothing said so, and f2fs-deleted called a new one deleted."""
+    assert differences("f2fs-synced") == []
+    _, fs = f2fs("f2fs-synced")
+    assert sorted(name for name, _ in fs.synced_after.values()) == ["after", "changed"]
+    said, = [p for p in fs.problems if "synced after the last checkpoint" in p]
+    assert "2 file(s)" in said and "after" in said and "changed" in said
+    rows = {r["name"]: r for r in analysis("f2fs-synced", "f2fs-deleted")[0]}
+    assert {n: r["state"] for n, r in rows.items()} == dict.fromkeys(
+        ("after", "changed"), "not deleted: synced after the last checkpoint")
+    assert rows["after"]["sha256"] == hashlib.sha256(line("after", 5000)).hexdigest()
+    assert rows["changed"]["sha256"] == hashlib.sha256(b"two and more").hexdigest()
+
+
+def test_f2fs_log_after_the_checkpoint_is_followed_only_while_it_is_the_checkpoints():
+    """From block to block, each of the checkpoint's version and CRC, and no block twice."""
+    from cdexp.f2fs import F2fsFS
+
+    data, fs = f2fs("f2fs-synced")
+    after = next(f for f in fs.history() if f["name"] == "after")["block"] * 4096
+    for at, form, value in ((after + 4084, "<I", 99), (after + 4088, "<I", 99), (after + 4080, "<I", 0)):
+        changed = bytearray(data)       # another version, another CRC, no fsync
+        struct.pack_into(form, changed, at, value)
+        names = [name for name, _ in F2fsFS(io.BytesIO(changed)).synced_after.values()]
+        assert "after" not in names, at
+    for onward in (after // 4096, 0, 0xFFFFFFFF):           # itself, a block of no log, one outside the volume
+        changed = bytearray(data)
+        struct.pack_into("<I", changed, after + 4092, onward)
+        assert "after" in [name for name, _ in F2fsFS(io.BytesIO(changed)).synced_after.values()]
+
+
+def test_reiserfs_deleted_does_not_mix_a_files_items_of_different_times(analysis):
+    """40 small files whose items the tree split and joined again as others came and went: for three of them a part of an
+    older split was laid over the newest item, and more bytes were said to be named than the file has."""
+    rows = {r["name"]: r for r in analysis("reiserfs-moved", "reiserfs-deleted")[0]}
+    size = {f"{n:02}": 1000 + 90 * n for n in range(40)}
+    assert {n: (r["size"], r["sha256"]) for n, r in rows.items()} == {
+        n: (z, hashlib.sha256(line(f"small{int(n)}", z)).hexdigest()) for n, z in size.items()}
+    assert {n: r["data"] for n, r in rows.items()} == {
+        n: f"{z} of {z} bytes named by the logged items" for n, z in size.items()}
+
+
+def test_reiserfs_newer_items_come_first_and_older_ones_fill_what_they_leave():
+    import random
+
+    from cdexp.reiserfs import TYPE_DIRECT, TYPE_INDIRECT, ReiserFS, _first_of
+
+    assert _first_of([]) == [] and _first_of([(5, 5), (-3, 4), (9, 2)]) == []
+    assert _first_of([(10, 20), (0, 30), (25, 40)]) == [(1, 0, 10), (0, 10, 20), (1, 20, 30), (2, 30, 40)]
+    chance = random.Random(3)
+    for _ in range(200):
+        spans = [(lo := chance.randrange(40), lo + chance.randrange(1, 20)) for _ in range(chance.randrange(1, 9))]
+        want = {at: min(n for n, (lo, hi) in enumerate(spans) if lo <= at < hi) for at in range(60)
+                if any(lo <= at < hi for lo, hi in spans)}
+        got = _first_of(spans)
+        assert {at: n for n, lo, hi in got for at in range(lo, hi)} == want
+        assert sum(hi - lo for _, lo, hi in got) == len(want) and got == sorted(got, key=lambda p: p[1])
+    fs = object.__new__(ReiserFS)
+    fs.block_size = 4096
+    newer = (4097, TYPE_DIRECT, b"tail" * 25, None)
+    older = (1, TYPE_INDIRECT, struct.pack("<3I", 7, 8, 0), None)
+    assert fs._pieces((2, 9), 12_000, [newer, older]) == [
+        (0, 4096, 7 * 4096, None), (4096, 100, None, b"tail" * 25), (4196, 3996, 8 * 4096 + 100, None),
+        (8192, 3808, None, None)]
+    assert fs._pieces((2, 9), 4, [newer, older]) == [(0, 4, 7 * 4096, None)]
+    assert fs._pieces((2, 9), 9000, [(0, TYPE_DIRECT, b"x", None), (1 << 60, TYPE_DIRECT, b"x", None),
+                                     (1, TYPE_INDIRECT, b"\1\2", None)]) == []
+
+
+def reiserfs(name):
+    from cdexp.reiserfs import ReiserFS
+
+    data = bytearray(lzma.decompress((FIXTURES / f"kernel-{name}.img.xz").read_bytes()))
+    return data, ReiserFS(io.BytesIO(data))
+
+
+def test_reiserfs_files_only_in_a_journal_to_replay_are_said_and_not_called_deleted(differences, analysis):
+    """Taken while mounted. Nothing said that Linux shows other files, and reiserfs-deleted called the new ones deleted."""
+    assert differences("reiserfs-cut") == []            # as Linux shows it with no replay
+    _, fs = reiserfs("reiserfs-cut")
+    assert {"/before", "/gone"} == {e.path for e in fs.entries() if "reiserfs_priv" not in e.path}
+    said, = [p for p in fs.problems if "not in place yet" in p]
+    assert f"{len(fs.pending)} block(s)" in said
+    rows = {r["name"]: r for r in analysis("reiserfs-cut", "reiserfs-deleted")[0]}
+    assert {rows[n]["found_in"] for n in ("after", "small")} == {"journal, not replayed yet: not deleted"}
+    assert rows["after"]["sha256"] == hashlib.sha256(line("after", 5000)).hexdigest()
+
+
+@pytest.mark.parametrize("name", ["reiserfs", "reiserfs-moved", "reiserfs-reused"])
+def test_a_reiserfs_unmounted_has_nothing_to_replay(name):
+    _, fs = reiserfs(name)
+    fs.entries()
+    assert fs.pending == {} and fs.problems == []
+
+
+def test_reiserfs_journal_is_followed_only_while_its_transactions_go_on():
+    data, fs = reiserfs("reiserfs-cut")
+    fs.entries()
+    whole = len(fs.pending)
+    header = (fs.sb["journal_block"] + fs.sb["journal_size"]) * 4096
+    last, offset, mount = struct.unpack_from("<3I", data, header)
+    first = (fs.sb["journal_block"] + offset) * 4096
+    length, = struct.unpack_from("<I", data, first + 4)
+    assert whole and last and struct.unpack_from("<I", data, first)[0] == last + 1
+
+    def pending(*changes):
+        from cdexp.reiserfs import ReiserFS
+
+        changed = bytearray(data)
+        for at, value in changes:
+            struct.pack_into("<I", changed, at, value)
+        other = ReiserFS(io.BytesIO(changed))
+        other.entries()
+        other.history()
+        return len(other.pending)
+    for what in ((first, last + 9), (first + 4, 0), (first + 4, 0xFFFFFFFF), (first + 8, mount + 1),
+                 (first + 4096 * (length + 1), 7), (header, last + 1), (header + 8, mount + 1)):
+        assert pending(what) == 0, what
+    assert pending((first + 12, 0xFFFFFFFF)) <= whole           # a block outside the volume
+    assert pending((header, 0), (header + 4, 0), (header + 8, 0)) >= 0
+
+
+def test_erofs_times_before_1970(differences):
+    """Seconds were read as unsigned: a time before 1970 came out in the year 584 billion."""
+    assert of(differences("erofs"), "mtime", "ctime", "btime", "no mtime") == []
+
+
+@pytest.mark.parametrize("name", ["erofs-512-deflate", "erofs-1k-lz4", "erofs-2k-lz4"])
+def test_erofs_compressed_files_on_blocks_below_4_kib(differences, name):
+    """Logical clusters are counted in blocks, not in 4 KiB: every such file was refused."""
+    assert of(differences(name), "contents", "contents not read", "size") == []
+
+
+def test_erofs_damaged_cluster_sizes_are_refused_or_read_never_more():
+    """The map header's cluster bits changed: another size, or an error of this reader's."""
+    from cdexp.erofs import COMPRESSED_FULL, ErofsError, ErofsFS
+
+    data = bytearray(lzma.decompress((FIXTURES / "kernel-erofs-1k-lz4.img.xz").read_bytes()))
+    fs = ErofsFS(io.BytesIO(data))
+    entry = next(e for e in fs.entries() if e.name == "a")
+    ino = fs.inode(entry.ref)
+    assert ino["layout"] == COMPRESSED_FULL
+    header = -(-ino["tail_at"] // 8) * 8
+    assert fs.read_all(ino) == b"".join(b"line %07d\n" % n for n in range(180_000 // 13 + 1))[:180_000]
+    for bits in range(1, 8):
+        data[header + 7] = data[header + 7] & 0xF8 | bits
+        try:
+            got = fs.read_all(ino)
+        except ErofsError:
+            continue
+        assert len(got) == 180_000
+
+
+def test_jffs2_folder_times(differences):
+    """A name made or removed writes no inode node: the folder's times are in the entry."""
+    assert of(differences("jffs2"), "mtime", "ctime", "atime", "contents", "not opened") == []

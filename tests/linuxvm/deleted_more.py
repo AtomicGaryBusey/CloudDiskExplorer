@@ -19,7 +19,7 @@ def f2fs_rows(session):
         item = found[row["node_id"], row["inode_block"]]
         pieces, notes = fs.history_pieces(item)
         held = re.match(r"(\d+) of (\d+) bytes", row["data"] or "")
-        warned = bool(notes) or bool(row["live_overlap"]) or bool(held) and held[1] != held[2]
+        warned = bool(notes) or bool(row["live_overlap"] or row.get("reused_by")) or bool(held) and held[1] != held[2]
         yield {"ino": row["node_id"], "created": row["created"], "row": row, "warned": warned, "said": row["data"],
                "data": b"".join(fs.read_pieces(pieces, row["size"])) if row["size"] and pieces else None,
                "times": {"mtime": row["modified"], "atime": row["accessed"], "btime": row["created"]}, "unit": 1}
@@ -32,7 +32,9 @@ def reiserfs_rows(session):
     fs = session.volume.fs
     found = {"/".join(map(str, i["object"])): i for i in fs.history()}
     for row in c.analysis("reiserfs-deleted", session)[0]:
-        item, data, warned = found[row["object"]], None, bool(row["live_overlap"])
+        if row["found_in"].endswith("not deleted"):
+            continue
+        item, data, warned = found[row["object"]], None, bool(row["live_overlap"] or row.get("reused_by"))
         if row["size"]:
             pieces = fs._pieces(item["object"], row["size"], item["items"])
             data = b"".join(_read_pieces(fs.fh, pieces, row["size"])) if any(

@@ -115,7 +115,8 @@ KNOWN: list[Limit] = [
           "the carve note: \"fragments out of order are joined wrongly or not at all\"",
           "tests/test_carve.py::test_published_graphic_carving_images"),
     Limit("reiser-f2fs-live-overlap", "reiserfs-deleted, f2fs-deleted", "a deleted file's blocks may be held by a "
-          "live file", "the live_overlap column, and a note",
+          "live file, or have been written again by one deleted since", "the live_overlap and reused_by columns, and a "
+          "note",
           "tests/test_limits_reported.py::test_a_deleted_files_blocks_held_by_a_live_file_are_said"),
     Limit("macos-wifi-unchecked", "network (macOS)", "the remembered Wi-Fi networks' names are checked against "
           "networksetup on a real Mac (macOS 27.2.1); their times, access points, places and private MAC addresses "

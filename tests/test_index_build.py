@@ -184,8 +184,9 @@ def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
     from cdexp import index as I
 
     source = Path(I.__file__).read_text(encoding="utf-8")
-    kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs", "unix": "ext",
-             "folder": "erofs", "apple": "hfs", "optical": "iso9660", "vss": "ntfs"}
+    kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs",
+             "f2fs": "f2fs", "reiserfs": "reiserfs", "erofs": "erofs", "unix": "ext", "folder": "erofs", "apple": "hfs",
+             "optical": "iso9660", "vss": "ntfs"}
     versions = {key: getattr(I, f"{key.upper()}_READER") for key in kinds}
     assert set(re.findall(r'meta\.get\("(\w+)_reader"\)', source)) == set(kinds)
     for key, fs_type in kinds.items():

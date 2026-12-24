@@ -400,7 +400,9 @@ dump with each page's out-of-band bytes after it, as `nanddump --oob` or a chip-
 without them: `volinfo` says the page and out-of-band sizes): JFFS2's nodes resolved
 as the kernel does (the newest version of each name and each byte range), its CRCs checked, and deleted files listed
 from what the flash still holds: a deleted name with the inode it named, read from that inode's nodes (`stat`'s
-`recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names
+`recovered` says which inode, how many nodes, and the deleting entry's version and time; on NOR flash Linux writes no deleting entry but marks
+the nodes as no longer used, so when the file was deleted is not known, and a number Linux may have given to a second
+file is said), a deleted folder's names
 under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
 `(inode N)`; a name deleted while its file lives on (one name of a hard-linked file, a renamed file's old name) is
 listed as a name whose note gives the live file's path; names whose folder nothing on the flash reaches any more are
@@ -408,7 +410,7 @@ listed under `/(inode N)`, not as deleted, since that is not known; extended att
 (`ls -l`'s `[+N streams]`, `stat`'s `stream :NAME`) and read with `cat PATH:NAME`, a deleted file's too, and a value
 since changed or an attribute since removed, which JFFS2 leaves on the flash, is `stat`'s `earlier attribute`
 (the API's `attribute_history`); a deleted file whose nodes garbage collection partly erased says which bytes no node left covers (they read as
-zeros); a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
+zeros), and how many of its versions are in no node left; a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
 deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
 obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
 keeps none; group IDs only to 8 bits; images made to be run in place, whose block pointers say where a block
@@ -5995,7 +5997,7 @@ ReiserFS's journal logs whole blocks, leaves of the tree among them, so a leaf a
 often still there. This reads the journal's committed transactions (a descriptor and a commit block that agree) and
 lists every file and folder whose stat data a logged leaf holds and the live tree does not, from its newest copy:
 its name and folder from a logged directory entry, its times, and the data its logged items name (a direct item's
-bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`). The journal
+bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`, `reused_by`). The journal
 is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
 `object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
 `leaf_block` (the block it was a copy of) in place of `state`, `node_id`, `parent_inode`, `copies` and `inode_block`,
@@ -6003,8 +6005,10 @@ no `created`, and `found_in`; `data_map` and `runs_complete` as `f2fs-deleted`'s
 
 When the tree shrinks (files deleted), the leaves it lets go of stay in their blocks until written over: the blocks
 the bitmaps mark free are read too, and one that still looks like a leaf is read as the journal's copies are
-(`found_in`: `journal` or `free space`; a free-space find has no `transaction`, and where both hold an object the
-journal's newest copy is used). On a volume Linux wrote with 1,200 files deleted with their folder
+(`found_in`: `journal` or `free space`, or, on a volume that was not unmounted, `journal, not replayed yet: not
+deleted` for a file Linux puts in the tree when it next mounts the volume, which indexing says too; a free-space find has no `transaction`, and where both hold an object the
+journal's newest copy is used, and of copies in free space alone the one with the newest change time). A file is given as
+its newest copy left has it, which need not be its last state. On a volume Linux wrote with 1,200 files deleted with their folder
 (`make-reiserfs-busy.sh`), free space alone gives back all 1,200 objects and 1,127 of their names, every content
 identical; the journal's copies give all 1,200. At most 16,777,216 free blocks are read (a note says when there are
 more).
@@ -6019,7 +6023,10 @@ F2FS writes every change of a node to a new block and leaves the old one until i
 file's inode is often still there, with its own name (`i_name`) and its folder's inode number. This reads the segment
 summary area and every node segment, and lists each file whose inode copy is no longer the live one: `deleted: its
 node ID is free`, or `deleted: its node ID is another file's now` (a different generation number); with
-`--earlier`, earlier versions of live files too. One row per file, from its newest copy (`copies` counts them).
+`--earlier`, earlier versions of live files too. One row per file, from its newest copy (`copies` counts them). A file
+an fsync wrote after the last checkpoint, on a volume that was not unmounted, is in the log only until Linux mounts the
+volume: it is listed too, as `not deleted: synced after the last checkpoint`, and indexing the volume says how many
+there are (the index has them as the checkpoint does, or not at all).
 
 | Column | Meaning |
 |---|---|
@@ -6032,6 +6039,7 @@ node ID is free`, or `deleted: its node ID is another file's now` (a different g
 | `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
 | `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |
+| `reused_by` | what else was given some of those blocks later, though it may be deleted too: the bytes there are not this file's. On F2FS it is from the segment summaries, which say what each block was last written as (as of the checkpoint); on ReiserFS from the tree and from the other copies found, so a later file of which no copy is left is not seen. Empty: no reuse is known |
 | `file_type`, `type_mismatch`, `sha256` | from the data as named (no SHA-256 with `--no-hash`) |
 
 On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy). On
