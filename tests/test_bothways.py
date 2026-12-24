@@ -186,6 +186,16 @@ def test_a_file_system_whose_first_structure_cannot_be_read_is_not_said_to_be_go
         in vols[0][3]
 
 
+def test_an_mft_that_cannot_be_read_is_not_said_to_be_elsewhere():
+    """Past the places every file system's mark is looked for in: only the boot sector's own fields lead there."""
+    head = bytearray(_named(b"NTFS    ", P, Q))
+    struct.pack_into("<HB", head, 11, 512, 8)
+    struct.pack_into("<QQQ", head, 0x28, SECTORS - 1, 100, 120)         # $MFT at sector 800, its mirror at 960
+    assert _places(_image({0: bytes(head)})) == [WHOLE, ("1", 64, 64), ("2", 200, 100)]
+    vols = _volumes(_damaged({0: bytes(head)}, 800))
+    assert [v[:3] for v in vols] == [WHOLE] and "at:32768, at:102400" in vols[0][3]
+
+
 def test_an_entry_whose_place_cannot_be_read_is_not_said_to_hold_nothing():
     vols = _volumes(_damaged(_fat16((0x83, 300, 64)), 302))
     assert [v[:3] for v in vols] == [WHOLE]
