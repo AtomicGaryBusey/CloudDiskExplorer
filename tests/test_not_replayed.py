@@ -374,6 +374,12 @@ def test_a_volume_without_problems_says_nothing(env, tmp_path, capsys):
     assert "noted when" not in (tmp_path / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8")
 
 
+def test_info_makes_no_folder_for_a_disk_never_indexed(cut_disk, env, capsys):
+    before = sorted(cli.CACHE.rglob("*"))
+    cli.main(["info", str(cut_disk)])
+    assert sorted(cli.CACHE.rglob("*")) == before and "note: " not in capsys.readouterr().out
+
+
 def test_many_problems_are_counted_and_the_first_given():
     lines = cli.problem_lines([f"p\x1b{n}" for n in range(cli.MAX_PROBLEMS_SHOWN + 5)])
     assert len(lines) == cli.MAX_PROBLEMS_SHOWN + 1 and "\x1b" not in "".join(lines) and "5 more" in lines[-1]

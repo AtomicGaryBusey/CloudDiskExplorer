@@ -1358,13 +1358,10 @@ class Session:
 
     @property
     def index_path(self) -> Path:
-        if self.disk.cache_path is not None:
-            base = self.disk.cache_path
-        else:
-            key = hashlib.sha256((_local_identity(self.source) + _chain_identity(self.disk)).encode())
-            base = CACHE / f"local-{key.hexdigest()[:24]}"
-            base.mkdir(parents=True, exist_ok=True)
-        return base / index_file_name(self.volume.label)
+        path = _index_path(self.source, self.disk, self.volume.label)
+        if self.disk.cache_path is None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     @property
     def index(self):
@@ -2538,8 +2535,12 @@ MAX_PROBLEMS_SHOWN = 20             # of an index's problems, in `info` and the 
 
 
 def _index_path(source, disk, label: str) -> Path:
-    """Where the index of the volume `label` is kept, for a volume no Session has opened."""
-    return Session.index_path.fget(SimpleNamespace(source=source, disk=disk, volume=SimpleNamespace(label=label)))
+    """Where the index of the volume `label` is kept, if there is one; no folder is made."""
+    base = disk.cache_path
+    if base is None:
+        key = hashlib.sha256((_local_identity(source) + _chain_identity(disk)).encode())
+        base = CACHE / f"local-{key.hexdigest()[:24]}"
+    return base / index_file_name(label)
 
 
 def problem_lines(problems: list[str]) -> list[str]:
