@@ -174,6 +174,27 @@ def test_a_small_freed_object_is_not_text_and_a_zero_pointer_does_not_shadow_the
     assert "but here" in (row["body"] or "")
 
 
+@pytest.mark.parametrize("words", [b"plain text of the message. ", b"\x82\xb1\x82\xb1\x83\x93\x83\x93\x84\xa2\x84\xa2"])
+def test_a_freed_text_block_is_not_a_deleted_message_of_its_own(words):
+    """A freed block of text whose next block's offset ends in 0x80 has the look of a freed index record: it gave a
+    deleted message that never was, with "no message text". A freed record of exactly that size is still listed."""
+    middle = 0x4080 - 528                               # so the third block starts at 0x4080
+    start = middle - 528
+    text = b"Subject: gone\r\nMessage-ID: <2@x>\r\n\r\n" + words * 120
+    gone = _record(0x2800, 8, [(0x02, struct.pack("<Q", FT)), (0x04, start), (0x07, b"<2@x>\0"),
+                               (0x11, len(text))], freed=True)
+    same_size = _record(0x2A00, 9, [(0x01, 1), (0x02, struct.pack("<Q", FT)), (0x07, b"<3@x>\0"),
+                                    (0x08, b"s" * 473 + b"\0")], freed=True)
+    assert dbx._u32(same_size, 4) == dbx.BLOCK - 4
+    data = _file([(0x2800, gone), (0x2A00, same_size), (start, _blocks(start, text, freed=True))])
+    assert dbx._u32(data, middle + 12) == 0x4080 and dbx._u32(data, middle + 8) == dbx.BLOCK - 4 + 0x14
+    rows, notes = dbx.read(data, "x.dbx")
+    if words[0] & 0x80:                                 # text that does read as entries, none that points into the data
+        assert data[middle + 20:middle + 32] == words
+    assert [(row["identifier"], row["orphan"]) for row in rows] == [(8, True), (9, True)]
+    assert rows[1]["subject"].startswith("s" * 400) and any(note.startswith("2 message(s) deleted") for note in notes)
+
+
 def test_message_text_after_many_empty_blocks_is_still_found(monkeypatch):
     """After 200,000 blocks no more were looked at for text no record points to, and nothing said so: 3 MB of empty
     blocks hid a deleted message. Empty ones that lead nowhere no longer count, and what is past the limit is said."""
