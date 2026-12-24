@@ -378,6 +378,8 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
+- [ ] Tasks: bound the TaskCache tree walk by the keys visited (a crafted key that lists itself).
+- [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [ ] mail (.dbx): `_record` can take a freed text block for a freed index record, which gives a deleted row that never was
   ("no message text"). Tell the two apart by the block's own fields.
 - [ ] logfile: read `$LogFile` in pieces. It is read whole, so a crafted size takes that much memory; a plain limit would refuse
