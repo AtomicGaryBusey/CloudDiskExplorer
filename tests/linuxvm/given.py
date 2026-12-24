@@ -80,6 +80,31 @@ def ufs(seed: int) -> bytes:
     return bytes(image)
 
 
+def f2fs_cluster(seed: int) -> bytes:
+    """F2FS with one compressed cluster of /c/text.txt damaged: its blocks zeros (as a trimmed one's), its length cut
+    or 0, or a byte of its data changed."""
+    import io
+
+    from cdexp.f2fs import BLOCK, F2fsFS, _Cluster
+
+    rng = random.Random(f"f2fs-cluster:{seed}")
+    image = bytearray(_fixture(f"f2fs-compressed-{('lz4', 'lzo', 'lzorle', 'zstd')[seed % 4]}.img.gz"))
+    fs = F2fsFS(io.BytesIO(bytes(image)))
+    entry = next(e for e in fs.entries() if e.path == "/c/text.txt")
+    blocks = rng.choice([p[3].blocks for p in fs._pieces(entry.ref, entry.size) if isinstance(p[3], _Cluster)])
+    at = blocks[0] * BLOCK
+    length, = struct.unpack_from("<I", image, at)
+    how = seed // 4 % 4
+    if how == 0:
+        for block in blocks:
+            image[block * BLOCK:(block + 1) * BLOCK] = bytes(BLOCK)
+    elif how == 3:
+        image[at + 24 + rng.randrange(min(length, BLOCK - 24))] ^= 1 << rng.randrange(8)
+    else:
+        struct.pack_into("<I", image, at, 0 if how == 1 else rng.randrange(1, length))
+    return bytes(image)
+
+
 def qnx4(seed: int) -> bytes:
     return _fixture("qnx4.bin.gz")
 

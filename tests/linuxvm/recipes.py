@@ -268,6 +268,13 @@ def reiserfs_reused(root, remount):
     remove(root, "b")
 
 
+def reiserfs_holes(root, remount):
+    write(root + "/holes", b"first", 0)
+    write(root + "/holes", b"last" * 1024, 81_920)
+    os.sync()
+    remove(root, "holes")
+
+
 def reiserfs_moved(root, remount):
     for n in range(40):                     # small files, held in the leaves: each new one moves parts of others along
         write(f"{root}/{n * 7 % 40:02}", text(f"small{n * 7 % 40}", 1000 + 90 * (n * 7 % 40)))
@@ -284,6 +291,21 @@ def reiserfs_cut(root, remount):
     write(root + "/small", text("small", 300))
     os.unlink(root + "/gone")
     write(root + "/small", text("small", 300))
+
+
+def reiserfs_numbers(root, remount):
+    os.mkdir(root + "/kept")
+    os.mkdir(root + "/old")
+    for n in range(4):
+        write(f"{root}/old/a{n}", text(f"a{n}", 300))
+        write(f"{root}/kept/k{n}", text(f"k{n}", 300))
+    os.sync()
+    remove(root, *(f"old/a{n}" for n in range(4)))
+    os.rmdir(root + "/old")
+    os.sync()
+    os.mkdir(root + "/new")                 # given the key of /old
+    os.sync()
+    remove(root, *(f"kept/k{n}" for n in range(4)))
 
 
 def f2fs_reused(root, remount):
@@ -314,6 +336,16 @@ def lines(size):
 
 def f2fs_compressed(root, remount):
     write(root + "/big.txt", lines(20 << 20))       # through both direct nodes into an indirect one
+
+
+def f2fs_discarded(root, remount):
+    os.mkdir(root + "/packed")
+    subprocess.run(["chattr", "+c", root + "/packed"], check=True)
+    write(root + "/packed/lines", lines(200_000))
+    write(root + "/lines", lines(60_000))
+    write(root + "/tiny", b"tiny")                      # in its inode
+    os.sync()
+    remove(root, "packed/lines", "lines", "tiny")       # unmounting discards their blocks
 
 
 def f2fs(root, remount):
@@ -395,6 +427,8 @@ RECIPES = {
     "reiserfs-reused": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_reused),
     "f2fs-compressed": ("f2fs", 64, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,compression"], f2fs_compressed,
                         "compress_algorithm=lz4,compress_log_size=2,compress_extension=*"),
+    "f2fs-discarded": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime,compression"], f2fs_discarded,
+                       "discard,compress_algorithm=lz4"),
     "f2fs": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs),
     "f2fs-synced": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_synced, "cut"),
     "f2fs-large-nat": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-i"], lambda root, remount: write(root + "/a", b"hi")),
@@ -407,6 +441,8 @@ RECIPES = {
     "erofs-512-deflate": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "512", "-z", "deflate", "-E", "legacy-compress"],
                           erofs_compressed),
     "jffs2": ("jffs2", 2, JFFS2, jffs2),
+    "reiserfs-numbers": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_numbers),
+    "reiserfs-holes": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_holes),
     "reiserfs-moved": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_moved),
     "reiserfs-cut": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_cut, "cut"),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),

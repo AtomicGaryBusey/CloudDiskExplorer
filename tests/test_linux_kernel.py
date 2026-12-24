@@ -494,10 +494,89 @@ def line(name, size):
 
 def test_reiserfs_deleted_says_whose_blocks_were_written_again_by_a_file_deleted_too(analysis):
     """"b" was written in the blocks of "a2" and deleted: "a2" was given with the bytes of "b" and nothing said."""
-    rows = {r["name"]: r for r in analysis("reiserfs-reused", "reiserfs-deleted")[0]}
+    rows, data = analysis("reiserfs-reused", "reiserfs-deleted")
+    rows = {r["name"]: r for r in rows}
     assert rows["b"]["sha256"] == hashlib.sha256(b"B" * 53_248).hexdigest() and rows["b"]["reused_by"] is None
-    assert rows["a2"]["sha256"] == hashlib.sha256(b"B" * 40_960).hexdigest() and rows["a2"]["live_overlap"] is False
+    assert rows["a2"]["sha256"] is None and rows["a2"]["live_overlap"] is False         # those bytes are "b"'s
+    at, length = map(int, rows["a2"]["data_runs"].split("+"))
+    assert data[at:at + length] == b"B" * 40_960
     assert rows["a2"]["reused_by"] == f"object {rows['b']['object']} (b), deleted too"
+
+
+ZEROS = "only zeros: its blocks were discarded (TRIM) or never written, or the file held zeros; "
+
+
+def test_deleted_f2fs_files_whose_blocks_were_discarded_are_said_to_read_as_zeros(analysis):
+    """Linux discards a deleted file's blocks (F2FS mounts with it on): the SHA-256 of zeros came with nothing said."""
+    rows = {r["path"]: r for r in analysis("f2fs-discarded", "f2fs-deleted")[0]}
+    assert rows["/lines"]["sha256"] == hashlib.sha256(bytes(60_000)).hexdigest()
+    assert rows["/lines"]["data"].startswith(ZEROS + "60000 of 60000 bytes named")
+    assert rows["/tiny"]["sha256"] == hashlib.sha256(b"tiny").hexdigest()
+    assert rows["/tiny"]["data"] == "inline: held in the inode copy"
+
+
+def test_a_deleted_compressed_f2fs_file_is_not_called_inline_and_one_that_no_longer_decompresses_is_said(
+        analysis, tmp_path, capsys):
+    from cdexp import cli
+    from cdexp.f2fs import BLOCK, F2fsFS, _Cluster
+
+    rows, data = analysis("f2fs-discarded", "f2fs-deleted")
+    row = next(r for r in rows if r["path"] == "/packed/lines")
+    text = b"".join(b"line %07d\n" % n for n in range(200_000 // 13 + 1))[:200_000]
+    assert row["sha256"] == hashlib.sha256(text).hexdigest() and row["live_overlap"] is False
+    assert row["data"] == ("200000 of 200000 bytes named by the inode copy and the nodes still its own (196608 in "
+                           "compressed clusters, whose blocks data_runs leave out)")
+    fs = F2fsFS(io.BytesIO(data))
+    item = next(i for i in fs.history() if i["nid"] == row["node_id"])
+    cluster = [p[3] for p in fs.history_pieces(item)[0] if isinstance(p[3], _Cluster)][3]
+    trimmed = bytearray(data)
+    for block in cluster.blocks:
+        trimmed[block * BLOCK:(block + 1) * BLOCK] = bytes(BLOCK)
+    (tmp_path / "trimmed.img").write_bytes(trimmed)
+    capsys.readouterr()
+    cli.main(["f2fs-deleted", str(tmp_path / "trimmed.img"), "--format", "json"])
+    rows = {r["path"]: r for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert len(rows) == 3 and rows["/packed/lines"]["sha256"] is None
+    assert "; not read: inode 5, the cluster at byte 49152: its blocks hold only zeros" in rows["/packed/lines"]["data"]
+
+
+def test_a_deleted_reiserfs_file_whose_blocks_are_zeros_is_said_to(analysis, tmp_path, capsys):
+    from cdexp import cli
+
+    rows, data = analysis("reiserfs-reused", "reiserfs-deleted")
+    at, length = map(int, next(r for r in rows if r["name"] == "b")["data_runs"].split("+"))
+    trimmed = tmp_path / "trimmed.img"
+    trimmed.write_bytes(data[:at] + bytes(length) + data[at + length:])
+    capsys.readouterr()
+    cli.main(["reiserfs-deleted", str(trimmed), "--format", "json"])
+    rows = {r["name"]: r for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert rows["b"]["sha256"] == hashlib.sha256(bytes(length)).hexdigest()
+    assert rows["b"]["data"] == ZEROS + f"{length} of {length} bytes named by the logged items"
+    assert rows["a2"]["sha256"] is None and not rows["a2"]["data"].startswith("only zeros")     # another file's
+
+
+def test_a_deleted_reiserfs_files_holes_are_not_called_unknown(analysis):
+    """Its items name the holes too: "the rest: no logged item names it" was said of them."""
+    row, = analysis("reiserfs-holes", "reiserfs-deleted")[0]
+    assert row["data"] == "8192 of 86016 bytes named by the logged items (77824 bytes in holes)"
+    assert row["sha256"] == hashlib.sha256(b"first" + bytes(81_915) + b"last" * 1024).hexdigest()
+
+
+def test_reiserfs_blocks_only_a_logged_node_had_since_keep_their_hash():
+    """As in ext-deleted: a node the journal shows may never have been written in place; the tree's own are."""
+    from types import SimpleNamespace
+
+    import cdexp.ops  # noqa: F401 - first: linuxfs and ops import each other
+    from cdexp.analyses.linuxfs import _reiserfs_reused
+
+    def found(objectid, *blocks):
+        return {"object": (2, objectid), "name": f"f{objectid}", "blocks": blocks}
+    items = [found(3, (100, 4, 7)), found(4, (200, 4, 7)), found(5, (300, 4, 7)), found(6, (302, 1, 9)),
+             found(7, (400, 4, 7))]
+    fs = SimpleNamespace(node_copies=[(8, 101), (8, 203), (8, 301), (6, 401)], tree_nodes=[203])
+    tree = "the file system's own tree"
+    assert _reiserfs_reused(fs, items) == ([(tree, False), (tree, True), ("object 2/6 (f6), deleted too", True),
+                                            (None, False), (None, False)], True)
 
 
 def test_f2fs_deleted_says_whose_blocks_were_written_again(analysis):
@@ -507,6 +586,7 @@ def test_f2fs_deleted_says_whose_blocks_were_written_again(analysis):
     whole = {r["name"]: r["sha256"] == hashlib.sha256(line(r["name"], sizes[r["name"][0]])).hexdigest() for r in rows}
     assert len(rows) == 49 and sum(whole.values()) == 10
     assert whole == {r["name"]: r["reused_by"] is None for r in rows}
+    assert whole == {r["name"]: r["sha256"] is not None for r in rows}       # no hash of the later one's bytes
     said = {r["name"]: r["reused_by"] for r in rows}
     nodes = {r["name"]: r["node_id"] for r in rows}
     assert said["old2"] == said["new2"] == f"node {nodes['new38']} (new38, deleted too)"
@@ -805,3 +885,14 @@ def test_erofs_damaged_cluster_sizes_are_refused_or_read_never_more():
 def test_jffs2_folder_times(differences):
     """A name made or removed writes no inode node: the folder's times are in the entry."""
     assert of(differences("jffs2"), "mtime", "ctime", "atime", "contents", "not opened") == []
+
+
+def test_reiserfs_deleted_gives_no_file_a_later_folder_with_the_key_of_its_own(analysis):
+    """/new was given the key of the deleted /old: /old's files were listed in it."""
+    rows = {r["name"]: r for r in analysis("reiserfs-numbers", "reiserfs-deleted")[0]}
+    assert len(rows) == 8 and len({rows[f"a{n}"]["parent_object"] for n in range(4)}) == 1
+    for n in range(4):
+        gone, kept = rows[f"a{n}"], rows[f"k{n}"]
+        assert gone["path"] == f"(folder {gone['parent_object']})/a{n}"
+        assert gone["name_note"] == "its folder is deleted: the live folder with that key is a later one"
+        assert (kept["path"], kept["name_note"]) == (f"/kept/k{n}", None)

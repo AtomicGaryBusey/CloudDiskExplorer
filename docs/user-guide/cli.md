@@ -6033,16 +6033,22 @@ lists every file and folder whose stat data a logged leaf holds and the live tre
 its name and folder from a logged directory entry, its times, and the data its logged items name (a direct item's
 bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`, `reused_by`). The journal
 is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
-`object` and `parent_object` (dir_id/objectid keys), `transaction`, `journal_block` (the copy used) and
+`object` and `parent_object` (dir_id/objectid keys), `name_note`, `transaction`, `journal_block` (the copy used) and
 `leaf_block` (the block it was a copy of) in place of `state`, `node_id`, `parent_inode`, `copies` and `inode_block`,
-no `created`, and `found_in`; `data_map` and `runs_complete` as `f2fs-deleted`'s. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
+no `created`, and `found_in`; `data_map`, `runs_complete` and the rule for `sha256` as `f2fs-deleted`'s (blocks that only a logged copy of a tree node had since keep their hash: that
+node may never have been written there). `data` also says how many bytes are in holes. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
 
 When the tree shrinks (files deleted), the leaves it lets go of stay in their blocks until written over: the blocks
 the bitmaps mark free are read too, and one that still looks like a leaf is read as the journal's copies are
 (`found_in`: `journal` or `free space`, or, on a volume that was not unmounted, `journal, not replayed yet: not
 deleted` for a file Linux puts in the tree when it next mounts the volume, which indexing says too; a free-space find has no `transaction`, and where both hold an object the
 journal's newest copy is used, and of copies in free space alone the one with the newest change time). A file is given as
-its newest copy left has it, which need not be its last state. On a volume Linux wrote with 1,200 files deleted with their folder
+its newest copy left has it, which need not be its last state.
+
+ReiserFS soon gives a deleted object's key to another one. `name_note` says where that leaves the name or the folder
+uncertain: a name found only in free space, in another leaf than the file, may be another file's; and a file whose folder
+was deleted, and the folder's key given to a new one, is listed as `(folder DIR_ID/OBJECTID)/NAME`, not under the new
+folder (told by the generation number in the folders' stat data; without one, the note says it may be so). On a volume Linux wrote with 1,200 files deleted with their folder
 (`make-reiserfs-busy.sh`), free space alone gives back all 1,200 objects and 1,127 of their names, every content
 identical; the journal's copies give all 1,200. At most 16,777,216 free blocks are read (a note says when there are
 more).
@@ -6069,12 +6075,13 @@ there are (the index has them as the checkpoint does, or not at all).
 | `unread_bytes` | how many of its bytes are not read (no block address for them) |
 | `state`, `node_id`, `parent_inode`, `copies`, `inode_block` | why it is listed, its node ID, its folder's, how many copies were found, and the block of the copy used |
 | `modified`, `changed`, `accessed`, `created` | the copy's times (`created` with extra attributes, as Android uses) |
-| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name |
+| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name. It begins `only zeros` where all of the data was read (for the SHA-256) and is zeros: F2FS discards a deleted file's blocks by default, and an SSD then gives zeros for them, whatever they held. Of a compressed file it says how much is in compressed clusters, and `not read: ...` when one no longer decompresses: such a file has no `sha256` |
 | `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
 | `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |
 | `reused_by` | what else was given some of those blocks later, though it may be deleted too: the bytes there are not this file's. On F2FS it is from the segment summaries, which say what each block was last written as (as of the checkpoint); on ReiserFS from the tree and from the other copies found, so a later file of which no copy is left is not seen. Empty: no reuse is known |
-| `file_type`, `type_mismatch`, `sha256` | from the data as named (no SHA-256 with `--no-hash`) |
+| `file_type`, `type_mismatch` | from the data as named |
+| `sha256` | of what the blocks hold now (not with `--no-hash`). None where `live_overlap` or `reused_by` says some are another's now or since (an earlier version of a live file shares the blocks not written since, and keeps its hash), or where part of the file is not known |
 
 On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy). On
 the CFReDS Moto E chip-off's userdata it lists 11,737 deleted files, most of them Android's atomic rewrites (each

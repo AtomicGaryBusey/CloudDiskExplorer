@@ -979,6 +979,9 @@ class _Cluster:
             raw += self.fs.fh.read(BLOCK).ljust(BLOCK, b"\0")
         if len(raw) < COMPRESS_HEADER:
             raise F2fsError(f"{where}: no blocks hold it")
+        if raw.count(0) == len(raw):
+            raise F2fsError(f"{where}: its blocks hold only zeros (discarded (TRIM), or never written), which is no "
+                            f"compressed data")
         clen, chksum = struct.unpack_from("<II", raw, 0)
         if clen > len(raw) - COMPRESS_HEADER:
             raise F2fsError(f"{where}: {clen} compressed bytes, more than its {len(self.blocks)} block(s) hold")
@@ -1006,9 +1009,11 @@ class _Cluster:
                     raise F2fsError(f"{where}: {exc}") from None
             else:
                 raise F2fsError(f"{where}: compression algorithm {algorithm} is not one F2FS has")
+            if len(out) < self.size:            # Linux gives an I/O error (LZ4's end early was read as zeros here)
+                raise ValueError(f"it gives {len(out)} bytes of the cluster's {self.size}")
         except (ValueError, IndexError) as exc:
             raise F2fsError(f"{where}: {ALGORITHMS.get(algorithm)} data not decompressed ({exc})") from None
-        return out.ljust(self.size, b"\0")
+        return out
 
 
 def lzo1x(src: bytes, size: int) -> bytes:

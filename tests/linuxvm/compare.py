@@ -208,6 +208,12 @@ def compare_entry(session, report, entry, row, path, strict=True):
             report.add("SILENT contents", path, f"{size} bytes read of {entry['size']}: another SHA-256")
         elif strict:
             compare_runs(session, report, entry, row, path)
+    elif kind == "file" and "read_error" in entry and entry["size"]:
+        size, error = content(session, row)[1:]
+        if error:
+            report.live["files neither Linux nor cdexp reads"] += 1
+        else:
+            report.add("SILENT contents of a file Linux cannot read", path, f"{size} bytes, Linux errno {entry['read_error']}")
     streams = json.loads(row["streams"] or "{}")
     if entry.get("xattrs") and not streams:
         report.live["entries whose extended attributes cdexp does not list"] += 1
