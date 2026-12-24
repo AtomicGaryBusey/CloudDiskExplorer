@@ -552,3 +552,17 @@ def test_the_superblock_of_a_last_partition_is_not_taken_for_the_disks(env):
     path.write_bytes(disk)
     listed = volumes(cli.open_any(str(path)))
     assert "the disk as a whole" not in listed[0].description and mdraid.is_md(listed[0].fh)
+
+
+def test_a_source_that_fails_at_a_pools_metadata_is_not_said_to_be_damage(env):
+    from cdexp import lvmvg
+    from cdexp.blob import RemoteError
+
+    paths = members(env, "lvm-small-thin")
+    [tmeta] = [v for v in volumes(cli.open_any(paths[0]), detect=False) if v.label == "lvm:vg0/pool_tmeta"]
+    bad = {0: (tmeta.offset, tmeta.offset + tmeta.size)}
+    spec = f"vg:{paths[0]}#vg0/t"
+    with pytest.raises(lvmvg.LvmError, match="could not be read"):
+        _open_damaged(lvmvg.open_vg, spec, paths, bad)
+    with pytest.raises(RemoteError):
+        _open_damaged(lvmvg.open_vg, spec, paths, bad, RemoteError("the source answered 503"))
