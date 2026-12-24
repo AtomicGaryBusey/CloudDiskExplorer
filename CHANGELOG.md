@@ -38,7 +38,8 @@ Where an older one is installed all the same, `md:`, `vg:` and LUKS refuse and `
   - a read of a volume whose disk image is cut short, or whose own metadata is damaged, gave less than was asked for, and
     what followed moved up. It is an error now, for LVM, md RAID, Windows' dynamic volumes and Storage Spaces;
   - an array not shut down cleanly with a member missing, a mirror's halves used apart, a member with a list of bad
-    blocks, an LVM RAID with no superblock left, and integrity checksums that are not checked are now named;
+    blocks, an LVM RAID with no superblock left, integrity checksums that are not checked, and a second LUKS2 header
+    that cannot be read are now named;
   - a LUKS1 volume is opened by its first header, as cryptsetup does.
 - **Fixed, can hide evidence:** one damaged LVM volume no longer ends the listing of the others, and a volume that cannot
   be opened is listed with the reason. A member disk that does not respond is no longer "not a RAID member".
