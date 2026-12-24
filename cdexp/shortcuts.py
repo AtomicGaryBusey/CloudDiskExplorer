@@ -287,12 +287,13 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
 
 STRING_DATA = ((0x04, "description"), (0x08, "relative_path"), (0x10, "working_dir"), (0x20, "arguments"),
                (0x40, "icon"))
+STRING_LIMIT = 260      # MS-SHLLINK 2.4: the most characters in each of these but the arguments, which have no limit
 
 
 def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int | None:
     """The string data at `at` (MS-SHLLINK 2.4: a character count, then the characters, for each of the header's flags)
     into `link`; returns where it ends, None when the file ends in it: that is kept
-    as far as it goes, and said."""
+    as far as it goes, and said. A string whose count is over STRING_LIMIT is said, and kept whole."""
     width = 2 if flags & 0x80 else 1
     for flag, attr in STRING_DATA:
         if not flags & flag:
@@ -304,6 +305,9 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int | None
         chars = struct.unpack_from("<H", data, at)[0]
         end = at + 2 + chars * width
         raw = bytes(data[at + 2:end])
+        if chars > STRING_LIMIT and attr != "arguments":
+            link.problems.append(f"{name} is {chars} characters long; the format allows {STRING_LIMIT}, so other "
+                                 f"programs may show this shortcut differently")
         if end > len(data):
             link.problems.append(f"the file ends in its {name} ({len(raw) // width} of {chars} characters)")
         # UTF-16LE whatever its first character is: the format has no byte order mark

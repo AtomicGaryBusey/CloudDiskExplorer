@@ -4947,6 +4947,11 @@ The header is read by [dissect.shellitem](https://github.com/fox-it/dissect.shel
 reading a damaged or truncated shortcut as far as it goes, and says in `note` what the file ends in. Half of a UTF-16
 surrogate pair, which Windows allows in names, is written `\uD83D`, as in the index's paths.
 
+Microsoft's format ([MS-SHLLINK] 2.4) allows 260 characters in each of the description, relative path, working folder
+and icon strings; the arguments have no limit. Where one of the four is longer, `note` names it and its length, as the
+file counts it (`description is 300 characters long; the format allows 260, so other programs may show this shortcut
+differently`). The whole string is shown as stored. `jumplists` gives the same note for its shortcuts.
+
 Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial `1A3A-D55E`; the share
 `\\4.12.220.254\TEMP`; the machine `n-1a9odn6zxk4lq`) and the Data Leakage Case PC's 24 (Windows 7).
 

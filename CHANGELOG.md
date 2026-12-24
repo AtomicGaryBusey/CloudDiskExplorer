@@ -87,6 +87,8 @@ volume tried. These volumes are indexed again when next opened.
 
 ### Web searches, the Recycle Bin and ReFS file sizes (2026-12-23)
 
+- **Added:** `lnk` and `jumplists` say in `note` when a shortcut's description, relative path, working folder or icon string is
+  longer than the 260 characters the format allows, with its length. The whole string is shown, as before.
 - **Changed:** `browser-history` gives one row per web search: the same words, search engine and profile, with visits within 30
   minutes of each other. `search_url_count` says how many addresses it stands for, and `--search-urls` lists each one as before.
 - **Fixed, can affect results:** `recycle-bin` no longer says that an item was restored or moved out when Windows 10 or later had
