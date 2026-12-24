@@ -1893,21 +1893,22 @@ note on the root's listing names it, with when it was written; `volinfo` gives t
 On ext, a deleted file's name is not in the index: ext keeps it only in the slack of its folder's directory blocks,
 where a live entry's record grew over it. `ls` of a live folder reads those blocks (up to 1,024) and lists the deleted
 names left there (up to 4,096), after the indexed entries, marked deleted, each with the inode number it named. While
-that inode is a deleted one, its size, times and a fast symlink's target are given, as the last file to hold that
-number left them (most often this name's); otherwise none are. When several deleted names of the folder give one
-inode, or the name's entry gives another file type than the inode now holds (a file's name on an inode a directory
-holds now: a later file of that number), the inode's size, times, owner and mode are given apart, as
-`inode_fields`, never as the name's own, and nothing is read through it for that name either: such a row has no
-`ref`, its inode number in `inode`, to be read as `@N` (which gives its last holder's file; `ext-deleted`'s
-`likely_name` says which name that was). A note on stderr
+that inode is a deleted one, its size, times, owner, mode and a fast symlink's target are given apart, as `inode_fields` (in the API), never as
+the name's own: they are the last file's to hold that number, which may be this name's or a later one's, and the entry
+does not say which. (Of 100 such names on 24 ext2 volumes that Linux wrote and deleted from, 10 were not the last
+file's.) The inode is read as `@N`, which gives its last holder's file; `ext-deleted`'s `likely_name` weighs which name
+that was. When several deleted names of the folder give one inode, or the name's entry gives another file type than the
+inode now holds (a file's name on an inode a directory holds now: a later file of that number), the row has no `ref`
+either, its inode number only in `inode`. A note on stderr
 counts them. `--no-deleted` leaves
-them out. On the OSDFCon 2019 web server, `/tmp` lists 33, among them `man-db.config.WSxDEf`, a root-owned 18-byte
-symlink to `(overlay-whiteout)` deleted at 11:05:47Z, beside the overlayfs exploit's `ofs-lib.so`.
+them out. On the OSDFCon 2019 web server, `/tmp` lists 33, among them `man-db.config.WSxDEf`, its inode a root-owned
+18-byte symlink to `(overlay-whiteout)` deleted at 11:05:47Z, beside the overlayfs exploit's `ofs-lib.so`.
 
 On XFS the same holds for a folder kept in blocks (not a short one kept in its inode, which keeps no deleted name):
 the names left in the free regions of its directory blocks are listed after the indexed entries, marked deleted, each
 with the inode number it named (taken from its low 32 bits where freeing the region overwrote the high ones, and
-said). While that inode is free and keeps its extents its times are given; otherwise none are. No size, and nothing
+said). While that inode is free and keeps its extents its times are given as `inode_fields`, as on ext and for the same
+reason; otherwise none are. No size, and nothing
 reads such a name's contents: [`xfs-deleted`](#xfs-deleted) reads a free inode's old blocks while they are free.
 Checked on a test image Linux made: the four names it deleted from a block and a leaf folder, with the inode numbers
 recorded before the deletion.
