@@ -1659,6 +1659,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
+| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
@@ -1702,7 +1703,7 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 | 2 | Size |
 | 3 | Modified time (`mtime`) |
 | 4 | Created time (`btime`) |
-| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
+| 5 | Name; ` -> TARGET` for symbolic links (` -> (its target could not be read)` on ext and XFS where it lies in a damaged part of the disk; `stat` says why); `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
 
 Names that read like something else are printed in single quotes, as a shell would need them: a
 leading space, or a trailing dot or space (`'...'`, `'. '`, `'b '`, `'file. .'`). Windows strips
