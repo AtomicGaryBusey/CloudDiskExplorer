@@ -683,6 +683,9 @@ def _aes_note(bits: int | None) -> str | None:
 def _luks(inv: Inventory, where: str, raw) -> None:
     from dissect.fve.luks import LUKS
 
+    from .disk import check_luks_header
+
+    check_luks_header(raw)          # its sizes are read lengths for dissect: a crafted one reads the whole volume
     luks = LUKS(raw)
     if luks.cipher_name:                                # LUKS1: the header's cipher, mode and key size
         cipher = f"{luks.cipher_name}-{luks.cipher_mode}"

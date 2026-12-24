@@ -197,3 +197,24 @@ def test_a_second_luks_header_that_is_not_whole_or_is_an_older_volumes_is_not_ta
 
     vol = get_volume(open_image(str(_without_first_header(luks_image, tmp_path, formatted))), "0")
     assert vol.fs_type == "ext" and vol.encryption is None and luks_by_second_header(vol.fh) == 16384
+
+
+def test_a_crafted_luks_header_is_refused_before_its_sizes_are_used(luks_image, tmp_path):
+    """crypto-inventory read a header without the check unlock makes: a size of 0 read the whole volume to memory."""
+    from cdexp import cryptoinv
+    from cdexp.disk import check_luks_header, open_source
+
+    data = bytearray(luks_image.read_bytes())
+    data[8:16] = bytes(8)                       # the first header's size
+    image = tmp_path / "size-0.img"
+    image.write_bytes(data)
+    inv = cryptoinv.Inventory(None)
+    cryptoinv.disk_encryption(inv, open_source(str(image)))
+    assert [row["note"] for row in inv.rows] == ["its encryption header not read: UnlockError"]
+
+    def decoy(data):                            # one that is not whole, before the one that is
+        data[32768:49152] = data[16384:32768]
+        data[16384 + 8:16384 + 16] = (1 << 40).to_bytes(8, "big")
+
+    with pytest.raises(UnlockError, match="at byte 16384 is not whole"):
+        check_luks_header(io.BytesIO(_without_first_header(luks_image, tmp_path, decoy).read_bytes()))

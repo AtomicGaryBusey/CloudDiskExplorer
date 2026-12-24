@@ -1598,6 +1598,10 @@ def check_luks_header(fh) -> None:
         if sizes[0] in LUKS2_HEADER_SIZES:
             sizes.append(size_at(sizes[0]))
     elif second is not None:
+        whole = luks_by_second_header(fh)
+        if whole != second:         # dissect takes the first place with the magic number, whole or not
+            raise UnlockError(f"the second LUKS2 header at byte {second} is not whole"
+                              + (f", and the one at byte {whole} is not read while it is there" if whole else ""))
         sizes.append(size_at(second))
     fh.seek(0)
     for size in sizes:

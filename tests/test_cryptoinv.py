@@ -3,6 +3,7 @@ volume built here: certificates made by the cryptography library (RSA 2048, RSA 
 P-384) in a bundle and alone, an Ed25519 private key (only its type given), SSH host and user keys, authorized_keys,
 and sshd_config's algorithm lines, post-quantum key exchange among them. Each row's class is the fixed table's."""
 
+import io
 import base64
 import datetime as dt
 import struct
@@ -305,7 +306,7 @@ def test_disk_encryption_from_each_volumes_own_header(tmp_path, monkeypatch):
     monkeypatch.setattr("dissect.fve.luks.LUKS", lambda raw: SimpleNamespace(
         cipher_name=None, find_segment=lambda n: SimpleNamespace(encryption="aes-xts-plain64"),
         keyslots={0: SimpleNamespace(key_size=32, kdf=None)}))
-    cryptoinv._luks(inv, "volume 9", None)
+    cryptoinv._luks(inv, "volume 9", io.BytesIO())
     assert inv.rows[0]["size"] == 256 and "Grover" in inv.rows[0]["note"]
     inv = cryptoinv.Inventory(SimpleNamespace())
     monkeypatch.setattr("dissect.fve.bde.BDE", lambda raw: SimpleNamespace(
