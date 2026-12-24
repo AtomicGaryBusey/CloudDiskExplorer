@@ -10,6 +10,7 @@ import pytest
 from cdexp import allocation, disk as disk_module, extendcheck, history, mftmirror, volcheck
 from cdexp.blob import RemoteError
 from cdexp.disk import SubFile, Volume, detect_filesystem, volumes
+from test_gui import env, server  # noqa: F401 (fixtures)
 from test_ntfs_damage import FIXTURES, MFT, OPEN, BadDisk, _built, _image, _paths, closed  # noqa: F401
 
 
@@ -214,3 +215,20 @@ def test_an_mft_given_up_says_so(tmp_path, monkeypatch):
     assert "or was not looked at: too many reads of $MFT failed" in said
     survey = allocation.survey(volume)
     assert survey.given_up and survey.damaged
+
+
+@pytest.mark.parametrize("partitioned", [False, True])
+def test_the_api_says_that_a_volume_was_opened_by_the_copy(server, tmp_path, partitioned):  # noqa: F811
+    """The browser and the MCP server get it in the volume's description."""
+    data = _with_copy()
+    data[:512] = bytes(512)
+    if partitioned:
+        table = bytearray(1 << 20)
+        table[446:462] = struct.pack("<B3sB3sII", 0, bytes(3), 7, bytes(3), 2048, len(data) // 512)
+        table[510:512] = b"\x55\xaa"
+        data = table + data
+    path = tmp_path / "x.img"
+    path.write_bytes(data)
+    server.json("POST", "/api/disks", {"name": "x", "url": str(path)}, expect=201)
+    vol, = [v for v in server.json("GET", "/api/disks/x")["volumes"] if v["fs_type"] == "ntfs"]
+    assert "opened by the copy of the NTFS boot sector" in vol["description"]
