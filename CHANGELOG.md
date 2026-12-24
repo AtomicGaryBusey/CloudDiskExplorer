@@ -5,6 +5,15 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### An ext volume with its journal replayed (2026-12-23)
+
+- **Added:** `LABEL@replayed`: an ext3 or ext4 volume as Linux would show it after it replayed the journal, computed in memory.
+  Nothing is written, and a remote disk is read where needed only. `info` and the GUI list it where it differs from the volume
+  as it lies, which stays the default. Fast commits are left out, and their number is said first. There is no view where Linux
+  would refuse the mount, and the reason is given. An export says which of the journal's copies a file rests on.
+- **Fixed, can affect results:** `diff` could give a deleted file as moved to a renamed file's new name when both were made in the
+  same clock tick.
+
 ### What an earlier use left on a disk, and copies that are not whole (2026-12-23)
 
 - **Fixed, can hide evidence:** on a disk with no partition table, what an earlier use left in the first bytes (a tar, a CD image's
@@ -42,7 +51,7 @@
 - **Fixed, can hide evidence:** cdexp said nothing when an XFS volume's log was not replayed. After a crash or a pulled plug most
   files can be missing from the listing (on 65 of 100 test volumes at least 9 in 10). `volinfo` and the index now say so, with
   figures. ext4's note has figures too.
-- **What to do** until cdexp can show such a volume replayed: keep the image as it is, mount a second copy of it in Linux, which
+- **What to do** for XFS, and for ext4 with fast commits, until cdexp can show those replayed: keep the image as it is, mount a second copy of it in Linux, which
   replays the journal, and examine both. Each can list files the other does not.
 - **Added:** the volume list says in a field of its own (`journal_not_replayed`) whether a journal holds such changes.
 - **Added:** problems noted while indexing are shown by `info` and the GUI's volume list, counted by `ls`, `find`, `cp` and

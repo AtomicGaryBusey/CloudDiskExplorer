@@ -172,8 +172,11 @@ Volumes of most file systems are indexed again when next opened.
 
 - LVM snapshots, striped and thin volumes, and Linux RAID arrays with a missing or out-of-date member, can be read wrong with
   no warning, as in every build before. Check such a volume with another tool.
-- A volume that was not shut down cleanly is listed as it lies: the newest changes can be in its journal alone. On ext4
-  only `volinfo` says so; on XFS nothing does.
+- **An XFS or ext4 volume that was not shut down cleanly can lack files, on XFS most of them** (on 65 of 100 test volumes at least
+  9 in 10 entries), and the listing does not say so*. Newer changes are in its journal alone. To check: on ext3 and ext4 `volinfo`
+  has the note "the journal needs recovery" (do not go by `clean_unmount`); on XFS, `xfs-log` has rows whose state says "in the
+  active log: replayed on the next mount". No such row is not proof. What to do: keep the image as it is, mount a second copy
+  in Linux, which replays the journal, and examine both.
 - When a cloud disk's source stops answering, some analyses end as if there were nothing to find, or leave files out: `journal`, `dedup`,
   `check-times --history`, `check-volume` on UDF, `grep`, `hashset`. `owner` keeps a table with files missing, and later runs
   use it*. **Run again whatever ran while reads failed**, and delete the `.extents.sqlite` file beside the index.
@@ -182,9 +185,9 @@ Volumes of most file systems are indexed again when next opened.
   it (found after it was named)*. A row there that begins with `table` or `index` may be no row of the user's.
 - Registry text whose first character is past U+00FF (Russian, Chinese) comes out garbled and cut, and a list of strings
   ends at its first empty one, which can hide pending file deletions*.
-- `hashset` can call the hash of a deleted file that reads as zeros "most likely the file's".
+- `hashset` can call the hash of a deleted file that reads as zeros "most likely the file's"*.
 - On Windows, a bad sector of a disk that is read directly ends the read with an error, not read around*.
-- `reiserfs-deleted` can list a deleted name in a wrong folder.
+- `reiserfs-deleted` can list a deleted name in a wrong folder*.
 - `mail` can list a message that is not there from a damaged Outlook Express file, with no word that it is doubtful.
 
 Commit `a5077c8c3298c9805ae58f057447cc9da2c3dc1b`.
@@ -193,7 +196,8 @@ Commit `a5077c8c3298c9805ae58f057447cc9da2c3dc1b`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 6,348 passed, 0 failed, 0 errors, 89 skipped (48 in `stable-20261223b`'s run; the 41 new ones need Linux's or Windows' own tools), 0 ResourceWarnings | 15 reports, all met or partly met | 866 of 866 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 47 min |
 | Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 6,341 passed, 0 failed, 0 errors, 96 skipped (58 in `stable-20261223b`'s run; the 38 new ones need a tool or a setting that this Windows lacks), 0 ResourceWarnings | 15 reports, all met or partly met | 866 of 866 | 3.11.18, 3.12.10, 3.13.14 and 3.14.6: 190 passed each; both installs passed | 93 min |
-| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 3` at `1f67d8d8`, which differs only in a test (below) | 6,381 passed, 0 failed, 0 errors, 56 skipped (51 in `stable-20261223b`'s run; the 5 new ones are Windows only), 0 ResourceWarnings | 15 reports, all met or partly met | 866 of 866 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; both installs passed | 46 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 3` | 6,383 passed, 0 failed | 15 reports, all met or partly met | 866 of 866 | 3.11 to 3.14: 192 passed each; both installs passed | 42 min |
+| Windows 11 ARM64 (the RTX Spark laptop, Python 3.13.17, with Postgres) | 2 | whole, at the tag | 6,344 passed, 0 failed, 85 skipped | 15 reports, all met or partly met | 866 of 866 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | |
 
 **The candidates before it.** `7b51b379` had two failures: on Windows ARM64 (Python 3.13.17), a tar whose size field is
 no number listed an inner archive's files as the outer one's, as newer Python versions read it otherwise (fixed in `1f67d8d8`); and on
@@ -201,20 +205,21 @@ macOS, a test with a limit of 10 seconds took 12 while the computer was busy (5 
 of its own longer than Windows takes: `a5077c8c` is `1f67d8d8` with that test skipped where it has nothing to run. The archive tests passed at `1f67d8d8`
 on macOS with Python 3.13.9 and 3.13.17 (634 passed each).
 
-Windows 11 ARM64 (the RTX Spark laptop, Python 3.13.17) ran `7b51b379` whole: 6,330 passed and the two failures above; Postgres
-10 passed; 857 of 858 sweep checks, the last a race in the sweep's own step (all 70 checks of it passed when run again); four
-other Pythons, 191 passed each. It was not run whole at `a5077c8c`.
-
 The MCP server's session compared it with an earlier development build on a Windows 10 case: 18 commands, the same number of rows in
 all, and every difference in them is a change named in CHANGELOG.md. Event logs of a Windows 7 and a Windows 10 computer were compared
 with the reader before it: no record is lost.
 
 The MCP server's build for it is `69edfc6f` (`mcp-stable-20261223b`), whose suite passed against it on macOS (10,077 passed, 75
-skipped, 0 failed) and on Windows x64 (10,046 passed, 106 skipped, 0 failed).
+skipped, 0 failed), Windows x64 (10,046 passed, 106 skipped), Linux ARM64 (10,071 passed, 81 skipped) and Windows ARM64 (10,049
+passed, 103 skipped), with no failure on any.
 
 **Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-23): both tags verified, `pip check` clean,
-`doctor` exit 0 (23 ok, 2 missing, 0 warnings), and the server names both commits. To go back: `stable-20261223b` with
-`mcp-stable-20261223`.
+`doctor` exit 0 (23 ok, 2 missing, 0 warnings), and the server names both commits. To go back, on every machine:
+`stable-20261223b` with `mcp-stable-20261223`.
+
+**Deployed** the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing), Linux ARM64 (the ZGX: 25 ok)
+and Windows ARM64 (the RTX Spark laptop: 20 ok, 2 missing). On each, both tags were verified, the server names both commits, and
+a test export matched its hashes.
 
 ### stable-20261223b: e5db1399 (named 2026-12-23, tag object `a2431845`)
 

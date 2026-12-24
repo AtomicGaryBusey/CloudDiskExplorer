@@ -152,3 +152,23 @@ def test_the_optional_readers_page_is_cdexps_own_table(staged):
     assert len(rows) == len(optional.READERS)
     for module, package, extra, reads, without in optional.READERS:
         assert f"`{extra}` | `{package}`" in page
+
+
+def test_a_link_to_a_heading_finds_it_on_its_page(staged):
+    """The build's own check of the anchors is at the end of a whole run (an `<a id>` in the guide passed until there:
+    a link from another command's page needs a heading, which is what the pages are told apart by)."""
+    site, docs = staged
+    texts = {page.relative_to(docs).with_suffix("").as_posix(): page.read_text(encoding="utf-8")
+             for page in docs.rglob("*.md")}
+    texts = {name.removesuffix("/index"): text for name, text in texts.items()}
+    held = {name: site.anchors(text) for name, text in texts.items()}
+    checked, lost = 0, []
+    for name, text in texts.items():
+        for _, target in site.LINK.findall(text):
+            path, _, anchor = target.partition("#")
+            page = path.strip("/") if path else name
+            if anchor and page in held:
+                checked += 1
+                if anchor not in held[page]:
+                    lost.append((name, target))
+    assert not lost and checked > 200
