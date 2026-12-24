@@ -127,8 +127,8 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         first_disk = first_disk or disk
         kept.append(disk)
         for vol in volumes(disk, detect=False):
-            if vol.label.startswith("lvm:") or ":lvm:" in vol.label:
-                continue                    # a volume of a group is no disk of one
+            if vol.beside or vol.label.startswith("lvm:") or ":lvm:" in vol.label:
+                continue        # what is left over the disk's start, the same bytes again; a volume of a group is no disk
             try:
                 pvs.append(Pv(vol.fh, len(kept)))
                 if lost := lost_of(vol.fh):
