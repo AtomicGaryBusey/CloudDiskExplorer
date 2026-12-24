@@ -118,7 +118,7 @@ class _Image:
         offset = (entry * self.multiplier + inside) * SECTOR
         if offset + SECTOR > self.end:
             raise ParallelsReadError(f"{self.name}: cluster {index} at {entry * self.multiplier * SECTOR} is past the "
-                                 f"end of the file")
+                                     f"end of the file")
         return left, offset
 
 

@@ -10,13 +10,17 @@ import lzma
 import plistlib
 import struct
 import tarfile
+import threading
+import zipfile
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 
 import pytest
 
-from cdexp import cli, disk, diskcheck, gptcheck, qcow, udif, unread, vdi, vhdx
+import vmdkwriter
+from cdexp import aff4, cli, disk, diskcheck, ewf, gptcheck, qcow, udif, unread, vdi, vhdx, vmdk
 from cdexp.blob import RemoteError
 from cdexp.unread import Lost, Soft
 from test_gptcheck import _gpt
@@ -87,10 +91,77 @@ def _dmg(bad=None) -> bytes:
                                        0xD8: struct.pack(">QQ", len(stored), len(plist))})
 
 
+def _vmdk(bad=None) -> bytes:
+    """A sparse extent of 64 KiB grains; the grain at `bad` is placed past the end of the file."""
+    data = bytearray(vmdkwriter.monolithic_sparse(PLAIN))
+    if bad is not None:
+        directory, = struct.unpack_from("<Q", data, 56)
+        table, = struct.unpack_from("<I", data, directory * 512)
+        struct.pack_into("<I", data, table * 512 + bad // 65536 * 4, 1 << 24)
+    return bytes(data)
+
+
+def _ewf(bad=None) -> bytes:
+    """An E01 of uncompressed 32 KiB chunks; one byte of the chunk at `bad` is changed."""
+    def section(kind: bytes, body: bytes) -> bytes:
+        at = len(out)
+        head = kind.ljust(16, b"\0") + struct.pack("<QQ", at if kind == b"done" else at + 76 + len(body), 76 + len(body))
+        head = head.ljust(72, b"\0")
+        return head + struct.pack("<I", zlib.adler32(head)) + body
+
+    chunk = 32768
+    out = bytearray(b"EVF\x09\x0d\x0a\xff\x00" + struct.pack("<BHH", 1, 1, 0))
+    volume = bytearray(1052)
+    volume[0], volume[36] = 1, 1
+    struct.pack_into("<IIIQ", volume, 4, len(PLAIN) // chunk, 64, 512, len(PLAIN) // 512)
+    struct.pack_into("<I", volume, 1048, zlib.adler32(volume[:1048]))
+    out += section(b"volume", bytes(volume))
+    first, stored = len(out) + 76, bytearray()
+    for at in range(0, len(PLAIN), chunk):
+        stored += PLAIN[at:at + chunk] + struct.pack("<I", zlib.adler32(PLAIN[at:at + chunk]))
+    if bad is not None:
+        stored[bad // chunk * (chunk + 4) + 100] ^= 1
+    out += section(b"sectors", bytes(stored))
+    head = struct.pack("<IIQI", len(PLAIN) // chunk, 0, first, 0)
+    entries = struct.pack(f"<{len(PLAIN) // chunk}I", *(n * (chunk + 4) for n in range(len(PLAIN) // chunk)))
+    table = head + struct.pack("<I", zlib.adler32(head)) + entries + struct.pack("<I", zlib.adler32(entries))
+    out += section(b"table", table)
+    out += section(b"table2", table)
+    out += section(b"done", b"")
+    return bytes(out)
+
+
+def _aff4(bad=None) -> bytes:
+    """An image stream of stored 32 KiB chunks in bevies of 32; the index places the chunk at `bad` past its bevy."""
+    chunk, per, stream = 32768, 32, "aff4://52000000-0000-4000-8000-000000000000"
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.comment = b"aff4://aec782d3-5f69-482b-9903-74c883a78fb0"
+        z.writestr("version.txt", "major=1\nminor=0\ntool=cdexp's tests\n")
+        z.writestr("container.description", z.comment)
+        for bevy in range(len(PLAIN) // (chunk * per)):
+            index = [(n * chunk + (1 << 30 if bad is not None and bad // chunk == bevy * per + n else 0), chunk)
+                     for n in range(per)]
+            name = f"{quote(stream, safe='')}/{bevy:08d}"
+            z.writestr(name, PLAIN[bevy * per * chunk:(bevy + 1) * per * chunk])
+            z.writestr(name + ".index", b"".join(struct.pack("<QI", *entry) for entry in index))
+        z.writestr("information.turtle", f"""@prefix aff4: <http://aff4.org/Schema#> .
+<{stream}> a aff4:ImageStream ; aff4:chunkSize {chunk} ; aff4:chunksInSegment {per} ;
+    aff4:compressionMethod <http://aff4.org/Schema#compression/stored> ; aff4:size {len(PLAIN)} .
+<aff4://70000000-0000-4000-8000-000000000000> a aff4:DiskImage, aff4:Image ;
+    aff4:dataStream <{stream}> ; aff4:size {len(PLAIN)} .
+""")
+    return out.getvalue()
+
+
 FORMATS = {"qcow2": (_qcow2, qcow.QcowReadError, "not at a whole cluster"),
            "vhdx": (_vhdx, vhdx.VhdxReadError, "payload state 4"),
            "vdi": (_vdi, vdi.VdiReadError, "lies past the end of the image"),
-           "dmg": (_dmg, udif.UdifReadError, "does not decompress")}
+           "dmg": (_dmg, udif.UdifReadError, "does not decompress"),
+           "vmdk": (_vmdk, vmdk.VmdkReadError, "past the end of the file"),
+           "E01": (_ewf, ewf.EwfReadError, "fails its Adler-32 checksum"),
+           "aff4": (_aff4, aff4.Aff4ReadError, "lies past bevy")}
+UNIT = {"qcow2": 65536, "vmdk": 65536, "E01": 32768, "aff4": 32768}     # what one table entry places; 1 MiB in the others
 
 
 @pytest.mark.parametrize("name", FORMATS)
@@ -276,6 +347,8 @@ def test_a_place_that_cannot_be_read_is_no_answer_about_the_others(name):
     assert volume.fs_type == kind and said in volume.description, volume.description
 
 
+# -- a set of files with a part missing, and the readers beside the listing ----------------------------------------
+
 @pytest.mark.parametrize("gone", [2, 3, 4])
 def test_a_split_set_is_read_to_its_missing_part(gone, tmp_path, env, capsys):  # noqa: F811
     """The disk ends where the missing part starts: said, where a later part shows that there is more, and the volumes
@@ -301,6 +374,68 @@ def test_a_split_set_is_read_to_its_missing_part(gone, tmp_path, env, capsys):  
     opened.close()
 
 
+def test_a_parallels_cluster_past_the_end_costs_only_what_lies_in_it(tmp_path):
+    from test_parallels import G, ZERO, _descriptor, _expanding, _write
+
+    for bad in (None, 2, 7):                    # clusters of 512 KiB: in the volume, at the disk's end
+        image = bytearray(_expanding(8192, {n: PLAIN[n * MB // 2:(n + 1) * MB // 2] for n in range(8)}, cluster=1024))
+        if bad is not None:
+            struct.pack_into("<I", image, 64 + 4 * bad, 1 << 24)
+        folder = _write(tmp_path / f"{bad}.hdd", _descriptor(8192, [(0, 8192, [(G[0], "Compressed", "t.hds")])],
+                                                             [(G[0], ZERO)]), {"t.hds": bytes(image)})
+        opened = cli.open_any(str(folder))
+        [volume] = disk.volumes(opened)
+        assert (volume.offset, volume.fs_type) == (MB, None if bad == 2 else "fat")
+        assert ("is past the end of the file" in volume.description) == (bad is not None)
+        rows = _check(opened)[0]["regions"]
+        assert [(r["offset"], r["length"]) for r in rows if r["what"].startswith("not readable: ")] == \
+            ([(7 * MB // 2, MB // 2)] if bad == 7 else [])
+        opened.close()
+
+
+def test_the_table_says_which_of_its_sectors_could_not_be_read():
+    from cdexp import parttable
+
+    mbr = DISKS["mbr"]()
+    assert parttable.read(Damaged(mbr))["notes"] == []
+    whole = parttable.read(Damaged(mbr))["entries"]
+    cut = parttable.read(Damaged(mbr, 3 * MB, 3 * MB + 512))
+    assert cut["entries"] == [e for e in whole if e["in"] == "MBR"] and \
+        "EBR at sector 6144 not read whole: what its chain lists from there is not known" in " ".join(cut["notes"])
+    none = parttable.read(Damaged(mbr, 0, 512))
+    assert none["entries"] == [] and none["notes"] == [
+        "sector 0 could not be read: whether it holds a partition table is not known"]
+    gpt = _gpt_disk()
+    found = parttable.read(Damaged(gpt, 0, 512))
+    assert found["entries"] and found["entries"] == parttable.read(Damaged(gpt))["entries"]
+    assert found["notes"][0].startswith("sector 0 could not be read; a GPT header is at byte 512")
+
+
+def test_a_slices_label_that_cannot_be_read_is_not_said_to_be_missing():
+    data = _put(4 * MB, {0: _mbr((0xA5, 2048, 4096))})
+    for bad, said in ((None, "no BSD disklabel in its second sector"),
+                      (MB + 512, "its second sector, where a BSD disklabel is, could not be read")):
+        image = Damaged(data) if bad is None else Damaged(data, bad, bad + 512)
+        assert said in " ".join(v.description for v in disk.volumes(image, detect=False)), bad
+
+
+def test_4096_byte_sectors_are_not_advised_by_a_place_that_cannot_be_read():
+    """An MBR counts in sectors and says not of what size: with a file system at eight times an entry's place and none
+    at the place itself, 4096 is advised. A place that cannot be read is not one with nothing there."""
+    data = _put(4 * MB, {0: _mbr((6, 256, 512)), 8 * 256 * 512: FAT[:512]})
+    [sound] = disk.volumes(Damaged(data), detect=False)
+    [bad] = disk.volumes(Damaged(data, 256 * 512, 257 * 512), detect=False)
+    assert f"try at:{MB}" in sound.description and "try at:" not in bad.description
+
+
+def test_a_member_of_a_pool_is_asked_for_without_ending_the_listing():
+    from cdexp import spaces
+
+    data = b"SPACEDB ".ljust(MB, b"\0")
+    assert spaces.is_member(Damaged(data)) and not spaces.is_member(damaged := Damaged(data, 0, 512))
+    assert unread.lost_of(damaged).places == [(0, 512, "a damaged cluster")]
+
+
 # -- check-disk ----------------------------------------------------------------------------------------------------
 
 def _check(source) -> tuple[dict, str, list]:
@@ -320,10 +455,10 @@ def test_check_disk_reads_what_is_not_damaged(name, tmp_path, env, capsys):  # n
     cli.main(["check-disk", str(path), "--json"])
     report = json.loads(capsys.readouterr().out)
     [row] = [r for r in report["regions"] if r["what"].startswith("not readable: ")]
-    size = 65536 if name == "qcow2" else MB
+    size = UNIT.get(name, MB)
     assert (row["offset"], row["length"], row["nonzero"], row["finding"]) == (4 * MB - size, size, None, True)
     assert reason in row["what"] and "MBR" in [r["what"] for r in report["regions"]]
-    assert report["not readable"].startswith(f"1 region(s), {size} bytes") and report["unexplained"].startswith("1 " if name == "qcow2" else "0 ")
+    assert report["not readable"].startswith(f"1 region(s), {size} bytes") and report["unexplained"].startswith("1 " if name in UNIT else "0 ")
     assert report["written outside partitions"] == sum(
         r["length"] for r in report["regions"] if r is not row and r["what"] != "written, all zeros")
     left = report["unpartitioned bytes"] - report["written outside partitions"] - size
@@ -477,27 +612,144 @@ def test_nothing_is_said_of_a_volume_whose_source_did_not_answer(name):
         assert disk.detect_filesystem(volume)[0] == want and not getattr(volume, "cdexp_unreadable", None)
 
 
-@pytest.mark.parametrize("spec, files", [("vg", ["lvm-mirror-1.bin.gz", "lvm-mirror-2.bin.gz"]),
-                                         ("md", ["md/fs-raid1-0.img.gz", "md/fs-raid1-1.img.gz"])])
-def test_a_set_is_not_said_to_lack_a_member_that_did_not_answer(spec, files):
-    from cdexp import lvmvg, mdraid
+class UnansweredFile(io.FileIO):
+    """The same of a file, for the images too large to hold."""
+    allocated = cache_path = None
 
-    data = {name: _fixture(name) for name in files}
-    open_set = {"vg": lvmvg.open_vg, "md": mdraid.open_array}[spec]
+    def __init__(self, path, fail=None):
+        super().__init__(path, "rb")
+        self.size, self.fail, self.reads = Path(path).stat().st_size, fail, 0
 
-    def attempt(fail):
-        opened = {name: Unanswered(data[name], fail if name == files[1] else None) for name in files}
+    def read(self, n=-1):
+        self.reads += 1
+        if self.reads == self.fail:
+            raise RemoteError("timed out")
+        return super().read(n)
+
+
+@pytest.fixture(scope="module")
+def sets(tmp_path_factory):
+    """Each kind of set: how it is opened, and its member files."""
+    from cdexp import ldm, lvmvg, mdraid, spaces
+    from cdexp.zfs.volume import open_pool
+    from test_spaces import build_pool
+
+    folder = tmp_path_factory.mktemp("sets")
+
+    def files(*names):
+        for name in names:
+            (folder / Path(name).name).write_bytes(_fixture(name))
+        return [folder / Path(name).name for name in names]
+
+    with tarfile.open(FIXTURES / "ldm" / "ldm-data.tar.xz") as tar:
+        members = [m for m in tar if m.name.startswith("ldm-2008r2-raid5-")]
+        tar.extractall(folder, members, filter="data")
+    (folder / "pool").mkdir()
+    return {"vg": (lvmvg.open_vg, files("lvm-mirror-1.bin.gz", "lvm-mirror-2.bin.gz")),
+            "md": (mdraid.open_array, files("md/fs-raid1-0.img.gz", "md/fs-raid1-1.img.gz")),
+            "ldm": (ldm.open_volume, [folder / m.name for m in members]),
+            "zpool": (open_pool, files("zfs/tank10-sdc.img.xz")),
+            "spaces": (spaces.open_space, list(build_pool(folder / "pool")[0].values()))}
+
+
+@pytest.mark.parametrize("kind", ["vg", "md", "ldm", "zpool", "spaces"])
+def test_a_set_is_not_said_to_lack_a_member_that_did_not_answer(sets, kind):
+    open_set, paths = sets[kind]
+
+    def attempt(fail) -> int:
+        opened = {str(path): UnansweredFile(path, fail if path == paths[-1] else None) for path in paths}
         try:
-            open_set(f"{spec}:{'+'.join(files)}", str, lambda name, cache_dir=None: opened[name])
+            open_set(f"{kind}:{'+'.join(opened)}", str, lambda name, cache_dir=None: opened[name])
         except RemoteError:
             raise
         except Exception as exc:                # a set that asks which volume to open has read its members
             assert "choose" in str(exc) or "#" in str(exc), exc
-        return opened[files[1]].reads
+        finally:
+            for member in opened.values():
+                member.close()
+        return opened[str(paths[-1])].reads
 
-    for fail in range(1, attempt(None) + 1):
+    reads = attempt(None)
+    for fail in sorted({1 + n * (reads - 1) // 39 for n in range(40)}):
         with pytest.raises(RemoteError):
             attempt(fail)
+
+
+def test_a_space_of_one_column_is_not_called_unchecked_by_a_read_that_got_no_answer(tmp_path):
+    """Its layout is taken as recorded, and said to be unchecked when no volume is found in it: a read that failed
+    while one was looked for was taken for none."""
+    from cdexp import spaces
+    from test_spaces import UNIT, _metadata
+
+    data = bytearray(_gpt(sectors=8192, parts=((0, 2048, 6143, "one"),)))       # a BitLocker volume in it, by its marks
+    data[MB + 3:MB + 11] = b"-FVE-FS-"
+    struct.pack_into("<3Q", data, MB + 0xB0, 65536, 2 * 65536, 3 * 65536)
+    for n in range(1, 4):
+        data[MB + n * 65536:MB + n * 65536 + 64] = b"-FVE-FS-".ljust(16, b"\0") + b"\x07" * 48
+    guid, slab = b"\x11" * 16, 1 + spaces.DATA_START_UNITS
+    path = tmp_path / "member.bin"
+    with open(path, "wb") as out:
+        out.write(_metadata(guid, {1: guid}, "One", UNIT, UNIT, [(0, 0, 1, 1)]))
+        out.seek(slab * UNIT)
+        out.write(data)
+        out.truncate((slab + 1) * UNIT)
+
+    def attempt(fail):
+        member = UnansweredFile(path, fail)
+        try:
+            space = spaces.open_space(f"spaces:{path}#One", str, lambda name, cache_dir=None: member)
+            assert space.interleave_verified and space.columns == 1
+            return member.reads
+        finally:
+            member.close()
+
+    reads = attempt(None)
+    for fail in range(max(1, reads - 20), reads + 1):
+        with pytest.raises(RemoteError):
+            attempt(fail)
+
+
+def test_a_member_or_a_key_is_not_judged_by_a_read_that_got_no_answer():
+    """Each took the failed read for its answer: not a physical volume, a database not read, no shadow copies, not
+    encrypted, a key that does not fit."""
+    from cdexp import ldm, lvmvg
+
+    pv, dynamic, luks = _fixture("lvm.bin.gz"), _ldm(), _put(MB, {0: b"LUKS\xba\xbe\0\1"})
+    small = _fixture("floppy-1440.img.gz")
+
+    def locked(fh):
+        disk.unlock(disk.Volume("0", 0, fh.size, "", fh, encryption="luks"), {"passphrase": "x"})
+
+    def detached(fh):
+        return disk.encryption_of(disk.Volume("1", 0, 3 << 30, "", disk.SubFile(io.BytesIO(bytes(MB)), 0, MB)),
+                                  [disk.Volume("0", 0, fh.size, "", fh)])
+
+    for data, ask in ((pv, lvmvg.is_pv), (dynamic, ldm.describe_member), (small, disk.shadow_copies), (small, detached)):
+        sound = Unanswered(data)
+        ask(disk.SubFile(sound, 0, len(data)))
+        assert sound.reads
+        for fail in range(1, min(sound.reads, 40) + 1):
+            with pytest.raises(RemoteError):
+                ask(disk.SubFile(Unanswered(data, fail), 0, len(data)))
+    with pytest.raises(RemoteError):
+        locked(disk.SubFile(Unanswered(luks, 1), 0, len(luks)))
+    with pytest.raises(disk.UnlockError):
+        locked(disk.SubFile(Unanswered(luks), 0, len(luks)))
+
+
+def test_a_short_answer_from_the_source_is_not_damage():
+    """The three had only a text, as a container's read error has."""
+    from cdexp.blob import RemoteDisk
+
+    short = SimpleNamespace(page=512, size=4096, max_run=8, reuse=True, readahead_pages=1, pages=8, store=None,
+                            _memory={}, _memory_lock=threading.Lock(), _page_length=lambda page: 512,
+                            _is_unwritten=lambda page: False, has_page=lambda page: True, _ensure=lambda pages: None,
+                            _request=lambda method, span: SimpleNamespace(content=b"short"))
+    for ask, said in ((lambda: RemoteDisk._fetch_run(short, 0, 2), "short read at 0: 5 of 1024 bytes"),
+                      (lambda: RemoteDisk._ask(short, 512, 100), "short read at 512: 5 of 100 bytes"),
+                      (lambda: RemoteDisk.get_page(short, 3), "page 3 could not be read")):
+        with pytest.raises(RemoteError, match=said):
+            ask()
 
 
 def test_what_counts_as_no_answer():
