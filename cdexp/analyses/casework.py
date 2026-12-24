@@ -11,7 +11,9 @@ import argparse
 import collections
 import json
 import time
+from ..account import NOT_READ
 from ..bounded import Capped
+from ..unread import unanswered
 from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_judged, diff_order, seconds_with_fraction, select_collect)
 
 MAX_ACCESSED_NAMED = 20     # files whose accessed time alone changed that diff's summary names, the first by path
@@ -402,6 +404,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     from .. import files
 
+    unread_rows: set = set()    # id() of each row whose contents the disk's source did not give
     cut_rows: set = set()       # id() of each row whose contents end where its archive is cut short (digest)
     archives = "archive" in (a.volume.fs_type, b.volume.fs_type)
 
@@ -418,14 +421,17 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         except files.CutShort:
             cut_rows.add(id(row))
             return None
-        except Exception:       # a cancel (jobs.Cancelled, a BaseException) goes through
+        except Exception as exc:        # a cancel (jobs.Cancelled, a BaseException) goes through
+            if unanswered(exc) is not None:
+                unread_rows.add(id(row))
             return None
         return found.hexdigest()
 
     def not_read(before, first, after, second) -> str:
         """Why two files' contents were not compared: `first` and `second` are their digests, None for what could
         not be read, or is cut short: what there is of a file is never compared as if it were the whole."""
-        why = [None if mine is not None else "cut short" if id(row) in cut_rows else "unreadable"
+        why = [None if mine is not None else "cut short" if id(row) in cut_rows else NOT_READ if id(row) in unread_rows
+               else "unreadable"
                for row, mine in ((before, first), (after, second))]
         if why[0] == why[1]:
             return f"{why[0]} on both sides"
@@ -568,7 +574,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     first, second = digest(a, before), digest(b, after)
                     if first is None or second is None:
                         hashed[id(after)] = said = not_read(before, first, after, second)
-                        what.append(f"contents not compared: {said}" if "cut short" in said else
+                        what.append(f"contents not compared: {said}" if "cut short" in said or NOT_READ in said else
                                     f"contents not readable{said.removeprefix('unreadable')}")
                     elif first != second:
                         what.append("contents differ (SHA-256)")

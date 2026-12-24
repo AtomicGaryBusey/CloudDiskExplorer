@@ -2,6 +2,7 @@
 to be missing, never "there is none", a sound disk or a difference that is not there. Each command is run with one of
 its reads failing, in turn (all of them, or as many as given, spread over the run)."""
 
+import csv
 import errno
 import gzip
 import importlib
@@ -99,6 +100,11 @@ def test_a_check_with_a_read_in_vain_gives_no_verdict(reads, image, capsys, comm
     ends_with_the_sources_error(reads, capsys, command, image("timecheck.vhd.gz"))
 
 
+def test_older_copies_that_were_not_read_are_not_left_out(reads, image, capsys):
+    """A shadow copy that could not be opened, or whose journal could not be read, was passed over: one copy fewer."""
+    ends_with_the_sources_error(reads, capsys, "check-times", image("history.vhd.gz"), "--history", most=40)
+
+
 def test_the_metadata_log_is_whole_or_not_given(reads, image, capsys):
     """It ended at the first page that could not be read, as it does where an image is cut short."""
     ends_with_the_sources_error(reads, capsys, "mlog", image("refs-2019.vhd.xz"), most=12)
@@ -127,6 +133,57 @@ def test_a_journal_not_read_is_not_no_journal(reads, image, capsys, name):
     for n, (status, out, err) in reads.each(capsys, "journal", image(name), "--format", "csv", most=25):
         assert status in (2, 3) and (GONE in err or "INCOMPLETE" in err), (n, status, err[-300:])
         assert "no change journal" not in err and "has no" not in err, (n, err[-300:])
+
+
+def test_a_journals_folder_whose_record_was_not_read_is_said_to_be_so(reads, image, capsys):
+    """ "<parent N-S>" says that the volume no longer places the folder, and an empty file_now that nothing is known."""
+    said = set()
+    for n, (status, out, err) in reads.each(capsys, "journal", image("timecheck.vhd.gz"), "--format", "csv", most=200):
+        assert status in (2, 3)
+        whole = {row["usn"]: row for row in csv.DictReader(io.StringIO(reads.whole))}
+        for row in csv.DictReader(io.StringIO(out)) if status == 3 else ():
+            for key, value in row.items():
+                if value != whole[row["usn"]][key]:
+                    assert "not read" in value or key == "path_now" and "not read" in row["file_now"], (n, key, row)
+                    said.add(key)
+    assert said >= {"path", "file_now"}
+
+
+def test_index_slack_calls_nothing_deleted_whose_record_was_not_read(reads, image, capsys):
+    seen = set()
+    for n, (status, out, err) in reads.each(capsys, "index-slack", image("ntfs-slack.img.gz"), "--format", "csv"):
+        assert status in (2, 3), n
+        if status == 2:
+            continue
+        whole = {tuple(row[k] for k in ("path", "vcn", "offset")): row for row in csv.DictReader(io.StringIO(reads.whole))}
+        rows = list(csv.DictReader(io.StringIO(out)))
+        for row in rows:
+            was = whole[tuple(row[k] for k in ("path", "vcn", "offset"))]
+            if row != was:
+                assert row == dict(was, status="not known (the file's record was not read)", now=""), (n, row)
+                seen.add("record")
+        if len(rows) < len(whole):
+            assert "not scanned, as the disk's source did not answer: /" in err, (n, err)
+            seen.add("directory")
+    assert seen == {"record", "directory"}
+
+
+def test_diff_does_not_call_a_file_unreadable_that_was_not_given(reads, capsys, tmp_path):
+    for side in "ab":
+        with tarfile.open(tmp_path / f"{side}.tar", "w") as tar:
+            for name in ("one", "two"):
+                info = tarfile.TarInfo(name)
+                info.size = 100_000
+                tar.addfile(info, io.BytesIO(bytes(100_000)))
+    reads.run(capsys, "ls", tmp_path / "b.tar")
+    seen = set()
+    for n, (status, out, err) in reads.each(capsys, "diff", tmp_path / "a.tar", tmp_path / "b.tar", "--hash"):
+        assert status in (2, 3) and "unreadable" not in out and "not readable" not in out, (n, out)
+        if status == 3:
+            sides = [s for s in ("on side A", "on side B") if s in out]
+            assert "contents not compared: not read: the disk's source did not answer on side" in out and len(sides) == 1
+            seen.update(sides)
+    assert len(seen) == 2
 
 
 def test_a_file_that_may_be_an_archive_is_not_passed_over(reads, capsys, tmp_path):

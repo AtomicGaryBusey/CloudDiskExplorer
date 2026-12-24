@@ -34,8 +34,10 @@ import struct
 from dataclasses import dataclass
 
 from .mftfast import apply_fixups, filetime_ns, split_ref
+from .unread import unanswered
 
 # Statuses `index-slack` hides unless asked (--all): copies of what the directory still holds.
+UNKNOWN = "not known (the file's record was not read)"      # the disk's source did not answer for it
 HIDDEN = {"stale copy", "stale copy (times since changed)", "earlier entry, name still in use"}
 _KEY = struct.Struct("<QQQQQQQIIBB")      # $FILE_NAME: parent, B, M, C, A, allocated, size, flags, reparse, len, ns
 _EARLIEST = filetime_ns(119_600_064_000_000_000)   # 1980-01-01
@@ -114,10 +116,12 @@ def scan_directory(fs, segment: int, segments: int = 1 << 48, limit: Limit | Non
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
     record = fs.mft.get(segment)
-    try:
+    try:            # (small directories keep everything in $INDEX_ROOT: no blocks, no slack)
         allocation = record.open("$I30", ATTRIBUTE_TYPE_CODE.INDEX_ALLOCATION).read(-1 if limit is None else limit.bytes + 1)
-    except Exception:
-        return []  # small directories keep everything in $INDEX_ROOT: no blocks, no slack
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
+        return []
     if limit is not None:
         limit.stopped = len(allocation) > limit.bytes
         allocation = allocation[:limit.bytes]
@@ -127,7 +131,9 @@ def scan_directory(fs, segment: int, segments: int = 1 << 48, limit: Limit | Non
     try:
         bitmap = record.open("$I30", ATTRIBUTE_TYPE_CODE.BITMAP).read(
             -1 if limit is None else limit.bytes // 512 // 8 + 1)       # a bit for a block, of 512 bytes at least
-    except Exception:
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
         bitmap = b""
     hits: dict[tuple, Hit] = {}
     for number in range(len(allocation) // block_size):
@@ -197,10 +203,12 @@ def classify(fs, hit: Hit, live: set[tuple[str, int]], current_path, records: di
         try:
             mft = fs.mft.get(segment)
             records[segment] = (bool(mft.header.Flags & 1), mft.header.SequenceNumber)
-        except Exception:
-            records[segment] = (False, None)
+        except Exception as exc:
+            records[segment] = (None if unanswered(exc) is not None else False, None)
     in_use, now_seq = records[segment]
-    if not in_use:
+    if in_use is None:
+        hit.status = UNKNOWN
+    elif not in_use:
         hit.status = "deleted"
     elif now_seq != seq:
         hit.status = "deleted, record reused"

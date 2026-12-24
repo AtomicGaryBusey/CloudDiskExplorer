@@ -6315,7 +6315,8 @@ adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.
 from the journal's own records for that directory: the name it had most recently before the record,
 or, when the journal no longer holds one (it is circular), a later one, such as the directory's own
 deletion record. If neither exists, the live directory's path is used when its sequence number still
-matches; otherwise the path starts with `<parent SEGMENT-SEQ>`. On three clean Windows systems, every
+matches; otherwise the path starts with `<parent SEGMENT-SEQ>`, or with `<parent SEGMENT-SEQ, not read>` when
+the disk's source did not give that directory's record (`file_now` says so for the file's own). On three clean Windows systems, every
 one of 551,956 records got a full path, including files in folders deleted long before.
 
 **Rules.** The format of ntfstool's `usn.analyze` (by thewhiteninja, MIT): a JSON list of
@@ -7177,6 +7178,7 @@ Each entry gets a status from the file's MFT record now:
 |---|---|
 | `deleted` | The file's MFT record is free |
 | `deleted, record reused` | The record now holds another file (its sequence number moved on) |
+| `not known (the file's record was not read)` | The disk's source did not give the file's MFT record: whether it is deleted, renamed or moved is not known. A directory whose index was not given is named in a note |
 | `renamed or moved` | The same file exists under another name or in another directory; `now` gives its path |
 | `deleted or renamed (file reference overwritten)` | The entry's header is gone (removing entries moves the end-of-block entry over the first stale one), so the file can't be identified, and the directory has no entry with that name now |
 | `earlier entry, name still in use` | As above, but the directory has an entry with that name: a stale copy whose times changed, or a file deleted and made again under that name. Shown with `--all` |

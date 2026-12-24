@@ -4,7 +4,8 @@ Every record, with its reasons, the file and parent references (segment-sequence
 reconstructed from the journal itself where it can be: a record names only the file, so the parent
 directory's name comes from the journal's own records for that directory (the name it had then, even
 if it was renamed or deleted later), or else from the index when the live directory still has the same
-sequence number. A parent known to neither is shown as `<parent SEGMENT-SEQ>`.
+sequence number. A parent known to neither is shown as `<parent SEGMENT-SEQ>`, and
+one whose record the disk's source did not give as `<parent SEGMENT-SEQ, not read>`.
 
 Record versions: Windows NTFS writes version 2 (all 551,956 records on three test volumes).
 Version 3 (128-bit file IDs; ReFS, and NTFS when asked for) is read too: on NTFS its IDs' low 64 bits are the
@@ -31,7 +32,9 @@ from collections import Counter
 from dataclasses import dataclass, field
 from importlib import resources
 
+from .account import NOT_READ
 from .mftfast import filetime_ns, split_ref
+from .unread import unanswered
 
 REASONS = {
     0x1: "DATA_OVERWRITE", 0x2: "DATA_EXTEND", 0x4: "DATA_TRUNCATION", 0x10: "NAMED_DATA_OVERWRITE",
@@ -247,6 +250,7 @@ class Paths:
         self.names: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
         self.ahead: dict[tuple[int, int], tuple[tuple[int, int], str]] = {}
         self._seq: dict[int, int | None] = {}
+        self.not_read: set[int] = set()     # segments whose record the disk's source did not give
 
     @staticmethod
     def _names(record: Record) -> bool:
@@ -283,8 +287,10 @@ class Paths:
             try:
                 header = self.fs.mft.get(segment).header
                 self._seq[segment] = (header.SequenceNumber, bool(header.Flags & 1))
-            except Exception:
+            except Exception as exc:
                 self._seq[segment] = (None, False)
+                if unanswered(exc) is not None:
+                    self.not_read.add(segment)
         return self._seq[segment]
 
     def _live_seq(self, segment: int) -> int | None:
@@ -296,7 +302,7 @@ class Paths:
         download renamed to its name): this tells them apart."""
         seq, in_use = self._live(ref[0])
         if seq is None:
-            return None
+            return NOT_READ if ref[0] in self.not_read else None
         if seq == ref[1]:
             return "on the volume" if in_use else "deleted (its MFT record is free)"
         return (f"deleted; its MFT record now holds another file (sequence {seq})" if in_use else
@@ -312,7 +318,7 @@ class Paths:
             return f"{self.directory(parent, depth + 1, before)}/{name}"
         if ref[0] in self.live and self._live_seq(ref[0]) == ref[1]:
             return "" if self.live[ref[0]] == "/" else self.live[ref[0]]
-        return f"<parent {ref[0]}-{ref[1]}>"
+        return f"<parent {ref[0]}-{ref[1]}" + (", not read>" if ref[0] in self.not_read else ">")
 
     def path(self, record: Record) -> str:
         return f"{self.directory(record.parent)}/{record.name}"

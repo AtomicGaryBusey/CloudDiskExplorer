@@ -6,6 +6,7 @@ from .. import ops as _ops
 from .. import bounded
 from .. import cli
 from .. import private
+from ..account import MAX_NAMED, NO_ANSWER
 from ..unread import answered, needed, unanswered
 from ..winpath import io_path
 from collections import Counter
@@ -1231,15 +1232,19 @@ def run_index_slack(session, opts, log) -> Result:
 
         records: dict = {}
         counts: dict[str, int] = {}
-        unreadable = 0
+        unreadable, not_read = 0, []
         for number, (segment, directory) in enumerate(sorted(directories.items(), key=lambda item: item[1])):
             if number and number % 5000 == 0:
                 log(f"{number} of {len(directories)} directories")
             try:
-                hits = indexslack.scan_directory(fs, segment, segments)
-                live = indexslack.live_entries(fs, segment) if hits else set()
-            except Exception:
-                unreadable += 1
+                with answered():        # an entry is stale, or deleted, by all of the directory's index
+                    hits = indexslack.scan_directory(fs, segment, segments)
+                    live = indexslack.live_entries(fs, segment) if hits else set()
+            except Exception as exc:
+                if unanswered(exc) is not None:
+                    not_read.append(directory)
+                else:
+                    unreadable += 1
                 continue
             for hit in hits:
                 indexslack.classify(fs, hit, live, current_path, records)
@@ -1259,6 +1264,10 @@ def run_index_slack(session, opts, log) -> Result:
         result.notes.append(f"{len(directories)} directories scanned ({unreadable} unreadable): "
                             f"{shown or 'no entries in slack'}"
                             + ("" if opts.all else "; stale copies of live entries not listed (--all)"))
+        if not_read:
+            result.notes.append(f"{len(not_read)} of them not scanned, as {NO_ANSWER}: "
+                                + ", ".join(cli._printable(path) for path in not_read[:MAX_NAMED])
+                                + (f" and {len(not_read) - MAX_NAMED} more" if len(not_read) > MAX_NAMED else ""))
 
     def as_csv(rows, _summary):
         yield _csv_line(SLACK_COLUMNS)
