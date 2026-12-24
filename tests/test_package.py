@@ -189,6 +189,79 @@ def test_the_baseline_reaches_the_installer(package, tmp_path, monkeypatch):
     assert left == {"LICENSE", "bin/cdexp", "bin/CloudDiskExplorer", "python/bin/python3", "python/lib/python3.13/os.py"}
 
 
+def test_the_package_does_not_say_where_or_when_it_was_built(package, tmp_path, monkeypatch):
+    """The assembly, with what uv 0.13.13 leaves: beside a package it installs from a file, the file's path
+    (direct_url.json) and time (uv_cache.json); in RECORD the hash of each command, whose first line is a path too."""
+    import io
+    import tarfile
+
+    made = tmp_path / "python.tar.gz"
+    with tarfile.open(made, "w:gz") as tar:
+        info = tarfile.TarInfo("python/bin/python3")
+        info.size, info.mode = 1, 0o755
+        tar.addfile(info, io.BytesIO(b"\n"))
+    monkeypatch.setattr(package, "interpreter", lambda target: made)
+    work = tmp_path / "cdexp-package-x1"
+    work.mkdir()
+    home = work / "home"
+    site = home / "python" / "lib" / "python3.13" / "site-packages"
+    note = site / "clouddiskexplorer-1.dist-info"
+    wheel = work / "wheel" / "cdexp.whl"
+
+    def run(*args, **kwargs):
+        if str(args[-1]) == str(wheel):
+            note.mkdir(parents=True)
+            (site / "cdexp.py").write_text("", encoding="utf-8")
+            (home / "python" / "bin" / "cdexp").write_text(f"#!{home}/python/bin/python3\n", encoding="utf-8")
+            (note / "direct_url.json").write_text(json.dumps({"url": wheel.as_uri(), "archive_info": {}}), encoding="utf-8")
+            (note / "uv_cache.json").write_text('{"timestamp":{"secs_since_epoch":1}}', encoding="utf-8")
+            (note / "RECORD").write_text("../../../bin/cdexp,sha256=changes,9\ncdexp.py,sha256=a,0\n"
+                                         "clouddiskexplorer-1.dist-info/RECORD,,\nclouddiskexplorer-1.dist-info/direct_url.json,sha256=b,9\n"
+                                         "clouddiskexplorer-1.dist-info/uv_cache.json,sha256=c,9\n", encoding="utf-8")
+        return ""
+
+    monkeypatch.setattr(package, "run", run)
+    if sys.platform == "win32":         # where every file is open to others, by its mode
+        monkeypatch.setattr(package.stat, "S_IWOTH", 0)
+    package.assemble(home, "linux-aarch64", wheel)
+    assert [p.name for p in note.iterdir()] == ["RECORD"]
+    assert (note / "RECORD").read_bytes() == b"cdexp.py,sha256=a,0\nclouddiskexplorer-1.dist-info/RECORD,,\n"
+    files = [p for p in home.rglob("*") if p.is_file()]
+    assert len(files) == 6 and not [p for p in files if b"cdexp-package-x1" in p.read_bytes()]
+    assert package.problems(home) == []
+    # and were one left, the build stops: by its name, or by the build folder's in any file
+    (note / "uv_cache.json").write_text("{}", encoding="utf-8")
+    (site / "cdexp.py").write_text("# file:///tmp/cdexp-package-x1/wheel/cdexp.whl", encoding="utf-8")
+    assert [Path(line.split(":")[0]).name for line in package.problems(home)] == ["cdexp.py", "uv_cache.json"]
+
+
+def test_nothing_uv_writes_beside_a_library_names_the_build(package, tmp_path):
+    """uv itself, so that a later version's new notes are seen."""
+    import shutil
+    import zipfile
+
+    if not shutil.which("uv"):
+        pytest.skip("needs uv")
+    wheel = tmp_path / "said-1-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.writestr("said.py", "")
+        z.writestr("said-1.dist-info/METADATA", "Metadata-Version: 2.1\nName: said\nVersion: 1\n")
+        z.writestr("said-1.dist-info/WHEEL", "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+        z.writestr("said-1.dist-info/entry_points.txt", "[console_scripts]\nsaid = said:main\n")
+        z.writestr("said-1.dist-info/RECORD", "")
+    site = tmp_path / "site"
+    subprocess.run(["uv", "pip", "install", "--quiet", "--offline", "--no-config", "--python", sys.executable, "--target", str(site),
+                    "--no-deps", "--link-mode", "copy", str(wheel)], check=True)
+    assert (site / "said-1.dist-info" / "direct_url.json").exists()
+    shutil.rmtree(site / "bin")             # as prune() does
+    package.forget_the_build(site)
+    left = {p.relative_to(site).as_posix(): p.read_bytes() for p in site.rglob("*") if p.is_file()}
+    assert set(left) - {".lock"} == {"said.py", *(f"said-1.dist-info/{n}" for n in (
+        "METADATA", "WHEEL", "RECORD", "entry_points.txt", "INSTALLER", "REQUESTED"))}
+    assert not [name for name, data in left.items() if tmp_path.name.encode() in data]
+    assert b"bin/" not in left["said-1.dist-info/RECORD"]
+
+
 def test_the_install_check_uses_the_packages_own_names_and_the_documented_removal(package):
     script = (ROOT / "tools" / "package_install_check.sh").read_text(encoding="utf-8")
     assert f"id={package.IDENTIFIER}\n" in script and f"home={package.INSTALL.as_posix()}\n" in script

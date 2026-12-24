@@ -23,6 +23,7 @@ The Linux archive is one folder that runs from wherever it is unpacked.
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -164,6 +165,8 @@ def assemble(home: Path, target: str, wheel: Path) -> None:
         env={**os.environ, "MACOSX_DEPLOYMENT_TARGET": MINIMUM_MACOS})      # uv's name for the macOS to pick builds for
     run("uv", "pip", "install", "--quiet", "--python", exe, "--no-deps", "--offline", "--link-mode", "copy", wheel)
     prune(python)
+    for site in python.glob("lib/python3.*/site-packages"):
+        forget_the_build(site)
     (home / "bin").mkdir()
     for name, how in LAUNCHERS.items():
         script = home / "bin" / name
@@ -177,6 +180,22 @@ def assemble(home: Path, target: str, wheel: Path) -> None:
         python / "lib", "-x", r"/(test|tests|lib2to3)/")
 
 
+WORK = "cdexp-package-"           # what the folder of one build is called, with a random end
+BUILD_NOTES = ("direct_url.json", "uv_cache.json")
+
+
+def forget_the_build(site: Path) -> None:
+    """Take out what the installer notes of this computer and this moment (where the cdexp wheel was, when it was
+    made), and from each library's list of files what is not in the package: its commands, which held this folder's path."""
+    for name in BUILD_NOTES:
+        for path in site.glob(f"*.dist-info/{name}"):
+            path.unlink()
+    for record in site.glob("*.dist-info/RECORD"):
+        rows = list(csv.reader(record.read_text(encoding="utf-8").splitlines()))
+        with open(record, "w", encoding="utf-8", newline="") as fh:
+            csv.writer(fh, lineterminator="\n").writerows(row for row in rows if (site / row[0]).exists())
+
+
 # Homes that name no one: a container's, and GitHub's machines', where many wheels are built, so their libraries and
 # parts lists hold these paths wherever the package is made
 NO_ONES_HOMES = ("/root", "/Users/runner", "/home/runner")
@@ -185,6 +204,7 @@ NO_ONES_HOMES = ("/root", "/Users/runner", "/home/runner")
 def problems(home: Path) -> list[str]:
     """What a package must not hold: a link out of it, a file others can write, this Mac's own paths."""
     out, own = [], [str(ROOT).encode(), str(home).encode()]
+    own += [p.name.encode() for p in home.parents if p.name.startswith(WORK)]        # this build's folder, by any path to it
     if Path.home().as_posix() not in NO_ONES_HOMES:
         own.append(str(Path.home()).encode() + b"/")
     for path in in_order(home):
@@ -195,6 +215,8 @@ def problems(home: Path) -> list[str]:
         elif st.st_mode & (stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID):
             out.append(f"{rel}: mode {st.st_mode & 0o7777:o}")
         elif path.is_file():
+            if path.name in BUILD_NOTES and path.parent.suffix == ".dist-info":
+                out.append(f"{rel}: says where or when the package was built")
             data = path.read_bytes()
             for text in own:
                 if text in data:
@@ -330,7 +352,7 @@ def macos(out: Path, wheel: Path | None, allow_dirty: bool, signing: Signing | N
             raise SystemExit("only a signed release is signed: --release FOLDER, with no --wheel or --allow-dirty")
         wheel = signing.release_wheel(released)
     arch = platform.machine()
-    with tempfile.TemporaryDirectory(prefix="cdexp-package-") as folder:
+    with tempfile.TemporaryDirectory(prefix=WORK) as folder:
         work = Path(folder).resolve()
         root = work / "root"
         home = root / INSTALL.relative_to("/")
@@ -373,7 +395,7 @@ def linux(out: Path, wheel: Path | None, allow_dirty: bool) -> Path:
     if sys.platform != "linux":
         raise SystemExit("the Linux archive is built on Linux")
     arch = platform.machine()
-    with tempfile.TemporaryDirectory(prefix="cdexp-package-") as folder:
+    with tempfile.TemporaryDirectory(prefix=WORK) as folder:
         work = Path(folder).resolve()
         home = work / FOLDER
         version = prepared(work, home, f"linux-{arch}", wheel, allow_dirty)
