@@ -1593,8 +1593,12 @@ def check_luks_header(fh) -> None:
         return int.from_bytes(fh.read(8).ljust(8, b"\0"), "big")
 
     sizes = []
-    if first is not None:           # dissect reads the second header right after the first one's JSON area
+    if first is not None:
         sizes.append(size_at(0))
+        if second is not None and second != sizes[0]:   # dissect would read by that one, wherever it is
+            raise UnlockError(f"a second LUKS2 header is at byte {second}, and the first one says that its own is at "
+                              f"byte {sizes[0]}: left from an earlier use, or crafted. Not read")
+        # dissect reads the second header where the first one's area ends, also when its magic number is not there
         if sizes[0] in LUKS2_HEADER_SIZES:
             sizes.append(size_at(sizes[0]))
     elif second is not None:

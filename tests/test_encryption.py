@@ -218,3 +218,16 @@ def test_a_crafted_luks_header_is_refused_before_its_sizes_are_used(luks_image, 
 
     with pytest.raises(UnlockError, match="at byte 16384 is not whole"):
         check_luks_header(io.BytesIO(_without_first_header(luks_image, tmp_path, decoy).read_bytes()))
+
+
+def test_a_second_luks_header_at_another_place_than_the_first_says_is_refused(luks_image):
+    """dissect goes by the second header wherever it finds one: its size was checked only where the first one says it is."""
+    from cdexp.disk import check_luks_header
+
+    check_luks_header(io.BytesIO(luks_image.read_bytes()))
+    data = bytearray(luks_image.read_bytes())
+    data[32768:49152] = data[16384:32768]
+    data[8:16] = (32768).to_bytes(8, "big")
+    data[16384 + 8:16384 + 16] = bytes(8)       # the decoy's size
+    with pytest.raises(UnlockError, match="at byte 16384, and the first one says that its own is at byte 32768"):
+        check_luks_header(io.BytesIO(bytes(data)))

@@ -15,6 +15,7 @@
 - **Fixed, can affect results:** `ext-deleted`: a long symlink's target is given only where its block still holds nothing else; a
   modification time that is only the 2038 limit is "not known"; the notes say that a size from the journal is as of the copy named.
 - **Fixed:** `crypto-inventory` checks a LUKS header's sizes before it reads by them: a crafted one read the whole volume to memory.
+  `unlock` also checks the second header's size where the first is there.
 - **Changed:** a volume opened by the copy of its boot sector keeps that note in its index, so `ls`, `find`, `cp`, `collect`,
   `info` and exports mention it. An index built before gets it when it is built again.
 
