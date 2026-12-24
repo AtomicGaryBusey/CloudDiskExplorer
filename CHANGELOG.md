@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Scheduled tasks: a crafted registry cannot keep `tasks` busy (2026-12-24)
+
+- **Fixed:** a key under TaskCache\Tree that lists itself was walked again and again, up to 32 deep, so a few such keys could keep
+  `tasks` busy without end. Each list of subkeys is read once now, the keys are counted, and what is left out is said.
+- **Fixed:** where one key there could not be read, the rest of the tree was dropped and the note said there was no such key. The
+  other keys are read now, and the note names the one that could not be.
+
 ### A FAT file that was read through the second FAT says so (2026-12-24)
 
 - **Added:** where the first FAT is damaged, cdexp follows a file's cluster chain in the second. Only the index build said so, and

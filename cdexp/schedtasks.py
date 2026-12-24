@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import struct
 
 from defusedxml import ElementTree as ET
@@ -28,6 +29,9 @@ TASK_CACHE = "Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache"
 NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
 MAX_XML = 1 << 20
 MAX_TASKS = 100_000
+MAX_TREE_KEYS = 200_000         # keys of the Tree looked at: a Windows 10 had 228 with a task
+MAX_TREE_TEXT = 32 << 20        # characters of the paths kept from it
+MAX_TREE_DEPTH = 32
 FILETIME_EPOCH = 116_444_736_000_000_000
 
 
@@ -79,14 +83,66 @@ def parse_xml(raw: bytes) -> dict:
             "triggers": triggers, "actions": actions}
 
 
+def _walk_tree(top, tree: dict, notes: list) -> None:
+    """Fills `tree` with the entries below TaskCache\\Tree. A crafted key can list itself, or a list be named again and
+    again, so each subkey list is walked once, and the keys and the paths are counted; what is left out is said."""
+    walked: set[int] = set()        # the places of the subkey lists walked: a sound hive has one for each key
+    looked = held = again = deep = 0
+
+    def walk(key, path, depth) -> bool:
+        """False once a limit is met: nothing more is looked at."""
+        nonlocal looked, held, again, deep
+        if not key.cell.SubKeyCounts[0]:
+            return True
+        if depth > MAX_TREE_DEPTH:
+            deep += 1
+            return True
+        at = key.cell.SubKeyLists[0]
+        if at in walked:
+            again += 1
+            return True
+        walked.add(at)
+        try:
+            for sub in key.subkeys():
+                looked += 1
+                here = f"{path}\\{sub.name}"
+                held += len(here)
+                if looked > MAX_TREE_KEYS or held > MAX_TREE_TEXT or len(tree) >= MAX_TASKS:
+                    return False
+                try:
+                    values = registry.values(sub, notes)
+                except Exception:
+                    values = {}
+                if "Id" in values:
+                    tree[here.lower()] = {"path": here, "id": str(values["Id"]), "index": values.get("Index"),
+                                          "sd": "SD" in values, "written": registry.key_written_ns(sub)}
+                if not walk(sub, here, depth + 1):
+                    return False
+        except Exception as exc:
+            notes.append(f"TaskCache\\Tree{path[:200]}: its subkeys cannot all be read ({type(exc).__name__}), so tasks can be "
+                         f"missing here")
+        return True
+
+    if not walk(top, "", 0):
+        notes.append(f"TaskCache\\Tree holds more than is read ({MAX_TREE_KEYS} keys, {MAX_TASKS} tasks): the rest is not looked "
+                     f"at, so tasks can be missing here")
+    if again:
+        notes.append(f"{again} key(s) under TaskCache\\Tree name a list of subkeys that another key has (a key that lists itself, "
+                     f"for one): Windows writes no such hive; each list is read once")
+    if deep:
+        notes.append(f"{deep} key(s) under TaskCache\\Tree lie more than {MAX_TREE_DEPTH} deep: the keys below them are not read")
+
+
 def registry_tasks(software, notes: list) -> tuple[dict, dict]:
     """({path (lower case): Tasks key fields}, {path (lower case): Tree entry}) of a SOFTWARE hive."""
     tasks, tree = {}, {}
     try:
-        keys = list(registry.open_path(software, f"{TASK_CACHE}\\Tasks", notes).subkeys())
+        keys = list(itertools.islice(registry.open_path(software, f"{TASK_CACHE}\\Tasks", notes).subkeys(), MAX_TASKS + 1))
     except Exception:
         notes.append("no TaskCache\\Tasks key in the SOFTWARE hive")
         keys = []
+    if len(keys) > MAX_TASKS:
+        notes.append(f"more than {MAX_TASKS} keys in TaskCache\\Tasks: the rest are not read")
     for key in keys[:MAX_TASKS]:
         try:
             values = registry.values(key, notes)
@@ -104,24 +160,12 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
             else:
                 tasks[path.lower()] = found
 
-    def walk(key, path, depth):
-        if depth > 32 or len(tree) >= MAX_TASKS:
-            return
-        for sub in key.subkeys():
-            here = f"{path}\\{sub.name}"
-            try:
-                values = registry.values(sub, notes)
-            except Exception:
-                values = {}
-            if "Id" in values:
-                tree[here.lower()] = {"path": here, "id": str(values["Id"]), "index": values.get("Index"),
-                                      "sd": "SD" in values, "written": registry.key_written_ns(sub)}
-            walk(sub, here, depth + 1)
-
     try:
-        walk(registry.open_path(software, f"{TASK_CACHE}\\Tree", notes), "", 0)
+        top = registry.open_path(software, f"{TASK_CACHE}\\Tree", notes)
     except Exception:
         notes.append("no TaskCache\\Tree key in the SOFTWARE hive")
+    else:
+        _walk_tree(top, tree, notes)
     return tasks, tree
 
 

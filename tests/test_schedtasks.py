@@ -4,10 +4,12 @@ crafted machine shows: a hidden task (no SD), a removed one's name left in Tree,
 a file never registered."""
 
 import hashlib
+import io
 import struct
 import types
 
 import pytest
+from dissect.regf.regf import RegistryHive
 
 from cdexp import files, ops, schedtasks
 
@@ -102,6 +104,65 @@ def test_the_tasks_command(tmp_path, monkeypatch):
     assert rows["\\Loose"]["note"] == "an XML file the Task Scheduler has not registered"
     assert rows["\\Loose"]["enabled"] is False and rows["\\Loose"]["guid"] is None
     assert "task is gone" in rows["\\Removed"]["note"] and rows["\\Removed"]["xml_file"] is None
+
+
+def _tree(change=lambda tree: None):
+    """(the hive's bytes, the Tree's first keys A, B and C, each with an Id)."""
+    root = hw.Key("SOFTWARE")
+    cache = root.key("Microsoft").key("Windows NT").key("CurrentVersion").key("Schedule").key("TaskCache")
+    cache.key("Tasks")
+    tree = cache.key("Tree")
+    for name in "ABC":
+        tree.key(name).value("Id", hw.REG_SZ, "{" + name + "}").key("Inner").value("Id", hw.REG_SZ, "{" + name + "i}")
+    change(tree)
+    return bytearray(hw.hive(root))
+
+
+def _read(data):
+    notes = []
+    return schedtasks.registry_tasks(RegistryHive(io.BytesIO(bytes(data))), notes)[1], " | ".join(notes)
+
+
+def _lists(data) -> tuple[int, dict]:
+    """(where Tree's list of subkeys is, {key name: where its record begins in the file})."""
+    at = {}
+    for name in (b"Tree", b"A", b"B", b"C"):
+        at[name] = next(n for n in range(4096, len(data)) if data[n:n + 2] == b"nk"
+                        and data[n + 76:n + 76 + len(name)] == name
+                        and struct.unpack_from("<H", data, n + 72)[0] == len(name))
+    return struct.unpack_from("<I", data, at[b"Tree"] + 28)[0], at
+
+
+def test_a_tree_key_that_lists_itself_is_read_once():
+    data = _tree()
+    listed, at = _lists(data)
+    for name in (b"A", b"B", b"C"):             # each lists Tree's own subkeys: 3 to the power of 33 keys to walk
+        struct.pack_into("<I", data, at[name] + 28, listed)
+    tree, notes = _read(data)
+    assert set(tree) == {"\\a", "\\b", "\\c"}
+    assert "3 key(s) under TaskCache\\Tree name a list of subkeys that another key has" in notes
+
+
+def test_a_tree_key_that_cannot_be_read_costs_what_lies_in_it():
+    data = _tree()
+    _, at = _lists(data)
+    struct.pack_into("<I", data, at[b"B"] + 28, 0x20)       # the hive's first bytes: no list of subkeys
+    tree, notes = _read(data)
+    assert set(tree) == {"\\a", "\\a\\inner", "\\b", "\\c", "\\c\\inner"}
+    assert "TaskCache\\Tree\\B: its subkeys cannot all be read" in notes and "no TaskCache" not in notes
+
+
+def test_what_the_limits_leave_of_the_tree_is_said(monkeypatch):
+    whole, notes = _read(_tree())
+    assert len(whole) == 6 and not notes
+    for name, value, left in (("MAX_TREE_KEYS", 3, 3), ("MAX_TREE_TEXT", 12, 3), ("MAX_TASKS", 4, 4)):
+        with monkeypatch.context() as patch:
+            patch.setattr(schedtasks, name, value)
+            tree, notes = _read(_tree())
+            assert len(tree) == left and "holds more than is read" in notes, name
+    monkeypatch.setattr(schedtasks, "MAX_TREE_DEPTH", 0)
+    tree, notes = _read(_tree())
+    assert set(tree) == {"\\a", "\\b", "\\c"} and "3 key(s) under TaskCache\\Tree lie more than 0 deep" in notes
 
 
 def test_cli_and_gui_registration():

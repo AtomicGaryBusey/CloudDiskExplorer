@@ -412,7 +412,6 @@ text) had these already. Left:
 - [ ] A folder's sector of zeros where it could also end is not said to be damage; check-volume shows the lost clusters.
 - [ ] Damaged areas in the other readers: F2FS, ReiserFS, EROFS, JFFS2, then UDF, QNX, UFS, ZFS, HFS+, APFS, ISO.
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
-- [ ] Tasks: bound the TaskCache tree walk by the keys visited (a crafted key that lists itself).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [ ] mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
   overwritten too is not listed, and nothing says that such text is there.
