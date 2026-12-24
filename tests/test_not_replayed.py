@@ -44,6 +44,11 @@ def _open(name, data=None):
     return _volume(_raw(name) if data is None else data, name.split("-")[0].replace("ext4", "ext"))
 
 
+def _problems(volume):
+    note, problem = N.describe(volume, N.read(volume))
+    return [note] if problem else []
+
+
 def _paths(entries):
     return {bytes.fromhex(e["path"]).decode() for e in entries}
 
@@ -71,7 +76,7 @@ def test_what_is_counted_is_what_linux_writes_when_it_replays(name):
 @pytest.mark.parametrize("name", ["ext4-deleted", "ext4-metadata", "xfs-v4", "xfs-v5", "xfs-log", "xfs-grown"])
 def test_a_volume_unmounted_cleanly_has_no_note(name):
     volume = _open(name)
-    assert N.read(volume).state == "clean" and N.problems(volume) == []
+    assert N.read(volume).state == "clean" and _problems(volume) == []
     meta = volmeta.read(volume)
     assert meta["fields"]["journal_clean"] is True and "journal_blocks_not_in_place" not in meta["fields"]
     assert not any("replay" in note for note in meta["notes"])
@@ -109,7 +114,7 @@ def test_a_dirty_log_whose_blocks_are_all_in_place_is_no_problem():
     found = N.read(volume)
     assert found.state == "pending" and found.transactions and not found.blocks
     note, problem = N.describe(volume, found)
-    assert "is in place already" in note and not problem and N.problems(volume) == []
+    assert "is in place already" in note and not problem and _problems(volume) == []
 
 
 def test_an_xfs_inode_written_since_is_in_place():
@@ -303,13 +308,13 @@ def test_a_damaged_journal_never_raises_and_never_reads_as_clean(name):
     broken = bytearray(data)
     broken[at:at + length] = bytes(length)
     if not name.startswith("xfs"):
-        assert N.read(_open(name, broken)).state == "unknown" and N.problems(_open(name, broken))
+        assert N.read(_open(name, broken)).state == "unknown" and _problems(_open(name, broken))
 
 
 def test_a_transaction_that_names_blocks_past_the_end_is_said():
     volume, _ = _dirty(lambda bs, facts: {1: J._descriptor(7, [0xFFFFFFF0], bs), 2: b"\1" * bs, 3: J._commit(7, bs)})
     found = N.read(volume)
-    assert not found.blocks and "past the volume's end" in found.damaged[0] and N.problems(volume)
+    assert not found.blocks and "past the volume's end" in found.damaged[0] and _problems(volume)
 
 
 def test_what_is_kept_is_bounded(monkeypatch):
@@ -402,11 +407,11 @@ def test_the_volume_list_and_an_export_of_the_gui_say_it(cut_disk, tmp_path, ser
 
     server.json("POST", "/api/disks", {"name": "x", "url": str(cut_disk)}, expect=201)
     before, = server.json("GET", "/api/disks/x")["volumes"]
-    assert before["indexed"] is False and "problems" not in before
+    assert before["indexed"] is False and "problems" not in before and "journal_not_replayed" not in before
     job = server.json("POST", vol_url("x", "0", "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     volume, = server.json("GET", "/api/disks/x")["volumes"]
-    assert volume["indexed"] is True and volume["problem_count"] == 1
+    assert volume["indexed"] is True and volume["problem_count"] == 1 and volume["journal_not_replayed"] is True
     assert volume["problems"][0].startswith("the log was not replayed")
     out = tmp_path / "exported"
     job = server.json("POST", vol_url("x", "0", "export"), {"paths": ["/d"], "output": str(out)}, expect=202)["job"]
@@ -432,9 +437,9 @@ def test_a_source_that_does_not_answer_is_no_damaged_journal(name, monkeypatch):
     with pytest.raises(ValueError):
         N.read(volume)
     with pytest.raises(ValueError):
-        N.problems(volume)
+        _problems(volume)
     fails(OSError(5, "Input/output error"))
-    assert N.read(volume).state == "unknown" and "could not be read" in N.problems(volume)[0]
+    assert N.read(volume).state == "unknown" and "could not be read" in _problems(volume)[0]
 
 
 def test_a_failed_read_taken_for_damage_inside_is_not(monkeypatch):
@@ -447,3 +452,29 @@ def test_a_failed_read_taken_for_damage_inside_is_not(monkeypatch):
     monkeypatch.setattr(N, "_xfs", swallows)
     with pytest.raises(RemoteError):
         N.read(_open("xfs-cut"))
+
+
+@pytest.mark.parametrize("name,said", [("xfs-cut", True), ("ext4-cut", True), ("xfs-v5", False), ("ext4-metadata", False)])
+def test_the_index_says_it_first_and_for_a_program(name, said, tmp_path, monkeypatch):
+    """After thirty other notes it was counted in the volume list and not shown, which gives the first twenty."""
+    builder = "_build_xfs" if name.startswith("xfs") else "_build_ext"
+    real = getattr(index, builder)
+
+    def noisy(volume, disk_, idx, log):
+        return real(volume, disk_, idx, log) | {"problems": json.dumps([f"odd {n}" for n in range(30)])}
+    monkeypatch.setattr(index, builder, noisy)
+    path = tmp_path / "v.img"
+    path.write_bytes(_raw(name))
+    opened = cli.open_any(str(path))
+    volume = disk.get_volume(opened, "0")
+    built = index.build_index(volume, opened, tmp_path / "i.sqlite", lambda _line: None)
+    problems = built.problems()
+    assert len(problems) == 30 + said and problems[0].startswith(("the log was", "the journal needs") if said else "odd 0")
+    assert json.loads(built.meta()["journal_not_replayed"]) is said
+    built.db.close()
+    opened.close()
+
+
+def test_what_is_not_known_is_neither_yes_nor_no():
+    assert N.verdict(N.Pending("unknown", "why")) is None and N.verdict(None) is False and N.verdict(N.Pending()) is False
+    assert N.verdict(N.Pending("pending")) is False         # all in place already

@@ -650,11 +650,12 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         if volume.fs_type in UNIX_WALKED:
             from . import notreplayed
 
-            said = notreplayed.problems(volume)
-            for problem in said:
-                log(f"note: {problem}")
-            if said:
-                info["problems"] = json.dumps([*json.loads(info.get("problems") or "[]"), *said])
+            pending = notreplayed.read(volume)
+            note, problem = notreplayed.describe(volume, pending)
+            if problem:             # first: a list cut short must not leave out that most of the files can be missing
+                log(f"note: {note}")
+                info["problems"] = json.dumps([note, *json.loads(info.get("problems") or "[]")])
+            info["journal_not_replayed"] = json.dumps(notreplayed.verdict(pending))
         info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
         place = getattr(volume, "place", getattr(volume, "offset", None))
         if isinstance(place, int):

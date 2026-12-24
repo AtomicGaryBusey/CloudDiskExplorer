@@ -44,6 +44,7 @@
   figures. ext4's note has figures too.
 - **What to do** until cdexp can show such a volume replayed: keep the image as it is, mount a second copy of it in Linux, which
   replays the journal, and examine both. Each can list files the other does not.
+- **Added:** the volume list says in a field of its own (`journal_not_replayed`) whether a journal holds such changes.
 - **Added:** problems noted while indexing are shown by `info` and the GUI's volume list, counted by `ls`, `find`, `cp` and
   `collect`, and written in the export manifest.
 - **Fixed, can hide evidence:** `xfs-log` lost the record that goes round the log's end, and did not know freed blocks as cancelled.

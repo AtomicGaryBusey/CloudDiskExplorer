@@ -550,16 +550,20 @@ def index_is_complete(path: Path, label: str, offset: int | None = None, listed:
         return False
 
 
-def index_problems(path: Path) -> list[str]:
-    """The problems recorded in a finished index (Index.problems), read from its file."""
+def index_problems(path: Path) -> tuple[list[str], dict]:
+    """The problems recorded in a finished index (Index.problems), and {"journal_not_replayed": true, false or null} of
+    a volume that has that recorded, read from its file."""
     try:
         db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
         try:
-            return meta_problems(dict(db.execute("SELECT key, value FROM meta WHERE key = 'problems'")))
+            meta = dict(db.execute("SELECT key, value FROM meta WHERE key IN ('problems', 'journal_not_replayed')"))
+            journal = {"true": True, "false": False, "null": None}
+            said = meta.get("journal_not_replayed")
+            return meta_problems(meta), {"journal_not_replayed": journal[said]} if said in journal else {}
         finally:
             db.close()
     except sqlite3.Error:
-        return []
+        return [], {}
 
 
 def resolve_entry(index: Index, path: str, ref=None, volume=None, deleted: bool = False):
@@ -706,10 +710,10 @@ class VolumeState:
 
     def index_said(self, indexed: bool | None = None) -> dict:
         """`indexed`, and of a volume whose index has problems how many (`problem_count`) and the first of them
-        (`problems`), for the volume list."""
+        (`problems`), for the volume list; on ext and XFS also `journal_not_replayed`."""
         indexed = self.is_indexed() if indexed is None else indexed
-        found = index_problems(self.index_path) if indexed else []
-        return {"indexed": indexed} | ({"problem_count": len(found), "problems": [
+        found, journal = index_problems(self.index_path) if indexed else ([], {})
+        return {"indexed": indexed} | journal | ({"problem_count": len(found), "problems": [
             scrub(problem) for problem in found[:cli.MAX_PROBLEMS_SHOWN]]} if found else {})
 
     def require_index(self) -> SharedIndex:

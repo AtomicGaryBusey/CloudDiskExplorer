@@ -121,10 +121,12 @@ def describe(volume, found: Pending | None) -> tuple[str | None, bool]:
     return text + f". `{'xfs-log' if volume.fs_type == 'xfs' else 'ext-journal'}` lists what the {journal} holds", True
 
 
-def problems(volume) -> list[str]:
-    """What the index says of a volume's journal, among its problems."""
-    note, problem = describe(volume, read(volume))
-    return [note] if problem else []
+def verdict(found: Pending | None) -> bool | None:
+    """Whether the journal holds changes that are not in place, for a program: None where that is not known. False for a
+    clean one, one whose changes are all in place, and a volume without a journal."""
+    if found is None or found.state == "clean":
+        return False
+    return None if found.state == "unknown" else found.differs
 
 
 EXTERNAL = "external"
