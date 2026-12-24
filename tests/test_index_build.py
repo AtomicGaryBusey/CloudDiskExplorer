@@ -185,14 +185,15 @@ def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
 
     source = Path(I.__file__).read_text(encoding="utf-8")
     kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs", "unix": "ext",
-             "folder": "erofs", "apple": "hfs", "optical": "iso9660", "vss": "ntfs"}
+             "folder": "erofs", "apple": "hfs", "optical": "iso9660", "vss": "ntfs",
+             "ntfs": "ntfs", "refs": "refs"}
     versions = {key: getattr(I, f"{key.upper()}_READER") for key in kinds}
     assert set(re.findall(r'meta\.get\("(\w+)_reader"\)', source)) == set(kinds)
     for key, fs_type in kinds.items():
         opened = I.Index(tmp_path / f"{key}.db")
         with opened.db:
             opened.db.executemany("INSERT INTO meta VALUES (?, ?)", [
-                ("complete", "1"), ("schema", I.SCHEMA_VERSION), ("fs_type", fs_type),
+                ("complete", "1"), ("schema", I.SCHEMA_VERSION), ("fs_type", fs_type), ("corrupt_records", "1"),
                 ("volume", "1@vss1" if key == "vss" else "1")] + [(f"{k}_reader", v) for k, v in versions.items()])
         assert opened.complete, key
         with opened.db:

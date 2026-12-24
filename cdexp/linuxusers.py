@@ -18,6 +18,7 @@ import re
 import stat as statmod
 from datetime import date, timedelta
 
+from . import accountlog
 from . import bounded
 from . import files
 
@@ -619,14 +620,20 @@ def find_accounts(volume, disk, index) -> list[dict]:
             notes.append(f"shadow names {name}, which passwd does not")
     if passwd_row is not None and passwd is None:
         notes.append("/etc/passwd not read")
-    return [{"system": "linux", "artifact": passwd_row["path"] if passwd_row else None, "location": None,
+    finding = {"system": "linux", "artifact": passwd_row["path"] if passwd_row else None, "location": None,
              "shadow": shadow_row["path"] if shadow_row else None, "sudoers": sudoers, "users": users,
              "groups": groups, "sudo_rules": len(rules), "backup": backup,
              # each sudoers file's own times beside its rules (the MCP server's round r1220: whether /etc/sudoers was
              # changed was checked apart, by find): a rule added leaves the file's modified time at that write
              "sudoers_times": [{"path": path, "modified": _when(_row(index, path)),
                                 "changed": _when(_row(index, path), "ctime")} for path in sudoers],
-             "notes": notes}]
+             "notes": notes}
+    try:
+        accountlog.link(finding, volume, disk, index)
+    except Exception as exc:        # noqa: BLE001 - the logs are beside the accounts: never lose those for them
+        finding["notes"].append(f"the account changes in auth.log and secure could not be linked ({type(exc).__name__}: "
+                                f"{str(exc)[:200]}): log_lines are missing or partial; read the logs with text-logs")
+    return [finding]
 
 
 # -- ext inode owner and mode ---------------------------------------------------------------------------------------

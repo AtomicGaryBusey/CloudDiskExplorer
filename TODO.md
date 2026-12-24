@@ -378,6 +378,12 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
+- [ ] mail (.dbx): `_record` can take a freed text block for a freed index record, which gives a deleted row that never was
+  ("no message text"). Tell the two apart by the block's own fields.
+- [ ] logfile: read `$LogFile` in pieces. It is read whole, so a crafted size takes that much memory; a plain limit would refuse
+  large logs that are real.
+- [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither
+  for damage nor for a lost source).
 - [ ] evtx: compare with wevtutil on logs of Windows 7, 10 and Server, and on a live log not closed cleanly.
 - [ ] ISO 9660: pycdlib refuses a whole disc for one bad field (a repeated folder name, a folder loop, two byte orders that
   differ), and an image cut just after its first file shows no volume. Needs a tolerant directory walk of our own.

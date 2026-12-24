@@ -59,7 +59,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -1421,7 +1421,10 @@ class App:
             if row["kind"] != "file":
                 raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
             with fs_locked(state):
-                sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                try:
+                    sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                except files.CutShort as exc:
+                    raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
         item = case.bookmark_item(name, label, fs_type, row, sha256)
         return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
 
@@ -1553,12 +1556,21 @@ class App:
             pass  # details only
         return result
 
-    def find(self, name, label, query):
+    def find(self, name, label, query, told: dict | None = None):
+        """find, as the CLI's: (entries, truncated). `told`, where given, gets "note": what a search by type read."""
         state = self.volume(name, label)
         filters = [f for f in query.get("with", "").split(",") if f]
         if set(filters) - set(cli.WITH_FILTERS):
             raise ApiError(400, f"with must be among {', '.join(cli.WITH_FILTERS)}", "bad_request")
-        pattern = query.get("pattern", "").strip() or ("*" if filters or query.get("utc_offset", "").strip()
+        wanted_type = None
+        if query.get("type", "").strip():                # find --type (feature find-type)
+            from .. import filetype
+
+            try:
+                wanted_type = filetype.wanted_types([query["type"][:2000]])
+            except ValueError as exc:
+                raise ApiError(400, f"type: {exc}", "bad_request") from None
+        pattern = query.get("pattern", "").strip() or ("*" if filters or wanted_type or query.get("utc_offset", "").strip()
                                                        or query.get("mode", "").strip() else "")
         if not pattern:
             raise ApiError(400, "pattern is required", "bad_pattern")
@@ -1605,17 +1617,34 @@ class App:
                      and (mode is None or mode(row)))
             # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
             # result is the owning entry plus "stream". `find --with` lists entries, not streams.
-            streams = iter(()) if filters or zone is not None or mode is not None else \
+            streams = iter(()) if filters or zone is not None or mode is not None or wanted_type is not None else \
                 ((row["path"], stream, row) for row, stream in index.find_streams(pattern, **deleted) if keep(row))
             mismatch_only = query.get("type_mismatch", "0") not in ("", "0")
             merged = heapq.merge(names, streams, key=lambda item: item[:2])
-            if mismatch_only:   # every file candidate: their contents are read below, outside the index lock
-                found = [item for item in itertools.islice(merged, MAX_TYPE_CANDIDATES)
+            if mismatch_only or wanted_type is not None:   # every file candidate: read below, outside the index lock
+                candidates = list(itertools.islice(merged, MAX_TYPE_CANDIDATES + 1))
+                cut = len(candidates) > MAX_TYPE_CANDIDATES
+                found = [item for item in candidates[:MAX_TYPE_CANDIDATES]
                          if not item[1] and item[2]["kind"] == "file"]
             else:
                 found = list(itertools.islice(merged, FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
+        if wanted_type is not None:
+            with fs_locked(state):
+                volume = state.open_volume()
+                rows = [item[2] for item in found]
+                typed, counts = files.by_type(volume, rows, wanted_type, None if mismatch_only else FIND_LIMIT)
+            if told is not None:
+                told["note"] = files.by_type_note(counts) + (
+                    f"; only the first {MAX_TYPE_CANDIDATES} entries the other filters leave were taken" if cut else "")
+            if mismatch_only:
+                typed = {at: kind for at, kind in typed.items() if kind["type_mismatch"]}
+            results = _with_zone([{**entry_json(rows[at], fs_type, clock, mac), **kind}
+                                  for at, kind in list(typed.items())[:FIND_LIMIT]], clock)
+            shown = [rows[at] for at in list(typed)[:FIND_LIMIT]]
+            self._add_extras(state, query, shown, results)
+            return results, len(typed) > FIND_LIMIT or counts["not_reached"] > 0 or cut
         if mismatch_only:
             kinds = []
             with fs_locked(state):
@@ -1634,13 +1663,17 @@ class App:
                               else entry_json(row, fs_type, clock, mac) for _, stream, row in found[:FIND_LIMIT]], clock)
         if query.get("types", "0") not in ("", "0"):
             self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
-        if query.get("owner", "0") not in ("", "0"):
-            self._add_owners(state, [row for _, _, row in found[:FIND_LIMIT]], results)
-        if query.get("allocated", "0") not in ("", "0"):
-            self._add_allocated(state, [row for _, _, row in found[:FIND_LIMIT]], results)
-        if query.get("shared", "0") not in ("", "0"):
-            self._add_shared(state, [row for _, _, row in found[:FIND_LIMIT]], results)
+        self._add_extras(state, query, [row for _, _, row in found[:FIND_LIMIT]], results)
         return results, len(found) > FIND_LIMIT
+
+    def _add_extras(self, state, query, rows, results) -> None:
+        """find's owner, allocated and shared columns, where asked for."""
+        if query.get("owner", "0") not in ("", "0"):
+            self._add_owners(state, rows, results)
+        if query.get("allocated", "0") not in ("", "0"):
+            self._add_allocated(state, rows, results)
+        if query.get("shared", "0") not in ("", "0"):
+            self._add_shared(state, rows, results)
 
     def diff_root(self, name, label, query) -> dict:
         """Where `diff` would compare this volume from: the folder given (`root`), else a Time Machine backup's own
@@ -2539,6 +2572,16 @@ def _with_zone(rows: list, zone) -> list:
     return rows
 
 
+def _up_to_the_cut(chunks, at_cut):
+    """`chunks` as far as the file goes; at_cut() is called where its archive ends inside it."""
+    from .. import files
+
+    try:
+        yield from chunks
+    except files.CutShort:
+        at_cut()
+
+
 def _read_under(lock, chunks):
     """`chunks`, each read with `lock` held and handed on with it released: the caller writes it to a client
     without holding the volume's parser (the engineering review's D-814)."""
@@ -2796,6 +2839,7 @@ class Handler(BaseHTTPRequestHandler):
         # a forged ticket must not put a path of its sender's choosing in the record (commit review, 2026-11-21).
         self._authenticated = not public
         self._redeemed = None
+        self._cut_sent = False              # _stream sent all there is of a file that is cut short, not the file
         self._sent = None                   # what _stream sent: its sha256, size and whether it ended
         self._start = self._job = None      # this request's "gui started" line, and the job it started
         self._parts = parts
@@ -2926,10 +2970,13 @@ class Handler(BaseHTTPRequestHandler):
             case ("GET", "disks", name, "volumes", label, "registry"):
                 return self._json(200, app.registry_key(name, label, query))
             case ("GET", "disks", name, "volumes", label, "find"):
-                rows, truncated = app.find(name, label, query)
-                note = app.unread_under(name, label, query.get("under"))
+                told: dict = {}
+                rows, truncated = app.find(name, label, query, told)
+                note = " ".join(filter(None, [app.unread_under(name, label, query.get("under")), told.get("note")])) \
+                    or None
                 return self._json(200, app.mark_known_bad(name, label, rows), {"X-Cdexp-Truncated": "1" if truncated else "0",
-                                              "X-Cdexp-Unread": "1" if note else "0",
+                                              "X-Cdexp-Unread": "1" if app.unread_under(name, label,
+                                                                                         query.get("under")) else "0",
                                               **_note_header(note)})
             case ("POST", "disks", name, "volumes", label, "download-ticket"):
                 return self._json(201, app.issue_ticket(name, label, self._body()))
@@ -3141,7 +3188,8 @@ class Handler(BaseHTTPRequestHandler):
         bytes up to the viewer's cap (the setting viewer_max_bytes, 1 to 100 MiB), recorded in an open case as "GET
         view". A file over 100 MiB is refused (413 too_large_to_view): it is downloaded instead. The bytes go as a
         download's do, with what the viewer needs to say beside them: X-Cdexp-Size, X-Cdexp-View-Cap and
-        X-Cdexp-View-Cut ("1" when the file is longer than the cap). The browser shows them; nothing in them runs."""
+        X-Cdexp-View-Cut ("1" when the file is longer than the cap). The browser shows them; nothing in them runs.
+        A file whose archive is cut short inside it is shown as far as it goes, with X-Cdexp-Cut-Short."""
         from . import settings
 
         if query.get("variant") or "ticket" in query:
@@ -3207,6 +3255,12 @@ class Handler(BaseHTTPRequestHandler):
                 told["X-Cdexp-Slack"] = json.dumps(files.slack_layout(volume, entry, data, stream),
                                                    separators=(",", ":"))
                 chunks = iter([data])
+            cut = files.cut_short(entry)
+            if cut:                 # an archive's member that the archive ends inside
+                told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
+                if getattr(self, "_view_headers", None):
+                    # the viewer says so; a download is broken off there instead
+                    chunks = _up_to_the_cut(chunks, lambda: setattr(self, "_cut_sent", True))
             try:
                 first = next(chunks, b"")
             except Exception as exc:
@@ -3368,10 +3422,10 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data) if chunked else data)
                     digest.update(data)
                     size += len(data)
-            complete = True
+            complete = not self._cut_sent
             if chunked:
                 # every byte is sent; the line goes in the record before the chunk that tells the client so
-                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": True}
+                self._sent = {"sha256": digest.hexdigest(), "size": size, "complete": complete}
                 self._record_reply()
                 self.wfile.write(b"0\r\n\r\n")
         except (BrokenPipeError, ConnectionResetError):

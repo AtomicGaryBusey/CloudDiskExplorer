@@ -24,6 +24,8 @@ from __future__ import annotations
 import struct
 from datetime import datetime, timedelta, timezone
 
+from .unread import unanswered
+
 MAX_CHAIN = 256
 LABEL_WRITTEN_BASIS = ("when the root directory's label entry was last written, by the writer's own clock with no "
                        "zone (not UTC); formatting writes it, so it is often the format's time, but relabelling the "
@@ -64,6 +66,8 @@ def read(volume, disk=None) -> dict:
     try:
         reader(volume, result["fields"], result["notes"])
     except Exception as exc:     # a crafted or damaged structure: what was read so far, and why it stopped
+        if unanswered(exc) is not None:         # the source did not answer: that says nothing of the volume
+            raise
         result["notes"].append(f"stopped reading: {type(exc).__name__}: {exc}")
     return result
 
@@ -816,6 +820,8 @@ def _btrfs(volume, fields: dict, notes: list) -> None:
         try:
             fields[f"subvolume_{oid}"] = reader.subvolume_path(oid) if oid != 5 else "/"
         except Exception as exc:              # a crafted or damaged back-reference: said, and the rest still listed
+            if unanswered(exc) is not None:
+                raise
             fields[f"subvolume_{oid}"] = None
             notes.append(str(exc))
         said = ["top level"] if oid == 5 else []

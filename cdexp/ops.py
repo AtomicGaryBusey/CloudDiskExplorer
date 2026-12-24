@@ -118,7 +118,7 @@ def _directories_under(db, root: str, columns: str = "ref, path", kind_dir: bool
 CORRECTED_COLUMNS = ["time_corrected", "clock_note", "time_estimated"]      # what --clock-corrected adds (clock_corrected)
 JOURNAL_COLUMNS = ["usn", "time", "reasons", "file", "parent", "name", "path", "attributes", "source",
                    "security_id", "version", "renamed_from", "file_now", "took_name_of", "name_taken_by",
-                   "path_before_delete", "path_now"]
+                   "path_before_delete", "path_now", "recycled"]
 MAX_NAMED_FILES = 1_000_000     # files a journal name filter follows through their other names
 MAX_PENDING_RENAMES = 100_000   # RENAME_OLD_NAME records held until their RENAME_NEW_NAME
 MAX_REPLACEMENTS = 100_000      # names given up, and replacements found, held by journal's first pass
@@ -171,7 +171,7 @@ ORPHAN_COLUMNS = ["directory", "parent", "name", "path", "kind", "size", "file_t
 
 RECYCLE_COLUMNS = ["original_path", "deleted", "size", "format", "user", "record", "drive", "purged", "removed",
                    "removed_how", "contents", "contents_kind", "contents_type", "contents_type_mismatch",
-                   "contents_sha256", "contents_read_from", "members", "members_total", "other_names",
+                   "contents_sha256", "contents_read_from", "members", "members_total", "folder_was_empty", "other_names",
                    "record_file", "record_file_deleted", "note"]
 MAX_BIN_MEMBERS = 100           # a recycled folder's files given in its row (members_total counts them all)
 MAX_BIN_NAMES = 1_000_000        # Recycle Bin contents names (and renames out of the bin) the journal pass keeps
@@ -245,9 +245,9 @@ MAX_PCAP_AGENTS = 50            # distinct User-Agents in pcap's summary, by con
 _MSHIST_DATES = re.compile(r"(?i)MSHist01(\d{8})(\d{8})\b")   # an MSHist container's days: from, to (not held)
 IE_SAME_VISIT_NS = 1_000_000_000     # copies of one IE visit in History.IE5's files: their times this close
 BROWSER_COLUMNS = ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms",
-                   "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
+                   "search_engine", "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes",
                    "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time",
-                   "url_accounts", "url_kind"]
+                   "search_url_count", "search_copies", "url_accounts", "url_kind"]
 MAX_ACCOUNTS_COUNTED = 1000          # accounts URLs name, in the summary
 
 
@@ -288,7 +288,7 @@ DOC_META_COLUMNS = ["file", "deleted", "format", "title", "subject", "author", "
                     "last_printed", "editing_time", "revision", "application", "producer", "company", "manager",
                     "template",
                     "pages", "words", "characters", "slides", "comments", "keywords", "category", "text_preview",
-                    "note"]
+                    "note", "recovery"]
 DOC_EXTENSIONS = ("doc", "dot", "xls", "xlt", "ppt", "pot", "pps", "msg", "vsd", "pub", "docx", "docm", "dotx", "dotm",
                   "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "pdf")
 
@@ -299,20 +299,32 @@ MAX_RECOVERED_CHECKS = 20_000   # recovered files whose first bytes doc-meta rea
 MAX_RECOVERED_NAMED = 50       # recovered files looked at and left out, named in a note (the rest counted)
 
 
+def _recovery_caution(source: str, row: dict) -> str | None:
+    """What the recovery a document comes from says of its contents, in that analysis's own words: ext-deleted's
+    `recovery`, else `contents`, with fat-orphans' `end_check`; and the bytes the image never had."""
+    said = [row.get("recovery") if source == "ext-deleted" else row.get("contents"), row.get("end_check")]
+    if row.get("runs_complete") is False:
+        said.append("its data runs do not cover the whole file")
+    if row.get("unread_bytes"):
+        said.append(f"{row['unread_bytes']} of its bytes lie in sectors the image's acquisition could not read (zeros "
+                    f"in the image)")
+    return "; ".join(filter(None, said)) or None
+
+
 def recovered_documents(session, opts, log) -> dict:
-    """{"items": [...], "notes": [...]}: the documents the volume's own recovery finds (fat-orphans on FAT and exFAT,
-    udf-history on UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's, a zip's or a PDF's, read from
-    its data runs (volume byte ranges) through the volume."""
+    """{"items": [...], "notes": [...]}: the documents the volume's own recovery finds (fat-orphans on FAT, udf-history on
+    UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's, a zip's or a PDF's, read from its data
+    runs (volume byte ranges) through the volume, with what that recovery says of its contents (`recovery`)."""
     import argparse
 
     from . import docmeta, filetype
 
     fs_type = session.volume.fs_type
-    runner = {"fat": ("fat-orphans", run_fat_orphans), "exfat": ("fat-orphans", run_fat_orphans),
+    runner = {"fat": ("fat-orphans", run_fat_orphans),
               "udf": ("udf-history", run_udf_history), "ext": ("ext-deleted", run_ext_deleted)}.get(fs_type)
     if runner is None:
         return {"items": [], "notes": [f"--recovered reads what fat-orphans, udf-history and ext-deleted recover (FAT, "
-                                       f"exFAT, UDF, ext); on {fs_type} deleted documents are in the index already"]}
+                                       f"UDF, ext); on {fs_type} deleted documents are in the index already"]}
     source, run = runner
     log(f"recovering deleted files with {source}")
     result = run(session, argparse.Namespace(no_hash=True, extract=None), log)
@@ -327,7 +339,8 @@ def recovered_documents(session, opts, log) -> dict:
     fh = session.volume.fh
     for row in result.rows:
         runs_text = row.get("data_runs")
-        size = row.get("size")
+        # ext4 clears a deleted inode's size with its blocks: the size its runs are of is then the journal's copy's
+        size = row.get("size") or row.get("earlier_size")
         if not runs_text or not size:
             continue
         if source == "ext-deleted":
@@ -358,6 +371,7 @@ def recovered_documents(session, opts, log) -> dict:
             unread.add(path)
             continue
         read, _ = filetype.runs_reader(fh, runs, size)
+        said = _recovery_caution(source, row)
         try:
             head = read(0, 8)
         except Exception:
@@ -367,11 +381,11 @@ def recovered_documents(session, opts, log) -> dict:
             not_documents.add(path)
             continue
         if size > docmeta.MAX_FILE:
-            items.append({"path": path, "source": source, "runs_text": runs_text,
+            items.append({"path": path, "source": source, "runs_text": runs_text, "recovery": said, "size": size,
                           "read": lambda size=size: (_ for _ in ()).throw(
                               ValueError(f"{size} bytes, larger than {docmeta.MAX_FILE}"))})
             continue
-        items.append({"path": path, "source": source, "runs_text": runs_text,
+        items.append({"path": path, "source": source, "runs_text": runs_text, "recovery": said, "size": size,
                       "read": lambda read=read, size=size: read(0, size)})
     notes = [f"more than {MAX_RECOVERED_CHECKS} recovered files: the rest were not looked at"] if capped else []
     if len(not_documents) or not_documents.dropped:
@@ -662,20 +676,6 @@ def _artifact_files(session, opts, default, wanted) -> tuple[dict, list]:
     return found, missing
 
 
-def no_rows(result, reasons: list) -> None:
-    """Say first in a result with no row why it has none: `reasons` are (what, words) in the evidence's order, `what` one
-    of NO_ROWS, for summary.no_rows takes the first of NO_ROWS that any has (one file not read is told before another
-    that is empty: "nothing there" would be untrue of the whole)."""
-    result.summary["no_rows"] = min((what for what, _ in reasons), key=NO_ROWS.index)
-    shown = "; ".join(words for _, words in reasons[:20])
-    result.notes.insert(0, f"0 rows: {shown}" + (f"; and {len(reasons) - 20} more" if len(reasons) > 20 else ""))
-
-
-# not read: found, and not or only partly readable; left out: read, and every record outside what was asked for;
-# not found: nothing of the kind on the volume; empty: read whole, and holding none
-NO_ROWS = ("not read", "left out", "not found", "empty")
-
-
 def not_read_paths(session, missing: list) -> list[str]:
     """A note for each path given that gave nothing to read: not on the volume, or a symbolic link (or a device, a
     socket), which is not followed. Such a path was passed by with no word, and the other paths' rows hid it (the MCP
@@ -726,7 +726,7 @@ def _simple_result(kind, columns, rows) -> Result:
 MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
                 "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "mime_parts", "body_format", "body_length", "body_preview", "identifier", "message_id",
-                "from_owner", "filled_from_index", "note", "body"]
+                "from_owner", "filled_from_index", "note", "body", "cut_short"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
 UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.eml",)),
@@ -1068,7 +1068,7 @@ EXT_DELETED_COLUMNS = ["inode", "kind", "permissions", "uid", "gid", "size", "li
                        "earlier_from", "recovery", "data_runs", "unread_bytes", "file_type", "type_mismatch", "sha256",
                        "earlier_file",
                        "names_now", "earlier_files_count", "orphan_next_inode", "held_now_by", "generation",
-                       "modified_from"]
+                       "modified_from", "file_key", "file_key_note", "file_copies"]
 MAX_DIR_READ = 4 << 20           # bytes of one live directory ext-deleted reads for deleted names in its slack
 MAX_NOW_NAME_BYTES = 512 << 20   # and of all of them
 MAX_EARLIER_FILES = 16           # other files of one inode number ext-deleted lists from the journal's copies
@@ -1124,6 +1124,13 @@ MAX_FOLDER_ARCHIVES = 200      # and archives it checks there
 
 FINDING_COLUMNS = [("check", "check"), ("severity", "severity"), ("path", "path"), ("ref", "ref"),
                    ("detail", "detail")]
+
+
+# -- check-disk -------------------------------------------------------------------------------------
+
+# `files` and `placed` are added where a row has them
+CHECK_DISK_COLUMNS = [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"), ("what", "what"),
+                      ("first_bytes", "first bytes"), ("finding", "finding"), ("fill_pattern", "fill pattern")]
 
 
 # -- check-times ------------------------------------------------------------------------------------

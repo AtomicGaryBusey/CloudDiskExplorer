@@ -352,6 +352,69 @@ def test_a_shortcut_cut_in_its_strings_keeps_what_it_has_and_says_so():
     assert shortcuts.parse_lnk(ansi).description == "café"
 
 
+LIMITED_STRINGS = [(0x04, "description", "description"), (0x08, "relative_path", "relative path"),
+                   (0x10, "working_dir", "working dir"), (0x40, "icon", "icon")]
+
+
+def _over_limit(name: str, chars: int) -> str:
+    return (f"{name} is {chars} characters long; the format allows 260, so other programs may show this shortcut "
+            f"differently")
+
+
+@pytest.mark.parametrize("wide", [True, False], ids=["utf16", "codepage"])
+@pytest.mark.parametrize("flag, attr, name", LIMITED_STRINGS, ids=[a for _, a, _ in LIMITED_STRINGS])
+def test_a_string_over_the_formats_limit_is_said_and_kept_whole(flag, attr, name, wide):
+    """MS-SHLLINK 2.4: each of these strings has at most 260 characters."""
+    for chars, notes in ((260, []), (261, [_over_limit(name, 261)])):
+        text = "a" * (chars - 1) + "z"
+        stored = _wstring(text) if wide else struct.pack("<H", chars) + text.encode("cp1252")
+        link = shortcuts.parse_lnk(_lnk_with(stored, flag | (0x80 if wide else 0)))
+        assert (getattr(link, attr), link.problems) == (text, notes)
+
+
+@pytest.mark.parametrize("wide", [True, False], ids=["utf16", "codepage"])
+def test_long_arguments_are_not_said(wide):
+    """MS-SHLLINK 2.4 puts no limit on COMMAND_LINE_ARGUMENTS."""
+    for chars in (261, 5000):
+        stored = _wstring("a" * chars) if wide else struct.pack("<H", chars) + b"a" * chars
+        link = shortcuts.parse_lnk(_lnk_with(stored, 0x20 | (0x80 if wide else 0)))
+        assert (link.arguments, link.problems) == ("a" * chars, [])
+
+
+def test_the_length_said_is_the_count_the_file_gives():
+    """UTF-16 units, as the file counts them: 130 characters outside the BMP and one more are 261."""
+    text = "\U0001F600" * 130 + "a"
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", 261) + text.encode("utf-16-le"), 0x84))
+    assert (link.description, link.problems) == (text, [_over_limit("description", 261)])
+
+
+def test_each_string_over_the_limit_has_its_own_note():
+    strings = b"".join(_wstring("a" * n) for n in (261, 262, 263, 264, 265))
+    link = shortcuts.parse_lnk(_lnk_with(strings, 0x7C | 0x80))
+    assert link.problems == [_over_limit(name, chars) for name, chars in
+                             (("description", 261), ("relative path", 262), ("working dir", 263), ("icon", 265))]
+
+
+def test_the_analyses_rows_carry_the_note_of_a_string_over_the_limit(tmp_path, monkeypatch):
+    """lnk, and jumplists of both kinds: in the rows, and so in the CSV and JSON made of them."""
+    recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
+    long = _lnk_with(_wstring("d" * 300), 0x84)
+    custom = struct.pack("<4i", 2, 1, 0, 2) + struct.pack("<i", 1) + shortcuts.LINK_CLSID + long \
+        + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
+    session = _session(tmp_path, monkeypatch, {
+        f"{recent}/long.lnk": long,
+        f"{recent}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms":
+            make_cfb({"1": long, "DestList": destlist(3, [(1, "C:\\a.txt", FT_CREATED)])}),
+        f"{recent}/CustomDestinations/0123456789abcdef.customDestinations-ms": custom})
+    for run, count in ((ops.run_lnk, 1), (ops.run_jumplists, 2)):
+        rows = list(run(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+        assert [(r["description"], r["note"]) for r in rows] == \
+            [("d" * 300, _over_limit("description", 300))] * count
+        for kind in ("csv", "json"):
+            made = "".join(run(session, types.SimpleNamespace(path=None), lambda m: None).render(kind))
+            assert made.count(_over_limit("description", 300)) == count
+
+
 def _environment(named: str) -> bytes:
     return struct.pack("<II", 0x314, 0xA0000001) + named.encode("cp1252", "replace").ljust(
         260, b"\0") + named.encode("utf-16-le").ljust(520, b"\0")

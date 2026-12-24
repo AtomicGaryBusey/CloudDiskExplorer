@@ -342,6 +342,7 @@ class ArchiveFS:
         for key, label in (("method", "compression"), ("packed", "packed size"), ("crc32", "CRC-32"),
                            ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
                            ("host", "made on"), ("time", "times from"), ("comment", "comment"), ("note", "note"), ("caution", "caution"), ("copies", "copies"),
+                           ("cut", "cut short"),
                            ("offset", "data offset"), ("stream_offset", "data offset in the decompressed tar"),
                            ("volumes", "stored"), ("entry", "entry"), ("attributes", "attributes"),
                            ("ltree", "ltree"), ("split", "split")):
@@ -541,7 +542,7 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
             stream = IndexedZstd(fh)   # a file of several frames, read by its frames
         else:
             first = past_skippable(fh, 0) if kind == "zstd" else 0     # pzstd's skippable frames before the first
-            stream = Decompressed(fh, first, None, FACTORIES[kind], multi=kind)
+            stream = Decompressed(fh, first, None, FACTORIES[kind], multi=kind, partial=True)
         stream.seek(0)
         head = stream.read(512)
         if len(head) == 512 and is_tar(head):

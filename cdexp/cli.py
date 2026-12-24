@@ -842,8 +842,13 @@ def _open_inner(source: str):
     if session._index is not None:   # only needed to find the file; the volume and disk stay open
         session._index.db.close()
         session._index = None
-    return inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
+    disk = inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
                            f"{session.volume.label}:{row['path']}", what, close=session.disk.close)
+    cut = files.cut_short(row)
+    if cut:         # the archive around it ends inside the file: said as a split set's missing part is
+        disk.cdexp_incomplete = f"cut short, not the whole file: {cut}"
+        log(f"warning: {_printable(path)} is {disk.cdexp_incomplete}")
+    return disk
 
 
 def evidence_lines(disk) -> list[tuple[str, str]]:
@@ -2692,7 +2697,7 @@ def cmd_ls(args):
             streams = json.loads(row["streams"] or "{}")
             print(f"{_flag(row)} {_size(row['size']):>8}  {_listed_time(row, 'mtime', fs_type, zone, mode, mac)}  "
                   f"{_listed_time(row, 'btime', fs_type, zone, mode, mac)}  {_shown(row['name'])}"
-                  + (f" -> {_printable(row['link'])}" if row["link"] else "")
+                  + (f" -> {_printable(row['link'])}" if row["link"] else _link_unread(row))
                   + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else "")
                   + _markers(row))
         else:
@@ -2725,7 +2730,7 @@ def cmd_tree(args):
         children = session.index.children(path, include_deleted=not args.no_deleted)
         for i, row in enumerate(children):
             last = i == len(children) - 1
-            mark = " (deleted)" if row["deleted"] else ""
+            mark = (" (deleted)" if row["deleted"] else "") + (" (cut short)" if _ntfs_extra(row).get("cut_short") else "")
             streams = json.loads(row["streams"] or "{}")
             extra = f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}]" if streams else ""
             print(f"{prefix}{'└── ' if last else '├── '}{_shown(row['name'])}{'/' if row['kind'] == 'dir' else ''}{mark}{extra}")
@@ -3209,6 +3214,14 @@ def _ntfs_extra(row) -> dict:
     return json.loads(row["ntfs"]) if "ntfs" in row.keys() and row["ntfs"] else {}
 
 
+def _link_unread(row) -> str:
+    """What `ls -l` gives for a symbolic link whose target could not be read, "" for any other entry."""
+    from .index import LINK_UNREAD
+
+    note = _ntfs_extra(row).get("recovery_note") if row["kind"] == "symlink" else None
+    return " -> (its target could not be read)" if note and note.startswith(LINK_UNREAD) else ""
+
+
 def _odd_short_name(row) -> bool:
     from .ntfsmeta import generated_short_name
 
@@ -3311,9 +3324,12 @@ def _truncated(row) -> bool:
 
 
 def _markers(row) -> str:
-    """ls -l markers for NTFS metadata that Explorer never shows."""
+    """ls -l markers: a member of an archive that is cut short inside it, and NTFS metadata that Explorer never
+    shows."""
     extra = _ntfs_extra(row)
     marks = []
+    if extra.get("cut_short"):      # an archive's member that the archive ends inside: `stat` says how much is there
+        marks.append("cut short")
     unusual = _unusual_eas(row)
     if unusual:  # Windows' own code integrity and kernel cache EAs are on thousands of files: not marked
         marks.append(f"EA {', '.join(map(_printable, unusual))}")
@@ -3410,6 +3426,14 @@ def cmd_find(args):
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
     for name in args.with_ or []:
         found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
+    wanted_type = None
+    if getattr(args, "type", None):
+        from . import filetype
+
+        try:
+            wanted_type = filetype.wanted_types(args.type)
+        except ValueError as exc:
+            raise SystemExit(f"--type: {exc}")
     if args.utc_offset is not None:
         try:
             wanted = offset_filter(parse_utc_offset(args.utc_offset))
@@ -3420,7 +3444,16 @@ def cmd_find(args):
         wanted_mode = mode_filter(args.mode, session.volume.fs_type)
         found = [item for item in found if item[2] is None and wanted_mode(item[1])]
     kinds = {}
-    if getattr(args, "type_mismatch", False):
+    if wanted_type is not None:
+        # last of the filters that drop rows, as it reads each candidate's first bytes
+        found = sorted((item for item in found if item[2] is None), key=lambda item: item[0])
+        typed, counts = files.by_type(session.volume, [item[1] for item in found], wanted_type)
+        if getattr(args, "type_mismatch", False):
+            typed = {at: kind for at, kind in typed.items() if kind["type_mismatch"]}
+        kinds = {id(found[at]): kind for at, kind in typed.items()}
+        found = [found[at] for at in typed]
+        log("note: " + files.by_type_note(counts))
+    elif getattr(args, "type_mismatch", False):
         # Reads each candidate's first bytes: after every other filter, so as few files as possible are read
         for item in found:
             if item[2] is None and item[1]["kind"] == "file":
@@ -3720,6 +3753,7 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             if was:
                 lines.append("  in the backup:    " + _printable(", ".join(f"{k} {v}" for k, v in was.items())))
         lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
+        lines += _account_log_lines(user)
     lines.append(f"groups:          {len(finding['groups'])}")
     backup = finding.get("backup")
     if backup:
@@ -3730,13 +3764,47 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             lines.append(f"  removed:          {user['uid'] if user['uid'] is not None else '?'}: "
                          f"{_printable(user['name'])}, home {_printable(user['home'] or '-')}, shell "
                          f"{_printable(user['shell'] or '-')}")
+            lines += _account_log_lines(user)
         for change in backup["group_changes"]:
             what = change["change"] if change["change"] != "changed" else ", ".join(filter(None, [
                 ("joined " + ", ".join(change["joined"])) if change["joined"] else None,
                 ("left " + ", ".join(change["left"])) if change["left"] else None,
                 f"gid was {change['gid_was']}" if "gid_was" in change else None]))
             lines.append(f"  group {_printable(change['group'])}: {_printable(what)}")
-    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+            lines += _account_log_lines(change)
+    logs = finding.get("account_logs") or {}
+    for said in logs.get("files") or []:
+        lines.append(f"log:             {_printable(said['path'])}: {said['lines']} lines, {said['events']} of account "
+                     f"tools, {said['first'] or '?'} to {said['last'] or '?'}")
+    for gone in logs.get("log_only") or []:
+        lines.append(f"only in logs:    {gone['kind']} {_printable(gone['name'])} (not in passwd or group now)")
+        lines += _account_log_lines(gone)
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"] + (logs.get("notes") or [])]
+    return lines
+
+
+ACCOUNT_LOG_SHOWN = 8       # log lines shown for one account as text; --json has all that were linked
+
+
+def _account_log_lines(target: dict) -> list[str]:
+    """An account's (or group's) linked log lines as text: the first and the newest, when there are many."""
+    found = target.get("log_lines") or []
+    head = ACCOUNT_LOG_SHOWN // 2
+    left = target.get("log_lines_left_out", 0) + max(0, len(found) - ACCOUNT_LOG_SHOWN)
+    if len(found) > ACCOUNT_LOG_SHOWN:
+        found = found[:head] + found[-head:]
+    lines = []
+    for e in found:
+        said = ", ".join(f"{k} {e[k]}" for k in ("uid", "gid", "home", "shell", "by") if e.get(k) is not None)
+        if e.get("groups"):
+            said = ", ".join(filter(None, [said, "group " + ", ".join(e["groups"])]))
+        lines.append(f"  log:              {_printable(e['file'])}:{e['line']}  {e['time'] or e['time_local'] or '?'}  "
+                     f"{_printable(e['program'])}: {_printable(e['action'])}"
+                     + (f" ({_printable(said)})" if said else "") + f"  [{_printable(e['basis'])}]")
+    if left:
+        lines.append(f"  log:              {left} more line(s) between (--json lists up to 50)")
+    if target.get("log_note"):
+        lines.append(f"  log note:         {_printable(target['log_note'])}")
     return lines
 
 
@@ -5519,7 +5587,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if len(entries) > 1:
         log(f"prefetching {len(entries)} files")
         files.prefetch_entries(session.volume, session.disk, entries)
-    copied = 0
+    copied = cut = 0
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
 
     def not_exported(entry, shown, reason):
@@ -5564,6 +5632,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             not_exported(entry, shown, f"{exc} (the partial copy was removed)")
             continue
         copied += 1
+        cut += bool(result.get("cut_short"))
         total += result["size"]
         times = manifest_times(entry, fs_type, zone)
         write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
@@ -5599,6 +5668,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     manifest.close()
     seconds = time.perf_counter() - start
     log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
+    if cut:
+        log(f"warning: {cut} of them cut short, not the whole file(s): see the notes above (the manifest's notes say "
+            "CUT SHORT)")
     if copied < len(targets):
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
@@ -7763,6 +7835,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "
                         "a picture named .txt); reads the first bytes of each candidate")
+    p.add_argument("--type", action="append", metavar="WHAT",
+                   help="only files whose contents are of this type, whatever their extension (repeatable, commas "
+                        "between several): image, audio, video, archive, zip-based, ole, office, document, executable, "
+                        "database, capture, text, jpeg, png, pdf, zip, word, excel ..., or a type as cdexp names it; "
+                        "reads the first bytes of each file the other filters leave, and says how many")
     p.add_argument("--mode", metavar="BITS",
                    help="Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): only "
                         "entries with every one of these mode bits, by word (setuid, setgid, sticky, world-writable) "
@@ -8121,7 +8198,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "first bytes of every file there")
     p.add_argument("--recovered", action="store_true",
                    help="also read the documents the volume's recovery finds from their data runs: fat-orphans on "
-                        "FAT and exFAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
+                        "FAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
     p.add_argument("--preview", type=int, metavar="N",
                    help="characters of each document's text in text_preview (default 300, at most 65536)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
@@ -8619,9 +8696,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
                                                    "otherwise)")
     p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
-    p.add_argument("--search-once", action="store_true", help="one search row per terms in each database, at the "
-                                                              "first time, with times_seen and last_time, instead of "
-                                                              "one per page load of the results")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--search-urls", action="store_true",
+                       help="one search row per visit of a search's URL (address bar, results page, further pages, "
+                            "reloads), instead of one per search made: the same terms, engine and browser profile, each "
+                            "visit within 30 minutes of the one before")
+    group.add_argument("--search-once", action="store_true",
+                       help="one search row per terms in each database, however far apart, at the first time, with "
+                            "times_seen and last_time")
     p.add_argument("--visits-once", action="store_true",
                    help="each Internet Explorer visit once: the copies its daily and weekly MSHist files or containers "
                         "keep of a visit listed first (same_as) are left out, and counted in a note")

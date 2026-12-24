@@ -717,10 +717,15 @@ def _whole_disk_use(found: list) -> str | None:
 
     if is_md(whole.fh):
         return "a Linux MD RAID member"
-    fh = soft(whole.fh)
+    return "an LVM physical volume" if _is_lvm_pv(whole.fh) else None
+
+
+def _is_lvm_pv(fh) -> bool:
+    """Whether LVM's label is in one of the volume's first four sectors, where LVM looks for it."""
+    fh = soft(fh)
     fh.seek(0)
     head = fh.read(4 * 512)
-    return "an LVM physical volume" if any(head[at:at + 8] == b"LABELONE" for at in range(0, 2048, 512)) else None
+    return any(head[at:at + 8] == b"LABELONE" for at in range(0, 2048, 512))
 
 
 def _type_text(kind) -> str:
@@ -831,9 +836,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     if not partitions and not found_trees and not archive:
         # An archive (zip, tar, tar.gz, 7z, cab, rar, a .gz/.bz2/.xz file): one volume, its file list.
         from .archive import FORMAT_NAMES, locate
-        from .archive.tail import tail_zip, volume_at_start
+        from .archive.tail import starts_a_zip_without_its_end, tail_zip, volume_at_start
 
         found = locate(front)
+        if found and found[0] == "zip" and starts_a_zip_without_its_end(front) and \
+                (volume_at_start(front)[0] and not getattr(front, "cdexp_unknown", False)
+                 or table and _from_gpt(seen, table)):
+            found = None                                # a ZIP written over the start of a disk: its volumes are listed
         if found and found[0] in ("zip", "adf", "d64"):
             zipped = tail_zip(front)
             if zipped and found[0] == "zip":        # found from its end only: a volume at the start is not hidden by it
@@ -944,8 +953,11 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                 lvm = Volume(label, offset, size, description, fh)
                 lvm.lvm_partition = i
                 result.append(lvm)
-        except Exception as exc:
-            soft(vol.fh).note(exc)
+        except Exception as exc:        # what most partitions give, as they are no LVM physical volume
+            if not soft(vol.fh).note(exc) and _is_lvm_pv(vol.fh):
+                said = re.sub(r" at 0x[0-9a-f]+", "", str(exc))[:200]       # an object's address: another each run
+                vol.trouble = f"LVM physical volume, its volumes not all listed: {type(exc).__name__}: {said}"
+                vol.description += f" ({vol.trouble})"
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
         result.extend(_apfs_volumes(vol))
         result.extend(_zfs_volumes(vol))
