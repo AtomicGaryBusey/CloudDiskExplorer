@@ -132,13 +132,17 @@ def test_a_slow_git_is_stopped_within_seconds_and_the_tree_called_unknown(tmp_pa
     import sys
     import time
 
-    if sys.platform == "win32":
-        pytest.skip("the stand-in for git is a script: on Windows cmd.exe runs it, and the Python it starts holds the "
-                    "pipe after cmd.exe is stopped (the limit itself is the same code there)")
-    slow = tmp_path / "git"
-    slow.write_text(f'#!/bin/sh\nexec "{sys.executable}" -c "import time; time.sleep(30)"\n', encoding="utf-8")
-    slow.chmod(0o755)
-    monkeypatch.setattr(winpath, "program", lambda name: str(slow))
+    # the stand-in is put in as git is started, not as a script named git: on Windows cmd.exe runs one, and the Python it
+    # starts holds the pipe after cmd.exe is stopped (so does the git that Git for Windows' cmd\git.exe starts, which
+    # this does not test). All else of the call, its limit included, is as given
+    started, run = [], subprocess.run
+    monkeypatch.setattr(winpath, "program", lambda name: name)
+
+    def slow(command, **options):
+        started.append(command[0])
+        return run([sys.executable, "-c", "import time; time.sleep(30)"], **options)
+    monkeypatch.setattr(subprocess, "run", slow)
+    # a clock: a real timeout on a real child process is what is tested
     began = time.monotonic()
-    assert build.checkout_dirty(tmp_path) is None
+    assert build.checkout_dirty(tmp_path) is None and started == ["git"]
     assert time.monotonic() - began < build.GIT_SECONDS + 3 and build.GIT_SECONDS <= 5

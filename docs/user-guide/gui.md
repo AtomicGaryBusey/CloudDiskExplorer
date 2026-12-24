@@ -72,7 +72,7 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 | Address bar | A breadcrumb: `DISK / Volume LABEL (FS, SIZE)` and the folders down to the current one |
 | File grid | The folder's contents, or search results |
 | Status bar | Item count, deleted count, and the number and total size of selected items |
-| Properties | Everything the index knows about the selected item, or about the disk on a disk tab. Its **Zone** line names the zone of record the times' local clock uses; **Set zone…** sets the examiner's (a tz database name such as `America/Chicago`, an offset such as `UTC-05:00`, or `UTC`) for this volume or every volume of the disk, remembered or for this session only, as `cdexp zone` does, and **Clear the examiner's zone** goes back to what the evidence says. A FAT time, or an exFAT one recorded without an offset, has no UTC until a zone is set |
+| Properties | Everything the index knows about the selected item, or about the disk on a disk tab. For a deleted FAT or exFAT file it says the first cluster, whether the contents are read and why, and any other deleted entry that claims the same clusters; for ext, the owner and permissions; for a name or inode read where it lies, what it was read from. Its **Zone** line names the zone of record the times' local clock uses; **Set zone…** sets the examiner's (a tz database name such as `America/Chicago`, an offset such as `UTC-05:00`, or `UTC`) for this volume or every volume of the disk, remembered or for this session only, as `cdexp zone` does, and **Clear the examiner's zone** goes back to what the evidence says. A FAT time, or an exFAT one recorded without an offset, has no UTC until a zone is set |
 | Activities | Index builds, exports, analyses and Azure, AWS and Google Cloud jobs, with progress |
 
 The panes can be resized by dragging the splitters. The theme follows your operating system's light
@@ -160,7 +160,9 @@ and below each disk, as before: volumes → the filesystem root → folders.
   SAS token), size, format (VHD type or raw image; for an EnCase image also what it records about the
   acquisition, see [EnCase images](#encase-images)), written size, and a table of volumes with their
   filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
-  buttons.
+  buttons. Under the index state, **N problems noted** opens what was noted when the volume was indexed, such as a
+  part that could not be read or a [journal that was not replayed](cli.md#a-journal-that-was-not-replayed). An
+  export's manifest has the same notes.
 - Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, `lvm:VG/LV`, or for optical
   and Apple images labels such as `0:joliet` or `0:apfs0`, see
   [Optical and Apple disk images](#optical-and-apple-disk-images)), the filesystem, the size, and
@@ -645,7 +647,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Prefetch… | `prefetch`: paths, `--name`, `--files` | CSV, JSON |
 | Windows artifacts ▸ Execution evidence… | `execution`: `--source` | CSV, JSON |
 | Windows artifacts ▸ Shortcuts…, Jump lists…, Shellbags… | `lnk`, `jumplists`, `shellbags`: paths | CSV, JSON |
-| Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before` | CSV, JSON |
+| Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before`, `--search-urls` | CSV, JSON |
 | Windows artifacts ▸ Scheduled tasks… | `tasks` | CSV, JSON |
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
 | macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `fast`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |

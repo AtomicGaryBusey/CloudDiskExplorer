@@ -280,9 +280,7 @@ class ReiserFS:
                 dirs.setdefault(obj, []).extend(
                     self._entries_of(body, count, f"directory {dir_id}/{objectid}"))
             elif kind in (TYPE_INDIRECT, TYPE_DIRECT):
-                pieces = data.setdefault(obj, [])
-                if len(pieces) < MAX_FILE_RUNS:
-                    pieces.append((offset, kind, body, where))
+                data.setdefault(obj, bounded.Capped(MAX_FILE_RUNS)).add((offset, kind, body, where))
         # items out of place: only what the tree has nothing else of
         had = {TYPE_STAT: set(stats), TYPE_DIRECTORY: set(dirs), TYPE_DIRECT: set(data)}
         used = 0
@@ -294,11 +292,15 @@ class ReiserFS:
                 stats.setdefault(obj, (v2, body))
             elif kind == TYPE_DIRECTORY:
                 dirs.setdefault(obj, []).extend(self._entries_of(body, count, f"directory {obj[0]}/{obj[1]}"))
-            elif len(pieces := data.setdefault(obj, [])) < MAX_FILE_RUNS:
-                pieces.append((offset, kind, body, where))
+            else:
+                data.setdefault(obj, bounded.Capped(MAX_FILE_RUNS)).add((offset, kind, body, where))
         if astray:
             self.problems.append(f"{len(astray)} item(s) lie in leaves where the tree's keys do not lead to them (a tree "
                                  f"half written, or damaged): {used} used, as nothing else is there of their objects")
+        for (dir_id, objectid), pieces in data.items():
+            if pieces.dropped:
+                self.problems.append(f"object {dir_id}/{objectid} has more than {MAX_FILE_RUNS} data items: "
+                                     f"{pieces.dropped} not used, so its contents there read as zeros")
         return stats, dirs, data
 
     def _entries_of(self, body: bytes, count: int, where: str | None = None):
@@ -633,15 +635,15 @@ class ReiserFS:
         items: dict = {}            # obj -> {key offset: (rank, type, body, where)}
         leaves = read = 0
         full = False
-        self.node_copies: list[tuple[int, int]] = []
+        self.node_copies = bounded.Capped(MAX_NODES)             # (transaction, block)
         def sources():                  # the journal's copies first; then leaves left in free space, ranked below
             for trans, real, where, raw in self.journal_copies():
                 yield trans, real, where, raw
             for block, raw in self.free_leaves(log):
                 yield -1, block, None, raw
         for trans, real, where, raw in sources():
-            if len(self.node_copies) < MAX_NODES and self._is_node(raw):
-                self.node_copies.append((trans, real))
+            if self._is_node(raw):
+                self.node_copies.add((trans, real))
             level, nr = struct.unpack_from("<2H", raw, 0)
             if level != 1 or not nr:
                 continue

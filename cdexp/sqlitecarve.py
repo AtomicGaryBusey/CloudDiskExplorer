@@ -11,8 +11,9 @@ length before it agrees; a deleted cell's first four bytes are often overwritten
 is unknown.
 
 The write-ahead log ([the SQLite file format] 4) holds whole pages, a frame each ([page number][commit size][salts]
-[checksums][page]), each a later version of a page than the database file's; frames whose salts are not the header's
-are left over from before a checkpoint and not read. A record is `live` in the newest copy of its page, an `older
+[checksums][page]), each a later version of a page than the database file's; frames that are
+not of the database now (left from before the log was started again, or never committed) are read as older ones, and
+their records say so (wal_parts). A record is `live` in the newest copy of its page, an `older
 copy` in an earlier one (a version the database has since replaced), `deleted` when carved from a page's free space.
 Overflow pages are not followed: a value that continues on one is cut where the page's part of the record ends, the
 columns after it are None, and the record says so.
@@ -55,7 +56,10 @@ WITHOUT_ROWID = ("a WITHOUT ROWID table, whose rows SQLite keeps in an index: dr
                  "this reader does not parse (a copy opened with SQLite has the rows in use)")
 MAX_SCHEMA_BYTES = 32 << 20     # bytes searched for the schema (sqlite_master records, CREATE TABLE text)
 MAX_SQL = 8192                  # characters of a CREATE TABLE statement parsed
+MAX_FOLLOWED = 64 << 20        # bytes read from overflow pages for rows whose column types go on there
 MAX_TREE_STEPS = 1_000_000      # child pointers followed walking the b-trees
+SCHEMAS_PAGE = ("it lies on a page of sqlite_master, SQLite's own list of tables and indexes, which holds no row of a table: "
+                "which table it is of is a guess")
 
 
 @dataclass
@@ -403,6 +407,78 @@ def _local_size(payload: int, usable: int, index: bool = False) -> int:
     return k if k <= most else least
 
 
+@dataclass
+class Kept:
+    """The bytes at every page's end that the database's header says are kept for an extension (`size`), and the pages of
+    the database as it is: the file's (`count` of `page` bytes in `data`), and the -wal's frames in effect. The size only
+    tells how a long cell is divided. No page is cut short by it: the byte is the evidence's to edit, and what lies there
+    is read and carved as the rest of its page."""
+    size: int = 0
+    data: bytes = b""
+    page: int = 0
+    count: int = 0
+    frames: dict = field(default_factory=dict)
+    left: list = field(default_factory=lambda: [MAX_TREE_STEPS])        # [overflow pages looked at to tell a division]
+
+    def following(self, number: int) -> int | None:
+        """The page number an overflow page begins with (0: it is the last), or None where the database has no such page."""
+        if number < 2 or number not in self.frames and number > self.count:
+            return None
+        return struct.unpack_from(">I", *((self.frames[number],) if number in self.frames else
+                                          (self.data, (number - 1) * self.page)))[0]
+
+    def chain(self, number: int, wanted: int, used: int) -> bool:
+        """Whether the chain of overflow pages from `number` ends where `wanted` bytes do."""
+        for _ in range(-(-wanted // (used - 4))):
+            self.left[0] -= 1
+            number = self.following(number) if self.left[0] > 0 else None
+            if number is None:
+                return False
+        return number == 0
+
+
+KEPT: contextvars.ContextVar = contextvars.ContextVar("kept", default=Kept())
+
+
+def _on_page(page: bytes, at: int, payload: int, index: bool = False) -> tuple[int, int]:
+    """(the bytes of the payload at `at` that its page has, the bytes a page has for cells). As SQLite counts them, without
+    what the header says is kept, unless only the count with the whole page leads to a page of the database, or both do and
+    only that one's chain of pages is as long as the payload needs. (Both decode, the bytes being cut at another place: the
+    chain tells them apart.)"""
+    size, kept = len(page), KEPT.get()
+    whole = _local_size(payload, size, index)
+    if not kept.size or size - kept.size < 480:             # SQLite leaves a page no fewer
+        return whole, size
+    used = size - kept.size
+    local = _local_size(payload, used, index)
+    if min(local, whole) >= payload:
+        return local, used
+
+    def first(part: int) -> int | None:
+        """The first overflow page's number, 0 where none is needed, None where the database has no such page."""
+        if part >= payload:
+            return 0
+        number = struct.unpack_from(">I", page, at + part)[0] if at + part + 4 <= size else 0
+        return number if kept.following(number) is not None else None
+
+    claimed, other = first(local), first(whole)
+    if other is None or claimed is not None and (kept.chain(claimed, payload - local, used)
+                                                 or not kept.chain(other, max(payload - whole, 0), size)):
+        return local, used
+    return whole, size
+
+
+@functools.lru_cache(maxsize=8)
+def _kept_note(kept: int) -> list:
+    return [f"in the last {kept} bytes of its page, or partly, which the database's header says are kept for no record"]
+
+
+def _in_kept(page: bytes, end: int) -> list:
+    """The note of a record that ends in the bytes the header says are kept."""
+    kept = KEPT.get().size
+    return _kept_note(kept) if kept and end > len(page) - kept else []
+
+
 def _decode_body(page: bytes, serials: list, body: int, table: Table, end: int,
                  overflow: bool = False, freed: bool = False, own: bool = False) -> tuple[dict, int, list] | None:
     """The values a record's serial types give, read from `body` on: (values, the offset after them, notes), or None
@@ -700,6 +776,26 @@ def _plain_schema(decoded: tuple | None) -> bool:
             and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "".join(v for v in values.values() if isinstance(v, str))))
 
 
+def _schema_cell(page: bytes, at: int, end: int, overflow: bool) -> bool:
+    """Whether a cell in use on a page of sqlite_master's is its record: a statement may go on on overflow pages."""
+    decoded = _decode(page, at, MASTER, end, overflow)
+    return _plain_schema((*decoded[:2], []) if decoded is not None and overflow else decoded)
+
+
+def _perhaps_schema(values: dict, table: Table) -> list:
+    """The note of a record that was given to a table of five columns (or of more, the others without a value) and may
+    be one of sqlite_master, on a page that is not known to be the table's. Said, not left out: a table can hold such
+    rows. One cut at its page's end, or whose start is written over, too: SQLite leaves such copies when it moves its
+    list about, unless it was built to wipe what it deletes (Apple's is), and they came with no word of it."""
+    row = [values.get(name) for name in table.columns]
+    kind, sql = (row[0], row[4]) if len(row) >= len(MASTER.columns) else (None, None)
+    made = isinstance(sql, str) and sql.upper().startswith("CREATE ")
+    if any(v is not None for v in row[5:]) or not (kind in ("table", "index", "view", "trigger") and (made or sql is None)
+                                                   or kind is None and made):
+        return []
+    return ["it may be no row of this table but one of sqlite_master, SQLite's own list of tables and indexes"]
+
+
 def _whole_record(page: bytes, at: int, payload: int, end: int, left: list | None = None) -> bool:
     """Whether a cell's payload at `at` is a record whose header's types add up to the payload's length. Such a cell
     of a table not known here (sqlite_master's own, or one not read) was carved for deleted rows, and a piece of a
@@ -725,9 +821,39 @@ def _whole_record(page: bytes, at: int, payload: int, end: int, left: list | Non
     return cursor == stop and total == payload
 
 
+def _mislabelled(page: bytes, base: int, known) -> bool:
+    """Whether a page that by its first byte is an index's, or one that only leads to others, has a cell in use that is a
+    whole row of a table and no index's: that byte is the evidence's to edit, and hid every row of the page. `known`: the
+    numbers of the database's pages."""
+    if len(page) < base + 12 or page[base] not in (0x02, 0x05, 0x0A):
+        return False
+    before, left = 4 if page[base] == 0x02 else 0, [8 * len(page)]
+    for array in (8, 12):                       # a leaf's cell pointers begin at 8, whatever its first byte says now
+        pointers = _pointers(page, base + array, base)
+        if array == 8 and page[base] != 0x0A and struct.unpack_from(">I", page, base + 8)[0] in known:
+            pointers = pointers[2:]             # the page its last child is, as an interior page has it there
+        for pointer in pointers:
+            if left[0] <= 0:                    # cells that do not overlap take half of that at most: a crafted page
+                return True
+            try:
+                payload, after = varint(page, pointer)
+                _, at = varint(page, after)
+                size, record = varint(page, pointer + before)
+            except IndexError:
+                left[0] -= 1
+                continue
+            if payload >= 2 and _whole_record(page, at, payload, len(page), left) and (page[base] == 0x05 or not _whole_record(
+                    page, record, size, len(page), left)):
+                return True
+        if page[base] == 0x0A:
+            break
+    return False
+
+
 def page_records(page: bytes, number: int, tables: list[Table], header_offset: int = 0, budget: list | None = None,
                  tries: list | None = None, passed_by: list | None = None, schema_page: bool = False,
-                 owner: tuple | None = None, current: bool = True, older: list | None = None):
+                 owner: tuple | None = None, current: bool = True, older: list | None = None, follow=None,
+                 unread: dict | None = None, guess: str | None = None, misfit: bool = False):
     """(values, table, rowid, live?, offset, notes) of each record a page holds. A table-leaf page (0x0D): its live
     cells by the pointer array, then any other record header in the rest of it. An interior or index page: none. Any
     other page (a freelist page, whose header is written over, or bytes no b-tree page has): records carved from its
@@ -736,7 +862,10 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
     table whose b-tree the page is in, by its root page. Its cells in use are that table's rows and no other's: they
     were given to the first table they fitted, so the rows of a table `received` came back as those of a table `sent`
     with the same columns (2026-12-23). In an earlier copy of the page (not `current`), and for deleted rows, that
-    table is tried first."""
+    table is tried first. `follow` (_follower) reads the overflow pages of a cell of the table's whose column types go
+    on there; `unread` gets, by table's name, [how many cells in use of `owner`'s gave no row, the first rowids].
+    `guess`: why the cells in use of this page may be rows of another table than its owner: those that do not fit it are tried as any table's, and say so.
+    `misfit`: a page whose first byte says it holds no rows, though what else is known of it does not bear that out: carved."""
     name, own = owner or (None, None)
     if own is not None:
         tables = [own] + [t for t in tables if t is not own]
@@ -744,7 +873,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
         tries = [MAX_HEADER_TRIES]
     older = [MAX_OLDER_DECODES] if older is None else older
     base = header_offset
-    if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A):
+    if len(page) < base + 8 or page[base] in (0x02, 0x05, 0x0A) and not misfit:
         return
     cells = struct.unpack_from(">H", page, base + 3)[0] if page[base] == 0x0D else 0
     if page[base] != 0x0D:
@@ -761,36 +890,54 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
             rowid, at = varint(page, after)
         except IndexError:
             continue
-        local = _local_size(payload, len(page))
+        local, used = _on_page(page, at, payload)
         cell_end = min(len(page), at + local + (4 if local < payload else 0))     # the overflow page's number
         # an earlier copy of the page may have been another table's: a table it fits whole comes before the present
         # owner with columns left over
-        tried = [(own, True)] if own is not None and current else [] if owner is not None and current else \
+        # sqlite_master's own records fit a table of five columns too: they came back as its live rows. Any other cell of
+        # its pages is tried: a page of rows can be hung under the schema's by who made the file
+        listed = current and schema_page and _schema_cell(page, at, min(len(page), at + local), local < payload)
+        tried = [] if listed else \
+            [(own, True)] + ([(t, False) for t in tables if t is not own] if guess else []) if own is not None and current else \
             [(t, False) for t in tables] + ([(own, True)] if own is not None else [])
+        whole = _followed(page, at, local, payload, follow, used) if own is not None and current else None
         for table, short in tried:
             decoded = _decode(page, at, table, min(len(page), at + local), local < payload, short=short,
-                              own=short and current)
+                              own=short and current) if whole is None or table is not own else \
+                _decode(whole, 0, table, len(whole), len(whole) < payload, short=True, own=True)
             if decoded is not None:
                 values, end, notes = decoded
                 if table.alias is not None:
                     values[table.columns[table.alias]] = rowid
-                live_spans.append((pointer, max(end, cell_end)))
-                yield values, table, rowid, True, pointer, notes
+                if not (short and current):
+                    notes = notes + _perhaps_schema(values, table)
+                    if guess and current:
+                        notes = notes + [guess]
+                # up to its last value: what a cell claims past that is no value of the row, and is searched
+                live_spans.append((pointer, cell_end if whole is not None and table is own or end >= at + local else end))
+                yield values, table, rowid, True, pointer, notes + _in_kept(page, cell_end)
                 found += 1
                 break
         else:
             # a page no table has now, or an earlier copy: its cells may be older than a column of their table
-            count = _serial_count(page, at, MAX_COLUMNS) if (owner is None or not current) and not schema_page else None
+            count = _serial_count(page, at, MAX_COLUMNS) if (own is None or guess or not current) and not listed else None
             hit = _older_row(page, at, count, tables, min(len(page), at + local), None, older, local < payload) \
                 if count and _record_end(page, at) == at + payload else None
             if hit is None:
+                if own is not None and current and unread is not None:
+                    count = unread.setdefault(name, [0, []])
+                    count[0] += 1
+                    if count[0] <= 10:
+                        count[1].append(rowid)
                 strangers[pointer] = (at, payload, local, cell_end)
                 continue
             table, values, end, notes = hit
+            if guess and current:
+                notes = notes + [guess]
             if table.alias is not None:
                 values[table.columns[table.alias]] = rowid
             live_spans.append((pointer, max(end, cell_end)))
-            yield values, table, rowid, True, pointer, notes
+            yield values, table, rowid, True, pointer, notes + _in_kept(page, cell_end)
             found += 1
     pointers_end = base + 8 + 2 * cells
     at = pointers_end
@@ -850,7 +997,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 table, values, stop, notes = hit
                 if table.alias is not None:
                     values[table.columns[table.alias]] = None
-                yield values, table, None, False, at, notes
+                yield values, table, None, False, at, notes + _perhaps_schema(values, table) + _in_kept(page, stop)
                 found += 1
                 at = stop
                 continue
@@ -867,7 +1014,7 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 continue                        # numbers alone match anywhere: only a cell whose lengths agree
             if table.alias is not None:
                 values[table.columns[table.alias]] = rowid
-            yield values, table, rowid, False, at, notes
+            yield values, table, rowid, False, at, notes + _perhaps_schema(values, table) + _in_kept(page, end)
             found += 1
             at = end - 1
             break
@@ -882,10 +1029,42 @@ def page_records(page: bytes, number: int, tables: list[Table], header_offset: i
                 table, values, _, notes = hit
                 if table.alias is not None:
                     values[table.columns[table.alias]] = rowid
-                yield values, table, rowid, False, at, notes
+                yield values, table, rowid, False, at, notes + _perhaps_schema(values, table) + _in_kept(page, end)
                 found += 1
                 at = end - 1
         at += 1
+
+
+def _header_ends(page: bytes, at: int, local: int, payload: int) -> bool:
+    """Whether a record's list of column types, at its front, ends within the `local` bytes its cell's page has."""
+    try:
+        return local >= payload or varint(page, at)[0] <= local
+    except IndexError:
+        return True
+
+
+def _followed(page: bytes, at: int, local: int, payload: int, follow, used: int) -> bytes | None:
+    """The record at `at` with its overflow pages' part, where its column types go on there: a page keeps as few as 39
+    bytes of a long row (of 512-byte pages; 489 of 4096), and with a table of more columns the row was given by nobody.
+    None: its types are all here (its values that are not are said to be cut)."""
+    if follow is None or _header_ends(page, at, local, payload) or at + local + 4 > len(page):
+        return None
+    return page[at:at + local] + follow(struct.unpack_from(">I", page, at + local)[0], payload - local, used)
+
+
+def _follower(pages: dict, left: list):
+    """A function that gives the bytes of a chain of overflow pages, from its first page's number, how many they are,
+    and how much of a page is used; fewer when the chain breaks, or `left` ([bytes to read]) is used up."""
+    def follow(number: int, wanted: int, used: int) -> bytes:
+        parts, visited = [], set()
+        while wanted > 0 and number in pages and number not in visited and left[0] > 0:
+            visited.add(number)
+            left[0] -= len(pages[number])
+            parts.append(pages[number][4:min(used, 4 + wanted)])
+            wanted -= len(parts[-1])
+            number = struct.unpack_from(">I", pages[number])[0]
+        return b"".join(parts)
+    return follow
 
 
 def _schema_rows(pages: dict, number: int, steps: list, left: list):
@@ -903,7 +1082,7 @@ def _schema_rows(pages: dict, number: int, steps: list, left: list):
             at = varint(page, at)[1]
         except IndexError:
             continue
-        local = _local_size(payload, len(page))
+        local, used = _on_page(page, at, payload)
         if left[0] <= 0:
             return
         left[0] -= min(payload, 4 * MAX_SQL) + 64
@@ -914,7 +1093,7 @@ def _schema_rows(pages: dict, number: int, steps: list, left: list):
             while following in pages and following not in visited and len(record) < wanted and steps[0] > 0:
                 steps[0] -= 1
                 visited.add(following)
-                record += pages[following][4:]
+                record += pages[following][4:used]
                 following = struct.unpack_from(">I", pages[following])[0]
             record = record[:payload]
         decoded = _decode(record, 0, MASTER, len(record), len(record) < payload, own=True)
@@ -944,13 +1123,13 @@ def _index_pages(pages: dict, root: int, seen: set, steps: list) -> set:
     return found
 
 
-def _pointers(page: bytes, header: int) -> list:
-    """A page's cell pointers, each once, in order."""
-    cells = min(struct.unpack_from(">H", page, 3)[0], (len(page) - header) // 2)
+def _pointers(page: bytes, header: int, base: int = 0) -> list:
+    """A page's cell pointers, each once, in order. `base`: where its b-tree header is (100 on page 1)."""
+    cells = min(struct.unpack_from(">H", page, base + 3)[0], (len(page) - header) // 2)
     return list(dict.fromkeys(struct.unpack_from(f">{cells}H", page, header)))
 
 
-def index_records(page: bytes, table: Table, current: bool, missed: list):
+def index_records(page: bytes, table: Table, current: bool, missed: list, follow=None):
     """(values, table, None, live, offset, notes), as page_records gives, of each cell in use on a page of a WITHOUT
     ROWID table's b-tree. `current`: the page is the table's now; an earlier copy of it may have been another index's,
     so its rows must fit the table whole, and say that they may be another's. `missed`: [cells not read]."""
@@ -966,16 +1145,19 @@ def index_records(page: bytes, table: Table, current: bool, missed: list):
         except IndexError:
             missed[0] += current
             continue
-        local = _local_size(payload, len(page), index=True)
+        local, used = _on_page(page, at, payload, index=True)
         left -= local
-        decoded = _decode(page, at, table, min(len(page), at + local), local < payload, short=current, own=current)
+        whole = _followed(page, at, local, payload, follow, used) if current else None
+        decoded = _decode(page, at, table, min(len(page), at + local), local < payload, short=current, own=current) \
+            if whole is None else _decode(whole, 0, table, len(whole), len(whole) < payload, short=True, own=True)
         if decoded is None:
             missed[0] += current
             continue
         values, _, notes = decoded
         if not current:
             notes = notes + ["read from an earlier copy of a page that is this table's now: it may be another's"]
-        yield {name: values[name] for name in table.declared}, table, None, True, pointer, notes
+        yield {name: values[name] for name in table.declared}, table, None, True, pointer, notes + _in_kept(
+            page, at + local + (4 if local < payload else 0))
 
 
 def _index_cell(page: bytes, at: int, columns: set) -> tuple[int, int, int] | None:
@@ -987,7 +1169,7 @@ def _index_cell(page: bytes, at: int, columns: set) -> tuple[int, int, int] | No
             return None
     except IndexError:
         return None
-    local = _local_size(payload, len(page), index=True)
+    local, _ = _on_page(page, record, payload, index=True)
     if record + local > len(page) or _serial_count(page, record, max(columns, default=0)) not in columns \
             or not _whole_record(page, record, payload, record + local):
         return None
@@ -1208,45 +1390,117 @@ def index_deleted(page: bytes, tables: list[Table], loose: str | None, budget: l
         at += 1
 
 
-def wal_frames(wal: bytes):
-    """(frame number, page number, commit size, page) of each frame written since the log's last reset."""
-    if len(wal) < 32 or struct.unpack(">I", wal[:4])[0] not in WAL_MAGIC:
-        return
-    size, salts = struct.unpack(">I", wal[8:12])[0], wal[16:24]
-    if size == 1:
-        size = 65536
-    if size < 512 or size & (size - 1):
-        return
-    at, frame = 32, 0
-    while at + 24 + size <= len(wal) and frame < MAX_PAGES:
-        if wal[at + 8:at + 16] != salts:
-            break
-        number, commit = struct.unpack(">II", wal[at:at + 8])
-        yield frame, number, commit, wal[at + 24:at + 24 + size]
-        at += 24 + size
-        frame += 1
+@dataclass
+class LeftFrame:
+    """A frame of a -wal that is not of the database now."""
+    frame: int
+    number: int                         # its page
+    page: bytes
+    restarts: int                       # how many times the log was started again after it; 0: since the last one
+    committed: bool                     # whether its transaction's end follows it there
+    said: list                          # what is known of it, for the notes of its rows
 
 
-def _wal_unread(wal: bytes) -> str | None:
-    """What of a -wal wal_frames does not give, or None where it gives all there is."""
+@dataclass
+class WalParts:
+    frames: list = field(default_factory=list)      # (frame, page number, page) in effect, as SQLite takes them
+    left: list = field(default_factory=list)        # LeftFrame, in the log's order
+    unread: str | None = None                       # what of the -wal is in neither
+
+
+def _checksum(data: bytes, before: tuple, order: str) -> tuple:
+    """The -wal's running checksum over `data` (a multiple of 8 bytes), from the two words `before` it."""
+    one, two = before
+    words = struct.unpack(f"{order}{len(data) // 4}I", data)
+    for a, b in zip(words[::2], words[1::2]):
+        one = (one + a + two) & 0xFFFFFFFF
+        two = (two + b + one) & 0xFFFFFFFF
+    return one, two
+
+
+def wal_parts(wal: bytes | None) -> WalParts:
+    """A -wal's frames, by the format's own rules ([the SQLite file format] 4.1). In effect: from the first on, each with
+    the header's salts and a checksum that runs on from the one before it, up to the last that ends a transaction (its commit
+    size is not 0). When everything in the log is in the database, SQLite starts it again from the front: it adds one
+    to the first salt, takes the second at random, and writes over what is there. So what follows the frames in effect
+    is from before, the further on the older, and each restart back has a first salt one lower. Those frames are given
+    apart: their pages were the database's once. So are frames of this run that were never committed, or follow one
+    whose checksum does not run on (a transaction rolled back, then written over in part): SQLite uses none of them. A
+    transaction that writes a frame of its own again leaves the salts and checksum of its frames as zeros until it is
+    committed: such a frame is one that never was."""
+    wal = wal or b""
     if not wal.strip(b"\0"):
-        return None                     # no bytes, or zeros only: nothing was logged
+        return WalParts()               # no bytes, or zeros only: nothing was logged
     if len(wal) < 32 or struct.unpack(">I", wal[:4])[0] not in WAL_MAGIC:
-        return f"its -wal ({len(wal)} bytes) was not read: it does not begin with a -wal's header"
+        return WalParts(unread=f"its -wal ({len(wal)} bytes) was not read: it does not begin with a -wal's header")
     size = struct.unpack(">I", wal[8:12])[0]
+    size = 65536 if size == 1 else size
     if size < 512 or size > 65536 or size & (size - 1):
-        return f"its -wal ({len(wal)} bytes) was not read: the page size it gives, {size}, is not one SQLite uses"
-    frames = sum(1 for _ in wal_frames(wal))
-    at = 32 + frames * (24 + size)
-    if not wal[at:].strip(b"\0"):
-        return None
-    said = f"its -wal was only partly read: {frames} frame(s), and not the {len(wal) - at} bytes after them"
-    if frames >= MAX_PAGES:
-        return said + ", past this reader's limit"
-    if len(wal) - at < 24 + size:
-        return said + ", less than a whole frame"
-    return said + (", which carry another checkpoint's mark: SQLite leaves an earlier checkpoint's frames there as a matter "
-                   "of course, and they can hold older copies of records")
+        return WalParts(unread=f"its -wal ({len(wal)} bytes) was not read: the page size it gives, {size}, is not one "
+                               f"SQLite uses")
+    order, salts = "<" if wal[3] == 0x82 else ">", wal[16:24]
+    before = _checksum(wal[:24], (0, 0), order)
+    header_holds = struct.pack(">2I", *before) == wal[24:32]
+    parts, found = WalParts(), []       # found: (number, commit, restarts, runs on from the frame before, page)
+    at, step, last, second = 32, 24 + size, 0, salts[4:]
+    while at + step <= len(wal) and len(found) < MAX_PAGES:
+        number, commit, first = struct.unpack(">3I", wal[at:at + 12])
+        unmarked = any(salts) and not any(wal[at + 8:at + 24])     # of the run of the frame before it, or an earlier one
+        restarts = last if unmarked else (struct.unpack(">I", salts[:4])[0] - first) & 0xFFFFFFFF
+        # never younger than the frame before, nor two second salts for one first
+        if not number or not unmarked and (restarts > 1 << 31 or restarts < last or (restarts == last) != (
+                wal[at + 12:at + 16] == second)):
+            break
+        page = wal[at + 24:at + step]
+        runs_on = (header_holds if not found else restarts == last) and struct.pack(
+            ">2I", *_checksum(page, _checksum(wal[at:at + 8], before, order), order)) == wal[at + 16:at + 24]
+        found.append((number, 0 if unmarked else commit, restarts, runs_on, page))
+        before = struct.unpack(">2I", wal[at + 16:at + 24])
+        last, second = restarts, second if unmarked else wal[at + 12:at + 16]
+        at += step
+    effective = 0
+    for n, (_, commit, restarts, runs_on, _) in enumerate(found, 1):
+        if restarts or not runs_on:
+            break
+        effective = n if commit else effective
+    parts.frames = [(n, number, page) for n, (number, _, _, _, page) in enumerate(found[:effective])]
+    ended = False                       # whether a commit follows, in the frames that run on from this one
+    for n in range(len(found) - 1, effective - 1, -1):
+        number, commit, restarts, runs_on, page = found[n]
+        if n + 1 == len(found) or not found[n + 1][3]:
+            ended = False
+        ended = ended or bool(commit)
+        said = [f"from before the -wal was last started again ({restarts} time(s) since)" if restarts else
+                "in a frame of the -wal that SQLite does not use"]
+        if not ended:
+            said.append("its transaction has no commit there: rolled back, not finished, or its end written over, so it may "
+                        "never have been in the database")
+        if not runs_on:
+            said.append("the frame's checksum does not follow from what is before it now, which was written over since, or is "
+                        "damaged")
+        parts.left.append(LeftFrame(n, number, page, restarts, ended, said))
+    parts.left.reverse()
+    if wal[at:].strip(b"\0"):
+        parts.unread = (f"its -wal was only partly read: {len(found)} frame(s), and not the {len(wal) - at} bytes after them, "
+                        + ("past this reader's limit" if len(found) >= MAX_PAGES else
+                           "less than a whole frame" if len(wal) - at < step else
+                           "which do not carry the marks SQLite gives an earlier run of the log"))
+    return parts
+
+
+def _filled_ends(pages) -> int:
+    """On how many of the pages the bytes that the header says are kept at their ends are not zeros."""
+    kept = KEPT.get().size
+    return sum(1 for page in pages if page[-kept:].strip(b"\0")) if kept else 0
+
+
+def _holds_nothing(page: bytes) -> bool:
+    """Whether a page is shown to hold nothing: zeros only, or a b-tree's leaf as SQLite makes one, with no cell and
+    not a byte left behind. (A page of another kind, or the first one, can say something this reader does not give.)"""
+    if not page.strip(b"\0"):
+        return True
+    begins = struct.unpack(">H", page[5:7])[0] or 65536         # its cells' area: the page's end, less up to 255 bytes
+    return page[0] in (0x0A, 0x0D) and len(page) - 255 <= begins <= len(page) and not (page[1:5] + page[7:]).strip(b"\0")
 
 
 def _holds_cells(page: bytes) -> bool:
@@ -1273,15 +1527,29 @@ def why_no_records(data: bytes | None, wal: bytes | None, size: int | None = Non
     if data is not None and size and len(data) < size:
         return "not read", (f"{len(data)} of the file's {size} bytes could be read" if data else
                             f"none of the file's {size} bytes could be read")
-    logged = _wal_unread(wal or b"")
+    parts = wal_parts(wal)
+    token = _keeping(data, parts)
+    try:
+        return _why_none(data, parts)
+    finally:
+        KEPT.reset(token)
+
+
+def _why_none(data: bytes | None, parts: WalParts) -> tuple[str, str]:
+    logged = parts.unread
     pages = dict(database_pages(data)) if data else {}
     whole = len(pages) * len(pages[1]) if pages else 0
     older: set = set()                  # pages with an earlier copy, in the file or the -wal, that holds cells
-    for _, number, _, page in wal_frames(wal or b""):
+    for _, number, page in parts.frames:
         if _holds_cells(pages.get(number, b"")):
             older.add(number)
         pages[number] = page
+    # apart from `older`, whose pages the list of tables clears: no record is given here, so none of these gave one
+    kept = sum(1 for one in parts.left if not _holds_nothing(one.page))
     if not pages:
+        if parts.left:
+            return "not read", (f"{len(parts.left)} frame(s) of its -wal are of the database as it was before, and no record in "
+                                f"them could be read" + (f"; {logged}" if logged else ""))
         if not data:
             return ("not read", logged) if logged else ("empty", "the file holds 0 bytes")
         also = f"; {logged}" if logged else ""
@@ -1374,6 +1642,13 @@ def why_no_records(data: bytes | None, wal: bytes | None, size: int | None = Non
         why.append(f"{strays} page(s) belong to no table")
     if older:
         why.append(f"{len(older)} page(s) had an earlier copy with cells in it, none of which this reader could read")
+    if kept:
+        why.append(f"{kept} frame(s) of its -wal, left from before or never committed, hold bytes that this reader read no "
+                   f"record from")
+    ends = _filled_ends(pages.values())
+    if ends:
+        why.append(f"the bytes that its header says are kept at pages' ends are not zeros on {ends} page(s), and no record was "
+                   f"read from them")
     if data and data.startswith(HEADER) and data[whole:].strip(b"\0"):
         why.append(f"{len(data) - whole} bytes after its last page read")
     if logged:
@@ -1445,6 +1720,21 @@ def database_pages(data: bytes):
         yield number, data[(number - 1) * size:number * size]
 
 
+def _claimed(data: bytes | None, parts: WalParts) -> int:
+    """The bytes at the end of every page that the database's header says are kept for an extension (byte 20 of page 1,
+    the newest there is; Apple's SQLite sets 12)."""
+    firsts = [page for _, number, page in reversed(parts.frames) if number == 1][:1] + [data or b""] + [
+        one.page for one in parts.left if one.number == 1]
+    return next((first[20] for first in firsts if len(first) >= 100 and first.startswith(HEADER)), 0)
+
+
+def _keeping(data: bytes | None, parts: WalParts):
+    """KEPT for this database, as a token to reset it with."""
+    size = next((len(page) for _, page in database_pages(data)), 0) if data else 0
+    return KEPT.set(Kept(_claimed(data, parts), data or b"", size, len(data) // size if size else 0,
+                         {number: page for _, number, page in parts.frames}))
+
+
 def _sqlites_own(table: Table) -> bool:
     """Whether a table is one SQLite keeps for itself, by its name and its columns. Its rows in use are given as any
     table's; it is only not looked for in free space, as two columns of any type fit most bytes. A name alone is the
@@ -1497,11 +1787,16 @@ def _create_texts_utf8(page: bytes, budget: list):
         start = page.find(b"CREATE TABLE ", at + 1)
 
 
-def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = None) -> set:
+def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = None, called: str | None = None,
+            trees: dict | None = None, again: set | None = None, misfits: set | None = None) -> set:
     """The table-leaf pages b-trees reach from `roots` through their interior pages (0x05), in `pages` (number ->
     page); a page missing from them ends that branch. One walk for every root: a page is entered once (`seen`, kept
-    across calls), and MAX_TREE_STEPS pointers are followed in all (`steps`, [left])."""
+    across calls), and MAX_TREE_STEPS pointers are followed in all (`steps`, [left]). For the b-tree of the table `called`:
+    `trees` gets each page entered -> its name, `again` those a tree entered before has too, and `misfits` those that by
+    their first byte are no table's."""
     seen = set() if seen is None else seen
+    trees, again, misfits = ({} if trees is None else trees), (set() if again is None else again), (set() if misfits is None else misfits)
+    again.update(r for r in roots if r in seen)
     steps = [MAX_TREE_STEPS] if steps is None else steps
     found, stack = set(), [r for r in roots if r not in seen]
     while stack and steps[0] > 0:
@@ -1509,10 +1804,14 @@ def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = No
         number = stack.pop()
         if number in seen or number not in pages:
             continue
-        seen.add(number)
         page, base = pages[number], 100 if number == 1 else 0
         if len(page) < base + 12:
             continue
+        if page[base] not in (0x05, 0x0D):              # not entered: it may be an index's, whose b-tree is walked too
+            misfits.add(number)
+            continue
+        seen.add(number)
+        trees[number] = called
         if page[base] == 0x0D:
             found.add(number)
         elif page[base] == 0x05:
@@ -1523,6 +1822,7 @@ def _leaves(pages: dict, roots, seen: set | None = None, steps: list | None = No
                 if pointer + 4 <= len(page):
                     children.append(struct.unpack_from(">I", page, pointer)[0])
             steps[0] -= len(children)
+            again.update(child for child in children if child in seen)
             stack += [child for child in children if child not in seen]
     return found
 
@@ -1533,13 +1833,25 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
     the one page 1 in the -wal names. SQLite never changes it: where the two differ, one is stale or forged, and the one
     the CREATE TABLE statements are written in is used, and said (UTF-8 where no header is left: said so when that is a
     guess)."""
+    parts = wal_parts(wal)
+    kept = _keeping(data, parts)
+    try:
+        return _read_as(data, parts, wal, name, notes)
+    finally:
+        KEPT.reset(kept)
+
+
+def _read_as(data: bytes | None, parts: WalParts, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
+    """read(), with what the header keeps at pages' ends known."""
     encoding = text_encoding(data)
-    in_log = {text_encoding(page) for _, number, _, page in wal_frames(wal or b"") if number == 1} - {None}
+    in_log = {text_encoding(page) for _, number, page in parts.frames if number == 1} - {None}
+    if encoding is None and not in_log:
+        in_log = {text_encoding(one.page) for one in parts.left if one.number == 1} - {None}
     if encoding is None and len(in_log) == 1:
         encoding, = in_log
     elif in_log - {encoding}:
         named = ([encoding] if encoding else []) + sorted(in_log - {encoding})
-        fits = {e: _schema_fits(data, wal, e) for e in named}
+        fits = {e: _schema_fits(data, parts, e) for e in named}
         used = max(named, key=fits.get)
         notes.append(f"{name}: its header names {encoding or 'no'} text encoding, and its -wal's page 1 names another text "
                      f"encoding ({', '.join(sorted(in_log))}), which SQLite does not write: read as {used}, "
@@ -1548,7 +1860,7 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
         encoding = used
     token = TEXT_ENCODING.set(encoding or "utf-8")
     try:
-        found = _read(data, wal, name, notes)
+        found = _read(data, parts, name, notes)
     finally:
         TEXT_ENCODING.reset(token)
     if encoding is None and data and data.startswith(HEADER):
@@ -1558,14 +1870,16 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
     elif encoding not in (None, "utf-8"):
         notes.append(f"{name}: its text is {encoding.upper().replace('-LE', 'LE').replace('-BE', 'BE')}, "
                      f"as its header says")
+    if parts.unread:
+        notes.append(f"{name}: {parts.unread}")
     return found
 
 
-def _schema_fits(data: bytes | None, wal: bytes | None, encoding: str) -> int:
+def _schema_fits(data: bytes | None, parts: WalParts, encoding: str) -> int:
     """How many of sqlite_master's records in use, on the pages its b-tree reaches, read as a schema's in `encoding`. (A
     search for "CREATE TABLE" cannot tell: each UTF-16 byte order's bytes hold the other's.)"""
     pages = dict(database_pages(data)) if data and data.startswith(HEADER) else {}
-    pages.update((number, page) for _, number, _, page in wal_frames(wal or b""))
+    pages.update((number, page) for _, number, page in parts.frames)
     token, left = TEXT_ENCODING.set(encoding), [MAX_SCHEMA_BYTES >> 2]
     try:
         return sum(values.get("type") in ("table", "index", "view", "trigger") and isinstance(values.get("rootpage"), int)
@@ -1575,19 +1889,27 @@ def _schema_fits(data: bytes | None, wal: bytes | None, encoding: str) -> int:
         TEXT_ENCODING.reset(token)
 
 
-def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple[list[Table], list[Record]]:
-    versions: list[tuple[str, int, bytes]] = []        # (where, page number, page), oldest first
+def _read(data: bytes | None, parts: WalParts, name: str, notes: list) -> tuple[list[Table], list[Record]]:
+    # (where, page number, page), oldest first: what a -wal keeps from before, the file, and the -wal's frames in effect
+    left = sorted(parts.left, key=lambda one: (one.restarts > 0, -one.restarts, one.frame))
+    versions = [(f"frame {one.frame} of {name}-wal (page {one.number})", one.number, one.page) for one in left]
+    if left:
+        since = Counter(one.restarts for one in left)
+        notes.append(f"{name}-wal: {len(left)} frame(s) that are not of the database now, read as older, never as live: "
+                     + "; ".join(f"{since[k]} from " + (f"before it was last started again ({k} time(s) since)" if k else
+                                                        "since then that SQLite does not use (not committed, or after a "
+                                                        "checksum that does not hold)")
+                                 for k in list(sorted(since))[:10]) + (" and more" if len(since) > 10 else ""))
     if data and data.startswith(HEADER):
         versions += [(f"page {n} of {name}", n, page) for n, page in database_pages(data)]
     elif data:
         notes.append(f"{name} does not begin with SQLite's header (written over?): only its -wal is read")
-    frames = list(wal_frames(wal or b""))
-    versions += [(f"frame {f} of {name}-wal (page {n})", n, page) for f, n, _, page in frames]
-    if wal and not frames:
+    versions += [(f"frame {f} of {name}-wal (page {n})", n, page) for f, n, page in parts.frames]
+    if parts.unread and not parts.frames and not left:
         notes.append(f"{name}-wal holds no frames this reader can use")
-    newest = {}
-    for i, (_, number, _) in enumerate(versions):
-        newest[number] = i
+    newest = {}                         # of the database now: a page only an earlier run of the -wal holds has none
+    for i in range(len(left), len(versions)):
+        newest[versions[i][1]] = i
     # The schema: every sqlite_master record in every page and frame, live or carved, the newest first. Page 1 is
     # its root; a schema too large for one page continues on other leaf pages.
     tables: dict[str, Table] = {}
@@ -1656,8 +1978,16 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     # copy of every page. A newest page no b-tree reaches (on the freelist, or a dropped table's) holds deleted rows.
     current = {versions[i][1]: versions[i][2] for i in newest.values()}
     walked, steps = set(), [MAX_TREE_STEPS]
-    reached = _leaves(current, [1], walked, steps) if 1 in current else set()
+    trees, again, misfits = {}, set(), set()
+    shared = bounded.Capped(MAX_UNREAD_NAMES)                              # tables in use whose root another's b-tree has
+    reached = _leaves(current, [1], walked, steps, "sqlite_master", trees, again, misfits) if 1 in current else set()
     schema_leaves = frozenset(reached)
+    kept = KEPT.get().size
+    if kept:
+        ends = _filled_ends(current.values())
+        notes.append(f"{name}: its header says that the last {kept} byte(s) of every page are kept for an extension: they are read as "
+                     f"the rest of a page, and a row that lies in them says so; "
+                     + (f"on {ends} page(s) in use they are not zeros" if ends else "they are zeros on every page in use"))
     late = bounded.Capped(MAX_UNREAD_NAMES)                                # tables in use whose schema the budget did not reach
     differing = bounded.Capped(MAX_UNREAD_NAMES)
 
@@ -1679,8 +2009,10 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
             if isinstance(values.get("rootpage"), int) and (values.get("type") == "index" or values.get("type") == "table"
                                                             and without(str(values.get("sql") or ""))):
                 index_roots.append(values["rootpage"])
-            if isinstance(values.get("rootpage"), int) and values.get("type") == "table" \
-                    and values["rootpage"] not in walked:
+            if isinstance(values.get("rootpage"), int) and values.get("type") == "table" and values["rootpage"] in walked:
+                again.add(values["rootpage"])
+                shared.add(str(values.get("name") or "")[:80])
+            elif isinstance(values.get("rootpage"), int) and values.get("type") == "table":
                 sql = str(values.get("sql") or "")
                 if without(sql):
                     table = parse(sql, live_parsing, True)
@@ -1703,11 +2035,23 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                     own_pages.add(own.name)
                 elif own is not None:
                     tables[own.name] = own              # as it is now, not as an earlier or carved schema had it
-                leaves = _leaves(current, [values["rootpage"]], walked, steps)
+                leaves = _leaves(current, [values["rootpage"]], walked, steps, name_of, trees, again, misfits)
                 for leaf in leaves:
                     owners.setdefault(leaf, (name_of, own))
                 reached |= leaves
     reached |= set(index_owners)
+    contested = {trees[number] for number in again if number in trees}
+    if again:
+        notes.append(f"{name}: {len(again)} page(s) are in the b-trees of more than one table, which SQLite does not write"
+                     + (f" (the root page of {shared.said(show=repr)} is in another's)" if shared else "")
+                     + ": their rows are given as those of the one listed first that they fit, and may be another's")
+    misfits = {number for number in misfits if number not in index_owners and current[number][0] in (0x02, 0x0A)} | {
+        number for number, page in current.items() if _mislabelled(page, 100 if number == 1 else 0, current)}
+    if misfits:
+        notes.append(f"{name}: {len(misfits)} page(s) are by their first byte none that holds a table's rows, but are in a table's "
+                     f"b-tree or have rows in them (page(s) {', '.join(map(str, sorted(misfits)[:20]))}"
+                     f"{' and more' if len(misfits) > 20 else ''}): searched as free space is, so that rows in use there are "
+                     f"given as deleted")
     for table in indexed:
         unread.pop(table, None)
         gone.pop(table, None)
@@ -1773,6 +2117,12 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     passed_by: list = []
     records: list[Record] = []
     seen, cells, missed = {}, MAX_VALUES, [0]
+    # A row is told by its table, values and rowid: two rows alike but for the rowid are two. One with no rowid known
+    # (its header partly written over) may be any that has those values
+    alike_values: dict = {}             # a row's table and values -> the key it is in `seen` under
+    unread_rows: dict = {}              # a table -> [its rows in use that could not be read, the first rowids]
+    follow_left = [MAX_FOLLOWED]
+    follow = _follower(current, follow_left)
     index_budget, index_tries, partly, cut_short = [MAX_CARVED], [MAX_HEADER_TRIES], [], []
     every = [*tables.values(), *indexed.values(), *gone.values(), *internal.values()]
 
@@ -1783,38 +2133,65 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
 
     def key_of(table: Table, values: dict) -> tuple:
         return table.name, table.declared is None, tuple(sorted((k, repr(v)) for k, v in values.items()))
-    for i, (where, number, page) in enumerate(versions):
+    # what is of the database now first: what is left from before takes no part of its limits, nor its rows' places. Of
+    # that, what was committed first: a row in both is told as the committed one's
+    def guessed(number: int) -> str | None:
+        """Why a cell in use on this page may be the row of another table than the one whose b-tree has it."""
+        if number in schema_leaves:
+            return SCHEMAS_PAGE
+        whose, own = owners.get(number) or (None, None)
+        if whose is None or own is not None and whose not in contested:
+            return None
+        return (f"it lies on a page of {whose[:80]!r}, " + ("which is in the b-tree of another table too" if whose in contested else
+                                                            "whose statement is not read here") + ": which table it is of is a guess")
+    for i in (*range(len(left), len(versions)), *sorted(range(len(left)), key=lambda i: not left[i].committed)):
+        where, number, page = versions[i]
+        before = left[i].said if i < len(left) else []
         found = page_records(page, number, ordered, header_offset=100 if number == 1 else 0, budget=budget, tries=tries,
                              passed_by=passed_by, schema_page=number in schema_leaves, owner=owners.get(number),
-                             current=newest[number] == i, older=older)
+                             current=newest.get(number) == i, older=older, follow=follow,
+                             unread=unread_rows, guess=guessed(number), misfit=number in misfits if newest.get(number) == i else
+                             _mislabelled(page, 100 if number == 1 else 0, current))
         if number in index_owners:
             mine, short = [], []
-            partly.append((where, mine))
-            cut_short.append((where, short))
-            found = itertools.chain(found, index_records(page, index_owners[number], newest[number] == i, missed),
+            partly.append((where, before, mine))
+            cut_short.append((where, before, short))
+            found = itertools.chain(found, index_records(page, index_owners[number], newest.get(number) == i, missed,
+                                                         follow),
                                     index_deleted(page, [index_owners[number]], None, index_budget, index_tries, mine, short))
         elif loose and number not in reached and number not in indexes and page[0] not in (0x05, 0x0D):
             short = []
-            cut_short.append((where, short))
+            cut_short.append((where, before, short))
             found = itertools.chain(found, index_deleted(
                 page, keyed, "in an earlier copy of a page no table or index here has now, perhaps part of a long value"
-                if newest[number] != i else "on a page SQLite has as free, perhaps part of a long value deleted since"
+                if newest.get(number) != i else "on a page SQLite has as free, perhaps part of a long value deleted since"
                 if number in free_pages else
                 "on a page no table or index here has, nor SQLite's list of free pages: perhaps part of a long value in use",
                 index_budget, index_tries, [], short))
         for values, table, rowid, live, offset, cut in found:
+            if kept and offset >= len(page) - kept and _kept_note(kept)[0] not in cut:
+                cut = cut + _kept_note(kept)
             twins = [t for t in alike.get((tuple(table.kinds), table.alias), ()) if t != table.name]
-            if twins and table.declared is None and (number not in owners or owners[number][1] is not table or newest[number] != i):
+            if twins and table.declared is None and (number not in owners or owners[number][1] is not table or newest.get(number) != i):
                 cut = cut + [f"its table is told by its columns alone: it may be of "
                              f"{', '.join(repr(t[:80]) for t in twins[:5])}{' or others' if len(twins) > 5 else ''}"]
             if table.declared is None and table.name in earlier:
                 cut = cut + ["of an earlier table of this name, which was no WITHOUT ROWID table"]
-            if not live or (newest[number] == i and number not in reached):
+            if not live or (newest.get(number) == i and number not in reached):
                 state = "deleted"               # carved from free space, or a cell of a page no b-tree reaches
             else:
-                state = "live" if newest[number] == i else "older copy"
-            key = key_of(table, values)
-            rank = {"live": 0, "older copy": 1, "deleted": 2}[state]
+                state = "live" if newest.get(number) == i else "older copy"
+            valued = key_of(table, values)
+            key = (*valued, rowid)
+            known = alike_values.get(valued)
+            if key not in seen and known is not None:
+                if rowid is None:
+                    key = known
+                elif known[-1] is None:         # the one with no rowid known: taken for this row, and for no other
+                    seen[key] = seen.pop(known)
+                    alike_values[valued] = key
+            rank = {"live": 0, "older copy": 1, "deleted": 2}[state] + (0 if not before else 3 if left[i].committed else 6)
+            cut = cut + before
             if key in seen:
                 if rank < seen[key][0]:
                     record = records[seen[key][1]]
@@ -1826,27 +2203,31 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
                 notes.append(too_many)
                 return every, records
             seen[key] = (rank, len(records))
+            alike_values.setdefault(valued, key)
             records.append(Record(table.name, values, rowid, state, where, offset, cut))
     # last, as a row found whole anywhere is not given again as one that may be it
-    for where, offset, table, rows in ((where, *one) for where, mine in partly for one in mine):
+    for where, before, offset, table, rows in ((where, before, *one) for where, before, mine in partly for one in mine):
         keys = [key_of(table, row) for row in rows]
-        if any(key in seen for key in keys) or tuple(keys) in seen:
+        if any(key in alike_values for key in keys) or tuple(keys) in seen:
             continue
         cells -= len(table.columns)
         if full():
             notes.append(too_many)
             break
         values, cut = _told(rows, table.declared)
+        cut = cut + before
         seen[tuple(keys)] = (2, len(records))
         records.append(Record(table.name, values, None, "deleted", where, offset, cut))
     pieces = copies = 0
-    if any(short for _, short in cut_short):
+    if any(short for _, _, short in cut_short):
         known: dict = {}                    # [the row, its types once asked for] of each given, by table and key's first
         firsts = {t.name: t.columns[0] for t in keyed}
         for record in records:
             if record.table in firsts and firsts[record.table] in record.values:
                 known.setdefault((record.table, repr(record.values[firsts[record.table]])), []).append([record.values, None])
-        for where, offset, table, values, cut, whole, serials in ((where, *one) for where, short in cut_short for one in short):
+        for where, before, offset, table, values, cut, whole, serials in (
+                (where, before, *one) for where, before, short in cut_short for one in short):
+            cut = cut + before
             if not whole:
                 pieces += 1                 # its key is cut: a piece of a row, and which one is not known
                 continue
@@ -1875,6 +2256,18 @@ def _read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tupl
     if pieces:
         notes.append(f"{name}: {pieces} piece(s) of rows of WITHOUT ROWID tables not listed, as even the key's first value is "
                      f"partly written over; many are copies of rows still in use")
+    if unread_rows:
+        notes.append(f"{name}: {sum(n for n, _ in unread_rows.values())} row(s) in use could not be read, as they are damaged "
+                     f"or their overflow pages are not there: "
+                     + "; ".join(f"{t[:80]!r}: {n} (rowid {', '.join(map(str, some))}{' and more' if n > len(some) else ''})"
+                                 for t, (n, some) in list(unread_rows.items())[:10])
+                     + (" and more" if len(unread_rows) > 10 else ""))
+    if follow_left[0] <= 0:
+        notes.append(f"{name}: more than {MAX_FOLLOWED} bytes of overflow pages for rows whose column types go on there: the "
+                     f"rest not followed")
+    if KEPT.get().left[0] <= 0:
+        notes.append(f"{name}: how its longest rows are divided was no longer checked after {MAX_TREE_STEPS} overflow pages: taken "
+                     f"as its header says")
     if missed[0]:
         notes.append(f"{name}: {missed[0]} row(s) in use of WITHOUT ROWID tables could not be read")
     if passed_by:

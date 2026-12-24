@@ -44,6 +44,17 @@ def test_the_tree_its_folders_and_files(two_levels):
     assert fs.problems == []
 
 
+def test_a_file_of_more_items_than_are_kept_says_so(monkeypatch):
+    """big.bin has an indirect and a direct item. The second was left out and read as zeros, unsaid."""
+    from cdexp import reiserfs
+
+    monkeypatch.setattr(reiserfs, "MAX_FILE_RUNS", 1)
+    fs = ReiserFS(io.BytesIO(rw.sample(True)[0]))
+    fs.entries()
+    assert [p.split(" has ")[1] for p in fs.problems] == [
+        "more than 1 data items: 1 not used, so its contents there read as zeros"]
+
+
 def test_through_the_index_and_the_commands(env, tmp_path, capsys):
     data, facts = rw.sample(two_levels=True)
     path = tmp_path / "reiser.img"
@@ -165,7 +176,6 @@ def test_journal_blocks_claimed_by_many_transactions_are_read_once():
     """The commit security review: a journal whose every block is both a descriptor and a matching commit, each
     claiming 2036 blocks, was 8193 x 2036 block reads; each journal block is read once now."""
     import struct
-    import time
 
     data = bytearray(_linux_image())
     fs = ReiserFS(io.BytesIO(bytes(data)))
@@ -177,8 +187,7 @@ def test_journal_blocks_claimed_by_many_transactions_are_read_once():
         data[(start + n) * bs:(start + n + 1) * bs] = block
     fs = ReiserFS(io.BytesIO(bytes(data)))
     assert sum(1 for _ in fs.journal_copies()) <= size            # not 8193 x 2036 (16.7 million) reads
-    began = time.perf_counter()
-    assert fs.history() == [] and time.perf_counter() - began < 20
+    assert fs.history() == []                   # no clock: the count of the copies above is what holds the bound
 
 
 def test_a_hole_is_read_in_chunks():

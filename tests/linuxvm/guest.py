@@ -122,12 +122,26 @@ def digest(fd, blocks=None):
     return sha.hexdigest()
 
 
+def generation(path):
+    """The generation number of a file or folder (FS_IOC_GETVERSION), or None where the file system gives none."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOATIME)
+        try:
+            return struct.unpack("<I", fcntl.ioctl(fd, 0x80087601, bytes(8))[:4])[0]
+        finally:
+            os.close(fd)
+    except OSError:
+        return None
+
+
 def describe(path, st=None, sync=False, blocks=None):
     """Everything Linux says of one path, its contents' SHA-256 and place included."""
     st = st or os.lstat(path)
     out = {"mode": st.st_mode, "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "nlink": st.st_nlink,
            "ino": st.st_ino, "dev": st.st_dev, "atime": st.st_atime_ns, "mtime": st.st_mtime_ns,
            "ctime": st.st_ctime_ns, "btime": birth(path), "blocks": st.st_blocks}
+    if stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode):
+        out["generation"] = generation(path)
     if stat.S_ISLNK(st.st_mode):
         out["link"] = os.readlink(path).hex()
     if stat.S_ISCHR(st.st_mode) or stat.S_ISBLK(st.st_mode):
@@ -662,12 +676,38 @@ def writes_done(disk):
         return f.read().split()[4]
 
 
+def read_disk(disk, copy):
+    """The disk's bytes, asked of the disk itself (SCSI READ(16) by SG_IO). Any read through the block device, a direct
+    one too, first has Linux write what its cache holds for it, and ext keeps its metadata there: a volume copied so
+    has all of its last transactions in place, as no pulled plug leaves it."""
+    step = 256 << 10
+    with open(disk, "rb", buffering=0) as f, open(copy, "wb") as out:
+        total = os.lseek(f.fileno(), 0, os.SEEK_END)
+        data, sense = ctypes.create_string_buffer(step), ctypes.create_string_buffer(32)
+        for at in range(0, total, step):
+            length = min(step, total - at)
+            command = ctypes.create_string_buffer(struct.pack(">BBQIBB", 0x88, 0, at // 512, length // 512, 0, 0), 16)
+            header = bytearray(struct.pack("@iiBBHIPPPIIiPBBBBHHiII", ord("S"), -3, 16, 32, 0, length,
+                                           ctypes.addressof(data), ctypes.addressof(command), ctypes.addressof(sense),
+                                           60_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).ljust(88, b"\0"))
+            fcntl.ioctl(f, 0x2285, header)
+            status, _, _, _, host, driver, left = struct.unpack_from("@BBBBHHi", header, 64)
+            if status or host or left:
+                raise RuntimeError(f"reading {disk} at {at}: status {status}, host {host}, driver {driver}, {left} left")
+            block = data.raw[:length]
+            if block.count(0) == length:
+                out.seek(length, 1)
+            else:
+                out.write(block)
+        out.truncate(total)
+
+
 def cut(disk, size, finish):
     """The disk as it lies now, with nothing told of the end: kept, the file system unmounted (finish()), put back."""
     copy = "/tmp/cut.img"
     for _ in range(8):
         before = writes_done(disk)
-        run("dd", f"if={disk}", f"of={copy}", "bs=4M", "iflag=direct", "conv=sparse")
+        read_disk(disk, copy)
         if writes_done(disk) == before:
             break
     else:
@@ -726,6 +766,7 @@ def views(fs, source, cut_copy, out):
         finally:
             umount(RAW)
     if cut_copy and fs.replays:
+        replay_wrote(fs, cut_copy, out)
         try:
             mount(cut_copy, RAW, fs.kernel_type, "loop,noatime")
             try:
@@ -734,6 +775,39 @@ def views(fs, source, cut_copy, out):
                 umount(RAW)
         except RuntimeError as exc:
             out["replayed_error"] = str(exc)
+
+
+def replay_wrote(fs, cut_copy, out):
+    """The 512-byte sectors ([first, count]) Linux writes when it replays the log, mounted read-only so that little else
+    is: the same copy before and after, compared."""
+    other = "/tmp/replayed.img"
+    try:
+        run("cp", "--sparse=always", cut_copy, other)
+        loop = run("losetup", "-f", "--show", other).stdout.decode().strip()     # a device it may write to
+        try:
+            mount(loop, RAW, fs.kernel_type, "ro,noatime")
+            umount(RAW)
+        finally:
+            run("losetup", "-d", loop, check=False)
+        runs = out["replay_wrote"] = []
+        with open(cut_copy, "rb") as a, open(other, "rb") as b:
+            at = 0
+            while one := a.read(1 << 20):
+                two = b.read(1 << 20)
+                if one != two:
+                    for i in range(0, len(one), 512):
+                        if one[i:i + 512] != two[i:i + 512]:
+                            sector = (at + i) // 512
+                            if runs and sum(runs[-1]) == sector:
+                                runs[-1][1] += 1
+                            else:
+                                runs.append([sector, 1])
+                at += len(one)
+    except RuntimeError as exc:
+        out["replay_wrote_error"] = str(exc)
+    finally:
+        if os.path.exists(other):
+            os.unlink(other)
 
 
 def run_case(case):
@@ -777,7 +851,7 @@ def run_case(case):
             if rng.random() < .015 and not work.held:
                 work.syncs.append(time.time_ns())
                 umount(MNT)
-                out["mounts"].append(rng.choice(options))
+                out["mounts"].append(case.get("mount") or rng.choice(options))
                 mount(source, MNT, kind, out["mounts"][-1])
                 work.epoch += 1
         out["finished_at"] = time.time_ns()
@@ -822,7 +896,7 @@ def run_recipe(case):
     time.clock_settime(time.CLOCK_REALTIME, 1_790_000_000)
     if fs.module:
         run("modprobe", fs.module)
-    ending = "cut" if "cut" in more else "unmounted"
+    ending = "cut" if "cut" in more or case["recipe"] in recipes.CUT else "unmounted"
     options = ",".join(["noatime", *(m for m in more if m != "cut")])
     source, folder, kind = disk, fs.from_directory, fs.kernel_type
     if folder:                          # the steps run on ext4 in memory, then its image is made
@@ -835,7 +909,7 @@ def run_recipe(case):
         source = fs.device(disk, run)
     out = {"case": f"{case['fs']}:{case['seed']}", "fs": case["fs"], "seed": case["seed"], "mkfs": [" ".join(command)],
            "ending": ending, "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
-    options = {"btrfs": "noatime,subvolid=5"}.get(case["fs"], options)
+    options = recipes.MOUNT.get(case["recipe"]) or {"btrfs": "noatime,subvolid=5"}.get(case["fs"], options)
     if folder:
         options += ",loop"
 

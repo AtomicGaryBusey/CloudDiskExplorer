@@ -42,6 +42,7 @@ MAX_DBX = 512 << 20
 MAX_RECORD = 64 << 10
 MAX_RECORDS = 200_000
 MAX_BLOCKS = MAX_DBX // (16 + BLOCK) + 1     # message blocks indexed: as many whole ones as the largest file read holds
+SPARE_BLOCKS = 64               # blocks one message's walk may take past twice what its size needs, as some are short
 MAX_FIELD = 16 << 10            # characters of a record's text field kept (a header line is under 1,000)
 MAX_ENTRIES = 64
 FILETIME_EPOCH = 116_444_736_000_000_000
@@ -128,14 +129,21 @@ def _time(data: bytes, ref) -> int | None:
     return (value - FILETIME_EPOCH) * 100 if 0 < value < 0x7FFFFFFFFFFFFFFF else None
 
 
-def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool, int]:
-    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each, and
-    the work it took). Each block walked costs its header and its data, so empty blocks are not free; the walk stops
-    when that reaches `limit`."""
+def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool, int, bool]:
+    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each, the
+    work it took, and whether it stops before its last block: a block it names is not there, or `limit`). Each block
+    walked costs its header and its data, so empty blocks are not free; the walk stops when that reaches `limit`, or
+    when the text has its `size`, or past twice the blocks that needs: whatever `limit` a caller has left, a chain of
+    empty blocks adds nothing to the text, and each is remembered here (the commit security review of c5772c9d)."""
     out, seen, at, freed = [], set(), start, None
-    limit = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE, mbox.MAX_MESSAGE if limit is None else limit)
-    total = 0
-    while 0 < at and at + 16 <= len(data) and at not in seen and _u32(data, at) == at and total < limit:
+    limit = 2 * mbox.MAX_MESSAGE if limit is None else limit
+    wanted = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE)
+    most_blocks = 2 * (wanted // BLOCK + 1) + SPARE_BLOCKS
+    # (the text's length apart from the work: with the headers counted against the size, a message of more than 16 KB,
+    # or one a little over a block's end, lost its last blocks, 2026-12-23)
+    total = have = 0
+    while 0 < at and at + 16 <= len(data) and at not in seen and _u32(data, at) == at and total < limit and have < wanted \
+            and len(seen) < most_blocks:
         seen.add(at)
         if _u32(data, at + 4) == BLOCK and freed is not True:
             freed = False
@@ -150,9 +158,24 @@ def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) 
             break
         out.append(piece)
         total += 16 + len(piece)
+        have += len(piece)
         at = _u32(data, at + 12)
     text = b"".join(out)
-    return (text[:size] if size else text), bool(freed), total
+    return (text[:size] if size else text), bool(freed), total, at != 0 and (not size or have < size)
+
+
+FREED = "its text is from freed blocks, which lose 4 bytes of each 512"
+END_LINES = 5       # a news article's recorded size counts the server's last line (".") and an empty one, not kept
+
+
+def _cut(text: bytes, size: int | None, broken: bool) -> str | None:
+    """Why a message's text is not all of it: the blocks stop early, or give less than the size its record has."""
+    of = f"{len(text)} of its {size}" if size else f"the first {len(text)}"
+    if broken:
+        return f"only {of} bytes are read: the block after them is not in the file any more, or was not reached"
+    if size and len(text) < size - END_LINES:
+        return f"only {of} bytes are in the file"
+    return None
 
 
 def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], list[str]]:
@@ -205,7 +228,7 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     deleted = list(gone.values())
     out = []
     # The text rebuilt and parsed over the whole file is bounded: crafted records can all name one large chain.
-    work = {"budget": 2 * len(data) + (1 << 20), "skipped": 0}
+    work = {"budget": 2 * len(data) + (1 << 20), "skipped": 0, "empty": 0}
     for number, (at, props) in enumerate(live + deleted, 1):
         try:
             out.append(_row(data, folder, at, props, bodies, number > len(live), work, texts))
@@ -218,13 +241,18 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
         if work["budget"] <= 0:
             work["skipped"] += 1
             continue
-        text, _, cost = _chain(data, at, None, work["budget"])
+        text, _, cost, broken = _chain(data, at, None, work["budget"])
         work["budget"] -= cost
         if text:
-            row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies)
+            row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies, lost=_cut(text, None, broken))
             row.update(orphan=True, orphan_basis="no index record points to it", note="; ".join(filter(None, [
                 "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
             out.append(row)
+        elif broken and cost:
+            work["empty"] += 1
+    if work["empty"]:
+        notes.append(f"{work['empty']} chain(s) of message blocks that no index record points to not followed to their "
+                     f"end: every block looked at was empty, so a message's text may come after them")
     if texts.cut:
         notes.append(f"{texts.cut} text field(s) longer than {MAX_FIELD} characters cut there")
     if texts.refused:
@@ -250,19 +278,25 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
     size = props.get(0x11) if isinstance(props.get(0x11), int) else None
     start = props.get(0x04) if isinstance(props.get(0x04), int) else None
     notes = []
-    row = None
+    row = lost = None
     if start and work["budget"] <= 0:
         work["skipped"] += 1
     elif start:
-        text, from_freed, cost = _chain(data, start, size, work["budget"])
+        text, from_freed, cost, broken = _chain(data, start, size, work["budget"])
         work["budget"] -= cost
         if text:
-            row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies)
+            lost = _cut(text, None if from_freed else size, broken)
+            row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies,
+                               lost="; ".join(filter(None, [lost, FREED if from_freed else None])) or None,
+                               everywhere=from_freed)
             if from_freed:
                 notes.append("its text is from freed blocks: 4 bytes are lost at the start of each 512")
+        elif broken and cost:       # its blocks lead on, and none looked at has text: not a message without one
+            lost = "the message: cut short: every block of its text looked at is empty, and the rest were not reached"
     if row is None:
-        notes.append("no message text in the file (a newsgroup header whose body was not downloaded, or a body "
-                     "since removed)")
+        if lost is None:
+            notes.append("no message text in the file (a newsgroup header whose body was not downloaded, or a body "
+                         "since removed)")
         sender = fields["sender_name"] or fields["sender"]
         row = {"folder": folder, "identifier": props.get(0x00), "subject": fields["subject"], "sender": sender,
                "header_from": fields["sender"], "header_to": None, "header_cc": None, "header_date": None,
@@ -270,7 +304,7 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
                "recipients": [{"name": fields["recipient_name"], "address": fields["recipient_address"],
                                "type": "to"}] if fields["recipient_address"] or fields["recipient_name"] else [],
                "attachments": [], "body_format": None, "body_length": 0, "body_preview": None, "body": None,
-               "offset": at, "conversation_topic": None}
+               "offset": at, "conversation_topic": None, "cut_short": lost}
         if fields["xref"] and times["created"]:
             # A news article's Date, where its text was never downloaded: Outlook Express's index holds it as
             # "created" (and "received"). In the CFReDS Hacking Case's newsgroup folders, all 18 articles whose text

@@ -45,13 +45,14 @@ def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys, 
         # the extents, as volume bytes: xfs_bmap's 512-byte units / 8 are volume blocks
         want = "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in before["extents"])
         assert row["extents"] == want, path
-        assert row["blocks_state"] == "free" and row["size_up_to"] >= before["size"]
+        assert row["blocks_state"] == "free now (they may still have been overwritten while free)"
+        assert row["size_up_to"] >= before["size"]
         data = b"".join(raw[block * BLOCK:(block + count) * BLOCK] for _, block, count in before["extents"])
         assert hashlib.sha256(data[:before["size"]]).hexdigest() == before["sha256"], path
-        if path.startswith(("/block/", "/leaf/")):
-            assert row["names"] == path                       # the name left in the directory block
-        else:
-            assert row["names"] is None                       # a short-form directory or the root: compacted
+        # the name the log has for it (a short-form directory and the root keep none), or left in the directory block and
+        # in the log for no file: then the inode number alone does not say that it was this one's
+        flag = " (a freed entry: perhaps an earlier file with this number)"
+        assert row["names"] in ((path, path + flag) if path.startswith(("/block/", "/leaf/")) else (path, None)), path
         assert row["deleted"] >= row["modified"] and row["created"]
     # made and deleted within one mount: XFS never wrote its inode with its extents in place, so nothing is left
     fresh = int((FIX / "xfs-deleted-fresh.txt").read_text())

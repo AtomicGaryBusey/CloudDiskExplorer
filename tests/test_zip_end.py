@@ -198,7 +198,7 @@ def test_a_locked_volume_is_not_passed_over_for_the_zip(env):
 
 
 @pytest.mark.parametrize("name,at,data,said", [
-    ("ntfs-slack.img.gz", 0x30, bytes(16), "NTFS"),             # $MFT and $MFTMirr's places
+    ("ntfs-slack.img.gz", 0x30, bytes(16), "NTFS"),             # $MFT and $MFTMirr's places, in the copy too
     ("floppy-1440.img.gz", 0, b"\0", "FAT12"),                  # its jump instruction
     ("linux-ext4.img.gz", 1024 + 32, bytes(4), "ext2, ext3 or ext4"),   # blocks per group: no descriptors
     ("xfs-log-clean.img.xz", 4, bytes(4), "XFS")])              # its block size
@@ -208,6 +208,11 @@ def test_a_damaged_file_system_is_said(env, name, at, data, said):
     with open(plain, "r+b") as fh:
         fh.seek(at)
         fh.write(data)
+        if said == "NTFS":                      # else it opens by the copy of its boot sector, in its last sector
+            fh.seek(-512, 2)
+            assert fh.read(8)[3:] == b"NTFS "
+            fh.seek(-512 + at, 2)
+            fh.write(data)
     assert _rows(plain)[0][1] is None, "the damage must stop the reader, or this tests nothing"
     rows = _rows(_with_zip(plain)[0])
     assert [(r[0], r[1]) for r in rows] == [("0", None), ("0:zip", "archive")]

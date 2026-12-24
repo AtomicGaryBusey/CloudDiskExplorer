@@ -8,6 +8,7 @@ the network.
 
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import stat
@@ -21,7 +22,8 @@ from . import bounded
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .winpath import sqlite_path
+from .unread import answered
+from .winpath import sqlite_path, sqlite_uri
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -69,15 +71,17 @@ VSS_READER = "2"
 # exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column;
 # 2: deleted directories entered while their clusters are free; 3: each live directory's clusters and how many of them
 # the allocation bitmap marks free (`exfat_dir`: what an empty listing read, and a live directory the bitmap disowns);
-# 4: a deleted file whose clusters another deleted entry claims too (`shared_with`).
-EXFAT_READER = "4"
+# 4: a deleted file whose clusters another deleted entry claims too (`shared_with`); 5: a folder with a damaged part is
+# listed but for that part, and said (it ended there, or was not listed).
+EXFAT_READER = "5"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
 # (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
 # is free and not blank (fatdeleted.narrowed); 5: a live directory listed where a deleted entry met before it names
 # the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted
-# entry claims too (`shared_with`).
-FAT_READER = "6"
+# entry claims too (`shared_with`); 7: a folder with a damaged part is listed but for that part, and said, and the second
+# FAT is read where the first is damaged.
+FAT_READER = "7"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 # 2: such a name's note (`recovery_note`), pointing to udf-history; 3: names after a damaged identifier, live names whose
@@ -87,9 +91,8 @@ UDF_READER = "3"
 # metadata and contents (before, a deleted name was listed alone and such inodes were only counted), each with its
 # note (`recovery_note`).
 # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes; 4: names whose folder is not reachable (their
-# inodes were said to have no name left); 5: a folder that a deleted one names too is not listed as deleted (in another
-# build, 5 was what follows, so both are read again); 6: as Linux 6.8 reads the same volumes (tests/linuxvm): folder
-# times, and deleted files on NOR flash
+# inodes were said to have no name left); 5: a folder that a deleted one names too is not listed as deleted; 6: as Linux
+# 6.8 reads the same volumes (tests/linuxvm): folder times, and deleted files on NOR flash
 JFFS2_READER = "6"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
@@ -104,7 +107,8 @@ OPTICAL_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
-UNIX_READER = "3"
+# 4: what the journal holds that is not in place, among the index's problems (notreplayed.py)
+UNIX_READER = "4"
 UNIX_WALKED = ("ext", "xfs")
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
@@ -121,10 +125,18 @@ EROFS_READER = "1"
 # ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
 # its note (they were left out)
 FOLDER_READER = "1"
+# ReFS volumes indexed by this version of _build_refs. 1: files deleted within the metadata log listed under
+# /$LogOnly, deleted, one row per file; 2: a live entry the log deletes, renames or moves after the checkpoint says so
+# (recovery_note)
+REFS_READER = "2"
+MAX_LOG_DELETED = 100_000            # files deleted within the metadata log listed in the index (a crafted log is long)
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
+# NTFS volumes with damaged MFT records: 1: what is left around one is listed, with its note, and the entries of a lost
+# folder are kept together. Indexes that counted no such record stay as they are
+NTFS_READER = "1"
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
-RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
+RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
 LINK_UNREAD = "its link target could not be read"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
@@ -301,7 +313,7 @@ class Index:
         # every reader's version, by the end of its name: one left out of a list here was never found equal, and its
         # volumes were indexed again at each opening
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'fs_type') OR substr(key, -7) = '_reader'"))
+                                    "'fs_type', 'corrupt_records') OR substr(key, -7) = '_reader'"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -314,6 +326,9 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") == "ntfs" and meta.get("corrupt_records", "0") != "0" and \
+                meta.get("ntfs_reader") != NTFS_READER:
+            return False   # what lies beside a damaged MFT record was left out: built again (such volumes only)
         if meta.get("fs_type") in ("hfs", "apfs") and meta.get("apple_reader") != APPLE_READER:
             return False   # no Finder information, or 1969 read as 2554: built again (HFS+ and APFS volumes only)
         if meta.get("fs_type") == "iso9660" and meta.get("optical_reader") != OPTICAL_READER:
@@ -328,6 +343,8 @@ class Index:
             return False   # times before 1970 read 2^64 s late, and link targets: built again (EROFS volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
+        if meta.get("fs_type") == "refs" and meta.get("refs_reader") != REFS_READER:
+            return False   # files deleted within the log not listed: built again (ReFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
             return False   # names beside a damaged one not listed: built again (these volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
@@ -335,6 +352,12 @@ class Index:
 
     def meta(self) -> dict:
         return dict(self.db.execute("SELECT key, value FROM meta"))
+
+    def problems(self) -> list[str]:
+        """What the build noted as not read, odd, or not as the system that wrote the volume would show it (the
+        reader's problems, and a journal not replayed): `info`, the GUI's volume list and an export's manifest say it,
+        `ls` and `find` that there is some."""
+        return meta_problems(self.meta())
 
     def unreadable(self) -> dict:
         """{path: why} of the directories the build could not list (the first MAX_UNREADABLE_KEPT; meta's
@@ -534,6 +557,7 @@ class Index:
         info["udf_reader"] = UDF_READER
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
+        info["ntfs_reader"] = NTFS_READER
         info["unix_reader"] = UNIX_READER
         info["apple_reader"] = APPLE_READER
         info["optical_reader"] = OPTICAL_READER
@@ -541,6 +565,7 @@ class Index:
         info["f2fs_reader"] = F2FS_READER
         info["reiserfs_reader"] = REISERFS_READER
         info["erofs_reader"] = EROFS_READER
+        info["refs_reader"] = REFS_READER
         info["folder_reader"] = FOLDER_READER
         info["built_at"] = str(int(time.time()))
         from . import build
@@ -556,6 +581,36 @@ def open_index(path: Path) -> Index:
     index = Index(path)
     index.db.row_factory = row_factory(index.db)
     return index
+
+
+def meta_problems(meta: dict) -> list[str]:
+    try:
+        found = json.loads(meta.get("problems") or "[]")
+    except ValueError:
+        return []
+    return [str(problem) for problem in found] if isinstance(found, list) else []
+
+
+def recorded_problems(path: Path, volume) -> list[str]:
+    """The problems a finished index of `volume` recorded, read from its file; [] where there is no such index.
+    Nothing is built or written."""
+    from types import SimpleNamespace
+
+    if not path.exists():
+        return []
+    try:
+        db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
+        try:
+            if not Index.complete.fget(SimpleNamespace(db=db)):
+                return []
+            meta = dict(db.execute("SELECT key, value FROM meta"))
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    place = getattr(volume, "place", getattr(volume, "offset", None))
+    moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
+    return [] if meta.get("volume") != volume.label or moved or other_kind(meta, volume) else meta_problems(meta)
 
 
 def other_kind(meta: dict, volume) -> bool:
@@ -592,6 +647,14 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         builder = builders.get(volume.fs_type, _build_walk)
         start = time.perf_counter()
         info = builder(volume, disk, index, log)
+        if volume.fs_type in UNIX_WALKED:
+            from . import notreplayed
+
+            said = notreplayed.problems(volume)
+            for problem in said:
+                log(f"note: {problem}")
+            if said:
+                info["problems"] = json.dumps([*json.loads(info.get("problems") or "[]"), *said])
         info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
         place = getattr(volume, "place", getattr(volume, "offset", None))
         if isinstance(place, int):
@@ -602,6 +665,10 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         if index.sizes_unknown:
             log(f"warning: {index.sizes_unknown} entries record a size of 2^63 bytes or more, which no file has; "
                 f"it is shown as {_INT64[1]}, so every size limit refuses them")
+        if getattr(volume.fh, "cdexp_boot", None) is not None:
+            log(f"warning: {volume.fh.cdexp_note}")
+        for part in getattr(volume.fs, "cdexp_not_opened", None) or ():
+            log(f"warning: not read, {part}")
         index._finish(info)
     except BaseException:       # a build that fails or is cancelled closes its connection (a GUI job's
         index.db.close()        # would stay open, and on Windows keep the index file locked)
@@ -744,6 +811,12 @@ def retry_remote(read, on_retry=None):
     return read()
 
 
+def _asked(read, on_retry=None):
+    """retry_remote, and a request that failed inside read() is never made less of there: parsers take any error for a
+    value that is not there, or a name that is not one."""
+    return retry_remote(answered()(read), on_retry)
+
+
 class _Unreadable:
     """The directories a build could not list. One whose listing failed on a remote read (after the reader's own
     retries) is listed again after DIR_RETRY_WAITS; one that still fails, or fails for another reason (damage), is
@@ -760,7 +833,7 @@ class _Unreadable:
             self.retried += 1
             self.log(f"  listing {path} failed on a remote read ({exc}); trying again in {wait} s")
         try:
-            return retry_remote(read, told)
+            return _asked(read, told)
         except Exception as exc:
             last = exc
         if ignore is None or not ignore(last):
@@ -795,8 +868,56 @@ class _Unreadable:
         return info
 
 
+def _lost_records(volume: Volume, mft, parsed: dict, corrupt) -> tuple[set[int], list[int]]:
+    """(the segments whose record is lost whole, those of the first four that $MFTMirr's copy stands in for), the
+    segments where no record begins added to `corrupt` when one should: $MFT's bitmap says it is in use, or what is
+    there is not zeros and lies within the part of $MFT that was ever written (NTFS writes a record in each)."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from .mftfast import parse_record
+    from .mftmirror import mirror_copies
+
+    if corrupt.blank:
+        size = volume.fs._record_size
+        try:
+            bitmap = mft.open("", ATTRIBUTE_TYPE_CODE.BITMAP).read((max(corrupt.blank) >> 3) + 1)
+        except Exception:
+            bitmap = b""
+        try:
+            header = mft.attributes[ATTRIBUTE_TYPE_CODE.DATA][0].header
+            written = header.header.Form.Nonresident.ValidDataLength // size if not header.resident else 0
+        except Exception:
+            written = 0
+        corrupt += [n for n, something in corrupt.blank.items()
+                    if n >> 3 < len(bitmap) and bitmap[n >> 3] >> (n & 7) & 1 or something and n < written]
+    replaced = []
+    for n, raw in mirror_copies(volume.fh, {n for n in corrupt if n < 4}).items():
+        try:
+            parsed[n] = parse_record(n, raw)
+        except (struct.error, ValueError, IndexError):
+            continue
+        replaced.append(n)
+    return {n for n in corrupt if n not in parsed}, replaced
+
+
+def _missing_parts(parsed: dict, lost: set[int]) -> set[int]:
+    """The files in use that have no name left, as their record is damaged or it names an extension record that is lost
+    (each such file's record is said to be damaged): listed by their number, not dropped."""
+    unnamed = set()
+    for segment, record in parsed.items():
+        gone = lost & record.attr_list_segments if lost and record.attr_list_segments else ()
+        if gone and record.damaged is None:
+            record.damaged = (f"a part of it is in record {', '.join(map(str, sorted(gone)[:4]))}, which is lost: its names, "
+                              f"its size and its streams may not be whole")
+        if record.damaged and record.in_use and not record.names and segment != 5:
+            unnamed.add(segment)
+    return unnamed
+
+
+@answered()             # a request that fails is no damage: never a listing that is short
 def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
-    from .mftfast import FILE_NAME_DOS, parse_mft
+    from .mftfast import FILE_NAME_DOS, Corrupt, parse_mft
+    from .mftmirror import compare, describe
 
     fs = volume.fs
     mft = fs.mft.get(0)
@@ -814,9 +935,11 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     streams: dict[int, str] = {}
     ntfs_extra: dict[int, str | None] = {}
     extra: dict[int, tuple] = {}
-    corrupt: list[int] = []
+    corrupt = Corrupt()
     clean = _Names()
     parsed = parse_mft(mft.open(), fs._record_size, corrupt=corrupt)
+    lost, from_mirror = _lost_records(volume, mft, parsed, corrupt) if corrupt or corrupt.blank else (set(), [])
+    unnamed = _missing_parts(parsed, lost) if lost or corrupt else set()
     _resolve_nonresident_eas(volume, disk, parsed, log)
     _resolve_nonresident_reparse(volume, disk, parsed, log)
     for segment, record in parsed.items():
@@ -832,6 +955,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
                 continue
             names.append((segment, fn.parent, fn.parent_seq, clean(escape_lone_surrogates(fn.name)), fn.btime,
                           fn.mtime, fn.ctime, fn.atime))
+    for segment in sorted(unnamed):
+        names.append((segment, None, None, f"(MFT record {segment})", None, None, None, None))
 
     # Resolve each segment's primary path through its first (non-DOS) name.
     primary = {}
@@ -839,6 +964,18 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         primary.setdefault(segment, (parent, parent_seq, name))
 
     paths: dict[int, str] = {5: "/"}
+    lost_folders: dict[str, tuple[int, int]] = {}    # folders whose own record is lost: path -> (record, sequence)
+
+    def orphanage(parent: int | None, parent_seq: int | None) -> str:
+        """Where an entry whose folder's record is not there is listed: the root is record 5, whatever is left of it;
+        the entries of a folder whose record is damaged stay together; those of a deleted folder are at the top."""
+        if parent == 5 and parent_seq == 5 and 5 in lost:
+            return "/"
+        if parent not in lost:
+            return ORPHAN_DIR
+        path = _join(ORPHAN_DIR, f"(MFT record {parent}, sequence {parent_seq})")
+        lost_folders[path] = parent, parent_seq
+        return path
 
     def resolve(segment: int) -> str:
         chain = []
@@ -853,7 +990,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             parent, parent_seq, _ = primary[current]
             parent_record = records.get(parent)
             if parent_record is None or parent_record[0] != parent_seq or not parent_record[2]:
-                paths[current] = _join(ORPHAN_DIR, primary[current][2])  # parent was deleted or reused
+                paths[current] = _join(orphanage(parent, parent_seq), primary[current][2])  # deleted, reused or lost
                 chain.pop()
                 break
             current = parent
@@ -872,8 +1009,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         sequence, in_use, is_dir = records[segment]
         parent_record = records.get(parent)
         if parent_record is None or parent_record[0] != parent_seq or not parent_record[2]:
-            parent_path = ORPHAN_DIR
-            orphans += 1
+            parent_path = orphanage(parent, parent_seq)
+            orphans += parent_path != "/"
         else:
             parent_path = resolve(parent)
         path, parent_path = clean.place(parent_path, name)
@@ -897,14 +1034,28 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
                  root_reparse, ntfs_extra.get(5)))
     if orphans or clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
+    for path, (parent, parent_seq) in lost_folders.items():
+        note = (f"a folder whose MFT record {parent} is damaged: its name and where it was are not known. What is "
+                f"listed in it names it (sequence {parent_seq}) as its folder")
+        rows.append((path, ORPHAN_DIR, path.rsplit("/", 1)[1], "dir", 0, None, 0, None, None, None, None, None, None,
+                     None, None, None, None, json.dumps({"recovery_note": note})))
     index._insert(rows)
     deleted = sum(1 for _, in_use, _ in records.values() if not in_use)
     log(f"indexed {len(names)} names from {len(records)} MFT records ({deleted} not in use, {orphans} orphaned)")
     if corrupt:
         log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
             f"{'...' if len(corrupt) > 10 else ''})")
-    from .mftmirror import compare, describe
-
+        if corrupt.unread:
+            log(f"warning: a part of {len(corrupt.unread)} of them cannot be read from the image"
+                + (", or was not looked at: too many reads of $MFT failed" if corrupt.budget.spent else ""))
+        if lost:
+            log(f"warning: {len(lost)} of them hold nothing that can be read: a file whose record it was is not "
+                f"listed (segments {sorted(lost)[:10]}{'...' if len(lost) > 10 else ''})")
+        if lost_folders:
+            log(f"warning: {len(lost_folders)} folder(s) whose MFT record is damaged are listed under {ORPHAN_DIR} by "
+                f"the record's number, with what names them as its folder: their names are not known")
+    if from_mirror:
+        log(f"warning: $MFT records {from_mirror} are damaged; what they say was read from $MFTMirr's copies")
     mirror = compare(volume.fh)
     mismatch = describe(mirror)
     if mismatch:
@@ -912,7 +1063,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     if getattr(fs, "cdexp_mirrored", None):
         log(f"warning: $MFT records {fs.cdexp_mirrored} are broken; the volume was opened through $MFTMirr's copies")
     return clean.report(log, {"records": len(records), "names": len(names), "deleted_records": deleted,
-                              "orphans": orphans, "corrupt_records": len(corrupt), "mftmirr": json.dumps(mirror),
+                              "orphans": orphans, "corrupt_records": len(corrupt), "unread_records": len(corrupt.unread),
+                              "lost_records": len(lost), "lost_folders": len(lost_folders), "mftmirr": json.dumps(mirror),
                               "opened_through_mftmirr": json.dumps(getattr(fs, "cdexp_mirrored", []))})
 
 
@@ -1200,11 +1352,18 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
         # A deleted directory whose clusters are in use again lists nothing below it, and is not a gap in the index;
         # a remote read failing on it still is.
         deleted = directory is not None and directory.deleted
-        children = unreadable.list(path, lambda: fs.directory(directory),
+        damage: list[str] = []
+
+        def listed():
+            damage.clear()                  # a listing tried again
+            return fs.directory(directory, damage)
+        children = unreadable.list(path, listed,
                                    ignore=lambda exc: deleted and isinstance(exc, (ExfatError, OSError))
                                    and not _remote_failure(exc))
         if children is None:
             continue
+        if damage:
+            unreadable.record(path, ValueError("; ".join(damage)), "in part: ")
         for child in children:
             name = clean(child.name)
             child_path, parent_path = clean.place(path, name)
@@ -1214,9 +1373,9 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             details = {"utc_offsets": list(child.offsets)} if any(
                 t is not None for t in (child.btime, child.mtime, child.atime)) else {}
             if child.is_dir and not child.deleted:
-                details["exfat_dir"] = _exfat_dir_state(fs, child)
+                details["exfat_dir"] = _asked(lambda: _exfat_dir_state(fs, child))
             if child.deleted:
-                details["exfat_deleted"] = _exfat_deleted_state(fs, child)
+                details["exfat_deleted"] = _asked(lambda: _exfat_deleted_state(fs, child))
                 _exfat_claim(fs, child, details["exfat_deleted"]["contents"], claims, child_path)
                 if details["exfat_deleted"]["contents"] == "first cluster in use again":
                     reused.append((child_path, child.offset, details, child.first_cluster))
@@ -1328,6 +1487,11 @@ def _exfat_deleted_state(fs, entry) -> dict:
         # and a fragmented file's clusters are taken only while free, so those are not read
         found["contents"] = (READ_UNCHECKED if entry.contiguous and not entry.is_dir else
                              "not read: no allocation bitmap to tell free clusters by")
+        return found
+    if fs.not_known(entry.first_cluster):
+        found["contents"] = "not read: the allocation bitmap, which says what is free, cannot be read there"
+        if fs.bitmap_given_up:
+            found["contents"] += ", or was not looked at: too many reads of it failed"
         return found
     if entry.is_dir:
         free = len(fs.deleted_clusters(entry))
@@ -1471,10 +1635,14 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                      RefsFS.pack_id(e.file_id), 1, ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed),
                      None, None, None, None, e.attributes))
         deleted += 1
-    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log)
+    later: list = []
+    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log, index, later)
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
+    for path, note in later:                    # live in the tree, changed by the log after it: said, not hidden
+        index.db.execute("UPDATE entries SET ntfs = json_set(coalesce(ntfs, '{}'), '$.recovery_note', ?) "
+                         "WHERE path = ? AND deleted = 0 AND ref IS NOT NULL", (note, path))
     stats = fs.store.stats
     errors = unreadable.count
     log(f"indexed {count} entries and {deleted} deleted ones from node slack ({errors} unreadable directories); "
@@ -1487,7 +1655,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                                                 "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)}))
 
 
-def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
+def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log, index=None, later: list | None = None) -> int:
     """ReFS: names only in the metadata log (logged after the checkpoint the tree is read from: Windows would replay
     them at its next mount), listed under LOG_ONLY_DIR at the paths the log gives, with the times and (3.14) size it
     logs (on 3.14 the latest it logs: a file written after its creation has its new times, as Windows shows them). The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
@@ -1495,11 +1663,17 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
     from .refs.mlog import timeline
 
     try:
-        events = [e for e in timeline(fs, {oid: "" if path == "/" else path for oid, path in dir_paths.items()})
-                  if not e.in_checkpoint]
+        logged = timeline(fs, {oid: "" if path == "/" else path for oid, path in dir_paths.items()})
     except (RefsError, ValueError, IndexError, struct.error) as exc:
         log(f"  the metadata log is unreadable, so names only in it are not listed: {exc}")
         return 0
+    events = [e for e in logged if not e.in_checkpoint]
+    if later is not None:
+        later.extend(_changed_after_checkpoint(events))
+        if later:
+            log(f"  {len(later)} entries the tree shows are deleted, renamed or moved by the log after its checkpoint: "
+                f"each says so")
+    gone = _log_deleted(logged, rows, log, index)
     present: dict[str, object] = {}           # path -> its latest event, after the log's creates, moves and deletes
     for e in events:
         if e.action in ("create", "hard link"):
@@ -1509,7 +1683,7 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
             present[e.path] = e if before is None else replace(before, path=e.path, action=e.action)
         elif e.action in ("delete", "name removed"):
             present.pop(e.path, None)
-    if not present:
+    if not present and not gone:
         return 0
     # A real folder of that name at the root keeps it (the commit security review); the log's names go beside it
     taken = {r[0] for r in rows if r[1] == "/"}
@@ -1539,8 +1713,82 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
                      0 if e.is_dir else (e.size or 0), None, 0, times[0], times[1], times[2], times[3], None, None,
                      None))
         made.add(here)
-    log(f"  {len(present)} name(s) only in the metadata log (logged after the checkpoint), under {top}")
-    return len(present)
+    for path, e in gone:                        # deleted: beside a live name of the same path, if there is one
+        here = top + (path if path.startswith("/") else "/" + path)
+        parent = here.rsplit("/", 1)[0]
+        stack = []
+        while parent not in made:
+            stack.append(parent)
+            parent = parent.rsplit("/", 1)[0]
+        for folder in reversed(stack):
+            rows.append((folder, folder.rsplit("/", 1)[0], folder.rsplit("/", 1)[1], "dir", 0, None, 0, None, None,
+                         None, None, None, None, None))
+            made.add(folder)
+        times = [ns(t) for t in (e.latest_times or e.times or (None, None, None, None))]
+        rows.append((here, parent, here.rsplit("/", 1)[1], "dir" if e.is_dir else "file",
+                     0 if e.is_dir else e.size, None, 1, times[0], times[1], times[2], times[3], None, None, None))
+    if present:
+        log(f"  {len(present)} name(s) only in the metadata log (logged after the checkpoint), under {top}")
+    if gone:
+        log(f"  {len(gone)} file(s) and folder(s) deleted within the metadata log, under {top}, deleted")
+    return len(present) + len(gone)
+
+
+def _changed_after_checkpoint(events: list) -> list:
+    """(path, note) for each name the checkpoint's tree has that the log deletes, renames or moves after it: the
+    tree, which the index lists, is as it was at the checkpoint, and Windows would apply these at its next mount.
+    A name the log itself made after the checkpoint is under /$LogOnly, not in the tree, and is left out."""
+    made: set = set()
+    out = {}
+    for e in events:                            # all after the checkpoint, oldest first
+        if e.action in ("create", "hard link"):
+            made.add(e.path)
+            continue
+        if e.action in ("rename", "move") and e.old_path is not None:
+            if e.old_path not in made and e.old_path not in out:
+                out[e.old_path] = (f"the metadata log has a {e.action} of it to {e.path} at LSN {e.lsn:#x}, after "
+                                   f"the last checkpoint: Windows would have applied it")
+            made.discard(e.old_path)
+            made.add(e.path)
+        elif e.action in ("delete", "name removed") and e.path not in made and e.path not in out:
+            what = "a delete of it" if e.action == "delete" else "this name removed"
+            out[e.path] = (f"the metadata log has {what} at LSN {e.lsn:#x}, after the last checkpoint: Windows would "
+                           f"have applied it")
+    return sorted(out.items())
+
+
+def _log_deleted(logged: list, rows: list, log, index=None) -> list:
+    """ReFS: each file and folder the metadata log deletes, once per file (a name deleted and made again is two),
+    with what the log gives of it (its creation's times and size, where the log still holds its creation): (path,
+    event). Not one whose name was removed while the file keeps another, nor one renamed or replaced; not one the
+    index lists already, live or deleted (node slack keeps more of it: its data's place)."""
+    from .refs.fs import RefsFS
+
+    listed_ids = {r[5] for r in rows if len(r) > 5 and r[5] is not None}   # the rows not yet written, and those
+    deleted_paths = {r[0] for r in rows if len(r) > 6 and r[6]}             # written (below)
+    if index is not None:
+        listed_ids.update(ref for (ref,) in index.db.execute("SELECT ref FROM entries WHERE ref IS NOT NULL"))
+        deleted_paths.update(path for (path,) in index.db.execute("SELECT path FROM entries WHERE deleted = 1"))
+    lives: dict[str, object] = {}               # path -> the event that brought its present file there
+    out = []
+    for e in logged:
+        if e.action in ("create", "hard link"):
+            lives[e.path] = e
+        elif e.action in ("rename", "move") and e.old_path is not None:
+            before = lives.pop(e.old_path, None)
+            lives[e.path] = e if before is None else replace(before, path=e.path)
+        elif e.action == "name removed":
+            lives.pop(e.path, None)
+        elif e.action == "delete":
+            life = lives.pop(e.path, None) or replace(e, times=None, size=None, latest_times=None)
+            fid = life.file_id
+            if fid is not None and RefsFS.pack_id(fid) in listed_ids or fid is None and e.path in deleted_paths:
+                continue
+            if len(out) >= MAX_LOG_DELETED:
+                log(f"  more than {MAX_LOG_DELETED} files deleted within the metadata log: the first are listed")
+                break
+            out.append((e.path, replace(life, is_dir=e.is_dir or life.is_dir)))
+    return out
 
 
 def value_text(value: bytes, limit: int = 4096) -> str:
@@ -1679,31 +1927,46 @@ def _is_dissect_fat(node) -> bool:
 def _fat_entries(directory):
     """dissect.fat's iterdir, also giving where each entry's 8.3 directory entry is on the volume; then the deleted
     entries dissect skips (fatdeleted.py)."""
-    from dissect.fat.exceptions import EmptyDirectoryError, LastEmptyDirectoryError
+    from dissect.fat.exceptions import EmptyDirectoryError, InvalidDirectoryError, LastEmptyDirectoryError
     from dissect.fat.fat import DirectoryEntry, RootDirectory
+    from dissect.util.stream import RunlistStream
+
+    from . import fatdeleted
+    from .fatfix import folder_runs
 
     fs = directory.fs
-    fh = directory.open()
-    fixed_root = isinstance(directory, RootDirectory) and directory.cluster is None   # FAT12/16
-    runs = None if fixed_root else directory.dataruns()
+    is_root = isinstance(directory, RootDirectory)
+    fixed_root = is_root and directory.cluster is None   # FAT12/16
+    runs, why = (None, None) if fixed_root or not directory.cluster else folder_runs(fs, directory.cluster)
+    stream = directory.open() if runs is None else RunlistStream(
+        fs.data_stream, runs, sum(count for _, count in runs) * fs.cluster_size, fs.cluster_size)
+    data, directory.cdexp_damage = fatdeleted.folder_bytes(stream, is_root, fs.cdexp_failing)
+    if why:
+        directory.cdexp_damage.append(why)
+    fh = io.BytesIO(data)
     root_start = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size
 
     def offset_of(position):
         return root_start + position if fixed_root else _fat_offset(fs, runs, position)
 
+    empty = True
     while True:
         try:
             child = DirectoryEntry(fs, fh, directory)
         except EmptyDirectoryError:
             continue
+        except InvalidDirectoryError:       # a second long name begins inside the first: read on from there
+            fh.seek(-32, 1)
+            continue
         except (LastEmptyDirectoryError, EOFError):
             break
         position = fh.tell() - 32
+        empty = False
         yield child, offset_of(position)
-    fh.seek(0)
-    from . import fatdeleted
-
-    yield from fatdeleted.scan(fs, fh.read(fatdeleted.MAX_DIRECTORY), offset_of)
+    if is_root and empty and not directory.cdexp_damage and (used := fatdeleted.clusters_in_use(fs, directory.cluster)):
+        directory.cdexp_damage.append(f"it holds no live entry, though the FAT says that {used} other clusters are in "
+                                      f"use: what named them is lost, or was removed without freeing them")
+    yield from fatdeleted.scan(fs, data[:fatdeleted.MAX_DIRECTORY], offset_of)
 
 
 def _fat_offset(fs, runs, position: int) -> int | None:
@@ -1778,9 +2041,13 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                     link_unread = f"{LINK_UNREAD} ({str(exc)[:200] or type(exc).__name__})"
                     links_unread.add(f"{child_path}: {link_unread}")
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
-            extra = child.extra() if deleted else None
+            extra = None
             if deleted:
-                child.claim(claims, child_path, extra["fat_deleted"]["contents"])
+                def recovered():
+                    found = child.extra()
+                    child.claim(claims, child_path, found["fat_deleted"]["contents"])
+                    return found
+                extra = _asked(recovered)
             unix = None
             if unix_of:
                 try:
@@ -1830,6 +2097,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
     _mark_shared(index, claims, "fat_deleted", log)
+    second = getattr(getattr(getattr(root, "fs", None), "fat", None), "cdexp_from_second", None)
+    if second:
+        log(f"warning: {len(second)} entries of the first FAT cannot be read or lead nowhere: the second FAT's were used")
+        if root.fs.fat.fh.budget.spent:
+            log("warning: a part of the first FAT was not looked at, as too many reads of it failed: the second FAT's "
+                "entries were used there")
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")

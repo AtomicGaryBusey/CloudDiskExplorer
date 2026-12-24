@@ -145,6 +145,77 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261223c: a5077c8c (named 2026-12-23, tag object `1591b684`)
+
+The twenty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19: earlier builds leave
+files out where a disk is damaged in one place, and move some event times. 405 commits after `stable-20261223b`, most of them the work
+of several agents at once on 2026-12-23. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** a time that an event keeps in its own data as a SYSTEMTIME was moved by the examining
+  computer's time zone, in every build since 2026-10-22. **Look again at such a time in a report** (CHANGELOG.md names
+  the events). The time an event was logged was not affected.
+- **Fixed, can hide evidence:** a disk image, partition table, file system tree or folder damaged in one place no longer
+  hides what the rest holds (qcow2, VHDX, DMG and the others; GPT, MBR and LVM; NTFS bar its boot sector; UDF, JFFS2, ReiserFS,
+  EROFS, Btrfs). What could not be read is said.
+- **Fixed, can hide evidence:** files left out on sound volumes: a FAT folder in use whose cluster a deleted entry names too,
+  ext folder entries, and ext4 volumes with bigalloc. FAT, exFAT, HFS+, APFS, ISO, ext, XFS, Btrfs, NTFS and ReFS were
+  compared with the systems that write them.
+- **Fixed, can affect results:** times before 1970 and past 2038 on ext, XFS and Btrfs; small ext4 files kept in their
+  inode, cut at 60 bytes; `clock-changes`' estimates; MFT records that were reused; deleted FAT folders.
+- **Fixed, can hide evidence:** archives damaged or cut short give what they still hold, and an export says that a file is not whole.
+- **Added:** `systemd-journal`, `check-image`'s sample and resuming, `--clock-corrected` for ten more analyses, and a GUI
+  that works in narrow windows and at 400% zoom.
+
+Volumes of most file systems are indexed again when next opened.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- LVM snapshots, striped and thin volumes, and Linux RAID arrays with a missing or out-of-date member, can be read wrong with
+  no warning, as in every build before. Check such a volume with another tool.
+- A volume that was not shut down cleanly is listed as it lies: the newest changes can be in its journal alone. On ext4
+  only `volinfo` says so; on XFS nothing does.
+- When a cloud disk's source stops answering, some analyses end as if there were nothing to find, or leave files out: `journal`, `dedup`,
+  `check-times --history`, `check-volume` on UDF, `grep`, `hashset`. `owner` keeps a table with files missing, and later runs
+  use it*. **Run again whatever ran while reads failed**, and delete the `.extents.sqlite` file beside the index.
+- `sqlite` gives rows in use that are alike in all but their rowid once (63 of 1,788 tables in three images)*.
+- `sqlite` can give records of SQLite's own list of tables as rows of a table with five columns, also as rows in use, with no word of
+  it (found after it was named)*. A row there that begins with `table` or `index` may be no row of the user's.
+- Registry text whose first character is past U+00FF (Russian, Chinese) comes out garbled and cut, and a list of strings
+  ends at its first empty one, which can hide pending file deletions*.
+- `hashset` can call the hash of a deleted file that reads as zeros "most likely the file's".
+- On Windows, a bad sector of a disk that is read directly ends the read with an error, not read around*.
+- `reiserfs-deleted` can list a deleted name in a wrong folder.
+- `mail` can list a message that is not there from a damaged Outlook Express file, with no word that it is doubtful.
+
+Commit `a5077c8c3298c9805ae58f057447cc9da2c3dc1b`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 6,348 passed, 0 failed, 0 errors, 89 skipped (48 in `stable-20261223b`'s run; the 41 new ones need Linux's or Windows' own tools), 0 ResourceWarnings | 15 reports, all met or partly met | 866 of 866 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 47 min |
+| Windows 11 x64, Azure VM (25H2, a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 6,341 passed, 0 failed, 0 errors, 96 skipped (58 in `stable-20261223b`'s run; the 38 new ones need a tool or a setting that this Windows lacks), 0 ResourceWarnings | 15 reports, all met or partly met | 866 of 866 | 3.11.18, 3.12.10, 3.13.14 and 3.14.6: 190 passed each; both installs passed | 93 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 3` at `1f67d8d8`, which differs only in a test (below) | 6,381 passed, 0 failed, 0 errors, 56 skipped (51 in `stable-20261223b`'s run; the 5 new ones are Windows only), 0 ResourceWarnings | 15 reports, all met or partly met | 866 of 866 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; both installs passed | 46 min |
+
+**The candidates before it.** `7b51b379` had two failures: on Windows ARM64 (Python 3.13.17), a tar whose size field is
+no number listed an inner archive's files as the outer one's, as newer Python versions read it otherwise (fixed in `1f67d8d8`); and on
+macOS, a test with a limit of 10 seconds took 12 while the computer was busy (5 alone, three times). On both Windows machines a test failed at a path
+of its own longer than Windows takes: `a5077c8c` is `1f67d8d8` with that test skipped where it has nothing to run. The archive tests passed at `1f67d8d8`
+on macOS with Python 3.13.9 and 3.13.17 (634 passed each).
+
+Windows 11 ARM64 (the RTX Spark laptop, Python 3.13.17) ran `7b51b379` whole: 6,330 passed and the two failures above; Postgres
+10 passed; 857 of 858 sweep checks, the last a race in the sweep's own step (all 70 checks of it passed when run again); four
+other Pythons, 191 passed each. It was not run whole at `a5077c8c`.
+
+The MCP server's session compared it with an earlier development build on a Windows 10 case: 18 commands, the same number of rows in
+all, and every difference in them is a change named in CHANGELOG.md. Event logs of a Windows 7 and a Windows 10 computer were compared
+with the reader before it: no record is lost.
+
+The MCP server's build for it is `69edfc6f` (`mcp-stable-20261223b`), whose suite passed against it on macOS (10,077 passed, 75
+skipped, 0 failed) and on Windows x64 (10,046 passed, 106 skipped, 0 failed).
+
+**Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-23): both tags verified, `pip check` clean,
+`doctor` exit 0 (23 ok, 2 missing, 0 warnings), and the server names both commits. To go back: `stable-20261223b` with
+`mcp-stable-20261223`.
+
 ### stable-20261223b: e5db1399 (named 2026-12-23, tag object `a2431845`)
 
 The twenty-fifth named build, the second of its day, named on my own judgment under the owner's standing word of

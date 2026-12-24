@@ -169,11 +169,25 @@ def test_the_api_and_cli_take_packages():
     assert cli.build_parser().parse_args(["packages", "d"]).func is cli.cmd_packages
 
 
-def test_hostile_lines_do_not_backtrack():
+def test_hostile_lines_do_not_backtrack(monkeypatch):
     """The commit security review of 1269539: package patterns whose tokens overlapped backtracked on long lines."""
     import time
 
+    # the packages of a list are matched one anchored piece at a time, never searched for in the whole value: asked
+    # first of a short one, which fails at once where the long ones below would run for minutes
+    seen: list = []
+    piece = packages.APT_PACKAGE
+
+    class Pieces:
+        def fullmatch(self, text):
+            seen.append(text)
+            return piece.fullmatch(text)
+    monkeypatch.setattr(packages, "APT_PACKAGE", Pieces())
+    list(packages.apt_history("Start-Date: 2016-05-04  17:44:58\nInstall: a (1.0), b (2.0)\n", None, set()))
+    assert len(seen) == 2, seen
     dpkg = "2016-05-04 17:44:59 install " + "a:" * 1500 + "x"
+    # a clock stays for the patterns themselves: what a regular expression's backtracking costs is inside one call.
+    # All of this takes well under 0.1 s
     start = time.perf_counter()
     assert list(packages.dpkg_log(dpkg, None, set())) == []
     for value in ("a:" * 30_000, "a" * 60_000, "(x " * 20_000, "a (1.0), " * 6_000):    # the second review's shapes

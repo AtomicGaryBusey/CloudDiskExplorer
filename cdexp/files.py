@@ -160,6 +160,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     fs = volume.fs
     # A name only in the metadata log: the one kind of ReFS file the index has with no file ID (the commit security
     # review: a path prefix alone would also refuse a real folder of that name)
+    if (volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir" and "deleted" in entry.keys()
+            and entry["deleted"]):
+        raise ContentsUnavailable("deleted, and known only from ReFS's metadata log: the log holds its name, times and "
+                                  "size, not its data")
     if volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir":
         raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
                                   "Windows would replay it at its next mount): the log holds its name, times and size, "
@@ -455,7 +459,7 @@ def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:
         else:
             runs.append([cluster - 2, 1])
         if i + 1 < needed:
-            cluster = fs.fat.get(cluster)
+            cluster = fs.fat.link(cluster)
     return [(start, count) for start, count in runs]
 
 
@@ -641,8 +645,16 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
     return RECOVERY_UNKNOWN
 
 
-def recovery_said(recovery, what: str = "copy") -> str:
-    """deleted_clusters' answer in words, where what was read may be a later file's; "" where it need not be said."""
+def recovery_said(recovery, what: str = "copy", zeros=None) -> str:
+    """deleted_clusters' answer in words, where what was read may be a later file's, and what `zeros` (onlyzeros.Zeros)
+    saw of the bytes; "" where there is nothing to say."""
+    from .onlyzeros import said_of
+
+    said, blank = _reuse_said(recovery, what), said_of(zeros, recovery)
+    return f"{said}; {blank}" if said and blank else said or blank and f"deleted: {blank}"
+
+
+def _reuse_said(recovery, what: str) -> str:
     if recovery is None or not isinstance(recovery, str) and not recovery[1]:
         return ""
     if isinstance(recovery, str):       # not worked out, or another deleted entry claims the same clusters
@@ -1262,9 +1274,11 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
                       + (f"; {problem}" if problem else ""))
-    notes, cut = [], False
+    from . import onlyzeros
+
+    notes, cut, zeros = [], False, onlyzeros.of_entry(volume, entry, ads)
     try:
-        copy(stream(volume, disk, entry, size=size, ads=ads))
+        copy(onlyzeros.passing(stream(volume, disk, entry, size=size, ads=ads), zeros))
     except CutShort as exc:
         cut = True
         notes.append(f"CUT SHORT, not the whole file: the size and the hashes are of the {total} bytes that are there "
@@ -1304,7 +1318,8 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut}
+            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,
+            "zeros": zeros}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
@@ -1534,16 +1549,19 @@ MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256",
 # columns go last, so a manifest an older build began keeps its own header and every row in it the same width.
 # SHA-384 beside SHA-256 (the post-quantum evidence review, 2026-12-11; the owner's go-ahead): never in place of it.
 # clusters and clusters_in_use: of a deleted file (deleted_clusters, 2026-12-23), from write_row's `recovery`.
+MAX_PROBLEM_NOTES = 20                  # an index's problems given in a manifest's notes, at most
 ROW_COLUMNS = MANIFEST_COLUMNS[:MANIFEST_COLUMNS.index("tool_version")]
 
 
-def open_manifest(path, anchor=None, sources=None):
+def open_manifest(path, anchor=None, sources=None, problems=()):
     """Open cdexp-manifest.csv for appending. Returns (file, write_row). With `anchor` (outdir.OutputDir, the output
     folder held open) it is read and appended relative to that folder, never by its path.
 
     A new file gets the current header. An existing file keeps its own column set: a manifest
     written by an older version without the `notes` column gets rows without it, so one file never
-    mixes column counts. `tool_version` (the exact build, cdexp/build.py) is filled here, not by the callers. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
+    mixes column counts. `problems` (Index.problems) of the volume copied from are in the notes: the first
+    MAX_PROBLEM_NOTES of them in the first row written, how many in every row (a manifest is read long after, without
+    cdexp, and a note can be long). `tool_version` (the exact build, cdexp/build.py) is filled here, not by the callers. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
     outputs (ops._cell): a file name like '=HYPERLINK(...)' reaches the notes and output columns.
     """
     import csv
@@ -1583,8 +1601,9 @@ def open_manifest(path, anchor=None, sources=None):
     from . import build
 
     key = str(Path(shown).resolve())
+    told: list = []                     # the problems given in full already
 
-    def write_row(row, sha384=None, recovery=None):
+    def write_row(row, sha384=None, recovery=None, zeros=None):
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
         values = list(row)[:len(ROW_COLUMNS)]
         values += [""] * (len(ROW_COLUMNS) - len(values))
@@ -1593,7 +1612,7 @@ def open_manifest(path, anchor=None, sources=None):
         if recovery is not None:                # a deleted file's copy, which may hold a later file's bytes
             count, used = (recovery, recovery) if isinstance(recovery, str) else recovery
             cells.update(clusters=count, clusters_in_use=used)
-            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery)]))
+            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery, zeros=zeros)]))
         if "notes" in columns:
             from .blob import not_pinned_lines
 
@@ -1602,6 +1621,12 @@ def open_manifest(path, anchor=None, sources=None):
             # disk's; the commit review of F2 noted every opened source in every manifest), else of what this
             # process opened (a command opens the disks it names)
             said = "; ".join("source " + line for line in (sources() if sources is not None else not_pinned_lines()))
+            if problems:
+                count = f"{len(problems)} problem{'s' if len(problems) > 1 else ''} noted when the volume was indexed"
+                text = f"{count}, given in the first row of this export" if told else \
+                    f"{count}: " + " | ".join(problems[:MAX_PROBLEM_NOTES])
+                told.append(True)
+                said = "; ".join(filter(None, [said, text]))
             if said:
                 cells["notes"] = f"{cells['notes']}; {said}" if cells["notes"] else said
         writer.writerow([_cell(cells.get(column, "")) for column in columns])
@@ -1654,6 +1679,71 @@ def allocated_bytes(volume, entry) -> int | None:
     if not runs and not loose:
         return None
     return sum(length for start, length in runs if start is not None) * unit + loose
+
+
+MAX_TYPE_READS = 100_000     # files find --type reads the start of, at most
+
+
+def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> tuple[dict, dict]:
+    """Of `rows` (index entries), the files whose contents are one of the `wanted` types (filetype.wanted_types):
+    ({position in rows: {"file_type", "type_mismatch"}}, counts). The start of each file is read, so the caller gives
+    only what its other filters left; at most MAX_TYPE_READS files, and no further once more than `stop_after` match.
+    counts: read, matched, unread (could not be opened or read), empty, unrecognized (read, of no type known here),
+    not_reached (files past a bound, not read), deleted (matches that are deleted entries)."""
+    from . import filetype
+    from .unread import unanswered
+
+    counts = dict.fromkeys(("read", "matched", "unread", "empty", "unrecognized", "not_reached", "deleted"), 0)
+    kept: dict = {}
+    for at, row in enumerate(rows):
+        if row["kind"] != "file":
+            continue
+        if not row["size"]:
+            counts["empty"] += 1
+            continue
+        if counts["read"] + counts["unread"] >= MAX_TYPE_READS or (stop_after is not None and len(kept) > stop_after):
+            counts["not_reached"] += 1
+            continue
+        try:
+            fh, _, _ = open_entry(volume, row)
+
+            def read(offset: int, length: int) -> bytes:
+                fh.seek(offset)
+                return fh.read(length)
+
+            if not read(0, 1):
+                raise OSError("no bytes")
+            found = filetype.identify(read, row["size"])
+        except Exception as exc:    # noqa: BLE001 - one unreadable file is counted and said, never an end to the search
+            if unanswered(exc) is not None:         # but the source is gone: every other file would fail like it
+                raise
+            counts["unread"] += 1
+            continue
+        counts["read"] += 1
+        if found is None:
+            counts["unrecognized"] += 1
+        elif found["type"] in wanted:
+            kept[at] = {"file_type": found["type"], "type_mismatch": filetype.mismatch(row["name"], found)}
+            counts["matched"] += 1
+            counts["deleted"] += bool(row["deleted"])
+    return kept, counts
+
+
+def by_type_note(counts: dict) -> str:
+    """What a find by type read and did not, in words."""
+    note = (f"by type: the start of {counts['read']} file(s) read, {counts['matched']} of the type(s) asked for, "
+            f"{counts['unrecognized']} of no type known here")
+    if counts["unread"]:
+        note += f"; {counts['unread']} file(s) could not be read, so their type is not known"
+    if counts["empty"]:
+        note += f"; {counts['empty']} empty"
+    if counts["not_reached"]:
+        note += (f"; {counts['not_reached']} more NOT read (at most {MAX_TYPE_READS} a search, and no more once the "
+                 f"result list is full): narrow with the name pattern, --under or the other filters")
+    if counts["deleted"]:
+        note += (f"; {counts['deleted']} of the matches are deleted: what is read where they were may be another "
+                 f"file's")
+    return note
 
 
 def file_type(volume, entry) -> dict:

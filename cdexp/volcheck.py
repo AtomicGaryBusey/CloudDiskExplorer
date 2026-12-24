@@ -20,6 +20,7 @@ import struct
 from pathlib import Path
 
 from . import private
+from .mftmirror import boot_sector
 from .winpath import io_path
 
 CHUNK = 4 << 20
@@ -29,8 +30,9 @@ REGIONS = ((0x00, 0x03, "jump instruction"), (0x03, 0x0B, "OEM ID"), (0x0B, 0x54
 
 def check_boot(volume, disk) -> dict:
     fh = volume.fh
-    fh.seek(0)
-    boot = fh.read(512)
+    if getattr(fh, "cdexp_boot", None) is not None:
+        return {"status": "damaged: opened by its copy", "offset": fh.cdexp_boot[0], "said": fh.cdexp_note}
+    boot = boot_sector(fh)
     if boot[3:11] != b"NTFS    ":
         return {"status": "not NTFS"}
     sector = struct.unpack_from("<H", boot, 0x0B)[0]
@@ -122,8 +124,7 @@ def slack_regions(volume) -> list[dict]:
     of the partition, less a backup boot sector there). Windows leaves both empty: on four Windows volumes,
     file system slack was all zeros and volume slack held only the backup boot sector."""
     fh = volume.fh
-    fh.seek(0)
-    boot = fh.read(512)
+    boot = boot_sector(fh)
     sector = struct.unpack_from("<H", boot, 0x0B)[0]
     fs_end = struct.unpack_from("<Q", boot, 0x28)[0] * sector
     clusters_end = fs_end // volume.fs.cluster_size * volume.fs.cluster_size

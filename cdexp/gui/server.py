@@ -59,7 +59,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -1556,12 +1556,21 @@ class App:
             pass  # details only
         return result
 
-    def find(self, name, label, query):
+    def find(self, name, label, query, told: dict | None = None):
+        """find, as the CLI's: (entries, truncated). `told`, where given, gets "note": what a search by type read."""
         state = self.volume(name, label)
         filters = [f for f in query.get("with", "").split(",") if f]
         if set(filters) - set(cli.WITH_FILTERS):
             raise ApiError(400, f"with must be among {', '.join(cli.WITH_FILTERS)}", "bad_request")
-        pattern = query.get("pattern", "").strip() or ("*" if filters or query.get("utc_offset", "").strip()
+        wanted_type = None
+        if query.get("type", "").strip():                # find --type (feature find-type)
+            from .. import filetype
+
+            try:
+                wanted_type = filetype.wanted_types([query["type"][:2000]])
+            except ValueError as exc:
+                raise ApiError(400, f"type: {exc}", "bad_request") from None
+        pattern = query.get("pattern", "").strip() or ("*" if filters or wanted_type or query.get("utc_offset", "").strip()
                                                        or query.get("mode", "").strip() else "")
         if not pattern:
             raise ApiError(400, "pattern is required", "bad_pattern")
@@ -1608,17 +1617,34 @@ class App:
                      and (mode is None or mode(row)))
             # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
             # result is the owning entry plus "stream". `find --with` lists entries, not streams.
-            streams = iter(()) if filters or zone is not None or mode is not None else \
+            streams = iter(()) if filters or zone is not None or mode is not None or wanted_type is not None else \
                 ((row["path"], stream, row) for row, stream in index.find_streams(pattern, **deleted) if keep(row))
             mismatch_only = query.get("type_mismatch", "0") not in ("", "0")
             merged = heapq.merge(names, streams, key=lambda item: item[:2])
-            if mismatch_only:   # every file candidate: their contents are read below, outside the index lock
-                found = [item for item in itertools.islice(merged, MAX_TYPE_CANDIDATES)
+            if mismatch_only or wanted_type is not None:   # every file candidate: read below, outside the index lock
+                candidates = list(itertools.islice(merged, MAX_TYPE_CANDIDATES + 1))
+                cut = len(candidates) > MAX_TYPE_CANDIDATES
+                found = [item for item in candidates[:MAX_TYPE_CANDIDATES]
                          if not item[1] and item[2]["kind"] == "file"]
             else:
                 found = list(itertools.islice(merged, FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
+        if wanted_type is not None:
+            with fs_locked(state):
+                volume = state.open_volume()
+                rows = [item[2] for item in found]
+                typed, counts = files.by_type(volume, rows, wanted_type, None if mismatch_only else FIND_LIMIT)
+            if told is not None:
+                told["note"] = files.by_type_note(counts) + (
+                    f"; only the first {MAX_TYPE_CANDIDATES} entries the other filters leave were taken" if cut else "")
+            if mismatch_only:
+                typed = {at: kind for at, kind in typed.items() if kind["type_mismatch"]}
+            results = _with_zone([{**entry_json(rows[at], fs_type, clock, mac), **kind}
+                                  for at, kind in list(typed.items())[:FIND_LIMIT]], clock)
+            shown = [rows[at] for at in list(typed)[:FIND_LIMIT]]
+            self._add_extras(state, query, shown, results)
+            return results, len(typed) > FIND_LIMIT or counts["not_reached"] > 0 or cut
         if mismatch_only:
             kinds = []
             with fs_locked(state):
@@ -1637,13 +1663,17 @@ class App:
                               else entry_json(row, fs_type, clock, mac) for _, stream, row in found[:FIND_LIMIT]], clock)
         if query.get("types", "0") not in ("", "0"):
             self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
-        if query.get("owner", "0") not in ("", "0"):
-            self._add_owners(state, [row for _, _, row in found[:FIND_LIMIT]], results)
-        if query.get("allocated", "0") not in ("", "0"):
-            self._add_allocated(state, [row for _, _, row in found[:FIND_LIMIT]], results)
-        if query.get("shared", "0") not in ("", "0"):
-            self._add_shared(state, [row for _, _, row in found[:FIND_LIMIT]], results)
+        self._add_extras(state, query, [row for _, _, row in found[:FIND_LIMIT]], results)
         return results, len(found) > FIND_LIMIT
+
+    def _add_extras(self, state, query, rows, results) -> None:
+        """find's owner, allocated and shared columns, where asked for."""
+        if query.get("owner", "0") not in ("", "0"):
+            self._add_owners(state, rows, results)
+        if query.get("allocated", "0") not in ("", "0"):
+            self._add_allocated(state, rows, results)
+        if query.get("shared", "0") not in ("", "0"):
+            self._add_shared(state, rows, results)
 
     def diff_root(self, name, label, query) -> dict:
         """Where `diff` would compare this volume from: the folder given (`root`), else a Time Machine backup's own
@@ -1869,7 +1899,7 @@ class App:
             meta = volmeta.read(volume, state.disk_state.disk if label.startswith("at:") else None)
         meta["notes"] = [scrub(note) for note in meta["notes"]]
         if at_place(label) == label:    # what the disk's own `volumes` does not list, in the same shape
-            meta["volumes"] = [dict(v, indexed=state.disk_state.volume(v["label"]).is_indexed())
+            meta["volumes"] = [dict(v, **state.disk_state.volume(v["label"]).index_said())
                                for v in self._volumes_near(name, label)]
         return {"volume": label, **meta}
 
@@ -1977,7 +2007,10 @@ class App:
         try:
             key = registry.key_json(hive, str(query.get("key", "")), segments=segments)
         except KeyError:
-            raise ApiError(404, f"no key {query.get('key')!r} in {row['path']}", "no_key") from None
+            parts = segments if segments is not None else registry.path_parts(str(query.get("key", "")))
+            lost = registry.lost_beside(hive, parts)
+            raise ApiError(404, f"no key {chr(92).join(parts)!r} in {row['path']}" + (f" ({lost})" if lost else ""),
+                           "no_key") from None
         if self._clock_asked(query):
             from .. import ops
 
@@ -2937,10 +2970,13 @@ class Handler(BaseHTTPRequestHandler):
             case ("GET", "disks", name, "volumes", label, "registry"):
                 return self._json(200, app.registry_key(name, label, query))
             case ("GET", "disks", name, "volumes", label, "find"):
-                rows, truncated = app.find(name, label, query)
-                note = app.unread_under(name, label, query.get("under"))
+                told: dict = {}
+                rows, truncated = app.find(name, label, query, told)
+                note = " ".join(filter(None, [app.unread_under(name, label, query.get("under")), told.get("note")])) \
+                    or None
                 return self._json(200, app.mark_known_bad(name, label, rows), {"X-Cdexp-Truncated": "1" if truncated else "0",
-                                              "X-Cdexp-Unread": "1" if note else "0",
+                                              "X-Cdexp-Unread": "1" if app.unread_under(name, label,
+                                                                                         query.get("under")) else "0",
                                               **_note_header(note)})
             case ("POST", "disks", name, "volumes", label, "download-ticket"):
                 return self._json(201, app.issue_ticket(name, label, self._body()))
@@ -3234,6 +3270,9 @@ class Handler(BaseHTTPRequestHandler):
             recovery = files.deleted_clusters(volume, entry, stream, variant)
             if recovery is not None:        # a deleted file's bytes may be a later file's: said beside them
                 told["X-Cdexp-Recovery"] = recovery if isinstance(recovery, str) else "{} {}".format(*recovery)
+                if (start, length) == (0, None) and (blank := self._only_zeros(volume, entry, stream, variant, first,
+                                                                               recovery, size)):
+                    told["X-Cdexp-Only-Zeros"] = blank
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
@@ -3247,6 +3286,20 @@ class Handler(BaseHTTPRequestHandler):
         self._stream("application/octet-stream", {"Content-Disposition": disposition,
                                                   "Cache-Control": "no-store", **told}, first,
                      _read_under(state.fs_lock, chunks))
+
+    @staticmethod
+    def _only_zeros(volume, entry, stream, variant, first, recovery, size) -> str | None:
+        """What the headers can say of a deleted file that reads as zeros, when only its `first` piece has been read: "whole",
+        or "first N" where there is more of it."""
+        from .. import onlyzeros
+
+        zeros = onlyzeros.of_entry(volume, entry, stream, variant)
+        if zeros is None:
+            return None
+        zeros.take(first)
+        if not onlyzeros.all_zeros(zeros, recovery):
+            return None
+        return "whole" if len(first) >= ((size if stream else entry["size"]) or 0) else f"first {len(first)}"
 
     @staticmethod
     def _reused_note(state, volume, entry) -> str | None:

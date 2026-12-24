@@ -284,7 +284,9 @@ class F2fsFS:
         inodes: dict[int, tuple[str, int | None]] = {}
         synced: list[int] = []
         seen: set[int] = set()
-        while at not in seen and len(seen) < MAX_NODES:
+        for _ in range(MAX_NODES):
+            if at in seen:
+                break
             seen.add(at)
             try:
                 raw = self.block(at)
@@ -980,7 +982,7 @@ class _Cluster:
         if len(raw) < COMPRESS_HEADER:
             raise F2fsError(f"{where}: no blocks hold it")
         if raw.count(0) == len(raw):
-            raise F2fsError(f"{where}: its blocks hold only zeros (discarded (TRIM), or never written), which is no "
+            raise F2fsError(f"{where}: its blocks hold only zeros, which is no "
                             f"compressed data")
         clen, chksum = struct.unpack_from("<II", raw, 0)
         if clen > len(raw) - COMPRESS_HEADER:

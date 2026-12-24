@@ -27,7 +27,8 @@ class Under:
     """The volume a disk starts with, whatever else its first bytes look like."""
     what: str               # in words: "Btrfs file system", "LUKS volume"
     kind: str | None        # its fs_type, when a reader opened it
-    sure: bool              # opened, encrypted, a pool or an array's member; False for a signature no reader opens
+    sure: bool              # opened, encrypted, a pool or an array's member; False for a signature no reader opens, and
+                            # for a volume that only its boot sector's copy opens (`kind` says its type then)
     unknown: bool = False   # what could not be read may be a volume's: `what` says that whole
 
 
@@ -60,6 +61,8 @@ def _volume_under(window, fh, udf: bool) -> Under | None:
     if encryption:
         return Under({"bitlocker": "BitLocker volume", "luks": "LUKS volume"}.get(encryption, encryption), None, True)
     kind = detect_filesystem(fh)[0]
+    if kind and getattr(window, "cdexp_boot", None) is not None:   # it can be the volume from before a later format
+        return Under(f"{NAMES.get(kind, kind)} file system, opened by the copy of its boot sector", kind, False)
     if kind and (udf or kind != "udf"):
         return Under(f"{NAMES.get(kind, kind)} file system", kind, True)
     if is_adf(fh) or is_d64(fh):
@@ -147,4 +150,4 @@ def head_over_volume(fh) -> tuple[str, Under] | None:
     """(the disk image format `fh` starts as, the volume it starts with as it is), when it does both."""
     name = container_head(fh)
     under = volume_under(fh) if name else None
-    return (name, under) if under and under.sure else None
+    return (name, under) if under and (under.sure or under.kind) else None

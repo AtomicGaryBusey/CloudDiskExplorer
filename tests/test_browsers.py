@@ -19,6 +19,7 @@ import struct
 import types
 
 import pytest
+from workcount import at_most
 
 from cdexp import browsers, cli, files, ops
 from cdexp.index import Index
@@ -267,9 +268,9 @@ def _session(tmp_path, monkeypatch, contents):
                                  volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
 
 
-def _opts(path=None, kinds=None, after=None, before=None, search_once=False, visits_once=False):
+def _opts(path=None, kinds=None, after=None, before=None, search_once=False, visits_once=False, search_urls=False):
     return types.SimpleNamespace(path=path, kinds=kinds, after=after, before=before, search_once=search_once,
-                                 visits_once=visits_once)
+                                 visits_once=visits_once, search_urls=search_urls)
 
 
 CHROME = "/Users/alice/AppData/Local/Google/Chrome/User Data/Default/History"
@@ -465,7 +466,7 @@ def test_the_command_reads_a_webcache(tmp_path, monkeypatch):
     assert [(r["browser"], r["user"], r["profile"], r["database"], r["kind"], r["time"]) for r in rows] == [
         ("Internet Explorer", "John", "WebCache", WEBCACHE, "download",
          "2023-02-24T13:38:04.225983Z")]
-    rows = list(ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None).rows)
+    rows = list(ops.run_browser_history(session, _opts(path=["/users/john"], search_urls=True), lambda m: None).rows)
     assert len(rows) == 60 + 6 and {r["browser"] for r in rows} == {"Internet Explorer"}
     # The MCP server's round r1216: the History container's visits are also in the daily MSHist one, in the same
     # file, and were listed twice with nothing to say so. The MSHist copies name the History container
@@ -759,7 +760,7 @@ def test_search_once_gives_one_row_per_terms(tmp_path, monkeypatch):
     con.commit()
     con.close()
     session = _session(tmp_path, monkeypatch, {CHROME: path.read_bytes()})
-    every = [r for r in ops.run_browser_history(session, _opts(kinds=["search"]), lambda m: None).rows]
+    every = [r for r in ops.run_browser_history(session, _opts(kinds=["search"], search_urls=True), lambda m: None).rows]
     assert len(every) == 3 and all(r["times_seen"] is None for r in every)
     result = ops.run_browser_history(session, _opts(kinds=["search"], search_once=True), lambda m: None)
     (row,) = list(result.rows)
@@ -794,7 +795,7 @@ def test_the_host_the_search_terms_source_and_xps_copies_of_one_visit(tmp_path, 
                         _url_record(":2024030120240302: Mr. Evil@http://other.example/", FT, FT - 5 * HOUR)])
     session = _session(tmp_path, monkeypatch, {f"{IE_HISTORY}/MSHist012024030120240302/index.dat": daily,
                                                f"{IE_HISTORY}/index.dat": main})
-    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    result = ops.run_browser_history(session, _opts(search_urls=True), lambda m: None)
     rows = list(result.rows)
     first = [r for r in rows if r["database"] == f"{IE_HISTORY}/index.dat"]
     copies = [r for r in rows if r["database"] != f"{IE_HISTORY}/index.dat"]
@@ -842,8 +843,6 @@ def test_many_stale_keyword_rows_of_one_search_give_its_visits_once(tmp_path):
     """The adversarial review of 2026-11-12: N keyword rows of one term, each naming a URL row that holds another
     search, each gave every visit of the term's N own URL rows: N x N events (4 million from a 236 KiB file, 2 GB of
     memory). The visits are given once, with the first such row."""
-    import time
-
     path = tmp_path / "History"
     make_chrome(path)
     con = sqlite3.connect(path)
@@ -856,10 +855,9 @@ def test_many_stale_keyword_rows_of_one_search_give_its_visits_once(tmp_path):
         con.execute("INSERT INTO keyword_search_terms VALUES (2,50,'x','x')")
     con.commit()
     con.close()
-    began = time.monotonic()
-    _, events, _ = _read(path, kinds={"search"})
+    with at_most(2_000_000, browsers):     # a count, not a time: given for every stale row, 2,249,999 events
+        _, events, _ = _read(path, kinds={"search"})
     mine = [e for e in events if e.search_terms == "x"]
-    assert time.monotonic() - began < 20
     assert len([e for e in mine if e.visit_id is not None]) == 1500        # each visit once
     assert len(mine) == 1500 + 1499 and any("given with an earlier row of the same terms" in (e.state or "")
                                             for e in mine)
@@ -1089,9 +1087,9 @@ def test_visits_once_leaves_the_marked_copies_out(tmp_path, monkeypatch):
     MSHist copies) with no switch to see each once. --visits-once leaves the rows marked same_as out, and says how
     many; without it every copy is listed, marked."""
     session = _session(tmp_path, monkeypatch, {WEBCACHE: _webcache()})
-    every = ops.run_browser_history(session, _opts(path=["/users/john"]), lambda m: None)
+    every = ops.run_browser_history(session, _opts(path=["/users/john"], search_urls=True), lambda m: None)
     all_rows = list(every.rows)
-    once = ops.run_browser_history(session, _opts(path=["/users/john"], visits_once=True), lambda m: None)
+    once = ops.run_browser_history(session, _opts(path=["/users/john"], visits_once=True, search_urls=True), lambda m: None)
     rows = list(once.rows)
     assert len(all_rows) - len(rows) == 10 + 15 + 4 and not any(r["same_as"] for r in rows)  # MSHist, Low/Medium, searches
     assert any("visits_once: 29 of them left out" in n for n in once.notes)

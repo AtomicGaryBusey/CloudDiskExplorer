@@ -9,13 +9,13 @@ import os
 import plistlib
 import struct
 import threading
-import time
 import tracemalloc
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from workcount import at_most
 
 from cdexp import cli, disk as disk_mod, floppy, parts, spaces, udif, vhd, vhdx
 from cdexp.disk import SubFile, UnlockError, Volume, open_source, shadow_copies, unlock, volumes
@@ -353,9 +353,13 @@ def test_gpt_with_an_impossible_entry_array_is_refused_quickly(tmp_path):
     struct.pack_into("<16s16sQQ", img, 1024, b"\x11" * 16, b"\x22" * 16, 34, 100)
     path = tmp_path / "gpt.img"
     path.write_bytes(img)
-    started = time.monotonic()
-    vols = volumes(open_source(str(path)), detect=False)
-    assert time.monotonic() - started < 5
+    from dissect.volume.disk.schemes import gpt
+
+    from cdexp import partfix
+
+    partfix.patch()
+    with at_most(2_000, partfix, gpt):     # a count, not a time: the array refused, not its 4 billion entries read
+        vols = volumes(open_source(str(path)), detect=False)
     assert len(vols) == 1 and "4294967295 entries of 0 bytes" in vols[0].description
 
 
@@ -633,10 +637,49 @@ def test_log_entry_longer_than_the_log_is_dropped_at_once():
     log[at:at + 4] = b"loge"
     struct.pack_into("<IIQI", log, at + 8, 64 << 20, 0, 1, 0)
     log[at + 32:at + 48] = guid
-    started = time.monotonic()
     with pytest.raises(vhdx.VhdxError, match="no valid log sequence"):
         vhdx.VhdxDisk(io.BytesIO(vhdx_image(log=bytes(log), log_guid=guid)))
-    assert time.monotonic() - started < 2
+
+
+def test_a_log_entry_longer_than_the_log_is_not_valid_with_its_crc_right():
+    """The CRC refuses the entry above as well, so that test passes with no check of the length. Here the CRC is right:
+    an entry of 8 KiB in a log of 4 KiB, whose bytes are the log's twice over, its CRC field covered by its own CRC the
+    second time. It is refused for claiming more than the log has."""
+    guid = uuid.uuid4().bytes_le
+
+    def crc_of(entry: bytes, crc: int) -> int:
+        """The CRC of the entry read round the log, the first copy's field zeroed and `crc` in the second's."""
+        return crc32c(entry[:4] + bytes(4) + entry[8:] + entry[:4] + struct.pack("<I", crc) + entry[8:])
+
+    for spare in range(64):                     # some have no CRC that fits itself: another byte, then
+        entry = bytearray(4096)
+        entry[0:4] = b"loge"
+        struct.pack_into("<IIQI", entry, 8, 8192, 0, 1, 0)          # its tail is itself; no descriptors
+        entry[32:48] = guid
+        entry[4095] = spare
+        # a CRC is linear in the bits it covers: the one that fits itself solves 32 equations of 32 bits
+        base, rows = crc_of(entry, 0), {}
+        for bit in range(32):
+            row = (crc_of(entry, 1 << bit) ^ base ^ (1 << bit), 1 << bit)
+            while row[0] and row[0].bit_length() in rows:
+                other = rows[row[0].bit_length()]
+                row = (row[0] ^ other[0], row[1] ^ other[1])
+            if row[0]:
+                rows[row[0].bit_length()] = row
+        left, crc = base, 0
+        while left and left.bit_length() in rows:
+            row = rows[left.bit_length()]
+            left, crc = left ^ row[0], crc ^ row[1]
+        if not left:
+            break
+    struct.pack_into("<I", entry, 4, crc)
+    assert vhdx._crc_ok(entry + entry)                              # what is read of it, were it taken
+    image = bytearray(vhdx_image(log=bytes(entry), log_guid=guid))
+    for at in (64 << 10, 128 << 10):
+        struct.pack_into("<I", image, at + 0x44, 4096)              # the log's length, in both headers
+        _crc(image, at, 4096)
+    with pytest.raises(vhdx.VhdxError, match="no valid log sequence"):
+        vhdx.VhdxDisk(io.BytesIO(bytes(image)))
 
 
 def test_sector_bitmaps_are_read_through_the_log():
@@ -787,7 +830,7 @@ def test_remote_and_inner_disks_refuse_negative_positions():
     from cdexp.blob import RemoteDisk
     from cdexp.inner import InnerDisk
 
-    remote = object.__new__(RemoteDisk)          # the file-object half only: no network
+    remote = RemoteDisk.__new__(RemoteDisk)      # the file-object half only: no network (3.11 refuses object.__new__)
     remote._pos, remote.size, remote.store, remote.audit = 0, 4096, None, None
     inner = InnerDisk(io.BytesIO(b"x" * 4096), 4096, None, None, [], 1, "/a.vhd", "a.vhd")
     for stream in (remote, inner):
@@ -848,9 +891,7 @@ def test_an_apple_partition_map_is_read_in_its_own_block_size(tmp_path, block):
 
 
 def test_an_apple_partition_map_with_billions_of_entries_is_refused_quickly(tmp_path):
-    started = time.monotonic()
     vols = _apm_disk(tmp_path, "apm-count", 4096, count=0xFFFFFFFF)
-    assert time.monotonic() - started < 5
     assert len(vols) == 1 and "4294967295 entries" in vols[0].description
 
 

@@ -26,7 +26,7 @@ from .blob import RemoteError, redact, scrub
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem, encryption_of,
                    find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, open_index, other_kind
+from .index import build_index, open_index, other_kind, recorded_problems
 
 APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
@@ -1421,13 +1421,10 @@ class Session:
 
     @property
     def index_path(self) -> Path:
-        if self.disk.cache_path is not None:
-            base = self.disk.cache_path
-        else:
-            key = hashlib.sha256((_local_identity(self.source) + _chain_identity(self.disk)).encode())
-            base = CACHE / f"local-{key.hexdigest()[:24]}"
-            base.mkdir(parents=True, exist_ok=True)
-        return base / index_file_name(self.volume.label)
+        path = _index_path(self.source, self.disk, self.volume.label)
+        if self.disk.cache_path is None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     @property
     def index(self):
@@ -2597,6 +2594,36 @@ def _place_at(text: str) -> str:
     return text
 
 
+MAX_PROBLEMS_SHOWN = 20             # of an index's problems, in `info` and the API's volume list
+
+
+def _index_path(source, disk, label: str) -> Path:
+    """Where the index of the volume `label` is kept, if there is one; no folder is made."""
+    base = disk.cache_path
+    if base is None:
+        key = hashlib.sha256((_local_identity(source) + _chain_identity(disk)).encode())
+        base = CACHE / f"local-{key.hexdigest()[:24]}"
+    return base / index_file_name(label)
+
+
+def problem_lines(problems: list[str]) -> list[str]:
+    """An index's problems as `info` lists them: the first MAX_PROBLEMS_SHOWN, and how many more there are."""
+    lines = [f"note: {_printable(problem)}" for problem in problems[:MAX_PROBLEMS_SHOWN]]
+    if len(problems) > MAX_PROBLEMS_SHOWN:
+        lines.append(f"and {len(problems) - MAX_PROBLEMS_SHOWN} more notes (`cdexp index` prints them all)")
+    return lines
+
+
+def _say_problems(session) -> None:
+    """One line on stderr when the index has problems, never the problems themselves: a listing read without them
+    can be taken for all the volume held, as the system that wrote it would show it."""
+    count = len(session.index.problems())
+    if count:
+        log(f"note: volume {_printable(session.volume.label)}: {count} problem{'s' if count > 1 else ''} noted when it "
+            f"was indexed, which can bear on what is listed or copied: `cdexp info {_describe(session.disk_name)}` "
+            f"gives {'them' if count > 1 else 'it'}")
+
+
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
@@ -2678,6 +2705,8 @@ def cmd_info(args):
             kind = f"refs {vol.fs.version}"
             where += f"  ({vol.fs.describe()})"
         _out(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
+        for line in problem_lines(recorded_problems(_index_path(session.source, disk, vol.label), vol)):
+            _out(f"      {line}")
     # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:
         try:
@@ -2739,6 +2768,7 @@ def _listed_time(row, key: str, fs_type, zone, mode: str, mac_volume: bool = Fal
 def cmd_ls(args):
     session = Session(args)
     entry = session.entry(args.path)
+    _say_problems(session)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
     slack_note = None
     if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type in SLACK_FS:
@@ -2904,9 +2934,13 @@ def exfat_empty_note(session, entry) -> str | None:
         else f", and the next {size - 32} bytes are zeros"))
 
 
+HOLDER_UNKNOWN = "not known: the disk's source did not answer while the files' locations were read; run it again"
+
+
 def _held_now(session, row, cluster, table=None) -> str | None:
     """FAT and exFAT: the live files whose data is in a deleted entry's clusters now (its first cluster and size, as
-    owner.py places it), or None. `table` is owner.build's, when the caller asks for many (built here otherwise)."""
+    owner.py places it), or None; HOLDER_UNKNOWN when that could not be read. `table` is owner.build's, when the caller
+    asks for many (built here otherwise)."""
     from . import owner
 
     if not isinstance(cluster, int) or cluster < 2:
@@ -2919,6 +2953,8 @@ def _held_now(session, row, cluster, table=None) -> str | None:
         table = table if table is not None else owner.build(session.volume, session.index, log)
         end = start + max(1, -(-(row["size"] or 0) // unit)) * unit
         found, more = owner.overlapping(session.index, table, start, end)
+    except owner.NotBuilt:
+        return HOLDER_UNKNOWN
     except Exception:
         return None
     live = []
@@ -2957,6 +2993,8 @@ def reused_note(session, row) -> str | None:
     if "in use again" not in str(state.get("contents") or ""):
         return None
     held = _held_now(session, row, state.get("cluster"))
+    if held == HOLDER_UNKNOWN:
+        return f"its clusters are in use again, by which file is {held}"
     return (f"its clusters are held now by {held}" if held else
             "its clusters are in use again by data no indexed file holds (an orphaned directory's file, or metadata)")
 
@@ -3482,6 +3520,7 @@ def cmd_find(args):
     if times and session.volume.fs_type in ("fat", "exfat"):
         log("note: FAT times (and exFAT times recorded without an offset) are the writer's local time, compared here "
             "as if UTC")
+    _say_problems(session)
     keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
@@ -3489,6 +3528,14 @@ def cmd_find(args):
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
     for name in args.with_ or []:
         found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
+    wanted_type = None
+    if getattr(args, "type", None):
+        from . import filetype
+
+        try:
+            wanted_type = filetype.wanted_types(args.type)
+        except ValueError as exc:
+            raise SystemExit(f"--type: {exc}")
     if args.utc_offset is not None:
         try:
             wanted = offset_filter(parse_utc_offset(args.utc_offset))
@@ -3499,7 +3546,16 @@ def cmd_find(args):
         wanted_mode = mode_filter(args.mode, session.volume.fs_type)
         found = [item for item in found if item[2] is None and wanted_mode(item[1])]
     kinds = {}
-    if getattr(args, "type_mismatch", False):
+    if wanted_type is not None:
+        # last of the filters that drop rows, as it reads each candidate's first bytes
+        found = sorted((item for item in found if item[2] is None), key=lambda item: item[0])
+        typed, counts = files.by_type(session.volume, [item[1] for item in found], wanted_type)
+        if getattr(args, "type_mismatch", False):
+            typed = {at: kind for at, kind in typed.items() if kind["type_mismatch"]}
+        kinds = {id(found[at]): kind for at, kind in typed.items()}
+        found = [found[at] for at in typed]
+        log("note: " + files.by_type_note(counts))
+    elif getattr(args, "type_mismatch", False):
         # Reads each candidate's first bytes: after every other filter, so as few files as possible are read
         for item in found:
             if item[2] is None and item[1]["kind"] == "file":
@@ -3799,6 +3855,7 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             if was:
                 lines.append("  in the backup:    " + _printable(", ".join(f"{k} {v}" for k, v in was.items())))
         lines += [f"  note:             {_printable(n)}" for n in user.get("notes", [])]
+        lines += _account_log_lines(user)
     lines.append(f"groups:          {len(finding['groups'])}")
     backup = finding.get("backup")
     if backup:
@@ -3809,13 +3866,47 @@ def linux_accounts_lines(finding: dict) -> list[str]:
             lines.append(f"  removed:          {user['uid'] if user['uid'] is not None else '?'}: "
                          f"{_printable(user['name'])}, home {_printable(user['home'] or '-')}, shell "
                          f"{_printable(user['shell'] or '-')}")
+            lines += _account_log_lines(user)
         for change in backup["group_changes"]:
             what = change["change"] if change["change"] != "changed" else ", ".join(filter(None, [
                 ("joined " + ", ".join(change["joined"])) if change["joined"] else None,
                 ("left " + ", ".join(change["left"])) if change["left"] else None,
                 f"gid was {change['gid_was']}" if "gid_was" in change else None]))
             lines.append(f"  group {_printable(change['group'])}: {_printable(what)}")
-    lines += [f"note:            {_printable(n)}" for n in finding["notes"]]
+            lines += _account_log_lines(change)
+    logs = finding.get("account_logs") or {}
+    for said in logs.get("files") or []:
+        lines.append(f"log:             {_printable(said['path'])}: {said['lines']} lines, {said['events']} of account "
+                     f"tools, {said['first'] or '?'} to {said['last'] or '?'}")
+    for gone in logs.get("log_only") or []:
+        lines.append(f"only in logs:    {gone['kind']} {_printable(gone['name'])} (not in passwd or group now)")
+        lines += _account_log_lines(gone)
+    lines += [f"note:            {_printable(n)}" for n in finding["notes"] + (logs.get("notes") or [])]
+    return lines
+
+
+ACCOUNT_LOG_SHOWN = 8       # log lines shown for one account as text; --json has all that were linked
+
+
+def _account_log_lines(target: dict) -> list[str]:
+    """An account's (or group's) linked log lines as text: the first and the newest, when there are many."""
+    found = target.get("log_lines") or []
+    head = ACCOUNT_LOG_SHOWN // 2
+    left = target.get("log_lines_left_out", 0) + max(0, len(found) - ACCOUNT_LOG_SHOWN)
+    if len(found) > ACCOUNT_LOG_SHOWN:
+        found = found[:head] + found[-head:]
+    lines = []
+    for e in found:
+        said = ", ".join(f"{k} {e[k]}" for k in ("uid", "gid", "home", "shell", "by") if e.get(k) is not None)
+        if e.get("groups"):
+            said = ", ".join(filter(None, [said, "group " + ", ".join(e["groups"])]))
+        lines.append(f"  log:              {_printable(e['file'])}:{e['line']}  {e['time'] or e['time_local'] or '?'}  "
+                     f"{_printable(e['program'])}: {_printable(e['action'])}"
+                     + (f" ({_printable(said)})" if said else "") + f"  [{_printable(e['basis'])}]")
+    if left:
+        lines.append(f"  log:              {left} more line(s) between (--json lists up to 50)")
+    if target.get("log_note"):
+        lines.append(f"  log note:         {_printable(target['log_note'])}")
     return lines
 
 
@@ -5245,7 +5336,10 @@ def cmd_reg(args):
     except registry.HiveError as exc:
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:
-        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(args.key)}")
+        parts = getattr(args, "segments", None) or registry.path_parts(args.key or "")
+        lost = registry.lost_beside(hive, parts)
+        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(chr(92).join(parts))}"
+                         + (f" ({_printable(lost)})" if lost else ""))
     replayed.notes[:0] = log_notes
     if used:
         replayed.notes.append("logs read: " + "; ".join(f"{_printable(u['path'])} (ref {u['ref']}"
@@ -5278,7 +5372,12 @@ def cmd_reg(args):
         for value in key["values"]:
             data = value.get("data", value.get("error"))
             shown = _printable(json.dumps(data, ensure_ascii=False) if not isinstance(data, str) else data)
-            print(f"  {value['type']:<14} {_printable(value['name'] or '(default)')} = {shown[:400]}"
+            named = not value.get("default") and value["name"].lower() == "(default)"
+            print(f"  {value['type']:<14} {_printable(value['name'])} = {shown[:400]}"
+                  + (f" ... ({len(shown)} characters; --json has all)" if len(shown) > 400 else "")
+                  + ("  (a value of that name, not the key's default)" if named else "")
+                  + (f"  ({'; '.join(filter(None, (_printable(value.get('note') or ''), 'data_hex' in value and '--json has the bytes')))})"
+                     if "note" in value or "data_hex" in value else "")
                   + (f"  (Java name: {_printable(value['java_name'])})" if "java_name" in value else "")
                   + (f"  (Java value: {_printable(value['java_data'])[:400]})" if "java_data" in value else "")
                   + ("  (case duplicate)" if value.get("case_duplicate") else ""))
@@ -5370,9 +5469,14 @@ def cmd_cat(args):
         whole = attribute.seek(0, 2)
         getattr(attribute, "close", lambda: None)()
     start, length = _cat_range(args, whole)
+    from . import onlyzeros
+
+    zeros = onlyzeros.of_entry(session.volume, entry, ads) if (start, length) == (0, None) and attr_type is None and \
+        not args.raw and not args.before_recall else None
     try:
-        for data in files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type,
-                                 raw=args.raw, before_recall=args.before_recall, start=start, length=length):
+        chunks = files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type, raw=args.raw,
+                              before_recall=args.before_recall, start=start, length=length)
+        for data in onlyzeros.passing(chunks, zeros):
             out.write(data)
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
@@ -5382,14 +5486,15 @@ def cmd_cat(args):
             raise SystemExit(f"cdexp cat: error: {type(exc).__name__}: {exc}; {note}") from None
         raise
     out.flush()
-    _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute")
+    _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute",
+                  zeros)
     log(str(session.disk.stats))
     session.close()
 
 
-def _log_recovery(session, entry, ads: str, variant: str = "") -> None:
+def _log_recovery(session, entry, ads: str, variant: str = "", zeros=None) -> None:
     """cat's line on stderr when what it wrote of a deleted file may be a later file's (files.deleted_clusters)."""
-    said = files.recovery_said(files.deleted_clusters(session.volume, entry, ads, variant), "output")
+    said = files.recovery_said(files.deleted_clusters(session.volume, entry, ads, variant), "output", zeros)
     if said:
         log(f"  note: {_printable(entry['path'])}: {said}")
 
@@ -5578,8 +5683,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if private.keeps_access_lists(files.io_path(out_dir)) is False:
         log(f"warning: {_printable(str(out_dir))} is on a volume without access lists (FAT or exFAT?): the exported "
             "files are readable by every user of this computer")
+    _say_problems(session)
     manifest_path = out_dir / "cdexp-manifest.csv"
-    manifest, write_row = files.open_manifest(manifest_path)
+    manifest, write_row = files.open_manifest(manifest_path, problems=session.index.problems())
 
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
@@ -5642,7 +5748,8 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                          result["sha256"], entry["deleted"], *times,
                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(destination), entry["ref"],
                          note, "; ".join(filter(None, [*renamed, result.get("notes", "")]))],
-                  sha384=result.get("sha384"), recovery=files.deleted_clusters(session.volume, entry, stream))
+                  sha384=result.get("sha384"), recovery=files.deleted_clusters(session.volume, entry, stream),
+                  zeros=result.get("zeros"))
         if result.get("notes"):
             log(f"  note: {_printable(shown)}: {_printable(result['notes'])}")
         try:
@@ -7838,6 +7945,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "
                         "a picture named .txt); reads the first bytes of each candidate")
+    p.add_argument("--type", action="append", metavar="WHAT",
+                   help="only files whose contents are of this type, whatever their extension (repeatable, commas "
+                        "between several): image, audio, video, archive, zip-based, ole, office, document, executable, "
+                        "database, capture, text, jpeg, png, pdf, zip, word, excel ..., or a type as cdexp names it; "
+                        "reads the first bytes of each file the other filters leave, and says how many")
     p.add_argument("--mode", metavar="BITS",
                    help="Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): only "
                         "entries with every one of these mode bits, by word (setuid, setgid, sticky, world-writable) "
@@ -8196,7 +8308,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "first bytes of every file there")
     p.add_argument("--recovered", action="store_true",
                    help="also read the documents the volume's recovery finds from their data runs: fat-orphans on "
-                        "FAT and exFAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
+                        "FAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
     p.add_argument("--preview", type=int, metavar="N",
                    help="characters of each document's text in text_preview (default 300, at most 65536)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
@@ -8694,9 +8806,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says "
                                                    "otherwise)")
     p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
-    p.add_argument("--search-once", action="store_true", help="one search row per terms in each database, at the "
-                                                              "first time, with times_seen and last_time, instead of "
-                                                              "one per page load of the results")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--search-urls", action="store_true",
+                       help="one search row per visit of a search's URL (address bar, results page, further pages, "
+                            "reloads), instead of one per search made: the same terms, engine and browser profile, each "
+                            "visit within 30 minutes of the one before")
+    group.add_argument("--search-once", action="store_true",
+                       help="one search row per terms in each database, however far apart, at the first time, with "
+                            "times_seen and last_time")
     p.add_argument("--visits-once", action="store_true",
                    help="each Internet Explorer visit once: the copies its daily and weekly MSHist files or containers "
                         "keep of a visit listed first (same_as) are left out, and counted in a note")

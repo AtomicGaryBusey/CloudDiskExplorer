@@ -151,7 +151,6 @@ def test_one_parent_is_opened_per_level(chain, monkeypatch):
 def test_a_snapshots_ranges_are_intersected_in_one_pass():
     """Automated security review: the parent's ranges and the child's unwritten blocks were intersected with a nested
     loop, quadratic in their number (millions of blocks are allowed)."""
-    import time
     from array import array
 
     from cdexp.seeking import intersect_ranges
@@ -162,12 +161,27 @@ def test_a_snapshots_ranges_are_intersected_in_one_pass():
     class Parent:
         allocated = [(i * 512, i * 512 + 256) for i in range(n)]
 
+    # what is read of the two lists is counted, not the seconds: each gone through once, not one for every other
+    class Ranges(list):
+        read = 0
+
+        def __getitem__(self, at):
+            self.read += 1
+            assert self.read <= 8 * len(self), "a range is looked at again for each of the others"
+            return super().__getitem__(at)
+
+        def __iter__(self):
+            self.read += len(self)
+            assert self.read <= 8 * len(self), "a list is gone through again for each of the others"
+            return super().__iter__()
+
+    a = Ranges((i * 512, i * 512 + 256) for i in range(n))
+    b = Ranges((i * 512, i * 512 + 512) for i in range(n))
+    assert len(intersect_ranges(a, b)) == n and a.read and b.read
     disk = object.__new__(vdi.VdiDisk)
     disk.block, disk.size, disk.parent = 512, n * 512, Parent()
     disk.map = array("I", [vdi.FREE if i % 2 else i for i in range(n)])
-    began = time.monotonic()
     ranges = disk.allocated_ranges()
-    assert time.monotonic() - began < 10
     # each even block the child's own, each odd one the parent's first 256 bytes: joined, n / 2 ranges
     assert ranges[:2] == [(0, 768), (1024, 1792)] and len(ranges) == n // 2
 

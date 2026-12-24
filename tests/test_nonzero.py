@@ -8,6 +8,7 @@ import json
 import time
 
 import pytest
+from workcount import at_most
 
 from cdexp import cli, nonzero
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
@@ -63,9 +64,10 @@ def test_options_are_checked_and_zeros_are_fast():
                 dict(start=1 << 30)):
         with pytest.raises(ValueError):
             _scan(bytes(1 << 20), **bad)
-    began = time.monotonic()
-    _scan(bytes(256 << 20))
-    assert time.monotonic() - began < 10
+    # a piece that is all zeros is passed over whole: looked at block by block it is 65,536 blocks. A count, not a
+    # time: that took 0.3 s here, far inside the 10 seconds this was
+    with at_most(5_000, nonzero):
+        _scan(bytes(256 << 20))
 
 
 def test_the_command_and_the_job_on_a_volume(env, tmp_path, capsys, server):  # noqa: F811

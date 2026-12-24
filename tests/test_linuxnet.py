@@ -95,6 +95,7 @@ def test_keys_are_never_kept_and_big_files_are_read_in_part(tmp_path, monkeypatc
     assert asked == [((5 << 30) - linuxnet.MAX_FILE, linuxnet.MAX_FILE)] and "only the last" in notes[0]
     import time
 
+    # a clock: backtracking is inside one call. The pattern takes milliseconds; the one it replaced, over 100 s
     began = time.monotonic()
     hostile = 'ATTR{address}=="00:11:22:33:44:55"' * 20000            # no NAME: one long line, skipped
     assert not linuxnet.UDEV_NAME.search(hostile) and time.monotonic() - began < 2

@@ -26,6 +26,13 @@ def test_capped_keeps_the_first_and_counts_the_rest():
     assert bounded.Capped(5).said() == ""
 
 
+def test_a_table_keeps_its_first_keys_and_says_when_it_is_full():
+    table = bounded.Table(2)
+    assert table.put("a", 1) and table.put("b", 2) and table.put("a", 3) and not table.full
+    assert not table.put("c", 4) and table.full and table == {"a": 3, "b": 2}
+    assert not bounded.Table(2).put("a", 1, others=2)
+
+
 def test_distinct_counts_values_not_sightings():
     ports = bounded.Distinct(2)
     for port in ("5000", "5000", "5001", "5001", "5002"):

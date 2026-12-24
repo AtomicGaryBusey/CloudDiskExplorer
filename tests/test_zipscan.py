@@ -7,11 +7,11 @@ The archives are built here with Python's zipfile, then cut, edited or embedded 
 import io
 import json
 import struct
-import time
 import types
 import zipfile
 
 import pytest
+from workcount import Bytes, at_most
 
 from cdexp import cli, files, ops, zipscan
 from cdexp.index import Index
@@ -204,14 +204,18 @@ def test_hostile_inputs_finish_fast_and_never_raise():
     overlapping = b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 0, 0, 0, 0, 0, 0, 0, 0xFFFF, 0xFFFF) + b"\0\0"
     cases.append(overlapping * 20_000)
     cases.append(b"PK\x07\x08" * 1000)
+    # streamed members, each of which looks for the signature after its data: in one list, not a search of the whole
+    streamed = b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 8, 0, 0, 0x21, 0, 0, 0, 1, 0) + b"a"
+    cases.append(streamed * 2000 + b"PK\x07\x08" * 20_000)
     cases.append(b"PK\x03\x04" * (10 * 1024 * 1024 // 4))           # 10 MB of local header signatures
     cases.append(b"PK\x01\x02" * (1024 * 1024 // 4))
     cases.append(bytes(range(256)) * 4096)
     for data in cases:
-        began = time.monotonic()
-        result = zipscan.scan(data)
-        out = list(zipscan.rows(result))
-        assert time.monotonic() - began < 15, data[:16]
+        # counts, not times, for each case: the lines run, and the bytes searched or copied (which are one line). A
+        # name of up to 1 KiB is given for each header, and one case has a header every 32 bytes: 32 times its size
+        with at_most(25_000_000, zipscan):
+            result = zipscan.scan(Bytes(data, times=40))
+            out = list(zipscan.rows(result))
         assert len(result.members) + len(result.ends) <= zipscan.MAX_MEMBERS
         json.dumps(out)
     flood = zipscan.scan(cases[-3])
@@ -253,6 +257,18 @@ def test_the_command_over_a_file_and_the_disk(tmp_path, monkeypatch):
     assert [r["offset"] for r in in_volume.rows if r["record"] == "both"] == [4096, 4096 + 39]
     assert any("(the volume starts at disk byte 2048: subtract it for the volume's offset; volume offset 2048 was "
                "asked for)" in n for n in in_volume.notes)
+    # what each offset is counted from, on every row; a volume scan counts them from the volume's start too
+    again = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="2048", length=None, disk_offset=None),
+                            lambda m: None)
+    both = [r for r in again.rows if r["record"] == "both"]
+    assert {r["offset_base"] for r in both} == {"disk"} and again.summary["offsets_from"] == "disk"
+    for r in both:
+        assert [r[f"volume_{k}"] for k in ("offset", "data_offset", "central_offset")] == \
+            [r[k] - 2048 for k in ("offset", "data_offset", "central_offset")]
+    assert {(r["offset_base"], r["volume_offset"]) for r in found} == {("file", None)}
+    on_disk = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset=None, length=None, disk_offset="4096"),
+                              lambda m: None)
+    assert {(r["offset_base"], r["volume_offset"]) for r in on_disk.rows} == {("disk", None)}
     session.volume = types.SimpleNamespace(fs_type="ntfs", label="0", is_contiguous=False, offset=None, size=10)
     with pytest.raises(SystemExit, match="does not lie in one piece"):
         ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="0", length=None, disk_offset=None),
@@ -286,16 +302,19 @@ def test_the_parser_gui_kind_and_feature():
             analysis.Analyses._options("zipscan", bad)
 
 
-def test_streamed_members_share_one_signature_search():
+def test_streamed_members_share_one_signature_search(monkeypatch):
     """Many streamed members before a long run of descriptor signatures: each looks the next signature up in one
     list built once per scan, rather than searching the bytes again (security review)."""
-    import time
 
     member = (b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 8, 0, 0, 0x21, 0, 0, 0, 1, 0) + b"a")
-    data = member * 20_000 + b"PK\x07\x08" * 200_000
-    began = time.monotonic()
-    found = zipscan.scan(data)
-    assert time.monotonic() - began < 10 and found.notes is not None
+    made: list = []                 # signature lists built: one a scan, not a search again for each member
+    ends = zipscan._end_signatures
+    monkeypatch.setattr(zipscan, "_end_signatures", lambda data: made.append(1) or ends(data))
+    zipscan.scan(member * 20 + b"PK\x07\x08" * 200)      # a small one first: a search per member fails here at once
+    assert len(made) == 1
+    made.clear()
+    found = zipscan.scan(Bytes(member * 20_000 + b"PK\x07\x08" * 200_000))     # nor any other search for each
+    assert len(made) == 1 and found.notes is not None
 
 
 def test_a_central_entry_without_sizes_is_compared_safely():
@@ -353,6 +372,15 @@ def test_the_scan_cap_is_said_before_the_read_and_names_the_next_offset(monkeypa
     # a little before the scan's end, so a record lying across it is whole in the next scan
     assert result.summary["next_offset"] == 1536 - 64 and result.summary["bytes"] == 1024
     assert any("scan on from the summary's next_offset" in n for n in result.notes)
+    assert (result.summary["offsets_from"], result.summary["next_offset_from"]) == ("disk", "disk")
+    assert "next_volume_offset" not in result.summary
+    # of the volume: next_offset is the disk's, and --offset takes the volume's, given beside it
+    session.volume = types.SimpleNamespace(is_contiguous=True, offset=256, size=3000)
+    result = ops.run_zipscan(session, types.SimpleNamespace(path=None, offset="256", length=None, disk_offset=None),
+                             lambda m: None)
+    list(result.rows)
+    assert (result.summary["next_offset"], result.summary["next_volume_offset"]) == (1536 - 64, 1536 - 64 - 256)
+    assert any("scan on with --offset 1216, or --disk-offset 1472" in n for n in result.notes)
 
 
 def test_the_gui_says_which_of_path_and_disk_offset_is_wrong():
@@ -374,10 +402,9 @@ def test_many_locators_are_checked_in_linear_time():
     locator = b"PK\x06\x07" + struct.pack("<IQI", 7, 0x7FFF_0000_0000, 0)
     z64 = b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 1000, 45, 45, 0, 0, 0, 0, 0, 0)    # ending at no locator
     data = (locator + z64) * 40_000
-    began = time.monotonic()
-    found = [r for r in _rows(data) if r["record"] == "zip64-locator"]
+    with at_most(16_000_000, zipscan):       # a count, not a time: every end record looked at for every locator is 1.6e9
+        found = [r for r in _rows(data) if r["record"] == "zip64-locator"]
     assert len(found) == 40_000 and all(r["implausible"] for r in found)
-    assert time.monotonic() - began < 10
 
 
 def test_a_real_end_record_of_a_partial_archive_is_not_called_implausible():
@@ -422,3 +449,15 @@ def test_a_central_entry_far_away_confirms_no_end_record():
     fake = b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 3, 3, 0x7654321, 0x9000_0000, 0)
     ends = [r for r in _rows(real + bytes(1 << 20) + fake) if r["record"] == "eocd"]
     assert ends[0]["implausible"] is None and ends[1]["implausible"].startswith("not confirmed")
+
+
+def test_the_positions_in_notes_are_counted_as_the_rows_are():
+    """A note's "descriptor at N" was the position in the bytes scanned, beside rows counted from the file or disk."""
+    data = _streamed()
+    base = 1_000_000
+    rows = list(zipscan.rows(zipscan.scan(data, base), base, "disk"))
+    said = [r["note"] for r in rows if r["note"] and "descriptor at " in r["note"]]
+    ends = [r["data_offset"] + r["compressed_size"] for r in rows if r["record"] == "both"]
+    assert [int(n.split("descriptor at ")[1].split(";")[0]) for n in said] == ends and len(ends) == 2
+    lone = list(zipscan.rows(zipscan.scan(data[data.index(b"PK\x01\x02"):], base), base))
+    assert "local header offset 0 from the archive's start" in lone[0]["note"]

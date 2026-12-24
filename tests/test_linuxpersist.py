@@ -219,8 +219,12 @@ def test_a_file_of_newlines_is_read_in_linear_time(tmp_path, monkeypatch):
     import time
 
     ix = _volume(tmp_path, monkeypatch)
-    monkeypatch.setitem(CONTENTS, "/etc/init/cron.conf", b"\n" * ((1 << 20) - 64) + b"exec cron\n")
-    ix.db.execute("UPDATE entries SET size = ? WHERE path = '/etc/init/cron.conf'", ((1 << 20) - 1,))
+    # a line that is not exec comes before it: with exec first, the old pattern matched from the first line and was
+    # as quick as the reading now, so this passed with it back. 200,000 newlines: it takes about a minute over them
+    text = b"\n" * 200_000 + b"true\nexec cron\n"
+    monkeypatch.setitem(CONTENTS, "/etc/init/cron.conf", text)
+    ix.db.execute("UPDATE entries SET size = ? WHERE path = '/etc/init/cron.conf'", (len(text),))
+    # a clock: what a regular expression tries is inside one call. Reading it now takes well under a second
     began = time.monotonic()
     rows, _, _ = linuxpersist.find(None, None, ix)
     assert time.monotonic() - began < 5
@@ -365,11 +369,18 @@ def test_the_commit_reviews_bypasses_of_the_shell_and_pam_checks(tmp_path, monke
     assert "climbs out of" in pam["/etc/pam.d/login:1"] and "relative" in pam["/etc/pam.d/login:2"]
     assert "whatever is typed" in pam["/etc/pam.d/login:3"] and "whatever is typed" in pam["/etc/pam.d/login:4"]
     assert pam["/etc/pam.d/other:1"].startswith("runs a program")                 # read through its link
+    # no backtracking on a long line. Many separators and no command to the end: the pattern once used for a command
+    # put in the background scanned on from each of them, 0.2 to 0.7 s a line (the two lines tried before matched or
+    # failed at once, and passed with that pattern back). A clock, since the work is inside one search; all of this
+    # takes about 0.1 s now, and about 15 s with that pattern
+    long = [(unit * linuxpersist.MAX_LINE)[:linuxpersist.MAX_LINE - 2] + " x" for unit in ("; ", ";a& ", "|a&", "& ")]
+    long.append(("x " * linuxpersist.MAX_LINE)[:linuxpersist.MAX_LINE])
     started = time.monotonic()
-    for meaning_test, _ in linuxpersist.SHELL_NOTABLE:
-        meaning_test.search(("x " * 4000)[:linuxpersist.MAX_LINE])
-        meaning_test.search(("a&" * 4000)[:linuxpersist.MAX_LINE])
-    assert time.monotonic() - started < 1.0                                       # no backtracking on a long line
+    for _ in range(8):
+        for meaning_test, _meaning in linuxpersist.SHELL_NOTABLE:
+            for line in long:
+                meaning_test.search(line)
+    assert time.monotonic() - started < 3
 
 
 def test_the_second_reviews_bypasses_of_the_shell_and_pam_checks():

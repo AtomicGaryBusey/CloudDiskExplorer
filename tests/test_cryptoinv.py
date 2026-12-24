@@ -10,6 +10,7 @@ import types
 from pathlib import Path
 
 import pytest
+from workcount import Bytes
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
@@ -134,27 +135,45 @@ def test_the_analysis_counts_by_class(tmp_path, monkeypatch, contents):
     assert any("fixed table of 2026-12-11" in n for n in result.notes)
 
 
-def test_pem_blocks_are_read_in_one_pass_and_a_hostile_file_costs_little():
+def test_pem_blocks_are_read_in_one_pass_and_a_hostile_file_costs_little(monkeypatch):
     """The commit review of 5e44bcd9: a backtracking PEM pattern took quadratic time on a file of BEGIN lines with no
     END. The blocks are now found in one pass; such a file reads at once and yields nothing."""
-    import time
 
     two = b"x-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nREVG\n-----END PRIVATE KEY-----"
     assert [(label, body.strip()) for label, body in cryptoinv.pem_blocks(two)] == [("CERTIFICATE", b"QUJD"),
                                                                                      ("PRIVATE KEY", b"REVG")]
+    # the passes over the file are counted, not the seconds: the ENDs are all found in one, not once for each BEGIN;
+    # and the bytes searched or copied some other way
+    class Passes:
+        def __init__(self, pattern):
+            self.pattern, self.made = pattern, 0
+
+        def finditer(self, *args):
+            self.made += 1
+            assert self.made <= self.most, "the file is searched again for each block"
+            return self.pattern.finditer(*args)
+
+    ends, begins = Passes(cryptoinv.END), Passes(cryptoinv.BEGIN)
+    monkeypatch.setattr(cryptoinv, "END", ends)
+    monkeypatch.setattr(cryptoinv, "BEGIN", begins)
+
+    def read(data, problems=None):
+        ends.made, begins.made, ends.most, begins.most = 0, 0, 1, 2
+        found = cryptoinv.pem_blocks(Bytes(data, times=2), problems)
+        assert (ends.made, begins.made) == (1, 2)
+        return found
+
     hostile = b"-----BEGIN CERTIFICATE-----\n" * 140_000              # about 4 MB, no END anywhere
-    started = time.perf_counter()
-    assert cryptoinv.pem_blocks(hostile) == []
-    assert time.perf_counter() - started < 2
+    assert read(hostile) == []
     # the review of a3d83301: an unterminated block first must not hide the real ones after it; it is said
     problems: list = []
     hidden = b"-----BEGIN RSA PRIVATE KEY-----\nno end here\n" + two
-    assert [label for label, _ in cryptoinv.pem_blocks(hidden, problems)] == ["CERTIFICATE", "PRIVATE KEY"]
+    assert [label for label, _ in read(hidden, problems)] == ["CERTIFICATE", "PRIVATE KEY"]
     assert problems == ["a PEM RSA PRIVATE KEY block at byte 0 has no END within 1048576 bytes: skipped"]
     many = b"-----BEGIN X-----\n" * 50_000 + two        # many unterminated, then real ones: linear, and all read
-    started = time.perf_counter()
-    found = cryptoinv.pem_blocks(many, problems := [])
-    assert [label for label, _ in found] == ["CERTIFICATE", "PRIVATE KEY"] and time.perf_counter() - started < 2
+    found = read(many, problems := [])
+    assert [label for label, _ in found] == ["CERTIFICATE", "PRIVATE KEY"]
+    monkeypatch.undo()                  # the passes are counted up to here
     assert problems[-1] == "50000 PEM blocks with no END in all: skipped"
     # the review of a48009d2: an unterminated BEGIN of the same label just before a real block swallowed it
     swallowed = b"-----BEGIN CERTIFICATE-----\ngarbage\n" + two

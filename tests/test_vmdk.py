@@ -122,9 +122,17 @@ def test_crafted_descriptors_and_directories_stay_cheap():
     line = b"a" + b" " * 60_000 + b"=" + b" " * 60_000 + b'"x'                    # no closing quote
     at = header["desc_off"] * 512
     sparse[at:at + header["desc_size"] * 512] = line[:header["desc_size"] * 512].ljust(header["desc_size"] * 512, b"\0")
-    start = time.perf_counter()
     image = vmdk.VmdkDisk(io.BytesIO(bytes(sparse)))
-    assert time.perf_counter() - start < 1 and image.descriptor == {}
+    assert image.descriptor == {}
+    # the line above is cut off before its "=" by the descriptor's size, and any pattern fails on it at once. This one
+    # fits: the regex the settings were once read with takes about 7 s to give up on it (cubic in the spaces), the
+    # reading now none. A clock, since backtracking is inside one match
+    line = b"a=" + b" " * 2_000 + b'x"y'
+    again = bytearray(sparse)
+    again[at:at + header["desc_size"] * 512] = line.ljust(header["desc_size"] * 512, b"\0")
+    start = time.perf_counter()
+    vmdk.VmdkDisk(io.BytesIO(bytes(again)))
+    assert time.perf_counter() - start < 2
     one = image.gd[0]
     for i in range(len(image.gd)):
         image.gd[i] = one                                                        # every entry names table 0

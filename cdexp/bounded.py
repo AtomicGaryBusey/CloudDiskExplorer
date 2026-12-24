@@ -92,6 +92,22 @@ class Distinct:
         return sep.join(show(value) for value in self.values) + self.more()
 
 
+class Table(dict):
+    """A mapping of at most `limit` keys: `put` sets a value, or is False (and `full` True) where a new key has no
+    room, `others` counting what shares the limit."""
+
+    def __init__(self, limit: int):
+        super().__init__()
+        self.limit, self.full = limit, False
+
+    def put(self, key, value, others: int = 0) -> bool:
+        if key not in self and len(self) + others >= self.limit:
+            self.full = True
+            return False
+        self[key] = value
+        return True
+
+
 def short(text: str, most: int = 2000) -> str:
     """`text`, or its start and end when it is longer than `most`: a note that names a path thousands long."""
     return text if len(text) <= most else f"{text[:most // 2]} [...] {text[-(most // 2):]}"

@@ -144,9 +144,13 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     cut: list[str] = []         # copies of files whose archive is cut short inside them: kept, but not whole files
     from .state import _not_pinned
 
+    with state.index_lock:
+        index = state.get_index()
+        problems = [scrub(problem) for problem in index.problems()] if index is not None else []
     # how THIS disk's sources read, not every source the GUI has opened (the review of F2's note, 2026-12-04)
     manifest, write_row = files.open_manifest(manifest_path, anchor,
-                                              sources=lambda: _not_pinned(disk_state.source, disk_state.disk))
+                                              sources=lambda: _not_pinned(disk_state.source, disk_state.disk),
+                                              problems=problems)
     with state.fs_lock:
         fs_type = state.open_volume().fs_type
     zone = state.zone()         # FAT's times are its writer's wall clock (manifest_times)
@@ -216,7 +220,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(destination),
                              entry["ref"], command,
                              "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))],
-                      sha384=result.get("sha384"), recovery=recovery)
+                      sha384=result.get("sha384"), recovery=recovery, zeros=result.get("zeros"))
             if stream:
                 manifest.flush()
                 continue
