@@ -28,6 +28,7 @@ import re
 import json
 import mmap
 import os
+import stat
 import sys
 import threading
 import time
@@ -404,35 +405,63 @@ def not_pinned_lines() -> list[str]:
     return out
 
 
+# What the files opened for the disk being opened are versions of (sources_noted), or None: no disk is being opened
+_NOTED: contextvars.ContextVar[list | None] = contextvars.ContextVar("cdexp_sources", default=None)
+
+
+@contextlib.contextmanager
+def sources_noted():
+    """Notes every file opened in it, each as its version (note_source): where a disk is opened (cli.open_any), which keeps
+    the list as `cdexp_sources`. Noted by what opens a file, and not looked for afterwards in the disk's readers: one that
+    kept its files in another way, or closed one it had read, was passed over. One in another notes for both."""
+    around, noted = _NOTED.get(), []
+    token = _NOTED.set(noted)
+    try:
+        yield noted
+    finally:
+        _NOTED.reset(token)
+        if around is not None:
+            around.extend(noted)
+
+
+def note_source(version) -> None:
+    """A file opened for a disk: what tells this version of it from another, None where nothing does, or a function that
+    gives either (asked once the version of the disk is wanted). LocalDisk and RemoteDisk say theirs themselves; a reader
+    that opens a file in another way calls this."""
+    noted = _NOTED.get()
+    if noted is not None:
+        noted.append(version)
+
+
+def local_version(path, found: os.stat_result) -> str | None:
+    """A local file as it was opened: its path, size and time. A device has no time that says what was written to it."""
+    return f"{os.path.abspath(path)}|{found.st_size}|{found.st_mtime_ns}" if stat.S_ISREG(found.st_mode) else None
+
+
 def source_version(disk) -> str | None:
-    """The version of what an opened disk reads from, to compare with another time's: a strong ETag's (or a snapshot's), or
-    a local file's size and time. None where it cannot be told: a source without a strong version marker, or readers that
-    are not found."""
-    found = readers_under(disk, every=True)
-    said = []
-    for reader in found:
-        if isinstance(reader, LocalDisk):
-            stat = os.fstat(reader.fileno())
-            said.append(f"{os.path.abspath(reader.name)}|{stat.st_size}|{stat.st_mtime_ns}")
-        elif getattr(reader, "version", STRONG) == STRONG:
-            said.append(reader.identity)
-        else:
-            return None
-    return hashlib.sha256("\n".join(sorted(said)).encode()).hexdigest()[:24] if said else None
+    """The version of what an opened disk reads from, to compare with another time's: of every file opened for it, a strong
+    ETag's (or a snapshot's) or a local file's size and time, as it was when it was opened. None where it cannot be told: a
+    source without a strong version marker, or a disk opened in another way than cli.open_any."""
+    noted = getattr(disk, "cdexp_sources", None)
+    if noted is None:
+        noted = [disk.opened_version] if isinstance(disk, (LocalDisk, RemoteDisk)) else []
+    said = {one() if callable(one) else one for one in noted}
+    if not said or None in said:
+        return None
+    return hashlib.sha256("\n".join(sorted(said)).encode("utf-8", "surrogateescape")).hexdigest()[:24]
 
 
-def readers_under(disk, every: bool = False) -> list:
+def readers_under(disk) -> list:
     """The remote readers an opened disk reads through (a VHD over a blob, a split image's parts, an inner image's
     parent), found by the attributes the disk classes keep them in. For saying of one disk how its own source was
-    read; a disk whose readers are not found this way is spoken for by not_pinned_lines(). `every`: the local files and the
-    snapshots too."""
+    read; a disk whose readers are not found this way is spoken for by not_pinned_lines()."""
     found, seen, todo = [], set(), [disk]
     while todo and len(seen) < 256:
         one = todo.pop()
         if one is None or id(one) in seen:
             continue
         seen.add(id(one))
-        if isinstance(one, RemoteDisk) or every and (isinstance(one, LocalDisk) or isinstance(getattr(one, "identity", None), str)):
+        if isinstance(one, RemoteDisk):
             found.append(one)
             continue
         for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "disks", "extents", "members",
@@ -975,8 +1004,14 @@ class RemoteDisk(io.RawIOBase):
         self.allocated: list[tuple[int, int]] | None = None
         if use_page_ranges and self.blob_type == "PageBlob":
             self.allocated = _disjoint(self._load_page_ranges())
+        note_source(self.opened_version)
 
     # -- HTTP -------------------------------------------------------------------------------
+
+    @property
+    def opened_version(self) -> str | None:
+        """What source_version makes of it: no answer without a strong version marker."""
+        return getattr(self, "identity", None) if self.version == STRONG else None
 
     @property
     def _session(self) -> requests.Session:
@@ -1553,11 +1588,15 @@ def _with_windows_error(exc: OSError, code) -> OSError:
 
 
 def _numbered(read, *args):
-    """read(*args), its OSError given the Windows number the C runtime keeps, taken from it at once."""
+    """read(*args), its OSError given the Windows number the C runtime keeps, taken from it at once. The number is that of
+    the last call that failed in the C runtime, whenever that was, so it is cleared first: an error made elsewhere has none,
+    and with the 2 of a file not found earlier a source that did not answer was "file not found"."""
+    found = _doserrno()
+    if found is not None:
+        found()[0] = 0
     try:
         return read(*args)
     except OSError as exc:
-        found = _doserrno()
         error = _with_windows_error(exc, found()[0] if found is not None else 0)
     raise error
 
@@ -1599,6 +1638,8 @@ class LocalDisk(io.FileIO):
         if winpath.on_windows():
             _doserrno()                 # looked up now, not after a failure
         self.size = os.path.getsize(path)
+        self.opened_version = local_version(path, os.fstat(self.fileno()))
+        note_source(self.opened_version)
         self.cache_path = None
         self.allocated = None
         self.stats = Stats()

@@ -367,3 +367,11 @@ def test_a_failed_request_is_not_read_as_no_member():
 
     with pytest.raises(RemoteError):
         is_md(Gone(bytes(1 << 20)))
+
+
+def test_a_member_that_is_a_differencing_disk_is_no_window_of_its_parent():
+    import io
+
+    class Disk(io.BytesIO):
+        parent = io.BytesIO(bytes(9000))        # as qcow.QcowDisk has one, with no offset in it
+    assert mdraid.end_of(Disk(bytes(5000))) == 5000

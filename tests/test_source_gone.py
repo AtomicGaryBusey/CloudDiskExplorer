@@ -107,7 +107,7 @@ def test_a_source_that_is_gone_ends_the_build_there(tmp_path, name):
         source.left = 1 << 60                               # it is back: the same open volume gives all of it
         again, meta, missing = _build(volume, source, tmp_path / "again")
         assert (again, meta.get("problems"), missing) == (whole, problems, 0), left
-    assert {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix", "again"}
+    assert {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix", "ix.lock", "again", "again.lock"}
 
 
 @pytest.mark.parametrize("name", IMAGES)
@@ -183,7 +183,7 @@ def test_a_cancelled_build_leaves_the_index_that_was_there(tmp_path):
             raise Cancelled
     with pytest.raises(Cancelled):
         index.build_index(volume, source, tmp_path / "ix", log=cancel)
-    assert _kept(tmp_path / "ix") == whole and {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix"}
+    assert _kept(tmp_path / "ix") == whole and {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix", "ix.lock"}
 
 
 def test_a_process_that_ends_in_the_middle_leaves_the_index_that_was_there(tmp_path):
@@ -268,7 +268,10 @@ def test_a_source_with_no_strong_version_is_not_compared():
     weak.version, weak.identity, weak.store, weak.audit = blob.WEAK, "x", None, None
     assert blob.source_version(weak) is None
     weak.version = blob.STRONG
-    assert blob.source_version(SimpleNamespace(fh=weak, read=None)) == blob.source_version(weak) != None  # noqa: E711
+    assert blob.source_version(weak)
+    assert blob.source_version(SimpleNamespace(cdexp_sources=[weak.opened_version, "b"])) != blob.source_version(weak)
+    assert blob.source_version(SimpleNamespace(cdexp_sources=["a", None])) is None
+    assert blob.source_version(SimpleNamespace(fh=weak)) is None        # not opened by cli.open_any: not guessed at
 
 
 def test_the_command_ends_as_incomplete(tmp_path, monkeypatch, capsys):
@@ -316,9 +319,37 @@ def test_the_gui_job_says_what_is_missing_or_that_the_earlier_index_stays(server
     monkeypatch.setattr(index, "_children", flaky)
     last = job()
     assert last["status"] == "done" and last["kept_before"] is True and last["message"].startswith("Not replaced: ")
-    assert "source_failures" not in last
+    assert "source_failures" not in last and "gaps" not in last["message"]
+    assert not {"incomplete", "unreadable_dirs", "unreadable_paths", "unanswered_dirs"} & set(last)
     folder = next(r["path"] for r in server.json("GET", vol_url("t", label, "find", pattern="System32")))
     assert server.json("GET", vol_url("t", label, "ls", path=folder))
+
+
+@pytest.mark.parametrize("answered", [False, True], ids=["not given", "damaged"])
+def test_the_gui_job_gives_the_gaps_of_the_earlier_index_that_stays(server, env, fat_image, monkeypatch, answered):  # noqa: F811
+    real, failing = index._children, {}
+
+    def flaky(node):
+        exc = failing.get(type(node).__name__) or failing.get(str(getattr(node, "name", "")).lower())
+        if exc:
+            raise exc
+        return real(node)
+    monkeypatch.setattr(index, "_children", flaky)
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")["label"]
+
+    def job():
+        return server.wait_job(server.json("POST", vol_url("t", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
+    gaps = ("incomplete", "unreadable_dirs", "unreadable_paths", "unanswered_dirs")
+    failing["system32"] = ValueError("damaged") if answered else blob.RemoteError(GONE)
+    first = job()
+    assert [first[k] for k in gaps[:2]] == [True, 1] and first["unanswered_dirs"] == (0 if answered else 1)
+    failing["RootDirectory"] = blob.RemoteError(GONE)   # the root folder now: anything can be missing
+    last = job()
+    assert last["kept_before"] is True and last["status"] == "done"
+    assert {k: last[k] for k in gaps} == {k: first[k] for k in gaps}
+    assert last["message"].startswith("Not replaced: ")
+    assert last["message"].endswith("It has gaps of its own: " + first["message"].split("with gaps: ")[1])
 
 
 @pytest.mark.parametrize("name, wanted", [("ufs1.img.gz", 1), ("vmfs5.bin.gz", 1), ("cramfs.img.xz", 1)])

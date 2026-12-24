@@ -12,6 +12,8 @@ import contextlib
 import copy
 import io
 import json
+import os
+import secrets
 import sqlite3
 import stat
 import struct
@@ -20,13 +22,13 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import account, bounded
+from . import account, bounded, proclock
 from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
 from .unread import NoAnswer, answered, unanswered
-from .winpath import sqlite_path, sqlite_uri
+from .winpath import io_path, sqlite_path, sqlite_uri
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -778,8 +780,130 @@ def other_source(meta: dict, disk) -> bool:
     return was != NOT_KNOWN and (source_version(disk) or was) != was
 
 
+class IndexInUse(RuntimeError):
+    """The index made before was read all the time that a new one waited to take its place."""
+
+
+PUT_WAIT = 60.0             # seconds a finished index waits for those who read the one it replaces
+PUT_SAID = 5.0              # seconds between its messages; the log is also where a job's cancel is noticed
+PUT_AGAIN = 0.25            # seconds between two looks
+
+
+class _Read(Exception):
+    """The index is being read: the copy into it was given up, and nothing of it was changed."""
+
+
+def _copy(made: Index, path: Path) -> None:
+    """The index `made` copied over the one at `path` in one transaction, or _Read when that is being read. SQLite's own
+    copy asks again without end; ended at its first refusal it has changed nothing, and holds no lock, so another reader
+    can start before the next one."""
+    def step(status, _remaining, _total):
+        if status & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise _Read
+
+    target = sqlite3.connect(sqlite_path(path), timeout=0, isolation_level=None)
+    try:
+        made.db.backup(target, progress=step)
+    finally:
+        target.close()
+
+
+def _put(made: Index, path: Path, log) -> None:
+    """The finished index put in the place of the one at `path`, which is waited for while something reads it (a command
+    of another cdexp, an analysis): for PUT_WAIT seconds, and then it is IndexInUse."""
+    started, said = time.monotonic(), None
+    while True:
+        try:
+            return _copy(made, path)
+        except _Read:
+            waited = time.monotonic() - started
+        if waited >= PUT_WAIT:
+            raise IndexInUse(f"the new index is finished, but {path.name} was in use for {waited:.0f} seconds (another cdexp "
+                             f"command or window reads it), so the index made before is kept and the new one is lost: close "
+                             f"what uses it and index the volume again")
+        if said is None or waited - said >= PUT_SAID:
+            said = waited
+            log("the index is finished, and waits for another cdexp that is reading the one it replaces"
+                + (f" ({waited:.0f} of {PUT_WAIT:.0f} seconds)" if waited >= 1 else ""))
+        time.sleep(PUT_AGAIN)
+
+
+LOCK_SAID = 5.0             # seconds between the messages of a build that waits for another of the same volume
+
+
+@contextlib.contextmanager
+def _one_build(path: Path, label: str, log):
+    """Held while the volume's index is built, by one build of one process: (the name to build it under, whether another
+    build was waited for). It waits as long as that takes, which a cancel ends (each message asks), and is not refused:
+    the index it was asked for is then most often there (_made_meanwhile). The lock is on a file of its own, NAME.lock,
+    which stays: SQLite locks its database itself, and who only opens an index asks for none. A process that ends lets go
+    of it, however it ends. Where the file system has no locks each build has a name of its own."""
+    with os.fdopen(os.open(io_path(path.with_name(path.name + ".lock")), os.O_RDWR | os.O_CREAT, 0o600), "r+b") as fh:
+        held: bool | None
+        try:
+            held = proclock.try_hold(fh)
+        except OSError:
+            held = None
+        if held is None:
+            yield path.with_name(f"{path.name}.{secrets.token_hex(4)}.new"), False
+            return
+        started, said = time.monotonic(), None
+        waited = not held
+        while not held:
+            so_far = time.monotonic() - started
+            if said is None or so_far - said >= LOCK_SAID:
+                said = so_far
+                log(f"another cdexp is building the index of volume {label}: waiting for it"
+                    + (f" ({so_far:.0f} seconds)" if so_far >= 1 else ""))
+            time.sleep(PUT_AGAIN)
+            held = proclock.try_hold(fh)
+        try:
+            yield path.with_name(path.name + ".new"), waited    # one name: what a killed process left is used again
+        finally:
+            proclock.release(fh)
+
+
+def _state(path: Path) -> tuple | None:
+    try:
+        found = os.stat(io_path(path))
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_size
+
+
+def _made_meanwhile(volume: Volume, disk, path: Path) -> Index | None:
+    """The index another build put at `path` while this one waited for it, when nothing would be better in a new one: it is
+    whole, and of this volume and this version of the source (one that has no known version can have changed)."""
+    if not open_complete(path):
+        return None
+    index = open_index(path)
+    try:
+        meta, place = index.meta(), getattr(volume, "place", getattr(volume, "offset", None))
+        if meta.get("volume") == volume.label and meta.get("fs_type") == volume.fs_type and not any(_missing(meta)) \
+                and (not isinstance(place, int) or meta.get("volume_offset") == str(place)) \
+                and meta.get("source_version", NOT_KNOWN) == (source_version(disk) or ""):
+            found, index = index, None
+            return found
+        return None
+    finally:
+        if index is not None:
+            index.db.close()
+
+
 def _built(volume: Volume, disk, path: Path, log) -> Index:
-    made = path.with_name(path.name + ".new")       # one name: what a process that was killed left is used again
+    before = _state(path)
+    with _one_build(path, volume.label, log) as (made, waited):
+        if waited and _state(path) != before:
+            index = _made_meanwhile(volume, disk, path)
+            if index is not None:
+                log("the index the other one made is used")
+                return index
+        return _build(volume, disk, path, made, log)
+
+
+def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
+    """The volume's index built at `made` and put at `path` (build_index)."""
+    made_of = source_version(disk) or NOT_KNOWN     # before anything is read: what changes from here on is another version
     index = Index(made)
     try:
         index._reset()
@@ -840,20 +964,15 @@ def _built(volume: Volume, disk, path: Path, log) -> Index:
         problems = list(dict.fromkeys([*first, *warned, *json.loads(info.get("problems") or "[]")]))
         if problems:
             info["problems"] = json.dumps(problems)
-        info["source_version"] = source_version(disk) or NOT_KNOWN
+        info["source_version"] = made_of
         index._finish(info)
         said, kept = _before(path, index)
         if said:
             log(f"warning: {said}")
         if kept is not None:
             return kept
-        whole = Index(path)
-        try:
-            index.db.backup(whole.db)       # in one transaction, on Windows too while another process has it open
-            whole.db.row_factory = row_factory(whole.db)
-        except BaseException:
-            whole.db.close()
-            raise
+        _put(index, path, say)
+        whole = open_index(path)
         whole.sizes_unknown = index.sizes_unknown
         return whole
     finally:                    # closed also when a build fails or is cancelled (a GUI job's connection would stay

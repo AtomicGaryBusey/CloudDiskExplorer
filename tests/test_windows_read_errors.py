@@ -39,6 +39,37 @@ def test_a_failed_read_keeps_its_windows_number(tmp_path):
             disk.close()
 
 
+@pytest.mark.parametrize("sets, wanted", [(None, 0), (23, 23)])
+def test_a_number_left_by_an_earlier_call_is_not_this_errors(monkeypatch, sets, wanted):
+    """An absent file opened earlier left 2 in the C runtime; the read fails with an error that did not come through it,
+    or through it, with its own number."""
+    kept, given = [2], []
+    monkeypatch.setattr(blob, "_doserrno", lambda: lambda: kept)
+    monkeypatch.setattr(blob, "_with_windows_error", lambda exc, code: given.append(code) or exc)
+
+    def read(size):
+        if sets:
+            kept[0] = sets
+        raise OSError(errno.ESTALE, "Stale file handle")
+    with pytest.raises(OSError, match="Stale file handle"):
+        blob._numbered(read, 512)
+    assert given == [wanted]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the C runtime's Windows error is Windows'")
+def test_a_file_not_found_earlier_does_not_name_a_later_error(tmp_path):
+    from cdexp import unread
+
+    with pytest.raises(FileNotFoundError):
+        os.open(tmp_path / "absent", os.O_RDONLY)
+
+    def read():
+        raise OSError(errno.ESTALE, "Stale file handle")
+    with pytest.raises(OSError, match="Stale file handle") as raised:
+        blob._numbered(read)
+    assert not raised.value.winerror and unread.unanswered(raised.value) is raised.value
+
+
 class _Windows(OSError):
     """An OSError with a Windows number, on any system (OSError takes winerror only on Windows)."""
 
