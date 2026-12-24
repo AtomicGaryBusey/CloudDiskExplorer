@@ -24,7 +24,7 @@ from __future__ import annotations
 import struct
 from datetime import datetime, timedelta, timezone
 
-from .blob import unanswered
+from .unread import unanswered
 
 MAX_CHAIN = 256
 LABEL_WRITTEN_BASIS = ("when the root directory's label entry was last written, by the writer's own clock with no "

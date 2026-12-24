@@ -1,0 +1,464 @@
+{
+"/hidden": {
+"inode": 83,
+"finder": "0000000000000000400000000000000000000000000000000000000000000000",
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": null
+},
+"/link": {
+"inode": 84,
+"finder": null,
+"added": null,
+"mtime": 1798059345000000000,
+"contents": null
+},
+"/linked": {
+"inode": 18,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-000.txt\n"
+},
+"/masked": {
+"inode": 81,
+"finder": "000000000000000000000000000000000000000000000000ffffffff00000000",
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "masked"
+},
+"/name-000.txt": {
+"inode": 18,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-000.txt\n"
+},
+"/name-001-long-long.txt": {
+"inode": 44,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-001-long-long.txt\n"
+},
+"/name-002-long.txt": {
+"inode": 54,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-002-long.txt\n"
+},
+"/name-003-long-long-long-long.txt": {
+"inode": 52,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-003-long-long-long-long.txt\n"
+},
+"/name-004-long.txt": {
+"inode": 22,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-004-long.txt\n"
+},
+"/name-005-long-long-long-long-long-long-long.txt": {
+"inode": 32,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-005-long-long-long-long-long-long-long.txt\n"
+},
+"/name-006-long-long-long-long-long-long-long.txt": {
+"inode": 64,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-006-long-long-long-long-long-long-long.txt\n"
+},
+"/name-007-long-long-long-long-long-long-long.txt": {
+"inode": 60,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-007-long-long-long-long-long-long-long.txt\n"
+},
+"/name-008-long-long-long-long-long-long.txt": {
+"inode": 45,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-008-long-long-long-long-long-long.txt\n"
+},
+"/name-009-long-long-long.txt": {
+"inode": 30,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-009-long-long-long.txt\n"
+},
+"/name-010-long.txt": {
+"inode": 29,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-010-long.txt\n"
+},
+"/name-011-long-long-long-long-long-long-long.txt": {
+"inode": 59,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-011-long-long-long-long-long-long-long.txt\n"
+},
+"/name-012.txt": {
+"inode": 71,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-012.txt\n"
+},
+"/name-013-long-long-long-long-long-long.txt": {
+"inode": 38,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-013-long-long-long-long-long-long.txt\n"
+},
+"/name-014-long-long-long-long-long-long.txt": {
+"inode": 25,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-014-long-long-long-long-long-long.txt\n"
+},
+"/name-015.txt": {
+"inode": 34,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-015.txt\n"
+},
+"/name-016-long-long-long-long-long-long-long.txt": {
+"inode": 77,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-016-long-long-long-long-long-long-long.txt\n"
+},
+"/name-017-long-long-long-long.txt": {
+"inode": 46,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-017-long-long-long-long.txt\n"
+},
+"/name-018-long-long-long.txt": {
+"inode": 41,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-018-long-long-long.txt\n"
+},
+"/name-019-long.txt": {
+"inode": 24,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-019-long.txt\n"
+},
+"/name-020-long-long-long-long-long.txt": {
+"inode": 51,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-020-long-long-long-long-long.txt\n"
+},
+"/name-021.txt": {
+"inode": 49,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-021.txt\n"
+},
+"/name-022.txt": {
+"inode": 35,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-022.txt\n"
+},
+"/name-023.txt": {
+"inode": 40,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-023.txt\n"
+},
+"/name-024-long-long-long-long-long-long-long-long.txt": {
+"inode": 70,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-024-long-long-long-long-long-long-long-long.txt\n"
+},
+"/name-025.txt": {
+"inode": 43,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-025.txt\n"
+},
+"/name-026-long-long-long-long-long-long.txt": {
+"inode": 74,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-026-long-long-long-long-long-long.txt\n"
+},
+"/name-027-long-long-long.txt": {
+"inode": 73,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-027-long-long-long.txt\n"
+},
+"/name-028-long-long-long-long-long-long.txt": {
+"inode": 37,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-028-long-long-long-long-long-long.txt\n"
+},
+"/name-029.txt": {
+"inode": 63,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-029.txt\n"
+},
+"/name-030-long-long-long-long-long-long-long-long.txt": {
+"inode": 47,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-030-long-long-long-long-long-long-long-long.txt\n"
+},
+"/name-031-long-long-long.txt": {
+"inode": 53,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-031-long-long-long.txt\n"
+},
+"/name-032-long-long-long-long-long-long-long.txt": {
+"inode": 55,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-032-long-long-long-long-long-long-long.txt\n"
+},
+"/name-033-long-long-long-long-long-long-long.txt": {
+"inode": 61,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-033-long-long-long-long-long-long-long.txt\n"
+},
+"/name-034-long-long-long-long-long-long-long-long.txt": {
+"inode": 58,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-034-long-long-long-long-long-long-long-long.txt\n"
+},
+"/name-035-long-long-long.txt": {
+"inode": 19,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-035-long-long-long.txt\n"
+},
+"/name-036-long-long-long-long-long.txt": {
+"inode": 69,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-036-long-long-long-long-long.txt\n"
+},
+"/name-037-long-long-long.txt": {
+"inode": 28,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-037-long-long-long.txt\n"
+},
+"/name-038-long-long-long.txt": {
+"inode": 27,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-038-long-long-long.txt\n"
+},
+"/name-039-long-long-long-long-long-long-long.txt": {
+"inode": 50,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-039-long-long-long-long-long-long-long.txt\n"
+},
+"/name-040-long-long-long-long.txt": {
+"inode": 26,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-040-long-long-long-long.txt\n"
+},
+"/name-041.txt": {
+"inode": 31,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-041.txt\n"
+},
+"/name-042-long-long-long-long-long-long.txt": {
+"inode": 42,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-042-long-long-long-long-long-long.txt\n"
+},
+"/name-043-long-long-long-long-long-long-long-long.txt": {
+"inode": 72,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-043-long-long-long-long-long-long-long-long.txt\n"
+},
+"/name-044-long.txt": {
+"inode": 67,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-044-long.txt\n"
+},
+"/name-045-long-long.txt": {
+"inode": 68,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-045-long-long.txt\n"
+},
+"/name-046-long-long-long-long.txt": {
+"inode": 48,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-046-long-long-long-long.txt\n"
+},
+"/name-047-long.txt": {
+"inode": 56,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-047-long.txt\n"
+},
+"/name-048-long-long-long-long-long.txt": {
+"inode": 76,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-048-long-long-long-long-long.txt\n"
+},
+"/name-049-long-long-long-long-long-long-long-long.txt": {
+"inode": 21,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-049-long-long-long-long-long-long-long-long.txt\n"
+},
+"/name-050-long-long-long-long-long-long.txt": {
+"inode": 20,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-050-long-long-long-long-long-long.txt\n"
+},
+"/name-051-long-long-long-long-long-long-long-long.txt": {
+"inode": 23,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-051-long-long-long-long-long-long-long-long.txt\n"
+},
+"/name-052-long-long-long.txt": {
+"inode": 75,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-052-long-long-long.txt\n"
+},
+"/name-053-long-long-long-long.txt": {
+"inode": 36,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-053-long-long-long-long.txt\n"
+},
+"/name-054-long-long-long-long.txt": {
+"inode": 62,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-054-long-long-long-long.txt\n"
+},
+"/name-055-long-long-long-long-long-long-long.txt": {
+"inode": 39,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-055-long-long-long-long-long-long-long.txt\n"
+},
+"/name-056-long-long-long-long-long-long-long-long.txt": {
+"inode": 57,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-056-long-long-long-long-long-long-long-long.txt\n"
+},
+"/name-057-long-long-long-long-long-long.txt": {
+"inode": 65,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-057-long-long-long-long-long-long.txt\n"
+},
+"/name-058.txt": {
+"inode": 66,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-058.txt\n"
+},
+"/name-059-long-long-long-long-long-long-long.txt": {
+"inode": 33,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "contents of name-059-long-long-long-long-long-long-long.txt\n"
+},
+"/old.txt": {
+"inode": 82,
+"finder": null,
+"added": 1798059345000000000,
+"mtime": -1000000000,
+"contents": "old.txt"
+},
+"/typed.txt": {
+"inode": 80,
+"finder": "5445585474747874000000000000000000000000000000000000000000000000",
+"added": 1798059345000000000,
+"mtime": 1798059345000000000,
+"contents": "typed.txt"
+}
+}

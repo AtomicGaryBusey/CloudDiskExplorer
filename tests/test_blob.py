@@ -910,7 +910,7 @@ def test_a_remote_disk_whose_first_read_fails_is_closed_when_the_command_ends(tm
     assert all(disk.audit is None or disk.audit.closed for disk in made)
 
 
-def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(tmp_path, monkeypatch):
+def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(tmp_path, monkeypatch, capsys):
     """The Linux ARM64 session, 2026-12-03: a read that failed after every retry was followed by "no volume with a
     recognized filesystem", which reads as a verdict on the format. When reads failed while the volumes were probed,
     that is what is said. Here a .tar.bz2 read by its blocks (as NIST's carving archive is) cannot be read in its middle."""
@@ -942,9 +942,10 @@ def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(
 
     server, url, gets = _faulty_server(archive, fault)
     try:
-        with pytest.raises(SystemExit, match=r"no volume could be recognized: \d+ read\(s\) from the disk's source "
-                                             r"failed"):
+        with pytest.raises(SystemExit):
             cli.main(["ls", url, "/"])
+        said = capsys.readouterr().err          # the failure itself, which ends the probe (unread.answered)
+        assert "HTTP 500 Internal Server Error from the disk's source" in said and "recognized" not in said
     finally:
         server.shutdown()
         server.server_close()

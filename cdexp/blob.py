@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-import errno
 import hashlib
 import io
 import re
@@ -169,29 +168,6 @@ class RemoteError(OSError):
     status: int | None = None   # the HTTP status, when the server answered
     source: str | None = None   # where(): scheme, host and file name, for a message to the person running cdexp
     retry: bool = False         # the source did not answer, or answered a server error each time: try again
-
-
-def unanswered(exc: BaseException | None) -> OSError | None:
-    """The error of a source that did not answer behind `exc` (itself, or what a parser made another error of), or
-    None. Such an error says nothing of what the disk holds: it is no damage, and no reason to list less. (Branch
-    zgx/damaged-area has the same question as unread.unanswered, which is to take this one's place.)"""
-    from .parts import ProbeFailed
-
-    seen = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        if isinstance(exc, (RemoteError, ProbeFailed, TimeoutError, ConnectionError)) or isinstance(exc, OSError) and (
-                type(exc).__module__.partition(".")[0] in ("requests", "urllib3", "urllib", "botocore", "ssl", "socket")
-                or exc.errno in _GONE or getattr(exc, "winerror", None) in _WINDOWS_GONE):
-            return exc
-        exc = exc.__cause__ or exc.__context__
-    return None
-
-
-# What a local path gives when its share, its server or its device went away
-_GONE = {getattr(errno, name) for name in ("ESTALE", "ETIMEDOUT", "EHOSTDOWN", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH",
-                                           "ENOTCONN", "ENODEV", "ENXIO", "EBADF", "EACCES") if hasattr(errno, name)}
-_WINDOWS_GONE = {21, 53, 55, 59, 64, 67, 121, 1167, 1231}   # not ready, a network path, name or share gone, a time-out
 
 
 SOURCE = "the disk's source"

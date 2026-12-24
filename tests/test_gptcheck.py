@@ -297,8 +297,8 @@ def test_a_partition_at_an_lba_no_disk_has_does_not_stop_check_disk(tmp_path):
 
 
 def test_check_disk_reports_every_entry_the_volume_list_leaves_out(tmp_path):
-    """An entry with a type and no first LBA is in no list, so its bytes are not called known; one that ends before it
-    starts is listed, from either copy."""
+    """An entry with a type and no first LBA gives no partition its place, so its bytes are not called known; it is
+    listed after the others, as is one that ends before it starts in its own place, from either copy."""
     image = _gpt()
     for header, entries in ((512, 1024), (len(image) - 512, len(image) - 512 - 16384)):
         image[entries + 20 * 128:entries + 20 * 128 + 32] = b"x" * 32
@@ -309,7 +309,7 @@ def test_check_disk_reports_every_entry_the_volume_list_leaves_out(tmp_path):
     assert _survey(tmp_path, image) == [(1024 + 2560, 1024 + 2688, unused),
                                         (end - 16384 + 2560, end - 16384 + 2688, unused)]
     listed = [v[:2] for v in _volumes(tmp_path, image)]
-    assert len(listed) == 4 and listed[3] == ("3", 5100 * 512)
+    assert len(listed) == 5 and listed[3:] == [("3", 5100 * 512), ("4", 0)]
     image[512 + 40] ^= 1
     from_backup = _volumes(tmp_path, image)
     assert [v[:2] for v in from_backup] == listed and from_backup[3][2] == 0

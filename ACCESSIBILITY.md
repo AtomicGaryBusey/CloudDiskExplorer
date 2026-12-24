@@ -31,6 +31,12 @@ both themes, with the keyboard and by looking at the screens. The file list's da
 wide enough to show their values whole under the wider text spacing of WCAG 1.4.12; a long name or path is still cut
 short, with the whole of it in the Properties pane.
 
+On 23 December 2026 the GUI was also looked at in Microsoft Edge on Windows 11, in a dark and a light contrast theme as
+the browser imitates them. We fixed what did not show there: the icons of pressed buttons, the keyboard focus on what is
+already open, the open disk or folder in the tree, how far a job is, the current row inside a selection, and the row
+under the pointer. Warnings in the Properties pane were told by their colour alone, in every theme; they now have an
+icon.
+
 The audit was done by an AI coding agent with these tools. **Nobody has tested the GUI with a screen reader yet**, and no
 person who relies on assistive technology has reviewed it. Firefox, Safari and Windows' own contrast themes have not been
 checked for accessibility either. The documentation website has not been audited.

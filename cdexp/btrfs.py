@@ -28,8 +28,8 @@ from dissect.btrfs import Btrfs
 from dissect.btrfs.exceptions import Error as _DissectBtrfsError
 from dissect.util.stream import AlignedStream
 
-from .blob import unanswered
 from .names import escape_component
+from .unread import unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO

@@ -520,8 +520,10 @@ class QnxFS:
             return False
         named = node if name == "." else above
         try:
-            return child.inum == named.inum or self.version == 4 and child.is_dir() and (
-                self._runs(child, self.fs.block_size)[:1] == self._runs(named, self.fs.block_size)[:1])
+            # QNX4: another entry of the same folder too, which is one of the same size and all the same blocks (one
+            # that only starts with the folder's block may hold more names)
+            return child.inum == named.inum or self.version == 4 and child.is_dir() and child.size == named.size and (
+                self._runs(child) == self._runs(named))
         except (QnxError, *_READ_ERRORS):
             return False
 
@@ -549,11 +551,13 @@ class QnxFS:
         walked: set[int] = set()
         # (path, inode, the inode of the folder it is in, depth, whether it is deleted)
         stack: list[tuple[str, object, object, int, bool]] = [("", self._root_inode, self._root_inode, 0, False)]
+        gone_folders: list[tuple[str, object, object, int, bool]] = []     # deleted ones: after every live one, as a
+        #                      folder is walked once, and what a live one names too must not be listed as deleted
         count = 0
         self._next_ref = DELETED_REF
         self._mapped, self._said_full = 0, False
-        while stack:
-            parent_path, node, above, depth, gone = stack.pop()
+        while stack or gone_folders:
+            parent_path, node, above, depth, gone = (stack or gone_folders).pop()
             if node.inum in walked:
                 self.problems.append(f"{parent_path}: a directory (inode {node.inum}) already walked; listed but not "
                                      f"descended (a cycle in the image)")
@@ -615,6 +619,7 @@ class QnxFS:
                 if count > MAX_ENTRIES:
                     self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
                     self._qnx4_deleted_notes(out)
+                    self._said_at_the_end()
                     self._entries = out
                     return out                  # no deleted pass: the limit is reached
                 if kind == "dir":
@@ -623,15 +628,19 @@ class QnxFS:
                         self.problems.append(f"{path}: {self.unreadable[path]}")
                     else:
                         # one named "." or "..", or a second of its name, last: a folder is listed at its own place first
-                        stack.insert(0 if odd else len(stack), (path, child, node, depth + 1, deleted))
-        for said in self._blocks.notes() + self._paths.notes():
-            self.problems.always(said)
+                        folders = gone_folders if deleted else stack
+                        folders.insert(0 if odd else len(folders), (path, child, node, depth + 1, deleted))
         self._count, self._said_full = count, False
         if self.version == 6 and not self._view:
             self._qnx6_deleted(out)
         self._qnx4_deleted_notes(out)
+        self._said_at_the_end()
         self._entries = out
         return out
+
+    def _said_at_the_end(self) -> None:
+        for said in self._blocks.notes() + self._paths.notes():
+            self.problems.always(said)
 
     def _qnx4_deleted_notes(self, out: list[Entry]) -> None:
         """QNX4: each deleted file's note says how many of its blocks /.bitmap has in use."""
@@ -747,6 +756,8 @@ class QnxFS:
                 continue
             if self._full():
                 return
+            if not self._paths.take(path):
+                continue
             listed.add(path)
             note = (f"the name only: {where} still holds it"
                     + (", its length cleared (read to its first zero byte)" if cut else "")
@@ -834,6 +845,8 @@ class QnxFS:
         return True
 
     def _add_deleted(self, out: list[Entry], entry: Entry, reader, node) -> None:
+        if not self._paths.take(entry.path):        # the earlier snapshot's paths too: one room for all that is listed
+            return
         self._count += 1
         entry.deleted = True
         entry.ref = self._next_ref

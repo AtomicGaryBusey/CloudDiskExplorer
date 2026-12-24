@@ -298,7 +298,15 @@ def patch() -> None:
             remaining -= walk(i_blocks[11 + level], level, remaining)
         return [(block, count) for block, count in runs]
 
+    def _in_inode(node) -> bool:
+        """Whether an inode's contents are in the inode itself: its i_block then holds no block numbers."""
+        flags = node.inode.i_flags
+        return bool(flags & c_ext.EXT4_INLINE_DATA_FL) or (node.size < 60 and not flags & c_ext.EXT4_EXTENTS_FL
+                                                           and stat.S_ISLNK(node.inode.i_mode))
+
     def dataruns(self):
+        if _in_inode(self):
+            return []       # its i_block was read as a block map: the text of a short link gave it blocks of others
         if not self._runlist and not self.inode.i_flags & c_ext.EXT4_EXTENTS_FL:
             self._runlist = _block_map_runs(self)
         return original_dataruns(self)
@@ -336,7 +344,7 @@ def patch() -> None:
         """The folder's entries as Linux lists them. dissect.extfs's stopped before an entry in the last 12 bytes,
         left out the volume's last inode, and at an entry of length 0 dropped the rest of the folder. Here a damaged
         entry costs the rest of its own block, as in Linux, and `cdexp_damage` says so for the index."""
-        if self.filetype != stat.S_IFDIR:
+        if not stat.S_ISDIR(self.inode.i_mode):     # (not `filetype`, which is what the entry naming it says)
             raise NotADirectoryError(f"{self!r} is not a directory")
         fs, damage = self.extfs, []
         self.cdexp_damage = damage

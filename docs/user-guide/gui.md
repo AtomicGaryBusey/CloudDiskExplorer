@@ -285,6 +285,9 @@ prints them and accepts them typed back, so a name with a line break, an escape 
 cannot turn into something else where it is pasted. When the escaped text differs from the real one, a
 **raw** button next to it copies the exact characters; paste them only where they cannot run as a command.
 
+A warning beside a value has a triangle, which a screen reader reads as "Warning", so its colour is not all that says
+so.
+
 On a disk tab, the pane shows the disk's source, size, VHD type, written size and volumes.
 
 ## Adding a disk
@@ -596,14 +599,21 @@ Every chunk is checked as it is read; a damaged one is an error for the file tha
 **Check image…** (the overview's **Image check** row, and the disk's `...` menu) runs `cdexp check-image` in the background:
 it reads every chunk, checks it, and compares the media's MD5 and SHA-1 with the stored ones. Its results tab
 says `matches` or `DIFFERS` for each hash and lists damaged chunks and unread sectors. It reads the whole
-image. A sample of the chunk checksums, and its resume, are offered by the command line
-([`--sample`](cli.md#a-sample-of-the-chunks---sample)) and the API, not by this menu item.
+image, unless **Check a sample of the chunks only** is ticked
+([`--sample`](cli.md#a-sample-of-the-chunks---sample)): then only that share of the chunks has its checksum checked,
+no hash is computed, and the results begin **A SAMPLE, NOT A VERIFICATION**. The seed (`--seed`) picks which chunks,
+and **Go on with an interrupted sample** is `--resume`.
 
 ![Check image on an EnCase image](../screenshots/53-ewf-check-image.png)
 
 Details: [cli.md](cli.md#encase-images-e01) and [`check-image`](cli.md#check-image).
 
 ## Analyzing a volume
+
+On an NTFS volume the dialogs of Change journal, Event logs, Shortcuts, Jump lists, Shellbags, Explorer history,
+Programs run, Prefetch, Execution evidence and Scheduled tasks offer **Correct times by the logged clock changes**
+(`--clock-corrected`, as Timeline and Browser history do). The correction is an inference: the results keep each
+recorded time as it was and add the corrected one in `time_corrected`, with `clock_note` saying why.
 
 ![The check-volume results](../screenshots/22-check-volume-results.png)
 
@@ -627,10 +637,10 @@ cancelled). The volume must be indexed.
 | Earlier directory versions… (UDF) | [`udf-history`](cli.md#udf-history), its options as there | CSV, JSON |
 | Recycle Bin… | [`recycle-bin`](cli.md#recycle-bin), its options as there | CSV, JSON |
 | Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest). A size limit in GiB (`--max-size`, 16 by default, 0 for none): the files it skips are named in the activity's message | text (dry run) |
-| Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only` | text, JSON |
+| Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only`; `--hash`, `--hash-max-size` and **Show what hashing would read** ([see below](#what-hashing-would-read)) | text, JSON |
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
 | Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |
-| Check image… (EnCase images; the disk's `...` menu, and the disk overview): every chunk checked, and the MD5 and SHA-1 against the stored ones. Reads the whole image | `check-image` | text, JSON |
+| Check image… (EnCase images; the disk's `...` menu, and the disk overview): every chunk checked, and the MD5 and SHA-1 against the stored ones. Reads the whole image, or with **--sample** a share of its chunks, which verifies nothing | `check-image`: `--sample`, `--seed`, `--resume` | text, JSON |
 | Windows artifacts ▸ Event logs… | `evtx`: paths, `--id`, `--provider`, `--after`, `--before`, `--sort time` | CSV, JSON |
 | Windows artifacts ▸ Prefetch… | `prefetch`: paths, `--name`, `--files` | CSV, JSON |
 | Windows artifacts ▸ Execution evidence… | `execution`: `--source` | CSV, JSON |
@@ -692,6 +702,15 @@ exact build, and the file's SHA-256 and size. **Open results** in Activities
 reopens the tab. Results stay until the Activities list is cleared or the GUI stops; they are kept
 in a private folder (`~/.config/clouddiskexplorer/gui/results`, mode 0700) meanwhile, since they
 hold names and paths from the evidence.
+
+### What hashing would read
+
+Comparing contents (`--hash`) reads files from both volumes, which on a cloud disk is a download. In the **Compare
+with…** dialog, **Show what hashing would read** counts it first, with the dialog's other options and reading no
+file's contents ([`--hash-estimate`](cli.md#what-a-hashed-diff-would-read)): a sentence for the size limit typed (or
+none), and a table of the files, bytes and, for a remote disk, download under each limit. The dialog stays open, so
+the options can be changed and the estimate asked for again; closing it cancels a count still running.
+
 
 ## Azure view
 

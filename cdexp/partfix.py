@@ -93,8 +93,8 @@ def patch() -> None:
             # A hybrid MBR's own partitions come in the same list, their entries an MBR's, with no last LBA: asking for
             # one raised, and the disk was read as its MBR alone, every GPT partition missing (a Mac with Boot Camp)
             entry = getattr(part, "raw", None)
-            if hasattr(entry, "last_lba") and entry.last_lba >= entry.first_lba:
-                part.size = (entry.last_lba - entry.first_lba + 1) * self.sector_size
+            if hasattr(entry, "last_lba"):      # one that ends before it starts holds nothing (its size was negative)
+                part.size = max(0, entry.last_lba - entry.first_lba + 1) * self.sector_size
             yield part
 
     mbr.MBR._partitions = _partitions

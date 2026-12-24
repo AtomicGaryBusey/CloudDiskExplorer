@@ -170,3 +170,17 @@ def test_a_real_logonly_folder_keeps_its_name_and_its_files_open(monkeypatch):
     with pytest.raises(Exception) as other:                  # a real file under a real /$LogOnly: not refused so
         files.open_entry(volume, {"path": "/$LogOnly/real.txt", "ref": 123, "kind": "file"})
     assert "metadata log" not in str(other.value)
+
+
+def test_mlog_goes_on_past_a_folder_id_past_64_bits(images, env, capsys):  # noqa: F811
+    """A folder whose ID packs past 2^63 (a crafted ReFS object ID) is a float in the index's ref column, and mlog's
+    `ref >> 32` on it raised TypeError, ending the whole analysis."""
+    path = str(images["devdrive"])
+    session = cli.Session(argparse.Namespace(disk=path, volume="auto"))
+    session.index._insert([("/crafted", "/", "crafted", "dir", 0, (1 << 80) | 7, 0)])
+    session.index.db.commit()
+    session.close()
+    capsys.readouterr()
+    cli.main(["mlog", "--format", "json", path])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert any(r["path"] == "/dev.txt" for r in rows)

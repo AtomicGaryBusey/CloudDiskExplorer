@@ -713,3 +713,85 @@ def test_qnx6_folder_blocks_named_over_and_over_are_bounded(monkeypatch):
     live = [e for e in fs.entries() if not e.deleted and e.path.count("/") == 1]
     assert 0 < len(live) <= names * 4 and len(live) % 4 == 0
     assert any("Past the first 3" in p for p in fs.problems)
+
+
+def test_a_name_only_entry_takes_its_path_from_the_same_room(monkeypatch):
+    """The names cleared slots hold were listed past the room for paths, and what is refused is said."""
+    import cdexp.qnxfs as Q
+
+    data = bytearray(_image("qnx6-le"))
+    struct.pack_into("<I", data, _root_slot(bytes(data), "qnx6-le", b"file.txt"), 0)
+    room = sum(len(e.path) for e in QnxFS(io.BytesIO(bytes(data))).entries() if not e.deleted)
+    monkeypatch.setattr(Q.bounded.Paths.__init__, "__defaults__", (32767, room + len("/file.txt") - 1, 1 << 27))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    assert fs.entries() and not any(e.deleted for e in fs.entries())
+    assert any(p.startswith("1 entries are not listed") and "/file.txt" in p for p in fs.problems)
+    monkeypatch.setattr(Q.bounded.Paths.__init__, "__defaults__", (32767, room + len("/file.txt"), 1 << 27))
+    assert [e.path for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.deleted] == ["/file.txt"]
+
+
+def test_a_path_of_the_earlier_qnx6_snapshot_takes_from_the_same_room(monkeypatch):
+    import cdexp.qnxfs as Q
+
+    data = bytearray(_image("qnx6-le"))
+    inum = next(e.ref for e in QnxFS(io.BytesIO(bytes(data))).entries() if e.path == "/file.txt")
+    _set_serial(data, _superblocks(data, "<")[0], 3, "<")
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    (block, count), = fs._runs(fs._root_inode)
+    free = next(at for at in range(block * 1024, (block + count) * 1024, 32) if not any(data[at:at + 32]))
+    struct.pack_into("<IB9s", data, free, inum, 9, b"moved.txt")        # a path the earlier snapshot does not have
+    whole = QnxFS(io.BytesIO(bytes(data))).entries()
+    room = sum(len(e.path) for e in whole) - 1                 # each snapshot's own listing takes less
+    assert any(e.path == "/moved.txt" for e in whole)
+    monkeypatch.setattr(Q.bounded.Paths.__init__, "__defaults__", (32767, room, 1 << 27))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    assert len(fs.entries()) == len(whole) - 1 and any("1 entries are not listed" in p for p in fs.problems)
+
+
+def _qnx4_link(name: bytes, slot: int) -> bytes:
+    """A QNX4 directory entry that links to the entry in `slot` (its block, from 0, times 8, plus its place)."""
+    entry = bytearray(64)
+    entry[:len(name)] = name
+    struct.pack_into("<IB", entry, 48, slot // 8 + 1, slot % 8)
+    entry[63] = 0x08                                                    # QNX4_FILE_LINK
+    return bytes(entry)
+
+
+def test_a_qnx4_dot_entry_that_only_starts_like_its_folder_is_listed():
+    """/directory's "." made to name another folder, whose first block is /directory's and which goes on after it: it
+    was taken for the folder's own, and what it holds past that block was never listed."""
+    data = bytearray(_image("qnx4"))
+    data += _qnx4_link(b"more", 31).ljust(512, b"\0")                    # /file.txt's slot, by another name
+    extra = len(data) // 512                                            # that block, counted from 1
+    other = _qnx4_slot(bytes(data), b"dir")
+    struct.pack_into("<I", data, other + 16, 1024)                      # as long as /directory, one block of it shared
+    struct.pack_into("<IIII", data, other + 20, 0x2D, 1, 0, 0)
+    mode = struct.unpack_from("<H", data, _qnx4_slot(bytes(data), b"directory") + 50)[0]
+    struct.pack_into("<HH", data, other + 48, 2, mode)
+    # its second extent, in an extent block as in _qnx4_two_extents
+    struct.pack_into("<I", data, other + 28, 901)
+    assert not any(data[900 * 512:901 * 512])
+    struct.pack_into("<IIB", data, 900 * 512, 0, 0, 1)
+    struct.pack_into("<II", data, 900 * 512 + 16, extra, 1)
+    data[900 * 512 + 16 + 60 * 8:900 * 512 + 16 + 60 * 8 + 8] = b"IamXblk\0"
+    at = 44 * 512
+    assert data[at:at + 2] == b".\0"
+    data[at:at + 64] = _qnx4_link(b".", other // 64)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    got = {e.path: e for e in fs.entries()}
+    assert "/directory/\\x2E" in got and got["/directory/\\x2E"].note
+    assert any(p.endswith("/more") for p in got)
+
+
+def test_a_live_qnx4_folder_that_a_deleted_one_names_too_is_not_listed_as_deleted():
+    """The deleted folder comes after the live one, so it was gone through first, and took the live one's names."""
+    data = bytearray(_image("qnx4"))
+    live, gone = _qnx4_slot(bytes(data), b"directory"), _qnx4_slot(bytes(data), b"dir")
+    data += _qnx4_link(b"too", live // 64).ljust(512, b"\0")
+    struct.pack_into("<I", data, gone + 16, 512)
+    struct.pack_into("<II", data, gone + 20, len(data) // 512, 1)
+    struct.pack_into("<HH", data, gone + 48, 1, struct.unpack_from("<H", data, live + 50)[0])
+    data[gone + 63] = 0
+    got = {e.path: e for e in QnxFS(io.BytesIO(bytes(data))).entries()}
+    assert not got["/directory/another.txt"].deleted and got["/dir"].deleted and got["/dir/too"].deleted
+    assert "/dir/too/another.txt" not in got
