@@ -10,8 +10,10 @@ import types
 from pathlib import Path
 
 import pytest
+from workcount import at_most
 
 from cdexp import ops
+from cdexp.analyses import casework
 from cdexp.index import Index
 
 SEC = 1_000_000_000
@@ -120,7 +122,6 @@ def test_many_removed_and_added_files_are_matched_without_scanning_all_of_them(t
     O(removed x added), and each move was taken out of the changes with list.remove: a diff of many changes all but
     hung (8,000 each way took over ten seconds). Added files are grouped by size, and moves taken out in one pass; the
     one real move here is still found, and every other file is still removed or added."""
-    import time
 
     count = 8000
     first = {f"/a/f{n}": (1000 + n, 10 * SEC, {}) for n in range(count)}
@@ -130,10 +131,8 @@ def test_many_removed_and_added_files_are_matched_without_scanning_all_of_them(t
     a_rows = [r if r[0] != "/a/f7" else r[:7] + (created,) + r[8:] for r in a_rows]
     b_rows = [r if r[0] != "/b/f7" else r[:7] + (created,) + r[8:] for r in b_rows]
     a, b = _index(tmp_path / "a.db", a_rows), _index(tmp_path / "b.db", b_rows)
-    began = time.monotonic()
-    rows, _result = _diff(_session(a, "0"), _session(b, "0"))
-    took = time.monotonic() - began
+    with at_most(8_000_000, casework):   # a count, not a time: every added file for every removed one is 64 million
+        rows, _result = _diff(_session(a, "0"), _session(b, "0"))
     kinds = [change for change, _path, _detail in rows]
     assert ("moved", "/b/f7", next(d for c, p, d in rows if c == "moved")) in rows and kinds.count("moved") == 1
     assert kinds.count("removed") == count and kinds.count("added") == count   # 7,999 files and their folder
-    assert took < 5, took

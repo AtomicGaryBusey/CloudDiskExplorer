@@ -9,6 +9,7 @@ import types
 import zlib
 
 import pytest
+from workcount import Bytes
 
 from cdexp import dsstore, files, ops
 
@@ -108,11 +109,13 @@ def test_a_huge_block_count_is_refused():
 
 
 def test_carving_is_linear():
-    import time
-
-    start = time.monotonic()
-    assert dsstore.carve(b"\0\0\0\x01" * 500_000, [(0, 2_000_000)]) == []
-    assert time.monotonic() - start < 10
+    # counts, not times: the bytes taken out of the file. A range is copied once, never again for each place that could
+    # begin a record (the first, where none does) nor for each record found (the second)
+    data = Bytes(b"\0" + b"\0\0\0\x01" * 100_000)
+    assert dsstore.carve(data, [(1, len(data))]) == []
+    one = b"\0\0\0\x01\0x" + b"Iloc" + b"long" + bytes(4)
+    data = Bytes(b"\0" + one * 2_000)
+    assert len(dsstore.carve(data, [(1, len(data))])) == 2_000
 
 
 def test_a_node_listing_itself_is_read_once():

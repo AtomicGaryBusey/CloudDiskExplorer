@@ -122,7 +122,6 @@ def test_the_commit_security_reviews_three_cases():
     """An empty code in a CMap matched without moving on (a hang); one content stream listed thousands of times was
     joined thousands of times; ranges with short destination arrays were walked in full."""
     import threading
-    import time
 
     cmap = _stream(b"2 beginbfchar <> <0041> <01> <0042> endbfchar")
     font = b"<< /Subtype /Type0 /ToUnicode 6 0 R >>"
@@ -136,10 +135,12 @@ def test_the_commit_security_reviews_three_cases():
                3: b"<< /Type /Page /Contents [" + b"4 0 R " * 5000 + b"] >>",
                4: _stream(b"BT (once) Tj ET " + b"%" * 200_000, flate=False)}
     assert pdfmeta.read(_pdf(objects))["text_preview"] == "once"     # read once, not 5,000 times
-    ranges = b"".join(b"<%04x> <%04x> [<0041>] " % (n, n + 0xFFFE) for n in range(200))
-    started = time.perf_counter()
+    ranges = b"".join(b"<%04x> <ffff> [<0041>] " % n for n in range(200))
+    # each range costs the one entry its array holds: walked in full, the first would use up the whole allowance and
+    # the other 199 would be lost. (This test's ranges ended past 0xffff from the third on, so only two were read and
+    # "at most 200" said nothing; and the 2 seconds it was bounded to passed the guard removed: 0.1 s)
     mapped = pdftext._cmap(b"200 beginbfrange " + ranges + b"endbfrange")
-    assert time.perf_counter() - started < 2 and len(mapped) <= 200
+    assert len(mapped) == 200
 
 
 def test_cmap_work_is_counted_per_document_and_codes_are_short(monkeypatch):

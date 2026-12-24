@@ -10,6 +10,7 @@ import struct
 from collections import Counter
 
 import pytest
+from workcount import at_most
 
 from cdexp import sqlitecarve, validation
 
@@ -179,19 +180,19 @@ import time
 
 def test_create_table_parsing_does_not_backtrack():
     hostile = "CREATE TABLE t (" + "a)" * 20000 + " " * 20000 + "x"
+    # a clock: backtracking is inside one match. This takes well under 0.1 s; with a backtracking pattern, about 9 s
     start = time.perf_counter()
     assert sqlitecarve.parse_create(hostile) is None
     assert sqlitecarve.parse_create("CREATE TABLE t (a TEXT, b INTEGER)  , ").columns == ["a", "b"]
-    assert time.perf_counter() - start < 0.5
+    assert time.perf_counter() - start < 3
 
 
 def test_the_schema_search_is_bounded(monkeypatch):
     page = b"CREATE TABLE " * 315 + bytes(1)                     # never closed: each scan ran to the page's end
     data = sqlitecarve.HEADER + _struct.pack(">H", 4096) + bytes(82) + bytes(4096 - 100)
     data += page.ljust(4096, b"\x01") * 60
-    start = time.perf_counter()
-    sqlitecarve.read(data, None, "s.db", [])
-    assert time.perf_counter() - start < 3
+    with at_most(90_000_000, sqlitecarve):        # a count, not a time: 60 pages, each name of each found once
+        sqlitecarve.read(data, None, "s.db", [])
 
 
 def test_the_tree_walk_follows_each_page_once(monkeypatch):
@@ -872,7 +873,6 @@ def test_a_crafted_cell_hides_no_deleted_row(monkeypatch):
     """The commit security review of dca6589b: the bytes that say a cell is in use are the evidence's. A cell laid over
     a freeblock, over another cell or outside the content area is still searched, one passed by that is no plain
     schema record is told of, and the work is bounded by the page's size."""
-    import time
 
     notes = sqlitecarve.Table("notes", ["a", "b"], ["text", "text"])
     gone = bytes((3, 13 + 2 * 12, 13 + 2 * 12)) + b"deleted text" + b"second value"       # a two-column record
@@ -925,9 +925,7 @@ def test_a_crafted_cell_hides_no_deleted_row(monkeypatch):
     checks: list = []
     whole = sqlitecarve._whole_record
     monkeypatch.setattr(sqlitecarve, "_whole_record", lambda *a: checks.append(read[0]) or whole(*a))
-    begun = time.monotonic()
     list(sqlitecarve.page_records(bytes(page), 5, [notes], passed_by=[]))
-    assert time.monotonic() - begun < 20
     assert checks and checks[-1] - checks[0] <= len(page) + 200, (len(checks), checks[-1] - checks[0])
 
 

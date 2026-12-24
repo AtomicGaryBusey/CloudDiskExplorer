@@ -862,6 +862,12 @@ Record results, timings and any differences in the [research log](research-log.m
   `tests/test_bounded.py` holds the raw forms (`len(x) < MAX_...` caps, bare `fromtimestamp`) at their counts of
   2026-12-19, so a new one fails there; lower the counts as old code moves over. These patterns were 15 of 78
   commits on 2026-12-19, each a commit security review's follow-up.
+- **Count work, not seconds.** A test that hostile input costs little gives the most it may take with
+  `tests/workcount.py`: `at_most(N, module)` counts the Python run in a module and stops it past N, and `Bytes` counts
+  what is searched and copied of a file. A bound on the time fails on a busy machine, passes a lost guard on a fast one,
+  and is looked at only after a call that may never return. Give N as two to six times what the code takes now, and see
+  the test fail with the guard taken out. Neither count sees inside other C calls: a regular expression's backtracking,
+  a real timeout or a child process keeps a clock, several times wider than it needs, and says why.
 - **Put tests next to the matching file**: `test_blob.py` for `blob.py`, and so on. Add a new
   `tests/test_<module>.py` for a new module.
 - **Never touch real configuration.** Use the `env` fixture pattern (`monkeypatch.setattr(cli,

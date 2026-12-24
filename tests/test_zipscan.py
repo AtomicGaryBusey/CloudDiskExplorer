@@ -7,11 +7,11 @@ The archives are built here with Python's zipfile, then cut, edited or embedded 
 import io
 import json
 import struct
-import time
 import types
 import zipfile
 
 import pytest
+from workcount import Bytes, at_most
 
 from cdexp import cli, files, ops, zipscan
 from cdexp.index import Index
@@ -204,14 +204,18 @@ def test_hostile_inputs_finish_fast_and_never_raise():
     overlapping = b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 0, 0, 0, 0, 0, 0, 0, 0xFFFF, 0xFFFF) + b"\0\0"
     cases.append(overlapping * 20_000)
     cases.append(b"PK\x07\x08" * 1000)
+    # streamed members, each of which looks for the signature after its data: in one list, not a search of the whole
+    streamed = b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 8, 0, 0, 0x21, 0, 0, 0, 1, 0) + b"a"
+    cases.append(streamed * 2000 + b"PK\x07\x08" * 20_000)
     cases.append(b"PK\x03\x04" * (10 * 1024 * 1024 // 4))           # 10 MB of local header signatures
     cases.append(b"PK\x01\x02" * (1024 * 1024 // 4))
     cases.append(bytes(range(256)) * 4096)
     for data in cases:
-        began = time.monotonic()
-        result = zipscan.scan(data)
-        out = list(zipscan.rows(result))
-        assert time.monotonic() - began < 15, data[:16]
+        # counts, not times, for each case: the lines run, and the bytes searched or copied (which are one line). A
+        # name of up to 1 KiB is given for each header, and one case has a header every 32 bytes: 32 times its size
+        with at_most(25_000_000, zipscan):
+            result = zipscan.scan(Bytes(data, times=40))
+            out = list(zipscan.rows(result))
         assert len(result.members) + len(result.ends) <= zipscan.MAX_MEMBERS
         json.dumps(out)
     flood = zipscan.scan(cases[-3])
@@ -298,16 +302,19 @@ def test_the_parser_gui_kind_and_feature():
             analysis.Analyses._options("zipscan", bad)
 
 
-def test_streamed_members_share_one_signature_search():
+def test_streamed_members_share_one_signature_search(monkeypatch):
     """Many streamed members before a long run of descriptor signatures: each looks the next signature up in one
     list built once per scan, rather than searching the bytes again (security review)."""
-    import time
 
     member = (b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 8, 0, 0, 0x21, 0, 0, 0, 1, 0) + b"a")
-    data = member * 20_000 + b"PK\x07\x08" * 200_000
-    began = time.monotonic()
-    found = zipscan.scan(data)
-    assert time.monotonic() - began < 10 and found.notes is not None
+    made: list = []                 # signature lists built: one a scan, not a search again for each member
+    ends = zipscan._end_signatures
+    monkeypatch.setattr(zipscan, "_end_signatures", lambda data: made.append(1) or ends(data))
+    zipscan.scan(member * 20 + b"PK\x07\x08" * 200)      # a small one first: a search per member fails here at once
+    assert len(made) == 1
+    made.clear()
+    found = zipscan.scan(Bytes(member * 20_000 + b"PK\x07\x08" * 200_000))     # nor any other search for each
+    assert len(made) == 1 and found.notes is not None
 
 
 def test_a_central_entry_without_sizes_is_compared_safely():
@@ -395,10 +402,9 @@ def test_many_locators_are_checked_in_linear_time():
     locator = b"PK\x06\x07" + struct.pack("<IQI", 7, 0x7FFF_0000_0000, 0)
     z64 = b"PK\x06\x06" + struct.pack("<QHHIIQQQQ", 1000, 45, 45, 0, 0, 0, 0, 0, 0)    # ending at no locator
     data = (locator + z64) * 40_000
-    began = time.monotonic()
-    found = [r for r in _rows(data) if r["record"] == "zip64-locator"]
+    with at_most(16_000_000, zipscan):       # a count, not a time: every end record looked at for every locator is 1.6e9
+        found = [r for r in _rows(data) if r["record"] == "zip64-locator"]
     assert len(found) == 40_000 and all(r["implausible"] for r in found)
-    assert time.monotonic() - began < 10
 
 
 def test_a_real_end_record_of_a_partial_archive_is_not_called_implausible():

@@ -11,6 +11,7 @@ import time
 import types
 
 import pytest
+from workcount import at_most
 
 from cdexp import cli, exif, files, ops
 from cdexp.index import Index
@@ -160,9 +161,12 @@ def _damaged():
 
 @pytest.mark.parametrize("name", sorted(_damaged()))
 def test_damaged_exif_becomes_a_note(name):
-    started = time.monotonic()
-    p = _read(_damaged()[name])               # never raises
-    assert isinstance(p, exif.Photo) and time.monotonic() - started < 5
+    data = _damaged()[name]
+    # a count, not a time: no damaged field sends the reader round again. A few thousand lines each, and for a directory
+    # claiming 65,535 entries, those there are bytes for
+    with at_most(6_000_000 if name == "huge entry count" else 20_000, exif):
+        p = _read(data)                       # never raises
+    assert isinstance(p, exif.Photo)
     assert p.exif or p.notes
     if name == "offset out of range":         # the one value lost, the rest kept
         assert p.make is None and p.model == "Canon EOS 80D" and p.latitude is not None
