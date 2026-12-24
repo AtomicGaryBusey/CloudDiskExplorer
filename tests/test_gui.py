@@ -724,6 +724,30 @@ def test_exit_on_stdin_eof_stops_when_the_parent_goes(env):
             pipe.close()                    # unclosed, two ResourceWarnings (Windows run of a18774b3)
 
 
+def test_exit_on_stdin_eof_stops_when_nobody_reads_stderr_either(env):
+    """The parent that died held the other end of stderr too: the line that says why cdexp stops cannot be written."""
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-I", "-c", "import sys; from cdexp import cli; cli.main(sys.argv[1:])",
+                              "gui", "--no-browser", "--port", "0", "--exit-on-stdin-eof"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             env={**os.environ, "CDEXP_CONFIG": str(env / "config"), "CDEXP_CACHE": str(env / "cache"),
+                                  "PYTHONIOENCODING": "utf-8"})
+    try:
+        assert b"#token=" in child.stdout.readline()
+        assert b"Ctrl+C" in child.stderr.readline()     # written while there was a reader
+        child.stderr.close()
+        child.stdin.close()
+        child.wait(timeout=20)              # its exit status is no matter: Python's own flush of stderr fails as well
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=20)
+        for pipe in (child.stdin, child.stdout, child.stderr):
+            pipe.close()
+
+
 def test_exit_on_stdin_eof_children_do_not_inherit_the_pipe():
     """With --exit-on-stdin-eof, a child cdexp starts gets the null device as stdin, not the parent's pipe: on Windows
     a child probing the inherited pipe blocks while the watcher reads it (`git status` hung GET /api/info, Windows
