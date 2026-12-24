@@ -90,8 +90,9 @@ and `dpkg-query` on files it makes from fixed seeds; each of its four parts is s
 of them off Linux). `CDEXP_LINUX_TOOLS_SEEDS=2000` runs 2,000 seeds of each part, in under a minute.
 
 `test_archive_tools.py` compares the archive readers with the files that `tar`, `bsdtar`, `cpio`, `zip`, `7z`, `gzip`,
-`bzip2`, `xz` and `zstd` made the archives from; each part is skipped where its tool is missing (all of them off Linux).
-`CDEXP_ARCHIVE_TOOLS_SEEDS=100` runs 100 seeds of each part, in about six minutes.
+`bzip2`, `xz` and `zstd` made the archives from, and what it reads of archives cut short at generated places with what
+`bsdtar`, `7z`, `gzip`, `bzip2` (and `bzip2recover`), `xz` and `zstd` give of them; each part is skipped where its tool is missing (all of them off Linux).
+`CDEXP_ARCHIVE_TOOLS_SEEDS=100` runs 100 seeds of each part, in about eight minutes.
 
 On Windows 11 (x64, 2026-12-03: 34 skips in a whole run, ARM64 alike), every skip is one of these, and none is a
 check that could be written to run there:

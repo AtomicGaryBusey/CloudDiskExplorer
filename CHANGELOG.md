@@ -125,6 +125,17 @@ to 10 and Server, and logs of a running computer, were not compared.
   named, with the reason, and a volume whose start is lost says that what it holds is not known.
 - **Fixed, can affect results:** a volume is no longer listed as "recognised but not read", or left out, when the disk's source
   did not answer. The command stops with the source's error, and trying again opens the volume.
+- **Fixed, can hide evidence:** `check-disk` ended at the first part of an image that cannot be read. That part is a row of its
+  own now, the rest is checked, and the report says how many bytes were not read.
+- **Fixed, can affect results:** an ext or XFS symbolic link whose target could not be read says so. It was shown with no target.
+- **Added:** `check-disk`'s `fill_pattern` is in the browser's table.
+
+### Files cut short inside an archive (2026-12-23)
+
+- **Fixed, can affect results:** a file whose archive ends inside it is said to be cut short. `hashset` names it in a note, and
+  `diff` says `cut short on side A` or `B`, also without `--hash`. The export's log and job message count such copies, and the
+  case record no longer marks a view of one as complete.
+- **Fixed:** a range past what is there of a cut `.gz` ends with an error.
 
 ### LVM and Linux RAID (2026-12-23)
 
@@ -138,6 +149,8 @@ to 10 and Server, and logs of a running computer, were not compared.
 
 - **Fixed, can hide evidence:** one damaged sector could keep a Btrfs volume from ever being listed: `cdexp info` did not end. The
   released versions have this fault. A damaged tree is reported with the place of the damage.
+- **Fixed, can hide evidence:** when a cloud disk's source stopped answering, a Btrfs volume could list fewer files or be called
+  unreadable. The source's error is given instead.
 
 ### FAT, exFAT, HFS+, APFS and ISO against the systems that write them (2026-12-23)
 

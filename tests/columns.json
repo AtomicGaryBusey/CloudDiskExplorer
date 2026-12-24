@@ -7,6 +7,7 @@
  "ops.BIOME_COLUMNS": ["stream", "owner", "time", "end", "app", "event", "detail", "state", "written", "crc_ok", "record", "segment", "tombstone", "fields"],
  "ops.BROWSER_COLUMNS": ["browser", "user", "profile", "database", "kind", "time", "url", "host", "title", "search_terms", "search_engine", "search_from", "visit_count", "typed", "transition", "visit_id", "from_visit", "download_path", "received_bytes", "total_bytes", "state", "end_time", "referrer", "mime_type", "same_as", "times_seen", "last_time", "search_url_count", "search_copies", "url_accounts", "url_kind"],
  "ops.BURN_COLUMNS": ["session", "started", "ended", "staging_files", "folder", "burn_numbers", "queued_files", "queued_detail", "in_folder_at_start", "drive_events", "note"],
+ "ops.CHECK_DISK_COLUMNS": [["offset", "offset"], ["length", "length"], ["nonzero", "non-zero"], ["what", "what"], ["first_bytes", "first bytes"], ["finding", "finding"], ["fill_pattern", "fill pattern"]],
  "ops.CLOCK_COLUMNS": ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again", "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "also_in", "source", "reason", "process", "user", "log", "record"],
  "ops.CORRECTED_COLUMNS": ["time_corrected", "clock_note", "time_estimated"],
  "ops.DEDUP_COLUMNS": ["store", "container", "sequence", "size", "chunks", "status", "files", "recovered", "sha256"],

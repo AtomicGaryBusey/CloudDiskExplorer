@@ -842,8 +842,13 @@ def _open_inner(source: str):
     if session._index is not None:   # only needed to find the file; the volume and disk stay open
         session._index.db.close()
         session._index = None
-    return inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
+    disk = inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
                            f"{session.volume.label}:{row['path']}", what, close=session.disk.close)
+    cut = files.cut_short(row)
+    if cut:         # the archive around it ends inside the file: said as a split set's missing part is
+        disk.cdexp_incomplete = f"cut short, not the whole file: {cut}"
+        log(f"warning: {_printable(path)} is {disk.cdexp_incomplete}")
+    return disk
 
 
 def evidence_lines(disk) -> list[tuple[str, str]]:
@@ -2692,7 +2697,7 @@ def cmd_ls(args):
             streams = json.loads(row["streams"] or "{}")
             print(f"{_flag(row)} {_size(row['size']):>8}  {_listed_time(row, 'mtime', fs_type, zone, mode, mac)}  "
                   f"{_listed_time(row, 'btime', fs_type, zone, mode, mac)}  {_shown(row['name'])}"
-                  + (f" -> {_printable(row['link'])}" if row["link"] else "")
+                  + (f" -> {_printable(row['link'])}" if row["link"] else _link_unread(row))
                   + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else "")
                   + _markers(row))
         else:
@@ -2725,7 +2730,7 @@ def cmd_tree(args):
         children = session.index.children(path, include_deleted=not args.no_deleted)
         for i, row in enumerate(children):
             last = i == len(children) - 1
-            mark = " (deleted)" if row["deleted"] else ""
+            mark = (" (deleted)" if row["deleted"] else "") + (" (cut short)" if _ntfs_extra(row).get("cut_short") else "")
             streams = json.loads(row["streams"] or "{}")
             extra = f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}]" if streams else ""
             print(f"{prefix}{'└── ' if last else '├── '}{_shown(row['name'])}{'/' if row['kind'] == 'dir' else ''}{mark}{extra}")
@@ -3209,6 +3214,14 @@ def _ntfs_extra(row) -> dict:
     return json.loads(row["ntfs"]) if "ntfs" in row.keys() and row["ntfs"] else {}
 
 
+def _link_unread(row) -> str:
+    """What `ls -l` gives for a symbolic link whose target could not be read, "" for any other entry."""
+    from .index import LINK_UNREAD
+
+    note = _ntfs_extra(row).get("recovery_note") if row["kind"] == "symlink" else None
+    return " -> (its target could not be read)" if note and note.startswith(LINK_UNREAD) else ""
+
+
 def _odd_short_name(row) -> bool:
     from .ntfsmeta import generated_short_name
 
@@ -3311,9 +3324,12 @@ def _truncated(row) -> bool:
 
 
 def _markers(row) -> str:
-    """ls -l markers for NTFS metadata that Explorer never shows."""
+    """ls -l markers: a member of an archive that is cut short inside it, and NTFS metadata that Explorer never
+    shows."""
     extra = _ntfs_extra(row)
     marks = []
+    if extra.get("cut_short"):      # an archive's member that the archive ends inside: `stat` says how much is there
+        marks.append("cut short")
     unusual = _unusual_eas(row)
     if unusual:  # Windows' own code integrity and kernel cache EAs are on thousands of files: not marked
         marks.append(f"EA {', '.join(map(_printable, unusual))}")
@@ -5511,7 +5527,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if len(entries) > 1:
         log(f"prefetching {len(entries)} files")
         files.prefetch_entries(session.volume, session.disk, entries)
-    copied = 0
+    copied = cut = 0
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
 
     def not_exported(entry, shown, reason):
@@ -5556,6 +5572,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
             not_exported(entry, shown, f"{exc} (the partial copy was removed)")
             continue
         copied += 1
+        cut += bool(result.get("cut_short"))
         total += result["size"]
         times = manifest_times(entry, fs_type, zone)
         write_row([source, session.volume.label, shown, result["size"], result["md5"], result["sha1"],
@@ -5591,6 +5608,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     manifest.close()
     seconds = time.perf_counter() - start
     log(f"copied {copied} of {len(targets)} file(s), {_size(total)} in {seconds:.1f}s; manifest: {manifest_path}")
+    if cut:
+        log(f"warning: {cut} of them cut short, not the whole file(s): see the notes above (the manifest's notes say "
+            "CUT SHORT)")
     if copied < len(targets):
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
