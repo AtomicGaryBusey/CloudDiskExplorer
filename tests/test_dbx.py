@@ -151,7 +151,7 @@ def test_empty_blocks_are_charged_to_the_budget():
     blocks, n = 0x3000, 400
     chain = b"".join(struct.pack("<IIII", blocks + i * 16, dbx.BLOCK, 0, blocks + (i + 1) * 16 if i + 1 < n else 0)
                      for i in range(n))
-    text, freed, cost = dbx._chain(_file([(blocks, chain)]), blocks, None)
+    text, freed, cost, _ = dbx._chain(_file([(blocks, chain)]), blocks, None)
     assert text == b"" and cost == 16 * n
     assert dbx._chain(_file([(blocks, chain)]), blocks, None, limit=160)[2] <= 160 + 16
 
@@ -219,3 +219,46 @@ def test_a_field_past_its_limit_is_cut_and_said():
     data = _file([(0x2600, _record(0x2600, 1, [(0x08, b"s" * (dbx.MAX_FIELD + 5) + b"\0")]))])
     rows, notes = dbx.read(data, "x")
     assert rows[0]["subject"] == "s" * dbx.MAX_FIELD and any("1 text field(s) longer than" in n for n in notes)
+
+
+@pytest.mark.parametrize("length", [2107, 17239, 48725, 200_000])
+def test_a_long_message_is_read_to_its_end(length):
+    """The walk counted each block's 16-byte header against the message's size, so a longer message lost its last blocks
+    (found on the Hacking Case's newsgroup folders, 2026-12-23: 47,616 of 48,725 bytes)."""
+    head = b"Subject: long\r\n\r\n"
+    text = head + b"".join(b"%07d\n" % i for i in range(length // 8 + 1))[:length - len(head)]
+    record = _record(0x2600, 1, [(0x04, 0x3000), (0x07, b"<l@x>\0"), (0x11, len(text))])
+    data = _file([(0x2600, record), (0x3000, _blocks(0x3000, text))])
+    assert dbx._chain(data, 0x3000, len(text))[0] == text
+    (row,), _ = dbx.read(data, "long", bodies=True)
+    assert row["body"].endswith(text[-5:].decode().strip())
+
+
+def test_a_long_chain_of_empty_blocks_stops_by_the_message_s_size_not_the_caller_s_limit(monkeypatch):
+    """The commit security review of c5772c9d: such a chain adds nothing to the text, so the walk went on to the caller's
+    limit, each block remembered (a 16 MB file: a million blocks for a message of 600 bytes)."""
+    n, first = 20_000, 0x3000
+    chain = b"".join(struct.pack("<IIII", first + i * 16, dbx.BLOCK, 0, first + (i + 1) * 16) for i in range(n))
+    chain += _blocks(first + n * 16, b"Subject: far\r\n\r\nthe text")
+    record = _record(0x2600, 1, [(0x04, first), (0x07, b"<l@x>\0"), (0x11, 600)])
+    data = _file([(0x2600, record), (first, chain)])
+    text, _, cost, broken = dbx._chain(data, first, 600, limit=1 << 40)
+    assert text == b"" and broken and cost <= 16 * (2 * 2 + dbx.SPARE_BLOCKS)
+    (row, *more), notes = dbx.read(data, "Inbox")
+    assert row["cut_short"].startswith("the message: cut short: every block of its text looked at is empty")
+    assert "no message text in the file" not in (row["note"] or "")
+    alone = dbx.read(_file([(first, chain)]), "Inbox")         # no record: its limit is that of a message of no known size
+    assert [r["subject"] for r in alone[0]] == ["far"]
+    monkeypatch.setattr(dbx.mbox, "MAX_MESSAGE", 100_000)
+    alone = dbx.read(_file([(first, chain)]), "Inbox")
+    assert alone[0] == [] and any(n.startswith("1 chain(s) of message blocks") for n in alone[1])
+    monkeypatch.undo()
+    # some empty blocks among a message's own are passed over; where the walk stops first, what it gives is not whole
+    text, _, _, broken = dbx._chain(data, first + (n - 60) * 16, None)
+    assert text.endswith(b"the text") and not broken
+    some = _blocks(0x3000, b"Subject: s\r\n\r\n" + b"x" * 498)          # one full block, made to lead to empty ones
+    some = some[:12] + struct.pack("<I", 0x8000) + some[16:]
+    long = b"".join(struct.pack("<IIII", 0x8000 + i * 16, dbx.BLOCK, 0, 0x8000 + (i + 1) * 16) for i in range(500))
+    row = dbx.read(_file([(0x2600, _record(0x2600, 1, [(0x04, 0x3000), (0x07, b"<l@x>\0"), (0x11, 2000)])),
+                          (0x3000, some), (0x8000, long)]), "Inbox")[0][0]
+    assert "cut short: only 512 of its 2000 bytes are read" in row["cut_short"]

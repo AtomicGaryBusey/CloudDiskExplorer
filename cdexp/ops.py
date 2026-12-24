@@ -288,7 +288,7 @@ DOC_META_COLUMNS = ["file", "deleted", "format", "title", "subject", "author", "
                     "last_printed", "editing_time", "revision", "application", "producer", "company", "manager",
                     "template",
                     "pages", "words", "characters", "slides", "comments", "keywords", "category", "text_preview",
-                    "note"]
+                    "note", "recovery"]
 DOC_EXTENSIONS = ("doc", "dot", "xls", "xlt", "ppt", "pot", "pps", "msg", "vsd", "pub", "docx", "docm", "dotx", "dotm",
                   "xlsx", "xlsm", "xltx", "xltm", "pptx", "pptm", "potx", "potm", "ppsx", "ppsm", "pdf")
 
@@ -299,20 +299,32 @@ MAX_RECOVERED_CHECKS = 20_000   # recovered files whose first bytes doc-meta rea
 MAX_RECOVERED_NAMED = 50       # recovered files looked at and left out, named in a note (the rest counted)
 
 
+def _recovery_caution(source: str, row: dict) -> str | None:
+    """What the recovery a document comes from says of its contents, in that analysis's own words: ext-deleted's
+    `recovery`, else `contents`, with fat-orphans' `end_check`; and the bytes the image never had."""
+    said = [row.get("recovery") if source == "ext-deleted" else row.get("contents"), row.get("end_check")]
+    if row.get("runs_complete") is False:
+        said.append("its data runs do not cover the whole file")
+    if row.get("unread_bytes"):
+        said.append(f"{row['unread_bytes']} of its bytes lie in sectors the image's acquisition could not read (zeros "
+                    f"in the image)")
+    return "; ".join(filter(None, said)) or None
+
+
 def recovered_documents(session, opts, log) -> dict:
-    """{"items": [...], "notes": [...]}: the documents the volume's own recovery finds (fat-orphans on FAT and exFAT,
-    udf-history on UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's, a zip's or a PDF's, read from
-    its data runs (volume byte ranges) through the volume."""
+    """{"items": [...], "notes": [...]}: the documents the volume's own recovery finds (fat-orphans on FAT, udf-history on
+    UDF, ext-deleted on ext), each a file whose first bytes are an OLE file's, a zip's or a PDF's, read from its data
+    runs (volume byte ranges) through the volume, with what that recovery says of its contents (`recovery`)."""
     import argparse
 
     from . import docmeta, filetype
 
     fs_type = session.volume.fs_type
-    runner = {"fat": ("fat-orphans", run_fat_orphans), "exfat": ("fat-orphans", run_fat_orphans),
+    runner = {"fat": ("fat-orphans", run_fat_orphans),
               "udf": ("udf-history", run_udf_history), "ext": ("ext-deleted", run_ext_deleted)}.get(fs_type)
     if runner is None:
         return {"items": [], "notes": [f"--recovered reads what fat-orphans, udf-history and ext-deleted recover (FAT, "
-                                       f"exFAT, UDF, ext); on {fs_type} deleted documents are in the index already"]}
+                                       f"UDF, ext); on {fs_type} deleted documents are in the index already"]}
     source, run = runner
     log(f"recovering deleted files with {source}")
     result = run(session, argparse.Namespace(no_hash=True, extract=None), log)
@@ -327,7 +339,8 @@ def recovered_documents(session, opts, log) -> dict:
     fh = session.volume.fh
     for row in result.rows:
         runs_text = row.get("data_runs")
-        size = row.get("size")
+        # ext4 clears a deleted inode's size with its blocks: the size its runs are of is then the journal's copy's
+        size = row.get("size") or row.get("earlier_size")
         if not runs_text or not size:
             continue
         if source == "ext-deleted":
@@ -358,6 +371,7 @@ def recovered_documents(session, opts, log) -> dict:
             unread.add(path)
             continue
         read, _ = filetype.runs_reader(fh, runs, size)
+        said = _recovery_caution(source, row)
         try:
             head = read(0, 8)
         except Exception:
@@ -367,11 +381,11 @@ def recovered_documents(session, opts, log) -> dict:
             not_documents.add(path)
             continue
         if size > docmeta.MAX_FILE:
-            items.append({"path": path, "source": source, "runs_text": runs_text,
+            items.append({"path": path, "source": source, "runs_text": runs_text, "recovery": said, "size": size,
                           "read": lambda size=size: (_ for _ in ()).throw(
                               ValueError(f"{size} bytes, larger than {docmeta.MAX_FILE}"))})
             continue
-        items.append({"path": path, "source": source, "runs_text": runs_text,
+        items.append({"path": path, "source": source, "runs_text": runs_text, "recovery": said, "size": size,
                       "read": lambda read=read, size=size: read(0, size)})
     notes = [f"more than {MAX_RECOVERED_CHECKS} recovered files: the rest were not looked at"] if capped else []
     if len(not_documents) or not_documents.dropped:
@@ -712,7 +726,7 @@ def _simple_result(kind, columns, rows) -> Result:
 MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
                 "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "mime_parts", "body_format", "body_length", "body_preview", "identifier", "message_id",
-                "from_owner", "filled_from_index", "note", "body"]
+                "from_owner", "filled_from_index", "note", "body", "cut_short"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
 UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.eml",)),

@@ -16,8 +16,8 @@ Huffman ([MS-XCA] 2.2) after a 16-bit size; then 0, UTF-16 compressed in runs ([
 bytes] ...); 1, 8-bit text in the system's code page (Windows-1252 here, libesedb's default); 4, narrow text.
 
 A database whose header says it was not shut down cleanly (the service was running) is read as its pages are: changes
-only in its transaction logs (MSS*.log) are not applied, and a note says so. Windows 11's SQLite index (Windows.db) is
-not read here.
+only in its transaction logs (MSS*.log) are not applied, and a note says so. Windows 11 keeps the index in a SQLite
+database, Windows.db (read_sqlite). read_entry reads either.
 """
 
 from __future__ import annotations
@@ -184,6 +184,32 @@ def read(fh, notes: list, with_text: bool = True):
         yield row
     if undecoded:
         notes.append(f"{undecoded} item(s)' indexed text could not be decoded")
+
+
+def read_entry(files_module, volume, index, row, notes: list):
+    """Each item of the index in `row`, a file of the volume: Windows.edb, or Windows.db with its write-ahead log."""
+    fh, _, _ = files_module.open_entry(volume, row)
+    head = fh.read(16)
+    fh.seek(0)
+    if head != SQLITE_MAGIC:
+        yield from read(fh, notes)
+        return
+    wal_rows = [w for w in index.lookup_all(row["path"] + "-wal", case_insensitive=True)
+                if not w["deleted"] and w["kind"] == "file" and w["size"]]
+    # The -wal is checked and opened on its own: one that cannot be applied is said and left out, and the database
+    # read without it, never the database left unread for it (the commit security review of 136dee47)
+    wal = open_wal(files_module, volume, wal_rows[0], notes) if wal_rows else None
+    out = 0
+    try:
+        for item in read_sqlite(fh, notes, wal=wal):
+            out += 1
+            yield item
+    except Exception as exc:        # with the -wal, before an item is out: again without it
+        if wal is None or out:
+            raise
+        notes.append(f"read with its write-ahead log failed ({str(exc)[:200]}): read again without it")
+        fh.seek(0)
+        yield from read_sqlite(fh, notes)
 
 
 def _sqlite_value(raw, kind: str):

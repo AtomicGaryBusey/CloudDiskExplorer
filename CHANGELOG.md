@@ -148,6 +148,16 @@ to 10 and Server, and logs of a running computer, were not compared.
 - **Added:** `find --type image` (or `pdf`, `archive`, `document`, ...) finds files by their contents, whatever they are named.
 - **Added:** `zipscan` gives each offset from the start of the volume too, and says what every offset counts from.
 
+### Mail and documents that are not whole (2026-12-23)
+
+- **Fixed, can hide evidence:** `mail` cut the end off an Outlook Express message longer than about 16 KB. It is read whole.
+- **Fixed, can hide evidence:** `doc-meta --recovered` passed over ext files whose deleted inode has size 0 without a word. They are
+  read at the size the journal gives. On exFAT it no longer stops with an error.
+- **Added:** `mail` has a `cut_short` column: a message or attachment that is not whole in its store says so and why, and its size
+  and SHA-256 are marked as of what is there. An Outlook data file shorter than its own header says is named in a note.
+- **Added:** `doc-meta` has a `recovery` column: what stat, or the analysis that recovered the document, says of its contents.
+- **Added:** `mail` compares Outlook's messages with Windows 11's search index too, and its notes name the index looked at.
+
 ### ReFS files deleted within the metadata log (2026-12-23)
 
 - **Fixed, can hide evidence:** files and folders deleted within ReFS's metadata log, with no copy left in the volume's tables, are

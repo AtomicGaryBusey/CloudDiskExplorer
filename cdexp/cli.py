@@ -8190,7 +8190,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "first bytes of every file there")
     p.add_argument("--recovered", action="store_true",
                    help="also read the documents the volume's recovery finds from their data runs: fat-orphans on "
-                        "FAT and exFAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
+                        "FAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
     p.add_argument("--preview", type=int, metavar="N",
                    help="characters of each document's text in text_preview (default 300, at most 65536)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")

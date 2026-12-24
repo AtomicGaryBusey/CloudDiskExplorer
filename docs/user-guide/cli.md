@@ -4108,16 +4108,25 @@ One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `
 `application`, `producer` (a PDF's), `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
 `category`, `text_preview` (an OOXML document's first 300 characters of text (its text parts read as a stream, up to
 8 MiB in all, so a large document's preview comes from its start), or as many as `--preview N` gives
-(at most 65,536), cut at a word: a Word document's paragraphs, a workbook's shared strings, a presentation's slides in their order; so a document recovered from a range shows what it says; and a Word 97-2003 `.doc`'s main text, read through its piece table as [MS-DOC] gives it, fields shown as their results, not their codes (where the main text is empty, the text of its headers and footers, text boxes and notes, each marked `[part]`; where it is only pictures, `text_note` says so, naming an INCLUDEPICTURE field's source, as for the USB case's NGDC_blank.doc, whose 7 words Word counted are the field's code); an Excel 97-2003 `.xls`'s shared strings, the text typed into its cells, in the order it was first typed, not the cells' order (numbers and formula results are not read), and a PDF's text, the strings its pages and the form XObjects they draw show, in page order, decoded through each font's ToUnicode map, else as single-byte text (not read: a two-byte font with no ToUnicode map, a content stream under a filter other than FlateDecode, an encrypted PDF; checked on a macOS Quartz PDF and on macOS's own PDFs); a PowerPoint 97-2003 `.ppt`'s text, in its stream's order, which after an edit can still hold text since removed from a slide: both read from Microsoft's specifications and checked on hand-built streams only, not on files Excel or PowerPoint wrote; an encrypted `.doc`, or one of Word 6 or 95, has none; a row with no preview always says why in its `note`: `no text preview: ...` the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file's text is not read, a stream or part could not be read, or the format's text is not read here), and `note`. A document whose own `created` is more than a minute after its `last_saved` gets a note
+(at most 65,536), cut at a word: a Word document's paragraphs, a workbook's shared strings, a presentation's slides in their order; so a document recovered from a range shows what it says; and a Word 97-2003 `.doc`'s main text, read through its piece table as [MS-DOC] gives it, fields shown as their results, not their codes (where the main text is empty, the text of its headers and footers, text boxes and notes, each marked `[part]`; where it is only pictures, `text_note` says so, naming an INCLUDEPICTURE field's source, as for the USB case's NGDC_blank.doc, whose 7 words Word counted are the field's code); an Excel 97-2003 `.xls`'s shared strings, the text typed into its cells, in the order it was first typed, not the cells' order (numbers and formula results are not read), and a PDF's text, the strings its pages and the form XObjects they draw show, in page order, decoded through each font's ToUnicode map, else as single-byte text (not read: a two-byte font with no ToUnicode map, a content stream under a filter other than FlateDecode, an encrypted PDF; checked on a macOS Quartz PDF and on macOS's own PDFs); a PowerPoint 97-2003 `.ppt`'s text, in its stream's order, which after an edit can still hold text since removed from a slide: both read from Microsoft's specifications and checked on hand-built streams only, not on files Excel or PowerPoint wrote; an encrypted `.doc`, or one of Word 6 or 95, has none; a row with no preview always says why in its `note`: `no text preview: ...` the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file's text is not read, a stream or part could not be read, or the format's text is not read here), `note`, and `recovery`. A document whose own `created` is more than a minute after its `last_saved` gets a note
 (the times it keeps disagree: a clock changed, its properties edited, or a tool that set one and not the other), and
 the summary counts them (`created_after_last_save`); on the Data Leakage PC, 13 of Office's own QuickStyles
 templates.
 
+`recovery` says how far a deleted document's bytes can be taken for its own: they are read from the clusters it had,
+which another file may have used since. On FAT and exFAT it is `stat`'s words: `contiguous and free` (an assumption: the
+FAT chain is gone), and `clusters also claimed by PATH` where another deleted file names the same clusters, so that the
+contents may be that one's. Elsewhere it says how many of its clusters are in use again, or that this is not known, and
+is empty where none is. A recovered document (below) has the words of the analysis that recovered it. A note counts the
+documents that have a `recovery`; a live one never has.
+
 `--recovered` also reads the documents the volume's recovery finds, which exist only as data runs: it runs
-[`fat-orphans`](#fat-orphans) on FAT and exFAT, [`udf-history`](#udf-history) on UDF and
+[`fat-orphans`](#fat-orphans) on FAT, [`udf-history`](#udf-history) on UDF and
 [`ext-deleted`](#ext-deleted) on ext, takes the recovered files whose first bytes are an OLE file's or a zip's, and
-reads each from its runs through the volume (`deleted` true; `note` names the recovery and the runs). A PATH keeps
-those under it. On NTFS, deleted files are in the index already, so it adds nothing. On the Data Leakage case's
+reads each from its runs through the volume (`deleted` true; `note` names the recovery and the runs, and says `short read` where
+the runs hold less than the recorded size). `recovery` is then `ext-deleted`'s `recovery`, `udf-history`'s `contents`, or
+`fat-orphans`' `contents` and `end_check`, and says how many of the bytes lie in sectors the image's acquisition could
+not read. A PATH keeps those under it. On NTFS and exFAT, deleted files are in the index already, so it adds nothing. On the Data Leakage case's
 burned CD (rm#3), `udf-history` recovers 17 files from earlier versions of the disc's directories, all Office
 documents, and `doc-meta --recovered` reads all 17; on the reformatted USB stick (rm#2) `fat-orphans` recovers 18
 files and 17 of them are the same documents.
@@ -4824,8 +4833,26 @@ Message text that no record points to is listed too, `orphan` true. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
 its recipients from the recipient table, the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of
-`attachments`, `-` for one not hashed: larger than 256 MiB, or deleted or detached from the copy), and the body. A
-message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
+`attachments`, `-` for one not hashed: larger than 256 MiB, deleted or detached from the copy, or not readable whole),
+and the body.
+
+`cut_short` says what of a message is not whole in its store, and why; it is empty for a whole one. Where an attachment
+is cut, its size and SHA-256 are of what is there, not of the file that was sent: they stay, `attachments` says `cut
+short` (or `not whole`) after the size, and the hash will match nothing. A note, given first, counts these messages
+(`summary.cut_short`). What is looked at:
+
+- mbox, and a `.dbx` message's text: a message in parts that ends with no closing boundary. The part it ends in is cut;
+  the parts before it are whole. (A few programs leave that boundary out of a whole message.)
+- `.dbx`: a message whose blocks stop before the last one, or give less than the size in its index record; and one
+  rebuilt from freed blocks, which lose 4 bytes of each 512, so none of its attachments is whole.
+- `.pst`, `.ost`: an attachment of which libpff can read less than its recorded size (not hashed), and a body it cannot
+  read. A store shorter than its own header says is named in a note: libpff opens it and lists what it can, without a
+  word of the rest.
+
+A message in one part, in an mbox, has no end mark: one cut there cannot be told from a whole one. `mail` reads no
+loose `.eml` or `.msg` file.
+
+A message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
 or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In an mbox the message's
 own MIME structure narrows it: one that is not `multipart/mixed` has no part an attachment could have been in, so the note
 says that most likely none was attached (not for a message read in part, nor one with a uuencoded file in its text), and
@@ -4867,7 +4894,8 @@ body with its links), "Watch out!" (spy to iaman, Inbox), and replies to "Last r
 and "Good job, buddy." (whose subnode block was written over), each with its recipients' addresses.
 
 When a message is recovered, `mail` also reads Windows Search's index on the same volume
-(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, as `search-index` does) and looks for an
+(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, and `Windows.db` there on Windows 11, as
+`search-index` does; both, where an upgrade left both) and looks for an
 Outlook message with the same subject and the same sent time (or received time), within 1 s. The note then names
 that item and what the index says of it: its folder when indexed, sender, recipients, attachments with their sizes,
 and its indexed text where the recovered body is gone. What the recovered message lost is filled from that item: `to`
@@ -4880,7 +4908,11 @@ When the volume holds Outlook stores and Windows Search's index, the Outlook mes
 in the stores (by subject and sent or received time) are listed too, last: messages indexed from a store since gone,
 or from parts of these stores not read. Each such row's `store` is the index's path, its `note` starts "only in
 Windows Search's index", `filled_from_index` is `every field (only in the index)`, and its fields are the index's (sender, recipients, folder as indexed, sent and received
-times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). On the
+times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). Notes
+name each index looked at, with its items and Outlook messages, and what of it was not read; or say that none was found,
+or that one is there and was not looked at because no Outlook message is listed to compare with it.
+`summary.search_index` is the path of the index read, empty for none; `indexed_only` is there only when one was. The
+reading of `Windows.db` is checked on databases built by the tests only, not on one Windows 11 wrote. On the
 Data Leakage PC that is one, "RE: Last request" from spy, sent 2015-03-24 13:33:45 UTC, indexed from the Inbox ("No
 problem. U can directly deliver storage devices..."), which the OST no longer holds; `search-index` gives all the index
 holds of it. With `--message`, every message of the stores is still compared, and an index-only row is listed only
