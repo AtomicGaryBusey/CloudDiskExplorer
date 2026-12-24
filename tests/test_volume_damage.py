@@ -125,7 +125,7 @@ def test_a_member_that_failed_one_event_ago_is_not_read_in_metadata_090_either(e
     got, said = opened(md(paths))
     assert got == linux(case) and "2 of 3 members" in said
     assert "disk 2 (member 1) is " + ("stale" if ahead > 1 else "out of the array by the newest superblock") in said
-    assert ("reads a member that failed" in said) == (ahead < 2)
+    assert ("though Linux reads a member that failed" in said) == (ahead < 2)
 
 
 def test_a_dirty_array_of_metadata_090_short_of_a_member_says_so(env):
@@ -159,6 +159,20 @@ def test_halves_of_a_mirror_used_apart_are_said_to_be(env):
     said = opened(md(paths))[1]
     assert "used apart" in said and "Read from disk 1, which was named first" in said and "newest" not in said
     assert "Read from disk 1, which was named first" in opened(md(paths[::-1]))[1]
+
+
+def test_a_member_with_a_list_of_bad_blocks_says_so(env):
+    """A write that failed on this member went to the others only, and Linux reads the place from them. The list was
+    never looked at."""
+    case = "md-small-raid6-la"
+    paths = members(env, case)
+    assert "bad blocks" not in opened(md(paths))[1]
+    write_superblock(paths[1], 8, struct.pack("<I", word(paths[1], V1 + 8) | 8))
+    write_superblock(paths[1], 184, struct.pack("<BxHi", 0, 8, 16))
+    change(paths[1], V1 + 16 * 512, struct.pack("<3Q", 64 << 10 | 8, 128 << 10 | 1, (1 << 64) - 1))
+    got, said = opened(md(paths))
+    assert got == linux(case)
+    assert "disk 2 has a list of bad blocks (4096 bytes at byte 32768, 512 bytes at byte 65536, counted" in said
 
 
 # ---------------------------------------------------------------- reads that end early or cannot be answered

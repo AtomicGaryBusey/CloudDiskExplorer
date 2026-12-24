@@ -599,6 +599,7 @@ class Member:
             self.chunk_size, self.dev_number = sb.chunk_size, sb.this_disk.number
             offset, size = 0, sector * 512
         self.level, self.layout, self.raid_disks = _signed(sb.level), sb.layout, sb.raid_disks
+        self.sector = sector
         self.fh, self.offset, self.size = fh, offset, size
 
     def open(self) -> BinaryIO:
@@ -622,6 +623,28 @@ class Member:
         if sb.major_version == 1:
             return sb.resync_offset != _ALL
         return not sb.state & 1
+
+
+def _bad_blocks(pd) -> str | None:
+    """What to say of a member with a list of bad blocks (md.c's super_1_load): a write that failed there was kept by
+    the other members only, so what the member holds in those places is old. Linux reads them from the others."""
+    sb = pd.sb
+    if sb.major_version != 1 or not sb.feature_map & _BAD_BLOCKS:
+        return None
+    at, size = (pd.sector + sb.bblog_offset) * 512, min(sb.bblog_size, 8) * 512     # md.c: a page at most
+    found = []
+    if at > 0:
+        pd.fh.seek(at)
+        table = pd.fh.read(size)
+        for entry, in struct.iter_unpack("<Q", table[:len(table) // 8 * 8]):
+            if entry == _ALL:
+                break
+            found.append(((entry >> 10 << sb.bblog_shift) * 512, ((entry & 0x3FF) << sb.bblog_shift) * 512))
+    where = ", ".join(f"{length} bytes at byte {start}" for start, length in found[:3])
+    more = f" and {len(found) - 3} more" if len(found) > 3 else ""
+    return (f"{pd.name} has a list of bad blocks ({where + more if found else 'which could not be read'}, counted from "
+            "the start of its data): Linux reads those from the other members, here they are read from this one, and "
+            "can be old")
 
 
 def _sum(raw: bytes, major: int) -> int:
@@ -667,7 +690,7 @@ def array_size(vd) -> int:
     return per_member                               # RAID1; linear and RAID0, their members summed
 
 
-_RECOVERY_OFFSET, _RESHAPE, _REPLACEMENT, _BACKWARDS, _NEW_OFFSET, _JOURNAL = 2, 4, 16, 32, 64, 512   # feature_map
+_RECOVERY_OFFSET, _RESHAPE, _BAD_BLOCKS, _REPLACEMENT, _BACKWARDS, _NEW_OFFSET, _JOURNAL = 2, 4, 8, 16, 32, 64, 512
 _ALL = (1 << 64) - 1
 
 
@@ -771,8 +794,8 @@ def _by_events(disks: list) -> tuple[dict, list[str]]:
         judge = next((one for one in judges if one is not pd and one.role_of(pd.dev_number) is None), None)
         if judge is not None:
             said.append(f"{what} is out of the array by the newest superblock ({judge.name}'s): not read"
-                        + ("" if v1 else ", though Linux, with metadata 0.90, reads a member that failed as the last "
-                           "thing that happened"))
+                        + (", though Linux reads a member that failed as the last thing that happened"
+                           if not v1 or pd.events == judge.events else ""))
             continue
         if v1 and pd.sb.feature_map & _RECOVERY_OFFSET:
             said.append(f"{what} was still being rebuilt ({pd.sb.recovery_offset * 512} bytes done): not read")
@@ -821,6 +844,7 @@ def assemble(disks: list):
     members, said = current_members(disks)
     newest = max(members.values(), key=lambda pd: pd.events)
     members = _whole(members, newest, said)
+    said += [what for pd in members.values() if (what := _bad_blocks(pd))]
     vd = VirtualDisk(set_label(newest), set_label(newest), 0, newest.level,
                      newest.layout, newest.chunk_size, newest.raid_disks,
                      {role: (0, pd) for role, pd in members.items()})
