@@ -38,6 +38,7 @@ class _Reader:
         self.first = self.rows.fetchone()
 
     def close(self):
+        self.rows.close()               # (SQLite keeps a closed connection while a statement of it is half read)
         self.db.close()
 
 
