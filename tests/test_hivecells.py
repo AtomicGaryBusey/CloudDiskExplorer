@@ -7,6 +7,7 @@ import hashlib
 import json
 import random
 import struct
+import types
 
 import hivewriter as hw
 import pytest
@@ -375,11 +376,14 @@ def test_lists_that_name_no_key_are_counted_for_the_whole_hive(monkeypatch):
     monkeypatch.setattr(hivecells, "MAX_EMPTY_LISTS", 500)
     raw = _family()
     root = raw.index(b"nk")
-    made, (empty,) = _with_cells(raw, b"li\0\0")
+    made, (empty,) = _with_cells(raw, b"li\0\0" + bytes(50_000))
     made, (top,) = _with_cells(made, b"ri" + struct.pack("<H", 400) + struct.pack("<I", empty) * 400)
     struct.pack_into("<I", made, root + 28, top)
     hive = hivecells.Hive(bytes(made))
+    fh, reads = hive.fh, []
+    hive.fh = types.SimpleNamespace(seek=fh.seek, read=lambda size: reads.append(size) or fh.read(size))
     assert list(hive.root().subkeys()) == [] and hive.empty_lists == 400
+    assert sum(reads) < 20_000          # of 400 lists in cells of 50,000 bytes, only what they count
     key = hive.cell(hive.root().offset)
     assert list(key.subkeys()) == [] and hive.empty_lists == 501
     assert any("more than 500 lists of subkeys in this hive name none" in text for text in key.problems)

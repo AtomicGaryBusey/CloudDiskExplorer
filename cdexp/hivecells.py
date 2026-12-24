@@ -293,9 +293,10 @@ class _Subkeys:
     def _entries(self, offset: int, lost: list, root: bool = True):
         """The cell offsets a list names. A list that is damaged is said in `lost`."""
         try:
-            allocated, data = self.hive._cell_data(offset)
+            allocated, length = self.hive._cell_at(offset)
+            data = self.hive.fh.read(min(length, 4))
             step = {b"li": 4, b"lf": 8, b"lh": 8, **({b"ri": 4} if root else {})}.get(data[:2])
-            if step is None:
+            if step is None or len(data) < 4:
                 raise regf.Error(f"no subkey list at {offset:#x}")
         except Exception as exc:
             lost.append(f"a subkey list cannot be read ({_reason(exc)})")
@@ -303,9 +304,11 @@ class _Subkeys:
         if not allocated:
             lost.append("a list of its subkeys is in a cell marked free, so it may be another's")
         count = int.from_bytes(data[2:4], "little")
-        room = (len(data) - 4) // step
+        room = (length - 4) // step
         if count > room:
             lost.append(f"a subkey list of {count} has room for {room}")
+        data += self.hive.fh.read(step * min(count, room))      # no more: its cell can be the whole hive
+        room = (len(data) - 4) // step
         for i in range(min(count, room)):
             entry, = struct.unpack_from("<I", data, 4 + step * i)
             if data[:2] == b"ri":
