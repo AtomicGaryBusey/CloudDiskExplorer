@@ -313,7 +313,7 @@ def test_a_raid10_member_missing_reads_its_near_copy_or_is_said(env):
             self.offset, self.fill = 0, fill
             self.fh = types.SimpleNamespace(seek=lambda at: None, read=lambda n: bytes([fill]) * n)
 
-    array = types.SimpleNamespace(virtual_disk=types.SimpleNamespace(stripe_size=512), near_copies=2, far_copies=1,
+    array = types.SimpleNamespace(virtual_disk=types.SimpleNamespace(stripe_size=512), size=1024, near_copies=2, far_copies=1,
                                   far_offset=0, raid_disks=4, disk_map={1: (0, Member(1)), 3: (0, Member(3))})
     assert mdraid._raid10_read(array, 0, 512) == bytes([1]) * 512          # member 0 missing: its copy on member 1
     array.disk_map = {3: (0, Member(3))}

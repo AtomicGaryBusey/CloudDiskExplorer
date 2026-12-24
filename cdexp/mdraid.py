@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import io
 import struct
+import zlib
+from functools import wraps
 from typing import TYPE_CHECKING
 
 from dissect.util.stream import AlignedStream, RangeStream
@@ -36,6 +38,37 @@ class CutShort(OSError):
     """A read past the end of a member's image, where its superblock says there is data."""
 
 
+class MdDamage(MdError, CutShort):
+    """A read of an array that cannot be answered. An OSError, as every failed read of a volume is: a file system's
+    reader takes it for a damaged place, and what else the volume holds is still read."""
+
+
+# What code that goes by the evidence's own numbers can raise. Never let out of a read as it is.
+BROKEN = (ArithmeticError, AttributeError, EOFError, LookupError, MemoryError, RecursionError, TypeError, ValueError,
+          struct.error)
+
+
+def whole_read(error: type[OSError], *kinds: type[Exception]):
+    """For a stream's `_read`: it gives every byte it is asked for, but past the stream's end, or raises an OSError
+    (`error` in place of `kinds` and BROKEN). dissect's streams join what they are given: a piece cut short in the
+    middle moves all that follows it."""
+    def wrap(read):
+        @wraps(read)
+        def checked(self, offset: int, length: int) -> bytes:
+            length = max(0, min(length, self.size - offset))
+            try:
+                data = read(self, offset, length)
+            except OSError:
+                raise
+            except (*kinds, *BROKEN) as exc:
+                raise error(str(exc) or type(exc).__name__) from exc
+            if len(data) != length:
+                raise error(f"{length} bytes at byte {offset} were asked for, and what is there gives {len(data)}")
+            return data
+        return checked
+    return wrap
+
+
 def end_of(fh) -> int:
     """Where the bytes there are end: a partition's window can go on past the end of a truncated image."""
     parent = getattr(fh, "parent", None)
@@ -50,6 +83,8 @@ class WholeReads:
 
     def __init__(self, fh, what: str):
         self.fh, self.what = fh, what
+        if (size := getattr(fh, "size", None)) is not None:
+            self.size = size
 
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
         return self.fh.seek(offset, whence)
@@ -277,6 +312,7 @@ def _stripe_info(self, offset: int) -> tuple:
     return stripe, within, dd_idx, pd_idx, qd_idx, ddf
 
 
+@whole_read(MdDamage, MdError)
 def _raid456_read(self, offset: int, length: int) -> bytes:
     result = []
     stripe_size = self.virtual_disk.stripe_size
@@ -290,9 +326,9 @@ def _raid456_read(self, offset: int, length: int) -> bytes:
             piece = dd_dev.fh.read(read_length)
         else:
             piece = _rebuilt(self, dd_idx, qd_idx, at, read_length)
-        result.append(piece)
         if len(piece) < read_length:
-            break                       # a member shorter than the array says: no more to give
+            raise MdDamage(f"member {dd_idx} ends {read_length - len(piece)} bytes before its data does")
+        result.append(piece)
         length -= read_length
         offset += read_length
     return b"".join(result)
@@ -334,7 +370,7 @@ def _member_chunk(self, i: int, at: int, length: int, missing: int) -> bytes:
     dev.fh.seek(dev.offset + start + at)
     chunk = dev.fh.read(length)
     if len(chunk) < length:
-        raise MdError(f"member {i} ends before the stripe that rebuilds member {missing}")
+        raise MdDamage(f"member {i} ends before the stripe that rebuilds member {missing}")
     return chunk
 
 
@@ -428,6 +464,7 @@ def _raid10_copies(self, chunk: int):
     return [(place, down) for _, place, down in sorted(copies, key=lambda c: c[0])]
 
 
+@whole_read(MdDamage, MdError)
 def _raid10_read(self, offset: int, length: int) -> bytes:
     result = []
     stripe_size = self.virtual_disk.stripe_size
@@ -443,9 +480,9 @@ def _raid10_read(self, offset: int, length: int) -> bytes:
         read_length = min(length, stripe_size - within)
         device.fh.seek(device.offset + start + found[1] * stripe_size + within)
         piece = device.fh.read(read_length)
-        result.append(piece)
         if len(piece) < read_length:
-            break
+            raise MdDamage(f"member {found[0]} ends {read_length - len(piece)} bytes before its data does")
+        result.append(piece)
         length -= read_length
         offset += read_length
     return b"".join(result)
@@ -478,9 +515,9 @@ class Raid0Stream(AlignedStream):
         self.zones = _raid0_zones({n: pd.size for n, (_, pd) in vd.disk_map.items()}, vd.stripe_size)
         super().__init__(min(vd.size, self.zones[-1][0] if self.zones else 0))
 
+    @whole_read(MdDamage, MdError)
     def _read(self, offset: int, length: int) -> bytes:
         out, chunk = [], self.vd.stripe_size
-        length = min(length, self.size - offset)
         while length > 0:
             i = next(i for i, zone in enumerate(self.zones) if offset < zone[0])
             _, start, inside = self.zones[i]
@@ -491,9 +528,9 @@ class Raid0Stream(AlignedStream):
             wanted = min(length, chunk - within)
             pd.fh.seek(pd.offset + start + in_zone // (chunk * len(inside)) * chunk + within)
             piece = pd.fh.read(wanted)
-            out.append(piece)
             if len(piece) < wanted:
-                break
+                raise MdDamage(f"member {inside[picked]} ends {wanted - len(piece)} bytes before its data does")
+            out.append(piece)
             offset += wanted
             length -= wanted
         return b"".join(out)
@@ -753,8 +790,8 @@ class ReshapeStream(AlignedStream):
         self.before, self.after = (old.open(), new.open()) if self.backwards else (new.open(), old.open())
         super().__init__(vd.size)
 
+    @whole_read(MdDamage, MdError)
     def _read(self, offset: int, length: int) -> bytes:
-        length = min(length, self.size - offset)
         first = max(0, min(length, self.place - offset))
         out = b""
         if first:
