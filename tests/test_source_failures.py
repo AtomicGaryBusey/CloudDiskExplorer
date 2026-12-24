@@ -539,6 +539,61 @@ def test_a_listing_names_the_folder_the_source_did_not_give(reads, image, capsys
     assert short
 
 
+@pytest.mark.parametrize("name", [name for name, _ in TREES])
+def test_a_walk_over_a_source_that_is_gone_waits_for_the_first_reads_only(image, monkeypatch, name):
+    """It waited 25 s for every entry: the 69 of this HFS+ volume were half an hour."""
+    from cdexp import apple, index, squashfs
+
+    waits, count, real = [], [0], blob.LocalDisk._given
+    monkeypatch.setattr(index.time, "sleep", waits.append)
+
+    def walk(start):
+        """The walk with the source gone from its `start`th read on: (how many were asked for, the folders it names)."""
+        def given(disk, read, *args):
+            count[0] += 1
+            if count[0] < start:
+                return real(disk, read, *args)
+            exc = OSError(errno.ESTALE, GONE)
+            unread.met(exc)
+            raise exc
+        monkeypatch.setattr(blob.LocalDisk, "_given", real)
+        with blob.LocalDisk(str(image(name))) as fh:
+            fs = (apple.HfsFS if name.startswith("hfs") else squashfs.SquashFsFS)(fh)
+            count[0], waits[:] = 0, []
+            monkeypatch.setattr(blob.LocalDisk, "_given", given)
+            fs.entries()
+            return count[0], fs.unreadable
+    total, named = walk(1 << 30)
+    assert total and not named
+    for start in range(1, total + 1):
+        asked, named = walk(start)
+        # (twice: what libfshfs still has in memory is an answer, and the count begins again)
+        assert named and len(waits) <= 2 * index.Retried.MAX_VAIN * len(index.DIR_RETRY_WAITS), (start, asked)
+
+
+def test_reads_of_a_walk_are_tried_again_until_several_in_a_row_were_in_vain(monkeypatch):
+    from cdexp import index
+
+    monkeypatch.setattr(index.time, "sleep", lambda seconds: None)
+    tried, asked = index.Retried(), []
+
+    def read(answers):
+        def once():
+            asked.append(1)
+            if not answers:
+                exc = blob.RemoteError("HTTP 503")
+                exc.retry = True
+                raise exc
+        asked.clear()
+        try:
+            tried(once)
+        except blob.RemoteError:
+            pass
+        return len(asked)
+    most = 1 + len(index.DIR_RETRY_WAITS)
+    assert [read(answers) for answers in (0, 0, 1, 0, 0, 0, 0, 0, 1, 0)] == [most, most, 1, most, most, most, 1, 1, 1, most]
+
+
 @pytest.mark.parametrize("kind", ["gz", "bz2", "xz"])
 def test_a_seek_index_kept_from_a_run_with_a_read_in_vain_is_sound(reads, capsysbinary, monkeypatch, tmp_path, kind):
     """What is saved to make the next run faster is made as the file is read: never of what was not given."""

@@ -538,10 +538,11 @@ class HfsFS:
             root = self.volume.get_root_directory()
             stack = [("/", root)]
             seen = set()
-            from .index import retry_remote
+            from .index import Retried
 
+            tried = Retried()
             try:
-                self.root_entry.streams = retry_remote(answered()(lambda: self._xattrs(root, "/")))
+                self.root_entry.streams = tried(lambda: self._xattrs(root, "/"))
             except OSError as exc:
                 self.root_entry.streams = []
                 _unread(self, "/", exc)
@@ -549,14 +550,14 @@ class HfsFS:
             while stack:
                 path, directory = stack.pop()
                 try:
-                    count = retry_remote(answered()(lambda: directory.number_of_sub_file_entries))
+                    count = tried(lambda: directory.number_of_sub_file_entries)
                 except Exception as exc:
                     _unread(self, path, exc)
                     self._gap = self._gap or unanswered(exc)
                     continue
                 for i in range(count):
                     try:
-                        entry, fe, refused = retry_remote(answered()(lambda: self._entry_at(directory, i, path)))
+                        entry, fe, refused = tried(lambda: self._entry_at(directory, i, path))
                     except Exception as exc:
                         if unanswered(exc) and path not in self.unreadable:
                             _unread(self, path, exc)

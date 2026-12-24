@@ -22,7 +22,7 @@ from . import account, bounded
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .unread import NoAnswer, answered
+from .unread import NoAnswer, answered, unanswered
 from .winpath import sqlite_path, sqlite_uri
 
 SCHEMA = """
@@ -857,6 +857,28 @@ def retry_remote(read, on_retry=None):
                     on_retry(exc, wait)
                 time.sleep(wait)
         return read()
+
+
+class Retried:
+    """retry_remote for a reader's own walk of its volume. After MAX_VAIN reads in a row that got no answer after all
+    tries, each one after them is asked once, until one is answered: a source that is gone would hold every entry of the
+    walk for DIR_RETRY_WAITS."""
+
+    MAX_VAIN = 3
+
+    def __init__(self):
+        self.vain = 0
+
+    def __call__(self, read):
+        read = answered()(read)
+        try:
+            got = read() if self.vain >= self.MAX_VAIN else retry_remote(read)
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                self.vain += 1
+            raise
+        self.vain = 0
+        return got
 
 
 def _asked(read, on_retry=None):

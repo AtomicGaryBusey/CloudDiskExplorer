@@ -219,7 +219,7 @@ class SquashFsFS:
         self._gap = self._gap or unanswered(exc)
 
     def entries(self) -> list[Entry]:
-        from .index import retry_remote
+        from .index import Retried
 
         if self._entries is not None:
             return self._entries
@@ -228,11 +228,11 @@ class SquashFsFS:
         # ancestor (or itself) is listed once, not descended into forever.
         walked: set[int] = {self.root_entry.ref}
         stack: list[tuple[str, INode, int]] = [("", self._root_inode, 0)]
-        count = 0
+        count, tried = 0, Retried()
         while stack:
             parent_path, node, depth = stack.pop()
             try:                # a directory the disk's source does not give whole, after more tries, is not listed
-                children = retry_remote(answered()(lambda: list(node.iterdir())))
+                children = tried(lambda: list(node.iterdir()))
             except (OSError, *_READ_ERRORS) as exc:
                 self._short(parent_path or "/", exc)
                 continue
@@ -243,7 +243,7 @@ class SquashFsFS:
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
                 try:
-                    entry = retry_remote(answered()(lambda: self._entry_of(child, path, text)))
+                    entry = tried(lambda: self._entry_of(child, path, text))
                 except (OSError, *_READ_ERRORS) as exc:
                     if unanswered(exc):             # not an entry of another kind: one that is missing
                         self._short(parent_path or "/", exc)
