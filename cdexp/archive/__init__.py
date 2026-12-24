@@ -404,15 +404,16 @@ def recognize(fh) -> str | None:
         return "tar"
     from .zip import find_end
 
-    zipped = head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
-    if not zipped:      # asked before a ZIP is looked for from the end, where one can be a file on the disk
+    starts = head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"))
+    ends = find_end(fh) is not None
+    if not (starts and ends):      # asked before a ZIP is looked for from the end, where one can be a file on the disk
         from .retro import is_adf, is_d64   # no magic at the start: their exact sizes and structures decide
 
         if is_adf(fh):
             return "adf"
         if is_d64(fh):
             return "d64"
-    if zipped or find_end(fh) is not None:
+    if starts or ends:
         from ..aff4 import is_logical
 
         return "aff4l" if is_logical(fh) else "zip"

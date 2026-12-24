@@ -302,7 +302,50 @@ def open_any(source: str, keys: dict | None = None):
     return disk
 
 
-def _open_any(source: str, keys: dict | None = None):
+def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
+    """`disk` starts with a disk image's first bytes and with a volume of its own (start.head_over_volume): the disk
+    inside when it opens and holds something cdexp knows, else `disk` as it is, its first bytes being left from an
+    earlier use. `info` says it either way."""
+    from .blob import FAILED_REQUESTS
+    from .unread import unanswered
+
+    name, under = found
+    inner, failed_before = None, FAILED_REQUESTS.count
+    try:
+        inner = _open_any(source, keys, settled=True)
+        known = False
+        if not callable(getattr(inner, "describe", None)):
+            why = "lead to nothing"             # its reader looked further than the magic, and it is none
+        elif "floppy" in name:                  # these are read as far as they go: any start of one opens
+            why = "would be all there is of so small an image"
+        else:
+            listed = volumes(inner)
+            known = len(listed) > 1 or listed[0].fs_type or listed[0].tree or detect_encryption(listed[0].fh)
+            why = "open as a disk that holds nothing cdexp knows"
+            if under.kind and listed[0].fs_type == under.kind:      # tables of zeros lead back to the disk itself
+                known, why = False, "lead back to the volume here"
+    except (SystemExit, Exception) as exc:
+        gone = unanswered(exc)
+        if gone is not None:        # the source did not answer: not a "no"
+            raise gone
+        known, why = False, f"do not open ({exc})"
+    if known:
+        disk.close()
+        inner.cdexp_start = f"the file itself starts with a volume too ({under.what}): raw:PATH opens a local file as it is"
+        return inner
+    if inner is not None:
+        inner.close()
+    failed = FAILED_REQUESTS.count - failed_before
+    if failed:      # a container reads its source itself, where unread.answered does not see it, and can call that a "no"
+        disk.close()
+        raise RemoteError(f"the disk starts with the first bytes of {name}, and {failed} read(s) from its source failed "
+                          f"while that was opened, so it is not known whether it is one; run it again")
+    disk.cdexp_start = f"the disk starts with the first bytes of {name} too, which {why}: read as the disk it is " \
+                       f"({under.what}), those bytes most likely left from an earlier use of it"
+    return disk
+
+
+def _open_any(source: str, keys: dict | None = None, settled: bool = False):
     """Open a disk source: URL, image path, "spaces:A+B[#Space]" (a Storage Spaces virtual disk),
     "optical:DATA[+CUE|MDS][#TRACK]" (a raw CD image and its descriptor) or "chain:CHILD+PARENT[+...]" (a
     differencing VHD or VHDX chain, child first) or "inner:SOURCE#[VOLUME:]PATH" (a file inside another source,
@@ -326,8 +369,13 @@ def _open_any(source: str, keys: dict | None = None):
         if source.startswith(("parents:", "chain:", "inner:", "parts:", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:")):
             raise SystemExit("parents:DIR#CHILD: the child is a VHD, VHDX or VHD Set file or URL (or a saved name "
                              "for one)")
+    from .archive.start import head_over_volume
+
     if source.startswith("inner:"):
         disk = _open_inner(source)
+        beneath = None if settled else head_over_volume(disk)
+        if beneath:
+            return _container_or_volume(disk, source, keys, beneath)
         try:
             inner = _open_container(disk, source, opener=_inner_parent_opener(source), password=password)
         except ContainerError as exc:
@@ -442,6 +490,9 @@ def _open_any(source: str, keys: dict | None = None):
             LEFT_OPEN.add(disk)
         except TypeError:
             pass
+        beneath = None if settled else head_over_volume(disk)
+        if beneath:
+            return _container_or_volume(disk, source, keys, beneath)
         from . import ewf
 
         if not found and ewf.is_ewf(disk):   # an EnCase image: the disk is inside its segment files
@@ -950,7 +1001,8 @@ def image_format(disk) -> str | None:
     from .archive.tail import foreign_trailer
 
     said, trailer = _format_of(disk), foreign_trailer(disk)
-    said = [f"{said or 'disk image'}; {trailer}" if trailer else said, getattr(disk, "cdexp_incomplete", None)]
+    said = [f"{said or 'disk image'}; {trailer}" if trailer else said, getattr(disk, "cdexp_incomplete", None),
+            getattr(disk, "cdexp_start", None)]
     return "; ".join(text for text in said if text) or None
 
 
@@ -959,21 +1011,28 @@ def _format_of(disk) -> str | None:
     describe = getattr(disk, "describe", None)
     container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate
+    from .archive.start import whole_zip
+    from .unread import Lost, Soft, answered
 
-    found = locate(disk) if container is None or hasattr(disk, "boundaries") else None
+    with answered():
+        found = locate(Soft(disk, Lost())) if container is None or hasattr(disk, "boundaries") else None
     if found is None:
         return container
     kind, at = found
     if kind == "zip":
         from .archive.tail import tail_zip
 
-        zipped = tail_zip(disk)     # found from its end only: the image's format when its volumes say so
+        with answered():
+            zipped = tail_zip(Soft(disk, Lost()))     # found from its end only: the image's format when its volumes say so
         if zipped:
             vols = volumes(disk, detect=False)
             if any(zipped.said in v.description for v in vols):
                 return container
             if not any(v.tree == "archive:zip" for v in vols):
                 return f"{container or 'disk image'}; {zipped.said}: {zipped.copy_out}"
+    if kind not in ("adf", "d64") and not (kind == "zip" and whole_zip(disk)) \
+            and any(v.beside and v.tree == f"archive:{kind}" for v in volumes(disk, detect=False)):
+        return container                # volume 0's description names it (archive/start.py)
     what = f"{kind}-compressed data" if kind in ("gzip", "bzip2", "xz", "zstd") else \
         FORMAT_NAMES[kind] if kind in ("adf", "d64") else f"{FORMAT_NAMES[kind]} archive"
     what += f", self-extracting ({at} bytes of program before it)" if at else ""
@@ -1118,6 +1177,10 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
 def _open_unwrapped(source: str, cache_dir=None):
     """A source opened as its disk: the disk inside a VHDX or dynamic VHD (Storage Spaces members can be)."""
     disk = open_source(source, cache_dir=cache_dir)
+    from .archive.start import head_over_volume
+
+    if head_over_volume(disk):      # an array's member whose unused first bytes hold an old image's header
+        return disk
     try:
         inner = _open_container(disk, source, opener=_parent_opener(source))
     except ContainerError:

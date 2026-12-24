@@ -9,6 +9,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+from ..unread import answered, soft
+
 ZIP_LABEL = "0:zip"
 STARTS = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 
@@ -33,7 +35,6 @@ class TailZip:
 
 def tail_zip(fh) -> TailZip | None:
     """The ZIP `fh` ends with, when it is not what `fh` starts with; None when there is none, or it starts `fh`."""
-    from ..unread import soft
     from . import ArchiveError
     from .zip import ZipFS, find_end
 
@@ -62,6 +63,21 @@ def starts_a_zip_without_its_end(fh) -> bool:
 
     fh.seek(0)
     return fh.read(4) in STARTS and find_end(fh) is None
+
+
+@answered()
+def a_whole_zip_starts(fh) -> bool:
+    """Whether the ZIP that `fh` starts with, and does not end with, is whole: its own end is behind it, and other data
+    follows, so it is an archive that was put there and not the first sectors of one."""
+    from . import ArchiveError
+    from .zip import ZipFS
+
+    try:
+        zipped = ZipFS(soft(fh))
+        zipped.members()
+        return not zipped.from_headers
+    except (ArchiveError, OSError, ValueError, struct.error):
+        return False
 
 
 def volume_at_start(fh) -> tuple[bool, str | None]:
@@ -158,7 +174,7 @@ def foreign_trailer(fh) -> str | None:
     """What the DMG or VHD trailer `fh` ends with says it is, when it is another file's: the structures it places are
     not there, and `fh` starts with a disk or a volume of its own. None when there is no trailer, when it is `fh`'s own,
     or when nothing else is known in `fh` (a damaged DMG or VHD is still said to be one)."""
-    from ..unread import hard, soft
+    from ..unread import hard
 
     fh = soft(fh)                   # an end that cannot be read is no trailer's
     size, trailer = _last(fh)

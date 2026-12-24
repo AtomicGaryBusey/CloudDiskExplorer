@@ -349,3 +349,21 @@ def test_the_modules_can_be_imported_in_any_order():
 
     for name in ("bothways", "gptcheck", "parttable", "partsaid"):
         subprocess.run([sys.executable, "-c", f"import cdexp.{name}"], check=True, cwd=Path(__file__).parent.parent)
+
+
+def test_a_disc_beside_volume_0_does_not_keep_check_disk_from_looking_between_the_partitions():
+    """A disc's trees listed beside a volume whose bytes no partition in use has (disk_start's `iso`) have the same
+    bytes: with volume 0 set aside, they are too."""
+    from test_disk_start import ISO
+
+    zfs = struct.pack("<Q", 0x0210DA7AB10C7A11)         # where label 0's checksum is: a pool known by it, not read
+    disc = Sparse(8 << 20, {0: _named(b"NTFS    ", P, Q), 32768: ISO[32768:120000], 131032: zfs,
+                            6 << 20: b"hidden" * 100})
+    vols = disk.volumes(disc, detect=False)
+    assert [v.label for v in vols] == ["0", "iso", "iso:joliet", "iso:iso9660", "1", "2"]
+    assert [v.aside for v in vols] == [True] * 4 + [False] * 2
+    assert any(r.start == 6 << 20 for r in diskcheck.survey(disc)["regions"])
+    disc.parts.pop(131032)                              # and the trees of the disc alone
+    vols = disk.volumes(disc, detect=False)
+    assert [(v.label, v.aside) for v in vols] == [("0", True), ("0:joliet", True), ("0:iso9660", True), ("1", False),
+                                                  ("2", False)]

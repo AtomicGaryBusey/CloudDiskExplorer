@@ -18,7 +18,7 @@ import pytest
 
 import fixturecopy
 from cdexp import cli, disk as diskmod, index
-from cdexp.archive import tail
+from cdexp.archive import start, tail
 from cdexp.gui.state import DiskState
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -408,6 +408,7 @@ def _as_an_earlier_build(monkeypatch, run):
     """`run()` with the volumes as builds before 2026-12-23 gave them: the ZIP, whatever comes before it."""
     with monkeypatch.context() as m:
         m.setattr(tail, "tail_zip", lambda _fh: None)
+        m.setattr(start, "archive_beside", lambda _fh, _kind: None)
         return run()
 
 

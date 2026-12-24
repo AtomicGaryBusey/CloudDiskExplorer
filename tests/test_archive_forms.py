@@ -905,21 +905,21 @@ def test_damaged_records_are_looked_for_a_bounded_number_of_times(monkeypatch):
 @pytest.mark.parametrize("name,fs_type", (("linux-ext4.img.gz", "ext"), ("btrfs-plain.img.gz", "btrfs")))
 def test_a_cut_zip_over_the_start_of_a_file_system_does_not_hide_it(tmp_path, monkeypatch, name, fs_type):
     """The first sectors of such a disk hold no part of the file system: a zip left there, or copied to the wrong
-    place, has no end record, and its headers are not what the disk holds."""
+    place, has no end record, and its headers are not what the disk holds. It is listed beside the file system."""
     from pathlib import Path
 
     from cdexp import disk as diskmod
 
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
-    zipped = _pyzip({"a.txt": _lines(40)})[:900]
+    zipped = _pyzip({"a.txt": _lines(40)})[:250]
     image = tmp_path / "disk.img"
     data = gzip.decompress((Path(__file__).parent / "fixtures" / name).read_bytes())
-    for start, wanted in ((data, fs_type), (bytes(len(data)), "archive")):
+    for start, wanted in ((data, [("0", fs_type), ("0:zip", "archive")]), (bytes(len(data)), [("0", "archive")])):
         image.write_bytes(zipped + start[len(zipped):])
         disk = cli.open_any(str(image))
         try:
-            assert [v.fs_type for v in diskmod.volumes(disk)] == [wanted]
+            assert [(v.label, v.fs_type) for v in diskmod.volumes(disk)] == wanted
         finally:
             disk.close()
 
@@ -929,7 +929,7 @@ def test_a_cut_zip_over_the_start_of_a_gpt_disk_does_not_hide_its_partitions(tmp
     from cdexp import disk as diskmod
     from test_gptcheck import _gpt
 
-    gpt, zipped = _gpt(), _pyzip({"a.txt": _lines(40)})[:900]
+    gpt, zipped = _gpt(), _pyzip({"a.txt": _lines(40)})[:250]
     image = tmp_path / "disk.img"
     found = []
     for start in (bytes(1024), zipped + bytes(1024 - len(zipped))):

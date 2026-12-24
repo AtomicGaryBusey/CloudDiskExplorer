@@ -224,6 +224,35 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
     to look at the container itself, or at a disk that only looks like one.
 
+#### A disk that starts as two things
+
+A file system does not use all of its first bytes: ext4 leaves the first 1024 alone, Btrfs and ReiserFS the first
+64 KiB. What an earlier use of the disk wrote there stays, such as the start of a tar or a CD image's descriptors at
+32 KiB. On a disk with no partition table cdexp lists both, says so in volume `0`'s description, and says that it
+cannot tell which of the two is the present one:
+
+- The volume that opens (a file system, an encrypted volume, a swap area, a RAID, LVM or ZFS member) is volume `0`.
+- A CD image's trees are `iso`, `iso:joliet`, ... beside it. If their folders were written over, only the description
+  names them.
+- An archive is `0:tar`, `0:gzip`, `0:7z`, ...; Amiga partitions are `0:rdb0`, `0:rdb1`, ...; a raw CD image is `rawcd`.
+- A disc with HFS+ and ISO 9660 (made for both Macs and PCs) keeps its trees as `0`, `0:joliet`, ..., and the HFS+
+  file system is `0:fs`. The same holds for a file system that cdexp only knows by its signature.
+- An archive at the start of a CD image is `0:tar` beside the image's trees.
+
+Without `-v`, commands never choose the volumes listed beside volume `0`.
+
+When part of the start cannot be read and no volume is found there, the description says that it is not known whether
+the disk starts with a volume too, and which bytes could not be read.
+
+A disk can also start with the first bytes of a disk image (a VHDX, an E01, a qcow2, ...). When that image does not
+open, or holds nothing cdexp knows, and the disk starts with a volume of its own, the disk is read as it is, and the
+`image` line of `info` says so. When the image opens and holds a volume, it is opened, and the same line says that
+`raw:PATH` opens the file as it is.
+
+An archive or a CD image written over the start of a partitioned disk leaves the backup GPT at the disk's end. The
+archive is volume `0`, and its description says how many partitions that GPT lists and where the first starts;
+`-v at:OFFSET` opens one. A ZIP that is cut short there is not taken for the disk: the partitions are listed.
+
 #### VHD and VHDX
 
 A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
@@ -300,6 +329,8 @@ one.
 | `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
 | `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole, or whose sector also reads as a file system's boot sector (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
+| `iso`, `iso:TREE`, `0:fs` | On a disk with no partition table that is a CD image and a file system at once. See [A disk that starts as two things](#a-disk-that-starts-as-two-things). |
+| `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
@@ -735,8 +766,10 @@ one. What the disk starts with decides. If that is a volume (a file system, a ra
 RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
 without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
 never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`.
-The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either. On a disk with partitions or optical
-trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
+The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either: the
+file system is volume `0` with the ZIP beside it, and partitions that a GPT copy still places are listed as they are.
+On a disk with partitions or optical trees, the `image` line of `info` names the ZIP and the `cdexp read` command that
+copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
 solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:

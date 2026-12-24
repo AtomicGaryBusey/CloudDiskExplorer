@@ -568,6 +568,8 @@ def other_kind(meta: dict, volume) -> bool:
         return False
     if (was == "archive") != (getattr(volume, "tree", None) or "").startswith("archive:"):
         return True
+    if was == "iso9660" and volume.fs_type is None and not getattr(volume, "tree", None):   # a disc's tree is listed as one
+        return True
     return bool(volume.fs_type) and was != volume.fs_type
 
 
