@@ -960,7 +960,7 @@ def test_a_volume_probe_whose_reads_fail_says_so_not_that_nothing_is_recognized(
     monkeypatch.setattr(stream, "BZIP2_INDEX_MIN", 1 << 16)    # read by its blocks: the index scans the whole file
     archive = tmp_path / "set.tar.bz2"
     with tarfile.open(archive, "w:bz2") as tar:
-        body = os.urandom(3 << 20)
+        body = os.urandom(6 << 20)     # its middle is no place where the search for a volume under it reads
         info = tarfile.TarInfo("a.bin")
         info.size = len(body)
         tar.addfile(info, io.BytesIO(body))

@@ -349,7 +349,8 @@ def test_manifest_keeps_an_older_header(tmp_path):
 
     from cdexp import files
 
-    for name, kept in (("notes", 16), ("tool_version", 17), ("sha384", 18), ("clusters", 19)):    # written before that column
+    for name, kept in (("notes", 16), ("tool_version", 17), ("sha384", 18), ("clusters", 19),
+                       ("not_whole", 21)):      # written before that column
         path = tmp_path / f"before-{name}.csv"
         assert files.MANIFEST_COLUMNS[kept] == name
         path.write_text(",".join(files.MANIFEST_COLUMNS[:kept]) + "\r\n", encoding="utf-8", newline="")
@@ -363,11 +364,11 @@ def test_manifest_keeps_an_older_header(tmp_path):
     with handle:
         write_row(["x"] * 17, sha384="ab" * 48)   # the callers' 17 values; tool_version and sha384 filled here
     rows = list(csv.reader(fresh.read_text(encoding="utf-8").splitlines()))
-    assert [len(r) for r in rows] == [21, 21]
+    assert [len(r) for r in rows] == [22, 22]
     from cdexp import build
 
-    assert rows[0][17:] == ["tool_version", "sha384", "clusters", "clusters_in_use"]
-    assert rows[1][17:] == [build.version(), "ab" * 48, "", ""]
+    assert rows[0][17:] == ["tool_version", "sha384", "clusters", "clusters_in_use", "not_whole"]
+    assert rows[1][17:] == [build.version(), "ab" * 48, "", "", ""]
 
 
 def test_efs_files_are_flagged(monkeypatch):

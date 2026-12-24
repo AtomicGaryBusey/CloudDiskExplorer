@@ -224,6 +224,38 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
 12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
     to look at the container itself, or at a disk that only looks like one.
 
+#### A disk that starts as two things
+
+A file system does not use all of its first bytes: ext4 leaves the first 1024 alone, Btrfs and ReiserFS the first
+64 KiB. What an earlier use of the disk wrote there stays, such as the start of a tar or a CD image's descriptors at
+32 KiB. On a disk with no partition table cdexp lists both, says so in volume `0`'s description, and says that it
+cannot tell which of the two is the present one:
+
+- The volume that opens (a file system, an encrypted volume, a swap area, a RAID, LVM or ZFS member) is volume `0`.
+- A CD image's trees are `iso`, `iso:joliet`, ... beside it. If their folders were written over, only the description
+  names them.
+- An archive is `0:tar`, `0:gzip`, `0:7z`, ...; Amiga partitions are `0:rdb0`, `0:rdb1`, ...; a raw CD image is `rawcd`.
+- A disc with HFS+ and ISO 9660 (made for both Macs and PCs) keeps its trees as `0`, `0:joliet`, ..., and the HFS+
+  file system is `0:fs`. The same holds for a file system that cdexp only knows by its signature.
+- A FAT32, exFAT or NTFS volume whose boot sector is gone, and which opens by the copy it keeps of it, can be the volume
+  from before a later use: a whole archive at the first byte stays volume `0`, and the volume is `0:fs`. Where only the
+  start of a ZIP, or of a disk image that does not open, is there, the volume is `0`.
+- An archive at the start of a CD image is `0:tar` beside the image's trees.
+
+Without `-v`, commands never choose the volumes listed beside volume `0`.
+
+When part of the start cannot be read and no volume is found there, the description says that it is not known whether
+the disk starts with a volume too, and which bytes could not be read.
+
+A disk can also start with the first bytes of a disk image (a VHDX, an E01, a qcow2, ...). When that image does not
+open, or holds nothing cdexp knows, and the disk starts with a volume of its own, the disk is read as it is, and the
+`image` line of `info` says so. When the image opens and holds a volume, it is opened, and the same line says that
+`raw:PATH` opens the file as it is.
+
+An archive or a CD image written over the start of a partitioned disk leaves the backup GPT at the disk's end. The
+archive is volume `0`, and its description says how many partitions that GPT lists and where the first starts;
+`-v at:OFFSET` opens one. A ZIP that is cut short there is not taken for the disk: the partitions are listed.
+
 #### VHD and VHDX
 
 A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
@@ -298,8 +330,10 @@ one.
 | Label | Meaning |
 |---|---|
 | `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
-| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
+| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole, or whose sector also reads as a file system's boot sector (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
 | `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
+| `iso`, `iso:TREE`, `0:fs` | On a disk with no partition table that is a CD image and a file system at once. See [A disk that starts as two things](#a-disk-that-starts-as-two-things). |
+| `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
@@ -320,6 +354,12 @@ are its own partitions), and an entry that says it is unused but still gives a p
 followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
 volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
 
+Sector 0 can also read both ways, as a partition table and as the boot sector of a file system on the whole disk: both
+end in the same two bytes, and the file system's name is eight bytes anyone can write. Volume `0` is then the whole
+disk, and the entries are listed after it when a known file system, container or extended boot record starts where one
+of them says, or when every entry fits the disk, none overlaps another, and the file system sector 0 describes is not
+where it says. Boot code that only happens to read as entries is not listed.
+
 The description says what is odd about one:
 
 | It says | What it means |
@@ -333,6 +373,10 @@ The description says what is odd about one:
 | `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
 | `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
 | `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
+| `sector 0 reads both ways: as a FAT boot sector and as a partition table ...` | The partitions follow volume `0`. With `whose file system is not where it says`, the name in sector 0 is most likely all there is of that file system |
+| `sector 0 also reads as a partition table, but nothing known starts where its entries do: at:N, ...` | Not settled, so not listed: `at:OFFSET` opens what is at each place |
+| `(MBR, slot N) makes no sense as a partition ...` | An entry of such a sector 0 with an impossible boot flag or place; the others are listed |
+| `a GPT at byte N lists M partitions, most likely from before this file system` | The file system on the whole disk is there, and so is a GPT that nothing in sector 0 points to |
 | `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
 
 ### Parts of the image that cannot be read
@@ -725,8 +769,10 @@ one. What the disk starts with decides. If that is a volume (a file system, a ra
 RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
 without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
 never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`.
-The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either. On a disk with partitions or optical
-trees, the `image` line of `info` names the ZIP and the `cdexp read` command that copies it out.
+The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either: the
+file system is volume `0` with the ZIP beside it, and partitions that a GPT copy still places are listed as they are.
+On a disk with partitions or optical trees, the `image` line of `info` names the ZIP and the `cdexp read` command that
+copies it out.
 
 `stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
 solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:
@@ -5760,8 +5806,9 @@ Behavior:
   PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
   point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`; a member of an archive that is cut
-  short is not: its copy is kept, and the manifest says `CUT SHORT`, as do its `  note:` line and a last `warning: N of
-  them cut short` (see [Archives](#archives)). A copy that
+  short is not: its copy is kept, and the manifest says `CUT SHORT`, as does its `  note:` line (see [Archives](#archives)).
+  A last `warning: N of them not the whole file(s) copied from` counts these copies, and every other whose `not_whole`
+  column gives a reason (see [The manifest](#the-manifest)). A copy that
   fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
   left at the name. A file that failed still has a manifest row: its `notes` begin `NOT EXPORTED:` with the reason,
   and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
@@ -5799,8 +5846,9 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
 | `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr. Where the copy is only zeros, or some of its clusters are, `notes` says so ([what that means](#only-zeros)); the copy is kept |
+| `not_whole` | Why the copy is not the whole file it was copied from; empty when nothing says so. Its hashes are then those of the part, or of the bytes there now, not of the original file. The reasons: the archive the file is in is cut short inside it (`cut short after N bytes: ...`); a deleted file's clusters are in use again, so its bytes are most likely a later file's; bytes of a deleted JFFS2 file are in no node left on the flash, and are zeros in the copy. `notes` says each too. Zeros of the file's own (a sparse file's holes, the bytes past its valid data length) are no reason, nor is a file copied as it is stored (EFS). Empty is not a proof: see the limits below |
 
-Manifests written by earlier versions have no `notes`, `tool_version`, `sha384` or `clusters` columns; Cloud Disk Explorer
+Manifests written by earlier versions have no `notes`, `tool_version`, `sha384`, `clusters` or `not_whole` columns; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
 older build began records no SHA-384: export into a new folder for it). `case report` re-hashes each copy by SHA-256,
 and by SHA-384 too in a manifest that has the column: there a copied row's blank SHA-384 counts as a difference (an
@@ -5809,6 +5857,15 @@ edited row), while a manifest without the column is checked by SHA-256 as before
 Every file asked for has a row, so the manifest alone shows whether an export is complete: one that could not be
 copied (a read error, a destination that refused it) has a row whose `notes` begin `NOT EXPORTED:` with the reason,
 and empty `size`, hashes and `output`. `cdexp case report` counts them apart from copies it could check.
+
+A copy that is not the whole file still matches its hashes, so check `not_whole` before you say what a copy is.
+`case report`, `seal verify`, the GUI's export message and the last line of `cp` and `collect` count these rows. In a
+manifest with no `not_whole` column (or a row an older build added to a newer one) they go by the words of `notes`:
+`CUT SHORT, not the whole file`, `... cluster(s) are in use again, so the copy most likely holds a later file's bytes`
+and `... bytes are in no node left`. Limits: a deleted file whose `clusters` is `unknown` may not be whole, and
+`case report` says so apart. Parts of the disk that the image itself does not hold (sectors an E01's acquisition could
+not read, an AFF image's missing pages, a floppy image's missing sectors) read as zeros, and no row says which files
+they are in: [info](#info) and the checks of the image list them.
 
 On Windows, copies whose paths reach 240 characters or more are written through extended-length paths (`\\?\C:\...`),
 so a deep case folder works without the LongPathsEnabled setting. The `output` column keeps the ordinary path; to
@@ -5823,6 +5880,7 @@ To check extracted files later:
 python3 -c 'import csv,hashlib,sys
 for r in csv.DictReader(open(sys.argv[1])):
     if r["notes"].startswith("NOT EXPORTED"): print("NOT EXPORTED", r["path"]); continue
+    if r.get("not_whole"): print("NOT THE WHOLE FILE", r["path"], r["not_whole"])
     h = hashlib.sha256(open(r["output"],"rb").read()).hexdigest()
     print("OK " if h == r["sha256"] else "BAD", r["output"])' case42/cdexp-manifest.csv
 ```
@@ -8432,7 +8490,7 @@ Each line is one JSON object:
 | `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. A URL is written as its scheme and host, with its last path segment only when that is a file name (`https://host/…/disk.vhd`; otherwise `https://host/(path not recorded)`), a query can hold a SAS token, and a share link's token can be in its path. A URL with a user name or password in it is not written at all, and a source with an `@` anywhere after its first `://` is written as `(a source with credentials in it; not recorded)`. A `chain:`, `parents:`, `inner:` or other source with a URL in it is written as its kind and its URLs only, `(its other parts not recorded)`: a `+` or `#` inside a URL splits it into pieces that cannot be told from the source's other parts |
 | `started`, `ended`, `status` | UTC times, and the exit status (0 for success; see [Exit status](#exit-status)) |
 | `start_seq` | On a `command` line: the `seq` of its `command started` line |
-| `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, and the manifest's SHA-256 after |
+| `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, how many of them are of copies that are not whole files (`not_whole`, only when there are any), and the manifest's SHA-256 after. The GUI's `gui job ended` line has the same for an export, a collect and a carve (`[]` when it copied nothing) |
 
 `case authority TEXT` sets the authority recorded from then on, for example a warrant and its scope, or
 consent. An image can be searched again later under another authority (*United States v. Ganias*, 2d Cir. 2016,
@@ -8445,7 +8503,8 @@ line for one entry of the evidence, addressed as for [stat](#stat) (a path, or `
 writes a source: a URL as its host and file name), `volume`, `fs`, `path`, `ref`, `kind`, `size`, `deleted`, and
 `times_ns` (its `btime`, `mtime`, `ctime` and `atime` that the file system keeps, in nanoseconds since 1970;
 `times_local` true on FAT, whose times are the writer's local clock with no zone). With `--hash`, cdexp reads the
-file and adds its `sha256`. A line written through the API by someone other than the examiner the record names (an
+file and adds its `sha256`, and for a deleted file whose clusters are in use again, or not known not to be, a
+`sha256_note` that says so. A line written through the API by someone other than the examiner the record names (an
 agent, through the MCP server) carries `written_by`, and `case notes` shows it. Notes and bookmarks are chained like every other line, so one changed or removed later
 shows in `case verify`. `case notes` lists them in the record's order (`--json`: the lines themselves). They need an
 open case: with none, nothing is recorded and the command says so.
@@ -8457,7 +8516,10 @@ print, with the SHA-384 of the whole record file beside it (`record_sha384`). Pu
 where a later rewrite cannot reach them. The record is a file on your computer. It is not signed.
 
 **Report sections.** `case report` drafts three sections for your report from a record. Every section is marked as
-a draft for you and counsel: it paraphrases the rules and is not legal advice.
+a draft for you and counsel: it paraphrases the rules and is not legal advice. What must not be missed before it is
+signed comes first, under "Before this draft is signed": how many copies are not the whole files they were copied from,
+how many downloads are not, of how many copies of deleted files that is not known, and which manifests or GUI exports
+the draft could not check. `case report` prints the same on stderr.
 - **The record:** whether it verifies, its last hash, the period, the authorities recorded (and how many actions
   had none), the sources, the actions with how many ended in an error, and each command that started and has no
   line saying it ended (killed, or the machine stopped), with its process; likewise each GUI request and each job a
@@ -8473,7 +8535,10 @@ a draft for you and counsel: it paraphrases the rules and is not legal advice.
 - **Certification drafts** (FRE 902(14) for copied data, 902(13) for records the process generates): the build, the
   hash algorithm and each export's manifest. Each manifest's SHA-256 is checked against the one recorded, and each
   copy is hashed again against its manifest row (`matches`, `differs` or `missing`): every row, however many,
-  counted (the table lists 200; the JSON data lists up to 100,000 and counts the rest). The draft says each copy was
+  counted (the table lists 200; the JSON data lists up to 100,000 and counts the rest). A copy that matches and is not the
+  whole file reads `matches its manifest row, but the copy is not the whole file: REASON`: such rows are listed after
+  the first 200 too, and statement 4 counts them. The GUI's exports are checked like `cp`'s; one recorded before
+  2026-12-23 is named as not checked, since the record did not name its manifest then. The draft says each copy was
   hashed again only when every manifest was read in full; an export that could not be is named, and its copies are
   not certified by the draft. SHA-256 is justified by second-preimage resistance of the hash the manifest keeps.
   The rule's notice requirement
@@ -8518,7 +8583,7 @@ cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--tsa-roots PEM] [--json
 A seal is a signed statement about one file Cloud Disk Explorer wrote: an export manifest (`cdexp-manifest.csv`), a
 custody record (`azure`, `aws` or `gcp preserve`), or the case record (`examination-record.jsonl`) at a checkpoint.
 It says what was observed, never a conclusion: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's
-rows and rows NOT EXPORTED; the record's lines and last hash), the build that sealed it, and the time by this
+rows, rows NOT EXPORTED and copies that are not whole files; the record's lines and last hash), the build that sealed it, and the time by this
 computer's clock, marked as not attested. The design is docs/design/evidence-seal-keys.md and
 evidence-seal-statement.md.
 
@@ -8535,6 +8600,9 @@ evidence-seal-statement.md.
   - its signers are the keys it carries, and both are among the fingerprints given with `--trust`;
   - the ML-DSA-87 signature holds, and the Ed25519 signature holds (both are needed: one alone fails the seal);
   - the file beside it, of the name it seals, has the size, SHA-256 and SHA-384 sealed.
+
+  For a manifest that is as sealed, a `note:` line says how many of its copies are not the whole files they were copied
+  from, counted from the manifest, so for older seals too; it fails nothing (`--json`: `not_whole`).
 
   It exits 1 if any check fails. A seal moved beside another file fails, and so does a changed or stripped
   signature or a changed statement.
