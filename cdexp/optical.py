@@ -166,6 +166,36 @@ def _bytes_name(raw: bytes) -> str:
     return name
 
 
+def _any_version(module) -> None:
+    """Have pycdlib open a disc whatever follows a ";" in its names. For its writer it works out each name's
+    interchange level, and a version that is no number ended the whole disc there with a ValueError: macOS's
+    `hdiutil makehybrid` writes a file "7;é b.gz" as "7;D5BB...". The level is used for nothing cdexp reads."""
+    level = getattr(module, "_interchange_level_from_filename", None)
+    if level is None or getattr(level, "any_version", False):
+        return
+
+    def tolerant(fullname):
+        try:
+            return level(fullname)
+        except ValueError:
+            return 4                    # no restriction on names
+
+    tolerant.any_version = True
+    module._interchange_level_from_filename = tolerant
+
+
+def _reader(base):
+    """pycdlib's reader, giving each file the size its directory record states. Its own shortens the files that run past
+    the end of the image: in a copy cut short, a file was listed with the bytes left as its whole size, hashed with
+    nothing said, and those after it had negative sizes."""
+    class Reader(base):
+        def _link_file_record(self, new_record, is_symlink, data_length, extent_to_inode, vd, iso_file_length, lastbyte):
+            super()._link_file_record(new_record, is_symlink, data_length, extent_to_inode, vd, 1 << 62, lastbyte)
+            return lastbyte     # (for its writer: where the last file ends)
+
+    return Reader()
+
+
 class OpticalFS:
     """One directory tree of an ISO 9660 / UDF image."""
 
@@ -174,8 +204,9 @@ class OpticalFS:
             import pycdlib
         except ImportError:
             raise OpticalError("reading ISO and UDF images needs pycdlib (pip install pycdlib)") from None
+        _any_version(pycdlib.pycdlib)
         self.fh = fh
-        self.iso = pycdlib.PyCdlib()
+        self.iso = _reader(pycdlib.PyCdlib)
         try:   # every directory in two parallel batches, before pycdlib reads them one by one (planners.py)
             from .planners import iso_directories
 
@@ -238,8 +269,14 @@ class OpticalFS:
                                          f"leads to: listed where it is")
                     out.append(Entry(path, name, "dir", 0, mtime=when, attributes=record.file_flags))
                     self._walk_iso(record, path, out, seen)
+            end = self.fh.seek(0, io.SEEK_END)
+            beyond = 0
             for i, entry in enumerate(out):
                 entry.ref = i + 1
+                beyond += any(at is not None and at + n > end for at, n in entry.runs or () if n)
+            if beyond:
+                self.problems.append(f"{beyond} file(s) run past the end of the image ({end} bytes): the image is cut "
+                                     f"short, or their records are damaged; those cannot be read whole")
             self._entries = out
         return self._entries
 

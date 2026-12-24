@@ -23,7 +23,7 @@ import struct
 from dataclasses import dataclass
 
 from .. import bounded
-from ..unread import soft
+from ..unread import answered, soft
 from . import blkptr, dmu, dsl, label, nvlist, zpl
 from ..names import escape_component
 
@@ -95,6 +95,7 @@ def _members(fh) -> list:
     return []
 
 
+@answered()
 def open_pool(spec: str, resolve, open_disk, cache_dir=None):
     """Open ``zpool:DISK+DISK[+...]``: the disks of one pool, by saved name, URL or path. The first disk is the
     source listed; every given disk's ZFS partitions go with it, for a RAID-Z vdev to be read across them."""

@@ -20,6 +20,7 @@ from dissect.util.stream import AlignedStream, RangeStream
 from . import needs
 from .blob import RemoteError
 from .bounded import utc_text
+from .unread import answered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -786,6 +787,7 @@ def _signed(value: int) -> int:
     return value - (1 << 32) if value & 0x80000000 and value > 0 else value
 
 
+@answered()
 def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
     """Open ``md:NAME1+NAME2[+...][#set]``: member disks by saved name, URL or path; ``#set`` picks one array when
     the members hold more than one."""

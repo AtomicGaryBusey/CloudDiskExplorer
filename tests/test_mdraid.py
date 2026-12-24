@@ -333,3 +333,37 @@ def test_a_source_that_fails_is_never_read_as_no_member(tmp_path):
                   lambda fh: mdraid.table_note(fh, [])):
         with pytest.raises(RemoteError):
             asked(failing(path))
+
+
+def test_a_member_on_a_disk_partitioned_before_is_not_listed_by_the_old_partitions(env):
+    """mdadm writes over a disk's first sectors; the backup GPT of an earlier partitioning stays at its end."""
+    from test_gptcheck import _gpt
+
+    from cdexp.disk import volumes
+
+    with gzip.open(FIXTURES / "md-raid5-1.bin.gz", "rb") as src:
+        member = bytearray(src.read())
+    member += bytes(-len(member) % (1 << 20)) + bytes(1 << 20)
+    member[-33 * 512:] = _gpt(sectors=len(member) // 512)[-33 * 512:]
+    out = env / "member.img"
+    out.write_bytes(member)
+    opened = cli.open_any(str(out))
+    try:
+        (whole,) = volumes(opened)
+        assert (whole.label, whole.size) == ("0", len(member))
+        assert "this is a Linux MD RAID member" in whole.description
+    finally:
+        opened.close()
+
+
+def test_a_failed_request_is_not_read_as_no_member():
+    import io
+
+    from cdexp.blob import RemoteError
+
+    class Gone(io.BytesIO):
+        def read(self, *_):
+            raise RemoteError("the disk's source answered 503")
+
+    with pytest.raises(RemoteError):
+        is_md(Gone(bytes(1 << 20)))

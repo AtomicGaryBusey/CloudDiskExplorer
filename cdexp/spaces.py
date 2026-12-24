@@ -35,6 +35,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from . import seeking
+from .unread import answered
 
 SPACES_PARTITION_TYPE = "e75caf8f-f680-4cee-afa3-b001e56efc2d"
 MAX_PARTS = 64   # records one SDBB entry may span (those read here span 1 to 3; a 255-character name needs 12)
@@ -2065,6 +2066,7 @@ def assemble(members: list[Member], space_name: str | None = None, parity_copy: 
     raise SpacesError(f"stripe layout is ambiguous (interleaves {valid} all look valid); refusing to guess")
 
 
+@answered()
 def open_space(spec: str, resolve, open_disk, cache_dir=None) -> VirtualDisk:
     """Open "spaces:NAME1+NAME2[#SpaceName[,copy=N]]": member disks by saved name, URL or path; copy=N reads a
     mirror's copy N only."""

@@ -7,14 +7,18 @@ that meets damage gives the bytes before it, as a read at the end of a file does
 place and the reason, so that whoever says what was found can say what is not known. Only detectors read through it:
 what opens a file system or a partition is given the disk itself (`hard`), whose reads stay errors.
 
-A source that does not answer (blob.RemoteError, a network file system's errors) is not damage: it is raised as ever.
+A source that does not answer (blob.RemoteError, a network file system's errors) is not damage: it is raised as ever,
+and `answered` raises it where a parser on the way made "not a file system of mine" of it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import io
 import re
+import sys
+import threading
 
 from .bounded import Capped
 
@@ -26,24 +30,81 @@ MAX_SAID = 3
 _ERRNOS = {None, errno.EIO, *(getattr(errno, name) for name in ("ENODATA", "EILSEQ", "EUCLEAN", "EBADMSG")
                               if hasattr(errno, name))}
 _WINDOWS = {23, 27, 483, 1117}      # a cyclic redundancy check, a sector not found, a device's hardware or I/O error
+# What a local path gives when its share, its server or its device went away
+_GONE = {getattr(errno, name) for name in ("ESTALE", "ETIMEDOUT", "EHOSTDOWN", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH",
+                                           "ENOTCONN", "ENODEV", "ENXIO", "EBADF", "EACCES") if hasattr(errno, name)}
+_WINDOWS_GONE = {21, 53, 55, 59, 64, 67, 121, 1167, 1231}   # not ready, a network path, name or share gone, a time-out
+_LIBRARIES = {"requests", "urllib3", "urllib", "botocore", "ssl", "socket"}     # whose OSErrors have no number
+
+
+def _chain(exc: BaseException | None):
+    """`exc`, then what it was raised for, and so on: not the errors that were being handled before the question was
+    asked (a disk listed again in the handler of the failure before), which Python chains to every new one too."""
+    seen = {id(watch.outside) for watch in getattr(_watches, "open", None) or ()}
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        yield exc
+        exc = exc.__cause__ or exc.__context__
+
+
+def unanswered(exc: BaseException) -> OSError | None:
+    """The error of a source that did not answer behind `exc` (itself, or what a parser made another error of), or
+    None: damage, or an error that is no read's. Such an error says nothing of what the disk holds."""
+    from .blob import RemoteError
+    from .parts import ProbeFailed
+
+    for one in _chain(exc):
+        if isinstance(one, (RemoteError, ProbeFailed, TimeoutError, ConnectionError)) or isinstance(one, OSError) and (
+                type(one).__module__.partition(".")[0] in _LIBRARIES or one.errno in _GONE
+                or getattr(one, "winerror", None) in _WINDOWS_GONE):
+            return one
+    return None
+
+
+class _Watch:
+    def __init__(self):
+        self.first = None                   # the first error met
+        self.outside = sys.exception()      # what was being handled already
+
+
+_watches = threading.local()        # .open: the _Watch of each `answered` this thread is in
+
+
+def met(exc: OSError) -> None:
+    """Note a failed read for the `answered` blocks it happened in, when it is a source that did not answer."""
+    watches = getattr(_watches, "open", None)
+    if watches and (found := unanswered(exc)) is not None:
+        for watch in watches:
+            watch.first = watch.first or found
+
+
+@contextlib.contextmanager
+def answered():
+    """For a block (or, as a decorator, a function) that asks what a volume holds: when a read in it got no answer from
+    the source, that error leaves it, whatever was made of it inside. A dozen parsers, dissect's among them, take any
+    error of a read for "not mine"; what the block then says rests on a question that was never answered."""
+    watches = _watches.open = getattr(_watches, "open", None) or []
+    watch = _Watch()
+    watches.append(watch)
+    try:
+        yield
+    except Exception as exc:
+        if watch.first is not None and exc is not watch.first:
+            raise watch.first
+        raise
+    finally:
+        watches.pop()
+    if watch.first is not None:
+        raise watch.first
 
 
 def damage(exc: BaseException) -> OSError | None:
     """The read error of a damaged place behind `exc` (itself, or what a parser made another error of), or None: a
     source that did not answer, or an error that is no read's."""
-    seen, found = set(), None
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        if isinstance(exc, OSError):
-            from .blob import RemoteError
-
-            if isinstance(exc, (RemoteError, TimeoutError, ConnectionError)) or \
-                    type(exc).__module__.partition(".")[0] in ("requests", "urllib3", "botocore", "ssl", "socket"):
-                return None
-            if found is None and (getattr(exc, "winerror", None) in _WINDOWS or exc.errno in _ERRNOS):
-                found = exc
-        exc = exc.__cause__ or exc.__context__
-    return found
+    if unanswered(exc) is not None:
+        return None
+    return next((one for one in _chain(exc) if isinstance(one, OSError)
+                 and (getattr(one, "winerror", None) in _WINDOWS or one.errno in _ERRNOS)), None)
 
 
 class Lost:
@@ -132,6 +193,7 @@ class Soft:
             data = self._at(at, n)
         except OSError as exc:
             if damage(exc) is None:
+                met(exc)
                 raise
             data = self._before(at, n, exc)
         self._pos = at + len(data)
@@ -149,6 +211,7 @@ class Soft:
                 low = middle
             except OSError as again:
                 if damage(again) is None:
+                    met(again)
                     raise
                 high, exc = middle, again
         first = at - at % SECTOR + low * SECTOR
@@ -172,6 +235,7 @@ class Soft:
                 good = middle
             except OSError as exc:
                 if damage(exc) is None:
+                    met(exc)
                     raise
                 bad = middle
         return min(size, good * SECTOR), data
@@ -183,7 +247,11 @@ class Soft:
                                         for start, end, _ in self.lost.places)
 
     def note(self, exc: BaseException) -> bool:
-        """Keep the damage behind `exc`, met by a parser that reads the disk itself. False when it is no damage."""
+        """Keep the damage behind `exc`, met by a parser that reads the disk itself. False when it is no damage; a
+        source that did not answer is raised."""
+        gone = unanswered(exc)
+        if gone is not None:
+            raise gone
         found = damage(exc)
         if found is None:
             return False

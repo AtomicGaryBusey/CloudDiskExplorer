@@ -19,12 +19,13 @@ from typing import TYPE_CHECKING
 from . import needs
 from .lvmread import LvmError, Pv, groups_of
 from .mdraid import read_or_end
-from .unread import lost_of
+from .unread import answered, lost_of
 
 if TYPE_CHECKING:
     from typing import BinaryIO
 
 
+@answered()
 def is_pv(fh: BinaryIO) -> bool:
     """True if the volume carries an LVM2 physical-volume label."""
     try:
@@ -82,6 +83,7 @@ class LvmDisk(io.RawIOBase):
             "".join(f"; {what}" for what in self.said)
 
 
+@answered()
 def open_vg(spec: str, resolve, open_disk, cache_dir=None) -> LvmDisk:
     """Open ``vg:NAME1+NAME2[+...][#vg/lv]``: the disks/partitions holding a volume group's PVs, by saved name, URL
     or path. ``#vg/lv`` names the logical volume (``#lv`` when only one VG is present)."""

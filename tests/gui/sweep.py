@@ -22,6 +22,7 @@ open the GUI in, and Playwright's own Chromium download may not finish.
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import glob
 import gzip
@@ -161,6 +162,7 @@ class Sweep:
             maker.add([("MESSAGE", text), ("_SYSTEMD_UNIT", unit)], 1_790_000_000_000_000 + n * 1_000_000, 5_000 + n)
         with zipfile.ZipFile(img / "journal.zip", "w") as z:
             z.writestr("var/log/journal/0123/system.journal", maker.bytes())
+        shutil.copy(FIXTURES / "ewf" / "encase6-best.E01", img)
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -190,7 +192,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -305,12 +307,17 @@ class Sweep:
         warned = dialog.get_by_test_id("viewer-recovery")
         self.record("viewer", "a deleted file's clusters in use again are said",
                     warned.count() == 1 and "2 of its 2 clusters are in use again" in warned.inner_text())
+        self.record("viewer", "that warning has an icon named Warning, not its colour alone",
+                    warned.get_by_role("img", name="Warning", exact=True).count() == 1)
         self.shot(page, "viewer-reused")
         dialog.get_by_role("button", name="Close").click()
         page.get_by_text("slack.bin", exact=True).first.click()
         page.wait_for_timeout(1200)
         self.record("viewer", "Properties says it too",
                     page.get_by_text("2 of 2 clusters in use again").count() == 1)
+        warnings = page.locator(".prop .warn")
+        self.record("viewer", "every warning in Properties has an icon named Warning",
+                    0 < warnings.count() == warnings.get_by_role("img", name="Warning", exact=True).count())
         self.shot(page, "properties-reused")
         dialog = view("invoice.pdf")
         self.record("viewer", "a live file has no such warning",
@@ -866,6 +873,9 @@ class Sweep:
                     page.get_by_text(re.compile("UTC unknown")).count() > 0)
         self.record("exfat-times", "the reference is named as the directory entry's offset, not an inode",
                     page.get_by_text("Directory entry (byte offset)", exact=True).count() > 0)
+        flags = page.locator(".prop .time-flag")        # its accessed time, by the offsets, is before its created one
+        self.record("exfat-times", "a time before the created one is flagged with an icon named Warning",
+                    0 < flags.count() == flags.get_by_role("img", name="Warning", exact=True).count())
         note = page.get_by_text(re.compile(r"\(recorded by the volume\)")).first
         self.record("exfat-times", "the offset note fits the pane (wrapped, not cut off)",
                     note.evaluate("e => e.scrollWidth <= e.clientWidth + 1"))
@@ -1014,6 +1024,155 @@ class Sweep:
         self.record("accessibility", "at 200% zoom the file list is there and can be scrolled to",
                     box["width"] >= 150 and box["height"] >= 100 and box["y"] < self.height // 2, str(box))
         self.shot(page, "accessibility-zoom")
+        page.set_viewport_size({"width": self.width, "height": self.height})
+        page.wait_for_timeout(400)
+        self._contrast_theme(page)
+
+    def _contrast_theme(self, page):
+        """What a contrast theme must still show, by the pixels that change between two pictures of the same place: a
+        mark or a focus that is there, but in a colour too like the one under it, counts as missing."""
+        # how many pixels differ by 3:1 or more (WCAG 1.4.11) between the two
+        differ = """async shots => { const [a, b] = await Promise.all(shots.map(async s => {
+                const png = new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))], {type: "image/png"});
+                const image = await createImageBitmap(png);
+                const c = new OffscreenCanvas(image.width, image.height).getContext("2d");
+                c.drawImage(image, 0, 0);
+                return c.getImageData(0, 0, image.width, image.height).data; }));
+            const lum = (d, i) => { const v = [d[i], d[i + 1], d[i + 2]].map(n => n / 255)
+                  .map(n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4);
+                return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+            let n = 0;
+            for (let i = 0; i < a.length; i += 4) {
+                const x = lum(a, i), y = lum(b, i);
+                if ((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) >= 3) n++; }
+            return n; }"""
+
+        def changed(target, before, after) -> tuple[int, float, float]:
+            """The pixels that change over `target`, and its width and height as far as its scrolled pane shows it."""
+            x, y, w, h = target.evaluate("""e => { const r = e.getBoundingClientRect(), pane = e.closest(".grid, .tree-scroll");
+                const p = pane ? pane.getBoundingClientRect() : {left: 0, right: innerWidth};
+                const x = Math.max(r.left, p.left), right = Math.min(r.right, p.right);
+                return [x, r.top, right - x, r.height]; }""")
+            clip = {"x": max(0, x - 3), "y": max(0, y - 3), "width": w + 6, "height": h + 6}    # a ring outside it too
+            shots = []
+            for act in (before, after):
+                act()
+                page.wait_for_timeout(450)          # the colours fade in and out
+                shots.append(base64.b64encode(page.screenshot(clip=clip)).decode())
+            return page.evaluate(differ, shots), w, h
+
+        def without(target, change: str, restore: str):
+            """What of `target` shows by a mark that `change` takes off and `restore` puts back."""
+            target = target.element_handle()        # the element itself: its locator may name it by that mark
+            return changed(target, lambda: target.evaluate(change), lambda: target.evaluate(restore))
+
+        def away():
+            page.mouse.move(self.width - 5, self.height - 5)
+
+        def focus_shows(target) -> tuple[bool, str]:
+            def focus():                            # as the keyboard does it, or no ring is drawn
+                target.focus()
+                page.keyboard.press("Tab")
+                page.keyboard.press("Shift+Tab")
+            focus()                                 # which can scroll it into view: before it is measured
+            n, w, h = changed(target, lambda: page.evaluate("document.activeElement.blur()"), focus)
+            there = target.evaluate("e => e === document.activeElement")
+            return there and n >= 2 * (w + h), f"{n} pixels of {w:.0f}x{h:.0f}, focused {there}"
+
+        def mark_shows(target, change: str, restore: str) -> tuple[bool, str]:
+            away()
+            page.evaluate("document.activeElement.blur()")
+            n, w, h = without(target, change, restore)
+            return n >= 2 * min(w, h), f"{n} pixels of {w:.0f}x{h:.0f}"
+
+        unclass, reclass = "e => e.classList.remove('active')", "e => e.classList.add('active')"
+        shown = page.locator("[role=tabpanel]:not([hidden])")
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme, forced_colors="active")
+            theme = f"a {scheme} contrast theme"
+            faint = []
+            for name in ("Show deleted", "Properties"):
+                button = shown.get_by_role("button", name=name, exact=True)
+                was = button.get_attribute("aria-pressed")
+                if was != "true":
+                    button.click()
+                icon = button.locator(".fui-Button__icon")
+                for how, put in (("", away), (" under the pointer", button.hover)):
+                    put()
+                    n, _, _ = without(icon, "e => { e.style.visibility = 'hidden'; }", "e => { e.style.visibility = ''; }")
+                    if n < 30:
+                        faint.append(f"{name}{how}: {n} pixels")
+                if was != "true":
+                    button.click()
+            away()
+            self.record("accessibility", f"{theme} shows the icon of a pressed button", not faint, str(faint))
+            view = page.locator(".activitybar .active")
+            self.record("accessibility", f"{theme} shows the focus on the open view's button", *focus_shows(view))
+            self.record("accessibility", f"{theme} marks the open view's button", *mark_shows(view, unclass, reclass))
+            tab = page.locator(".tab.active")
+            self.record("accessibility", f"{theme} shows the focus on the open tab",
+                        *focus_shows(tab.locator(".tab-button")))
+            self.record("accessibility", f"{theme} marks the open tab", *mark_shows(tab, unclass, reclass))
+            page.get_by_role("tab", name="meta", exact=True).first.click()      # its overview: the open item is the disk
+            page.wait_for_timeout(500)
+            self.record("accessibility", f"{theme} marks the open disk in the tree",
+                        *mark_shows(page.locator(".tree-active > .fui-TreeItemLayout"),
+                                    "e => e.parentElement.classList.remove('tree-active')",
+                                    "e => e.parentElement.classList.add('tree-active')"))
+            page.get_by_role("tab", name="meta : 0", exact=True).last.click()
+            page.wait_for_timeout(500)
+            rows = shown.locator(".grid-row:not(.selected):not(.focused)")
+            away()
+            n, w, _ = changed(rows.nth(2), away, rows.nth(2).hover)
+            self.record("accessibility", f"{theme} shows the row under the pointer", n >= w, f"{n} pixels of {w:.0f} wide")
+            shown.locator(".grid-row").nth(1).click()
+            shown.locator(".grid-row").nth(2).click(modifiers=["Shift"])
+            away()
+            n, w, _ = without(shown.locator(".grid-row.selected.focused"), "e => e.classList.remove('focused')",
+                              "e => e.classList.add('focused')")
+            self.record("accessibility", f"{theme} shows the current row among selected ones", n >= 2 * w,
+                        f"{n} pixels of {w:.0f} wide")
+            self.shot(page, f"accessibility-contrast-{scheme}")
+
+        def half_done(route):                       # a running job, 40% done: none here runs long enough to look at
+            reply = route.fetch()
+            jobs = reply.json()
+            route.fulfill(response=reply, json=[{**jobs[0], "id": "sweep", "title": "Half done", "status": "running",
+                                                 "progress": 0.4, "message": "", "result": None, "output": None,
+                                                 "finished": None}, *jobs])
+
+        page.route(re.compile(r"/api/jobs$"), half_done)
+        track = page.locator(".activities").get_by_role("progressbar", name="Half done progress")
+        track.wait_for(timeout=10_000)
+        track.scroll_into_view_if_needed()
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme, forced_colors="active")
+            bar = track.locator(".fui-ProgressBar__bar")
+            bar.evaluate("e => { e.style.transition = 'none'; }")
+            n, w, _ = changed(track, lambda: bar.evaluate("e => { e.style.width = '0%'; }"),
+                              lambda: bar.evaluate("e => { e.style.width = '100%'; }"))
+            bar.evaluate("e => { e.style.width = '40%'; }")
+            self.record("accessibility", f"a {scheme} contrast theme shows how far a job is", n >= 2 * w,
+                        f"{n} pixels of {w:.0f} wide")
+            self.shot(page, f"accessibility-contrast-job-{scheme}")
+        page.unroute(re.compile(r"/api/jobs$"))
+
+        page.set_viewport_size({"width": 700, "height": 700})           # one pane at a time, with buttons for them
+        page.wait_for_timeout(400)
+        panes = page.get_by_role("navigation", name="Panes")
+        panes.get_by_role("button", name="Explorer").click()
+        for scheme in ("dark", "light"):
+            page.emulate_media(color_scheme=scheme, forced_colors="active")
+            theme = f"a {scheme} contrast theme, narrow,"
+            current = panes.locator("[aria-current]")
+            self.record("accessibility", f"{theme} shows the focus on the current pane's button", *focus_shows(current))
+            self.record("accessibility", f"{theme} marks the current pane's button",
+                        *mark_shows(current, "e => e.removeAttribute('aria-current')",
+                                    "e => e.setAttribute('aria-current', 'true')"))
+            self.record("accessibility", f"{theme} shows the focus on the open view's button", *focus_shows(view))
+            self.record("accessibility", f"{theme} marks the open view's button", *mark_shows(view, unclass, reclass))
+            self.shot(page, f"accessibility-contrast-narrow-{scheme}")
+        page.emulate_media(color_scheme="light", forced_colors="none")
 
     def step_text_spacing(self, page):
         """Wider text spacing (WCAG 1.4.12) cuts off no heading and no value of the file list but a name or a path."""
@@ -1939,6 +2098,112 @@ class Sweep:
         self.record("systemd_journal", "the job's rows are the entries asked for",
                     page.get_by_text("Accepted publickey").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
 
+    def step_check_sample(self, page):
+        """Check image: a sample of the chunks, with its seed, offered beside the whole check."""
+        self.open_disk(page, "e01")
+        page.get_by_role("button", name="Check image…").click()      # the overview's, there at every width
+        dialog = page.get_by_role("dialog")
+        box = dialog.get_by_role("checkbox", name=re.compile(r"\(--sample\)"))
+        self.record("check_sample", "Check image offers a sample of the chunks", box.count() == 1)
+        if not box.count():
+            return
+        box.focus()
+        page.keyboard.press("Space")
+        percent = dialog.get_by_role("textbox", name="Percent of the chunks (--sample)")
+        percent.fill("200")
+        dialog.get_by_role("button", name="Run").click()
+        page.wait_for_timeout(300)
+        self.record("check_sample", "a share above 100 is said in the dialog",
+                    dialog.get_by_text("a percentage above 0, up to 100").count() == 1)
+        percent.fill("50")
+        dialog.get_by_role("textbox", name="Seed (--seed)").fill("7")
+        self.shot(page, "check-sample-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/check-image")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        self.record("check_sample", "the sample and its seed go to the job",
+                    sent.value.post_data_json == {"sample": "50", "seed": "7"}, sent.value.post_data or "")
+        self.wait_jobs("analysis")
+        page.wait_for_timeout(2000)
+        self.shot(page, "check-sample-results")
+        self.record("check_sample", "the results say a sample is not a verification",
+                    page.get_by_text(re.compile("A SAMPLE, NOT A VERIFICATION")).count() > 0)
+
+    def step_diff_estimate(self, page):
+        """Compare with: what hashing would read, shown in the dialog before it is run."""
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="Compare with…").click()
+        dialog = page.get_by_role("dialog")
+        button = dialog.get_by_role("button", name=re.compile(r"\(--hash-estimate\)"))
+        self.record("diff_estimate", "the diff offers an estimate of what hashing would read", button.count() == 1)
+        if not button.count():
+            return
+        dialog.get_by_role("combobox", name="Disk B").click()
+        page.get_by_role("option", name="history", exact=True).click()
+        page.wait_for_timeout(1500)
+        dialog.get_by_role("combobox", name="Volume B").click()
+        page.get_by_role("option", name=re.compile(r"^0@vss1")).click()
+        cap = dialog.get_by_role("textbox", name=re.compile(r"\(--hash-max-size\)"))
+        status = dialog.locator(".diff-estimate [role=status]")
+        cap.fill("x")
+        button.click()
+        page.wait_for_timeout(300)
+        self.record("diff_estimate", "a size that is no number is said", "whole number of MiB" in status.inner_text(),
+                    status.inner_text())
+        cap.fill("1")
+        button.focus()
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/diff")) as sent:
+            page.keyboard.press("Enter")
+        body = sent.value.post_data_json
+        self.record("diff_estimate", "Enter on the button asks for an estimate only, with the size limit",
+                    body.get("hash_estimate") is True and body.get("hash_max_size") == 1048576 and "hash" not in body,
+                    json.dumps(body))
+        self.wait_jobs("analysis")
+        page.wait_for_timeout(1500)
+        said = status.inner_text()
+        table = dialog.get_by_role("table")
+        table.scroll_into_view_if_needed()
+        self.shot(page, "diff-estimate")
+        self.record("diff_estimate", "the dialog says what would be read, with a row for each size",
+                    "would read" in said and table.locator("tbody tr").count() >= 1, said)
+        dialog.get_by_role("checkbox", name=re.compile(r"\(--hash:")).check()
+        page.wait_for_timeout(300)
+        self.record("diff_estimate", "an estimate of other options is not left standing",
+                    "options have changed" in status.inner_text() and not dialog.get_by_role("table").count())
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/diff")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        body = sent.value.post_data_json
+        self.record("diff_estimate", "the run takes the size limit",
+                    body.get("hash") is True and body.get("hash_max_size") == 1048576 and "hash_estimate" not in body,
+                    json.dumps(body))
+        self.wait_jobs("analysis")
+
+    def step_clock_corrected(self, page):
+        """An analysis's times corrected by the logged clock changes, in columns beside the recorded ones."""
+        self.open_volume(page, "history")
+        self.open_analyze(page)
+        self.submenu(page, "Windows artifacts")
+        page.get_by_role("menuitem", name="Event logs…").click()
+        dialog = page.get_by_role("dialog")
+        box = dialog.get_by_role("checkbox", name=re.compile(r"\(--clock-corrected\)"))
+        self.record("clock_corrected", "Event logs offers correcting times by the clock changes", box.count() == 1)
+        if not box.count():
+            return
+        box.focus()
+        page.keyboard.press("Space")
+        box.scroll_into_view_if_needed()
+        self.shot(page, "clock-corrected-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/evtx")) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        self.record("clock_corrected", "it goes to the job",
+                    sent.value.post_data_json.get("clock_corrected") is True, sent.value.post_data or "")
+        job = sent.value.response().json()["job"]["id"]
+        self.wait_jobs("analysis")
+        columns = [c["key"] for c in self.api("GET", f"/api/jobs/{job}/result")[1].get("columns", [])]
+        self.record("clock_corrected", "the corrected time is a column of its own, beside the recorded one",
+                    {"time_created", "time_corrected", "clock_note"} <= set(columns), ", ".join(columns))
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2337,7 +2602,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

@@ -279,7 +279,9 @@ the usable size is the footer's current size; otherwise the whole file.
   entries (each EBR read once) and the reason goes into each volume's description.
 - What only asks what a place holds reads through `unread.Soft`: a read that meets damage gives the bytes before it, never
   zeros, and the place and the reason are kept, so the list says what is not known. What opens a file system reads the
-  disk itself, where such a read is an error. A source that does not answer (`blob.RemoteError`) is raised by both.
+  disk itself, where such a read is an error. A source that does not answer (`blob.RemoteError`) is raised by both, and
+  `unread.answered` raises it at the end of the listing, or of one volume's detection, where a parser on the way took it
+  for "not a file system of mine": no volume is called unreadable, or left out, because of the network.
 - `gptcheck.check` checks a GPT's two CRC-32s, which dissect does not. A primary that fails, or is gone, is read from
   the backup at the end of the disk when that passes all its checks; the first partition's description says so, and
   names any entry only the damaged primary has. With nothing in sector 0 a whole GPT is still used, unless the whole

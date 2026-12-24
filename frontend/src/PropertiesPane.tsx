@@ -1,5 +1,5 @@
 import { Button, Checkbox, Input, Radio, RadioGroup, Tooltip } from "@fluentui/react-components";
-import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular } from "@fluentui/react-icons";
+import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular, Warning16Regular } from "@fluentui/react-icons";
 import type React from "react";
 import { useEffect, useState } from "react";
 import { api, startDownload, type DownloadVariant, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
@@ -46,7 +46,7 @@ function Prop({
       <span className="key">{name}</span>
       <span className={`value${mono ? " mono" : ""}${prose ? " prose" : ""}`}>
         {value}
-        {warn && <div className="warn">{warn}</div>}
+        {warn && <div className="warn"><Warning16Regular className="warn-icon" aria-label="Warning" />{warn}</div>}
       </span>
       {copy !== undefined ? (
         <span className="copy-buttons">
@@ -222,7 +222,12 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         </span>
       )}
       {both?.note && <span className="zone-note">{both.note}</span>}
-      {both?.flag && <span className="time-flag">{both.flag.charAt(0).toUpperCase() + both.flag.slice(1)}</span>}
+      {both?.flag && (
+        <span className="time-flag">
+          <Warning16Regular className="warn-icon" aria-label="Warning" />
+          {both.flag.charAt(0).toUpperCase() + both.flag.slice(1)}
+        </span>
+      )}
       {(ntfs || volumeInfo?.fs_type === "apfs") && precisionNote(iso) && <span className="time-note">{precisionNote(iso)}</span>}
       {which && !both && zoneNote(which, iso) && <span className="zone-note">{zoneNote(which, iso)}</span>}
     </span>
@@ -307,7 +312,9 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
               }
               warn={
                 entry.fat_recovery.contents === "contiguous and free"
-                  ? "The FAT chain was freed: a fragmented file is wrong after its first fragment."
+                  ? entry.fat_recovery.shared_with
+                    ? `${printable(entry.fat_recovery.shared_with)}, deleted too, claims some of the same clusters: ${entry.fat_recovery.shared_same_time ? "it has the same first cluster and time created, so it is an earlier name of this file, or another file, whose contents these may be." : "one was written over the other, so these contents may be that one's."}`
+                    : "The FAT chain was freed: a fragmented file is wrong after its first fragment, and so is one written over by a file deleted since."
                   : undefined
               }
             />

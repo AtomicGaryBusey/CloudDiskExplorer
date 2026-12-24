@@ -668,3 +668,27 @@ def test_a_live_table_page_that_cannot_be_read_stays_an_old_one(volume, monkeypa
     monkeypatch.setattr(store, "read_page", failing)
     partial = fs.live_table_pages(directories)                  # no RefsError out of it
     assert failed and failed[0] in whole and failed[0] not in partial
+
+
+def test_journal_places_a_folder_whose_id_is_past_64_bits(volume, tmp_path, capsys, monkeypatch):
+    """journal on ReFS maps each live folder's packed ID to its path; one past 2^63 (a crafted object ID) was the
+    ref column's rounded float there, so no record ever found it and its files' paths were <parent ...>."""
+    import argparse
+
+    from cdexp import journal
+
+    name, path, manifest = volume
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="1"))
+    crafted = 0x123456789ABCDEF << 32
+    session.index._insert([("/crafted", "/", "crafted", "dir", 0, crafted, 0)])
+    session.index.db.commit()
+    session.close()
+    seen = []
+    real = journal.RefsPaths
+    monkeypatch.setattr(journal, "RefsPaths", lambda live: seen.append(live) or real(live))
+    cli.main(["journal", "-v", "1", "--format", "json", str(path)])
+    capsys.readouterr()
+    assert seen and seen[0].get(crafted) == "/crafted"
+    assert real(seen[0]).directory((0x123456789ABCDEF, 0)) == "/crafted"

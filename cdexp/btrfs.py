@@ -131,6 +131,128 @@ def _install_decoder() -> None:
 
 _install_decoder()
 
+
+# dissect.btrfs walks a tree by what its nodes say, with no check: a node of 0 items made its binary search go round
+# for ever (one zeroed sector: a root item gone, so the tree's root was address 0, which it reads as zeros), and so
+# could a node that points to itself or to one above it, or a chunk none of whose devices is here. Linux refuses such
+# nodes (fs/btrfs/disk-io.c, tree-checker.c); what is checked here is what makes every walk end.
+MAX_LEVEL = 7                       # BTRFS_MAX_LEVEL - 1: the highest level a tree's root can have
+
+
+class _TreeDamage(_DissectBtrfsError):
+    """A tree that cannot be walked further. Never a ValueError: dissect.btrfs takes one for the end of the tree."""
+
+
+def _key(key) -> tuple[int, int, int]:
+    return key.objectid, key.type, key.offset
+
+
+def _tree_classes():
+    from dissect.btrfs.c_btrfs import c_btrfs
+    from dissect.btrfs.stream import ChunkStream
+    from dissect.btrfs.tree import BTree, Cursor
+
+    header_size = len(c_btrfs.btrfs_header)
+    sizes = {False: len(c_btrfs.btrfs_item), True: len(c_btrfs.btrfs_key_ptr)}
+
+    class CheckedCursor(Cursor):
+        """dissect.btrfs's cursor, each step of which goes down one level or on to a greater key, or is an error: so
+        no node is met twice at one place of the tree, and the walk ends."""
+
+        def reset(self) -> None:
+            self._floor = None          # the key the walk last went on from
+            self._address = None
+            self._addresses = []
+            self._at_root = True
+            super().reset()
+
+        def _damage(self, address, what) -> _TreeDamage:
+            which = "root" if self._at_root else "node"
+            return _TreeDamage(f"damaged Btrfs tree: its {which} at logical address {address:#x}: {what}")
+
+        def push(self, address: int, initial_index: int = 0) -> None:
+            above = None if self._node is None else (self._header.level, _key(self._read_key(self._index)))
+            self._at_root = above is None
+            chunks = self.btree.btrfs._logical_fh
+            k = bisect.bisect_right(chunks._chunk_offsets, address) - 1
+            node_size = self.btree.btrfs.node_size
+            if k < 0 or address + node_size > chunks.chunks[k].offset + chunks.chunks[k].length:
+                raise self._damage(address, "no chunk of the volume holds that address")
+            try:
+                super().push(address, initial_index)
+            except ValueError as exc:
+                raise self._damage(address, str(exc)) from exc
+            except EOFError as exc:
+                raise self._damage(address, "the volume ends before it") from exc
+            self._addresses.append(self._address)
+            self._address = address
+            header, items = self._header, self._header.nritems
+            if len(self._node) != node_size:
+                raise self._damage(address, f"{len(self._node)} of its {node_size} bytes could be read")
+            if header.bytenr != address:
+                raise self._damage(address, f"its header gives its address as {header.bytenr:#x}")
+            if above is None and header.level > MAX_LEVEL or above is not None and header.level != above[0] - 1:
+                raise self._damage(address, f"its level is {header.level}, " + (
+                    f"more than {MAX_LEVEL}" if above is None else f"under a node of level {above[0]}"))
+            if items > (node_size - header_size) // sizes[header.level > 0]:
+                raise self._damage(address, f"its header counts {items} items, more than it has room for")
+            if not items and (above is not None or header.level):       # only a whole tree can be empty
+                raise self._damage(address, "it holds no items")
+            if above is not None and _key(self._read_key(0)) < above[1]:
+                raise self._damage(address, "its first key is less than the one that leads to it")
+
+        def pop(self) -> None:
+            super().pop()
+            self._address = self._addresses.pop()
+
+        def next_node(self) -> None:
+            if not self._header.nritems:
+                raise ValueError("Reached end")
+            address, before = self._address, _key(self._read_key(self._index))
+            if self._floor is not None and before <= self._floor:
+                raise self._damage(address, f"its keys are out of order at item {self._index}")
+            self._floor = before
+            super().next_node()                     # ValueError: the end of the tree
+            if _key(self._read_key(self._index)) <= before:
+                raise self._damage(self._address, f"its keys are out of order at item {self._index}")
+
+        def search(self, objectid=None, type=None, offset=None) -> bool:
+            if not self._header.nritems:
+                self._index = None
+                return False
+            return super().search(objectid, type, offset)
+
+        def walk(self, objectid=None, type=None, offset=None):
+            self.reset()
+            if self._header.nritems:
+                yield from super().walk(objectid, type, offset)
+
+    class CheckedTree(BTree):
+        def cursor(self):
+            return CheckedCursor(self)
+
+    class CheckedChunks(ChunkStream):
+        def add(self, offset: int, chunk) -> None:
+            # dissect.btrfs lets a RAID1 chunk miss a device without counting its stripes; its read then looks for
+            # one that is here, for ever when none is
+            if all(self.btrfs.devices.get(stripe.devid) is None for stripe in chunk.stripe):
+                raise _DissectBtrfsError(f"damaged Btrfs chunk at logical address {offset:#x}: none of its "
+                                         f"{chunk.num_stripes} stripes is on a device that is here")
+            super().add(offset, chunk)
+
+    return CheckedTree, CheckedChunks
+
+
+def _install_trees() -> None:
+    from dissect.btrfs import btrfs as _btrfs_module
+
+    if not getattr(_btrfs_module.BTree, "cdexp", False):
+        _btrfs_module.BTree, _btrfs_module.ChunkStream = _tree_classes()
+        _btrfs_module.BTree.cdexp = True
+
+
+_install_trees()
+
 # A damaged image can fail inside dissect.btrfs beyond its own Error, including a decompressor's error (extents and
 # some metadata are compressed) and NotImplementedError for a feature it does not support; a partial failure lists
 # what it can rather than crashing.
