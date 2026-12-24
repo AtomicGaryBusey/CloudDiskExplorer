@@ -163,6 +163,11 @@ class Sweep:
         with zipfile.ZipFile(img / "journal.zip", "w") as z:
             z.writestr("var/log/journal/0123/system.journal", maker.bytes())
         shutil.copy(FIXTURES / "ewf" / "encase6-best.E01", img)
+        # deleted FAT files that claim the same clusters, written byte by byte (test_fat_claims.py)
+        import test_fat_claims
+
+        (img / "claims").mkdir()
+        test_fat_claims._written_over(img / "claims")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -192,7 +197,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -249,7 +254,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("reused", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("reused", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -1155,7 +1160,7 @@ class Sweep:
             self.record("accessibility", f"a {scheme} contrast theme shows how far a job is", n >= 2 * w,
                         f"{n} pixels of {w:.0f} wide")
             self.shot(page, f"accessibility-contrast-job-{scheme}")
-        page.unroute(re.compile(r"/api/jobs$"))
+        page.unroute_all(behavior="wait")       # an answer on its way when its route goes is an error
 
         page.set_viewport_size({"width": 700, "height": 700})           # one pane at a time, with buttons for them
         page.wait_for_timeout(400)
@@ -2204,6 +2209,42 @@ class Sweep:
         self.record("clock_corrected", "the corrected time is a column of its own, beside the recorded one",
                     {"time_created", "time_corrected", "clock_note"} <= set(columns), ", ".join(columns))
 
+    def step_recovery_props(self, page):
+        """Properties says what a listing says of a deleted exFAT or FAT file, and of who else claims its clusters; and an
+        ext file's owner."""
+        value = lambda key: page.locator(".prop", has=page.locator(".key", has_text=re.compile(f"^{re.escape(key)}$")))
+
+        def show(name: str):
+            page.get_by_text(name, exact=True).first.click()
+            page.wait_for_timeout(900)
+
+        def said(key: str) -> str:
+            return value(key).first.inner_text() if value(key).count() else ""
+
+        self.open_volume(page, "exfat")
+        page.get_by_text("trash", exact=True).first.dblclick()
+        page.wait_for_timeout(1200)
+        show("deleted.bin")
+        self.shot(page, "exfat-recovery")
+        self.record("recovery_props", "a deleted exFAT file shows its first cluster and how its contents are read",
+                    "882" in said("First cluster") and "one contiguous run" in said("Contents"),
+                    f"{said('First cluster')!r} {said('Contents')!r}")
+        self.open_volume(page, "claims")
+        show("?IRST.TXT")
+        claimed = "Clusters also claimed by"
+        if value(claimed).count():
+            value(claimed).first.scroll_into_view_if_needed()
+        self.shot(page, "fat-shared-clusters")
+        self.record("recovery_props", "a deleted FAT file names the other deleted entry that claims its clusters",
+                    "/?ECOND.TXT" in said(claimed) and "one was written over the other" in said(claimed), said(claimed))
+        show("?EFORE.TXT")
+        self.record("recovery_props", "and says when the two may be one file under two names",
+                    "/?FTER.TXT" in said(claimed) and "an earlier name of this file" in said(claimed), said(claimed))
+        self.open_volume(page, "ext-xjournal")
+        show("a.txt")
+        self.record("recovery_props", "an ext file shows its owner and permissions",
+                    "uid " in said("Owner") and "(0" in said("Permissions"), f"{said('Owner')!r} {said('Permissions')!r}")
+
     def step_case(self, page):
         """The title bar's case badge (GET /api/case): none open, then one opened in a terminal, seen on focus."""
         badge = page.locator(".titlebar .case-status")
@@ -2602,7 +2643,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

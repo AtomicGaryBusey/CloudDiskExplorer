@@ -63,6 +63,31 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### SQLite's write-ahead log, and why there are no rows (2026-12-23)
+
+- **Fixed, can affect results:** `sqlite` gave rows as `live` that SQLite itself does not use: those of a transaction that was
+  rolled back, and those after a frame whose checksum does not hold. They are older rows now, and a note says that they were
+  perhaps never in the database.
+- **Added:** `sqlite` reads what a `-wal` file keeps from before it was last started again, as older rows with a note. It says
+  when a `-wal` was read only in part.
+- **Changed:** 26 more analyses say why they give no row: not read, left out by what you asked for, not found, or empty. The
+  word "empty" is used only when everything was read. `execution` names the hives it lacks also when it has rows.
+
+### Web searches, the Recycle Bin and ReFS file sizes (2026-12-23)
+
+- **Changed:** `browser-history` gives one row per web search: the same words, search engine and profile, with visits within 30
+  minutes of each other. `search_url_count` says how many addresses it stands for, and `--search-urls` lists each one as before.
+- **Fixed, can affect results:** `recycle-bin` no longer says that an item was restored or moved out when Windows 10 or later had
+  deleted it from the bin for good.
+- **Added:** `recycle-bin` says whether a recycled folder was empty when it was deleted (`folder_was_empty`: no, yes or cannot be
+  told), and what that rests on.
+- **Added:** `journal` says when a rename is a move into the Recycle Bin. For a file deleted from the bin, it says where the
+  file was before and when it was recycled. `path_now` is given for junctions too.
+- **Fixed, can affect results:** `mlog` gives each ReFS file the size logged in its own life. The first of two files with one name
+  had the later one's size, and a hard link or a moved file had none.
+- **Added:** Properties in the browser shows a deleted exFAT file's first cluster and the state of its contents, and which other
+  entry claims a deleted FAT or exFAT file's clusters. It shows an ext file's owner and permissions, too.
+
 ### Windows event logs against Windows' own reader (2026-12-23)
 
 Compared with `wevtutil` on 141 logs of a Windows 11 computer: 256,400 records, none of their values wrong. Logs of Windows 7
@@ -86,6 +111,14 @@ to 10 and Server, and logs of a running computer, were not compared.
   named, with the reason, and a volume whose start is lost says that what it holds is not known.
 - **Fixed, can affect results:** a volume is no longer listed as "recognised but not read", or left out, when the disk's source
   did not answer. The command stops with the source's error, and trying again opens the volume.
+
+### LVM and Linux RAID (2026-12-23)
+
+- **Known fault, can affect results:** LVM snapshots, striped volumes and thin volumes can be read wrong, with no warning. So can
+  Linux RAID arrays with a missing or out-of-date member. This version and all earlier ones have this fault. Until it is fixed,
+  check what you read from such volumes with another tool.
+- **Fixed, can hide evidence:** when LVM's own records cannot be followed, the partition says that its volumes are not all
+  listed, and why. They were missing with no word.
 
 ### Btrfs volumes with a damaged tree (2026-12-23)
 

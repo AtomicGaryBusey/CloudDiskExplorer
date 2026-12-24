@@ -195,8 +195,8 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
     destroyed: dict[int, int] = {}          # directory object ID -> LSN where its own table was destroyed
     destroyed_named: dict = {}              # (directory, name) -> LSN where that name's own table was destroyed
     rekeyed_named: dict = {}                # (directory, name) -> LSNs where that name's table left the names
-    sizes: dict = {}                        # (directory, name) -> the latest size logged for that file's data
-    stamps: dict = {}                       # (directory, name) -> the latest times logged for that file
+    sizes: dict = {}                        # (directory, name) -> [(LSN, size)] logged for that name's data
+    stamps: dict = {}                       # (directory, name) -> [(LSN, times)] logged for that name
     log_sizes = (fs.store.boot.major, fs.store.boot.minor) >= (3, 14)
     for lsn, rec in _records(fs.store):
         transaction: list[Op] = []
@@ -217,15 +217,17 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
                 # still there have the size their last such row logs; not seen on 3.4, and not this layout on 3.7)
                 if (log_sizes and o.opcode == 0x03 and o.nested is not None and o.directory
                         and o.value is not None and len(o.value) == 40):
-                    sizes[(o.directory, o.nested)] = struct.unpack_from("<Q", o.value, 0x10)[0]
+                    sizes.setdefault((o.directory, o.nested), []).append(
+                        (lsn, struct.unpack_from("<Q", o.value, 0x10)[0]))
                 # A file's own table given a new root (0x04): its 124-byte record, the four times at +0x00, the
                 # attributes at +0x20, the size at +0x30 and the allocated size at +0x38. A file whose data is not
                 # kept in its record logs its size only here (Windows 11 Dev Drive, 2026-12-23: the size of each of
                 # the 108 live files with such a row, against Windows' own)
                 elif (log_sizes and o.opcode == 0x04 and o.nested is not None and o.directory
                         and len(o.key) == 124):
-                    sizes[(o.directory, o.nested)] = struct.unpack_from("<Q", o.key, 0x30)[0]
-                    stamps[(o.directory, o.nested)] = struct.unpack_from("<4Q", o.key, 0)
+                    sizes.setdefault((o.directory, o.nested), []).append(
+                        (lsn, struct.unpack_from("<Q", o.key, 0x30)[0]))
+                    stamps.setdefault((o.directory, o.nested), []).append((lsn, struct.unpack_from("<4Q", o.key, 0)))
                 if o.opcode == 0x05 and o.new_name is None and o.nested is not None and o.directory:
                     rekeyed_named.setdefault((o.directory, o.nested), []).append(lsn)
                 if o.opcode == 0x0F and o.nested is None and o.directory:
@@ -238,12 +240,33 @@ def timeline(fs: RefsFS, paths: dict[int, str] | None = None) -> list[Event]:
     since = fs.store.checkpoint.log_lsn
     for e in events:
         e.in_checkpoint = not since or e.lsn < since
-    by_name = {f"{paths.get(d, '')}/{n}": size for (d, n), size in sizes.items() if d in paths}
-    times_by_name = {f"{paths.get(d, '')}/{n}": t for (d, n), t in stamps.items() if d in paths}
+    by_name = {f"{paths.get(d, '')}/{n}": logged for (d, n), logged in sizes.items() if d in paths}
+    times_by_name = {f"{paths.get(d, '')}/{n}": logged for (d, n), logged in stamps.items() if d in paths}
+    # Each file's latest: what is logged for its name from its event up to the next file given that name (a name
+    # deleted and created again was given the later file's size and times)
+    arrivals: dict = {}
+    for e in events:
+        if not e.is_dir and e.action in ("create", "hard link", "rename", "move"):
+            arrivals.setdefault(e.path, []).append(e.lsn)
+
+    def latest(logged, e):
+        later = [a for a in arrivals.get(e.path, ()) if a > e.lsn]
+        until = min(later) if later else None
+        found = [value for at, value in logged if (until is None or at < until) and at >= e.lsn] or (
+            [] if later else [value for _at, value in logged])
+        return found[-1] if found else None
+
+    def before(logged, e):
+        found = [value for at, value in logged if at <= e.lsn]
+        return found[-1] if found else None
+
     for e in events:
         if not e.is_dir and e.action != "delete":
-            e.size = by_name.get(e.path)
-            e.latest_times = times_by_name.get(e.path)
+            e.size = latest(by_name.get(e.path, ()), e)
+            e.latest_times = latest(times_by_name.get(e.path, ()), e)
+            if e.size is None and e.old_path and e.action in ("hard link", "rename", "move"):
+                # the same file under another name: its data is logged under the name its own table has
+                e.size = before(by_name.get(e.old_path, ()), e)
     # A directory's own table may be destroyed in a later transaction than the removal of its name.
     by_path = {p: oid for oid, p in paths.items()}
     renamed_away = {e.old_path for e in events if e.action in ("rename", "move")}

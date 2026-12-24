@@ -75,8 +75,8 @@ KINDS = {
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
-                               "visits_once": False, "no_ad_hosts": False, "clock_corrected": False, "format": "csv",
-                               "output": None}),
+                               "search_urls": False, "visits_once": False, "no_ad_hosts": False, "clock_corrected": False,
+                               "format": "csv", "output": None}),
     "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "clock_corrected": False, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
@@ -651,12 +651,16 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            for key in ("search_once", "visits_once", "no_ad_hosts", "clock_corrected"):
+            for key in ("search_once", "search_urls", "visits_once", "no_ad_hosts", "clock_corrected"):
                 if not isinstance(body.get(key, False), bool):
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
+            if body.get("search_once") and body.get("search_urls"):
+                raise ApiError(400, "search_once and search_urls cannot both be given", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download", "host"}),
                         after=text("after"), before=text("before"), search_once=body.get("search_once") is True,
-                        visits_once=body.get("visits_once") is True, no_ad_hosts=body.get("no_ad_hosts") is True, clock_corrected=body.get("clock_corrected") is True)
+                        search_urls=body.get("search_urls") is True,
+                        visits_once=body.get("visits_once") is True, no_ad_hosts=body.get("no_ad_hosts") is True,
+                        clock_corrected=body.get("clock_corrected") is True)
         elif kind in ("lnk", "jumplists", "ps-history", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")
@@ -1330,7 +1334,7 @@ class Analyses:
                 job.meta["missing_readers"] = result.summary["missing_readers"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
-            return f"{len(stored.offsets)} row(s)" + (f". {notes}" if notes else "")
+            return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
 
         job = self.app.jobs.start("analysis", title, work, disk=name, volume=label, analysis=kind)
         return {"job": job.to_json()}

@@ -52,7 +52,7 @@ def _replacement(record, left: dict, pairs: dict, show) -> None:
 
 
 def run_journal(session, opts, log) -> Result:
-    from .. import journal
+    from .. import files, journal, journalbin, recyclebin
 
     refs = session.volume.fs_type == "refs"
     if not refs:
@@ -120,8 +120,44 @@ def run_journal(session, opts, log) -> Result:
     def held_at(number) -> list:
         """The paths the volume's index has for an MFT segment now: more than one for hard links."""
         return [path for (path,) in session.index.db.execute(
-            "SELECT DISTINCT path FROM entries WHERE ref = ? AND deleted = 0 AND kind IN ('file', 'dir') "
-            "ORDER BY path LIMIT 64", (number,))]
+            "SELECT DISTINCT path FROM entries WHERE ref = ? AND deleted = 0 ORDER BY path LIMIT 64", (number,))]
+
+    def bin_records():
+        """The Recycle Bin's record files the index has, live and deleted (journalbin)."""
+        return (row for row in session.index.db.execute(
+            "SELECT * FROM entries WHERE kind = 'file' AND (name = 'INFO2' COLLATE NOCASE OR name LIKE '$I%') "
+            "ORDER BY deleted, path")
+            if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"]))
+
+    def bin_folders():
+        """(ID, path, sequences) of each folder the index has that holds a bin's items: a bin, the owners' folders in it,
+        and any folder a record file lies in. The ID is its MFT segment (on ReFS its object ID),
+        and the sequences are those its own records can have: its number now, or, for a deleted folder, that and the one
+        before, as freeing the record adds one. None where they are not known: the record is unreadable, or another
+        file's now."""
+        def sequences(ref, deleted):
+            now, in_use = paths._live(ref)
+            if now is None or deleted and in_use:
+                return None
+            return {now, (now - 2) % 0xFFFF + 1} if deleted else {now}      # it counts from 1 to 0xFFFF, never 0
+        db = session.index.db
+        found = bounded.Distinct(journalbin.MAX_FOLDERS)
+        tops = [p for (p,) in db.execute("SELECT path FROM entries WHERE parent_path = '/' AND kind = 'dir'")
+                if RECYCLE_BIN.match(p + "/")]
+        for top in tops:
+            found.add(top)
+            for (path,) in db.execute("SELECT path FROM entries WHERE parent_path = ? AND kind = 'dir'", (top,)):
+                found.add(path)
+        for row in bin_records():
+            found.add(row["path"].rsplit("/", 1)[0])
+        for path in found:
+            for ref, deleted in db.execute("SELECT ref, deleted FROM entries WHERE path = ? AND kind = 'dir' AND "
+                                           "ref IS NOT NULL LIMIT 64", (path,)):
+                yield (ref >> 32, path, {ref & 0xFFFFFFFF}) if refs else (ref, path, sequences(ref, deleted))
+
+    bins = journalbin.Moves(bin_records, bin_folders, recyclebin.Reader(
+        lambda row: files.stream(session.volume, session.disk, row)).read, _bin_item, show)
+    moved_in = [0]                 # files and folders renamed into a bin, before any filter
 
     def path_now(record, file_now):
         if refs or file_now != "on the volume":
@@ -161,6 +197,7 @@ def run_journal(session, opts, log) -> Result:
             for record in reader(session.volume, session.disk, log, Counter()):
                 paths.learn_ahead(record)
                 _replacement(record, left, replacements, show)
+                bins.learn(record)
                 # A name filter keeps a matched file's whole lifecycle: every record of a file that had a matching
                 # name at any time, under its other names too, before and after (the cdexp MCP server's round 37:
                 # a file renamed to another name and deleted under it lost its delete record)
@@ -187,6 +224,8 @@ def run_journal(session, opts, log) -> Result:
                             (len(recycled) < MAX_LIFECYCLES or show(record.ref) in recycled):
                         # [its path in the bin, when, when deleted from it, where it was moved out to, when]: a
                         # file recycled again after a restore starts afresh
+                        previous = recycled.get(show(record.ref))
+                        moved_in[0] += previous is None or previous[0] != into
                         recycled[show(record.ref)] = [into, when, None, None, None, {}]
                     elif from_bin and not RECYCLE_BIN.match(into) and \
                             not into.startswith(journal.DELETED_FOLDER + "/"):      # that is its deletion there
@@ -270,6 +309,7 @@ def run_journal(session, opts, log) -> Result:
                        "source": journal.flag_names(record.source, journal.SOURCES),
                        "security_id": record.security_id, "version": record.version, "renamed_from": renamed_from,
                        "file_now": file_now, "path_before_delete": before, "path_now": path_now(record, file_now),
+                       "recycled": bins.said(record, before or record.path, renamed_from, origins),
                        "took_name_of": replacements.get((tuple(record.ref), (tuple(record.parent), (
                            record.name or "").lower()), "took")) if record.reason & (0x100 | 0x2000) else None,
                        "name_taken_by": replacements.get((tuple(record.ref), (tuple(record.parent), (
@@ -287,6 +327,14 @@ def run_journal(session, opts, log) -> Result:
             result.notes.append(f"more than {MAX_LIFECYCLES} files were in the folder: {unfollowed[0]} records of later "
                                 f"ones are listed only where their path is in it")
         result.summary["report"] = tally.as_dict(cli._time_full)
+        result.notes.extend(bins.notes)
+        if moved_in[0]:
+            result.summary["moved_to_bin"] = moved_in[0]
+            if wanted.reasons & 0x200 and not wanted.reasons & 0x2000:
+                result.notes.append(f"{moved_in[0]} file(s) or folder(s) were moved into a Recycle Bin in this journal "
+                                    f"(before any filter): how Explorer deletes, a rename with no FILE_DELETE, so this "
+                                    f"filter by reason does not list the moves. List them with RENAME_NEW_NAME too: "
+                                    f"recycled says which they are")
         if replacements and listed:
             result.notes.append(f"took_name_of and name_taken_by mark a name given up (deleted, or renamed away) and "
                                 f"taken by another file in the same folder within {REPLACE_SECONDS} s, on both files' "
@@ -348,7 +396,8 @@ def run_journal(session, opts, log) -> Result:
             yield _csv_line([row["usn"], row["time"], "|".join(row["reasons"]), row["file"], row["parent"],
                              row["name"], row["path"], "|".join(row["attributes"]), "|".join(row["source"]),
                              row["security_id"], row["version"], row["renamed_from"], row["file_now"],
-                             row["took_name_of"], row["name_taken_by"], row["path_before_delete"], row["path_now"]]
+                             row["took_name_of"], row["name_taken_by"], row["path_before_delete"], row["path_now"],
+                             row["recycled"]]
                             + (["|".join(row["rules"])] if rules else [])
                             + ([row[c] or "" for c in CORRECTED_COLUMNS] if corrected else []))
 
@@ -521,7 +570,7 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
                                  "last": row["time"],
                                  "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
                                  "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": [],
-                                 "path_before_delete": None, "path_now": None, "_run": None, "_wiped": None}
+                                 "path_before_delete": None, "path_now": None, "_run": None, "_wiped": None, "_bin": None}
             order.append(key)
         life["records"] += 1
         parents[key] = row.get("_parent")
@@ -531,6 +580,8 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
         life["file_now"] = row.get("file_now") or life["file_now"]
         life["path_before_delete"] = row.get("path_before_delete") or life["path_before_delete"]
         life["path_now"] = row.get("path_now") or life["path_now"]
+        if "FILE_DELETE" in reasons:
+            life["_bin"] = row.get("recycled") or life["_bin"]
         # What the journal's first pass over every record found, before the listing's filters: a lifecycle of the
         # records listed alone misses a replacement whose other file's records were filtered out (the MCP server's
         # round r1110c, item 2: with only the delete records listed, Chrome's placeholders for download.jpg,
@@ -592,6 +643,9 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
         wiped += life["wipe_renames"] is not None
         held = recycled.get(key)
         life["deleted_as"] = _deleted_as(life, held)
+        from_bin = life.pop("_bin")
+        if from_bin and life["deleted_as"] and life["deleted_as"].startswith(("deleted", "recycled: deleted from inside")):
+            life["deleted_as"] += f"; {from_bin}"       # what its delete's own row says of the bin (journalbin)
         if directory is not None and not life["deleted"] and not (held and held[3] is None) and parents.get(key):
             # every record has been read: this is where the folder is at the journal's end
             life["deleted_as"] = _with_its_folder(life, directory(parents[key]), origins or {}) or life["deleted_as"]

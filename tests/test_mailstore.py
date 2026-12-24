@@ -249,7 +249,8 @@ def test_an_outlook_store_with_no_libpff_is_evidence_not_read_said_first(monkeyp
     row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"!BDN" + b"\x00" * 600)
-    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []), unreadable=dict,
+                                   unread_unnamed=lambda: 0)
 
     class App:
         jobs = JobManager()
@@ -268,9 +269,11 @@ def test_an_outlook_store_with_no_libpff_is_evidence_not_read_said_first(monkeyp
     result = analyses.results[job.id].result
     assert result.summary["stores_not_read"] == 1 and result.summary["messages"] == 0
     assert result.summary["missing_readers"] == ["libpff-python"]
-    assert result.notes[0].startswith("1 of 1 mail store(s) not read") and "libpff-python is not installed" in \
-        result.notes[0]
-    assert job.message.startswith("0 row(s). 1 of 1 mail store(s) not read")
+    assert result.notes[1].startswith("1 of 1 mail store(s) not read") and "libpff-python is not installed" in \
+        result.notes[1]
+    assert result.summary["no_rows"] == "not read" and result.notes[0].startswith("0 rows: mail stores: 1 found, not all")
+    assert job.message.startswith("0 row(s). mail stores: 1 found, not all of it read") and \
+        "libpff-python is not installed" in job.message
 
 
 def test_a_store_that_reads_counts_none_not_read(monkeypatch):
@@ -278,12 +281,13 @@ def test_a_store_that_reads_counts_none_not_read(monkeypatch):
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({(row["path"], 0): row}, []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"store bytes")
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [], []))
-    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []))
+    no_msf = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda query, *params: []), unreadable=dict,
+                                   unread_unnamed=lambda: 0)
     result = ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True), types.SimpleNamespace(path=None),
                           lambda m: None)
     list(result.rows)
     assert result.summary["stores_not_read"] == 0 and "missing_readers" not in result.summary
-    assert not result.notes[0].startswith("0 of")
+    assert result.notes[0] == "0 rows: mail stores: 1 read, and no record in them" and result.summary["no_rows"] == "empty"
 
 
 def test_the_server_says_which_optional_readers_are_missing(server, monkeypatch):  # noqa: F811

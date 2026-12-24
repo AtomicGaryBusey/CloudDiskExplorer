@@ -672,6 +672,34 @@ def test_no_rows_says_whether_a_database_is_empty_or_was_not_read(tmp_path, monk
         run("/shut/a.db")
 
 
+def _checksums(data, before, order):
+    """The -wal's checksum, as the format's description gives it."""
+    one, two = before
+    for a, b in struct.iter_unpack(order + "II", data):
+        one = (one + a + two) % 2 ** 32
+        two = (two + b + one) % 2 ** 32
+    return one, two
+
+
+def _sealed(wal: bytes, magic: int | None = None) -> bytes:
+    """`wal` with the checksums of its header and of the frames with the header's salts made again (as an edit that means
+    to be believed would), in the byte order of `magic`."""
+    if len(wal) < 32 or wal[:3] != b"\x37\x7f\x06":
+        return wal
+    out = bytearray(wal)
+    if magic is not None:
+        out[:4] = struct.pack(">I", magic)
+    order, size = "<" if out[3] == 0x82 else ">", struct.unpack(">I", out[8:12])[0]
+    before = _checksums(out[:24], (0, 0), order)
+    out[24:32] = struct.pack(">II", *before)
+    at = 32
+    while size >= 512 and at + 24 + size <= len(out) and out[at + 8:at + 16] == out[16:24]:
+        before = _checksums(out[at + 24:at + 24 + size], _checksums(out[at:at + 8], before, order), order)
+        out[at + 16:at + 24] = struct.pack(">II", *before)
+        at += 24 + size
+    return bytes(out)
+
+
 def _vacant(tmp_path, *statements) -> bytes:
     import sqlite3
 
@@ -688,29 +716,57 @@ def test_empty_is_not_said_when_a_wal_was_passed_by(tmp_path):
     """The commit review of a9d4a388: a -wal with no frame this reader takes, or with bytes after the last one, was
     passed by, and the database called empty."""
     data = _vacant(tmp_path, "CREATE TABLE t (a TEXT)")
-    head = struct.pack(">IIII", 0x377F0682, 3007000, 512, 0) + b"SALTSALT" + bytes(8)
+    head = _sealed(struct.pack(">IIII", 0x377F0682, 3007000, 512, 0) + b"SALTSALT" + bytes(8))
+    before = b"SALSSALU"                        # the first salt one lower
 
     def frame(salt=b"SALTSALT"):
         return struct.pack(">II", 2, 2) + salt + bytes(8) + data[512:1024]
-    why = sqlitecarve.why_no_records
-    for wal in (None, b"", bytes(4000), head, head + frame(), head + frame() + bytes(2000)):
+
+    def why(file, wal):
+        return sqlitecarve.why_no_records(file, wal and _sealed(wal))
+    for wal in (None, b"", bytes(4000), head, head + frame(), head + frame() + bytes(2000), head + frame(before),
+                head + frame() + frame(before)):
         assert why(data, wal)[0] == "empty", wal and len(wal)
     assert "emptied" not in why(data, None)[1]
     cell = bytearray(frame())
     cell[24:24 + 512] = data[512:1024][:3] + b"\0\1" + data[517:1024]      # an earlier copy with a cell, then none
     what, said = why(data, head + bytes(cell) + frame())
     assert what == "not read" and "1 page(s) had an earlier copy with cells in it" in said
+    cell[8:16] = before
+    what, said = why(data, head + frame() + bytes(cell))                    # and one left from before a restart
+    assert what == "not read" and "1 frame(s) of its -wal, left from before or never committed, hold bytes" in said
+    # a frame left is harmless only where it is shown to be: zeros, or a leaf SQLite made with nothing in it
+    leaf = data[512:1024]
+
+    def left(page, number=2, salt=before):
+        return head + frame() + struct.pack(">II", number, 2) + salt + bytes(8) + page
+    for page in (bytes(512), leaf, leaf[:5] + struct.pack(">H", 480) + leaf[7:]):
+        assert why(data, left(page))[0] == "empty"
+    broken = bytearray(_sealed(left(bytes([5]) + leaf[1:], salt=b"SALTSALT")))
+    broken[-512 - 1] ^= 1                                                    # of this run, its checksum not holding
+    assert sqlitecarve.why_no_records(data, bytes(broken))[0] == "not read"
+    for number, page in ((2, bytes([5]) + leaf[1:]), (2, bytes([2]) + leaf[1:]), (2, b"\0\0\0\7" + b"text of a long value" * 24 + bytes(28)),
+                         (2, leaf[:-9] + b"left here"), (2, leaf[:1] + b"\1" + leaf[2:]), (2, leaf[:5] + b"\0\x20" + leaf[7:]),
+                         (1, data[:512]), (9, bytes([5]) + leaf[1:])):
+        assert len(page) == 512
+        what, said = why(data, left(page, number))
+        assert what == "not read" and "1 frame(s) of its -wal, left from before or never committed" in said, page[:8]
+    what, said = why(b"", head + frame(before))
+    assert what == "not read" and "1 frame(s) of its -wal are of the database as it was before" in said
     residue = data[:-9] + b"left here"
     assert why(residue, None)[0] == "empty" and "1 free or emptied page(s) hold bytes" in why(residue, None)[1]
     for wal, words in ((b"x" * 600, "does not begin with a -wal's header"),
                        (head[:8] + struct.pack(">I", 500) + head[12:] + frame(), "the page size it gives, 500"),
                        (head + frame() + b"left", "1 frame(s), and not the 4 bytes after them, less than a whole frame"),
-                       (head + frame(b"OLDEROLD"), "0 frame(s), and not the 536 bytes after them, which carry another"),
-                       (head + frame() + frame(b"OLDEROLD"), "as a matter of course")):
+                       (head + frame(b"TALTSALX"), "0 frame(s), and not the 536 bytes after them, which do not carry"),
+                       (head + frame() + frame(b"TALTSALT"), "1 frame(s), and not the 536 bytes after them, which do not"),
+                       # one first salt with two second ones; a run older than the one after it; a page numbered 0
+                       (head + frame(before) + frame(b"SALSSALV"), "1 frame(s), and not"),
+                       (head + frame(b"SALRSALX") + frame(before), "1 frame(s), and not"),
+                       (head + frame(before) + bytes(8) + frame(before)[8:], "1 frame(s), and not")):
         for file in (data, b""):                # with the file gone, too
             what, said = why(file, wal)
             assert what == "not read" and (words in said or not file), said
-    assert "damaged" not in why(data, head + frame() + frame(b"OLDEROLD"))[1]
 
 
 def test_empty_is_not_said_of_a_database_whose_list_was_edited(tmp_path):
@@ -1307,9 +1363,14 @@ def test_a_wal_does_not_change_the_databases_encoding(tmp_path):
     at = wal.find(sqlitecarve.HEADER)
     wal[at + 56:at + 60] = struct.pack(">I", 2)
     notes: list = []
-    _, records = sqlitecarve.read(data, bytes(wal), "a.db", notes)
+    _, records = sqlitecarve.read(data, _sealed(bytes(wal)), "a.db", notes)
     assert [r.values for r in records if r.state == "live"] == [{"a": "words"}]
     assert any("names another text encoding (utf-16-le)" in n for n in notes)
+    # with its checksum not made again, SQLite takes none of the -wal's frames, and nor is its page 1 asked
+    notes = []
+    _, records = sqlitecarve.read(data, bytes(wal), "a.db", notes)
+    assert [r.values for r in records if r.state == "live"] == [{"a": "words"}]
+    assert not any("names another text encoding" in n for n in notes) and any("SQLite does not use" in n for n in notes)
 
 
 def test_crafted_schema_rows_and_index_cells_are_bounded(monkeypatch):
@@ -1478,7 +1539,8 @@ def test_pages_no_schema_reaches_do_not_choose_the_encoding(tmp_path):
     page = junk[100:100 + head] + junk[head:]               # its header first, its cells where they were
     assert len(list(sqlitecarve._schema_rows({9: page}, 9, [1000], [1 << 20]))) == 20
     data = path.read_bytes() + page
-    assert sqlitecarve._schema_fits(data, None, "utf-16-le") == 1 and sqlitecarve._schema_fits(data, None, "utf-8") == 0
+    assert sqlitecarve._schema_fits(data, sqlitecarve.WalParts(), "utf-16-le") == 1
+    assert sqlitecarve._schema_fits(data, sqlitecarve.WalParts(), "utf-8") == 0
 
 
 def test_tables_not_looked_for_in_free_space_are_named(tmp_path):
@@ -1815,3 +1877,328 @@ def test_cut_copies_of_one_key_are_compared_within_the_budget(tmp_path, monkeypa
     monkeypatch.setattr(sqlitecarve, "MAX_HEADER_TRIES", 500)
     _, notes = _without_rowid(tmp_path, body, rows[::2] + rows[1::2], name="b.db")
     assert any("WITHOUT ROWID tables reached its limit" in n for n in notes)
+
+
+@pytest.fixture(autouse=True)
+def _closed():
+    yield
+    while _Logged.open:
+        _Logged.open.pop().close()
+
+
+class _Logged:
+    """A database SQLite writes in WAL mode, with every state it committed, and copies of its files as they are."""
+
+    open: list = []
+
+    def __init__(self, folder, name="a.db", cache=2000):
+        self.path = folder / name
+        self.con = sqlite3.connect(self.path, isolation_level=None)
+        self.open.append(self.con)
+        for pragma in ("page_size = 512", "journal_mode = WAL", "wal_autocheckpoint = 0", "secure_delete = ON",
+                       f"cache_size = {cache}", "cache_spill = 1"):
+            self.con.execute("PRAGMA " + pragma).fetchall()
+        self.states = [set()]
+
+    def run(self, *statements):
+        for one in statements:
+            self.con.execute(one)
+        self.states.append(self.now())
+        return self
+
+    def now(self):
+        return set(self.con.execute("SELECT id, a FROM t"))
+
+    def restart(self):
+        assert self.con.execute("PRAGMA wal_checkpoint(RESTART)").fetchone()[0] == 0
+
+    def files(self):
+        return self.path.read_bytes(), self.path.with_name(self.path.name + "-wal").read_bytes()
+
+
+def _by_state(data, wal, notes=None):
+    found: dict = {}
+    for r in sqlitecarve.read(data, wal, "a.db", [] if notes is None else notes)[1]:
+        if r.table == "t":
+            found.setdefault(r.state, []).append(((r.rowid, r.values["a"]), r))
+    return {state: dict(rows) for state, rows in found.items()}
+
+
+def _as_sqlite_reads(folder, data, wal):
+    """The rows SQLite itself gives of these files."""
+    folder.mkdir()
+    (folder / "a.db").write_bytes(data)
+    (folder / "a.db-wal").write_bytes(wal)
+    con = sqlite3.connect(folder / "a.db")
+    try:
+        return set(con.execute("SELECT id, a FROM t"))
+    except sqlite3.OperationalError as exc:
+        assert "no such table" in str(exc)
+        return set()
+    finally:
+        con.close()
+
+
+def _restarted(folder):
+    """(the files, the -wal as it was before its restart, the states): rows deleted and changed, all in the file, with
+    nothing left of them there (secure_delete), then the log started again with one small transaction."""
+    db = _Logged(folder)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'first {n} {'x' * 60}')" for n in range(1, 13)))
+    db.run("DELETE FROM t WHERE id IN (3, 4)", "UPDATE t SET a = 'changed 9' WHERE id = 9")
+    before = db.files()[1]
+    db.restart()
+    db.run("INSERT INTO t VALUES (50, 'after the restart')")
+    return db, before
+
+
+def test_frames_from_before_a_restart_are_read_as_older(tmp_path):
+    """What SQLite had committed and since deleted is given, marked as from before the restart; what is live is what SQLite
+    gives, and no more."""
+    db, before = _restarted(tmp_path)
+    data, wal = db.files()
+    notes: list = []
+    found = _by_state(data, wal, notes)
+    assert set(found["live"]) == db.now() == _as_sqlite_reads(tmp_path / "copy", data, wal)
+    gone = set().union(*db.states) - db.now()
+    assert {(3, f"first 3 {'x' * 60}"), (4, f"first 4 {'x' * 60}"), (9, f"first 9 {'x' * 60}")} == gone
+    assert set(found["older copy"]) == gone and "deleted" not in found
+    for _, r in found["older copy"].items():
+        assert r.where.startswith("frame ") and "from before the -wal was last started again (1 time(s) since)" in r.notes
+    assert not any("restart" in " ".join(r.notes) or "started again" in " ".join(r.notes) for r in found["live"].values())
+    assert any("read as older, never as live" in n and "(1 time(s) since)" in n for n in notes)
+    # each frame is the one the log held before, at its place
+    parts, was = sqlitecarve.wal_parts(wal), sqlitecarve.wal_parts(before)
+    assert parts.unread is None and not was.left and len(parts.frames) + len(parts.left) == len(was.frames)
+    held = {n: (number, page) for n, number, page in was.frames}
+    assert parts.left and all(held[one.frame] == (one.number, one.page) for one in parts.left)
+    # the first of them runs on from a frame written over, the others from the one before
+    unchecked = [one.frame for one in parts.left if any("checksum does not follow" in s for s in one.said)]
+    assert unchecked == [parts.left[0].frame] and not any("no commit" in s for one in parts.left for s in one.said)
+    # the file gone: the rows of the log's own frames, and nothing live that only an earlier run holds
+    alone = _by_state(None, wal)
+    assert set(alone.get("live", {})) <= db.now() and gone <= {k for rows in alone.values() for k in rows}
+
+
+def test_each_restart_back_is_counted(tmp_path):
+    db = _Logged(tmp_path)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'one {n} {'x' * 90}')" for n in range(1, 30)))
+    db.run("DELETE FROM t WHERE id < 25")
+    db.restart()
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'two {n} {'x' * 90}')" for n in range(40, 48)))
+    db.run("DELETE FROM t WHERE id >= 40")
+    db.restart()
+    db.run("INSERT INTO t VALUES (90, 'three')")
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    back = [one.restarts for one in parts.left]
+    assert back == sorted(back) and set(back) == {1, 2} and parts.unread is None
+    found = _by_state(data, wal)
+    assert set(found["live"]) == db.now()
+    older = {k: " ".join(r.notes) for state in ("older copy", "deleted") for k, r in found.get(state, {}).items()}
+    assert set(older) <= set().union(*db.states) - db.now()
+    assert all("(1 time(s) since)" in said for (_, a), said in older.items() if a.startswith("two")) and any(
+        a.startswith("two") for _, a in older)
+    assert all("(2 time(s) since)" in said for (_, a), said in older.items() if a.startswith("one 2 ")) and any(
+        a.startswith("one") for _, a in older)
+
+
+def test_a_transaction_rolled_back_is_not_live(tmp_path):
+    """Its frames have the log's own salts, and were taken for the newest copies of their pages."""
+    db = _Logged(tmp_path, cache=2)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'kept {n} {'x' * 90}')" for n in range(1, 60)))
+    db.con.execute("BEGIN")
+    db.con.execute("UPDATE t SET a = 'never ' || id")
+    db.con.execute("ROLLBACK")
+    for after in (0, 1):            # as it was rolled back, and with a transaction written over its first frames
+        if after:
+            db.run("INSERT INTO t VALUES (99, 'next')")
+        data, wal = db.files()
+        found = _by_state(data, wal)
+        assert set(found["live"]) == db.now() == _as_sqlite_reads(tmp_path / f"copy{after}", data, wal)
+        never = [r for state in found for (_, a), r in found[state].items() if a.startswith("never")]
+        assert never and all(r.state != "live" and "may never have been in the database" in " ".join(r.notes) for r in never)
+        assert not any(one.restarts for one in sqlitecarve.wal_parts(wal).left)
+
+
+def test_checksums_in_either_byte_order_and_a_frame_that_does_not_hold(tmp_path):
+    db = _Logged(tmp_path)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    for n in range(1, 8):
+        db.run(f"INSERT INTO t VALUES ({n}, 'row {n}')")
+    data, wal = db.files()
+    assert _sealed(wal) == wal                                  # the tests' own checksum is SQLite's
+    other = _sealed(wal, 0x377F0683)
+    assert other[:4] != wal[:4] and set(_by_state(data, other)["live"]) == db.now() == _as_sqlite_reads(
+        tmp_path / "other", data, other)
+    # one byte changed: SQLite uses the frames before it only
+    size = 24 + 512
+    for n, at in enumerate((32 + 5 * size + 24 + 500, 32 + 5 * size + 3, 32 + 5 * size + 16, 26)):
+        changed = bytearray(wal)
+        changed[at] ^= 1
+        rows = _as_sqlite_reads(tmp_path / f"changed{n}", data, bytes(changed))
+        found = _by_state(data, bytes(changed))
+        assert set(found.get("live", {})) == rows and rows < db.now(), n
+        assert db.now() <= {k for rows in found.values() for k in rows}, n         # and none of what is there is lost
+    # an end cut off within a transaction
+    cut = wal[:32 + 5 * size + 100]
+    notes: list = []
+    assert set(_by_state(data, cut, notes)["live"]) == _as_sqlite_reads(tmp_path / "cut", data, cut)
+    assert any("its -wal was only partly read" in n and "less than a whole frame" in n for n in notes)   # rows, and said
+
+
+def test_rows_given_with_a_wal_read_in_part_say_so(tmp_path):
+    db, _ = _restarted(tmp_path)
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    changed = bytearray(wal)
+    at = 32 + parts.left[-1].frame * (24 + 512) + 8
+    changed[at:at + 4] = struct.pack(">I", struct.unpack(">I", wal[at:at + 4])[0] + 1)       # its run's mark changed
+    notes: list = []
+    assert set(_by_state(data, bytes(changed), notes)["live"]) == db.now()
+    assert any(f"not the {24 + 512} bytes after them, which do not carry the marks" in n for n in notes)
+    notes = []
+    _by_state(data, wal, notes)
+    assert not any("partly read" in n for n in notes)
+
+
+def test_what_a_wal_kept_takes_no_place_of_what_is_there(tmp_path, monkeypatch):
+    """The rows of the database now come first, whatever limit is reached."""
+    db, _ = _restarted(tmp_path)
+    monkeypatch.setattr(sqlitecarve, "MAX_RECORDS", len(db.now()))
+    found = _by_state(*db.files())
+    assert set(found) == {"live"} and set(found["live"]) == db.now()
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_live_is_what_sqlite_gives_whatever_was_done(tmp_path, seed):
+    """Transactions committed and rolled back, checkpoints of each kind: live is SQLite's own answer, and nothing else is
+    given as committed that never was."""
+    import random
+
+    pick = random.Random(seed)
+    db, never, last = _Logged(tmp_path, cache=pick.choice((2, 5, 2000))), set(), 0
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    for step in range(40):
+        db.con.execute("BEGIN")
+        during = set()
+        for _ in range(pick.randrange(1, 25)):
+            last += 1
+            some = pick.randrange(1, last + 1)
+            db.con.execute(*pick.choice((
+                ("INSERT INTO t VALUES (?, ?)", (last, f"new {last} {'y' * pick.randrange(120)}")),
+                ("DELETE FROM t WHERE id = ?", (some,)),
+                ("UPDATE t SET a = ? WHERE id = ?", (f"set {last} {'z' * pick.randrange(120)}", some)))))
+            during |= db.now()
+        if pick.random() < 0.3:
+            never |= during
+            db.con.execute("ROLLBACK")
+        else:
+            db.con.execute("COMMIT")
+            db.states.append(during)            # a page can be logged as it was in the middle of a transaction
+        if pick.random() < 0.2:
+            db.con.execute(f"PRAGMA wal_checkpoint({pick.choice(('PASSIVE', 'FULL', 'RESTART', 'TRUNCATE'))})").fetchall()
+        if step % 8 == 7:
+            data, wal = db.files()
+            assert sqlitecarve.wal_parts(wal).unread is None        # every frame SQLite wrote is told
+            found = _by_state(data, wal)
+            assert set(found.get("live", {})) == db.now() == _as_sqlite_reads(tmp_path / f"copy{step}", data, wal)
+            committed = set().union(*db.states)
+            for key, r in found.get("older copy", {}).items():
+                assert key in committed or key in never and "may never have been" in " ".join(r.notes), (key, r)
+
+
+def test_rows_of_the_database_now_are_given_as_without_what_the_log_kept(tmp_path):
+    """The same rows, states and places: what is from before a restart is only added."""
+    db = _Logged(tmp_path)
+    db.con.execute("PRAGMA secure_delete = OFF")
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'row {n} {'x' * 60}')" for n in range(1, 40)))
+    db.run(*(f"DELETE FROM t WHERE id = {n}" for n in range(1, 40, 3)))
+    db.restart()
+    db.run("INSERT INTO t VALUES (70, 'after')")
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    assert parts.left
+
+    def rows(log):
+        return [(r.values["a"], r.rowid, r.state, r.where, tuple(r.notes)) for r in sqlitecarve.read(data, log, "a.db", [])[1]]
+    now, both = rows(wal[:32 + len(parts.frames) * (24 + 512)]), rows(wal)
+    assert any(state == "deleted" for _, _, state, _, _ in now) and both[:len(now)] == now
+    assert all("started again" in " ".join(notes) for *_, notes in both[len(now):])
+
+
+def _in_both(folder, table="t (id INTEGER PRIMARY KEY, a TEXT)"):
+    """Rows in a committed frame from before a restart and in one of a transaction rolled back since, deleted then, and no
+    longer in the file."""
+    db = _Logged(folder, cache=2)
+    db.run(f"CREATE TABLE {table}")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'kept {n} {'x' * 90}')" for n in range(1, 60)))
+    db.restart()
+    db.con.execute("BEGIN")
+    db.con.execute("UPDATE t SET a = 'never ' || id WHERE id % 4 = 0")
+    db.con.execute("ROLLBACK")
+    db.run("DELETE FROM t WHERE id > 50")
+    assert db.con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[0] == 0
+    return db
+
+
+@pytest.mark.parametrize("turned", (False, True))
+def test_a_row_also_rolled_back_is_told_as_the_committed_one(tmp_path, monkeypatch, turned):
+    db = _in_both(tmp_path)
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    text = f"kept 53 {'x' * 90}".encode()
+    assert text not in data and not any(text in page for _, _, page in parts.frames)
+    holding = [(one.committed, one.restarts) for one in parts.left if text in one.page]
+    assert set(holding) == {(True, 1), (False, 0)}
+    if turned:                      # whatever order they are taken in
+        monkeypatch.setattr(sqlitecarve, "sorted", lambda items, key=None: list(reversed(sorted(items, key=key)))
+                            if isinstance(items, range) else sorted(items, key=key), raising=False)
+    r = _by_state(data, wal)["older copy"][53, text.decode()]
+    frame = next(one for one in parts.left if r.where.startswith(f"frame {one.frame} of"))
+    assert frame.committed and text in frame.page and not any("may never" in n or "does not use" in n for n in r.notes)
+    assert any("started again (1 time(s) since)" in n for n in r.notes)
+
+
+def test_rows_of_a_without_rowid_table_say_where_they_are_from(tmp_path):
+    db = _in_both(tmp_path, "t (id INTEGER PRIMARY KEY, a TEXT) WITHOUT ROWID")
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    left = {f"frame {one.frame} of a.db-wal (page {one.number})": one for one in parts.left}
+    records = sqlitecarve.read(data, wal, "a.db", [])[1]
+    from_left = [r for r in records if r.where in left]
+    assert from_left and all(set(left[r.where].said) <= set(r.notes) for r in from_left)
+    assert {r.values["id"] for r in records if r.state == "live"} == {n for n, _ in db.now()}
+    # its transaction wrote frames of its own again: they have no salts and no checksum until a commit
+    unmarked = [one for one in parts.left if not any(wal[32 + one.frame * 536 + 8:32 + one.frame * 536 + 24])]
+    assert unmarked and not any(one.committed for one in unmarked) and parts.unread is None
+    assert parts.left[-1].restarts == 1 and parts.left[-1].committed        # and what follows them is read on
+    assert any(b"never " in one.page for one in unmarked)
+
+
+def test_nothing_is_live_that_only_an_earlier_run_of_the_wal_holds(tmp_path):
+    """The file gone: the schema is in the log's newest frames, and names a page only an older one holds."""
+    db, _ = _restarted(tmp_path)
+    db.run("CREATE TABLE u (a)")
+    wal = db.files()[1]
+    parts = sqlitecarve.wal_parts(wal)
+    assert 1 in {number for _, number, _ in parts.frames}
+    now = {number for _, number, _ in parts.frames}
+    lone = {f"frame {one.frame} of" for one in parts.left if one.number not in now}
+    records = [r for r in sqlitecarve.read(None, wal, "a.db", [])[1] if r.where.rsplit(" a.db-wal", 1)[0] in lone]
+    assert records and all(r.state != "live" for r in records)
+
+
+def test_frames_after_an_unmarked_one_are_read_on():
+    """A long transaction rolled back, then a shorter one that wrote its own frames again: marks of one run, on both
+    sides of frames with none."""
+    head = struct.pack(">IIIIII", 0x377F0682, 3007000, 512, 0, 7, 8) + bytes(8)
+
+    def frame(marks, commit=0):
+        return struct.pack(">II", 2, commit) + marks + bytes(8) + b"p" * 512
+    marks = struct.pack(">II", 7, 8)
+    parts = sqlitecarve.wal_parts(_sealed(head + frame(marks, 2)) + frame(bytes(8)) + frame(marks) + frame(struct.pack(">II", 6, 9)))
+    assert len(parts.frames) == 1 and [one.restarts for one in parts.left] == [0, 0, 1] and parts.unread is None
