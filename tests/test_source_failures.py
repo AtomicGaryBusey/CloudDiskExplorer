@@ -11,6 +11,7 @@ import io
 import lzma
 import plistlib
 import random
+import shutil
 import tarfile
 import zipfile
 from datetime import datetime
@@ -536,3 +537,29 @@ def test_a_listing_names_the_folder_the_source_did_not_give(reads, image, capsys
             assert ended == 3 and "Build the index again: cdexp index " in said, (n, said)     # and not damaged
             short += 1
     assert short
+
+
+@pytest.mark.parametrize("kind", ["gz", "bz2", "xz"])
+def test_a_seek_index_kept_from_a_run_with_a_read_in_vain_is_sound(reads, capsysbinary, monkeypatch, tmp_path, kind):
+    """What is saved to make the next run faster is made as the file is read: never of what was not given."""
+    from cdexp import index
+    from cdexp.archive import stream
+
+    monkeypatch.setattr(index, "DIR_RETRY_WAITS", ())
+    for name in ("GZIP_INDEX_MIN", "BZIP2_INDEX_MIN", "XZ_INDEX_MIN"):
+        monkeypatch.setattr(stream, name, 0)
+    path = tmp_path / f"x.tar.{kind}"
+    with tarfile.open(path, "w:" + kind) as tar:
+        for n in range(3):
+            data = random.Random(n).randbytes(400_000)
+            info = tarfile.TarInfo(f"{n}.bin")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    _, whole, _ = reads.run(capsysbinary, "cat", path, "/2.bin")
+    fresh = [reads.count]
+    assert whole == random.Random(2).randbytes(400_000)
+    for n in range(1, fresh[0] + 1, max(1, fresh[0] // 25)):
+        shutil.rmtree(cli.CACHE)
+        status, out, err = reads.run(capsysbinary, "cat", path, "/2.bin", fail=n)
+        assert status and GONE.encode() in err or out == whole, (n, status, err)
+        assert reads.run(capsysbinary, "cat", path, "/2.bin")[1] == whole, n        # with what that run kept

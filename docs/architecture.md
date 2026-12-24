@@ -284,6 +284,12 @@ the usable size is the footer's current size; otherwise the whole file.
   disk itself, where such a read is an error. A source that does not answer (`blob.RemoteError`) is raised by both, and
   `unread.answered` raises it at the end of the listing, or of one volume's detection, where a parser on the way took it
   for "not a file system of mine": no volume is called unreadable, or left out, because of the network.
+- What the source did not give is kept per run in `account.py`: `cli.main` opens one for the command, `account.analysis`
+  one for each analysis within it, and a GUI job has its own. The readers of a source tell it of each read that got no
+  answer, whoever catches the error after that. It says what is missing (the note, `source_failures`, status 3) and
+  ends a run whose source is gone. `unread.needed` marks what a whole result rests on: a read lost there ends the
+  analysis with the source's error. Requests made ahead (`FAILED_REQUESTS.apart`) and ones made again and answered
+  (`account.made_again`) are no loss.
 - `gptcheck.check` checks a GPT's two CRC-32s, which dissect does not. A primary that fails, or is gone, is read from
   the backup at the end of the disk when that passes all its checks; the first partition's description says so, and
   names any entry only the damaged primary has. With nothing in sector 0 a whole GPT is still used, unless the whole
@@ -777,6 +783,7 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records`, `unread_records`, `lost_records`, `lost_folders` | NTFS | Counts from the MFT parse; the last four of damaged records (see `docs/user-guide/cli.md`) |
 | `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked |
+| `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of them the disk's source did not answer for, not damaged on the disk (`unread.NoAnswer`); absent where a reader does not tell the two apart |
 | `escaped_names`, `too_deep` | all | Names with `/` or NUL shown as `\x2f`/`\x00`; entries whose path was over 32,767 characters |
 
 ## Threading
