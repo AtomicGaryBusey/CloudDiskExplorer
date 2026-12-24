@@ -63,6 +63,18 @@ volume tried. These volumes are indexed again when next opened.
 - **Added:** `diff --hash-estimate` says how many files and bytes `--hash` would read, and what a remote source would send.
 - **Added:** `launched` says why a first run is later than the last. `fsevents` and `sqlite` say why they gave no rows.
 
+### NTFS volumes with a damaged file table (2026-12-23)
+
+- **Fixed, can hide evidence:** a sector of `$MFT` that cannot be read costs the records in it. It kept the whole volume from being
+  indexed. A record damaged after its first sector keeps its name.
+- **Fixed, can affect results:** the files of a folder whose own record is lost were listed among those of deleted folders. They
+  are together under `/$Orphan/(MFT record N, sequence S)`, with a warning, and the root's files stay in place.
+- **Fixed, can hide evidence:** lost records are counted and said (`unread_records`, `lost_records`, `lost_folders`), also those
+  that hold only zeros. The first four records are read from `$MFTMirr` when the table's own are damaged.
+- **Fixed:** a volume whose `$Secure` or change journal cannot be found opens without it, and says so.
+- Volumes whose index counted damaged records are indexed again. **An index made earlier of a volume with records of zeros can
+  lack this warning:** delete the index and build it again.
+
 ### SQLite's write-ahead log, and why there are no rows (2026-12-23)
 
 - **Fixed, can affect results:** `sqlite` gave rows as `live` that SQLite itself does not use: those of a transaction that was
