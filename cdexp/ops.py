@@ -339,7 +339,8 @@ def recovered_documents(session, opts, log) -> dict:
     fh = session.volume.fh
     for row in result.rows:
         runs_text = row.get("data_runs")
-        size = row.get("size")
+        # ext4 clears a deleted inode's size with its blocks: the size its runs are of is then the journal's copy's
+        size = row.get("size") or row.get("earlier_size")
         if not runs_text or not size:
             continue
         if source == "ext-deleted":

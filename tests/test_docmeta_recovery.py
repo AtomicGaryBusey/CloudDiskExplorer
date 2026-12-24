@@ -93,3 +93,15 @@ def test_a_deleted_ntfs_document_whose_clusters_are_used_again_says_so(monkeypat
         monkeypatch.setattr(files, "_ntfs_deleted_clusters", lambda fs, entry, stream, state=state: state)
         found, = ops.run_doc_meta(session, types.SimpleNamespace(path=None), lambda m: None).rows
         assert found["recovery"] == said and found["company"] == "company"
+
+
+def test_a_file_whose_inode_was_cleared_is_read_at_the_size_the_journal_gives(monkeypatch):
+    """ext4 sets a deleted inode's size to 0; ext-deleted gives the journal copy's as earlier_size, with the data runs.
+    Every such file was passed over unsaid: 1,744 of the 3,971 with data runs on the OSDFCon webserver (2026-12-23)."""
+    row = {"inode": 12, "parent_dir": "/", "likely_name": "a.docx", "size": 0, "earlier_size": len(DOC),
+           "data_runs": f"0+{len(DOC)}", "recovery": "recoverable"}
+    monkeypatch.setattr(ops, "run_ext_deleted", lambda session, opts, log: types.SimpleNamespace(rows=iter([row])))
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({}, []))
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ext", fh=io.BytesIO(DOC)))
+    found, = ops.run_doc_meta(session, types.SimpleNamespace(path=None, recovered=True), lambda m: None).rows
+    assert (found["file"], found["company"], found["recovery"]) == ("/a.docx", "company", "recoverable")
