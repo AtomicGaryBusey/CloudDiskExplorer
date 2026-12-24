@@ -3,7 +3,9 @@
 an unbound key with the same passphrase in the first slot."""
 
 import hashlib
+import io
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +13,7 @@ from test_volume_layers import digest, linux, members
 
 from cdexp import cli, luksfix
 from cdexp.disk import UnlockError, detect_encryption, unlock, volumes
+from cdexp.unread import lost_of
 
 PASS = "correct horse 1"            # invented, volcases.py's
 
@@ -187,3 +190,53 @@ def test_a_volume_cut_inside_its_second_header_is_no_luks_volume(tmp_path):
     for size in (0, 512, 0x4000, 0x4006, 0x4008, 0x5000, 0x7fff):
         assert detect_encryption(io.BytesIO(data[:size])) is None
     assert detect_encryption(io.BytesIO(data[:0x8000])) == "luks"
+
+
+class Asked(io.BytesIO):
+    """Says where it was read, and cannot be read at `bad`."""
+
+    def __init__(self, data: bytes, bad: int | None = None):
+        super().__init__(data)
+        self.bad, self.places = bad, []
+
+    def read(self, n=-1):
+        at = self.tell()
+        data = super().read(n)
+        self.places.append((at, at + len(data)))
+        if self.bad is not None and at <= self.bad < at + len(data):
+            raise OSError(5, "Input/output error")
+        return data
+
+
+def test_a_luks1_volume_has_no_second_header(tmp_path):
+    """cryptsetup opens such a volume by its first header, as LUKS1."""
+    path, = members(tmp_path, "luks2-small")
+    assert len(luksfix.good_header(io.BytesIO(Path(path).read_bytes()))) == 0x4000
+    change(path, 0, b"LUKS\xba\xbe\0\1")
+    data = Path(path).read_bytes()
+    assert luksfix.good_header(io.BytesIO(data)) is None and luksfix.doubt(io.BytesIO(data)) is None
+    assert detect_encryption(io.BytesIO(data)) == "luks"
+
+
+def test_no_other_place_is_asked_for_a_header_when_the_first_is_whole(tmp_path):
+    """A bad sector at 32 KiB, in the key slots, stopped a volume both of whose headers, of 16 KiB, are whole."""
+    path, = members(tmp_path, "luks2-small")
+    disk = Asked(Path(path).read_bytes(), 0x8000)
+    assert len(luksfix.good_header(disk)) == 0x4000
+    assert max(end for _, end in disk.places) == 0x8000 and not lost_of(disk)
+    path, = members(tmp_path, "luks2-small")
+    change(path, 0, b"x")                           # the first one lost: every place is asked, and a bad one passed over
+    assert len(luksfix.good_header(Asked(Path(path).read_bytes(), 0x8000))) == 0x4000
+
+
+def test_a_volume_whose_headers_both_fail_their_checksums_is_opened_with_the_doubt_said(tmp_path):
+    """cryptsetup does not open it. dissect.fve looks at no checksum: it was opened with no word."""
+    path, = members(tmp_path, "luks2-small")
+    for at in (0, 0x4000):
+        change(path, at + 24, b"label")
+    disk = cli.open_any(path)
+    volume, = volumes(disk, detect=False)
+    volume.encryption = detect_encryption(volume.fh)
+    unlock(volume, {"passphrase": PASS})
+    assert digest(volume.fh) == linux("luks2-small")
+    assert "neither copy of its LUKS2 header matches its checksum" in volume.description

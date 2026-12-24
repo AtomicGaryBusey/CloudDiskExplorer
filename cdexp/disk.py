@@ -1454,11 +1454,14 @@ def unlock(vol: Volume, key: dict) -> None:
             from dissect.fve.luks import LUKS
             from dissect.fve.luks.luks import CryptStream
 
+            from . import luksfix
+
             # A detached header (Azure Disk Encryption on Linux OS disks keeps it in
             # /luks/osluksheader on a separate boot partition) is passed in as bytes.
             header = key.get("header")
             header_fh = io.BytesIO(header) if header else vol.fh
             check_luks_header(header_fh)
+            doubt = luksfix.doubt(header_fh)
             luks = LUKS(header_fh)
             check_luks_costs(luks.metadata)
             if "passphrase" in key:
@@ -1476,6 +1479,8 @@ def unlock(vol: Volume, key: dict) -> None:
             else:
                 stream = luks.open()
             vol.fh = stream
+            if doubt:
+                vol.description += f" ({doubt})"
             # LUKS maps sectors linearly after its header: plaintext offset X is ciphertext at
             # header offset + X. Shift the absolute offset so prefetch planners keep working.
             data_offset = getattr(stream, "offset", None)

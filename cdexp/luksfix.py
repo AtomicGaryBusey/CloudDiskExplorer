@@ -33,25 +33,55 @@ SECONDARY = [0x4000 << n for n in range(9)]     # 16 KiB to 4 MiB, a header's po
 
 def good_header(fh) -> bytes | None:
     """The LUKS2 header (4 KiB and its JSON area) cryptsetup would use (hdr_read_disk): the valid copy, the later of
-    two valid ones. None when neither is valid. A copy that cannot be read is no reason not to use the other."""
+    two valid ones. None when neither is valid. A copy that cannot be read is no reason not to use the other.
+
+    A volume that begins as LUKS1 is opened by that header, its first, as cryptsetup does. A valid first copy says where
+    the second is, and no other place is asked: it can hold key slots, and a bad sector there says nothing of the
+    header."""
     from .unread import soft
 
-    fh, best = soft(fh), None
-    for at in [0, *SECONDARY]:
-        fh.seek(at)
-        head = fh.read(4096)
-        if len(head) < 4096 or head[:6] != LUKS2_MAGIC[at > 0] or head[6:8] != b"\0\2":
-            continue
-        size, sequence = struct.unpack_from(">QQ", head, 8)
-        algorithm = head[72:104].rstrip(b"\0").decode("ascii", "replace")
-        if size not in SECONDARY or at not in (0, size) or struct.unpack_from(">Q", head, 256)[0] != at \
-                or algorithm not in ("sha256", "sha512"):
-            continue
-        body = fh.read(size - 4096)
-        digest = hashlib.new(algorithm, head[:448] + bytes(64) + head[512:] + body).digest()
-        if len(body) == size - 4096 and head[448:448 + len(digest)] == digest and (best is None or sequence > best[0]):
-            best = sequence, head + body
-    return None if best is None else best[1]
+    fh = soft(fh)
+    fh.seek(0)
+    if fh.read(8) == LUKS2_MAGIC[0] + b"\0\1":
+        return None
+    first = _copy(fh, 0)
+    found = [first] if first else []
+    for at in [len(first[1])] if first else SECONDARY:
+        if copy := _copy(fh, at):
+            found.append(copy)
+    return max(found, key=lambda copy: copy[0])[1] if found else None       # the first of two alike
+
+
+def _copy(fh, at: int) -> tuple[int, bytes] | None:
+    """(its number, the header) of the valid copy at `at`."""
+    fh.seek(at)
+    head = fh.read(4096)
+    if len(head) < 4096 or head[:6] != LUKS2_MAGIC[at > 0] or head[6:8] != b"\0\2":
+        return None
+    size, sequence = struct.unpack_from(">QQ", head, 8)
+    algorithm = head[72:104].rstrip(b"\0").decode("ascii", "replace")
+    if size not in SECONDARY or at not in (0, size) or struct.unpack_from(">Q", head, 256)[0] != at \
+            or algorithm not in ("sha256", "sha512"):
+        return None
+    body = fh.read(size - 4096)
+    digest = hashlib.new(algorithm, head[:448] + bytes(64) + head[512:] + body).digest()
+    if len(body) != size - 4096 or head[448:448 + len(digest)] != digest:
+        return None
+    return sequence, head + body
+
+
+def doubt(fh) -> str | None:
+    """What to say of a LUKS2 volume neither of whose headers matches its checksum. dissect.fve reads it all the same."""
+    from .unread import soft
+
+    fh = soft(fh)
+    fh.seek(0)
+    head = fh.read(8)
+    fh.seek(0)
+    if head != LUKS2_MAGIC[0] + b"\0\2" or good_header(fh) is not None:
+        return None
+    return ("neither copy of its LUKS2 header matches its checksum: cryptsetup does not open it, and where the header "
+            "says the data is may be wrong")
 
 
 def second_header(fh) -> bool:
