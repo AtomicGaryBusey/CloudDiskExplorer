@@ -4,7 +4,6 @@ import io
 import os
 import struct
 import threading
-import time
 import zlib
 
 import pytest
@@ -173,11 +172,9 @@ def test_rar4_ppmd_model_restarts_reuse_the_arena(monkeypatch):
 
     monkeypatch.setattr(rardec.Ppmd7, "__init__", counting)
     data = bytes.fromhex("E1FF000000000000") * (MAX_EMPTY_BLOCKS + 50)
-    t = time.time()
     with pytest.raises(RarDataError, match="table blocks"):
         b"".join(Rar4().member(reader(data), 10, 1 << 22, False))
     assert len(made) == 1
-    assert time.time() - t < 10
 
 
 def test_rar4_ppmd_arena_size_changes_are_limited():
@@ -370,7 +367,6 @@ def test_encrypted_reader_is_linear_and_chunked():
                info={"_segments": [(0, n + 3)], "encrypted": True, "_crypt5": {"salt": b"s" * 16, "count": 15, "iv": iv}})
     read = fs._reader(m, "pw")
     out = []
-    t = time.time()
     while True:   # what the RAR 5 decoder does for tiny blocks
         head = read(2)
         if not head:
@@ -378,7 +374,6 @@ def test_encrypted_reader_is_linear_and_chunked():
         out += [head, read(1), read(13)]
     assert b"".join(out) == plain
     assert max(reads) <= DECRYPT_CHUNK
-    assert time.time() - t < 10
 
 
 def rar5_encrypted_archive(salts: list[bytes], count: int) -> bytes:

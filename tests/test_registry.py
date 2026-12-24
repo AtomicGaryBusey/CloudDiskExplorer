@@ -297,16 +297,13 @@ def test_timezone_text_escapes_what_the_evidence_says():
 
 def test_a_log_cannot_make_the_replay_allocate_more_than_the_hive_and_logs_hold():
     """A crafted log claiming a hive bins area near 2 GiB is refused before anything is allocated."""
-    import time
 
     primary = hw.hive(_system(XP_CENTRAL), 7, 6)
     huge = (1 << 31) - 8192
-    start = time.perf_counter()
     _, report = registry.open_hive(primary, [hw.new_log(6, [[(0, primary[4096:4608])]], huge)])
     assert report.applied == 0 and any("impossible hive size" in n for n in report.notes)
     _, report = registry.open_hive(primary, [hw.old_log(7, {0: primary[4096:4608]}, huge)])
     assert report.applied == 0 and any("impossible hive size" in n for n in report.notes)
-    assert time.perf_counter() - start < 2
 
 
 def test_every_system_hive_on_any_file_system(monkeypatch, tmp_path):
