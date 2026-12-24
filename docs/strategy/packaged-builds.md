@@ -159,8 +159,8 @@ To remove an installed copy: `sudo rm -r /opt/clouddiskexplorer /etc/paths.d/clo
 
 `tools/package.py linux --out DIR`, on Linux, makes `clouddiskexplorer-VERSION-linux-ARCH.tar.gz`: one folder that
 runs from wherever it is unpacked (`tar xzf FILE`, then `FOLDER/bin/cdexp`). It holds the same things as the macOS
-package, checked in the same ways, and the same folder always makes the same bytes. On aarch64 it is 84 MB, 242 MB
-unpacked.
+package, checked in the same ways, and the same folder always makes the same bytes. Neither package holds a note
+of where or when it was built. On aarch64 it is 84 MB, 242 MB unpacked.
 
 - **The oldest system:** glibc 2.28 (Ubuntu 18.10, Debian 10, RHEL and AlmaLinux 8). The libraries are asked for by
   that baseline (`manylinux_2_28`): left to itself, the installer took the builds for the machine that made the
