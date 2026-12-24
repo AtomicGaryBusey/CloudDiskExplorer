@@ -192,6 +192,10 @@ builds, clean, and an export check's file had its known SHA-256.
 Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok; the MCP suite 10,188 passed, 83 skipped, 0 failed). There, an
 XFS test volume's `0@replayed` listed the files that its journal holds, and a RAID1's out-of-date disk was named and not read.
 
+Deployed the same day with its pair on Windows ARM64 (the Surface: `doctor` 20 ok, 2 missing, 3 not on this platform; the MCP suite
+10,205 passed, 66 skipped, 0 failed): both tags verified, the server reports both builds, clean, and an export check's file had its
+known SHA-256. All four machines run this pair.
+
 To go back, on every machine: `stable-20261224` with `mcp-stable-20261224`.
 
 ### stable-20261224: 4c15fc47 (named 2026-12-24, tag object `793ef5f9`)
