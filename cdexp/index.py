@@ -912,6 +912,7 @@ def _built(volume: Volume, disk, path: Path, log) -> Index:
 
 def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
     """The volume's index built at `made` and put at `path` (build_index)."""
+    made_of = source_version(disk) or NOT_KNOWN     # before anything is read: what changes from here on is another version
     index = Index(made)
     try:
         index._reset()
@@ -972,7 +973,7 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
         problems = list(dict.fromkeys([*first, *warned, *json.loads(info.get("problems") or "[]")]))
         if problems:
             info["problems"] = json.dumps(problems)
-        info["source_version"] = source_version(disk) or NOT_KNOWN
+        info["source_version"] = made_of
         index._finish(info)
         said, kept = _before(path, index)
         if said:

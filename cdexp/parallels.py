@@ -390,6 +390,8 @@ def local_opener(bundle: str):
     def opener(path: str):
         import stat
 
+        from .blob import local_version, note_source
+
         if not os.path.realpath(path).startswith(root + os.sep):
             raise ParallelsError(f"{path} is outside the bundle (a symbolic link in it?)")
         try:
@@ -401,5 +403,6 @@ def local_opener(bundle: str):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             os.close(fd)
             raise ParallelsError(f"{path} is not a regular file")
+        note_source(local_version(path, os.fstat(fd)))
         return os.fdopen(fd, "rb")
     return opener

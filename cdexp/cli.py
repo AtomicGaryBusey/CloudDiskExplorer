@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import account, bounded, bulkhash
 from . import desktopini, fatdeleted, files, private, winpath
-from .blob import RemoteError, redact, scrub
+from .blob import RemoteError, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
@@ -296,7 +296,10 @@ def _say_encrypted(inner, disk):
 
 def open_any(source: str, keys: dict | None = None):
     """Open a disk source (see _open_any); `main` closes it when the command ends, if the command did not."""
-    disk = _open_any(source, keys)
+    with sources_noted() as noted:
+        disk = _open_any(source, keys)
+    with contextlib.suppress(AttributeError):       # (a disk class with no room for it: its version is not known)
+        disk.cdexp_sources = noted      # what an index records of its source (blob.source_version)
     try:
         LEFT_OPEN.add(disk)
     except TypeError:                       # a disk class that takes no weak reference: left to the caller

@@ -268,7 +268,10 @@ def test_a_source_with_no_strong_version_is_not_compared():
     weak.version, weak.identity, weak.store, weak.audit = blob.WEAK, "x", None, None
     assert blob.source_version(weak) is None
     weak.version = blob.STRONG
-    assert blob.source_version(SimpleNamespace(fh=weak, read=None)) == blob.source_version(weak) != None  # noqa: E711
+    assert blob.source_version(weak)
+    assert blob.source_version(SimpleNamespace(cdexp_sources=[weak.opened_version, "b"])) != blob.source_version(weak)
+    assert blob.source_version(SimpleNamespace(cdexp_sources=["a", None])) is None
+    assert blob.source_version(SimpleNamespace(fh=weak)) is None        # not opened by cli.open_any: not guessed at
 
 
 def test_the_command_ends_as_incomplete(tmp_path, monkeypatch, capsys):

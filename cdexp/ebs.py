@@ -110,6 +110,7 @@ class EbsSnapshotDisk(RemoteDisk):
         self.last_modified = ""
         self.allocated = self._ranges(blocks)
         self.identity = f"ebs-{self.snapshot}"
+        note_source(self.identity)
         if cache_dir is not None:
             directory = Path(cache_dir) / self.identity
             directory.mkdir(parents=True, exist_ok=True)
