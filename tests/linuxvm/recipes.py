@@ -1,13 +1,16 @@
 """Small file systems made step by step, each for faults found with the random ones: `fixtures.py` makes
-tests/fixtures/kernel-*.img.xz from them, for tests that need no VM. A recipe is (file system, MB, mkfs command, steps);
-the steps get the mounted root and `remount()`."""
+tests/fixtures/kernel-*.img.xz from them, for tests that need no VM. A recipe is (file system, MB, mkfs command, steps,
+mount options if any, "cut" if the disk is taken while mounted); the steps get the mounted root and `remount()`."""
 
 from __future__ import annotations
 
 import mmap
 import os
+import random
 import subprocess
 import time
+
+import filesystems
 
 S = 1_000_000_000
 # the seconds at the edges of the 32-bit field and of its two epoch bits, and of XFS's bigtime
@@ -338,6 +341,152 @@ def btrfs(root, remount):
     subprocess.run(["btrfs", "subvolume", "sync", root], check=True, stdout=subprocess.DEVNULL)
 
 
+def remove(root, *names):
+    for name in names:
+        os.unlink(f"{root}/{name}")
+    os.sync()
+
+
+def reiserfs_reused(root, remount):
+    write(root + "/a1", b"A" * 12_288)
+    write(root + "/a2", b"C" * 40_960)
+    os.sync()
+    remove(root, "a1", "a2")
+    write(root + "/b", b"B" * 53_248)       # in the blocks of both
+    os.sync()
+    remove(root, "b")
+
+
+def reiserfs_holes(root, remount):
+    write(root + "/holes", b"first", 0)
+    write(root + "/holes", b"last" * 1024, 81_920)
+    os.sync()
+    remove(root, "holes")
+
+
+def reiserfs_moved(root, remount):
+    for n in range(40):                     # small files, held in the leaves: each new one moves parts of others along
+        write(f"{root}/{n * 7 % 40:02}", text(f"small{n * 7 % 40}", 1000 + 90 * (n * 7 % 40)))
+        os.sync()
+    for start in (1, 0, 2):
+        remove(root, *(f"{n:02}" for n in range(start, 40, 4 if start != 1 else 2)))
+
+
+def reiserfs_cut(root, remount):
+    write(root + "/before", b"before")
+    write(root + "/gone", b"gone")
+    remount()                               # all of it in place
+    write(root + "/after", text("after", 5000))         # its fsync writes the journal; in place only later
+    write(root + "/small", text("small", 300))
+    os.unlink(root + "/gone")
+    write(root + "/small", text("small", 300))
+
+
+def reiserfs_numbers(root, remount):
+    os.mkdir(root + "/kept")
+    os.mkdir(root + "/old")
+    for n in range(4):
+        write(f"{root}/old/a{n}", text(f"a{n}", 300))
+        write(f"{root}/kept/k{n}", text(f"k{n}", 300))
+    os.sync()
+    remove(root, *(f"old/a{n}" for n in range(4)))
+    os.rmdir(root + "/old")
+    os.sync()
+    os.mkdir(root + "/new")                 # given the key of /old
+    os.sync()
+    remove(root, *(f"kept/k{n}" for n in range(4)))
+
+
+def f2fs_reused(root, remount):
+    for n in range(8):
+        write(f"{root}/old{n}", text(f"old{n}", 1 << 20))
+    os.sync()
+    remove(root, *(f"old{n}" for n in range(8)))
+    for n in range(40):                     # round the volume's log and over the old ones, each deleted again
+        write(f"{root}/new{n}", text(f"new{n}", 1 << 20))
+        os.sync()
+        remove(root, f"new{n}")
+    write(root + "/last", text("last", 300_000))
+    os.sync()
+    remove(root, "last")
+
+
+def f2fs_copies(root, remount):
+    for version in range(1, 9):
+        for name in "abcdefgh":
+            write(f"{root}/{name}", text(f"{name}{version}", 6000 * version))
+        os.sync()
+    remove(root, *"abcdefgh")
+
+
+def lines(size):
+    return b"".join(b"line %07d\n" % n for n in range(size // 13 + 1))[:size]
+
+
+def f2fs_compressed(root, remount):
+    write(root + "/big.txt", lines(20 << 20))       # through both direct nodes into an indirect one
+
+
+def f2fs_discarded(root, remount):
+    os.mkdir(root + "/packed")
+    subprocess.run(["chattr", "+c", root + "/packed"], check=True)
+    write(root + "/packed/lines", lines(200_000))
+    write(root + "/lines", lines(60_000))
+    write(root + "/tiny", b"tiny")                      # in its inode
+    os.sync()
+    remove(root, "packed/lines", "lines", "tiny")       # unmounting discards their blocks
+
+
+def f2fs(root, remount):
+    times(root, EDGES)
+    links(root, 60, 700)
+    write(root + "/half", b"x")
+    os.utime(root + "/half", ns=(S // 2, S // 2))
+
+
+def f2fs_synced(root, remount):
+    write(root + "/before", b"before")
+    write(root + "/changed", b"one")
+    os.sync()                               # the checkpoint
+    write(root + "/changed", b"two and more")
+    write(root + "/after", text("after", 5000))
+    fd = os.open(root + "/not synced", os.O_CREAT | os.O_WRONLY)
+    os.close(fd)
+
+
+def reiserfs(root, remount):
+    links(root, 60, 700)
+
+
+def erofs(root, remount):
+    times(root, EDGES)
+    links(root, 60, 700)
+
+
+def erofs_compressed(root, remount):
+    write(root + "/a", lines(180_000))
+
+
+def jffs2(root, remount):
+    chance = random.Random(1)
+    os.mkdir(root + "/d")
+    write(root + "/d/a", b"a")
+    write(root + "/gone", text("gone", 9000))
+    write(root + "/twice", text("first", 5000))
+    os.symlink("there", root + "/gonelink")
+    os.setxattr(root + "/twice", "user.kept", b"kept")
+    os.setxattr(root + "/twice", "user.gone", b"gone")
+    os.sync()
+    time.sleep(3)
+    remove(root, "d/a", "gone", "gonelink")
+    os.removexattr(root + "/twice", "user.gone")
+    write(root + "/twice", text("again", 5000))
+    write(root + "/d/b", b"b")
+    write(root + "/filler", chance.randbytes(140_000))      # so the first block is full: its marker is obsolete
+    remount()
+
+
+JFFS2 = ["python3", "-c", filesystems.ERASE]
 INODE = ["-b", "1024", "-I", "256", "-E", "lazy_itable_init=0,nodiscard,hash_seed=11111111-2222-4333-a444-555555555555"]
 def cut_off(root, remount):
     """Changes that are only in the log when the plug is pulled: a file deleted, one renamed, one written over at the
@@ -408,6 +557,29 @@ RECIPES = {
                                 "-d", "agcount=1"], xfs_deleted),
     "xfs-grown": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                               "-d", "agcount=1"], lambda root, remount: xfs_deleted(root, remount, grown=True)),
+    "f2fs-reused": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_reused, "nodiscard"),
+    "f2fs-copies": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_copies, "nodiscard"),
+    "reiserfs-reused": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_reused),
+    "f2fs-compressed": ("f2fs", 64, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,compression"], f2fs_compressed,
+                        "compress_algorithm=lz4,compress_log_size=2,compress_extension=*"),
+    "f2fs-discarded": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime,compression"], f2fs_discarded,
+                       "discard,compress_algorithm=lz4"),
+    "f2fs": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs),
+    "f2fs-synced": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], f2fs_synced, "cut"),
+    "f2fs-large-nat": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-i"], lambda root, remount: write(root + "/a", b"hi")),
+    "reiserfs": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs),
+    "erofs": ("erofs", 1, ["mkfs.erofs", "--quiet", "-E", "force-inode-extended"], erofs),
+    "erofs-1k-lz4": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "1024", "-z", "lz4", "-E", "legacy-compress"],
+                     erofs_compressed),
+    "erofs-2k-lz4": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "2048", "-z", "lz4", "-E", "legacy-compress"],
+                     erofs_compressed),
+    "erofs-512-deflate": ("erofs", 1, ["mkfs.erofs", "--quiet", "-b", "512", "-z", "deflate", "-E", "legacy-compress"],
+                          erofs_compressed),
+    "jffs2": ("jffs2", 2, JFFS2, jffs2),
+    "reiserfs-numbers": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_numbers),
+    "reiserfs-holes": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_holes),
+    "reiserfs-moved": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_moved),
+    "reiserfs-cut": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_cut, "cut"),
     "xfs-log": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                             "-d", "agcount=1"], xfs_log),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),

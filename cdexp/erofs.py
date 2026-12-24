@@ -89,7 +89,7 @@ def superblock(fh) -> dict | None:
     if len(raw) < 128 or struct.unpack_from("<I", raw, 0)[0] != MAGIC:
         return None
     compat, bits, _ext, root = struct.unpack_from("<IBBH", raw, 8)
-    inos, build, build_ns, blocks, meta, xattr = struct.unpack_from("<QQIIII", raw, 16)
+    inos, build, build_ns, blocks, meta, xattr = struct.unpack_from("<QqIIII", raw, 16)
     incompat, u1 = struct.unpack_from("<IH", raw, 80)
     packed_nid, = struct.unpack_from("<Q", raw, 96)
     return {"block_bits": bits, "root": root, "inodes": inos, "build_ns": build * 1_000_000_000 + build_ns,
@@ -197,7 +197,7 @@ class ErofsFS:
         if extended:
             if len(raw) < 64:
                 raise ErofsError(f"inode {nid} is cut short")
-            _, size, u, ino, uid, gid, mtime, mtime_ns, links = struct.unpack_from("<HQIIIIQII", raw, 6)
+            _, size, u, ino, uid, gid, mtime, mtime_ns, links = struct.unpack_from("<HQIIIIqII", raw, 6)
             isize, when = 64, mtime * 1_000_000_000 + mtime_ns
         else:
             links, size, _, u, ino, uid, gid = struct.unpack_from("<HIIIIHH", raw, 6)
@@ -265,7 +265,7 @@ class ErofsFS:
                 advise & ADVISE_INLINE_PCLUSTER and not self.sb["incompat"] & INCOMPAT_ZTAILPACKING:
             raise ErofsError(f"inode {nid}: its map header asks for features the volume does not have "
                              f"(advise {advise:#x})")
-        lbits = 12 + (cluster_bits & 7)
+        lbits = self.sb["block_bits"] + (cluster_bits & 7)      # logical clusters of a block or more
         lsize = 1 << lbits
         total = -(-size // lsize)
         # LZ4 cannot give more than about 255 times its input; LZMA and DEFLATE can, so their bound is looser. A file
@@ -344,7 +344,9 @@ class ErofsFS:
         """Compact indexes: packs of 2 lclusters in 8 bytes (4B) or 16 in 32 bytes (2B), each one's type and offset in
         bits, a base block in the pack's last 4 bytes. A head's block is the base plus the blocks of the physical
         clusters before it in the pack: one each, or with big physical clusters the count the first non-head after
-        each head carries (flagged CBLKCNT), walking back as Linux does."""
+        each head carries (flagged CBLKCNT), walking back as Linux does. The offset's field has room for CBLKCNT, so it is
+        12 bits even where a logical cluster is smaller."""
+        lbits = max(lbits, 12)
         initial = ((32 - start % 32) // 4) & 7
         if initial > total:
             initial = total
@@ -698,7 +700,7 @@ class ErofsFS:
                                 raise ErofsError(f"a link of {info['size']} bytes, over the {MAX_LINK} one has at most: "
                                                  f"not read")          # its index would be read whole
                             if kind == "symlink":
-                                link = self.read_all(info, MAX_LINK).decode("utf-8", "replace")
+                                link = self.read_all(info, MAX_LINK).decode("utf-8", "backslashreplace")
                         except ErofsError as exc:
                             self.problems.append(f"{child_path}: {exc}")
                         shared[child] = runs, link

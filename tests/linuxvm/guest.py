@@ -891,28 +891,43 @@ def run_recipe(case):
     import recipes
 
     fs = filesystems.FILESYSTEMS[case["fs"]]()
-    _, _, command, steps = recipes.RECIPES[case["recipe"]]
+    _, _, command, steps, *more = recipes.RECIPES[case["recipe"]]
     disk = disk_of(case["lun"])
     time.clock_settime(time.CLOCK_REALTIME, 1_790_000_000)
     if fs.module:
         run("modprobe", fs.module)
-    run(*command, disk, env=getattr(fs, "environment", None))
+    ending = "cut" if "cut" in more or case["recipe"] in recipes.CUT else "unmounted"
+    options = ",".join(["noatime", *(m for m in more if m != "cut")])
+    source, folder, kind = disk, fs.from_directory, fs.kernel_type
+    if folder:                          # the steps run on ext4 in memory, then its image is made
+        source, kind = "/tmp/staging.img", "ext4"
+        with open(source, "wb") as f:
+            f.truncate(64 << 20)
+        run("mke2fs", "-F", "-q", "-t", "ext4", "-I", "256", source)
+    else:
+        run(*command, disk, env=getattr(fs, "environment", None))
+        source = fs.device(disk, run)
     out = {"case": f"{case['fs']}:{case['seed']}", "fs": case["fs"], "seed": case["seed"], "mkfs": [" ".join(command)],
-           "ending": "unmounted", "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
-    options = recipes.MOUNT.get(case["recipe"]) or {"btrfs": "noatime,subvolid=5"}.get(case["fs"], "noatime")
+           "ending": ending, "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
+    options = recipes.MOUNT.get(case["recipe"]) or {"btrfs": "noatime,subvolid=5"}.get(case["fs"], options)
+    if folder:
+        options += ",loop"
 
     def remount():
         umount(MNT)
-        mount(disk, MNT, fs.kernel_type, options)
-    mount(disk, MNT, fs.kernel_type, options)
+        mount(source, MNT, kind, options)
+    mount(source, MNT, kind, options)
     steps(os.fsdecode(MNT), remount)
-    copy = None
-    if case["recipe"] in recipes.CUT:
-        out["ending"] = "cut"
+    if folder:
+        run(*command, disk, os.fsdecode(MNT))
+    if ending == "cut":
         copy = cut(disk, case["size"], lambda: umount(MNT))
+        views(fs, source, copy, out)
+        os.unlink(copy)
     else:
         umount(MNT)
-    views(fs, disk, copy, out)
+        views(fs, disk if folder else source, None, out)
+    fs.release(disk, run)
     return out
 
 

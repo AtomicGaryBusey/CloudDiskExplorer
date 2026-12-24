@@ -26,7 +26,7 @@ Nothing is mounted on the host, no root and no network are used, and the VM has 
 
 The file systems: `ext2`, `ext3`, `ext4`, `xfs`, `btrfs`, `squashfs`, `f2fs`, `erofs`, `reiserfs`, `jffs2` (as NOR
 flash), `jffs2-nand`, `jffs2-image` (mkfs.jffs2's), `cramfs`; and, only looked at, images `given.py` makes or takes from
-`tests/fixtures`: `cramfs-direct`, `ufs`, `qnx4`, `qnx6`. Not here: NILFS2, JFS, Minix and other types cdexp has no
+`tests/fixtures`: `cramfs-direct`, `ufs`, `f2fs-cluster` (a compressed cluster damaged), `qnx4`, `qnx6`. Not here: NILFS2, JFS, Minix and other types cdexp has no
 reader for. Linux 6.8's own faults and limits, which are not cdexp's: `qnx6` seeds 0 and 1 show the older of the two
 snapshots (seeds 2 and 3 have the newer in both places, and agree); SquashFS XZ images with some BCJ filters are not
 mounted; ReiserFS replays its log even read-only, so the harness wipes a copy's log to see the volume as it lies.
