@@ -13,8 +13,9 @@ import struct
 from pathlib import Path
 
 import pytest
+from workcount import at_most
 
-from cdexp import cli
+from cdexp import cli, f2fs
 from cdexp.disk import volumes
 from cdexp.f2fs import F2fsError, F2fsFS
 
@@ -133,9 +134,9 @@ def _large_bin_tree_named_by_itself() -> bytes:
 
 
 def test_a_node_named_again_in_a_files_tree_is_read_once():
-
-    fs = F2fsFS(io.BytesIO(_large_bin_tree_named_by_itself()))
-    large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
+    with at_most(2_000_000, f2fs):             # read again each time it is named, it is 1018 ** 3 addresses
+        fs = F2fsFS(io.BytesIO(_large_bin_tree_named_by_itself()))
+        large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
     assert any("named twice in its tree" in p for p in fs.problems)
     assert fs.open(large).read(4096)
 

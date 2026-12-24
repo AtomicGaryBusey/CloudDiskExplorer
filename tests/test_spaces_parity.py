@@ -515,12 +515,21 @@ def test_three_missing_members_are_refused_and_two_need_the_weights():
 
 
 def test_the_sector_size_is_sampled_without_listing_every_stripe():
-    # an extent claiming 2**40 rows: sampling 64 stripes must not build a list of all of them
+    # sampling 64 stripes of an extent must not build a list of all of them. Four million stripes, so that a list of
+    # them is some 150 MB seen here, where those of the 2**40 rows an extent can claim would fill the machine's memory
+    import tracemalloc
 
     members = _crafted([(c, None) for c in range(7)], size=100 * UNIT, redundancy=2)
     vd = VirtualDisk(members, 1, 1 << 18)
+    vd.runs[0].rows = 1 << 12
+    tracemalloc.start()
+    try:
+        assert vd._rs_sector((9, 1, 8, 2, 11), [5], 4096) is None      # empty members: nothing settles it
+        assert tracemalloc.get_traced_memory()[1] < 8 << 20
+    finally:
+        tracemalloc.stop()
     vd.runs[0].rows = 1 << 40
-    assert vd._rs_sector((9, 1, 8, 2, 11), [5], 4096) is None      # empty members: nothing settles it
+    assert vd._rs_sector((9, 1, 8, 2, 11), [5], 4096) is None
 
 
 def test_weights_that_are_no_code_are_refused_not_divided_by():

@@ -669,7 +669,8 @@ def test_a_shared_list_in_a_binary_plist_is_not_built_again_for_every_network(tm
     data = plistlib.dumps(nets, fmt=plistlib.FMT_BINARY)
     assert len(data) < macsys.MAX_PLIST
     ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: data})
-    (found,) = macsys.find_network(None, None, ix)
+    with at_most(6_000_000, macsys):       # a count: a list built whole, then cut, gives the same rows
+        (found,) = macsys.find_network(None, None, ix)
     listed = sum(len(n["access_points"]) + len(n["other_bssids"]) + len(n["channels"]) for n in found["wifi"])
     assert listed <= macsys.MAX_WIFI_ITEMS + 3 * macsys.MAX_BSS
     assert found["wifi"][0]["access_points_count"] == 200_000 and len(found["wifi"][0]["access_points"]) == macsys.MAX_BSS
@@ -695,7 +696,8 @@ def test_the_newer_fields_share_the_file_s_allowance(tmp_path, monkeypatch):
     data = plistlib.dumps(nets, fmt=plistlib.FMT_BINARY)
     assert len(data) < macsys.MAX_PLIST
     ix = _wifi_mac(tmp_path, monkeypatch, {macsys.WIFI_KNOWN: data})
-    (found,) = macsys.find_network(None, None, ix)
+    with at_most(6_000_000, macsys):       # a count: a list built whole, then cut, gives the same rows
+        (found,) = macsys.find_network(None, None, ix)
     built = sum(len(n["user_preferred_names"]) + len(n["seamless_ssids"]) + len(n["collocated"])
                 + sum(1 + len(m["value"]) for m in n["more"]) for n in found["wifi"])
     assert built <= macsys.MAX_WIFI_ITEMS + 3 * macsys.MAX_BSS + macsys.MAX_WIFI_LIST + 1

@@ -11,7 +11,7 @@ import types
 import zipfile
 
 import pytest
-from workcount import at_most
+from workcount import Bytes, at_most
 
 from cdexp import cli, files, ops, zipscan
 from cdexp.index import Index
@@ -204,12 +204,17 @@ def test_hostile_inputs_finish_fast_and_never_raise():
     overlapping = b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 0, 0, 0, 0, 0, 0, 0, 0xFFFF, 0xFFFF) + b"\0\0"
     cases.append(overlapping * 20_000)
     cases.append(b"PK\x07\x08" * 1000)
+    # streamed members, each of which looks for the signature after its data: in one list, not a search of the whole
+    streamed = b"PK\x03\x04" + struct.pack("<HHHHHIIIHH", 20, 8, 0, 0, 0x21, 0, 0, 0, 1, 0) + b"a"
+    cases.append(streamed * 2000 + b"PK\x07\x08" * 20_000)
     cases.append(b"PK\x03\x04" * (10 * 1024 * 1024 // 4))           # 10 MB of local header signatures
     cases.append(b"PK\x01\x02" * (1024 * 1024 // 4))
     cases.append(bytes(range(256)) * 4096)
     for data in cases:
-        with at_most(25_000_000, zipscan):       # a count, not a time, for each case
-            result = zipscan.scan(data)
+        # counts, not times, for each case: the lines run, and the bytes searched or copied (which are one line). A
+        # name of up to 1 KiB is given for each header, and one case has a header every 32 bytes: 32 times its size
+        with at_most(25_000_000, zipscan):
+            result = zipscan.scan(Bytes(data, times=40))
             out = list(zipscan.rows(result))
         assert len(result.members) + len(result.ends) <= zipscan.MAX_MEMBERS
         json.dumps(out)
@@ -296,7 +301,7 @@ def test_streamed_members_share_one_signature_search(monkeypatch):
     zipscan.scan(member * 20 + b"PK\x07\x08" * 200)      # a small one first: a search per member fails here at once
     assert len(made) == 1
     made.clear()
-    found = zipscan.scan(member * 20_000 + b"PK\x07\x08" * 200_000)
+    found = zipscan.scan(Bytes(member * 20_000 + b"PK\x07\x08" * 200_000))     # nor any other search for each
     assert len(made) == 1 and found.notes is not None
 
 

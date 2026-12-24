@@ -12,6 +12,7 @@ import struct
 from types import SimpleNamespace
 
 import pytest
+from workcount import Bytes
 
 from cdexp import sqlitewal, timezone
 
@@ -208,21 +209,11 @@ def test_a_commit_frame_cannot_make_the_replay_allocate_what_the_evidence_does_n
 
 def test_settings_xml_of_unclosed_elements_is_read_in_linear_time():
     """A file of '<setting ' with no '>' once made the search quadratic (automated security review)."""
-
     # the bytes the searches go over are counted, not the seconds: searched to the end from every '<setting', they are
     # the file's size times itself (and a bound on the time, looked at after the call, never got to fail)
-    class File(bytes):
-        scanned = 0
-
-        def find(self, sub, start=0):
-            at = super().find(sub, start)
-            self.scanned += (len(self) if at < 0 else at + len(sub)) - start
-            assert self.scanned <= 3 * len(self), "the file is searched again from element after element"
-            return at
-
-    for data, wanted in ((File(b"<setting " * ((32 << 20) // 9)), ("auto_time_zone", "auto_time")),
-                         (File(b'<setting name="x">' * 200_000), ("auto_time",))):
-        assert timezone._xml_settings(data, wanted) == {} and data.scanned > 0
+    for data, wanted in ((Bytes(b"<setting " * ((32 << 20) // 9), times=3), ("auto_time_zone", "auto_time")),
+                         (Bytes(b'<setting name="x">' * 200_000, times=3), ("auto_time",))):
+        assert timezone._xml_settings(data, wanted) == {} and data.gone_over
     assert timezone._xml_settings(b'<setting value="0" name="auto_time" id="5" />', ("auto_time",)) == {"auto_time": "0"}
 
 
