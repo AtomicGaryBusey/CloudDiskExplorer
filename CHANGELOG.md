@@ -39,6 +39,8 @@
   analysis after that, such as damage of the disk, the command's last line and `later_error` say that too.
 - **Added:** a volume whose index misses folders that the source did not give when it was built says so in every run that rests on
   them, with the command that builds the index again. Damage of the disk itself is said as before, and changes no status.
+- **Fixed (Windows):** a failed read of a local image or share could be given the Windows error number of an earlier call, so
+  that a source that did not answer was taken for "file not found". The number is cleared before each read now.
 - **Added:** the GUI's index job gives `unanswered_dirs` beside `unreadable_dirs` (feature `index-unanswered-dirs`): how many of the
   directories it could not read may come back when the volume is indexed again. When it is none, the job's message says so.
 
