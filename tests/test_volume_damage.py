@@ -675,3 +675,46 @@ def test_volumes_that_name_each_other_are_opened_a_limited_number_of_times(monke
         group.open(f"v{n}")
     with pytest.raises(LvmError, match="without end"):
         group.open("v55")
+
+
+# ---------------------------------------------------------------- Windows' dynamic volumes and storage spaces
+
+@pytest.mark.parametrize("layout", ["spanned", "striped", "raid5"])
+def test_a_dynamic_volume_whose_disk_ends_early_gives_an_error_there(layout):
+    """The stream ended at the first disk's end, what the next disk holds with it, as if the volume were that short; a
+    RAID-5's error was of a kind that ended the listing."""
+    from cdexp import ldm
+
+    pieces = [ldm._Piece(io.BytesIO(bytes([n]) * (1000 if n == 1 else 4096)), 0, 4096) for n in (1, 2, 3)]
+    read = ldm._concatenated([(n * 4096, piece) for n, piece in enumerate(pieces)]) if layout == "spanned" else \
+        ldm._striped(pieces, 512) if layout == "striped" else ldm._raid5(pieces, 512)
+    stream = ldm.VolumeStream(8192 if layout == "raid5" else 12288, read)
+    with pytest.raises(ldm.LdmDamage, match="ends before"):
+        stream.read()
+    if layout == "spanned":
+        stream.seek(4096)
+        assert stream.read(4096) == b"\2" * 4096
+    assert issubclass(ldm.LdmDamage, OSError)
+
+
+def test_a_dynamic_disk_cut_short_still_opens(env):
+    """Its last sector, where a VHD footer would be, is asked for first."""
+    from cdexp import ldm
+
+    stream = ldm.VolumeStream(4096, ldm._concatenated([(0, ldm._Piece(io.BytesIO(bytes(1000)), 0, 4096))]))
+    disk = ldm.LdmDisk(stream, None, "g", "simple", 1, [])
+    disk.seek(3584)
+    assert disk.read(512) == b""
+    disk.seek(1024)
+    with pytest.raises(OSError):
+        disk.read(512)
+
+
+def test_a_storage_spaces_member_that_ends_early_is_a_read_error():
+    from cdexp import spaces
+
+    vdisk = spaces.VirtualDisk.__new__(spaces.VirtualDisk)
+    vdisk.size, vdisk._pos = 4096, 0
+    vdisk._locate = lambda at: (SimpleNamespace(fh=io.BytesIO(b"x" * 100)), 0, 4096)
+    with pytest.raises(OSError, match="short read from a member disk"):
+        vdisk.read(4096)
