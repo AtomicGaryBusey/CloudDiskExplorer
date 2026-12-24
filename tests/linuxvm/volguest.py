@@ -117,6 +117,21 @@ class Guest:
                 dst.write(data)
         self.volumes.append(dict(more, name=name, size=size, file=out.name))
 
+    def tolerant(self, name: str, dev: str, **more) -> list[int]:
+        """The same of one that Linux gives errors in: the blocks of 4 KiB it cannot read, zeros in the copy."""
+        self.drop()
+        out, errors = WORK / f"v{len(self.volumes)}.img", []
+        size = self.size(dev)
+        with open(dev, "rb", buffering=0) as src, open(out, "wb") as dst:
+            for at in range(0, size, 4096):
+                try:
+                    dst.write(os.pread(src.fileno(), 4096, at))
+                except OSError:
+                    errors.append(at)
+                    dst.write(bytes(min(4096, size - at)))
+        self.volumes.append(dict(more, name=name, size=size, file=out.name))
+        return errors
+
     def freeze(self, sync: bool = True) -> None:
         """The disks as they lie now, everything still open: a pulled plug after a sync."""
         if sync:

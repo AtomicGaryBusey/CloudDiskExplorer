@@ -1146,6 +1146,507 @@ for seed in range(24):
     lvm_random(seed)
 
 
+# -- kinds the cases above have none of: shared names, leftovers, moves and reshapes stopped, disks that disagree
+
+def without(*disks) -> str:
+    """The option that hides these disks from one LVM command."""
+    names = ",".join(f'"r|^{d}$|"' for d in disks)
+    return f"""--config 'devices {{ filter=[{names},"a|.*|"] global_filter=[{names},"a|.*|"] }}'"""
+
+
+def metadata(dev: str) -> str:
+    """The metadata text a physical volume's first area points to."""
+    with open(dev, "rb") as f:
+        f.seek(4096 + 40)
+        at, size = struct.unpack("<QQ", f.read(16))
+        f.seek(4096 + at)
+        return f.read(size).decode(errors="replace")
+
+
+def settled(g, name="r", vg="vg0") -> None:
+    """Until a RAID volume is in step and nothing runs on it."""
+    for _ in range(600):
+        words = g.sh(f"dmsetup status {vg}-{name}").split()
+        done, all_ = words[6].split("/")
+        if words[7] == "idle" and done == all_:
+            return
+        time.sleep(0.1)
+    raise RuntimeError("the RAID did not settle: " + " ".join(words))
+
+
+@case("lvm-names-of-pvs")
+def _(g):
+    """Logical volumes with the names LVM gives physical volumes in its text."""
+    disks = on_partition(g, 24, 24)
+    pvs(g, disks)
+    lv(g, "pv1", 5, on=disks[0])
+    lv(g, "pv0", 4, on=disks[1])
+    lv(g, "str", 8, "-i 2 -I 64k")
+    lv(g, "tail", 3, on=disks[1])
+    g.lv("vg0", "pv1", "pv0", "str", "tail")
+
+
+@case("lvm-names-odd")
+def _(g):
+    """Names that look like something else: numbers, keys of the text, the group's own."""
+    pvs(g, on_partition(g, 60), vg="a+b")
+    names = ["0", "12", "1.5", "0x1f", "segment1", "status", "id", "a+b", "true", "pv0"]
+    for name in names:
+        lv(g, name, 2, vg="a+b")
+    g.lv("a+b", *names)
+
+
+@small("names-of-pvs")
+def _(g):
+    disks = on_partition(g, 9, 9)
+    pvs(g, disks, extent="256k")
+    lv(g, "pv1", 1, on=disks[0])
+    lv(g, "str", 2, "-i 2 -I 16k")
+    lv(g, "tail", 1, on=disks[1])
+    g.lv("vg0", "pv1", "str", "tail")
+
+
+def lvm_moving(name, first, second, delay, atomic=False, sizes=(40, 40), extent="1m"):
+    """A pvmove of a volume in two segments, stopped when the first has been moved and the second not. What is written
+    to the first then is in the new place alone."""
+    def run(g):
+        disks = on_partition(g, *sizes)
+        slow = delayed(g, disks[1], 0)
+        pvs(g, [disks[0], slow], extent=extent)
+        lv(g, "one", first, on=disks[0])
+        lv(g, "between", 1, on=disks[0])
+        g.sh(f"lvextend -y -L +{second}m vg0/one {disks[0]}")
+        g.fill("/dev/vg0/one", "O")
+        g.write(slow, "old", 2 << 20, g.size(slow) - (4 << 20))
+        delayed(g, disks[1], delay)
+        mover = subprocess.Popen(f"pvmove -i1 {'--atomic' if atomic else ''} -n one {disks[0]} {slow}", shell=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(300):
+            text = metadata(disks[0])
+            if atomic and "pvmove0" in text or "extents_moved" in text and any(
+                    part.split("extents_moved = ")[1].split()[0] == part.split("extent_count = ")[1].split()[0]
+                    for part in text.split("segment")[1:] if "extents_moved = " in part and "extent_count = " in part):
+                break
+            time.sleep(0.1)
+        else:
+            mover.send_signal(signal.SIGKILL)
+            raise RuntimeError("no segment was finished: " + text[-1500:])
+        time.sleep(0.5)
+        g.write("/dev/vg0/one", "during", 0, 1 << 19)
+        g.info["text"] = metadata(disks[0])
+        g.info["dmsetup"] = g.sh("dmsetup status; dmsetup table")
+        g.volume("vg0/one", "/dev/vg0/one", layer="lvm")
+        g.volume("vg0/between", "/dev/vg0/between", layer="lvm")
+        pull_plug(g, slow)
+        mover.send_signal(signal.SIGKILL)
+    CASES[name] = run
+
+
+lvm_moving("lvm-pvmove-one-segment-done", 4, 20, 150)
+lvm_moving("lvm-pvmove-atomic", 4, 20, 150, atomic=True)
+lvm_moving("lvm-small-pvmove-segments", 1, 3, 400, sizes=(9, 9), extent="256k")
+
+
+@case("lvm-pvmove-under-thin-and-stripes")
+def _(g):
+    """The volumes under others are moved: a pool's data, one leg of a striped volume."""
+    disks = on_partition(g, 60, 30, 60)
+    slow = delayed(g, disks[2], 0)
+    pvs(g, [disks[0], disks[1], slow])
+    g.sh(f"lvcreate -y --type thin-pool --chunksize 64k --poolmetadatasize 4m -L 20m -n pool vg0 {disks[0]}")
+    g.sh("lvcreate -y -V 40m -T vg0/pool -n t")
+    g.scatter("/dev/vg0/t", "t", 25, 300)
+    lv(g, "str", 8, "-i 2 -I 64k", on=f"{disks[0]} {disks[1]}")
+    g.write(slow, "old", 2 << 20, 50 << 20)
+    delayed(g, disks[2], 150)
+    mover = subprocess.Popen(f"pvmove -i1 {disks[0]} {slow}", shell=True, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    time.sleep(4)
+    g.info["text"] = metadata(disks[0])
+    g.info["dmsetup"] = g.sh("dmsetup status")
+    for name in ("t", "str"):
+        g.volume(f"vg0/{name}", f"/dev/vg0/{name}", layer="lvm")
+    pull_plug(g, slow)
+    mover.send_signal(signal.SIGKILL)
+
+
+def lvm_reshape(name, disks, make, *steps, size=8, delay=0, mb=40):
+    """lvconvert of a RAID volume: another number of stripes, their size or the layout. `delay`: stopped on the way."""
+    def run(g):
+        parts = on_partition(g, *[mb] * disks)
+        first = delayed(g, parts[0], 0) if delay else parts[0]
+        pvs(g, [first, *parts[1:]], extent="512k")
+        g.sh(f"lvcreate -y -Wn -n r {make} -L {size}m vg0")
+        settled(g)
+        g.fill("/dev/vg0/r", "R")
+        lv(g, "after", 3)
+        for n, step in enumerate(steps):
+            last = delay and n == len(steps) - 1
+            if last:
+                delayed(g, parts[0], delay)
+            g.sh(f"lvconvert -y {step} vg0/r", timeout=170)
+            if last:
+                break
+            settled(g)
+        if delay:
+            for _ in range(100):
+                words = g.sh("dmsetup status vg0-r").split()
+                if words[7] == "reshape" and int(words[6].split("/")[0]):
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError("no reshape was seen: " + " ".join(words))
+            time.sleep(0.5)
+        else:
+            g.sh("lvchange -an vg0/r")          # until then Linux gives the size it had before
+            g.info["again"] = g.sh("lvchange -ay vg0/r 2>&1; dmesg | tail -5", ok=None)
+            if not Path("/dev/vg0/r").exists():
+                g.info["not"] = ["vg0/r"]
+                g.info["text"] = metadata(parts[1])
+                return g.lv("vg0", "after")
+            settled(g)
+            g.write("/dev/vg0/r", "end", g.size("/dev/vg0/r") - (1 << 20), 1 << 20)     # what became larger has data
+        g.info["text"] = metadata(parts[1])
+        g.info["dmsetup"] = g.sh("dmsetup status; dmsetup table")
+        if delay:                       # what lies beyond the place reached cannot be read: zeros here
+            g.info["errors"] = g.tolerant("vg0/r", "/dev/vg0/r", layer="lvm")
+            g.lv("vg0", "after")
+        else:
+            g.lv("vg0", "r", "after")
+        g.info["dmsetup after"] = g.sh("dmsetup status")
+        if delay:
+            pull_plug(g, first)
+            delayed(g, parts[0], 0)
+    CASES[f"lvm-{name}"] = run
+
+
+R5 = "--type raid5_ls -i2 -I64k"
+lvm_reshape("reshape-raid5-stripes", 5, R5, "--stripes 3")
+lvm_reshape("reshape-raid5-stripes-cleaned", 5, R5, "--stripes 3", "--stripes 3")
+lvm_reshape("reshape-raid5-stripes-twice", 6, R5, "--stripes 3", "--stripes 4")
+lvm_reshape("reshape-raid5-stripesize", 4, R5, "--stripesize 128k")
+lvm_reshape("reshape-raid5-stripesize-twice", 4, R5, "--stripesize 128k", "--stripesize 32k")
+lvm_reshape("reshape-raid5-layout", 4, R5, "--type raid5_ra")
+lvm_reshape("reshape-raid5-fewer", 5, "--type raid5_ls -i3 -I64k", "-f --stripes 2", size=12)
+lvm_reshape("reshape-raid5-fewer-ended", 5, "--type raid5_ls -i3 -I64k", "-f --stripes 2", "--stripes 2", size=12)
+lvm_reshape("reshape-raid6-stripes", 6, "--type raid6_zr -i3 -I64k", "--stripes 4", size=9)
+lvm_reshape("reshape-raid6-stripesize", 6, "--type raid6_zr -i3 -I64k", "--stripesize 16k", size=9)
+lvm_reshape("reshape-raid10-stripes", 6, "--type raid10 -i2 -m1 -I64k", "--stripes 3")
+lvm_reshape("reshape-raid10-stripesize", 4, "--type raid10 -i2 -m1 -I64k", "--stripesize 128k")
+lvm_reshape("reshape-raid5-stripes-halfway", 5, R5, "--stripes 3", size=24, delay=100)
+lvm_reshape("reshape-raid5-stripesize-halfway", 4, R5, "--stripesize 128k", size=24, delay=100)
+lvm_reshape("reshape-raid6-stripes-halfway", 6, "--type raid6_zr -i3 -I64k", "--stripes 4", size=24, delay=100)
+lvm_reshape("reshape-raid10-stripes-halfway", 6, "--type raid10 -i2 -m1 -I64k", "--stripes 3", size=24, delay=100)
+lvm_reshape("takeover-raid1-to-raid5", 4, "--type raid1 -m1", "--type raid5_n")
+lvm_reshape("takeover-raid1-to-raid5-stripes", 5, "--type raid1 -m1", "--type raid5_n", "--stripes 3")
+lvm_reshape("takeover-raid5-to-raid6", 5, R5, "--type raid6_ls_6")
+lvm_reshape("takeover-raid5-to-raid6-zr", 5, R5, "--type raid6_ls_6", "--type raid6_zr")
+lvm_reshape("takeover-raid4-to-raid5", 4, "--type raid4 -i2 -I64k", "--type raid5_n")
+lvm_reshape("takeover-raid6-to-raid5", 5, "--type raid6_ls_6 -i3 -I64k", "-f --type raid5_ls", size=9)
+
+
+@case("lvm-raid0-to-raid4")
+def _(g):
+    pvs(g, on_partition(g, 30, 30, 30), extent="512k")
+    g.sh("lvcreate -y -Wn -n r --type raid0 -i2 -I64k -L 8m vg0")
+    g.fill("/dev/vg0/r", "R")
+    g.sh("lvconvert -y --type raid4 vg0/r")
+    settled(g)
+    g.scatter("/dev/vg0/r", "late", 10)
+    g.lv("vg0", "r")
+
+
+@case("lvm-raid-upconverted")
+def _(g):
+    """A linear volume made a mirror, then of three images, one image split off and written to."""
+    pvs(g, on_partition(g, 30, 30, 30), extent="512k")
+    lv(g, "r", 6)
+    for legs in (1, 2):
+        g.sh(f"lvconvert -y --type raid1 -m{legs} vg0/r")
+        settled(g)
+    g.scatter("/dev/vg0/r", "late", 10)
+    g.sh("lvconvert -y --splitmirrors 1 -n off vg0/r")
+    g.scatter("/dev/vg0/off", "off", 10)
+    g.scatter("/dev/vg0/r", "later", 10)
+    g.lv("vg0", "r", "off")
+
+
+@case("lvm-raid1-tracked-image")
+def _(g):
+    """An image split off to be put back later (--trackchanges): it is no part of the mirror now."""
+    pvs(g, on_partition(g, 30, 30, 30), extent="512k")
+    g.sh("lvcreate -y -Wn -n r --type raid1 -m2 -L 6m vg0")
+    settled(g)
+    g.fill("/dev/vg0/r", "R")
+    g.sh("lvconvert -y --splitmirrors 1 --trackchanges vg0/r")
+    g.write("/dev/vg0/r", "late")
+    g.info["text"] = metadata(g.loops[0] + "p1")
+    g.lv("vg0", "r")
+    g.volume("vg0/r_rimage_2", "/dev/mapper/vg0-r_rimage_2", layer="lvm")
+
+
+@case("lvm-raid5-extended")
+def _(g):
+    pvs(g, on_partition(g, 30, 30, 30, 30), extent="512k")
+    g.sh("lvcreate -y -Wn -n r --type raid5_ls -i3 -I64k -L 6m vg0")
+    settled(g)
+    for n in range(3):
+        lv(g, f"between{n}", 1)
+        g.sh("lvextend -y -L +3m vg0/r")
+        settled(g)
+    g.fill("/dev/vg0/r", "R")
+    g.lv("vg0", "r", "between0", "between1", "between2")
+
+
+@case("lvm-thin-resized")
+def _(g):
+    """A thin volume made smaller and larger again, and its pool's two parts extended."""
+    pvs(g, on_partition(g, 90))
+    g.sh("lvcreate -y --type thin-pool --chunksize 64k --poolmetadatasize 4m -L 16m -n pool vg0")
+    g.sh("lvcreate -y -V 30m -T vg0/pool -n t")
+    g.scatter("/dev/vg0/t", "t", 25, 200)
+    lv(g, "between", 2)
+    g.sh("lvreduce -f -y -L 11m vg0/t")
+    g.sh("lvextend -y -L 38m vg0/t")
+    g.sh("lvextend -y -L +12m vg0/pool")
+    g.sh("lvextend -y --poolmetadatasize +4m vg0/pool")
+    g.scatter("/dev/vg0/t", "late", 15, 200)
+    g.lv("vg0", "t", "between")
+
+
+@case("lvm-thin-merging")
+def _(g):
+    """lvconvert --merge of a thin snapshot whose origin is in use: done at the next activation."""
+    pvs(g, on_partition(g, 60))
+    g.sh("lvcreate -y --type thin-pool --chunksize 64k --poolmetadatasize 4m -L 24m -n pool vg0")
+    g.sh("lvcreate -y -V 12m -T vg0/pool -n t")
+    g.fill("/dev/vg0/t", "t")
+    g.sh("lvcreate -y -s -n s vg0/t")
+    g.write("/dev/vg0/t", "late", 0, 4 << 20)
+    with open("/dev/vg0/t", "rb"):
+        g.sh("lvconvert --merge vg0/s")
+    g.lv("vg0", "t")
+
+
+@case("lvm-snapshot-extended")
+def _(g):
+    """The snapshot's store in two segments, the group's extents made larger, the disk's space too."""
+    disk, = g.disks(60)
+    partition(g, disk, [(1, 40, LVM)])
+    pvs(g, [disk + "p1"], extent="512k")
+    lv(g, "base", 12)
+    g.sh("lvcreate -y -s -c 16k -L 4m -n snap vg0/base")
+    lv(g, "between", 2)
+    g.sh("lvextend -y -L 12m vg0/snap")
+    g.sh(f"pvresize -y --setphysicalvolumesize 36m {disk}p1")
+    g.sh("vgchange -s 1m vg0")
+    g.scatter("/dev/vg0/base", "late", 30, 200)
+    g.scatter("/dev/vg0/snap", "insnap", 10, 100)
+    g.lv("vg0", "base", "snap", "between")
+
+
+@case("lvm-cache-resized-and-named")
+def _(g):
+    """A cached volume in two segments on a disk whose volumes have the names of physical ones."""
+    pvs(g, on_partition(g, 60, 40))
+    lv(g, "pv1", 6)
+    lv(g, "slow", 12)
+    lv(g, "pv0", 2)
+    g.sh("lvextend -y -L 20m vg0/slow")
+    g.fill("/dev/vg0/slow", "slow")
+    g.sh("lvcreate -y --type cache-pool -L 10m --chunksize 32k --poolmetadatasize 4m -n fast vg0")
+    g.sh("lvconvert -y --type cache --cachepool vg0/fast --cachemode writeback vg0/slow")
+    heat(g, "slow", [at * 65536 * 7 for at in range(24)], 65536)
+    g.scatter("/dev/vg0/slow", "last", 40, 60)
+    g.lv("vg0", "slow", "pv0", "pv1")
+    g.freeze()
+
+
+def lvm_unused_cache(name, *commands):
+    """A cache put before a volume that is not active, and never activated since."""
+    @case(name)
+    def _(g):
+        small_one = name.startswith("lvm-small")
+        pvs(g, on_partition(g, 22 if small_one else 60), extent="256k")
+        lv(g, "slow", 2)
+        g.sh("lvchange -an vg0/slow")
+        for command in commands:
+            g.sh(command)
+        g.freeze()
+        g.info["text"] = metadata(g.loops[0] + "p1")
+        g.sh("lvchange -ay vg0/slow")
+        g.info["dmsetup"] = g.sh("dmsetup status")
+        g.lv("vg0", "slow")
+
+
+lvm_unused_cache("lvm-small-cache-unused",
+                 "lvcreate -y --type cache-pool -L 2m --chunksize 32k --poolmetadatasize 2m -n fast vg0",
+                 "lvconvert -y --type cache --cachepool vg0/fast --cachemode writeback vg0/slow")
+lvm_unused_cache("lvm-cachevol-unused", "lvcreate -y -an -L 8m -n fast vg0",
+                 "lvconvert -y --type cache --cachevol vg0/fast --cachemode writeback vg0/slow")
+lvm_unused_cache("lvm-small-writecache-unused", "lvcreate -y -an -L 2m -n fast vg0",
+                 "lvconvert -y --type writecache --cachevol vg0/fast vg0/slow")
+
+
+def lvm_integrity(mode):
+    @case(f"lvm-raid1-integrity-{mode}")
+    def _(g):
+        """The plug pulled just after writes: with a journal they can lie in it alone."""
+        pvs(g, on_partition(g, 220, 220))                   # a small one's journal has two parts and empties at once
+        g.sh(f"lvcreate -y -Wn -n r --type raid1 -m1 --raidintegrity y --raidintegritymode {mode} -L 180m vg0")
+        settled(g)
+        time.sleep(3)
+        g.scatter("/dev/vg0/r", "R", 12)
+        time.sleep(1)
+        g.scatter("/dev/vg0/r", "late", 6, 60, step=4096)
+        time.sleep(1)
+        g.write("/dev/vg0/r", "last", 1 << 20, 4096)        # less than what makes it empty its journal
+        for path in g.files:
+            Path(path.with_suffix(".frozen")).write_bytes(path.read_bytes())
+        g.frozen = True
+        g.info["dmsetup"] = g.sh("dmsetup status; dmsetup table")
+        g.lv("vg0", "r")
+
+
+lvm_integrity("journal")
+lvm_integrity("bitmap")
+
+
+@case("lvm-two-halves-apart")
+def _(g):
+    """A mirror's two disks, each used without the other and the other taken out of the group: two texts of one group
+    with one number."""
+    disks = on_partition(g, 24, 24)
+    pvs(g, disks)
+    g.sh("lvcreate -y -Wn -n r --type raid1 -m1 -L 8m vg0")
+    settled(g)
+    g.fill("/dev/vg0/r", "R")
+    g.sh("vgchange -an vg0")
+    for n in (0, 1):
+        hide = without(disks[1 - n])
+        g.sh(f"vgreduce -y --removemissing --force {hide} vg0", ok=None)
+        g.sh(f"vgchange -ay --activationmode degraded {hide} vg0", ok=None)
+        g.sh(f"lvcreate -y -Wn -Zn -n only{n} -L {4 + n}m {hide} vg0", ok=None)
+        g.info[f"text {n}"] = metadata(disks[n])
+        for name in ("r", f"only{n}"):
+            if Path(f"/dev/vg0/{name}").exists():
+                g.scatter(f"/dev/vg0/{name}", f"H{n}", 10)
+                g.volume(f"vg0/{name}", f"/dev/vg0/{name}", layer="lvm", disk=n, half=True)
+        g.sh(f"vgchange -an {hide} vg0")
+    g.info["both"] = [g.sh("vgs; lvs -a -o +devices; pvs", ok=None), g.log[-1]]
+    g.info["not"] = ["vg0/r", "vg0/only0", "vg0/only1"]
+
+
+@case("lvm-pv-in-another-group-since")
+def _(g):
+    """A disk taken out of its group while the other was away, and put into a new group: the one that was away still
+    says that it is its own."""
+    disks = on_partition(g, 24, 24)
+    pvs(g, disks)
+    lv(g, "a", 5, on=disks[0])
+    lv(g, "b", 5, on=disks[1])
+    lv(g, "span", 22)
+    g.lv("vg0", "a")
+    g.volumes[0]["disk"] = 0
+    g.sh("vgchange -an vg0")
+    hide = without(disks[0])
+    g.sh(f"vgreduce -y --removemissing --force {hide} vg0")
+    g.sh(f"lvm vgremove -ff -y {hide} vg0")
+    g.sh(f"vgcreate {hide} -s 1m vg1 {disks[1]}")           # the physical volume keeps its id
+    g.sh(f"lvcreate -y -Wn -Zn -n b -L 5m {hide} vg1")
+    g.fill("/dev/vg1/b", "NEW")
+    g.volume("vg1/b", "/dev/vg1/b", layer="lvm", disk=1)
+    g.sh(f"vgchange -an {hide} vg1")
+    g.info["both"] = [g.sh("vgs; lvs -a -o +devices; pvs", ok=None), g.log[-1]]
+    g.info["not"] = ["vg0/b", "vg0/span"]
+
+
+@case("lvm-split-and-merged")
+def _(g):
+    """vgsplit and vgmerge: volumes and disks that change their group."""
+    disks = on_partition(g, 24, 24, 24)
+    pvs(g, disks)
+    for n, disk in enumerate(disks):
+        lv(g, f"v{n}", 4 + n, on=disk)
+    g.sh("vgchange -an vg0")
+    g.sh(f"vgsplit vg0 vg1 {disks[1]} {disks[2]}")
+    g.sh("vgchange -ay vg0; vgchange -ay vg1")
+    lv(g, "pv0", 3, vg="vg1", on=disks[2])
+    g.sh("vgchange -an vg0; vgchange -an vg1")
+    g.sh(f"vgsplit vg1 vg2 {disks[2]}", ok=None)
+    g.sh("vgmerge vg0 vg1")
+    g.sh("vgchange -ay vg0; vgchange -ay vg2", ok=None)
+    g.lv("vg0", "v0", "v1")
+    if Path("/dev/vg2/pv0").exists():
+        g.lv("vg2", "v2", "pv0")
+
+
+@case("lvm-disk-of-an-old-group")
+def _(g):
+    """A disk used again by another group: its old texts lie in the buffer, its old volumes' data on it."""
+    a, b = on_partition(g, 24, 24)
+    pvs(g, [a, b])
+    lv(g, "one", 30)
+    g.sh("lvm vgremove -ff -y vg0")
+    pvs(g, [a], vg="vg0")
+    lv(g, "one", 6)
+    pvs(g, [b], vg="vg1", pvmore="--metadatacopies 2")
+    lv(g, "pv1", 6, vg="vg1")
+    g.lv("vg0", "one")
+    g.lv("vg1", "pv1")
+
+
+def lvm_mixed(seed):
+    def run(g):
+        """Random work with everything that makes a volume of others, on disks that come and go; the names of the
+        volumes are the text's names for physical ones."""
+        rng = g.rng
+        parts = on_partition(g, 60, 60, 60, 60)
+        pvs(g, parts, extent=rng.choice(["256k", "512k", "1m"]))
+        have, made = [], 0
+        kinds = ["", "-i 2 -I 64k", "-i 3 -I 16k", "--type raid1 -m1", "--type raid5_ls -i2 -I64k",
+                 "--type raid10 -i2 -m1 -I64k", "--type mirror -m1 --mirrorlog core", "--type raid0 -i2 -I32k"]
+        for _ in range(rng.randint(8, 14)):
+            op = rng.choice(["create", "create", "extend", "reduce", "swap", "move", "remove", "convert", "tag"])
+            name = rng.choice(have) if have else ""
+            if op == "create" or not have:
+                name = f"pv{made}"
+                made += 1
+                if "made" in g.sh(f"lvcreate -y -Wn -Zn -n {name} -L {rng.randint(1, 4) * 3}m {rng.choice(kinds)} vg0 "
+                                  "&& echo made", ok=None):
+                    have.append(name)
+            elif op == "extend":
+                g.sh(f"lvextend -y -L +{rng.randint(1, 3) * 3}m vg0/{name}", ok=None)
+            elif op == "reduce":
+                g.sh(f"lvreduce -f -y -L -3m vg0/{name}", ok=None)
+            elif op == "swap" and len(have) > 1:
+                other = rng.choice([one for one in have if one != name])
+                g.sh(f"lvrename vg0/{name} vg0/tmp && lvrename vg0/{other} vg0/{name} && lvrename vg0/tmp vg0/{other}",
+                     ok=None)
+            elif op == "move":
+                g.sh(f"pvmove -i1 {rng.choice(parts)}", ok=None)
+            elif op == "remove":
+                if "gone" in g.sh(f"lvremove -y vg0/{name} && echo gone", ok=None):
+                    have.remove(name)
+            elif op == "convert":
+                g.sh(f"lvconvert -y {rng.choice(['-m1', '-m0', '--type raid5', '--type raid1 -m1'])} vg0/{name}", ok=None)
+            time.sleep(0.3)
+        for name in have:
+            g.fill(f"/dev/vg0/{name}", name)
+        for name in rng.sample(have, min(2, len(have))):
+            if "made" in g.sh(f"lvcreate -y -s -c 16k -L 4m -n {name}_s vg0/{name} && echo made", ok=None):
+                g.scatter(f"/dev/vg0/{name}", "late", 6, 60)
+                have.append(name + "_s")
+        time.sleep(3)
+        g.info["text"] = metadata(parts[0])
+        g.lv("vg0", *have)
+    CASES[f"lvm-mixed-{seed}"] = run
+
+
+for seed in range(24):
+    lvm_mixed(seed)
+
+
 # ---------------------------------------------------------------- LUKS
 
 KDF = {"pbkdf2": "--pbkdf pbkdf2 --pbkdf-force-iterations 1000",
@@ -1428,6 +1929,15 @@ def _(g):
 def _(g):
     """The superblock at the end: the member itself looks like the PV."""
     dev = g.md(g.disks(40, 40), 1, meta="0.90")
+    g.settle(dev)
+    pvs(g, [dev])
+    stack_fill(g)
+
+
+@case("stack-lvm-on-md1-1.0")
+def _(g):
+    """The superblock at the end here too, with a place of its own for the data's size."""
+    dev = g.md(g.disks(40, 40), 1, meta="1.0")
     g.settle(dev)
     pvs(g, [dev])
     stack_fill(g)

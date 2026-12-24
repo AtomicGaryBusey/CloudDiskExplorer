@@ -8,9 +8,10 @@ from __future__ import annotations
 import os
 import struct
 import time
+import zlib
 from pathlib import Path
 
-from volcases import PASS, case, heat, luks_format, lv, on_partition, pvs
+from volcases import PASS, case, heat, luks_format, lv, metadata, on_partition, pvs, without
 
 NO_CHECK = "--config 'global { thin_check_executable=\"\" cache_check_executable=\"\" }'"
 _TABLE = []
@@ -423,6 +424,226 @@ def unsynced(g, places):
 
 lvm_raid_damage("unsynced", "raid5_ls -i2 -I16k", unsynced, legs=3)
 lvm_raid_damage("unsynced-degraded", "raid5_ls -i2 -I16k", unsynced, legs=3, away=0)
+
+
+# -- LVM's metadata text and what lies under it, changed
+
+def lvm_crc(data: bytes) -> int:
+    """calc_crc (lib/misc/crc.c)."""
+    return zlib.crc32(data, 0xF597A6CF ^ 0xFFFFFFFF) ^ 0xFFFFFFFF
+
+
+def retext(dev: str, change, area: int = 4096) -> None:
+    """The text a metadata area points to changed in place, the checksums made right."""
+    head = bytearray(read_at(dev, area, 512))
+    at, size = struct.unpack_from("<QQ", head, 40)
+    text = change(read_at(dev, area + at, size).decode()).encode()
+    write_at(dev, area + 512, text)
+    struct.pack_into("<QQI", head, 40, 512, len(text), lvm_crc(text))
+    struct.pack_into("<I", head, 0, lvm_crc(bytes(head[4:])))
+    write_at(dev, area, bytes(head))
+
+
+def swap(*pairs):
+    def change(text):
+        for old, new in pairs:
+            if old not in text:
+                raise RuntimeError(f"no {old!r} in {text}")
+            text = text.replace(old, new, 1)
+        return text
+    return change
+
+
+@case("damage-lvm-one-number-two-texts")
+def _(g):
+    """Two disks whose metadata has one number and different texts: which does LVM use, in either order?"""
+    parts = on_partition(g, 8, 8)
+    pvs(g, parts, extent="256k")
+    lv(g, "one", 2, on=parts[0])
+    lv(g, "two", 2, on=parts[0])
+    g.sh("vgchange -an vg0")
+    text = metadata(parts[1])
+    place = {name: text.split(f"\n{name} {{")[1].split('"pv0", ')[1].split("\n")[0] for name in ("one", "two")}
+
+    def crossed(text):
+        a, b = text.split("\ntwo {")
+        return a.replace(f'"pv0", {place["one"]}', f'"pv0", {place["two"]}') + "\ntwo {" + \
+            b.replace(f'"pv0", {place["two"]}', f'"pv0", {place["one"]}')
+    retext(parts[1], crossed)
+    g.freeze()
+    g.info["linux said"] = g.sh("pvs 2>&1; vgs 2>&1", ok=None)
+    started(g, "vg0/one", "/dev/vg0/one", "lvchange -ay vg0/one", layer="lvm")
+
+
+@case("damage-lvm-area-of-another-group")
+def _(g):
+    """A physical volume with two metadata areas, the second an older group's with a higher number."""
+    part, other = on_partition(g, 8, 8)
+    pvs(g, [other], vg="old", extent="256k", pvmore="--metadatacopies 2")
+    lv(g, "was", 1, vg="old")
+    for _ in range(6):
+        g.sh("lvchange --addtag t old/was; lvchange --deltag t old/was")
+    pvs(g, [part], extent="256k", pvmore="--metadatacopies 2")
+    lv(g, "one", 1)
+    g.sh("vgchange -an vg0; vgchange -an old")
+    body = read_at(part, 512 + 32 + 40, 128)            # data areas, zeros, metadata areas
+    pairs = list(struct.iter_unpack("<QQ", body))
+    areas = [at for at, _ in pairs[pairs.index((0, 0)) + 1:][:2]]
+    g.info["areas"] = areas
+    size = 1 << 19
+    write_at(part, areas[1], read_at(other, areas[1], min(size, g.size(part) - areas[1])))
+    g.sh(f"wipefs -a {other} 2>/dev/null; dd if=/dev/zero of={other} bs=1M count=2 2>/dev/null", ok=None)
+    g.freeze()
+    g.info["given"] = [0]
+    g.info["linux said"] = g.sh("pvs 2>&1; vgs 2>&1; lvs 2>&1", ok=None)
+    started(g, "vg0/one", "/dev/vg0/one", "lvchange -ay vg0/one", layer="lvm")
+
+
+def lvm_missing(name, kind, on=""):
+    @case("damage-lvm-missing-" + name)
+    def _(g):
+        """A disk was away while its group was changed (so the text calls it MISSING), and is back."""
+        parts = on_partition(g, 10, 10)
+        pvs(g, parts, extent="256k")
+        g.sh(f"lvcreate -y -Wn -n m {kind} -L 2m vg0 {parts[0] if on else ''}")
+        lv(g, "gone", 1, on=parts[1])
+        time.sleep(2)
+        g.fill("/dev/vg0/m", "M")
+        g.sh("vgchange -an vg0")
+        hide = without(parts[0])
+        g.sh(f"lvremove -y {hide} vg0/gone", ok=None)
+        g.sh(f"vgchange -ay --activationmode partial {hide} vg0", ok=None)
+        if Path("/dev/vg0/m").exists() and not on:
+            try:
+                g.scatter("/dev/vg0/m", "late", 20, 100)
+            except OSError as exc:
+                g.info["write"] = str(exc)
+            g.info["errors"] = {"vg0/m": g.tolerant("vg0/m", "/dev/vg0/m", layer="lvm")}   # as used without the disk
+            if g.info["errors"]["vg0/m"]:
+                g.volumes.clear()           # a mirror gives errors then, not the other copy
+        g.info["old"] = [0]
+        g.sh(f"vgchange -an {hide} vg0", ok=None)
+        g.info["text"] = metadata(parts[1])
+        g.freeze()
+        g.info["linux said"] = g.sh("pvs 2>&1; vgs 2>&1; lvs -a -o +devices 2>&1", ok=None)
+        started(g, "vg0/m", "/dev/vg0/m", "lvchange -ay vg0/m", layer="lvm")
+        g.info["after"] = g.sh("dmsetup status; dmsetup table", ok=None)
+
+
+lvm_missing("mirror", "--type mirror -m1 --mirrorlog core")
+lvm_missing("raid1", "--type raid1 -m1")
+lvm_missing("linear", "", on="first")
+
+
+def thin_number(name, change):
+    @case("damage-thin-transaction-" + name)
+    def _(g):
+        parts = on_partition(g, 14)
+        pvs(g, parts, extent="256k")
+        g.sh("lvcreate -y --type thin-pool --chunksize 64k --poolmetadatasize 2m -L 6m -n pool vg0")
+        for n in "tuvw":
+            g.sh(f"lvcreate -y -V 4m -T vg0/pool -n {n}")
+        g.scatter("/dev/vg0/t", "t", 8, 200)
+        g.sh("vgchange -an vg0")
+        now = metadata(parts[0]).split("transaction_id = ")[1].split("\n")[0]
+        retext(parts[0], swap((f"transaction_id = {now}", f"transaction_id = {int(now) + change}")))
+        g.freeze()
+        started(g, "vg0/t", "/dev/vg0/t", "lvchange -ay vg0/t", layer="lvm")
+
+
+thin_number("one-ahead", 1)
+thin_number("two-ahead", 2)
+thin_number("one-behind", -1)
+thin_number("two-behind", -2)
+thin_number("zero", -4)
+
+
+@case("damage-lvm-merge-invalid")
+def _(g):
+    """A snapshot being merged whose store is marked invalid before it began."""
+    part, = on_partition(g, 14)
+    pvs(g, [part], extent="256k")
+    lv(g, "base", 2)
+    g.sh("lvcreate -y -s -c 4k -L 3m -n snap vg0/base")
+    g.scatter("/dev/vg0/base", "late", 15, 200)
+    with open("/dev/vg0/base", "rb"):
+        g.sh("lvconvert --merge vg0/snap")
+    table = next(line.split() for line in g.sh("dmsetup table").splitlines() if line.startswith("vg0-snap-cow"))
+    g.sh("vgchange -an vg0")
+    write_at(part, int(table[5]) * 512 + 4, bytes(4))
+    g.info["text"] = metadata(part)
+    g.freeze()
+    started(g, "vg0/base", "/dev/vg0/base", "lvchange -ay vg0/base", layer="lvm")
+
+
+@case("damage-lvm-error-segment")
+def _(g):
+    """A volume one of whose segments is of type error, and one of type zero."""
+    part, = on_partition(g, 14)
+    pvs(g, [part], extent="256k")
+    lv(g, "one", 1)
+    g.sh("lvextend -y --type error -L +1m vg0/one", ok=None)
+    g.sh("lvextend -y --type linear -L +1m vg0/one", ok=None)
+    lv(g, "two", 1)
+    g.sh("lvextend -y --type zero -L +1m vg0/two", ok=None)
+    g.write("/dev/vg0/one", "end", 2 << 20, 1 << 20)
+    g.sh("vgchange -an vg0")
+    g.info["text"] = metadata(part)
+    g.freeze()
+    started(g, "vg0/one", "/dev/vg0/one", "lvchange -ay vg0/one", layer="lvm")
+    started(g, "vg0/two", "/dev/vg0/two", "lvchange -ay vg0/two", layer="lvm")
+
+
+def lvm_text(name, *pairs):
+    """What LVM does with a text it would not write."""
+    @case("damage-lvm-text-" + name)
+    def _(g):
+        part, = on_partition(g, 8)
+        pvs(g, [part], extent="256k")
+        lv(g, "one", 1)
+        lv(g, "two", 1)
+        g.sh("lvextend -y -L 2m vg0/one")
+        g.sh("vgchange -an vg0")
+        retext(part, swap(*pairs))
+        g.freeze()
+        for lv_name in ("one", "two"):
+            started(g, f"vg0/{lv_name}", f"/dev/vg0/{lv_name}", f"lvchange -ay vg0/{lv_name}", layer="lvm")
+
+
+lvm_text("segment-count", ("segment_count = 2", "segment_count = 1"))
+lvm_text("segment-count-more", ("segment_count = 1\n", "segment_count = 2\n"))
+lvm_text("overlap", ('"pv0", 4', '"pv0", 0'))
+
+
+@case("damage-lvm-area-version")
+def _(g):
+    """A metadata area's header of another version."""
+    part, = on_partition(g, 8)
+    pvs(g, [part], extent="256k")
+    lv(g, "one", 1)
+    g.sh("vgchange -an vg0")
+    head = bytearray(read_at(part, 4096, 512))
+    struct.pack_into("<I", head, 20, 2)
+    struct.pack_into("<I", head, 0, lvm_crc(bytes(head[4:])))
+    write_at(part, 4096, bytes(head))
+    g.freeze()
+    started(g, "vg0/one", "/dev/vg0/one", "lvchange -ay vg0/one", layer="lvm")
+
+
+@case("damage-lvm-ignored-area")
+def _(g):
+    """What Linux says of a physical volume, alone, whose metadata area is marked as ignored."""
+    parts = on_partition(g, 8, 8)
+    pvs(g, parts, extent="256k")
+    lv(g, "one", 1, on=parts[0])
+    g.sh("vgchange --vgmetadatacopies 1 vg0")
+    g.sh("vgchange -an vg0")
+    g.info["flags"] = [struct.unpack_from("<I", read_at(part, 4096, 512), 60)[0] for part in parts]
+    away = parts[1 - g.info["flags"].index(1)] if 1 in g.info["flags"] else parts[0]
+    g.info["given"] = [1 - parts.index(away)]
+    g.freeze()
+    started(g, "vg0/one", "/dev/vg0/one", f"pvs -o +pv_mda_count,pv_in_use {without(away)}",
+            f"vgchange -ay {without(away)}", layer="lvm")
 
 
 # ---------------------------------------------------------------- LUKS

@@ -120,7 +120,8 @@ def differs(stream, size: int, linux: Path, seed: str) -> str | None:
 
 
 WARNINGS = ("stale", "rebuilt", "not read", "older", "warning", "cannot", "not independently", "missing", "hidden",
-            "may differ", "cache", "raw ", "copy-on-write", "newer", "journal", "went on without")
+            "may differ", "cache", "raw ", "copy-on-write", "newer", "journal", "went on without",
+            "overwritten", "linux does not")
 
 
 class Report:
@@ -289,9 +290,13 @@ def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
             else:
                 report.compare(what, vol.fh, getattr(vol.fh, "size", vol.size), folder / v["file"], vol.description)
         if "disk" in v:                     # two groups of one name: by its disk alone, and by its id among both
-            row = case["info"]["lvs"]["vg0"][0]
             report.opened(f"vg: {v['name']} by its disk", f"vg:{paths[v['disk']]}#{v['name']}", folder / v["file"])
-            if v["disk"] == 1:
+            if v.get("half"):
+                pass                        # two texts of one group: which of them is meant is not known (`not`)
+            elif name != "lvm-same-name":
+                report.opened(f"vg: {v['name']} among both", "vg:" + "+".join(paths) + "#" + v["name"], folder / v["file"])
+            elif v["disk"] == 1:
+                row = case["info"]["lvs"]["vg0"][0]
                 report.opened(f"vg: {v['name']} by the group's id", "vg:" + "+".join(paths) + "#" + row["vg_uuid"] +
                               "/" + v["name"].split("/")[1], folder / v["file"])
         elif not md and v["layer"] == "lvm" and not name.startswith("stack-lvm-on-luks"):
@@ -300,6 +305,19 @@ def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
             if len(paths) > 1:
                 report.opened(f"vg: other order {v['name']}", "vg:" + "+".join(reversed(paths)) + "#" + v["name"],
                               folder / v["file"])
+        if "-md1" in name:                  # its members as they lie: the same bytes in each
+            for n, source in enumerate([*paths, "+".join(paths)]):
+                report.opened(f"vg: {v['name']} on member {n}", f"vg:{source}#{v['name']}", folder / v["file"])
+    for wrong in case["info"].get("not", []):       # what an old text still names, and is another group's now
+        report.checked += 1
+        try:
+            disk = cli.open_any("vg:" + "+".join(paths) + "#" + wrong)
+        except (SystemExit, Exception) as exc:
+            report.add("ok", f"vg: {wrong}", f"refused: {exc}"[:300].replace(str(folder), ""))
+        else:
+            words = disk.describe()
+            report.add("WARNED" if any(w in words.lower() for w in WARNINGS) else "SILENT", f"vg: {wrong}", words)
+            disk.close()
     known = {"lvm:" + v["name"] for v in lvs}
     for n, vol in listed:       # what else is listed as if it were a volume, with no word
         if vol.label.startswith("lvm:") and vol.label.split("@p")[0] not in known and "(" not in vol.description:
@@ -331,48 +349,82 @@ def compare_damage(report: Report, case: dict, paths: list[str]) -> None:
     from cdexp.disk import encryption_left, unlock, volumes
 
     info, layer = case["info"], case["case"].split("-")[1]
-    given = "+".join(paths[n] for n in info.get("given", range(len(paths))))
+    chosen = [paths[n] for n in info.get("given", range(len(paths)))]
+    given = "+".join(chosen)
     made = {v["name"]: v for v in case["volumes"]}
     for name in info["linux"]:
-        report.checked += 1
-        try:
-            if layer == "luks":
-                disk = Holed(paths[0], info["bad"]) if "bad" in info else cli.open_any(paths[0])
-                volume, = volumes(disk, detect=False)
-                volume.encryption = encryption_left(volume.fh)
-                key = volcases.PASS if name in ("plain", "key 0") else "another 2"
-                unlock(volume, {"passphrase": key})
-                fh, said = volume.fh, [volume.description] if any(
-                    word in volume.description for word in ("header", "could be read")) else []
-            else:
-                fh = cli.open_any(f"md:{given}" if layer == "md" else f"vg:{given}#{name}")
-                said = fh.said
-        except (SystemExit, Exception) as exc:
-            text = f"{exc}"[:400].replace(str(report.folder), "")
-            report.add("REFUSED" if name in made else "ok", name, text if name in made else f"neither opens it: {text}")
-            continue
-        size = getattr(fh, "size", 0) or 0
-        want = (report.folder / made[name]["file"]).read_bytes() if name in made else b""
-        errors = set(info["errors"][name]) if name in made else set()
-        count = collections.Counter()
-        for at in range(0, max(size, len(want)), 4096):
+        ways = [("", lambda: damaged_source(layer, info, name, paths, given))]
+        if layer not in ("luks", "md"):
+            if len(chosen) > 1:
+                back = "+".join(reversed(chosen))
+                ways.append((" (other order)", lambda: damaged_source(layer, info, name, paths, back)))
+            ways += [(f" (listed on disk {n})", lambda path=path: damaged_listing(path, name))
+                     for n, path in enumerate(chosen) if n not in info.get("old", ())]   # an old text knows no better
+        for way, opening in ways:
             try:
-                fh.seek(at)
-                got = fh.read(4096)
-            except OSError:
-                got = None
-            if name not in made:
-                count["an error" if got is None else "read"] += 1
-            elif at in errors or got is None:
-                count["an error in both" if at in errors and got is None else
-                      "an error in Linux only" if at in errors else "an error in cdexp only"] += 1
-            else:
-                count["alike" if got == want[at:at + 4096] else "other bytes"] += 1
-        text = ", ".join(f"{n} blocks {what}" for what, n in count.items()) + f"; cdexp says: {'; '.join(said) or 'nothing'}"
-        alike = name in made and set(count) <= {"alike", "an error in both"}
-        report.add("ok" if alike else "WARNED" if said or set(count) <= {"alike", "an error in both", "an error",
-                                                                         "an error in cdexp only"} else "SILENT",
-                   name, ("" if name in made else "Linux does not start it: ") + text)
+                found = opening()
+            except (SystemExit, Exception) as exc:
+                report.checked += 1
+                text = f"{exc}"[:400].replace(str(report.folder), "")
+                report.add("REFUSED" if name in made else "ok", name + way,
+                           text if name in made else f"neither opens it: {text}")
+                continue
+            compare_blocks(report, name, way, *found, made.get(name), info)
+
+
+def damaged_source(layer: str, info: dict, name: str, paths: list[str], given: str) -> tuple:
+    """(stream, what is said of it) as `md:`, `vg:` or an unlocked volume."""
+    from cdexp import cli
+    from cdexp.disk import encryption_left, unlock, volumes
+
+    if layer != "luks":
+        fh = cli.open_any(f"md:{given}" if layer == "md" else f"vg:{given}#{name}")
+        return fh, fh.said
+    disk = Holed(paths[0], info["bad"]) if "bad" in info else cli.open_any(paths[0])
+    volume, = volumes(disk, detect=False)
+    volume.encryption = encryption_left(volume.fh)
+    unlock(volume, {"passphrase": volcases.PASS if name in ("plain", "key 0") else "another 2"})
+    return volume.fh, [volume.description] if any(
+        word in volume.description for word in ("header", "could be read")) else []
+
+
+def damaged_listing(path: str, name: str) -> tuple:
+    """The same for a volume as one disk's listing gives it."""
+    from cdexp import cli
+    from cdexp.disk import volumes
+
+    for vol in volumes(cli.open_any(path), detect=False):
+        if vol.label.split("@p")[0] == "lvm:" + name:
+            if not vol.size:
+                raise ValueError(vol.description)
+            return vol.fh, [vol.description] if "(" in vol.description else []
+    raise ValueError("not listed")
+
+
+def compare_blocks(report: Report, name: str, way: str, fh, said: list[str], volume: dict | None, info: dict) -> None:
+    report.checked += 1
+    size = getattr(fh, "size", 0) or 0
+    want = (report.folder / volume["file"]).read_bytes() if volume else b""
+    errors = set(info["errors"][name]) if volume else set()
+    count = collections.Counter()
+    for at in range(0, max(size, len(want)), 4096):
+        try:
+            fh.seek(at)
+            got = fh.read(4096)
+        except OSError:
+            got = None
+        if not volume:
+            count["an error" if got is None else "read"] += 1
+        elif at in errors or got is None:
+            count["an error in both" if at in errors and got is None else
+                  "an error in Linux only" if at in errors else "an error in cdexp only"] += 1
+        else:
+            count["alike" if got == want[at:at + 4096] else "other bytes"] += 1
+    text = ", ".join(f"{n} blocks {what}" for what, n in count.items()) + f"; cdexp says: {'; '.join(said) or 'nothing'}"
+    alike = volume and set(count) <= {"alike", "an error in both"}
+    report.add("ok" if alike else "WARNED" if said or set(count) <= {"alike", "an error in both", "an error",
+                                                                     "an error in cdexp only"} else "SILENT",
+               name + way, ("" if volume else "Linux does not start it: ") + text)
 
 
 def judge(job: tuple) -> tuple:
