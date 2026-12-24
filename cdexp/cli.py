@@ -6432,10 +6432,12 @@ def _emit(result, fmt: str, output: str | None = None) -> None:
         tty = getattr(sys.stdout, "isatty", lambda: False)()
         for chunk in result.render(fmt):
             sys.stdout.write(_terminal(chunk) if tty else chunk)
-    if result.account is not None:          # a format that needs no rows did not read them to their end
-        result.account.tell(result)
+    run, missing = getattr(result, "account", None), None
+    if run is not None and run.reads:       # a format that needs no rows did not read them to their end
+        run.tell(result)
+        missing = run.summary()
     if output:
-        write_provenance(Path(output), result.analysis, fmt, result.summary.get("source_failures"))
+        write_provenance(Path(output), result.analysis, fmt, missing)
     for note in result.notes:
         log(note)
 

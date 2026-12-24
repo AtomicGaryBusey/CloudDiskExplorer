@@ -238,8 +238,8 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
     err = capsys.readouterr().err
     assert "! /big.bin: HTTP 500" in err and "the partial copy was removed" in err
     assert "warning: 1 file(s) failed" in err
-    assert err.rstrip().endswith("read(s) from the disk's source failed after every retry: what they held is missing "
-                                 "from this output (the messages above name it); run it again")
+    assert err.rstrip().splitlines()[-1] == ("cdexp: warning: INCOMPLETE: 1 file was not read because the source did not "
+                                             "answer: /big.bin. Run it again")
     with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     # the manifest alone shows the export is incomplete: the failed file has a row, with no hash and no copy
