@@ -514,6 +514,11 @@ name each volume of the group as it is opened.
 LVM on a RAID array is opened through a saved name of the array: `cdexp add arr md:DISK1+DISK2`, then `vg:arr#VG/LV`.
 `cdexp info md:DISK1+DISK2` lists the group's volumes too, each opened with `-v lvm:VG/LV`.
 
+A whole disk that is a member of a Linux RAID (metadata 0.90 or 1.0, which is at the disk's end) can begin with the
+array's partition table, which looks like the disk's own. `info` then says on the first partition that the disk is a
+member and what the partitions are worth: in a mirror they hold what this disk last held, in the other levels only a
+part of their data, and the array is opened with `md:DISK1+DISK2+...`.
+
 #### Volume Shadow Copies
 
 `info` lists the shadow copies of each NTFS volume it can read (an encrypted volume needs a saved

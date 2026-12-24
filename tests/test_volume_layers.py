@@ -514,3 +514,41 @@ def test_a_physical_volume_on_a_whole_disk_lists_its_volumes(env):
     assert f"512 bytes at byte {text} (a damaged cluster)" in whole.description
     with pytest.raises(RemoteError):
         volumes(_damaged([path], {0: (text, text + 512)}, RemoteError("the disk's source answered 503"))(path))
+
+
+# ---------------------------------------------------------------- partitions on a disk that is an array's member
+
+def test_partitions_of_a_disk_that_is_a_member_are_said_to_be_the_arrays(env):
+    """Metadata 1.0 is at the member's end, so the array's partition table looks like the disk's own."""
+    import struct
+
+    path = members(env, "md-small-raid5-whole-1.0")[0]
+    listed = volumes(cli.open_any(path))
+    assert "the disk as a whole is a Linux MD RAID member, set" in listed[0].description
+    assert "is not their data, which is spread over the members: open the array with md:" in listed[0].description
+    assert not any("Linux MD RAID member" in v.description for v in listed[1:])
+    data = bytearray(Path(path).read_bytes())
+    at = (len(data) // 512 - 16) // 8 * 8 * 512
+    struct.pack_into("<I", data, at + 72, 1)        # the level: a mirror's halves hold the partitions whole
+    Path(path).write_bytes(data)
+    assert "as this disk last held them" in volumes(cli.open_any(path))[0].description
+    data[at:at + 4] = bytes(4)
+    Path(path).write_bytes(data)
+    assert "RAID" not in volumes(cli.open_any(path))[0].description
+
+
+def test_the_superblock_of_a_last_partition_is_not_taken_for_the_disks(env):
+    """Metadata 0.90 does not say where it belongs, and a partition that ends with the disk ends with it too."""
+    import struct
+
+    from cdexp import mdraid
+
+    size = 4 << 20
+    disk = bytearray(size)
+    struct.pack_into("<B3sB3sII", disk, 446, 0, b"\0\2\0", 0xFD, b"\xff" * 3, 128, size // 512 - 128)
+    disk[510:512] = b"\x55\xaa"
+    struct.pack_into("<4I", disk, size - 65536, 0xA92B4EFC, 0, 90, 0)
+    path = env / "last.img"
+    path.write_bytes(disk)
+    listed = volumes(cli.open_any(str(path)))
+    assert "the disk as a whole" not in listed[0].description and mdraid.is_md(listed[0].fh)

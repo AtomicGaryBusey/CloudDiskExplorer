@@ -947,6 +947,10 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         result.extend(_md_volumes(vol, SubFile(disk, part.offset, part.size)))
         result.extend(_ldm_volumes(vol, _type_text(part.type), SubFile(disk, 0, disk.size)))
 
+    if listed:
+        from .mdraid import table_note
+
+        result[0].description += table_note(SubFile(disk, 0, disk.size), [vol.fh for vol in result])
     if detect:
         for vol in result:
             _detect_listed(vol)

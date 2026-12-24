@@ -127,6 +127,27 @@ def describe_member(fh: BinaryIO) -> str:
     return f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; open the array with md:DISK1+...+DISK{disks})"
 
 
+def table_note(disk: BinaryIO, volumes: list) -> str:
+    """What to say of a disk's partitions (`volumes`) when the disk as a whole is a member of an array, "" otherwise.
+    With metadata 0.90 and 1.0, at the member's end, the array's own partition table is where a disk has one."""
+    if not is_md(disk):
+        return ""
+    if any(is_md(fh) for fh in volumes):    # 0.90 does not say where it belongs: a last partition's, at the disk's end
+        return ""
+    info = member_info(disk)
+    if info is None:
+        return " (the disk has the mark of a Linux MD RAID member, which could not be read)"
+    name, level, disks = info
+    if level == 1:
+        means = ("the table is most likely the array's, and these partitions its own as this disk last held them: the "
+                 "array went on without it if another member is newer; open it with md:DISK1+DISK2")
+    else:
+        means = ("the table is most likely the array's, and what these partitions show is not their data, which is "
+                 f"spread over the members: open the array with md:DISK1+...+DISK{disks}")
+    return (f" (the disk as a whole is a Linux MD RAID member, set {name!r}, "
+            f"{_LEVEL_NAMES.get(level, f'level {level}')}, {disks} members: {means})")
+
+
 def raid1_view(fh: BinaryIO):
     """(stream, size, set name, what is to be said) of the RAID1 array `fh` is a member of, read from this member
     alone, as ``md:DISK`` reads it; None for another level. An error says why it cannot be read from it. A volume
