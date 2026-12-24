@@ -3289,6 +3289,9 @@ to install or import:
   `md5deep`); `#` starts a comment. Text sets are loaded into memory, up to 20 million hashes (a note says when more
   are left out).
 
+A file that lies partly on sectors the image's acquisition could not read has no hashes, so it is in no set: its `note`
+says how many bytes and where (`--show all` lists it), and a note counts and names such files.
+
 Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA-256), in either case.
 
 ```
@@ -5412,7 +5415,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
 | `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr |
-| `not_whole` | Why the copy is not the whole file it was copied from; empty when nothing says so. Its hashes are then those of the part, or of the bytes there now, not of the original file. The reasons: the archive the file is in is cut short inside it (`cut short after N bytes: ...`); a deleted file's clusters are in use again, so its bytes are most likely a later file's; bytes of a deleted JFFS2 file are in no node left on the flash, and are zeros in the copy. `notes` says each too. Zeros of the file's own (a sparse file's holes, the bytes past its valid data length) are no reason, nor is a file copied as it is stored (EFS). Empty is not a proof: see the limits below |
+| `not_whole` | Why the copy is not the whole file it was copied from; empty when nothing says so. Its hashes are then those of the part, or of the bytes there now, not of the original file. The reasons: the archive the file is in is cut short inside it (`cut short after N bytes: ...`); a deleted file's clusters are in use again, so its bytes are most likely a later file's; bytes of a deleted JFFS2 file are in no node left on the flash, and are zeros in the copy; some of the file lies on sectors the image's acquisition could not read (`512 of its 5000 bytes lie on sectors the acquisition could not read, ...: file bytes 512-1023 at disk bytes ...`: up to eight places, then how many more). `notes` says each too. Zeros of the file's own (a sparse file's holes, the bytes past its valid data length) are no reason, nor is a file copied as it is stored (EFS). Empty is not a proof: see the limits below |
 
 Manifests written by earlier versions have no `notes`, `tool_version`, `sha384`, `clusters` or `not_whole` columns; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
@@ -5428,10 +5431,18 @@ A copy that is not the whole file still matches its hashes, so check `not_whole`
 `case report`, `seal verify`, the GUI's export message and the last line of `cp` and `collect` count these rows. In a
 manifest with no `not_whole` column (or a row an older build added to a newer one) they go by the words of `notes`:
 `CUT SHORT, not the whole file`, `... cluster(s) are in use again, so the copy most likely holds a later file's bytes`
-and `... bytes are in no node left`. Limits: a deleted file whose `clusters` is `unknown` may not be whole, and
-`case report` says so apart. Parts of the disk that the image itself does not hold (sectors an E01's acquisition could
-not read, an AFF image's missing pages, a floppy image's missing sectors) read as zeros, and no row says which files
-they are in: [info](#info) and the checks of the image list them.
+`... bytes are in no node left` and `... lie on sectors the acquisition could not read`. Limits: a deleted file whose `clusters` is `unknown` may not be whole, and
+`case report` says so apart.
+
+**Sectors nobody read.** An acquisition that met a bad sector put something in its place, mostly zeros, and an E01
+records which sectors those are ([info](#info) lists them). Each file is held against that record by where its data
+lies on the disk, so a copy, [hashset](#hashset) and `diff --hash` say when some of a file's bytes are not the
+evidence's. AFF images (pages missing) and AFF4 images (unreadable data) keep such a record too. Not known, so not
+said: the place of a file on a volume that is not one range of the disk (LVM, RAID, a storage space, a shadow copy),
+of one its file system stores compressed or packed with others (NTFS deduplication, SquashFS, most of btrfs, EROFS, F2FS and ReiserFS), and a
+file's own record (its MFT record, inode or FAT chain) on such a sector. A floppy image's missing sectors read as
+zeros and are only counted ([info](#info)). The parts an Apple disk image (UDIF) skips read as zeros as well, and no file is marked for them: hdiutil skips
+the volume's free space that way, so skipped is not unread.
 
 On Windows, copies whose paths reach 240 characters or more are written through extended-length paths (`\\?\C:\...`),
 so a deep case folder works without the LongPathsEnabled setting. The `output` column keeps the ordinary path; to
@@ -7076,7 +7087,7 @@ counts the entries (`not_compared` and `unread_directories` in the JSON summary)
 | `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |
 | `--older-first-likely` | As `--older-first`, and also when only the sides' own file times say B is likely the earlier (`sides_order`'s `likely_older`, an inference): the summary's `swapped_on` and a note say so |
 | `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |
-| `--only CHANGE` | Show only `added`, `removed`, `modified`, `moved` or `deleted`. Can be repeated. |
+| `--only CHANGE` | Show only `added`, `removed`, `modified`, `moved`, `deleted` or `undetermined`. Can be repeated. |
 | `--json` | Print a JSON list of `{change, path, kind, size, detail}` (and `from` for a move) instead |
 
 Entries are matched by path (ignoring case when both volumes are NTFS, FAT or exFAT). When several entries share a
@@ -7088,7 +7099,11 @@ differ (SHA-256)`): a file rewritten with the same size and a forged timestamp s
 With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
 `same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
 sizes already say they differ), `unreadable on side A` (`B`, `both sides`), or `cut short on side A` (`B`, `both
-sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole. Without
+sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole, or
+`cannot be told: 512 bytes on side A lie on sectors the acquisition could not read` (or side B, or both): what the
+image has there is not the evidence's, so equal hashes would not make the files the same, nor other ones different.
+Such a pair with nothing else to tell it apart is **undetermined** (`?`), neither modified nor left out, and
+`summary.never_read` counts the files (see [The manifest](#the-manifest)). Without
 `--hash` too, a file cut short on one side only (or not at the same place on both) is **modified**, with that detail,
 though its size and time are those the archive records for the whole; a file moved by its contents is
 `same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents

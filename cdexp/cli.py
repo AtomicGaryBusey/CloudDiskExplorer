@@ -7975,7 +7975,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="compare from this folder of volume a (a Time Machine backup's own dated folder is found "
                         "by itself; e.g. /2026-10-20-165427.backup/Data against a Mac's live Data volume)")
     p.add_argument("--root-b", metavar="FOLDER", help="compare from this folder of volume b")
-    p.add_argument("--only", action="append", choices=["added", "removed", "modified", "moved", "deleted"])
+    p.add_argument("--only", action="append", choices=["added", "removed", "modified", "moved", "deleted", "undetermined"])
     p.add_argument("--under", metavar="PATH", help="only entries inside this folder (relative to the folders compared)")
     p.add_argument("--exclude", action="append", metavar="PATTERN",
                    help="leave out entries whose whole path matches (* and ?; repeatable), as find's --exclude")

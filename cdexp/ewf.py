@@ -453,7 +453,7 @@ class EwfDisk(io.RawIOBase):
                 elif kind in ("table", "table2"):
                     pending.append((kind, section))
                 elif kind == "error2":
-                    errors = _error2(fh, section)
+                    errors = sorted({*errors, *_error2(fh, section)})     # a set can have one in several segments
                 elif kind == "ltree" and magic == LOGICAL:
                     if ltree is not None:
                         raise EwfError("the L01 has two ltree sections")

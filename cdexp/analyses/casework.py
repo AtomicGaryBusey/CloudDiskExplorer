@@ -12,6 +12,7 @@ import collections
 import json
 import time
 from ..bounded import Capped
+from .. import neverread
 from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_judged, diff_order, seconds_with_fraction, select_collect)
 
 MAX_ACCESSED_NAMED = 20     # files whose accessed time alone changed that diff's summary names, the first by path
@@ -403,6 +404,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     from .. import files
 
     cut_rows: set = set()       # id() of each row whose contents end where its archive is cut short (digest)
+    never_read: dict = {}       # id() of each row partly on sectors its image's acquisition could not read -> how much
     archives = "archive" in (a.volume.fs_type, b.volume.fs_type)
 
     def digest(session, row) -> str | None:
@@ -411,6 +413,10 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
         found = hashlib.sha256()
         try:
+            gap = neverread.of_file(session.volume, session.disk, row)
+            if gap is not None:
+                never_read[id(row)] = gap.bytes
+                return None
             for data in files.stream(session.volume, session.disk, row):
                 found.update(data)
                 progress["hashed"] += len(data)
@@ -424,7 +430,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     def not_read(before, first, after, second) -> str:
         """Why two files' contents were not compared: `first` and `second` are their digests, None for what could
-        not be read, or is cut short: what there is of a file is never compared as if it were the whole."""
+        not be read, or is cut short: what there is of a file is never compared as if it were the whole. The bytes an
+        image has for sectors its acquisition could not read are nobody's: two files that have them, alike or not, are
+        not known to be the same or to differ."""
+        lost = [(side, never_read[id(row)]) for side, row in (("A", before), ("B", after)) if id(row) in never_read]
+        if lost:
+            return "cannot be told: " + " and ".join(f"{n} bytes on side {side}" for side, n in lost) + \
+                " lie on sectors the acquisition could not read"
         why = [None if mine is not None else "cut short" if id(row) in cut_rows else "unreadable"
                for row, mine in ((before, first), (after, second))]
         if why[0] == why[1]:
@@ -538,7 +550,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             elif before["deleted"] and not after["deleted"]:
                 changes.append(("added", after, "; ".join(filter(None, ["a deleted entry of this path in A", note]))))
             elif before["kind"] != "dir" or after["kind"] != "dir":
-                what = []
+                what, told = [], False
                 if before["kind"] != after["kind"]:
                     what.append(f"kind {before['kind']} -> {after['kind']}")
                 if before["size"] != after["size"]:
@@ -565,8 +577,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     first, second = digest(a, before), digest(b, after)
                     if first is None or second is None:
                         hashed[id(after)] = said = not_read(before, first, after, second)
-                        what.append(f"contents not compared: {said}" if "cut short" in said else
-                                    f"contents not readable{said.removeprefix('unreadable')}")
+                        if said.startswith("cannot be told"):
+                            told = not what         # all else is the same: neither "modified" nor left out
+                            what.append(f"whether the contents are the same {said}")
+                        else:
+                            what.append(f"contents not compared: {said}" if "cut short" in said else
+                                        f"contents not readable{said.removeprefix('unreadable')}")
                     elif first != second:
                         what.append("contents differ (SHA-256)")
                         hashed[id(after)] = "differs"
@@ -599,7 +615,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     else:
                         what.append("a disk image: its contents are compared below, as IMAGE#PATH")
                 if what:
-                    changes.append(("modified", after, "; ".join(what + ([note] if note else []))))
+                    changes.append(("undetermined" if told else "modified", after,
+                                    "; ".join(what + ([note] if note else []))))
                     in_a[id(after)] = before        # its row in A, for modified_a
 
     # Files that left one path and appeared at another: the same record (where record numbers survive), or the same
@@ -687,7 +704,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 # so "the same before and after the move" had to be shown another way). Its clusters may have been
                 # reused since, so a difference says that, not that the file changed
                 old_entry = moved_digest(b, gone[1])
-                if old_entry is None and same_clusters(b, gone[1], arrived[1]):
+                if id(gone[1]) in never_read or id(arrived[1]) in never_read:
+                    hashed[id(arrived[1])] = ("not on side A: made after A; whether it is the same as its old deleted "
+                                              "entry in B cannot be told: partly on sectors the acquisition could not "
+                                              "read")
+                elif old_entry is None and same_clusters(b, gone[1], arrived[1]):
                     # its clusters are in use again, held by the moved file: the two entries name one first cluster
                     # and size, as a move leaves them (the MCP server's round r1221: "unreadable", though the old
                     # entry's clusters were the new file's). Said as what the entries name: directory entries are
@@ -772,7 +793,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         rows += _diff_into_images(a, b, images, opts, inside, log)
     counts = {c: sum(1 for x in rows if x["change"] == c) for c in DIFF_CHANGES}
     by_folder = _diff_by_folder(rows, roots, case_insensitive, getattr(opts, "folder_depth", None) or DIFF_FOLDER_DEPTH)
-    marks = {"added": "+", "removed": "-", "modified": "M", "moved": "R", "deleted": "D"}
+    marks = {"added": "+", "removed": "-", "modified": "M", "moved": "R", "deleted": "D", "undetermined": "?"}
 
     def as_text(rows, _summary):
         for row in rows:
@@ -865,6 +886,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                             f"Mac mounted this volume between the sides (listed as noise; the fsevents analysis reads "
                             f"what it recorded)")
     result.notes.extend(nothing_under())
+    if never_read:
+        result.summary["never_read"] = len(never_read)
+        result.notes.append(f"{len(never_read)} file(s) not hashed: they lie partly on sectors the image's acquisition "
+                            f"could not read, so whether their contents are the same cannot be told (change "
+                            f"undetermined where nothing else of the file differs)")
     if unread:
         result.summary["not_compared"] = not_compared
         result.summary["unread_directories"] = {p: sides for p, sides in sorted(unread.items())}
@@ -1125,6 +1151,7 @@ def run_hashset(session, opts, log) -> Result:
     log(f"hashing {len(entries)} file(s), {total} bytes, against {len(sets)} hash set(s)")
     hashed: list[dict] = []
     cut: list[str] = []             # files not hashed because their archive is cut short inside them
+    never_read: list[str] = []      # and because they are partly on sectors the acquisition could not read
     done = 0
     for n, row in enumerate(entries, 1):
         item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
@@ -1135,6 +1162,9 @@ def run_hashset(session, opts, log) -> Result:
         else:
             digests = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384())
             try:
+                gap = neverread.of_file(session.volume, session.disk, row)
+                if gap is not None:         # what the image has there is nobody's: a hash of it is not the file's
+                    raise files.NeverRead(gap.said())
                 for chunk in files.stream(session.volume, session.disk, row):
                     for digest in digests:
                         digest.update(chunk)
@@ -1154,6 +1184,9 @@ def run_hashset(session, opts, log) -> Result:
             except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
                 item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
                 cut.append(row["path"])
+            except files.NeverRead as exc:
+                item["note"] = f"not hashed: {exc}"
+                never_read.append(row["path"])
             except Exception as exc:
                 item["note"] = f"not read: {_cli._printable(str(exc))[:200]}"
         hashed.append(item)
@@ -1212,6 +1245,12 @@ def run_hashset(session, opts, log) -> Result:
             result.notes.append(f"{len(cut)} file(s) not hashed, so in no set: cut short, not the whole file, as their "
                                 f"archive ends inside them: " + ", ".join(_cli._printable(p) for p in cut[:MAX_CUT_NAMED])
                                 + (f", and {len(cut) - MAX_CUT_NAMED} more" if len(cut) > MAX_CUT_NAMED else ""))
+        if never_read:
+            result.notes.append(f"{len(never_read)} file(s) not hashed, so in no set: they lie partly on sectors the "
+                                f"image's acquisition could not read: "
+                                + ", ".join(_cli._printable(p) for p in never_read[:MAX_CUT_NAMED])
+                                + (f", and {len(never_read) - MAX_CUT_NAMED} more" if len(never_read) > MAX_CUT_NAMED
+                                   else ""))
         result.notes.extend(notes)
 
     result.rows = rows()
