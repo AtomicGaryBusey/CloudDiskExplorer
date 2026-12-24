@@ -58,7 +58,12 @@ Where an older one is installed all the same, `md:`, `vg:` and LUKS refuse and `
   disks, and metadata 1.0 on a disk of any size open. A damaged or cut-short member is named, and what is missing is an
   error.
 - **Fixed:** LUKS volumes that refused the right passphrase open (another cipher in the key slots, 192-bit CBC keys,
-  more hashes, an unbound key slot). Of the two LUKS2 headers, the one cryptsetup would use is used.
+  more hashes, an unbound key slot). Of the two LUKS2 headers, the one cryptsetup would use is used, and a volume that
+  has lost one of them is recognized and opens.
+- **Fixed, can hide evidence:** LVM on a whole disk with no partition table, or directly on an array opened with `md:`,
+  is listed. `info` and `unlock` name the LVM volumes inside a LUKS volume whose key is saved, and how each opens.
+- **Fixed:** partitions listed on a disk that is itself a RAID member (metadata 0.90 or 1.0) are said to be the array's.
+- **Fixed:** when a remote disk's server does not answer while a key is tried, that is what is said, not a wrong key.
 
 ### Indexes made by an earlier version (2026-12-23)
 

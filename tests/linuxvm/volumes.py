@@ -251,7 +251,7 @@ def compare_md(report: Report, case: dict, paths: list[str]) -> None:
 
 def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
     from cdexp import cli
-    from cdexp.disk import volumes
+    from cdexp.disk import _whole_disk_lvm, volumes
 
     folder, name = report.folder, case["case"]
     lvs = [v for v in case["volumes"]]
@@ -265,6 +265,7 @@ def compare_lvm(report: Report, case: dict, paths: list[str]) -> None:
             if case["info"].get("key") and detect_encryption(vol.fh) == "luks":
                 unlocked(vol, case["info"]["key"])
                 vol.description += " unlocked"
+                listed += [(n, inside) for inside in _whole_disk_lvm(vol)]      # what `info` names, its key saved
             listed.append((n, vol))
     for v in lvs:
         found = [(n, vol) for n, vol in listed if vol.label.split("@p")[0].endswith("lvm:" + v["name"])

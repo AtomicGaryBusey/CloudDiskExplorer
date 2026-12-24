@@ -37,7 +37,7 @@ and an order.
 ## Volume layers against Linux: what still differs (2026-12-23)
 
 From comparing with Linux 6.8 (`tests/linuxvm/volumes.py`, 408 cases). Ten comparisons still give other bytes than
-Linux, each with a warning, and nine volumes are not listed:
+Linux, each with a warning, and one volume is not listed:
 
 - [ ] Warned (2): a RAID5 with a write journal in write-back mode (`md-journal-writeback`): the journal is not replayed,
   so what was only in it is missing.
@@ -45,19 +45,7 @@ Linux, each with a warning, and nine volumes are not listed:
   current array has newer data. To say more, the other members are needed.
 - [ ] Warned (2): the same for an LVM raid1 volume, listed from the disk of its stale image (`lvm-raid1-stale-leg`,
   `lvm-small-raid1-stale`). `vg:` with both disks reads it right.
-- [ ] Not listed (2): a group on a whole disk with no partition table (`lvm-whole-disk`). `vg:DISK#VG/LV` opens it.
-- [ ] Not listed (2): LVM directly on an md RAID5 (`stack-lvm-on-md5`): nothing opens it yet.
-- [ ] Not listed (2): LVM inside LUKS (`stack-lvm-on-luks`). `vg:DISK#VG/LV` opens it once the key is saved; `info` does
-  not say so.
-- [ ] Not listed (2): LVM on LUKS on an md RAID5 (`stack-lvm-on-luks-on-md5`): nothing opens it yet.
 - [ ] Not listed (1): an md array whose members are logical volumes (`stack-md-on-lvm`).
-
-Found on the way:
-
-- [ ] LUKS2 whose first header lost its magic is not seen as LUKS, and one whose second copy is wiped is refused though
-  the first is whole (`disk.detect_encryption`, `check_luks_header`).
-- [ ] An md member with metadata 0.90 or 1.0 on a whole disk: the array's partitions are listed as the disk's own, with
-  no word that it is a member.
 
 ## The engineering review's lows (Antigravity review of 2026-12-15; filed 2026-12-16)
 
