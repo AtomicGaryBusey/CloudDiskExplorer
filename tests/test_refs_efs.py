@@ -170,3 +170,41 @@ def test_a_real_logonly_folder_keeps_its_name_and_its_files_open(monkeypatch):
     with pytest.raises(Exception) as other:                  # a real file under a real /$LogOnly: not refused so
         files.open_entry(volume, {"path": "/$LogOnly/real.txt", "ref": 123, "kind": "file"})
     assert "metadata log" not in str(other.value)
+
+
+def test_files_deleted_within_the_log_are_listed_once_each(monkeypatch):
+    """ReFS: a file the metadata log deletes was only in `mlog`; it is in the index now, under /$LogOnly at the
+    logged path, deleted, with its creation's times and size, one row per file (a name deleted and made again is
+    two files). Not listed: a name removed while its file keeps another, a file the index has already (here node
+    slack's), and none past the bound, which is said."""
+    import types as _types
+
+    from cdexp import files, index as index_mod
+    from cdexp.refs.mlog import Event
+
+    def ev(lsn, action, path, fid=None, size=None, checkpoint=True):
+        return Event(lsn, action, path, None, fid, False, (116444736000000000 + lsn,) * 4, in_checkpoint=checkpoint,
+                     size=size)
+
+    events = [ev(1, "create", "/r.bin", (0x700, 1), 9000), ev(2, "delete", "/r.bin"),
+              ev(3, "create", "/r.bin", (0x700, 2), 4000, checkpoint=False),      # live, only in the log
+              ev(4, "create", "/slack.bin", (0x700, 3), 5), ev(5, "delete", "/slack.bin"),
+              ev(6, "create", "/link.bin", (0x700, 4), 6), ev(7, "name removed", "/link.bin"),
+              ev(8, "delete", "/older.bin"),                                       # its creation is not in the log
+              ev(9, "delete", "/link.bin")]                  # another file of that name, made before the log
+    monkeypatch.setattr("cdexp.refs.mlog.timeline", lambda fs, paths: events)
+    rows = [("/", None, "", "dir"), ("/slack.bin", "/", "slack.bin", "file", 5, 0x700 << 32 | 3, 1)]
+    said = []
+    assert index_mod._refs_log_only(object(), {}, rows, lambda t: t, said.append) == 4
+    listed = sorted((r[0], r[4], r[6], r[7]) for r in rows[2:] if r[0] != "/$LogOnly")
+    assert listed == [("/$LogOnly/link.bin", None, 1, None), ("/$LogOnly/older.bin", None, 1, None),
+                      ("/$LogOnly/r.bin", 4000, 0, 116444736000000003),
+                      ("/$LogOnly/r.bin", 9000, 1, 116444736000000001)]
+    volume = _types.SimpleNamespace(fs_type="refs", fs=None)
+    with pytest.raises(files.ContentsUnavailable, match="deleted, and known only from ReFS's metadata log"):
+        files.open_entry(volume, {"path": "/$LogOnly/r.bin", "ref": None, "kind": "file", "deleted": 1})
+    monkeypatch.setattr(index_mod, "MAX_LOG_DELETED", 1)
+    rows = [("/", None, "", "dir")]
+    said.clear()
+    index_mod._refs_log_only(object(), {}, rows, lambda t: t, said.append)
+    assert sum(r[6] == 1 for r in rows if len(r) > 6) == 1 and any("more than 1 files deleted" in m for m in said)

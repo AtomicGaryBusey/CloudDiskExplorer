@@ -144,6 +144,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     fs = volume.fs
     # A name only in the metadata log: the one kind of ReFS file the index has with no file ID (the commit security
     # review: a path prefix alone would also refuse a real folder of that name)
+    if (volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir" and "deleted" in entry.keys()
+            and entry["deleted"]):
+        raise ContentsUnavailable("deleted, and known only from ReFS's metadata log: the log holds its name, times and "
+                                  "size, not its data")
     if volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir":
         raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
                                   "Windows would replay it at its next mount): the log holds its name, times and size, "

@@ -101,6 +101,10 @@ BTRFS_READER = "1"
 # ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
 # its note (they were left out)
 FOLDER_READER = "1"
+# ReFS volumes indexed by this version of _build_refs. 1: files deleted within the metadata log listed under
+# /$LogOnly, deleted, one row per file
+REFS_READER = "1"
+MAX_LOG_DELETED = 100_000            # files deleted within the metadata log listed in the index (a crafted log is long)
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf", *FOLDER_READ)   # readers whose entries' notes are indexed (`recovery_note`)
@@ -285,6 +289,8 @@ class Index:
             return False   # times before 1970 read 2^64 s late: built again (Btrfs volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
+        if meta.get("fs_type") == "refs" and meta.get("refs_reader") != REFS_READER:
+            return False   # files deleted within the log not listed: built again (ReFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
             return False   # names beside a damaged one not listed: built again (these volumes only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
@@ -493,6 +499,7 @@ class Index:
         info["qnx_reader"] = QNX_READER
         info["unix_reader"] = UNIX_READER
         info["btrfs_reader"] = BTRFS_READER
+        info["refs_reader"] = REFS_READER
         info["folder_reader"] = FOLDER_READER
         info["built_at"] = str(int(time.time()))
         from . import build
@@ -1393,7 +1400,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                      RefsFS.pack_id(e.file_id), 1, ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed),
                      None, None, None, None, e.attributes))
         deleted += 1
-    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log)
+    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log, index)
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
@@ -1409,7 +1416,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                                                 "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)}))
 
 
-def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
+def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log, index=None) -> int:
     """ReFS: names only in the metadata log (logged after the checkpoint the tree is read from: Windows would replay
     them at its next mount), listed under LOG_ONLY_DIR at the paths the log gives, with the times and (3.14) size it
     logs (on 3.14 the latest it logs: a file written after its creation has its new times, as Windows shows them). The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
@@ -1417,11 +1424,12 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
     from .refs.mlog import timeline
 
     try:
-        events = [e for e in timeline(fs, {oid: "" if path == "/" else path for oid, path in dir_paths.items()})
-                  if not e.in_checkpoint]
+        logged = timeline(fs, {oid: "" if path == "/" else path for oid, path in dir_paths.items()})
     except (RefsError, ValueError, IndexError, struct.error) as exc:
         log(f"  the metadata log is unreadable, so names only in it are not listed: {exc}")
         return 0
+    events = [e for e in logged if not e.in_checkpoint]
+    gone = _log_deleted(logged, rows, log, index)
     present: dict[str, object] = {}           # path -> its latest event, after the log's creates, moves and deletes
     for e in events:
         if e.action in ("create", "hard link"):
@@ -1431,7 +1439,7 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
             present[e.path] = e if before is None else replace(before, path=e.path, action=e.action)
         elif e.action in ("delete", "name removed"):
             present.pop(e.path, None)
-    if not present:
+    if not present and not gone:
         return 0
     # A real folder of that name at the root keeps it (the commit security review); the log's names go beside it
     taken = {r[0] for r in rows if r[1] == "/"}
@@ -1461,8 +1469,59 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log) -> int:
                      0 if e.is_dir else (e.size or 0), None, 0, times[0], times[1], times[2], times[3], None, None,
                      None))
         made.add(here)
-    log(f"  {len(present)} name(s) only in the metadata log (logged after the checkpoint), under {top}")
-    return len(present)
+    for path, e in gone:                        # deleted: beside a live name of the same path, if there is one
+        here = top + (path if path.startswith("/") else "/" + path)
+        parent = here.rsplit("/", 1)[0]
+        stack = []
+        while parent not in made:
+            stack.append(parent)
+            parent = parent.rsplit("/", 1)[0]
+        for folder in reversed(stack):
+            rows.append((folder, folder.rsplit("/", 1)[0], folder.rsplit("/", 1)[1], "dir", 0, None, 0, None, None,
+                         None, None, None, None, None))
+            made.add(folder)
+        times = [ns(t) for t in (e.latest_times or e.times or (None, None, None, None))]
+        rows.append((here, parent, here.rsplit("/", 1)[1], "dir" if e.is_dir else "file",
+                     0 if e.is_dir else e.size, None, 1, times[0], times[1], times[2], times[3], None, None, None))
+    if present:
+        log(f"  {len(present)} name(s) only in the metadata log (logged after the checkpoint), under {top}")
+    if gone:
+        log(f"  {len(gone)} file(s) and folder(s) deleted within the metadata log, under {top}, deleted")
+    return len(present) + len(gone)
+
+
+def _log_deleted(logged: list, rows: list, log, index=None) -> list:
+    """ReFS: each file and folder the metadata log deletes, once per file (a name deleted and made again is two),
+    with what the log gives of it (its creation's times and size, where the log still holds its creation): (path,
+    event). Not one whose name was removed while the file keeps another, nor one renamed or replaced; not one the
+    index lists already, live or deleted (node slack keeps more of it: its data's place)."""
+    from .refs.fs import RefsFS
+
+    listed_ids = {r[5] for r in rows if len(r) > 5 and r[5] is not None}   # the rows not yet written, and those
+    deleted_paths = {r[0] for r in rows if len(r) > 6 and r[6]}             # written (below)
+    if index is not None:
+        listed_ids.update(ref for (ref,) in index.db.execute("SELECT ref FROM entries WHERE ref IS NOT NULL"))
+        deleted_paths.update(path for (path,) in index.db.execute("SELECT path FROM entries WHERE deleted = 1"))
+    lives: dict[str, object] = {}               # path -> the event that brought its present file there
+    out = []
+    for e in logged:
+        if e.action in ("create", "hard link"):
+            lives[e.path] = e
+        elif e.action in ("rename", "move") and e.old_path is not None:
+            before = lives.pop(e.old_path, None)
+            lives[e.path] = e if before is None else replace(before, path=e.path)
+        elif e.action == "name removed":
+            lives.pop(e.path, None)
+        elif e.action == "delete":
+            life = lives.pop(e.path, None) or replace(e, times=None, size=None, latest_times=None)
+            fid = life.file_id
+            if fid is not None and RefsFS.pack_id(fid) in listed_ids or fid is None and e.path in deleted_paths:
+                continue
+            if len(out) >= MAX_LOG_DELETED:
+                log(f"  more than {MAX_LOG_DELETED} files deleted within the metadata log: the first are listed")
+                break
+            out.append((e.path, replace(life, is_dir=e.is_dir or life.is_dir)))
+    return out
 
 
 def value_text(value: bytes, limit: int = 4096) -> str:
