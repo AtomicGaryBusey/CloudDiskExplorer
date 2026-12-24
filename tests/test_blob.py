@@ -203,7 +203,7 @@ def test_a_lasting_failure_is_reported_after_the_retries(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
-    assert len(gets) == blob.RETRIES
+    assert len(gets) == 1 + blob.RETRIES        # with what is read ahead, once; then the page alone
     # a server answering with errors is given about 40 s (archive.org's 500s outlasted the 7.5 s of before), and
     # the failure is counted, so a job that read past it says so
     assert waits == list(blob.STATUS_WAITS) and sum(waits) > 30

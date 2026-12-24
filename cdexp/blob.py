@@ -108,10 +108,10 @@ class _Failures:
                                              "length": byte_range[1] - byte_range[0] + 1 if byte_range else None})
 
     @contextlib.contextmanager
-    def apart(self):
+    def apart(self, once: bool = False):
         """For requests whose failure loses nothing (a read made ahead of the one that counts, a question whether the
-        source is there): counted nowhere, and never waited out."""
-        token = _JOB_FAILURES.set({"apart": True, "recovered": 0})
+        source is there): counted nowhere, and never waited out. `once`: nor tried again."""
+        token = _JOB_FAILURES.set({"apart": True, "recovered": 0, "once": once})
         try:
             with account.use(None):
                 yield
@@ -1039,10 +1039,12 @@ class RemoteDisk(io.RawIOBase):
             headers["If-Unmodified-Since"] = self.unmodified_since
         last_error = None
         tried = 0
+        mine = _JOB_FAILURES.get()
+        most = 1 if mine is not None and mine.get("once") else RETRIES
         target = where(url or self.url)
         query = urlsplit(url or self.url).query
         path = urlsplit(url or self.url).path
-        for attempt in range(RETRIES):
+        for attempt in range(most):
             start = time.perf_counter()
             status = None
             wait = 0.5 * 2**attempt
@@ -1057,7 +1059,9 @@ class RemoteDisk(io.RawIOBase):
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
                 response = self._session.request(method, url or self.url, headers=headers, timeout=timeout)
                 status = response.status_code
-                if status in RETRY_STATUS and attempt < RETRIES - 1:
+                if status == 429 or "Retry-After" in response.headers:
+                    most = RETRIES          # too many requests: that is no answer about the place, and to be waited for
+                if status in RETRY_STATUS and attempt < most - 1:
                     last_error = f"HTTP {status}"
                     wait = STATUS_WAITS[min(attempt, len(STATUS_WAITS) - 1)]
                     after = response.headers.get("Retry-After", "")
@@ -1112,7 +1116,7 @@ class RemoteDisk(io.RawIOBase):
                     if secret:
                         for form in {secret, unquote(secret), requests.utils.requote_uri(secret)}:
                             last_error = last_error.replace(form, "<redacted>")
-                if attempt == RETRIES - 1:
+                if attempt == most - 1:
                     if final:
                         FAILED_REQUESTS.add(target, byte_range)
                     error = _remote_error(f"request to {SOURCE} failed: {last_error}", target)
@@ -1351,6 +1355,14 @@ class RemoteDisk(io.RawIOBase):
                 if self.has_page(nxt):
                     break
                 wanted.append(nxt)
+            mine = _JOB_FAILURES.get()
+            if len(wanted) > 1 and not (mine and mine.get("budget") is not None):      # (one more request could pass it)
+                # What comes along is a favour: a place in it that the source does not give would take this page, which
+                # may be good, with it. So it is asked for once, and if that fails this page alone, with every retry
+                with FAILED_REQUESTS.apart(once=True), contextlib.suppress(RemoteError):
+                    self._ensure(wanted)
+                    continue
+                wanted = [page]
             self._ensure(wanted)
         raise RemoteError(f"page {page} could not be read")
 

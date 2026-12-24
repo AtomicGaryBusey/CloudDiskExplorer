@@ -121,7 +121,7 @@ def test_a_source_that_is_gone_ends_the_run_and_the_rows_before_are_kept(source,
     notes = [line for line in err.splitlines() if "INCOMPLETE: " in line]
     assert len(notes) == 2 and all("The source is gone" in line for line in notes)      # the note, and the last line
     failed = [asked for asked in source.asked if asked[0] > source.at["f3.txt"] - 4096]
-    assert len(set(failed)) == 1                    # one place was asked for in vain, and then only the earlier one
+    assert len({first for first, _ in failed}) == 1     # one place was asked for in vain, and then only the earlier one
 
 
 def test_a_run_goes_on_past_bad_places(source, capsys):
@@ -592,3 +592,17 @@ def test_a_bad_place_among_what_is_fetched_ahead_costs_nothing(source):
     assert far.read(8) == b"needle 5"
     with blob.FAILED_REQUESTS.apart(), pytest.raises(blob.RemoteError):      # for a caller that says so (cp)
         far.prefetch_ranges([(source.at["f1.txt"], FILE)])
+
+
+def test_a_bad_place_read_ahead_does_not_take_the_page_before_it(source):
+    """A read asks for up to 1 MiB: the 503 for one place in it was the answer for every page of it."""
+    far = blob.RemoteDisk(source.url, page=65536, readahead=1 << 20, memory_pages=64)
+    start = 4 * 65536
+    source.bad, source.asked[:] = [(start + 5 * 65536, start + 5 * 65536 + 512)], []
+    far.seek(start)
+    assert far.read(5 * 65536) == source.data[start:start + 5 * 65536]
+    assert len(source.asked) <= 2 * 5                   # once with what follows, once alone, for each page
+    source.asked.clear()
+    with pytest.raises(blob.RemoteError):
+        far.read(1)
+    assert len(source.asked) == 1 + blob.RETRIES        # one more request than before, and no wait for it
