@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli
+from cdexp.disk import volumes
 from cdexp.lvmvg import is_pv
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -100,12 +101,12 @@ def test_closing_a_logical_volume_closes_its_member_disks():
     assert all(member.closed for member in members)
 
 
-def test_a_volume_group_inside_luks_is_opened_with_the_saved_key(env):
+def _group_inside_luks(env) -> Path:
     """What the installers of Debian, Ubuntu and Fedora make of an encrypted disk. The LUKS header is the one of the
     fixture luks2-small (aes-cbc-plain64be, 192 bits), its data here a physical volume of lvm-small-thin."""
     from Crypto.Cipher import AES
     from dissect.fve.luks import LUKS
-    from test_volume_layers import LINUX, digest, linux, members
+    from test_volume_layers import members
 
     from cdexp import luksfix
 
@@ -119,7 +120,13 @@ def test_a_volume_group_inside_luks_is_opened_with_the_saved_key(env):
     disk = env / "locked.img"
     disk.write_bytes(head + b"".join(AES.new(key, AES.MODE_CBC, iv=n.to_bytes(16, "big")).encrypt(
         plain[n * 512:n * 512 + 512]) for n in range(len(plain) // 512)))
+    return disk
 
+
+def test_a_volume_group_inside_luks_is_opened_with_the_saved_key(env):
+    from test_volume_layers import LINUX, digest, linux
+
+    disk = _group_inside_luks(env)
     names = [volume["name"] for volume in LINUX["lvm-small-thin"]["volumes"]]
     with pytest.raises(SystemExit, match="is LUKS: no key is saved"):
         cli.open_any(f"vg:{disk}#{names[0]}")
@@ -129,3 +136,48 @@ def test_a_volume_group_inside_luks_is_opened_with_the_saved_key(env):
     cli.save_key(str(disk), "0", {"passphrase": "wrong"})
     with pytest.raises(SystemExit, match="could not unlock"):
         cli.open_any(f"vg:{disk}#{names[0]}")
+
+
+def test_info_and_unlock_say_how_the_volumes_inside_luks_open(env, capsys):
+    """`info` showed "luks" and an empty file system, and nothing of the group inside."""
+    from test_volume_layers import LINUX, digest, linux
+
+    disk = _group_inside_luks(env)
+    cli.main(["info", str(disk)])
+    assert "vg:" not in capsys.readouterr().out         # locked: nothing is known of what it holds
+    cli.main(["unlock", str(disk), "-v", "0", "--passphrase", "correct horse 1"])
+    unlocked = capsys.readouterr()
+    cli.main(["info", str(disk)])
+    shown = capsys.readouterr().out
+    for n, volume in enumerate(LINUX["lvm-small-thin"]["volumes"]):
+        source = f"vg:{disk}#{volume['name']}"
+        assert source in shown and source in unlocked.out + unlocked.err
+        assert digest(cli.open_any(source)) == linux("lvm-small-thin", n)
+
+
+def test_a_source_that_fails_while_a_key_is_tried_is_no_wrong_key(env, monkeypatch):
+    from cdexp import disk as diskmod
+    from cdexp.blob import RemoteError
+
+    disk = _group_inside_luks(env)
+    cli.save_key(str(disk), "0", {"passphrase": "correct horse 1"})
+
+    def unlock(vol, key):
+        raise diskmod.UnlockError("could not unlock volume 0") from RemoteError("the source answered 503")
+    monkeypatch.setattr(diskmod, "unlock", unlock)
+    with pytest.raises(RemoteError, match="503"):
+        cli.open_any(f"vg:{disk}#vg0/t")
+
+
+def test_a_group_on_an_array_opens_through_the_arrays_saved_name(env):
+    """LVM on a RAID: `cdexp add arr md:A+B`, then `vg:arr#VG/LV`."""
+    from test_volume_layers import digest, members
+
+    disks = members(env, "md-small-raid1-inside")
+    array = "md:" + "+".join(disks)
+    [inside] = [v for v in volumes(cli.open_any(array)) if v.label.startswith("lvm:")]
+    cli.main(["add", "arr", array])
+    assert digest(cli.open_any(f"vg:arr#{inside.label[4:]}")) == digest(inside.fh)
+    cli.main(["add", "loop", "vg:loop#vg0/one"])
+    with pytest.raises(SystemExit, match="made of itself"):
+        cli.open_any("vg:loop#vg0/one")

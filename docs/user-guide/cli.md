@@ -508,7 +508,11 @@ Two different groups can have the same name (two installations, a system made an
 refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`.
 
 LVM inside LUKS, which the installers of Debian, Ubuntu and Fedora make of an encrypted disk, is opened the same way once
-the LUKS volume's key is saved: `cdexp unlock DISK -v 2 ...`, then `vg:DISK#VG/LV`. `info` does not list these volumes.
+the LUKS volume's key is saved: `cdexp unlock DISK -v 2 ...`, then `vg:DISK#VG/LV`. `unlock`, and `info` from then on,
+name each volume of the group as it is opened.
+
+LVM on a RAID array is opened through a saved name of the array: `cdexp add arr md:DISK1+DISK2`, then `vg:arr#VG/LV`.
+`cdexp info md:DISK1+DISK2` lists the group's volumes too, each opened with `-v lvm:VG/LV`.
 
 #### Volume Shadow Copies
 

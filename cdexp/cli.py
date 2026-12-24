@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextvars
 import csv
 import errno
 import hashlib
@@ -1110,8 +1111,22 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
     return None
 
 
+_ASSEMBLED = ("spaces:", "md:", "zpool:", "ldm:", "vg:")
+_assembling: contextvars.ContextVar[tuple] = contextvars.ContextVar("assembling", default=())
+
+
 def _open_unwrapped(source: str, cache_dir=None):
-    """A source opened as its disk: the disk inside a VHDX or dynamic VHD (Storage Spaces members can be)."""
+    """A source opened as its disk: the disk inside a VHDX or dynamic VHD (Storage Spaces members can be), and an array
+    or a volume saved under a name (LVM on a RAID: `cdexp add arr md:A+B`, then `vg:arr#VG/LV`)."""
+    if source.startswith(_ASSEMBLED):
+        around = _assembling.get()
+        if source in around or len(around) > 8:
+            raise ContainerError(f"{_printable(source)} is made of itself")
+        token = _assembling.set((*around, source))
+        try:
+            return open_any(source)
+        finally:
+            _assembling.reset(token)
     disk = open_source(source, cache_dir=cache_dir)
     try:
         inner = _open_container(disk, source, opener=_parent_opener(source))
@@ -2529,6 +2544,19 @@ def _place_at(text: str) -> str:
     return text
 
 
+def _lvm_inside(name: str, vol) -> list[str]:
+    """What to say of the LVM volumes an unlocked LUKS volume holds, as installers make them: how each is opened."""
+    from .disk import _whole_disk_lvm
+
+    found = _whole_disk_lvm(vol)
+    lines = [f"volume {_printable(vol.label)} is a physical volume of LVM inside its encryption; each volume of the "
+             "group opens as a disk:"] if found else []
+    for lvm in found:
+        path, note = lvm.label.removeprefix("lvm:"), lvm.description.removeprefix("LVM logical volume").strip()
+        lines.append(f"  {_printable(f'vg:{_describe(name)}#{path}')} {_size(lvm.size):>8} {_printable(note)}".rstrip())
+    return lines
+
+
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
@@ -2616,6 +2644,9 @@ def cmd_info(args):
             if vol.label in keys or vol.fs_type == "ntfs":
                 opened = get_volume(disk, vol.label, keys=keys)
                 if opened.fs_type != "ntfs":
+                    if opened.unlocked and not opened.fs_type:
+                        for line in _lvm_inside(args.disk, opened):
+                            _out(f"  {line}")
                     continue
                 from .disk import shadow_copies
 
@@ -5905,6 +5936,8 @@ def cmd_unlock(args):
         known[args.volume] = f"{vol.encryption}:{fs_type}"
         layout.write_text(json.dumps(known), encoding="utf-8")
     log(f"unlocked {vol.encryption} volume {args.volume}: {fs_type or 'no recognized filesystem'} inside")
+    for line in _lvm_inside(args.disk, vol) if not fs_type else ():
+        log(line)
     log(f"key saved to {path} ({private.SAID})")
     disk.close()
 

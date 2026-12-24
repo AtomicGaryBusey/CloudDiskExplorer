@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 from typing import TYPE_CHECKING
 
+from .blob import RemoteError
 from .lvmread import LvmError, Pv, groups_of
 from .mdraid import read_or_end
 from .unread import lost_of
@@ -137,6 +138,8 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
                 try:                        # LVM inside LUKS, as installers make it
                     pvs.append(Pv(_unlocked(vol, name), len(kept)))
                 except (LvmError, UnlockError) as exc:
+                    if isinstance(exc.__cause__, RemoteError):
+                        raise exc.__cause__         # the source did not answer: nothing about the key
                     locked.append(f"volume {vol.label} of {name} is LUKS: {exc}")
     if not pvs:
         raise LvmError("; ".join(["no LVM physical volume found in the given disks", *locked]))
