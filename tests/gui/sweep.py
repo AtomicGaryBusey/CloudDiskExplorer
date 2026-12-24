@@ -2747,6 +2747,9 @@ def main() -> int:
     parser.add_argument("--clouds", action="store_true", help="also the Azure, AWS and Google Cloud views (read-only)")
     parser.add_argument("--keep", action="store_true", help="keep the test disks and the GUI's config and cache")
     args = parser.parse_args()
+    # Made before it is resolved: tools/ci.py starts two sweeps at once in one new folder, and on Windows resolve() of a
+    # path whose parent the other sweep makes meanwhile keeps the \\?\ prefix, whose file: URL Chromium refuses
+    args.out.mkdir(parents=True, exist_ok=True)
     args.out = args.out.resolve()   # the GUI refuses a relative export folder, rightly
     sizes = [tuple(int(n) for n in s.split("x")) for s in args.sizes.split(",")]
     work = Path(tempfile.mkdtemp(prefix="cdexp-gui-sweep-"))
