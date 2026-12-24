@@ -1156,10 +1156,17 @@ number (FAT) are tracked by their first cluster instead, and exFAT directories b
 
 NTFS details:
 
-- Malformed MFT records are counted, not dropped silently. A torn record (its update sequence does not match) is
-  skipped. A record whose attributes stop short of their end marker keeps what it held before the damage, for
-  example a file's name. The build prints `warning: N MFT records could not be parsed (segments ...)` and
-  `corrupt_records` counts both kinds; it does not fail.
+- Damaged MFT records are counted, not dropped silently, and cost only themselves. The build prints
+  `warning: N MFT records could not be parsed (segments ...)` and does not fail; `corrupt_records` counts them.
+  A record whose later sectors are torn (the update sequence does not match) or cannot be read, or whose attributes
+  stop short of their end marker, keeps what it held before the damage, for example a file's name; `stat` says so
+  (`note`). One damaged in its first sector is lost, as is one where `$MFT`'s bitmap says a record is and none begins:
+  its file is not listed, and a second warning gives the count and the segments (`lost_records`).
+- What names a lost record as its folder is listed under `/$Orphan/(MFT record N, sequence S)`, so a folder's files stay
+  together; the folder's name and place are not known (`lost_folders`). The root is always record 5, so its files keep
+  their paths when that record is lost. A file in use with no name left is listed as `/$Orphan/(MFT record N)`.
+- The first four records are read from `$MFTMirr` where `$MFT`'s copy is damaged. A volume whose `$Secure` or change
+  journal cannot be looked up is opened without it, and the build says so.
 - Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
   number) are placed under `/$Orphan`.
 - An extension record is merged into its base record only if the base is in use, has the sequence
@@ -1633,6 +1640,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 |---|---|---|
 | `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
+| `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |

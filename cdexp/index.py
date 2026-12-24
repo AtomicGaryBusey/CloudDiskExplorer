@@ -21,6 +21,7 @@ from . import bounded
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
+from .unread import answered
 from .winpath import sqlite_path
 
 SCHEMA = """
@@ -111,8 +112,11 @@ BTRFS_READER = "1"
 # its note (they were left out)
 FOLDER_READER = "1"
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
+# NTFS volumes with damaged MFT records: 1: what is left around one is listed, with its note, and the entries of a lost
+# folder are kept together. Indexes that counted no such record stay as they are
+NTFS_READER = "1"
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
-RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf", *FOLDER_READ)   # readers whose entries' notes are indexed (`recovery_note`)
+RECOVERY_NOTE_FS = ("ntfs", "jffs2", "qnx", "udf", *FOLDER_READ)   # readers whose entries' notes are indexed (`recovery_note`)
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
@@ -288,7 +292,7 @@ class Index:
         # every reader's version, by the end of its name: one left out of a list here was never found equal, and its
         # volumes were indexed again at each opening
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'fs_type') OR substr(key, -7) = '_reader'"))
+                                    "'fs_type', 'corrupt_records') OR substr(key, -7) = '_reader'"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -301,6 +305,9 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") == "ntfs" and meta.get("corrupt_records", "0") != "0" and \
+                meta.get("ntfs_reader") != NTFS_READER:
+            return False   # what lies beside a damaged MFT record was left out: built again (such volumes only)
         if meta.get("fs_type") in ("hfs", "apfs") and meta.get("apple_reader") != APPLE_READER:
             return False   # no Finder information, or 1969 read as 2554: built again (HFS+ and APFS volumes only)
         if meta.get("fs_type") == "iso9660" and meta.get("optical_reader") != OPTICAL_READER:
@@ -515,6 +522,7 @@ class Index:
         info["udf_reader"] = UDF_READER
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
+        info["ntfs_reader"] = NTFS_READER
         info["unix_reader"] = UNIX_READER
         info["apple_reader"] = APPLE_READER
         info["optical_reader"] = OPTICAL_READER
@@ -776,8 +784,56 @@ class _Unreadable:
         return info
 
 
+def _lost_records(volume: Volume, mft, parsed: dict, corrupt) -> tuple[set[int], list[int]]:
+    """(the segments whose record is lost whole, those of the first four that $MFTMirr's copy stands in for), the
+    segments where no record begins added to `corrupt` when one should: $MFT's bitmap says it is in use, or what is
+    there is not zeros and lies within the part of $MFT that was ever written (NTFS writes a record in each)."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from .mftfast import parse_record
+    from .mftmirror import mirror_copies
+
+    if corrupt.blank:
+        size = volume.fs._record_size
+        try:
+            bitmap = mft.open("", ATTRIBUTE_TYPE_CODE.BITMAP).read((max(corrupt.blank) >> 3) + 1)
+        except Exception:
+            bitmap = b""
+        try:
+            header = mft.attributes[ATTRIBUTE_TYPE_CODE.DATA][0].header
+            written = header.header.Form.Nonresident.ValidDataLength // size if not header.resident else 0
+        except Exception:
+            written = 0
+        corrupt += [n for n, something in corrupt.blank.items()
+                    if n >> 3 < len(bitmap) and bitmap[n >> 3] >> (n & 7) & 1 or something and n < written]
+    replaced = []
+    for n, raw in mirror_copies(volume.fh, {n for n in corrupt if n < 4}).items():
+        try:
+            parsed[n] = parse_record(n, raw)
+        except (struct.error, ValueError, IndexError):
+            continue
+        replaced.append(n)
+    return {n for n in corrupt if n not in parsed}, replaced
+
+
+def _missing_parts(parsed: dict, lost: set[int]) -> set[int]:
+    """The files in use that have no name left, as their record is damaged or it names an extension record that is lost
+    (each such file's record is said to be damaged): listed by their number, not dropped."""
+    unnamed = set()
+    for segment, record in parsed.items():
+        gone = lost & record.attr_list_segments if lost and record.attr_list_segments else ()
+        if gone and record.damaged is None:
+            record.damaged = (f"a part of it is in record {', '.join(map(str, sorted(gone)[:4]))}, which is lost: its names, "
+                              f"its size and its streams may not be whole")
+        if record.damaged and record.in_use and not record.names and segment != 5:
+            unnamed.add(segment)
+    return unnamed
+
+
+@answered()             # a request that fails is no damage: never a listing that is short
 def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
-    from .mftfast import FILE_NAME_DOS, parse_mft
+    from .mftfast import FILE_NAME_DOS, Corrupt, parse_mft
+    from .mftmirror import compare, describe
 
     fs = volume.fs
     mft = fs.mft.get(0)
@@ -795,9 +851,11 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     streams: dict[int, str] = {}
     ntfs_extra: dict[int, str | None] = {}
     extra: dict[int, tuple] = {}
-    corrupt: list[int] = []
+    corrupt = Corrupt()
     clean = _Names()
     parsed = parse_mft(mft.open(), fs._record_size, corrupt=corrupt)
+    lost, from_mirror = _lost_records(volume, mft, parsed, corrupt) if corrupt or corrupt.blank else (set(), [])
+    unnamed = _missing_parts(parsed, lost) if lost or corrupt else set()
     _resolve_nonresident_eas(volume, disk, parsed, log)
     _resolve_nonresident_reparse(volume, disk, parsed, log)
     for segment, record in parsed.items():
@@ -813,6 +871,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
                 continue
             names.append((segment, fn.parent, fn.parent_seq, clean(escape_lone_surrogates(fn.name)), fn.btime,
                           fn.mtime, fn.ctime, fn.atime))
+    for segment in sorted(unnamed):
+        names.append((segment, None, None, f"(MFT record {segment})", None, None, None, None))
 
     # Resolve each segment's primary path through its first (non-DOS) name.
     primary = {}
@@ -820,6 +880,18 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         primary.setdefault(segment, (parent, parent_seq, name))
 
     paths: dict[int, str] = {5: "/"}
+    lost_folders: dict[str, tuple[int, int]] = {}    # folders whose own record is lost: path -> (record, sequence)
+
+    def orphanage(parent: int | None, parent_seq: int | None) -> str:
+        """Where an entry whose folder's record is not there is listed: the root is record 5, whatever is left of it;
+        the entries of a folder whose record is damaged stay together; those of a deleted folder are at the top."""
+        if parent == 5 and parent_seq == 5 and 5 in lost:
+            return "/"
+        if parent not in lost:
+            return ORPHAN_DIR
+        path = _join(ORPHAN_DIR, f"(MFT record {parent}, sequence {parent_seq})")
+        lost_folders[path] = parent, parent_seq
+        return path
 
     def resolve(segment: int) -> str:
         chain = []
@@ -834,7 +906,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             parent, parent_seq, _ = primary[current]
             parent_record = records.get(parent)
             if parent_record is None or parent_record[0] != parent_seq or not parent_record[2]:
-                paths[current] = _join(ORPHAN_DIR, primary[current][2])  # parent was deleted or reused
+                paths[current] = _join(orphanage(parent, parent_seq), primary[current][2])  # deleted, reused or lost
                 chain.pop()
                 break
             current = parent
@@ -853,8 +925,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         sequence, in_use, is_dir = records[segment]
         parent_record = records.get(parent)
         if parent_record is None or parent_record[0] != parent_seq or not parent_record[2]:
-            parent_path = ORPHAN_DIR
-            orphans += 1
+            parent_path = orphanage(parent, parent_seq)
+            orphans += parent_path != "/"
         else:
             parent_path = resolve(parent)
         path, parent_path = clean.place(parent_path, name)
@@ -878,14 +950,29 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
                  root_reparse, ntfs_extra.get(5)))
     if orphans or clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
+    for path, (parent, parent_seq) in lost_folders.items():
+        note = (f"a folder whose MFT record {parent} is damaged: its name and where it was are not known. What is "
+                f"listed in it names it (sequence {parent_seq}) as its folder")
+        rows.append((path, ORPHAN_DIR, path.rsplit("/", 1)[1], "dir", 0, None, 0, None, None, None, None, None, None,
+                     None, None, None, None, json.dumps({"recovery_note": note})))
     index._insert(rows)
     deleted = sum(1 for _, in_use, _ in records.values() if not in_use)
     log(f"indexed {len(names)} names from {len(records)} MFT records ({deleted} not in use, {orphans} orphaned)")
     if corrupt:
         log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
             f"{'...' if len(corrupt) > 10 else ''})")
-    from .mftmirror import compare, describe
-
+        if corrupt.unread:
+            log(f"warning: a part of {len(corrupt.unread)} of them cannot be read from the image")
+        if lost:
+            log(f"warning: {len(lost)} of them hold nothing that can be read: a file whose record it was is not "
+                f"listed (segments {sorted(lost)[:10]}{'...' if len(lost) > 10 else ''})")
+        if lost_folders:
+            log(f"warning: {len(lost_folders)} folder(s) whose MFT record is damaged are listed under {ORPHAN_DIR} by "
+                f"the record's number, with what names them as its folder: their names are not known")
+    if from_mirror:
+        log(f"warning: $MFT records {from_mirror} are damaged; what they say was read from $MFTMirr's copies")
+    for part in getattr(fs, "cdexp_not_opened", ()):
+        log(f"warning: not read, {part}")
     mirror = compare(volume.fh)
     mismatch = describe(mirror)
     if mismatch:
@@ -893,7 +980,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     if getattr(fs, "cdexp_mirrored", None):
         log(f"warning: $MFT records {fs.cdexp_mirrored} are broken; the volume was opened through $MFTMirr's copies")
     return clean.report(log, {"records": len(records), "names": len(names), "deleted_records": deleted,
-                              "orphans": orphans, "corrupt_records": len(corrupt), "mftmirr": json.dumps(mirror),
+                              "orphans": orphans, "corrupt_records": len(corrupt), "unread_records": len(corrupt.unread),
+                              "lost_records": len(lost), "lost_folders": len(lost_folders), "mftmirr": json.dumps(mirror),
                               "opened_through_mftmirr": json.dumps(getattr(fs, "cdexp_mirrored", []))})
 
 

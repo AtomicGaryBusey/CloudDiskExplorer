@@ -1,0 +1,90 @@
+"""Reading a table that a damaged place lies in: every sector that can be read, and which cannot.
+
+A damaged part of an image raises an error when it is read, and must: a file's contents are never given with zeros in
+their place. A file system's tables are read in large pieces, though, and one bad sector in a piece of 16 MB must cost
+the records in that sector, not the volume. `around` reads such a piece again, smaller and smaller, and says which
+sectors gave nothing; what the caller does with those is to be said to the user.
+
+A source that does not answer (blob.RemoteError, a network's errors) is not damage (unread.damage): it is raised as ever."""
+
+from __future__ import annotations
+
+from .unread import SECTOR, damage
+
+MAX_FAILED = 1 << 16        # reads that failed, of one `around`: past it a piece that fails is given up whole
+
+
+def exact(stream, at: int, size: int) -> bytes:
+    """`size` bytes of `stream` at `at`, asking its source for those alone: dissect's streams read whole clusters, so
+    that one bad sector took the records beside it."""
+    if not (hasattr(stream, "runlist") and hasattr(stream, "_fh")):
+        stream.seek(at)
+        return stream.read(size)
+    end = min(at + size, stream.size)
+    out, start, unit = [], 0, stream.block_size
+    for block, count in stream.runlist:
+        stop = start + count * unit
+        low, high = max(at, start), min(end, stop)
+        if low < high:
+            if block is None:
+                out.append(bytes(high - low))
+            else:
+                stream._fh.seek(block * unit + low - start)
+                out.append(stream._fh.read(high - low))
+                if len(out[-1]) < high - low:
+                    break                       # the image ends here: nothing after it is in its place
+        start = stop
+        if start >= end:
+            break
+    return b"".join(out)
+
+
+def around(stream, at: int, size: int) -> tuple[bytes, list[tuple[int, int]]]:
+    """(the bytes, [(first byte, end) of each part that cannot be read]), those parts as zeros in the bytes. Offsets
+    are the stream's. Shorter than `size` where the stream ends."""
+    out, bad, failed = [], [], 0
+    pieces = [(at, size)]
+    while pieces:
+        start, length = pieces.pop()
+        try:
+            data = exact(stream, start, length)
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            failed += 1
+            half = (start + length // 2) // SECTOR * SECTOR
+            if start < half and failed < MAX_FAILED:
+                pieces += [(half, start + length - half), (start, half - start)]
+                continue
+            data = bytes(length)
+            if bad and bad[-1][1] == start:
+                bad[-1] = bad[-1][0], start + length
+            else:
+                bad.append((start, start + length))
+        out.append(data)
+        if len(data) < length:
+            break
+    return b"".join(out), bad
+
+
+class Exactly:
+    """A stream whose read, when it meets damage, asks for its own bytes alone (see exact) before it fails."""
+
+    def __init__(self, stream):
+        self.stream = stream
+
+    def __getattr__(self, name):
+        if name == "stream":
+            raise AttributeError(name)
+        return getattr(self.stream, name)
+
+    def read(self, n: int = -1) -> bytes:
+        at = self.stream.tell()
+        try:
+            return self.stream.read(n)
+        except OSError as exc:
+            if damage(exc) is None or n is None or n < 0:
+                raise
+        data = exact(self.stream, at, n)
+        self.stream.seek(at + len(data))
+        return data

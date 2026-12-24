@@ -378,7 +378,7 @@ def main(argv=None) -> int:
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if args.json:
-        Path(args.json).write_text(json.dumps(out, default=str))
+        Path(args.json).write_text(json.dumps(out, default=str), encoding="utf-8")
     return 0
 
 
