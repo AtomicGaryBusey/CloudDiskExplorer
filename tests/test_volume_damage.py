@@ -2,6 +2,7 @@
 What Linux 6.8 does with each was asked in a VM (tests/linuxvm/voldamage.py). The images are test_volume_layers.py's,
 changed here."""
 
+import errno
 import io
 import struct
 from types import SimpleNamespace
@@ -76,3 +77,13 @@ def test_a_read_that_comes_back_short_is_an_error():
     assert Stream()._read(950, 512) == bytes(50)            # past the end there is nothing to give
     with pytest.raises(OSError, match="512 bytes at byte 0 were asked for, and what is there gives 100"):
         Stream()._read(0, 512)
+
+
+@pytest.mark.parametrize("asked", [mdraid.is_md, mdraid.is_ddf, mdraid.member_info, mdraid.describe_member])
+def test_a_share_that_does_not_respond_is_not_read_as_no_member(asked):
+    class Gone(io.BytesIO):
+        def read(self, *_):
+            raise OSError(errno.ESTALE, "Stale file handle")
+
+    with pytest.raises(OSError, match="Stale"):
+        asked(Gone(bytes(1 << 20)))

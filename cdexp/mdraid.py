@@ -101,6 +101,7 @@ class WholeReads:
         return data
 
 
+@answered()
 def is_md(fh: BinaryIO) -> bool:
     """True if the volume carries an MD RAID member superblock (0.90 or 1.x)."""
     from dissect.volume.md import md as mdmod
@@ -117,6 +118,7 @@ def is_md(fh: BinaryIO) -> bool:
 DDF_MAGIC = b"\xde\x11\xde\x11"
 
 
+@answered()
 def is_ddf(fh: BinaryIO) -> bool:
     """True if the volume's last sector holds a SNIA DDF anchor header (the on-disk RAID format of hardware
     controllers, and of mdadm --metadata=ddf)."""
