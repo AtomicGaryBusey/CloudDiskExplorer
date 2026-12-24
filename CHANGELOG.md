@@ -28,6 +28,20 @@ Where an older one is installed all the same, `md:`, `vg:` and LUKS refuse and `
   - an array imaged while a member was being added, or a RAID10's chunk size changed, was read by one layout only;
   - RAID1, 4, 5, 6 and 10 with metadata 0.90 ended at half their size. A RAID1 with metadata 1.0, or of disks of
     different sizes, and a RAID10 with three near copies on four or five disks, went on past their end.
+- **Fixed, can affect results: a DDF array that is not the first on its disks** (since DDF arrays open, 2026-12-03;
+  stable-20261204 to stable-20261223b) was read from the wrong place altogether.
+- **Fixed, can affect results: damaged volumes.** Linux was asked, in a virtual machine, what it does with each:
+  - md superblocks, DDF headers, the metadata of thin pools and caches, LVM's labels and both copies of a LUKS2 header
+    have checksums that were not looked at. An md member whose superblock does not match is left out, as Linux does,
+    where the array can be read without it; a block of thin metadata that does not match gives an error for what it
+    maps, as Linux does. Where Linux does not start the volume at all, cdexp still reads it if it can, and says so;
+  - a read of a volume whose disk image is cut short, or whose own metadata is damaged, gave less than was asked for, and
+    what followed moved up. It is an error now, for LVM, md RAID, Windows' dynamic volumes and Storage Spaces;
+  - an array not shut down cleanly with a member missing, a mirror's halves used apart, a member with a list of bad
+    blocks, an LVM RAID with no superblock left, and integrity checksums that are not checked are now named;
+  - a LUKS1 volume is opened by its first header, as cryptsetup does.
+- **Fixed, can hide evidence:** one damaged LVM volume no longer ends the listing of the others, and a volume that cannot
+  be opened is listed with the reason. A member disk that does not respond is no longer "not a RAID member".
 - **Fixed, can affect results: a RAID6 rebuilt from parity** (since that was added, 2026-12-03; stable-20261204 to
   stable-20261223b). With two members missing it was wrong in the left- and right-asymmetric layouts, the three DDF
   ones, left-symmetric-6 and right-symmetric-6; in right-asymmetric-6 with one missing too.
