@@ -208,6 +208,46 @@ class Asked(io.BytesIO):
         return data
 
 
+def luks1(text: bytes) -> bytearray:
+    """A LUKS1 volume over `text`: aes-xts-plain64, one key slot with one stripe, its data at 4 MiB."""
+    from Crypto.Cipher import AES
+
+    def crypt(key: bytes, data: bytes) -> bytes:                # plain64 counts sectors from the start of each part
+        ecb, tweaks = AES.new(key[:16], AES.MODE_ECB), AES.new(key[16:], AES.MODE_ECB)
+        out = bytearray()
+        for sector in range(len(data) // 512):
+            tweak = int.from_bytes(tweaks.encrypt(sector.to_bytes(16, "little")), "little")
+            for at in range(sector * 512, sector * 512 + 512, 16):
+                mask = tweak.to_bytes(16, "little")
+                block = ecb.encrypt(bytes(a ^ b for a, b in zip(data[at:at + 16], mask, strict=True)))
+                out += bytes(a ^ b for a, b in zip(block, mask, strict=True))
+                tweak = tweak << 1 & (1 << 128) - 1 ^ (0x87 if tweak >> 127 else 0)
+        return bytes(out)
+
+    key, salt = bytes(range(32)), b"s" * 32
+    head = struct.pack(">6sH32s32s32sII20s32sI40s", b"LUKS\xba\xbe", 1, b"aes", b"xts-plain64", b"sha256", 8192, 32,
+                       hashlib.pbkdf2_hmac("sha256", key, salt, 1000, 20), salt, 1000,
+                       b"00000000-0000-4000-8000-000000000001")
+    head += struct.pack(">II32sII", 0xAC71F3, 1000, salt, 8, 1) + struct.pack(">II32sII", 0xDEAD, 0, b"", 8, 1) * 7
+    image = bytearray((4 << 20) + len(text))
+    image[:len(head)] = head
+    slot = hashlib.pbkdf2_hmac("sha256", PASS.encode(), salt, 1000, 32)
+    image[4096:4608] = crypt(slot, key.ljust(512, b"\0"))
+    image[4 << 20:] = crypt(key, text)
+    return image
+
+
+def test_a_luks1_volume_is_opened_by_its_first_header(tmp_path):
+    text = b"what the volume holds\n".ljust(1024, b"-")
+    path, = members(tmp_path, "luks2-small")
+    image = luks1(text)
+    (tmp_path / "one.img").write_bytes(image)
+    assert opened(str(tmp_path / "one.img")).read(1024) == text
+    image[0x4000:0x8000] = Path(path).read_bytes()[0x4000:0x8000]
+    (tmp_path / "one.img").write_bytes(image)
+    assert opened(str(tmp_path / "one.img")).read(1024) == text
+
+
 def test_a_luks1_volume_has_no_second_header(tmp_path):
     """cryptsetup opens such a volume by its first header, as LUKS1."""
     path, = members(tmp_path, "luks2-small")

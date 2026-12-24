@@ -144,11 +144,19 @@ def patch() -> None:
     from dissect.fve.luks import af
     from dissect.fve.luks import luks as module
 
+    original_headers = module.find_luks_headers
     original_init = module.LUKS.__init__
     original_unlock = module.LUKS.unlock
     original_find = module.LUKS.find_segment
     original_stream = module.CryptStream.__init__
     original_cbc = _pycryptodome.CbcMode.__init__
+
+    def find_luks_headers(fh):
+        before = fh.tell()
+        fh.seek(0)
+        head = fh.read(8)
+        fh.seek(before)
+        return (0, None, 1) if head == LUKS2_MAGIC[0] + b"\0\1" else original_headers(fh)     # LUKS1 has one header
 
     def __init__(self, fh) -> None:
         header = good_header(fh)
@@ -213,6 +221,7 @@ def patch() -> None:
     def plain64be(self, mode: int, iv: bytearray, data: bytearray, sector: int = 0) -> None:
         iv[:] = bytes(self.iv_size - 8) + sector.to_bytes(8, "big")
 
+    module.find_luks_headers = find_luks_headers
     module.LUKS.__init__ = __init__
     module.LUKS.unlock = unlock
     module.LUKS.find_segment = find_segment
