@@ -2692,7 +2692,7 @@ def cmd_ls(args):
             streams = json.loads(row["streams"] or "{}")
             print(f"{_flag(row)} {_size(row['size']):>8}  {_listed_time(row, 'mtime', fs_type, zone, mode, mac)}  "
                   f"{_listed_time(row, 'btime', fs_type, zone, mode, mac)}  {_shown(row['name'])}"
-                  + (f" -> {_printable(row['link'])}" if row["link"] else "")
+                  + (f" -> {_printable(row['link'])}" if row["link"] else _link_unread(row))
                   + (f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}: {', '.join(map(_printable, streams))}]" if streams else "")
                   + _markers(row))
         else:
@@ -3207,6 +3207,14 @@ def cmd_stat(args):
 
 def _ntfs_extra(row) -> dict:
     return json.loads(row["ntfs"]) if "ntfs" in row.keys() and row["ntfs"] else {}
+
+
+def _link_unread(row) -> str:
+    """What `ls -l` gives for a symbolic link whose target could not be read, "" for any other entry."""
+    from .index import LINK_UNREAD
+
+    note = _ntfs_extra(row).get("recovery_note") if row["kind"] == "symlink" else None
+    return " -> (its target could not be read)" if note and note.startswith(LINK_UNREAD) else ""
 
 
 def _odd_short_name(row) -> bool:
