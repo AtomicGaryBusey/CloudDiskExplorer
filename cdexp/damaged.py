@@ -9,6 +9,8 @@ A source that does not answer (blob.RemoteError, a network's errors) is not dama
 
 from __future__ import annotations
 
+from bisect import bisect_left
+
 from dissect.util.stream import RangeStream
 
 from .unread import SECTOR, damage
@@ -31,8 +33,11 @@ class Budget:
 def exact(stream, at: int, size: int) -> bytes:
     """`size` bytes of `stream` at `at`, asking its source for those alone: dissect's streams read whole clusters, so
     that one bad sector took the records beside it."""
+    if at < 0 or size <= 0:                     # a negative size would read to the end of what lies under the stream
+        return b""
     if type(stream) is RangeStream:             # which reads 8 KiB at a time
-        return exact(stream._fh, stream.offset + at, min(size, stream.size - at) if stream.size is not None else size)
+        left = size if stream.size is None else min(size, stream.size - at)
+        return exact(stream._fh, stream.offset + at, left)
     if not (hasattr(stream, "runlist") and hasattr(stream, "_fh")):
         stream.seek(at)
         return stream.read(size)
@@ -90,6 +95,40 @@ def around(stream, at: int, size: int, budget: Budget | None = None) -> tuple[by
         if len(data) < length:
             break
     return b"".join(out), bad
+
+
+class Gaps:
+    """The parts of some bytes that could not be read (around's), joined, and asked about by place."""
+
+    def __init__(self, parts):
+        self.parts: list[tuple[int, int]] = []
+        for start, end in sorted(parts):
+            if self.parts and start <= self.parts[-1][1]:
+                self.parts[-1] = self.parts[-1][0], max(end, self.parts[-1][1])
+            elif start < end:
+                self.parts.append((start, end))
+        self.starts = [start for start, _ in self.parts]
+        self.size = sum(end - start for start, end in self.parts)
+
+    def __bool__(self):
+        return bool(self.parts)
+
+    def over(self, start: int, end: int) -> bool:
+        """Whether any of [start, end) could not be read."""
+        found = bisect_left(self.starts, end)
+        return found > 0 and self.parts[found - 1][1] > start
+
+
+def pieces(stream, places, size: int, budget: Budget) -> tuple[bytes, Gaps]:
+    """(the `size` bytes at each of `places`, one after another, what of them could not be read), as `around`. The gaps
+    count from the first byte given."""
+    out, gaps, length = [], [], 0
+    for place in places:
+        data, bad = around(stream, place, size, budget)
+        gaps += [(start - place + length, end - place + length) for start, end in bad]
+        out.append(data)
+        length += len(data)
+    return b"".join(out), Gaps(gaps)
 
 
 class Exactly:

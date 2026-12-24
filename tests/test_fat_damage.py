@@ -7,6 +7,7 @@ import struct
 from types import SimpleNamespace
 
 import pytest
+from dissect.util.stream import RangeStream
 
 from cdexp import cli, damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix, files, index as indexmod
 from cdexp.blob import RemoteError
@@ -429,3 +430,225 @@ def test_a_first_fat_given_up_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(damaged, "MAX_FAILED", 1)
     _, rows, said, _ = _built(_damaged(_fat32(), FAT1, "unreadable"), tmp_path)
     assert "/BIG/F61" in rows and "a part of the first FAT was not looked at" in said
+
+
+# -- check-volume goes on past what cannot be read ---------------------------------------------------------------
+
+class BadPlaces(BadDisk):
+    """An image with several places that cannot be read."""
+
+    def __init__(self, data, places, **more):
+        super().__init__(bytes(data), **more)
+        self.places = places
+
+    def read(self, n=-1):
+        at = self.tell()
+        end = self.size if n is None or n < 0 else at + n
+        for place in self.places:
+            if at < place.stop and place.start < end:
+                raise self.error(max(at, place.start))
+        return super().read(n)
+
+
+def _sector(at: int) -> range:
+    return range(at, at + 512)
+
+
+def _checked(data, *places, **more):
+    """(findings, coverage) of the volume in `data`, those places of the disk not readable."""
+    disk = BadPlaces(data, [], **more)
+    volume = next(v for v in volumes(disk) if v.fs_type)
+    disk.places = places
+    return (fatcheck if volume.fs_type == "fat" else exfatcheck).check(volume.fh)
+
+
+def _of(findings, kind):
+    return [f for f in findings if f["check"] == kind]
+
+
+def test_the_check_takes_a_damaged_fats_entries_from_the_other():
+    data = _fat32()
+    whole, coverage = _checked(data)
+    assert not _of(whole, "chain") and not _of(whole, "unread")
+    findings, after = _checked(data, _sector(FAT1 + 512))
+    (unread,) = _of(findings, "unread")
+    assert unread["detail"] == f"512 bytes of FAT 1, from volume byte {FAT1 + 512 - AT}, cannot be read: entries there " \
+                               f"are taken from FAT 2"
+    assert [f for f in findings if f is not unread] == whole and after == coverage
+    findings, after = _checked(data, _sector(FAT2 + 512))
+    assert "of FAT 2, " in _of(findings, "unread")[0]["detail"] and after == coverage
+
+
+def test_a_chain_through_a_damaged_part_of_both_fats_is_not_followed_and_nothing_is_called_lost():
+    findings, coverage = _checked(_fat32(), _sector(FAT1 + 512), _sector(FAT2 + 512))
+    (chain,) = _of(findings, "chain")
+    assert chain["path"] == "/BIG/F61" and "cannot be followed past cluster 200, whose FAT entry cannot be read" in \
+        chain["detail"]
+    lost = [f for f in _of(findings, "lost")]
+    assert [f["severity"] for f in lost] == ["note"] and "cluster 300 (volume byte" in lost[0]["detail"]
+    assert "not said to be lost, as 1 chain(s) could not be followed to their end" in lost[0]["detail"]
+    assert coverage["clusters in use that no file reaches"].startswith("not known: 1 chain(s)")
+    assert coverage["clusters whose FAT entry cannot be read"] == 128 and "128 not known" in coverage["free clusters"]
+    assert any("the entries of 128 cluster(s) are not known" in f["detail"] for f in _of(findings, "unread"))
+    assert not _of(findings, "fat-copies")
+
+
+def test_a_file_whose_whole_size_was_found_is_not_a_broken_chain():
+    data = _fat32()
+    struct.pack_into("<I", data, _cluster(BIG[3]) + 15 * 32 + 28, 512)      # F61: one cluster's bytes, and one cluster
+    _link(data, [200])
+    struct.pack_into("<I", data, FAT1 + 1200, 0), struct.pack_into("<I", data, FAT2 + 1200, 0)
+    findings, coverage = _checked(data, _sector(FAT1 + 512), _sector(FAT2 + 512))
+    assert not _of(findings, "chain") and coverage["clusters in use that no file reaches"] == 0
+
+
+@pytest.mark.parametrize("damaged_part, files", [(1, 46), (3, 46)])
+def test_a_folder_that_cannot_be_read_whole_costs_only_what_lies_there(damaged_part, files):
+    whole, before = _checked(_fat32())
+    at = _cluster(BIG[damaged_part])
+    findings, coverage = _checked(_fat32(), _sector(at))
+    (unread,) = _of(findings, "unread")
+    assert unread["path"] == "/BIG" and f"512 bytes of the folder, from volume byte {at - AT}, " in unread["detail"]
+    assert coverage["entries walked"] == before["entries walked"] - 16
+    lost = _of(findings, "lost")
+    if damaged_part == 3:                       # F61's name was there: its clusters are in use, and not lost
+        assert [f["severity"] for f in lost] == ["note"] and "cluster 200 (volume byte" in lost[0]["detail"]
+        assert "1 folder(s) could not be read whole" in lost[0]["detail"]
+    else:
+        assert not lost
+    assert coverage["clusters in use that no file reaches"] == "not known: 1 folder(s) could not be read whole"
+
+
+def test_a_folder_whose_own_folder_was_not_read_is_a_note_with_its_names():
+    data = _fat32()
+    root = _cluster(2)
+    findings, _ = _checked(data, _sector(root))
+    folder = next(f for f in _of(findings, "lost-directory") if f"at cluster {BIG[0]} " in f["detail"])
+    assert folder["severity"] == "note" and "no other that was read reaches" in folder["detail"]
+    assert folder["path"] == f"(directory at cluster {BIG[0]})" and "F00 (0 bytes)" in folder["detail"]
+    assert "Its folder may be among what was not read: 1 folder(s)" in folder["detail"]
+    assert not [f for f in findings if "lost" in f["check"] and f["severity"] != "note"]
+
+
+def test_copies_of_the_boot_sector_and_fsinfo_that_cannot_be_read_are_said():
+    findings, coverage = _checked(_fat32(), _sector(AT + 6 * 512), _sector(AT + 512))
+    said = [f["detail"] for f in _of(findings, "unread")]
+    assert len(said) == 2 and "backup boot sector (sector 6)" in said[0] and "FSInfo sector (sector 1)" in said[1]
+    assert not _of(findings, "boot") and not _of(findings, "fsinfo")
+    assert coverage["backup boot sector"] == "sector 6, cannot be read"
+
+
+@pytest.mark.parametrize("bits", [12, 16, 32])
+@pytest.mark.parametrize("gap", [(0, 512), (512, 1024), (1024, 1536), (512, 1536)])
+def test_the_entries_a_damaged_sector_touches_are_the_unread_ones(bits, gap):
+    fat = fatcheck.Fat.__new__(fatcheck.Fat)
+    fat.bits, fat.end = bits, 1000
+    fat._table_bytes = lambda number: (bytes(4096), damaged.Gaps([gap]))
+    table, _ = fat.table(0)
+    unread = {c for c in range(fat.end) if table[c] == fatcheck.UNREAD}
+    size = {12: 2, 16: 2, 32: 4}[bits]
+    assert unread == {c for c in range(fat.end) if c * bits // 8 < gap[1] and c * bits // 8 + size > gap[0]}
+
+
+def _exfat_places(data):
+    fs = exfat.ExFAT(io.BytesIO(bytes(data)))
+    return fs, fs.cluster_offset(fs._bitmap_at[0]), fs.cluster_offset(fs.root_cluster)
+
+
+def test_the_check_of_exfat_goes_on_without_its_bitmap():
+    data = _image("exfat")
+    whole, before = _checked(data)
+    _, bitmap, _ = _exfat_places(data)
+    findings, coverage = _checked(data, _sector(bitmap))
+    (unread,) = _of(findings, "unread")
+    assert "of the allocation bitmap, from volume byte" in unread["detail"] and \
+        "is not known" in unread["detail"]
+    assert coverage["entry sets walked"] == before["entry sets walked"] > 300
+    assert "not known" in coverage["clusters in use (bitmap)"]
+    assert not _of(findings, "bitmap") and not _of(findings, "lost") and not _of(findings, "percent")
+
+
+def test_an_exfat_folder_that_cannot_be_read_whole_costs_only_what_lies_there():
+    data = _image("exfat")
+    _, before = _checked(data)
+    findings, coverage = _checked(data, _sector(MANY + 1024))
+    (unread,) = _of(findings, "unread")
+    assert f"512 bytes of the folder, from volume byte {MANY + 1024}, " in unread["detail"]
+    gone = before["entry sets walked"] - coverage["entry sets walked"]
+    assert 1 <= gone <= 8                       # a set has three entries or more, a sector sixteen entries
+    assert not [f for f in _of(findings, "entry-set") if "SetChecksum" in f["detail"] or "NameHash" in f["detail"]]
+    assert all(f["severity"] == "note" for f in _of(findings, "lost"))
+    assert coverage["clusters in use that nothing reaches"] == "not known: 1 folder(s) could not be read whole"
+
+
+def test_the_check_of_exfat_goes_on_past_a_root_or_a_fat_that_cannot_be_read():
+    data = _image("exfat")
+    fs, _, root = _exfat_places(data)
+    findings, coverage = _checked(data, _sector(root))
+    assert "of the root directory" in _of(findings, "unread")[0]["detail"] and "entry sets walked" in coverage
+    assert "no readable allocation bitmap" in _of(findings, "bitmap")[0]["detail"]
+    at, = struct.unpack_from("<I", data, 80)
+    findings, coverage = _checked(data, _sector(at * 512))
+    assert "bytes of the FAT, from volume byte" in _of(findings, "unread")[0]["detail"]
+    assert any(f["path"] == "/" and "whose FAT entry cannot be read" in f["detail"] for f in _of(findings, "chain"))
+    assert coverage["clusters in use that nothing reaches"].startswith("not known: ") and coverage["entry sets walked"]
+
+
+@pytest.mark.parametrize("name", ["fat32-names", "exfat"])
+def test_a_source_that_does_not_answer_still_ends_the_check(name):
+    data = _image(name)
+    at = FAT1 if name == "fat32-names" else MANY
+    with pytest.raises(RemoteError):
+        _checked(data, _sector(at), error=lambda at: RemoteError("the source did not answer"))
+
+
+def test_gaps_are_joined_and_asked_for_by_place():
+    gaps = damaged.Gaps([(1024, 1536), (0, 512), (512, 600)])
+    assert gaps.parts == [(0, 600), (1024, 1536)] and gaps.size == 1112
+    assert [gaps.over(*at) for at in ((0, 1), (599, 601), (600, 1024), (1000, 1025), (1535, 1536), (1536, 1600))] == \
+        [True, True, False, True, True, False]
+    assert not damaged.Gaps([]) and not damaged.Gaps([]).over(0, 1 << 40)
+
+
+def test_nothing_past_the_end_of_a_range_is_read():
+    """The commit security review: a place past the end made the size negative, and all that follows was read."""
+    asked = []
+
+    class Under(io.BytesIO):
+        def read(self, n=-1):
+            asked.append(n)
+            return super().read(n)
+
+    volume = RangeStream(Under(b"v" * 4096 + b"another volume's" * 512), 0, 4096)
+    assert damaged.exact(volume, 8192, 512) == b"" and damaged.exact(volume, 4096, 512) == b"" and not asked
+    assert damaged.exact(volume, 3840, 512) == b"v" * 256 and asked == [256]
+    assert damaged.exact(volume, 0, -1) == b"" and damaged.exact(volume, -512, 512) == b""
+    data, gaps = damaged.pieces(volume, [8192, 0], 512, damaged.Budget(9))
+    assert data == b"v" * 512 and not gaps
+
+
+def test_no_more_of_a_long_chain_is_read_than_the_length_needs():
+    """The commit security review: the up-case table's length said 1 KiB, and its chain went through the volume."""
+    data = _image("exfat")
+    fs = exfat.ExFAT(io.BytesIO(bytes(data)))
+    root = fs.cluster_offset(fs.root_cluster)
+    at = next(at for at in range(root, root + fs.cluster_size, 32) if data[at] == 0x82)
+    first, = struct.unpack_from("<I", data, at + 20)
+    fat, = struct.unpack_from("<I", data, 80)
+    chain = [first] + list(range(fs.cluster_count - 200, fs.cluster_count))
+    for this, after in zip(chain, chain[1:] + [0xFFFFFFFF]):
+        struct.pack_into("<I", data, fat * 512 + 4 * this, after)
+    struct.pack_into("<Q", data, at + 24, 1024)
+    far, read = fs.cluster_offset(chain[1]), []
+
+    class Counted(BadDisk):
+        def read(self, n=-1):
+            if self.tell() >= far:
+                read.append(self.tell())
+            return super().read(n)
+
+    volume = next(v for v in volumes(Counted(bytes(data))) if v.fs_type)
+    del read[:]
+    findings, _ = exfatcheck.check(volume.fh)
+    assert any("goes on past the" in f["detail"] and f["path"] == "(up-case table)" for f in _of(findings, "chain"))
+    assert not read
