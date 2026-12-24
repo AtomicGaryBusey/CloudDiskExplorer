@@ -80,6 +80,10 @@ def _record(data: bytes, at: int) -> tuple[dict, bool] | None:
             last, pos = ident, pos + 4
             if not direct:
                 last_offset = offset
+        # A freed block of message text has the same three words, and its next block's offset can end in 0x80 as well.
+        # A record keeps its times and texts in its data, so an entry of its points there; text does not read as one.
+        if body == BLOCK - 4 and all(cell[0] & 0x80 for cell in cells):
+            return None
     else:
         return None
     end = at + 12 + body

@@ -413,8 +413,8 @@ text) had these already. Left:
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Tasks: bound the TaskCache tree walk by the keys visited (a crafted key that lists itself).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
-- [ ] mail (.dbx): `_record` can take a freed text block for a freed index record, which gives a deleted row that never was
-  ("no message text"). Tell the two apart by the block's own fields.
+- [ ] mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
+  overwritten too is not listed, and nothing says that such text is there.
 - [ ] logfile: read `$LogFile` in pieces. It is read whole, so a crafted size takes that much memory; a plain limit would refuse
   large logs that are real.
 - [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither

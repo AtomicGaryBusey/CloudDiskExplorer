@@ -16,6 +16,12 @@
 - **New:** `CDEXP_HASHLIB=1` uses Python's own for all of them, to repeat a result both ways. `cdexp doctor` says which is used.
 - Every other platform hashes as before.
 
+### mail: a deleted Outlook Express message that never was (2026-12-24)
+
+- **Fixed, can affect results:** in an Outlook Express folder (.dbx), a freed block of message text could be taken for a deleted
+  message's index record. `mail` then listed one more deleted message, with a number and "no message text" and nothing else. On the
+  NIST Hacking Case image nothing changes (2,035 rows).
+
 ### VHDX: a crafted log cannot keep a reader busy (2026-12-24)
 
 - **Fixed:** opening a VHDX with a crafted log to replay could take hours: each of its entries could claim the whole log, and each

@@ -203,6 +203,9 @@ names both commits, and a test export matched its hash.
 **Deployed** the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok), where a test volume's `0@replayed` listed the files that
 only its journal has, and the image's SHA-256 was the same before and after.
 
+**Deployed** the same day with its pair on Windows 11 ARM64 (`doctor` 20 ok, 2 missing, 0 warnings): both tags verified, the server
+names both commits, and a test export matched its hash.
+
 ### stable-20261223c: a5077c8c (named 2026-12-23, tag object `1591b684`)
 
 The twenty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19: earlier builds leave
