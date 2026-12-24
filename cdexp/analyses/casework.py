@@ -1090,10 +1090,11 @@ def _hashset_row(row: dict, item: dict) -> tuple[str, str]:
 MAX_CUT_NAMED = 10       # files cut short named in hashset's note
 
 
-def _hashset_deleted_note(recovery, blank: str) -> str:
-    """What a deleted file's hash is worth, from files.deleted_clusters' answer and onlyzeros.said_of's."""
-    from ..onlyzeros import ONLY_ZEROS
+def _hashset_deleted_note(recovery, zeros) -> str:
+    """What a deleted file's hash is worth, from files.deleted_clusters' answer and what onlyzeros.Zeros saw."""
+    from .. import onlyzeros
 
+    blank, only = onlyzeros.said_of(zeros, recovery), onlyzeros.all_zeros(zeros, recovery)
     if recovery is None:
         return "deleted: its contents are in no cluster, so not a later file's"
     if isinstance(recovery, str):
@@ -1101,11 +1102,11 @@ def _hashset_deleted_note(recovery, blank: str) -> str:
     elif recovery[1]:
         said = (f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most likely not the "
                 f"file's hash")
-    elif blank == ONLY_ZEROS:
+    elif only:
         said = "deleted: its clusters are free now"
     else:
         said = "deleted: its clusters are free now, so this is most likely the file's hash"
-    if blank == ONLY_ZEROS:
+    if only:
         blank += ", so this is the hash of zeros, which may not be the file's: not matched with a set"
     return f"{said}; {blank}" if blank else said
 
@@ -1166,8 +1167,8 @@ def run_hashset(session, opts, log) -> Result:
                     recovery = files.deleted_clusters(session.volume, row)
                     if isinstance(recovery, tuple):
                         item["clusters"], item["clusters_in_use"] = recovery
-                    item["note"] = _hashset_deleted_note(recovery, blank := onlyzeros.said_of(zeros, recovery))
-                    if blank == onlyzeros.ONLY_ZEROS:
+                    item["note"] = _hashset_deleted_note(recovery, zeros)
+                    if onlyzeros.all_zeros(zeros, recovery):
                         unproven.add(n - 1)
             except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
                 item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
@@ -1232,8 +1233,8 @@ def run_hashset(session, opts, log) -> Result:
                             f"collision looks like this). A row with an MD5 alone is a lead, never set aside. A file "
                             f"a known-bad set holds is known-bad even if a known-good set holds it too")
         if counts["only_zeros"]:
-            result.notes.append(f"{counts['only_zeros']} deleted file(s) read as only zeros: their clusters were discarded "
-                                f"(TRIM) or never written, or the files held zeros. Such a hash is of zeros and is matched "
+            result.notes.append(f"{counts['only_zeros']} deleted file(s) read as only zeros: each one's note says what can have "
+                                f"caused it. Such a hash is of zeros and is matched "
                                 f"with no set; a row is shown where a set holds that hash, its verdict empty")
         if counts["conflicts"]:
             result.notes.append(f"{counts['conflicts']} file(s) share a weak hash (MD5 or SHA-1) with a set's row whose "

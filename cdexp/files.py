@@ -582,8 +582,7 @@ def ntfs_clusters_in_use(fs, record) -> dict | None:
     if not runs:
         return None
     total, used, whole = _clusters_marked(fs, runs)
-    state = ("free now: most likely still this file's contents, though nothing marks them its own, and a drive that "
-             "discards freed blocks (TRIM) gives zeros for them" if not used else
+    state = ("free now: most likely still this file's contents, though nothing marks them its own" if not used else
              f"{used} of {total} in use again now: those hold a later file's contents, not this one's"
              if used < total else "all in use again now: what is read there is a later file's, not this one's")
     if not whole:       # past the clusters looked up, or past the end of $Bitmap: "free now" would be a guess

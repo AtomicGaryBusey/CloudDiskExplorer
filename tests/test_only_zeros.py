@@ -1,4 +1,4 @@
-"""A deleted file whose clusters read as only zeros (cdexp/onlyzeros.py), as an SSD gives them once they are discarded:
+"""A deleted file whose clusters read as only zeros (cdexp/onlyzeros.py):
 said wherever its bytes are hashed or copied, and matched with no hash set. The volumes are the other tests' own (ntfs-3g,
 Windows, mkfs.exfat with the Linux driver, a real UDF disc, Linux's XFS), with the deleted file's clusters zeroed here."""
 
@@ -17,7 +17,8 @@ from test_allocation import FILE, FIX, _resident, _set_bitmap, image, patch_reco
 from test_fatdeleted import windows  # noqa: F401 (a fixture)
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
-SAID = "only zeros: its blocks were discarded (TRIM) or never written, or the file held zeros"
+SAID = ("only zeros: its blocks were discarded (TRIM), never written, zero-filled when used again, or the file held "
+        "zeros")
 
 
 def _delete(raw):
@@ -62,7 +63,7 @@ def _hashset(capsys, image, *options):  # noqa: F811
 @pytest.mark.parametrize("kind, show, listed", [
     ("--known-bad", "matches", True), ("--known-bad", "known-bad", True), ("--known-good", "matches", True),
     ("--known-good", "known-bad", False), ("--known-good", "not-known-good", True)])
-def test_a_trimmed_files_hash_matches_no_set_and_is_not_called_its_own(ntfs, tmp_path, capsys, kind, show, listed):
+def test_a_zeroed_files_hash_matches_no_set_and_is_not_called_its_own(ntfs, tmp_path, capsys, kind, show, listed):
     """Its clusters were free, so its hash, that of 5,000 zeros, was "most likely the file's", and a set that held it
     called the file known."""
     rows, err = _hashset(capsys, ntfs(2), kind, _known(tmp_path, bytes(5000)), "--show", show)
@@ -86,8 +87,24 @@ def test_a_file_zeros_in_part_keeps_its_verdict_and_the_count_is_given(ntfs, tmp
         "deleted: its clusters are free now, so this is most likely the file's hash; 1 of its 2 clusters hold only zeros")
 
 
+@pytest.mark.parametrize("used, said", [
+    (2, "deleted: 2 of its 2 cluster(s) are in use again, so this is most likely not the file's hash; "
+        "only zeros: what its clusters hold now, allocated again"),
+    (1, f"deleted: 1 of its 2 cluster(s) are in use again, so this is most likely not the file's hash; {SAID}")])
+def test_clusters_in_use_again_are_said_to_be(ntfs, tmp_path, capsys, used, said):
+    """Where the bitmap has all of them in use, that is said, and no cause is offered. No set is matched either way."""
+    path = ntfs(2)
+    with open(path, "rb") as fh:
+        clusters = [c for lcn, n in NTFS(fh).mft.get(FILE).dataruns("") for c in range(lcn, lcn + n)]
+    _set_bitmap(path, clusters[:used], True)
+    row, = (r for r in _hashset(capsys, path, "--known-bad", _known(tmp_path, bytes(5000)))[0] if r["deleted"])
+    assert row["note"].startswith(said + ", so this is the hash of zeros") and row["verdict"] is None
+    cli.main(["cat", str(path), f"@{FILE}"])
+    assert said.split("; ", 1)[1] in capsys.readouterr().err
+
+
 def test_zeros_past_the_valid_data_length_are_not_counted(ntfs, tmp_path, capsys):
-    """They were never written, as the record says, and no TRIM is needed for them."""
+    """They were never written, as the record says."""
     path = ntfs(0)
 
     def valid(raw):

@@ -982,7 +982,7 @@ class _Cluster:
         if len(raw) < COMPRESS_HEADER:
             raise F2fsError(f"{where}: no blocks hold it")
         if raw.count(0) == len(raw):
-            raise F2fsError(f"{where}: its blocks hold only zeros (discarded (TRIM), or never written), which is no "
+            raise F2fsError(f"{where}: its blocks hold only zeros, which is no "
                             f"compressed data")
         clen, chksum = struct.unpack_from("<II", raw, 0)
         if clen > len(raw) - COMPRESS_HEADER:

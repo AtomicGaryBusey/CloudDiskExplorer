@@ -3294,7 +3294,7 @@ class Handler(BaseHTTPRequestHandler):
         if zeros is None:
             return None
         zeros.take(first)
-        if onlyzeros.said_of(zeros, recovery) != onlyzeros.ONLY_ZEROS:
+        if not onlyzeros.all_zeros(zeros, recovery):
             return None
         return "whole" if len(first) >= ((size if stream else entry["size"]) or 0) else f"first {len(first)}"
 

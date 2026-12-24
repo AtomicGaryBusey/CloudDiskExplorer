@@ -3515,16 +3515,19 @@ file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`), `note`, 
 (empty where that cannot be told, or where its contents are in no cluster: `note` says which).
 
 <a id="only-zeros"></a>
-**A deleted file that reads as zeros** (feature `only-zeros`). A drive that is told a file's blocks are free (TRIM:
-Windows does it by default, Linux by `fstrim` or the `discard` option) gives zeros for them, whatever they held. Where
-all that was read of a deleted file's clusters is zeros, its `note` says `only zeros: its blocks were discarded (TRIM) or
-never written, or the file held zeros`: which of the three, the disk does not say. The row keeps its hashes, but they are
-those of so many zeros, so they are matched with no set: `verdict` and `sets` are empty. Such a row is still listed where
-a set holds the zeros' hash, with that set named in `note`, and the summary counts them all as `only_zeros`. Where only
-some clusters are zeros, `note` gives the count (`1 of its 2 clusters hold only zeros`) and draws nothing from it. The
-manifest's `notes`, `cat`, [`fat-orphans`](#fat-orphans), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted),
-[`xfs-log`](#xfs-log) and the other recoveries of deleted files use the same words. Nothing is said of a live file, or of
-a deleted one that is empty or kept in its MFT record, nor of the part of a file past its valid data length.
+**A deleted file that reads as zeros** (feature `only-zeros`). Where all that was read of a deleted file's clusters is
+zeros, its `note` says `only zeros: its blocks were discarded (TRIM), never written, zero-filled when used again, or
+the file held zeros`. Which of these it was, the disk does not say, and none is the likely one: a drive may give zeros
+for blocks it was told are free, but on [virtual disks under Windows 11](../findings/trim-2026-12-23/README.md) none
+of the deleted clusters read as zeros for that reason, and those that did had been allocated again. Where the volume's
+bitmap has all the file's clusters in use now, that is said instead (`only zeros: what its clusters hold now,
+allocated again`). The row keeps its hashes, but they are those of so many zeros, so they are matched with no set:
+`verdict` and `sets` are empty. Such a row is still listed where a set holds the zeros' hash, with that set named in
+`note`, and the summary counts them all as `only_zeros`. Where only some clusters are zeros, `note` gives the count
+(`1 of its 2 clusters hold only zeros`) and draws nothing from it. The manifest's `notes`, `cat`,
+[`fat-orphans`](#fat-orphans), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log) and
+the other recoveries of deleted files use the same words. Nothing is said of a live file, or of a deleted one that is
+empty or kept in its MFT record, nor of the part of a file past its valid data length.
 
 A set's rows are matched whole (feature `hashset-rows`). A file matches a row when every hash the row has equals the
 file's; it is set aside as known-good only when that row has a SHA-384, SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,
@@ -6223,7 +6226,7 @@ there are (the index has them as the checkpoint does, or not at all).
 | `unread_bytes` | how many of its bytes are not read (no block address for them) |
 | `state`, `node_id`, `parent_inode`, `copies`, `inode_block` | why it is listed, its node ID, its folder's, how many copies were found, and the block of the copy used |
 | `modified`, `changed`, `accessed`, `created` | the copy's times (`created` with extra attributes, as Android uses) |
-| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name. It begins `only zeros` where all of the data was read (for the SHA-256) and is zeros: F2FS discards a deleted file's blocks by default, and an SSD then gives zeros for them, whatever they held. Of a compressed file it says how much is in compressed clusters, and `not read: ...` when one no longer decompresses: such a file has no `sha256` |
+| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name. It begins `only zeros` where all of the data was read (for the SHA-256) and is zeros: F2FS discards a deleted file's blocks by default, and a drive may then give zeros for them; it can have other causes ([which](#only-zeros)). Of a compressed file it says how much is in compressed clusters, and `not read: ...` when one no longer decompresses: such a file has no `sha256` |
 | `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
 | `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |
@@ -6746,8 +6749,8 @@ file's data since: where the journal shows that, `recovery` says `overwritten`, 
 A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
 file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
 soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and
-`recovery` counts them. Where all of a file's data reads as zeros, `recovery` begins `only zeros`: an SSD gives zeros
-for blocks that were discarded (`fstrim`, or the `discard` mount option), whatever they held. A recoverable file gets `data_runs` (volume byte
+`recovery` counts them. Where all of a file's data reads as zeros, `recovery` begins `only zeros` and names
+[what can have caused it](#only-zeros). A recoverable file gets `data_runs` (volume byte
 `OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
 `sha256` (`--no-hash` skips reading the data). Data held in an inode gets `data_runs` too: the ranges of the inode
 (or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are

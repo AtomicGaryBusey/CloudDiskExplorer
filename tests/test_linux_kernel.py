@@ -352,7 +352,7 @@ def test_ext_deleted_data_that_only_the_journal_has(analysis):
 
 
 def test_ext_deleted_discarded_blocks_are_said(tmp_path, analysis, monkeypatch):
-    """A deleted file whose blocks were trimmed was "recoverable", with the SHA-256 of zeros."""
+    """A deleted file whose blocks hold only zeros was "recoverable", with the SHA-256 of zeros."""
     rows, data = analysis("ext4-deleted", "ext-deleted")
     row = next(r for r in rows if r.get("likely_name") == "gone2.txt")
     at, length = map(int, row["data_runs"].split("+"))
@@ -503,11 +503,12 @@ def test_reiserfs_deleted_says_whose_blocks_were_written_again_by_a_file_deleted
     assert rows["a2"]["reused_by"] == f"object {rows['b']['object']} (b), deleted too"
 
 
-ZEROS = "only zeros: its blocks were discarded (TRIM) or never written, or the file held zeros; "
+ZEROS = ("only zeros: its blocks were discarded (TRIM), never written, zero-filled when used again, or the file held "
+         "zeros; ")
 
 
 def test_deleted_f2fs_files_whose_blocks_were_discarded_are_said_to_read_as_zeros(analysis):
-    """Linux discards a deleted file's blocks (F2FS mounts with it on): the SHA-256 of zeros came with nothing said."""
+    """Linux discards a deleted file's blocks where F2FS is mounted with it on, as here: the SHA-256 of zeros came with nothing said."""
     rows = {r["path"]: r for r in analysis("f2fs-discarded", "f2fs-deleted")[0]}
     assert rows["/lines"]["sha256"] == hashlib.sha256(bytes(60_000)).hexdigest()
     assert rows["/lines"]["data"].startswith(ZEROS + "60000 of 60000 bytes named")

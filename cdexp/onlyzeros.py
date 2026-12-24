@@ -1,13 +1,17 @@
-"""A deleted file whose blocks are read as nothing but zeros. An SSD that is told a file's blocks are free (TRIM: Windows
-does it by default, Linux by fstrim's weekly run or the discard option) gives zeros for them, whatever they held: the
-hash is then of zeros, not of the file. Which of the causes ONLY_ZEROS names it was, the disk does not say.
+"""A deleted file whose clusters are read as nothing but zeros. Their hash is of so many zeros, and says nothing of the
+file. ONLY_ZEROS names what can have caused it; which it was, the disk does not say, and none of them is taken as the
+likely one: on Windows 11 no deleted cluster was found zeroed by TRIM, and those that read as zeros had been allocated
+again (docs/findings/trim-2026-12-23).
 
 Looked at as the bytes go by for a hash or a copy, never by a second read, and only for deleted files: a live file of
 zeros is what it is."""
 
 from __future__ import annotations
 
-ONLY_ZEROS = "only zeros: its blocks were discarded (TRIM) or never written, or the file held zeros"
+ONLY_ZEROS = ("only zeros: its blocks were discarded (TRIM), never written, zero-filled when used again, or the file held "
+              "zeros")
+# Where the volume's bitmap has all its clusters in use now: no need to guess at the rest
+ZEROS_IN_USE = "only zeros: what its clusters hold now, allocated again"
 
 
 class Zeros:
@@ -86,9 +90,17 @@ def of_entry(volume, entry, stream: str = "", variant: str = "") -> Zeros | None
     return Zeros(cluster if isinstance(cluster, int) and cluster > 0 else None, limit)
 
 
+def all_zeros(zeros: Zeros | None, recovery) -> bool:
+    """Whether what was read of a deleted file's clusters was only zeros, given files.deleted_clusters' answer. Not where
+    the bytes were in no cluster (None: in its record, or empty): they are the file's own."""
+    return zeros is not None and recovery is not None and zeros.only
+
+
 def said_of(zeros: Zeros | None, recovery) -> str:
-    """What `zeros` saw of a deleted file, given files.deleted_clusters' answer: nothing where the bytes were in no
-    cluster (None: in its record, or empty), as they are the file's own."""
+    """What `zeros` saw of a deleted file, in words, given files.deleted_clusters' answer; "" where there is nothing to say."""
     if zeros is None or recovery is None:
         return ""
-    return zeros.said(None if isinstance(recovery, str) else recovery[0])
+    if isinstance(recovery, str):
+        return zeros.said()
+    clusters, in_use = recovery
+    return ZEROS_IN_USE if zeros.only and in_use and in_use >= clusters else zeros.said(clusters)
