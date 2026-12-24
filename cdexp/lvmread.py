@@ -41,6 +41,9 @@ MAX_OPENS = 4096                # volumes opened for one volume: a forged group 
 MAX_DEPTH = 24                  # a volume made of volumes: Linux goes 5 or 6 deep (thin on cache on RAID on integrity)
 
 
+MAX_ALL_OPENS = 1 << 18         # and for all the volumes of a group
+
+
 class LvmError(Exception):
     pass
 
@@ -309,7 +312,8 @@ class Group:
     def _open(self, name: str, depth: int, said: list[str], raw: bool = False):
         """`raw`: the volume's own extents, not the snapshot it stores or what is being merged into it."""
         self._opens += 1
-        if depth > MAX_DEPTH or self._opens > MAX_OPENS:
+        self._all_opens += 1
+        if depth > MAX_DEPTH or self._opens > MAX_OPENS or self._all_opens > MAX_ALL_OPENS:
             raise LvmError("the volumes are made of each other without end")
         if name not in self.lvs:
             raise LvmError(f"logical volume not found: {name}")
@@ -389,7 +393,7 @@ class Group:
             return self._cache(segment, size, depth, said)
         if kind == "writecache":
             origin = self._open(_text(segment, "origin"), depth, said)
-            stream = WriteCacheStream(origin, self._open(_text(segment, "writecache"), depth, said), size)
+            stream = WriteCacheStream(origin, self._store(_text(segment, "writecache"), depth, said), size)
             said.append(f"what its write cache {segment['writecache']} holds is read from there")
             return stream
         if kind == "integrity":
@@ -765,32 +769,41 @@ class SnapshotStream(_BlockStream):
         if type(chunk) is not int or not 8 <= chunk <= 1 << 20 or chunk & (chunk - 1):
             raise LvmError(f"the snapshot's store has chunks of {chunk} sectors")
         self.block, self.merging = chunk * SECTOR, merging
+        self.lost: list[str] = []       # why the store's list is not known to its end
         super().__init__(origin.size)
 
     @property
     def where(self) -> dict[int, int]:
         """{chunk of the volume: chunk of the store}, read when first needed."""
         if self._map is None:
-            found, each, area = {}, self.block // 16, 0
-            while True:
-                table = _read_at(self.store, (1 + area * (each + 1)) * self.block, self.block)
-                if len(table) < self.block:
-                    break               # the store is full
-                pairs = struct.unpack(f"<{each * 2}Q", table)
-                ended = False
-                for old, new in zip(pairs[::2], pairs[1::2], strict=True):
+            found = {}
+            try:
+                for old, new in self._pairs():
                     if not new:
-                        ended = True
                         break
                     found[old] = new
-                if ended:
-                    break
-                area += 1
+            except (LvmError, OSError) as exc:
+                _lose(self.lost, exc)
             self._map = found
         return self._map
 
+    PIECE = 1 << 16                     # of an area, read at once: a chunk can be 512 MiB, and the list one pair
+
+    def _pairs(self):
+        each, start, end = self.block // 16, self.block, self.store.seek(0, io.SEEK_END)
+        while start + self.block <= end:        # past it the store is full
+            for at in range(start, start + self.block, self.PIECE):
+                wanted = min(self.PIECE, self.block)
+                table = _read_at(self.store, at, wanted)
+                if len(table) < wanted:
+                    raise LvmError("the snapshot's store ends early")
+                yield from struct.iter_unpack("<QQ", table)
+            start += (each + 1) * self.block
+
     def _from(self, number: int):
         new = self.where.get(number)
+        if new is None and self.lost:
+            raise LvmError(f"whether block {number} was changed since the snapshot is not known: {self.lost[0]}")
         return (self.origin, number * self.block) if new is None else (self.store, new * self.block)
 
 
@@ -992,34 +1005,51 @@ class WriteCacheStream(_BlockStream):
     entry not yet committed (its number not below the superblock's) is not there; of two, the later one counts."""
 
     MAGIC, NONE = 0x23489321, 0xFFFFFFFFFFFFFFFF
+    MOST = 1 << 26                      # blocks: 256 GiB of 4 KiB
+    PIECE = 1 << 20                     # of the table, read at once
 
     def __init__(self, origin, cache, size: int):
         magic, version, block, _, count, sequence = struct.unpack("<IIIIQQ", _read_at(cache, 0, 32).ljust(32, b"\0"))
         if magic != self.MAGIC or version != 1:
             raise LvmError("the write cache has no superblock")
-        if block not in (512, 1024, 2048, 4096) or 64 + count * 16 > cache.size:
+        if block not in (512, 1024, 2048, 4096) or count > self.MOST or 64 + count * (16 + block) > cache.size:
             raise LvmError(f"the write cache has {count} blocks of {block} bytes")
         self.block, self.origin, self.cache = block, origin, cache
         self.start = -(-(64 + count * 16) // block) * block
         self.count, self.sequence = count, sequence
+        self.lost: list[str] = []       # why the table is not known: a later entry for any block can be in what is not
         super().__init__(size)
 
     @cached_property
     def where(self) -> dict[int, int]:
         """{block of the volume: block of the cache}, read when first needed."""
-        table = _read_at(self.cache, 64, self.count * 16)
         newest: dict[int, tuple[int, int]] = {}
-        for n in range(len(table) // 16):
-            sector, number = struct.unpack_from("<QQ", table, n * 16)
-            if sector == self.NONE or number >= self.sequence or sector * SECTOR % self.block:
-                continue
-            at = sector * SECTOR // self.block
-            if at not in newest or number > newest[at][0]:
-                newest[at] = (number, n)
+        last = self.size // SECTOR
+        for start in range(0, self.count * 16, self.PIECE):
+            length = min(self.PIECE, self.count * 16 - start)
+            try:
+                table = _read_at(self.cache, 64 + start, length)
+                if len(table) < length:
+                    raise LvmError("its table ends early")
+            except (LvmError, OSError) as exc:
+                _lose(self.lost, exc)
+                break
+            if not table.strip(b"\0"):  # never written: all entries are the same one
+                table = table[:16]
+            elif not table.strip(b"\xff"):
+                continue                # none in use
+            for n, (sector, number) in enumerate(struct.iter_unpack("<QQ", table), start // 16):
+                if sector >= last or number >= self.sequence or sector * SECTOR % self.block:
+                    continue
+                at = sector * SECTOR // self.block
+                if at not in newest or number > newest[at][0]:
+                    newest[at] = (number, n)
         return {at: n for at, (_, n) in newest.items()}
 
     def _from(self, number: int):
         at = self.where.get(number)
+        if self.lost:
+            raise LvmError(f"what the write cache holds is not known: {self.lost[0]}")
         return (self.origin, number * self.block) if at is None else (self.cache, self.start + at * self.block)
 
 

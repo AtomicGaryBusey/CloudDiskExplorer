@@ -571,6 +571,55 @@ def test_a_label_linux_does_not_accept_is_read_with_the_doubt_said(env, at, valu
     assert "its LVM label does not match" in listed_as(path)["lvm:vg0/t"].description
 
 
+def test_a_forged_table_larger_than_the_disks_is_not_read(env):
+    """A "zero" segment makes a write cache of any size of nothing: 2^24 entries took 27 s and 512 MiB."""
+    path = edited(env, "lvm-small-writecache",
+                  ('start_extent = 0\nextent_count = 8\n\ntype = "striped"\nstripe_count = 1\n\nstripes = [\n"pv0", 8',
+                   'start_extent = 0\nextent_count = 8000000\n\ntype = "striped"\nstripe_count = 1\n\nstripes = [\n"pv0", 8'))
+    assert "is larger than the disks it lies on" in listed_as(path)["lvm:vg0/slow"].description
+
+
+def test_a_write_caches_table_is_read_in_pieces():
+    class Counted(io.BytesIO):
+        size, most = 0, 0
+
+        def read(self, n=-1):
+            self.most = max(self.most, n)
+            return super().read(n)
+
+    count = 200_000
+    table = bytearray(b"\xff" * 16 * count)
+    struct.pack_into("<QQ", table, 16 * 150_000, 8, 1)                      # sector 8: block 1 of the volume
+    cache = Counted(struct.pack("<IIIIQQ", 0x23489321, 1, 512, 0, count, 9).ljust(64, b"\0") + table)
+    cache.size = 64 + count * (16 + 512)
+    stream = WriteCacheStream(io.BytesIO(bytes(65536)), cache, 65536)
+    assert stream.where == {8: 150_000} and cache.most <= WriteCacheStream.PIECE
+    for forged, size in (((1 << 26) + 1, 1 << 60), (count + 1, cache.size)):
+        cache.size = size
+        cache.seek(16)
+        cache.write(struct.pack("<Q", forged))
+        with pytest.raises(LvmError, match="the write cache has"):
+            WriteCacheStream(io.BytesIO(bytes(65536)), cache, 65536)
+
+
+def test_a_snapshots_list_is_read_no_further_than_it_goes():
+    """The chunks can be 512 MiB, and a whole one was read for a list of one pair."""
+    class Counted(io.BytesIO):
+        given = 0
+
+        def read(self, n=-1):
+            data = super().read(n)
+            self.given += len(data)
+            return data
+
+    chunk = 16 << 20
+    store = Counted(struct.pack("<4I", 0x70416E53, 1, 1, chunk // 512).ljust(chunk, b"\0")
+                    + struct.pack("<2Q", 0, 2).ljust(chunk, b"\0") + b"s" * chunk)
+    origin = io.BytesIO(b"o" * 4096)
+    origin.size = 4096
+    assert SnapshotStream(origin, store, 32768).read() == b"s" * 4096 and store.given < 1 << 20
+
+
 def test_a_tree_of_1500_levels_is_said_to_be_too_deep():
     blocks = _Blocks(io.BytesIO(b"".join(
         summed(struct.pack("<IIQIIII", 0, 1, n, 1, 8, 8, 0) + bytes(64) + struct.pack("<Q", n + 1), _Blocks.NODE)
@@ -599,3 +648,16 @@ def test_a_volume_of_many_segments_is_opened_and_read_with_little_work(monkeypat
     parts[7] = (7 * 512, io.BytesIO(b"x" * 100))
     with pytest.raises(LvmDamage, match="segment 8 of the volume ends 412 bytes too early"):
         JoinedStream(parts, count * 512).read()
+
+
+def test_volumes_that_name_each_other_are_opened_a_limited_number_of_times(monkeypatch):
+    from cdexp import lvmread
+
+    monkeypatch.setattr(lvmread, "MAX_ALL_OPENS", 50)
+    lvs = {f"v{n}": {"segment1": {"start_extent": 0, "extent_count": 1, "type": "zero"}} for n in range(60)}
+    group = Group({"name": "g", "id": "i", "extent_size": 8, "seqno": 1, "physical_volumes": {},
+                   "logical_volumes": lvs}, [])
+    for n in range(50):
+        group.open(f"v{n}")
+    with pytest.raises(LvmError, match="without end"):
+        group.open("v55")
