@@ -770,8 +770,13 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             gpt_note = gptcheck.said(copies)
         else:
             with answered():            # an EBR read in vain is a line in dissect's own list of errors
-                partitions = _from_gpt(seen, copies.primary) if gptcheck.cut(copies) else \
-                    Disk(SubFile(disk, 0, disk.size), sector_size=sector).partitions
+                window = SubFile(disk, 0, disk.size)
+                try:
+                    partitions = _from_gpt(seen, copies.primary) if gptcheck.cut(copies) else \
+                        Disk(window, sector_size=sector).partitions
+                finally:                # what partfix says of the table, it left on the stream dissect was given
+                    for said in ("cdexp_partition_note", "cdexp_partition_problem"):
+                        setattr(disk, said, getattr(window, said, None))
             if copies.sector0 == "protective" and copies.primary is not None and copies.primary.problems:
                 gpt_note = f"the primary GPT is damaged ({copies.reason}) and no backup GPT passes its checks: " \
                            "read as it is written"
