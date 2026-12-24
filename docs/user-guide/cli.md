@@ -4242,7 +4242,7 @@ order, with a note).
 One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the 100 ns its FILETIME holds), `event_id`, `level` (1 Critical,
 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
 (when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
-as hex), `decoded` (a driver's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged its event with (the code at
+as hex, 8-bit strings as Windows-1252, an assumption: the record does not name their code page), `decoded` (a driver's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged its event with (the code at
 its byte 12 is the event's): its severity, the request and control code by name where known, the final status (a few
 by name, such as `STATUS_UNSUCCESSFUL`) and its dump data. A packet holding nothing past the event's code is not
 decoded: drivers log ordinary events this way, and its zeros (an IRP_MJ_CREATE, status 0) are not a request; on the
