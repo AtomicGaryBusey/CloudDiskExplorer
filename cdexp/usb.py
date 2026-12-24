@@ -205,9 +205,7 @@ def _device_times(instance_key) -> dict:
             continue
         if number not in DEVICE_TIMES:
             continue
-        data = None
-        values = winsys._values(sub)
-        data = values.get("") if "" in values else values.get("(default)")
+        data = winsys._values(sub).get("")
         if data is None:
             for inner in sub.subkeys():
                 data = winsys._values(inner).get("Data")

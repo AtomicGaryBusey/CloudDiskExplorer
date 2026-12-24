@@ -49,6 +49,7 @@ def _oe_accounts(session, user: str | None, cache: dict, problems: list) -> tupl
                         continue
                     if isinstance(value, str) and "@" in value:
                         found.add(value.strip()[:MAX_ADDRESS_TEXT].casefold())
+            problems.extend(f"{cli._printable(path)}: {cli._printable(n)}" for n in registry.lookup_notes(hive))
             cache[user] = (found, path)
         except Exception as exc:
             problems.append(f"{cli._printable(path)}: Outlook Express's accounts not read: "
