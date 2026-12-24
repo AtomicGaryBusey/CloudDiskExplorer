@@ -319,3 +319,15 @@ def test_the_gui_job_says_what_is_missing_or_that_the_earlier_index_stays(server
     assert "source_failures" not in last
     folder = next(r["path"] for r in server.json("GET", vol_url("t", label, "find", pattern="System32")))
     assert server.json("GET", vol_url("t", label, "ls", path=folder))
+
+
+@pytest.mark.parametrize("name, wanted", [("ufs1.img.gz", 1), ("vmfs5.bin.gz", 1), ("cramfs.img.xz", 1)])
+def test_a_reader_names_what_was_not_given(tmp_path, name, wanted):
+    """Not "anything can be missing", nor no index at all: the one entry, or the folder it is in."""
+    _, _, places = _reads(tmp_path, name)
+    source, volume = _open(tmp_path, name)
+    source.bad = places[-1]
+    ix = index.build_index(volume, source, tmp_path / "short", log=lambda m: None)
+    named = json.loads(ix.meta()["unanswered_paths"])
+    assert len(named) == wanted == ix.unanswered() and "/" not in named and ix.lookup(named[0]) is not None
+    ix.db.close()

@@ -9,6 +9,7 @@ Both are optional (`pip install -e ".[apple]"` in the checkout). Not yet: APFS s
 
 from __future__ import annotations
 
+import contextlib
 import io
 import stat
 import struct
@@ -967,67 +968,74 @@ class ApfsFS:
     def entries(self) -> list[Entry]:
         # A directory record whose inode is missing (or any unreadable record) is counted and skipped.
         if self._entries is None:
-            try:   # the object map and file system tree, a level per batch, before the walk (planners.py)
+            # the object map and file system tree, a level per batch, before the walk, which asks for what this does not get
+            with account.made_again(), contextlib.suppress(Exception):
                 from .planners import apfs_metadata
 
                 apfs_metadata(self.fh, self.container, self.volume, self._live_omap)
-            except Exception:
-                pass
             out: list[Entry] = []
             root = self.volume.get("/")
             self.root_entry.streams = self._xattrs(root, "/")
             stack = [("/", root)]
             seen = set()
-            from .index import retry_remote
+            from .index import Retried
 
+            tried = Retried()
             while stack:
                 path, directory = stack.pop()
                 try:
-                    records = retry_remote(lambda: list(directory.iterdir()))
+                    records = tried(lambda: list(directory.iterdir()))
                 except Exception as exc:
                     _unread(self, path, exc)
                     continue
                 for de in records:
                     try:
-                        name = escape_component(escape_lone_surrogates(de.name))
-                        node = retry_remote(lambda: self.volume.inode(de.file_id))
-                        mode = getattr(node, "mode", None)
-                        kind = _kind(mode)
-                        child = _join(path, name)
-                        xattrs = self._records(node)
-                        # The inode's own nanoseconds (dissect's datetimes keep microseconds, and a float lost more)
-                        times = node.inode
-                        entry = Entry(child, name, kind, 0 if kind == "dir" else self._size(node, xattrs), de.file_id,
-                                      btime=_apfs_ns(times.create_time), mtime=_apfs_ns(times.mod_time),
-                                      ctime=_apfs_ns(times.change_time), atime=_apfs_ns(times.access_time),
-                                      attributes=mode)
-                        # When the name was put in this folder (the directory record's date_added): created, copied
-                        # or moved here. No API sets it, so it keeps the real time when the four above are forged.
-                        entry.added = _apfs_ns(de.value.date_added) or None
+                        entry, node = tried(lambda: self._entry_of(de, path))
                     except Exception as exc:
+                        if unanswered(exc) and path not in self.unreadable:
+                            _unread(self, path, exc)
                         _note(self.problems, f"unreadable entry in {path}: {exc}")
                         continue
-                    if kind == "symlink":
-                        try:   # the target is APFS's own attribute (dissect's readlink reads them all)
-                            target = next(x for x in xattrs if x.name == "com.apple.fs.symlink")
-                            entry.link = target.open().read(MAX_LINK).decode("utf-8", "surrogateescape").rstrip("\x00")
-                        except Exception:
-                            pass
-                    if kind == "dir":   # a firmlink (macOS 10.15+): this folder of the system volume is one of Data's
-                        target = next((x for x in xattrs if x.name == FIRMLINK), None)
-                        if target is not None:
-                            try:
-                                entry.firmlink = target.open().read(MAX_LINK).decode("utf-8", "surrogateescape").rstrip("\x00")
-                            except Exception as exc:
-                                _note(self.problems, f"unreadable firmlink of {child}: {exc}")
-                    entry.streams = self._xattrs(node, child, xattrs)
                     out.append(entry)
                     self._by_ref.setdefault(entry.ref, entry)
-                    if kind == "dir" and de.file_id not in seen:
+                    if entry.kind == "dir" and de.file_id not in seen:
                         seen.add(de.file_id)
-                        stack.append((child, node))
+                        stack.append((entry.path, node))
             self._entries = out
         return self._entries
+
+    def _entry_of(self, de, path: str) -> tuple:
+        """(entry, dissect's inode) of a directory record."""
+        name = escape_component(escape_lone_surrogates(de.name))
+        node = self.volume.inode(de.file_id)
+        mode = getattr(node, "mode", None)
+        kind = _kind(mode)
+        child = _join(path, name)
+        xattrs = self._records(node)
+        # The inode's own nanoseconds (dissect's datetimes keep microseconds, and a float lost more)
+        times = node.inode
+        entry = Entry(child, name, kind, 0 if kind == "dir" else self._size(node, xattrs), de.file_id,
+                      btime=_apfs_ns(times.create_time), mtime=_apfs_ns(times.mod_time),
+                      ctime=_apfs_ns(times.change_time), atime=_apfs_ns(times.access_time),
+                      attributes=mode)
+        # When the name was put in this folder (the directory record's date_added): created, copied
+        # or moved here. No API sets it, so it keeps the real time when the four above are forged.
+        entry.added = _apfs_ns(de.value.date_added) or None
+        if kind == "symlink":
+            try:   # the target is APFS's own attribute (dissect's readlink reads them all)
+                target = next(x for x in xattrs if x.name == "com.apple.fs.symlink")
+                entry.link = target.open().read(MAX_LINK).decode("utf-8", "surrogateescape").rstrip("\x00")
+            except Exception:
+                pass
+        if kind == "dir":   # a firmlink (macOS 10.15+): this folder of the system volume is one of Data's
+            target = next((x for x in xattrs if x.name == FIRMLINK), None)
+            if target is not None:
+                try:
+                    entry.firmlink = target.open().read(MAX_LINK).decode("utf-8", "surrogateescape").rstrip("\x00")
+                except Exception as exc:
+                    _note(self.problems, f"unreadable firmlink of {child}: {exc}")
+        entry.streams = self._xattrs(node, child, xattrs)
+        return entry, node
 
     def entry(self, ref: int) -> Entry:
         self.entries()

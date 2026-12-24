@@ -145,6 +145,8 @@ def _kind(mode: int) -> str:
 
 
 class CramFS:
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for what the source did not answer for
+
     def __init__(self, fh):
         found = find_super(fh)
         if found is None:
@@ -245,7 +247,7 @@ class CramFS:
                         else:
                             walked.add(offset)
                             stack.append((entry, fsize, depth + 1))
-            except CramfsError as exc:
+            except (CramfsError, OSError) as exc:
                 self.unreadable[folder.path] = reason(exc)
                 self.problems.append(f"{folder.path}: not listed to its end ({exc})")
         self._entries = out
