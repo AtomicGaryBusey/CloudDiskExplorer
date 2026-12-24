@@ -676,12 +676,38 @@ def writes_done(disk):
         return f.read().split()[4]
 
 
+def read_disk(disk, copy):
+    """The disk's bytes, asked of the disk itself (SCSI READ(16) by SG_IO). Any read through the block device, a direct
+    one too, first has Linux write what its cache holds for it, and ext keeps its metadata there: a volume copied so
+    has all of its last transactions in place, as no pulled plug leaves it."""
+    step = 256 << 10
+    with open(disk, "rb", buffering=0) as f, open(copy, "wb") as out:
+        total = os.lseek(f.fileno(), 0, os.SEEK_END)
+        data, sense = ctypes.create_string_buffer(step), ctypes.create_string_buffer(32)
+        for at in range(0, total, step):
+            length = min(step, total - at)
+            command = ctypes.create_string_buffer(struct.pack(">BBQIBB", 0x88, 0, at // 512, length // 512, 0, 0), 16)
+            header = bytearray(struct.pack("@iiBBHIPPPIIiPBBBBHHiII", ord("S"), -3, 16, 32, 0, length,
+                                           ctypes.addressof(data), ctypes.addressof(command), ctypes.addressof(sense),
+                                           60_000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0).ljust(88, b"\0"))
+            fcntl.ioctl(f, 0x2285, header)
+            status, _, _, _, host, driver, left = struct.unpack_from("@BBBBHHi", header, 64)
+            if status or host or left:
+                raise RuntimeError(f"reading {disk} at {at}: status {status}, host {host}, driver {driver}, {left} left")
+            block = data.raw[:length]
+            if block.count(0) == length:
+                out.seek(length, 1)
+            else:
+                out.write(block)
+        out.truncate(total)
+
+
 def cut(disk, size, finish):
     """The disk as it lies now, with nothing told of the end: kept, the file system unmounted (finish()), put back."""
     copy = "/tmp/cut.img"
     for _ in range(8):
         before = writes_done(disk)
-        run("dd", f"if={disk}", f"of={copy}", "bs=4M", "iflag=direct", "conv=sparse")
+        read_disk(disk, copy)
         if writes_done(disk) == before:
             break
     else:
@@ -873,15 +899,20 @@ def run_recipe(case):
     run(*command, disk, env=getattr(fs, "environment", None))
     out = {"case": f"{case['fs']}:{case['seed']}", "fs": case["fs"], "seed": case["seed"], "mkfs": [" ".join(command)],
            "ending": "unmounted", "deleted": [], "names_gone": [], "gone_subvolumes": [], "renames": []}
-    options = {"btrfs": "noatime,subvolid=5"}.get(case["fs"], "noatime")
+    options = recipes.MOUNT.get(case["recipe"]) or {"btrfs": "noatime,subvolid=5"}.get(case["fs"], "noatime")
 
     def remount():
         umount(MNT)
         mount(disk, MNT, fs.kernel_type, options)
     mount(disk, MNT, fs.kernel_type, options)
     steps(os.fsdecode(MNT), remount)
-    umount(MNT)
-    views(fs, disk, None, out)
+    copy = None
+    if case["recipe"] in recipes.CUT:
+        out["ending"] = "cut"
+        copy = cut(disk, case["size"], lambda: umount(MNT))
+    else:
+        umount(MNT)
+    views(fs, disk, copy, out)
     return out
 
 

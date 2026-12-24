@@ -339,7 +339,46 @@ def btrfs(root, remount):
 
 
 INODE = ["-b", "1024", "-I", "256", "-E", "lazy_itable_init=0,nodiscard,hash_seed=11111111-2222-4333-a444-555555555555"]
+def cut_off(root, remount):
+    """Changes that are only in the log when the plug is pulled: a file deleted, one renamed, one written over at the
+    same size, one made; the last fsync puts them in the log, and nothing writes them in place."""
+    os.mkdir(root + "/d")
+    for name in ("deleted", "renamed", "written", "kept"):
+        write(f"{root}/d/{name}.txt", text(name, 3000))
+    remount()
+    os.unlink(root + "/d/deleted.txt")
+    os.rename(root + "/d/renamed.txt", root + "/d/new name.txt")
+    with open(root + "/d/written.txt", "r+b") as f:      # no fsync of its own: with data=journal that writes it in place
+        f.write(text("over", 3000))
+    write(root + "/d/made.txt", text("made", 3000))
+    fd = os.open(root + "/d", os.O_RDONLY)
+    os.fsync(fd)
+    os.close(fd)
+
+
+def cut_off_fast(root, remount):
+    """The same for ext4's fast commits, which an fsync of one file writes: a whole transaction, then files made."""
+    os.mkdir(root + "/d")
+    write(root + "/d/kept.txt", text("kept", 3000))
+    os.sync()
+    for n in range(3):
+        write(f"{root}/d/made{n}.txt", text(f"made{n}", 3000))
+
+
+# recipes that end with the plug pulled, not an unmount; and those mounted with options of their own
+CUT = {"xfs-cut", "xfs-cut-v4", "ext4-cut", "ext4-cut-fast"}
+MOUNT = {"ext4-cut": "noatime,data=journal", "ext4-cut-fast": "noatime"}
+
 RECIPES = {
+    "ext4-cut": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
+                             "64"], cut_off),
+    "ext4-cut-fast": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode,fast_commit", "-J",
+                                  "size=2", "-N", "64"], cut_off_fast),
+    "xfs-cut": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                            "-d", "agcount=1"], cut_off),
+    "xfs-cut-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i",
+                               "size=256,attr=2", "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l", "size=4m"],
+                   cut_off),
     "ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^metadata_csum,^dir_index,"
                          "^resize_inode", "-J", "size=1", "-N", "400"], ext4),
     "ext4-deleted": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
