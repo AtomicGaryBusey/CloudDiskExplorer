@@ -5732,18 +5732,21 @@ def cmd_cp(args):
         # explicitly (a path or @N) is always copied. (Looked up again here, each named path's notes were logged
         # twice: the engineering review's D-709.)
         targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
-    failed = _export(session, targets, Path(args.output), note="cp")
+    status = _export(session, targets, Path(args.output), note="cp")
     session.close()
     _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")   # a manifest that lists failures is sealed too
-    if failed:
-        sys.exit(1)
+    if status:
+        sys.exit(status)
 
 
 def _export(session, targets, out_dir: Path, note: str) -> int:
     """Copy (entry, stream) pairs under out_dir with hashes, appending to cdexp-manifest.csv.
 
-    Returns the number of files that could not be copied.
-    """
+    Returns the command's exit status: 0; account.EXIT_STATUS when files were not copied for want of an answer from the
+    disk's source, and for no other reason; else 1. Once the source is gone the files left are not tried: each has its
+    row all the same."""
+    from .unread import unanswered
+
     private.make_dirs(out_dir)
     if private.keeps_access_lists(files.io_path(out_dir)) is False:
         log(f"warning: {_printable(str(out_dir))} is on a volume without access lists (FAT or exFAT?): the exported "
@@ -5767,7 +5770,8 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                 files.prefetch_entries(session.volume, session.disk, entries)
         except Exception as exc:        # only an optimisation: each file is still read below, and says so if it fails
             log(f"prefetching failed: {_printable(str(exc))}; each file is read on its own")
-    copied = partial = 0
+    copied = partial = other = 0            # other: files not copied for a reason that is not the source's
+    run = account.Account(stops=True, outer=account.current())
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
 
     def not_exported(entry, shown, reason):
@@ -5782,6 +5786,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
 
     for n, (entry, stream) in enumerate(targets, 1):
         shown = files.target_shown(entry["path"], stream)
+        if run.stopped:
+            not_exported(entry, shown, run.not_tried())
+            continue
         try:
             renamed: list[str] = []
             target = dict(entry)
@@ -5798,11 +5805,14 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         except Exception as exc:
             log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
             not_exported(entry, shown, str(exc))
+            other += 1
             continue
         try:
-            with out:
+            with out, account.use(run):
                 result = files.extract(session.volume, session.disk, entry, out, size=size, ads=stream)
         except BaseException as exc:
+            if isinstance(exc, account.Stopped):        # raised for the read that got no answer: this file's
+                exc = exc.__cause__
             # A copy that failed (or was interrupted) part way must not stay at the clean name: nothing in the
             # manifest describes it, and the next export would put the full copy beside it as "name (ref N)".
             files.io_path(destination).unlink(missing_ok=True)
@@ -5810,6 +5820,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                 raise
             log(f"  ! {_printable(shown)}: {_printable(str(exc))} (the partial copy was removed)")
             not_exported(entry, shown, f"{exc} (the partial copy was removed)")
+            other += unanswered(exc) is None
             continue
         copied += 1
         total += result["size"]
@@ -5838,8 +5849,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                 + (f", written as {_printable(written)}" if k == len(renamed) else ""))
         if not stream:
             try:
-                efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
-            except Exception as exc:
+                with account.use(run):
+                    efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
+            except (Exception, account.Stopped) as exc:
                 log(f"  ! {_printable(shown)}:$EFS: {_printable(str(exc))}")
                 efs = None
             if efs:
@@ -5858,8 +5870,10 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if copied < len(targets):
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
+    if run.stopped:
+        log(f"warning: {_printable(run.stopped)}")
     log(str(session.disk.stats))
-    return len(targets) - copied
+    return 0 if copied == len(targets) else 1 if other else account.EXIT_STATUS
 
 def _password_text(raw: bytes, where: str) -> str:
     """Password bytes as text, as Windows shells write them too: a UTF-8 or UTF-16 byte order mark honoured, else
@@ -6302,14 +6316,15 @@ def cmd_collect(args):
         session.close()
         return
     names, selected, total, warning = ops.select_collect(session, args)
+    _short_index(session)
     if warning:
         log(f"warning: {warning}")
     log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
-    failed = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
+    status = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
     _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")
-    if failed:
-        sys.exit(1)
+    if status:
+        sys.exit(status)
 
 
 def cmd_mail_diff(args):

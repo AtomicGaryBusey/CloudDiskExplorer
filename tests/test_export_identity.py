@@ -151,6 +151,7 @@ def test_the_job_never_makes_the_output_path_again(tmp_path):
     import threading
     import types
 
+    from cdexp import account
     from cdexp.gui import export as gui_export
 
     out = tmp_path / "root" / "export"
@@ -161,7 +162,8 @@ def test_the_job_never_makes_the_output_path_again(tmp_path):
         disk_state=types.SimpleNamespace(source="/images/t.img", disk=None), label="0", fs_lock=threading.Lock(),
         index_lock=threading.Lock(), get_index=lambda: None,
         open_volume=lambda: types.SimpleNamespace(fs_type="fat"), zone=lambda: None)
-    job = types.SimpleNamespace(meta={}, update=lambda *a, **k: None, check_cancelled=lambda: None)
+    job = types.SimpleNamespace(meta={}, update=lambda *a, **k: None, check_cancelled=lambda: None,
+                                account=account.Account())
     summary = gui_export.export(job, state, [], out, False, anchor=anchor)
     assert summary.startswith("Exported 0 of 0 file(s)")
     assert not (tmp_path / "root").exists()                          # the path was not made again

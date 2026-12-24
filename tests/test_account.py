@@ -479,6 +479,61 @@ def test_what_a_short_index_leaves_out_is_said(source, capsys, tmp_path, monkeyp
     assert _run(capsys, "ls", source.url)[0] == 3
 
 
+def _manifest(folder):
+    import csv
+
+    with open(folder / "cdexp-manifest.csv", encoding="utf-8") as fh:
+        return {row["path"]: (bool(row["sha256"]), row["output"] != "", row["notes"]) for row in csv.DictReader(fh)}
+
+
+def test_a_copy_goes_on_past_a_bad_place(source, capsys, tmp_path, monkeypatch):
+    _fail(source, "f3.txt")
+    status, _, err = _run(capsys, "cp", source.url, "-r", "/", "-o", str(tmp_path / "a"))
+    assert status == 3 and [path for path, row in _manifest(tmp_path / "a").items() if not row[0]] == ["/f3.txt"]
+    real = cli.private.create
+
+    def full(path):
+        if str(path).endswith("f5.txt"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(path)
+    monkeypatch.setattr(cli.private, "create", full)
+    status, _, err = _run(capsys, "cp", source.url, "-r", "/", "-o", str(tmp_path / "b"))       # and one of its own
+    assert status == 1 and [path for path, row in _manifest(tmp_path / "b").items() if not row[0]] == ["/f3.txt", "/f5.txt"]
+
+
+def test_a_copy_stops_when_the_source_is_gone(source, capsys, tmp_path):
+    source.after = (source.at["f2.txt"] + (3 << 19), lambda: setattr(source, "gone", True))
+    status, _, err = _run(capsys, "cp", source.url, *(f"/{name}" for name in NAMES), "-o", str(tmp_path / "c"))
+    rows = _manifest(tmp_path / "c")
+    assert status == 3 and list(rows) == [f"/{name}" for name in NAMES]
+    left = [row for row in rows.values() if not row[0]]
+    assert left and all(not output and note.startswith("NOT EXPORTED: ") for _, output, note in left)
+    assert left[-1][2] == "NOT EXPORTED: not tried: the disk's source is gone" and "The source is gone" in err
+
+
+def _far(server, source):
+    server.json("POST", "/api/disks", {"name": "far", "url": source.url}, expect=201)
+    label = server.json("GET", "/api/disks/far")["volumes"][0]["label"]
+    server.json("GET", vol_url("far", label, "ls"))
+    return label
+
+
+def test_the_gui_export_names_the_files_it_did_not_reach(source, env, server, tmp_path):
+    label = _far(server, source)
+    source.gone = True
+    job = server.json("POST", vol_url("far", label, "export"),
+                      {"paths": [f"/{name}" for name in NAMES], "output": str(tmp_path / "out")}, expect=202)["job"]
+    job = server.wait_job(job["id"])
+    rows = _manifest(tmp_path / "out")
+    assert list(rows) == [f"/{name}" for name in NAMES]
+    lost = [row for row in rows.values() if not row[0]]
+    assert lost and lost[-1][1:] == (False, "NOT EXPORTED: not tried: the disk's source is gone")
+    assert job["status"] == "done" and f"Exported {8 - len(lost)} of 8 file(s)" in job["message"]
+    assert "not tried: the disk's source is gone" in job["message"]
+    assert job["source_failures"]["stopped_reason"] == "source-gone" and job["read_failures"] > 0
+    assert not any(error.startswith("prefetch") for error in job["errors"])
+
+
 @pytest.mark.parametrize("ends", ["error", "cancelled", "done"])
 def test_a_job_says_what_its_source_did_not_give_however_it_ends(failing, ends):
     """`read_failures` too, though the read made no request (a share's), or was of a place known not to be given."""
