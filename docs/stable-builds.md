@@ -187,6 +187,15 @@ Commit `4c15fc47086978e1d5bd8a77b2b94e74d2257baa`.
 Not verified: 12 cases that compare cdexp with FAT and NTFS volumes made by Linux's `mkfs` have not run on Windows. The cloud
 commands were not run against live accounts for this build.
 
+The MCP server's build for it is `aad2d21f` (`mcp-stable-20261224`, tag object `3513c331`), whose suite passed against it on macOS
+(10,157 passed, 78 skipped, 0 failed) and Windows x64 (10,139 passed, 96 skipped, 0 failed). Its session compared the rows of 25
+commands with `stable-20261223c`'s on a Windows 10 and a Linux case: 18 are the same, and the other 7 differ by changes named in
+CHANGELOG.md.
+
+**Deployed** on macOS ARM64 (the MacBook) with its pair by the MCP session (2026-12-24): both tags verified, `doctor` exit 0 (23 ok, 2
+missing, 0 warnings), and the server names both commits. To go back, on every machine: `stable-20261223c` with
+`mcp-stable-20261223b`.
+
 ### stable-20261223c: a5077c8c (named 2026-12-23, tag object `1591b684`)
 
 The twenty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19: earlier builds leave
