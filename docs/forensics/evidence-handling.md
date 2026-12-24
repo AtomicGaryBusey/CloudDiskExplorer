@@ -111,8 +111,8 @@ that it does:
 - **Output paths.** Each path component is sanitized (`..`, `/`, `\`, NUL and control characters
   are replaced), and the result must stay inside the output directory. The name on disk can then
   differ from the evidence name; the manifest's `path` column keeps the original.
-- **Parser faults.** A malformed MFT record is skipped and counted (`corrupt_records` in the index
-  metadata) instead of aborting the index. Planner failures fall back to plain walks.
+- **Parser faults.** A damaged MFT record, or a part of `$MFT` that cannot be read, costs the records it lies in
+  and is counted (`corrupt_records`, `lost_records` in the index metadata) instead of aborting the index. Planner failures fall back to plain walks.
 - **Odd names.** Names that are not valid Unicode are kept visible, not dropped: lone UTF-16 surrogates
   as `\uD83D`, non-UTF-8 bytes as `\xff`. Invisible characters are escaped, except a zero-width joiner
   between two emoji, which is part of an emoji sequence.
