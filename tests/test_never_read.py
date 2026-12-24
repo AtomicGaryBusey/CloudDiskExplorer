@@ -7,6 +7,7 @@ lays it out. The section's own form is not checked against a tool's here."""
 
 import argparse
 import csv
+import errno
 import gzip
 import io
 import json
@@ -18,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cdexp import casereport, cli, ewf, files, neverread, ops, seal
+from cdexp import account, aff4, blob, casereport, cli, ewf, files, neverread, ops, seal, unread
 import fixturecopy
 from test_ewf import ALL, EWF, FLOPPY, _open, _sections
 from test_gui import env, server, vol_url  # noqa: F401  (fixtures)
@@ -317,9 +318,9 @@ def test_stat_and_cat_say_it(env, bad, capfdbinary):  # noqa: F811
         out = capfdbinary.readouterr()
         return out.out, out.err.decode()
     place = f"file bytes 512-1023 at disk bytes {at + 512}-{at + 1023}"
-    line, = [n for n in run("stat", image, NOTES)[0].decode().splitlines() if n.startswith("not read")]
+    line, = [n for n in run("stat", image, NOTES)[0].decode().splitlines() if n.startswith("never read")]
     assert SAID in line and line.endswith(place)
-    assert b"not read" not in run("stat", whole, NOTES)[0]
+    assert b"never read" not in run("stat", whole, NOTES)[0]
     data, err = run("cat", image, NOTES)
     assert f"warning: {NOTES}: 512 of its {len(data)} bytes {SAID}: {place}" in err
     assert "warning" not in run("cat", whole, NOTES)[1]
@@ -365,8 +366,8 @@ def test_a_bookmark_is_not_given_a_hash_that_is_not_the_files(server, env, bad, 
         cli.main(["case", "bookmark", str(image), NOTES])           # without a hash there is nothing to refuse
         server.json("POST", "/api/disks", {"name": "bad", "url": str(image)}, expect=201)
         label = server.json("GET", "/api/disks/bad")["volumes"][0]["label"]
-        refused = server.json("POST", vol_url("bad", label, "bookmark"), {"path": NOTES, "hash": True}, expect=502)
-        assert SAID in refused["error"] and refused["code"] == "read_failed"
+        refused = server.json("POST", vol_url("bad", label, "bookmark"), {"path": NOTES, "hash": True}, expect=409)
+        assert SAID in refused["error"] and refused["code"] == "never_read"
         gap, = server.json("GET", vol_url("bad", label, f"entry?path={quote(NOTES)}"))["never_read"]
         assert (gap["stream"], gap["bytes"]) == ("", 512) and gap["said"].endswith(f"disk bytes {at + 512}-{at + 1023}")
         for route, said in (("download", gap["said"]), ("view", gap["said"]), ("download&length=512", None),
@@ -381,6 +382,283 @@ def test_a_bookmark_is_not_given_a_hash_that_is_not_the_files(server, env, bad, 
     lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
     assert [bool(n["item"].get("sha256")) for n in lines if n["event"] == "bookmark"] == [True, False]
     assert sum(SAID in json.dumps(n) and "not_whole" in json.dumps(n) for n in lines) == 3
+
+
+# Files whose place on the disk is not known: what the image is asked for while they are read
+
+class Recorded(blob.LocalDisk):
+    """An image file with a record of what its acquisition could not read (`lost`: by file name, its sectors), and
+    sectors its source gives no answer for now (`gone`)."""
+
+    sector_size, lost, gone = 512, {}, {}
+
+    def unread_sectors(self, offset, length):
+        return [(sector, 1) for sector in self.lost.get(Path(self.name).name, ())]
+
+    def readinto(self, buffer):
+        start = self.tell()
+        if any(start < (s + 1) * 512 and start + len(buffer) > s * 512 for s in self.gone.get(Path(self.name).name, ())):
+            exc = OSError(errno.ESTALE, "Stale file handle")
+            unread.met(exc, self)
+            raise exc
+        n = super().readinto(buffer)
+        neverread.note(self, start, n)
+        return n
+
+    def read(self, size=-1):
+        held = bytearray(max(0, self.size - self.tell()) if size is None or size < 0 else size)
+        return bytes(held[:self.readinto(held)])
+
+
+@pytest.fixture
+def recorded(monkeypatch):
+    monkeypatch.setattr("cdexp.disk.LocalDisk", Recorded)
+    monkeypatch.setattr(Recorded, "lost", {})
+    monkeypatch.setattr(Recorded, "gone", {})
+    return Recorded
+
+
+RANDOM = "/docs/random.bin"
+
+
+@pytest.fixture
+def raid(env, recorded):  # noqa: F811
+    """(an ext4 on three members of a RAID5 that Linux's md wrote, as cdexp's source; where RANDOM's first bytes are:
+    a member's name, and the sector)."""
+    paths = []
+    for n in range(3):
+        paths.append(env / f"m{n}.img")
+        with gzip.open(FIX / "md" / f"fs-raid5-{n}.img.gz") as src, open(paths[-1], "wb") as dst:
+            fixturecopy.copyfileobj(src, dst)
+    source = "md:" + "+".join(map(str, paths))
+    session = cli.Session(argparse.Namespace(disk=source, volume="auto"))
+    try:
+        assert not session.volume.is_contiguous or neverread.recorded(session.disk) is None
+        head = next(files.stream(session.volume, session.disk, session.index.lookup_all(RANDOM)[0]))[:512]
+    finally:
+        session.close()
+    for path in paths:
+        at = path.read_bytes().find(head)
+        if at >= 0:
+            return source, path.name, at // 512
+    raise AssertionError("the file's first bytes are in no member")
+
+
+def test_a_file_on_a_raid_is_known_by_what_its_members_are_asked_for(raid, recorded, env, capsys):  # noqa: F811
+    source, member, sector = raid
+    rows, err = _hashset(capsys, source)
+    assert "could not read" not in err and all(r["sha256"] for r in rows if r["size"])
+    whole = {r["path"]: r["sha256"] for r in rows}
+    recorded.lost[member] = [sector]
+    rows, err = _hashset(capsys, source)
+    lost = {r["path"]: r["note"] for r in rows if r["size"] and not r["sha256"]}
+    assert lost.pop(RANDOM) == (f"not hashed: up to 512 of the bytes read for it {SAID}: bytes {sector * 512}-"
+                                f"{sector * 512 + 511} of {member}")
+    assert not lost and {r["path"]: r["sha256"] for r in rows if r["sha256"]}.items() <= whole.items()
+    cli.main(["cp", source, "/docs", "-r", "-o", str(env / "out")])
+    row = _rows(env / "out")[RANDOM]
+    assert row["not_whole"] == row["notes"] and row["not_whole"].startswith("up to 512 of the bytes read for it")
+    assert files.not_whole({**row, "not_whole": None}) == row["not_whole"] and row["sha256"] == whole[RANDOM]
+    capsys.readouterr()
+    cli.main(["stat", source, RANDOM])
+    line, = [n for n in capsys.readouterr().out.splitlines() if n.startswith("never read")]
+    assert line.endswith(neverread.NOT_KNOWN)
+
+
+def test_a_block_kept_from_the_read_before_does_not_hide_a_lost_sector(raid, recorded):
+    """Two small files in turn, over and over, in one session: what a reader still holds is asked for again."""
+    source, member, sector = raid
+    recorded.lost[member] = [sector]
+    session = cli.Session(argparse.Namespace(disk=source, volume="auto"))
+    try:
+        row = session.index.lookup_all(RANDOM)[0]
+        for start, length in ((0, 1), (0, 1), (1, 1), (511, 1), (0, 1)):
+            look = neverread.Look(session.volume, session.disk, row, start=start, length=length)
+            assert look.pending
+            assert len(b"".join(look.over(files.stream(session.volume, session.disk, row, start=start, length=length)))) == 1
+            assert look.gap and look.gap.watched and not look.pending, start
+        assert neverread._reading.get() is None
+        files_read = b"".join(files.stream(session.volume, session.disk, row))
+        assert files_read       # and no one hears of a read that is for no file
+    finally:
+        session.close()
+
+
+def test_an_image_kept_in_another_is_asked_of_the_outer_one(env, recorded, capsys):  # noqa: F811
+    import zipfile
+
+    with zipfile.ZipFile(env / "outer.zip", "w", zipfile.ZIP_STORED) as z:
+        z.writestr("floppy.img", FLOPPY)
+    source = f"inner:{env / 'outer.zip'}#floppy.img"
+    at = (env / "outer.zip").read_bytes().find(FLOPPY) + _where(EWF / "encase6-best.E01", NOTES)
+    recorded.lost["outer.zip"] = [at // 512 + 1]
+    rows, _ = _hashset(capsys, source)
+    note = {r["path"]: r["note"] for r in rows if r["size"] and not r["sha256"]}
+    assert set(note) == {NOTES} and note[NOTES].startswith("not hashed: up to ") and "of outer.zip" in note[NOTES]
+
+
+def test_reads_handed_to_other_threads_are_the_files_and_others_are_not():
+    from concurrent.futures import ThreadPoolExecutor
+
+    disk = SimpleNamespace(size=1 << 20, unread_sectors=lambda o, n: [(8, 1), (100, 1)], sector_size=512)
+    volume = SimpleNamespace(fs_type="ntfs", offset=None, is_contiguous=False, fh=io.BytesIO(), fs=None)
+    row = {"kind": "file", "size": 5, "streams": None}
+
+    def ask(sector):
+        neverread.note(disk, sector * 512, 512)
+
+    with ThreadPoolExecutor(2) as pool:
+        def chunks():
+            list(pool.map(account.handed(ask), [7, 8, 9]))      # a pool of the reader's own, as bzip2's
+            pool.submit(ask, 100).result()                      # another file's reader
+            yield b"alike"
+        look = neverread.Look(volume, disk, row)
+        assert b"".join(look.over(chunks())) == b"alike"
+    assert (look.gap.bytes, look.gap.spots) == (512, [(None, 4096, 512)])
+
+
+def test_what_is_kept_of_a_long_file_is_bounded():
+    disk = SimpleNamespace(size=1 << 30, unread_sectors=lambda o, n: [(0, 1 << 20)], sector_size=512)
+    volume = SimpleNamespace(fs_type="ntfs", offset=None, is_contiguous=False, fh=io.BytesIO(), fs=None)
+    look, most, asked = neverread.Look(volume, disk, {"kind": "file", "size": 5, "streams": None}), 0, 5 * neverread.KEPT
+
+    def chunks():
+        nonlocal most
+        for n in range(asked):
+            neverread.note(disk, n * 100, 100)
+            most = max(most, *map(len, look._seen.values()))
+        yield b""
+    list(look.over(chunks()))
+    assert most <= neverread.KEPT + 1 and look.gap.bytes == asked * 100 and len(look.gap.spots) == 1
+
+
+@pytest.mark.parametrize("kind", ["e01", "ex01", "aff", "aff4"])
+def test_every_image_with_a_record_tells_of_the_reads_it_answers(tmp_path, kind):
+    """The E01s and the AFF are made by the tests; the AFF4 by make-aff4.py."""
+    import tarfile
+
+    import test_aff
+
+    if kind == "aff":
+        disk, _ = test_aff._open(tmp_path, test_aff._image(missing=True)[0])
+        bad = 4 * test_aff.PAGE
+    elif kind == "aff4":
+        with tarfile.open(FIX / "aff4-sets.tar.gz") as tar:
+            tar.extract("zlib.aff4", tmp_path, filter="data")
+        disk, bad = aff4.Aff4Disk(open(tmp_path / "zlib.aff4", "rb"), "zlib.aff4"), 1562 * 512
+    else:
+        with_errors(EWF / "encase6-best.E01", tmp_path / "t.E01", [(40, 1)])
+        disk, bad = _open(["t.E01"], tmp_path), 40 * 512
+        if kind == "ex01":          # its reader is the E01's, and so is its record of errors
+            from cdexp import ewf2
+            assert ewf2.Ewf2Disk.readinto is ewf.EwfDisk.readinto and ewf2.Ewf2Disk.pread is ewf.EwfDisk.pread
+    volume = SimpleNamespace(fs_type="ext", offset=None, is_contiguous=False, fh=io.BytesIO(), fs=None)
+    row = {"kind": "file", "size": 9, "streams": None}
+
+    def asked(read):
+        look = neverread.Look(volume, disk, row)
+        look.during(read)
+        return look.gap
+
+    def at(offset, n):
+        disk.seek(offset)
+        return disk.read(n)
+    assert asked(lambda: at(bad - 512, 512)) is None
+    assert asked(lambda: at(bad - 512, 513)).spots == [(None, bad, 1)]
+    if hasattr(disk, "pread"):
+        assert asked(lambda: disk.pread(10, bad + 5)).spots == [(None, bad + 5, 10)]
+    disk.close()
+
+
+# Beside what the disk's source did not give (cdexp/account.py)
+
+def test_a_failed_read_and_a_sector_never_read_in_one_file_are_said_apart(raid, recorded, env, capsys):  # noqa: F811
+    """While the source gives no answer for one of the file's sectors, that is what is said of it, counted among the
+    run's failures; when it answers again, the sector the acquisition could not read is still lost, and no failure."""
+    source, member, sector = raid
+    recorded.lost[member], recorded.gone[member] = [sector], [sector + 1]
+    capsys.readouterr()
+    assert cli.main(["hashset", source, "/docs", "--show", "all", "--format", "json"]) == account.EXIT_STATUS
+    out = capsys.readouterr()
+    row, = [r for r in map(json.loads, out.out.splitlines()) if r.get("path") == RANDOM]
+    assert row["note"] == account.NOT_READ and not row["sha256"]
+    assert "the source did not answer" in out.err and "acquisition" not in out.err
+    recorded.gone.clear()
+    assert not cli.main(["hashset", source, "/docs", "--show", "all", "--format", "json"])
+    out = capsys.readouterr()
+    row, = [r for r in map(json.loads, out.out.splitlines()) if r.get("path") == RANDOM]
+    assert SAID in row["note"] and "not read:" not in row["note"] and not row["sha256"]
+    assert "source did not answer" not in out.err and "INCOMPLETE" not in out.err
+
+
+def test_a_copy_with_both_is_said_by_the_failed_read_and_then_by_the_lost_sector(env, recorded, capsys):  # noqa: F811
+    """The same of a file whose place on the disk is known."""
+    image, at = env / "floppy.img", _where(EWF / "encase6-best.E01", NOTES) // 512
+    image.write_bytes(FLOPPY)
+    cli.main(["index", str(image)])
+    recorded.lost["floppy.img"], recorded.gone["floppy.img"] = [at], [at + 1]
+    assert cli.main(["cp", str(image), NOTES, "-o", str(env / "a")]) == account.EXIT_STATUS
+    row = _rows(env / "a")[NOTES]
+    assert account.NO_ANSWER in row["notes"] and "acquisition" not in row["notes"] and not row["sha256"]
+    recorded.gone.clear()
+    assert not cli.main(["cp", str(image), NOTES, "-o", str(env / "b")])
+    row = _rows(env / "b")[NOTES]
+    assert row["not_whole"].startswith("512 of its ") and account.NO_ANSWER not in row["notes"] and row["sha256"]
+
+
+def test_diff_says_which_side_was_not_read_and_which_has_lost_sectors(env, recorded, capsys):  # noqa: F811
+    at = _where(EWF / "encase6-best.E01", NOTES) // 512
+    for name in ("a.img", "b.img"):
+        (env / name).write_bytes(FLOPPY)
+        cli.main(["index", str(env / name)])
+    recorded.lost["a.img"], recorded.gone["b.img"] = [at], [at + 1]
+    capsys.readouterr()
+    assert cli.main(["diff", str(env / "a.img"), str(env / "b.img"), "--hash", "--json"]) == account.EXIT_STATUS
+    row, = json.loads(capsys.readouterr().out)
+    assert row["hash"] == ("cannot be told: 512 bytes on side A lie on sectors the acquisition could not read; "
+                           f"{account.NOT_READ} on side B")
+    assert row["change"] == "undetermined"
+
+
+def test_a_download_of_a_file_on_a_raid_says_it_or_that_it_is_not_known_yet(server, raid, recorded, tmp_path, monkeypatch):  # noqa: F811
+    from urllib.parse import quote, unquote
+
+    from cdexp.gui import server as gui
+
+    source, member, sector = raid
+    recorded.lost[member] = [sector]
+    cli.main(["case", "open", str(tmp_path / "case")])
+    try:
+        server.json("POST", "/api/disks", {"name": "r5", "url": source}, expect=201)
+        label = server.json("GET", "/api/disks/r5")["volumes"][0]["label"]
+        gap, = server.json("GET", vol_url("r5", label, f"entry?path={quote(RANDOM)}"))["never_read"]
+        assert gap == {"stream": "", "bytes": None, "said": neverread.NOT_KNOWN}
+        got = []
+        for ahead in (gui.READ_AHEAD, 0):
+            monkeypatch.setattr(gui, "READ_AHEAD", ahead)
+            response, body = server.request("GET", vol_url("r5", label, f"download?path={quote(RANDOM)}"))
+            got.append((unquote(response.getheader("X-Cdexp-Never-Read")), body))
+        assert got[0][0].startswith("up to 512 of the bytes read for it") and got[0][1] == got[1][1] != b""
+    finally:
+        cli.main(["case", "close"])
+    lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
+    assert sum("up to 512 of the bytes read for it" in json.dumps(n) and "not_whole" in json.dumps(n) for n in lines) == 2
+
+
+def test_an_image_with_no_record_is_looked_through_once_and_nothing_is_watched(env, monkeypatch):  # noqa: F811
+    image = env / "floppy.img"
+    image.write_bytes(FLOPPY)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    walks, held = [], neverread._reached
+    monkeypatch.setattr(neverread, "_reached", lambda *args: walks.append(1) or held(*args))
+    monkeypatch.setattr(files, "placed", lambda *args, **kwargs: pytest.fail("no place is asked for"))
+    try:
+        for row in session.index.db.execute("SELECT * FROM entries WHERE kind = 'file'").fetchall():
+            look = neverread.Look(session.volume, session.disk, row)
+            assert not look.pending and look.gap is None
+        assert walks == [1]
+    finally:
+        session.close()
 
 
 def test_the_recovery_commands_count_from_the_same_record():

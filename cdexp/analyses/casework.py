@@ -438,13 +438,15 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         image has for sectors its acquisition could not read are nobody's: two files that have them, alike or not, are
         not known to be the same or to differ."""
         lost = [(side, never_read[id(row)]) for side, row in (("A", before), ("B", after)) if id(row) in never_read]
-        if lost:
-            return "cannot be told: " + " and ".join(
-                f"{'up to ' if gap.watched else ''}{gap.bytes} bytes on side {side}" for side, gap in lost) + \
-                " lie on sectors the acquisition could not read"
         why = [None if mine is not None else "cut short" if id(row) in cut_rows else NOT_READ if id(row) in unread_rows
                else "unreadable"
                for row, mine in ((before, first), (after, second))]
+        if lost:
+            return "cannot be told: " + " and ".join(
+                f"{'up to ' if gap.watched else ''}{gap.bytes} bytes on side {side}" for side, gap in lost) + \
+                " lie on sectors the acquisition could not read" + "".join(
+                    f"; {said} on side {side}" for side, said, row in (("A", why[0], before), ("B", why[1], after))
+                    if said and id(row) not in never_read)
         if why[0] == why[1]:
             return f"{why[0]} on both sides"
         return "; ".join(f"{said} on side {side}" for said, side in zip(why, "AB") if said)

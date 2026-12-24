@@ -3334,7 +3334,7 @@ def cmd_stat(args):
     from . import neverread
 
     for name, gap in neverread.of_entry(session.volume, session.disk, row):
-        fields.append((f"not read (stream {name})" if name else "not read", gap.said() if gap else neverread.NOT_KNOWN))
+        fields.append((f"never read (stream {name})" if name else "never read", gap.said() if gap else neverread.NOT_KNOWN))
     tag = row["reparse_tag"] if "reparse_tag" in row.keys() else None
     if tag is not None:
         from .mftfast import REPARSE_NAMES

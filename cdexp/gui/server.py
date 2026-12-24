@@ -1436,8 +1436,10 @@ class App:
                 try:
                     sha256 = neverread.hash_of(state.open_volume(), state.disk_state.disk, row)
                     doubt = files.recovery_said(files.deleted_clusters(state.open_volume(), row), "SHA-256")
-                except (files.CutShort, files.NeverRead) as exc:
+                except files.CutShort as exc:
                     raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
+                except files.NeverRead as exc:      # no failed read: asked again, it is the same
+                    raise ApiError(409, f"cannot hash {row['path']}: {scrub(exc)}", "never_read") from None
         item = case.bookmark_item(name, label, fs_type, row, sha256, doubt)
         return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
 

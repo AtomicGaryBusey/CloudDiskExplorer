@@ -2916,7 +2916,7 @@ cdexp cat web01 "@115912" > invoice.pdf
 
 When some of the bytes written lie on sectors the image's acquisition could not read, stderr says how many and where
 ([Sectors nobody read](#the-manifest)): of the range, with `--offset`, `--length` or `--tail`. Not said of `--slack`,
-`--record-slack`, `--ea` and `--before-recall`.
+`--record-slack` and `--ea`.
 
 For evidence you intend to keep, use `cp`, which also records hashes.
 
@@ -3676,11 +3676,11 @@ to install or import:
   are left out).
 
 A file that lies partly on sectors the image's acquisition could not read has no hashes, so it is in no set: its `note`
-says how many bytes and where (`--show all` lists it), and a note counts and names such files. **Still hashed, with
-nothing said**, on an image that records such sectors, because where the file lies on the disk is not known: every file
-on a volume put together from others (LVM, RAID, a storage space) or in a shadow copy, and one its file system stores
-compressed or packed with others (NTFS deduplication, SquashFS, most of btrfs, EROFS, F2FS and ReiserFS). On such an
-image, look at `info`'s list of the sectors before you rely on the hash of one of these.
+says how many bytes and where (`--show all` lists it), and a note counts and names such files. On LVM, RAID, a storage
+space, in a shadow copy or an image inside another, and for a compressed or packed file, that is told by what is read
+for it: a file beside such a sector, in the same block, may then have no hash either ([Sectors nobody
+read](#the-manifest)). **Still hashed, with nothing said:** a file whose own record (its MFT record, inode or FAT chain,
+or a small file kept in it) is on such a sector, and one on a floppy image's missing sectors.
 
 Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA-256), in either case.
 
@@ -5986,14 +5986,24 @@ manifest with no `not_whole` column (or a row an older build added to a newer on
 `case report` says so apart.
 
 **Sectors nobody read.** An acquisition that met a bad sector put something in its place, mostly zeros, and an E01
-records which sectors those are ([info](#info) lists them). Each file is held against that record by where its data
-lies on the disk, so a copy, [stat](#stat) (`not read`), [cat](#cat), [hashset](#hashset) and `diff --hash` say when some of a file's bytes are not the
-evidence's. AFF images (pages missing) and AFF4 images (unreadable data) keep such a record too. Not known, so not
-said: the place of a file on a volume that is not one range of the disk (LVM, RAID, a storage space, a shadow copy),
-of one its file system stores compressed or packed with others (NTFS deduplication, SquashFS, most of btrfs, EROFS, F2FS and ReiserFS), and a
-file's own record (its MFT record, inode or FAT chain) on such a sector. A floppy image's missing sectors read as
-zeros and are only counted ([info](#info)). The parts an Apple disk image (UDIF) skips read as zeros as well, and no file is marked for them: hdiutil skips
-the volume's free space that way, so skipped is not unread.
+records which sectors those are ([info](#info) lists them); AFF images (pages missing) and AFF4 images (unreadable
+data) keep such a record too. A copy, [stat](#stat) (`never read`), [cat](#cat), [hashset](#hashset) and `diff --hash`
+say when some of a file's bytes are on such sectors, so are not the evidence's:
+
+- Where the file's place on the disk is known, by that alone: `512 of its 5000 bytes lie on sectors ...`, with the bytes
+  of the file and of the disk.
+- Where it is not (a volume put together from others by LVM, RAID or a storage space, a shadow copy, an image inside
+  another, a file that is compressed or packed with others), by what the image is asked for while the file is read:
+  `up to 4096 of the bytes read for it lie on sectors ...`. "Up to", as whole blocks are read, and the file system's
+  own maps with them: some of it may be a neighbour's. `stat` reads no contents, so it says that it is not known.
+
+This is not a failed read. A disk's source that did not answer (`not read: the disk's source did not answer`,
+`source_failures`) may answer when the command is run again; what the acquisition could not read is lost to this image.
+
+Not said: that a file's own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. A
+floppy image's missing sectors read as zeros and are only counted ([info](#info)). The parts an Apple disk image (UDIF)
+skips read as zeros as well, and no file is marked for them: hdiutil skips the volume's free space that way, so skipped
+is not unread.
 
 On Windows, copies whose paths reach 240 characters or more are written through extended-length paths (`\\?\C:\...`),
 so a deep case folder works without the LongPathsEnabled setting. The `output` column keeps the ordinary path; to

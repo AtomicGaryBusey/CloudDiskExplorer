@@ -3,9 +3,11 @@
 
 Reading them succeeds. The image gives something in their place (zeros, mostly), so a file on them is copied and hashed
 like any other, and nothing in its bytes says that some are not the evidence's. Here a file's place on the disk is
-held against the image's record, so whoever copies or hashes it can say so. This is not cdexp/unread.py, which is about
-reads that fail (a damaged part of an image, a bad sector of a local drive): there the reader gets an error, here it
-gets bytes. The two know nothing of each other.
+held against the image's record, so whoever copies or hashes it can say so. This is not cdexp/unread.py, nor
+cdexp/account.py, which are about reads that fail (a damaged part of an image, a source that does not answer): there the
+reader gets an error, here it gets bytes. A failed read may be answered when it is made again; a sector the acquisition
+could not read is lost to this image for good. So neither counts as the other, and the words differ: "not read" is a
+failed read, "never read" is this.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import io
 import json
 import re
 import threading
+from contextvars import ContextVar
 from array import array
 from bisect import bisect_right
 from collections import deque
@@ -96,7 +99,8 @@ class Gap:
         self.bytes += length
         if self.spots:
             last = self.spots[-1]
-            if last[1] + last[2] == disk_at and self.names[-1] == name and (at is None if last[0] is None else at == last[0] + last[2]):
+            if last[1] + last[2] == disk_at and self.names[-1] == name and (
+                    at is None if last[0] is None else at == last[0] + last[2]):
                 self.spots[-1] = (last[0], last[1], last[2] + length)
                 return
         if len(self.spots) < MAX_SPOTS:
@@ -135,8 +139,8 @@ class Look:
     (a volume put together from several places, a compressed or packed file, an image inside another), from what the
     images under it are asked for while it is read: `over` the chunks of files.stream, then `gap`.
 
-    `pending`: only reading it, which has not ended, will tell. What is asked for while a file is read is at least all it is made of,
-    and mostly a little more (a whole block, or the file system's own maps), so that gap says "up to"."""
+    `pending`: only reading it, which has not ended, will tell. What is asked for while a file is read is at least all
+    it is made of, and mostly a little more (a whole block, or the file system's own maps), so that gap says "up to"."""
 
     def __init__(self, volume, disk, entry, stream: str = "", size: int | None = None, attr_type: int | None = None,
                  start: int = 0, length: int | None = None, raw: bool = False, before_recall: bool = False):
@@ -152,7 +156,9 @@ class Look:
         # the disk itself needs no watching where the file's place on it is known; an image it is kept in does
         self._watched = {id(d): d for d in images if found is None or d is not disk}
         self.pending = bool(self._watched)
-        self._seen: dict[int, set] = {}
+        self._seen: dict[int, list] = {}    # by id() of the image: (offset, length) of what was asked for and lost
+        self._room: dict[int, int] = {}
+        self._lock = threading.Lock()
         self._volume, self._disk = volume, disk
         if found is not None:
             self.gap = _placed_gap(recorded(disk), found, start, length)
@@ -181,12 +187,13 @@ class Look:
             self._told()
 
     def _watching(self, read):
-        """In this thread only: what another one reads meanwhile is not this file's."""
-        before, _reading.look = getattr(_reading, "look", None), self
+        """In this thread, and those it hands reads to (account.handed): what another reads meanwhile is not this
+        file's."""
+        token = _reading.set(self)
         try:
             return read()
         finally:
-            _reading.look = before
+            _reading.reset(token)
 
     def _told(self) -> None:
         self.pending = False
@@ -200,19 +207,29 @@ class Look:
                 self.gap.add(None, start, end - start, "" if image is self._disk else _name(image))
 
     def asked(self, disk, offset: int, length: int) -> None:
-        if id(disk) in self._watched:
-            lost = list(recorded(disk).within(offset, length))
-            if lost:
-                self._seen.setdefault(id(disk), set()).update(lost)
+        key = id(disk)
+        if key not in self._watched:
+            return
+        lost = list(recorded(disk).within(offset, length))
+        if not lost:
+            return
+        with self._lock:
+            seen = self._seen.setdefault(key, [])
+            seen.extend(lost)
+            if len(seen) > self._room.get(key, KEPT):   # joined, they are no more than the image's record has
+                joined = Record(seen)
+                seen[:] = [(start, end - start) for start, end in zip(joined.starts, joined.ends)]
+                self._room[key] = max(KEPT, 2 * len(seen))
 
 
-_reading = threading.local()
+KEPT = 4096                 # places kept of one file before they are joined
+_reading: ContextVar = ContextVar("cdexp_never_read_look", default=None)
 
 
 def note(disk, offset: int, length: int) -> None:
-    """Called by an image that keeps a record of what was not read, for each read of it: any file being looked at in
-    this thread hears of it."""
-    look = getattr(_reading, "look", None)
+    """Called by an image that keeps a record of what was not read, for each read it answered: the file being looked at
+    hears of it."""
+    look = _reading.get()
     if look is not None:
         look.asked(disk, offset, length)
 

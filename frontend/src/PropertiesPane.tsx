@@ -443,8 +443,8 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         </>
       )}
       {(entry.never_read ?? []).map((gap) => (
-        <Prop key={gap.stream} name={gap.stream ? `Not read (${printable(gap.stream)})` : "Not read"}
-          value={`${formatCount(gap.bytes)} bytes`} warn={gap.said} />
+        <Prop key={gap.stream} name={gap.stream ? `Never read (${printable(gap.stream)})` : "Never read"}
+          value={gap.bytes === null ? "Not known" : `${formatCount(gap.bytes)} bytes`} warn={gap.said} />
       ))}
       {entry.valid_data_length !== null && entry.valid_data_length !== undefined && (
         <Prop
