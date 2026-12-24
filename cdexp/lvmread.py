@@ -159,7 +159,7 @@ class Pv:
         self.ignored = False                    # one of its areas is marked so: others have the metadata
         self.split = False                      # two of its areas hold different metadata with the same number
         found = []
-        texts: dict[tuple[int, int], str] = {}      # (length, checksum) of those read: a second copy is no news
+        texts: set[str] = set()                     # those read: a second copy is no news
         self._left = 2 * MAX_METADATA               # to be read of them
         for offset in dict.fromkeys(offset for offset, _ in locations[1]):
             try:
@@ -196,7 +196,7 @@ class Pv:
                 "that is marked as in use and holds no metadata" if self.areas else "with no metadata of its own") +
                 "; if its volume group is on other disks, open it with vg:DISK1+DISK2")
 
-    def _area(self, offset: int, texts: dict[tuple[int, int], str]) -> str | None:
+    def _area(self, offset: int, texts: set[str]) -> str | None:
         """The text a metadata area points to, put into `texts`; None when it holds none or is marked as ignored (it is
         then old)."""
         head = _read_at(self._seen, offset, MDA_HEADER)
@@ -224,7 +224,8 @@ class Pv:
             raise LvmError("a metadata text could not be read whole")
         if _crc(data) != checksum:
             raise LvmError("a metadata text does not match its checksum")
-        texts[length, checksum] = text = data.decode("utf-8", "surrogateescape")
+        text = data.decode("utf-8", "surrogateescape")
+        texts.add(text)
         return text
 
 

@@ -344,7 +344,7 @@ LUKS signature is treated as LUKS if its saved key has a `detached_header` refer
 | LUKS | `passphrase` or `keyfile`, plus optionally `header` (the bytes of a detached header) | `dissect.fve.luks.LUKS`; with a detached header, the header is parsed from `header` and a `CryptStream` is built over the volume | Shifted by the data segment offset (`stream.offset`): LUKS maps sectors linearly after its header, so the planners still apply. `None` if the volume had no offset. |
 
 Before trying a LUKS key, `unlock` checks the header's own numbers (`check_luks_header`, `check_luks_costs`): a
-LUKS2 header size of 16 KiB to 4 MiB (a power of two), at most 32 key slots and 4 MiB of key material per slot,
+LUKS2 header size of 16 KiB to 4 MiB (a power of two), at most 32 key slots, a key of 1 KiB and 4 MiB of key material per slot,
 PBKDF2 at most 2^27 iterations per key slot or digest, Argon2 at most 4 GiB, 4 GiB x 32 passes of memory times
 passes and 16 threads, and for all slots together (with the digest check after each) at most 2^28 PBKDF2
 iterations and 2 x (4 GiB x 32) of Argon2 work. A detached header is read up to `MAX_DETACHED_HEADER`

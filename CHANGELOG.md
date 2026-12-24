@@ -5,6 +5,21 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### LVM after moves, reshapes and disks that disagree (2026-12-24)
+
+The new LVM reader, reviewed a second time and compared with Linux 6.8 on 538 sets of disks: nothing wrong without a word.
+
+- **Fixed, can affect results:** wrong with no warning in the new reader until then: a volume when another has the name LVM gives a
+  physical volume (`pv0`, `pv1`), one caught in a `pvmove` after its first segment, a RAID volume after `lvconvert --stripes`,
+  `--stripesize` or a layout change, and a mirror whose first disk had been away.
+- **Fixed, can affect results:** two disks whose LVM metadata disagree under the same number are refused and named; their order decided.
+- **Now said:** a thin pool at another transaction than its group, an integrity journal that is not read, metadata that Linux
+  refuses, a disk whose group's metadata is on other disks.
+- **Fixed, can hide evidence:** these were refused and open now: a volume with a lost (`error`) segment, a cache never used, the
+  origin of a merge gone invalid, LVM on one member of a RAID1 with metadata 0.90 or 1.0.
+- **Fixed:** damaged LVM metadata can no longer take very much memory or time. A Storage Spaces member that ends early during a
+  rebuild gives a normal read error.
+
 ### LVM and md RAID volumes that were read wrong with no warning (2026-12-23)
 
 LVM, md RAID and LUKS were compared with Linux 6.8 on some 400 sets of small disks made by Linux's own tools. Several
@@ -91,6 +106,8 @@ Where an older one is installed all the same, `md:`, `vg:` and LUKS refuse and `
 - **Fixed, can affect results:** `ext-deleted`: a long symlink's target is given only where its block still holds nothing else; a
   modification time that is only the 2038 limit is "not known"; the notes say that a size from the journal is as of the copy named.
 - **Fixed:** `crypto-inventory` checks a LUKS header's sizes before it reads by them: a crafted one read the whole volume to memory.
+- **Fixed:** `unlock` refuses a LUKS key slot with a key of more than 1 KiB. A crafted header with a very long one kept it busy: each
+  piece of the key costs all of the slot's iterations again.
   `unlock` also checks the second header's size where the first is there.
 - **Fixed, can hide evidence:** what the index build warns of (damaged NTFS file records and the folders they cost, folders that could
   not be read, the second FAT used) was in the build's own output only. It is kept with the index now: `info`, `ls`, `find`, the

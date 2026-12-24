@@ -796,6 +796,24 @@ def test_two_areas_of_one_disk_with_one_number(env):
     assert not vol.size and "two different metadata" in vol.description
 
 
+def test_two_texts_made_to_have_one_checksum_are_told_apart(env):
+    """CRC-32 is no proof of sameness: with its polynomial added anywhere, a text keeps its checksum."""
+    delta = bytes(sum((0x104C11DB7 >> 32 - bit & 1) << bit % 8 for bit in range(at * 8, min(at * 8 + 8, 33))) for at in range(5))
+
+    def change(image):
+        text = current(image)
+        for at in range(text.index(b'creation_host = "') + 17, len(text) - 5):
+            other = text[:at] + bytes(a ^ b for a, b in zip(text[at:at + 5], delta, strict=True)) + text[at + 5:]
+            if not set(other[at:at + 5]) & set(b'"\\\n') and b'"' not in text[at:at + 5]:
+                break
+        assert other != text and _crc(other) == _crc(text)
+        second_area(image, other)
+        areas(image, (OTHER - PV, 1 << 16))
+
+    with pytest.raises(SystemExit, match="two different metadata .* on disk 1; which of them is meant"):
+        opened(of(patched(env, "lvm-small-snapshot", change), "base"))
+
+
 @pytest.mark.parametrize("ahead", [-1, 0, 1])
 def test_an_area_left_by_another_group_is_said(env, ahead):
     """Linux, asked in the VM, goes by the number even between the areas of two groups, so what an earlier use left can
