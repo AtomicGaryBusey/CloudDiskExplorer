@@ -242,6 +242,33 @@ class MirroredRecords(Patched):
         self.geometry = geometry
 
 
+class NoRecords(ValueError):
+    """A volume with an NTFS boot sector and no file record to open it by."""
+
+
+LOOKED_AT = 16 << 20        # bytes of $MFT
+
+
+def _holds_records(fs, record: int) -> bool | None:
+    """Whether $MFT holds any record past those that $MFTMirr has a copy of; None when it is longer than what was looked
+    at. A part that cannot be read may hold one."""
+    try:
+        stream = fs.mft.get(0).open()
+        for at in range(0, LOOKED_AT, 1 << 20):
+            stream.seek(at)
+            data = stream.read(1 << 20)
+            for start in range(0 if at else MIRROR_RECORDS * record, len(data), record):
+                if data[start:start + 4] in (b"FILE", b"BAAD"):
+                    return True
+            if len(data) < 1 << 20:
+                return False
+    except OSError as exc:
+        if damage(exc) is None:
+            raise
+        return True
+    return None
+
+
 @answered()
 def open_ntfs(fh):
     """dissect NTFS over `fh`; if that fails, over MirroredRecords. Returns (fs, mirrored record numbers). dissect
@@ -270,13 +297,19 @@ def open_ntfs(fh):
             return _exactly(NTFS(patched)), broken
         except Exception:
             fh = patched
+    if not intact(_records(fh, geometry.mft, geometry)[0] or b""):
+        raise NoRecords("neither copy of the record that says where $MFT is can be used") from first
     fh.seek(0)
     fs = _exactly(NTFS(fh, sds=io.BytesIO(), usnjrnl=io.BytesIO()))
+    held = _holds_records(fs, geometry.record)
+    if held is False:
+        raise NoRecords("$MFT holds no record" + (", but for the first ones, of which $MFTMirr has a copy" if broken else "")
+                        ) from first
     from dissect.ntfs.secure import Secure
     from dissect.ntfs.usnjrnl import UsnJrnl
 
     fs.secure = fs.usnjrnl = None
-    fs.cdexp_not_opened = []
+    fs.cdexp_not_opened = [] if held else [f"any file: the first {LOOKED_AT >> 20} MiB of $MFT hold no record"]
     for name, part, opened in (("secure", "$Secure (owners and permissions)", lambda: Secure(fs.mft.get("$Secure"))),
                                ("usnjrnl", "the change journal ($UsnJrnl)",
                                 lambda: UsnJrnl(fs.mft.get("$Extend\\$Usnjrnl").open("$J"), ntfs=fs))):

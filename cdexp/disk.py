@@ -260,7 +260,7 @@ def _detect(fh, seen: Soft, tree: str | None):
 
     from .exfat import ExFAT
 
-    from .mftmirror import open_ntfs
+    from .mftmirror import NoRecords, open_ntfs
 
     try:
         # Falls back to $MFTMirr's copy of a broken $MFT record 0-3, as Windows does at mount.
@@ -271,6 +271,7 @@ def _detect(fh, seen: Soft, tree: str | None):
         raise             # the source did not answer: not "not this file system"
     except Exception as exc:
         seen.note(exc)
+        no_records = exc if isinstance(exc, NoRecords) else None
     for name, parser in (("ext", ExtFS), ("xfs", XFS), ("fat", fat.FATFS), ("exfat", ExFAT)):
         try:
             fh.seek(0)
@@ -407,7 +408,10 @@ def _detect(fh, seen: Soft, tree: str | None):
     if known:
         fh.cdexp_unreadable = known
         return None, None
-    return _by_boot_copy(fh, seen)
+    kind, fs = _by_boot_copy(fh, seen)
+    if kind is None and no_records and not getattr(fh, "cdexp_note", None):
+        fh.cdexp_note = f"an NTFS boot sector, but no volume opens by it: {no_records}"
+    return kind, fs
 
 
 def _by_boot_copy(fh, seen: Soft):
@@ -426,6 +430,8 @@ def _by_boot_copy(fh, seen: Soft):
             return None, None
         seen.seek(0)
         head = seen.read(SECTOR_0)
+        if head == found[1][:SECTOR_0]:
+            continue                        # the boot sector is whole: something else is wrong
         why = ("cannot be read" if len(head) < SECTOR_0 else "is all zeros" if not any(head) else
                "is damaged" if head[3:11] == found[1][3:11] else "holds something else")
         where = f"byte {found[0]}" + (", just after the volume" if found[0] == size else
