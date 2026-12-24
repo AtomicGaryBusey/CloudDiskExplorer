@@ -43,6 +43,21 @@ def linux(case: str, n: int = 0) -> tuple[int, str]:
     return volume["size"], volume["sha256"]
 
 
+def write_superblock(path, at: int, value: bytes, start: int = 4096, major: int = 1) -> None:
+    """Changes a member's superblock as md would have written it: with its checksum made again."""
+    from cdexp.mdraid import _sum
+
+    with open(path, "r+b") as f:
+        f.seek(start)
+        raw = bytearray(f.read(4096))
+        raw[at:at + len(value)] = value
+        if major:
+            raw = raw[:256 + 2 * struct.unpack_from("<I", raw, 220)[0]]
+        struct.pack_into("<I", raw, 216 if major else 152, _sum(bytes(raw), major))
+        f.seek(start)
+        f.write(raw)
+
+
 def digest(stream) -> tuple[int, str]:
     """(size, SHA-256) read in pieces that cross chunks, extents and thin blocks at odd places."""
     stream.seek(0)
@@ -108,9 +123,7 @@ def test_a_raid1_ends_where_linux_ends_it(env):
 def test_a_superblock_with_an_impossible_chunk_is_refused(env):
     paths = members(env, "md-raid10-n3-4")
     for path in paths:
-        with open(path, "r+b") as f:
-            f.seek(4096 + 88)                   # mdp_superblock_1.chunksize, in sectors
-            f.write(bytes(4))
+        write_superblock(path, 88, bytes(4))    # mdp_superblock_1.chunksize, in sectors
     with pytest.raises(SystemExit, match="a chunk of 0 bytes"):
         cli.open_any("md:" + "+".join(paths))
 
@@ -164,17 +177,14 @@ def test_a_raid0_of_unequal_disks_reads_in_either_layout(env, layout):
     got, said = opened("md:" + "+".join(paths))
     assert got == linux(case) and "layout" not in said
     for path in paths:                          # a superblock from before the layout was recorded
-        with open(path, "r+b") as f:
-            f.seek(4096 + 76)
-            f.write(bytes(4))
+        write_superblock(path, 76, bytes(4))
     assert "does not say which" in opened("md:" + "+".join(paths))[1]
 
 
 def test_a_linear_array_joins_the_members_whole_chunks():
     """Linux 6.8 has no linear arrays any more, so this is md's old linear.c as read, not compared: each member's
     size rounded down to a whole chunk."""
-    from cdexp.mdraid import assemble, open_stream
-    from dissect.volume.md.md import MDPhysicalDisk
+    from cdexp.mdraid import Member, _sum, assemble, open_stream
 
     disks = []
     for n in range(2):
@@ -188,7 +198,8 @@ def test_a_linear_array_joins_the_members_whole_chunks():
         struct.pack_into("<I", image, 4096 + 220, 2)
         struct.pack_into("<2H", image, 4096 + 256, 0, 1)
         image[64 * 512:64 * 512 + 300 * 512] = bytes([65 + n]) * (256 * 512) + b"!" * (44 * 512)
-        disks.append(MDPhysicalDisk(io.BytesIO(image)))
+        struct.pack_into("<I", image, 4096 + 216, _sum(bytes(image[4096:4096 + 260]), 1))
+        disks.append(Member(io.BytesIO(image)))
     vd, said = assemble(disks)
     assert open_stream(vd).read() == b"A" * (256 * 512) + b"B" * (256 * 512) and not said
 

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from cdexp import cli, mdraid
+from cdexp.disk import volumes
 from test_volume_layers import digest, env, linux, members, opened, write_superblock  # noqa: F401
 
 V1 = 4096                                       # where metadata 1.2 lies
@@ -21,6 +22,12 @@ def change(path, at: int, value: bytes) -> None:
         f.write(value)
 
 
+def old_super(path) -> int:
+    """Where metadata 0.90 lies."""
+    with open(path, "rb") as f:
+        return f.seek(0, 2) // 65536 * 65536 - 65536
+
+
 def word(path, at: int, form: str = "<I") -> int:
     with open(path, "rb") as f:
         f.seek(at)
@@ -29,6 +36,113 @@ def word(path, at: int, form: str = "<I") -> int:
 
 def md(paths) -> str:
     return "md:" + "+".join(paths)
+
+
+# ---------------------------------------------------------------- md: what a superblock says
+
+@pytest.mark.parametrize("which", [0, 2])
+def test_a_member_whose_superblock_does_not_match_its_checksum_is_left_out(env, which):
+    """Linux does not import such a member and starts with the others. Its layout was believed: wrong bytes, and "5 of 5
+    members present"."""
+    paths = members(env, "md-small-raid6-la")
+    change(paths[which], V1 + 76, struct.pack("<I", 2))             # the layout: left-symmetric
+    got, said = opened(md(paths))
+    assert got == linux("md-small-raid6-la")
+    assert "4 of 5 members" in said and f"disk {which + 1} (member {which}): its superblock does not match its " \
+        "checksum: not read, as Linux does not" in said
+
+
+def test_a_mirror_is_not_read_where_a_superblock_that_fails_its_checksum_says(env):
+    paths = members(env, "md-small-raid1-inside")
+    start = word(paths[0], V1 + 128, "<Q")
+    change(paths[0], V1 + 128, struct.pack("<Q", start + 8))        # data_offset
+    got, said = opened(md(paths))
+    assert got == linux("md-small-raid1-inside") and "disk 1 (member 0): its superblock does not match" in said
+    disk = cli.open_any(paths[0])                                   # alone: nothing else says where the data is
+    try:
+        found = {v.label: v.description for v in volumes(disk)}
+        assert "may be wrong" in found["0:md"] and "does not match its checksum" in mdraid.describe_member(disk)
+    finally:
+        disk.close()
+
+
+def test_what_only_doubtful_members_hold_is_read_with_the_doubt_said(env):
+    """Three of a RAID6's five superblocks fail their checksums and say what the others say: one of them is needed."""
+    case = "md-small-raid6-la"
+    paths = members(env, case)
+    for path in paths[:3]:
+        change(path, V1 + 216, b"\1\2\3\4")
+    got, said = opened(md(paths))
+    assert got == linux(case) and "3 of 5 members" in said
+    assert said.count("The array cannot be read without it") == 1 and said.count("not read, as Linux does not") == 2
+    for path in paths[:3]:                                          # and one that says something else is not used
+        change(path, V1 + 76, struct.pack("<I", 2))
+    with pytest.raises(SystemExit, match="Missing disks.*disk 1 .member 0.: its superblock does not match"):
+        opened(md(paths))
+
+
+def test_an_array_none_of_whose_superblocks_match_is_read_with_the_doubt_said(env):
+    case = "md-small-raid0-original"
+    paths = members(env, case)
+    for path in paths:
+        change(path, V1 + 216, b"\1\2\3\4")
+    got, said = opened(md(paths))
+    assert got == linux(case) and said.count("what comes from it may be wrong") == 4
+
+
+def fail_090(paths, others, gone: int, ahead: int) -> None:
+    """The superblocks of `others` call member `gone` failed, `ahead` events later."""
+    for path in others:
+        at = old_super(path)
+        write_superblock(path, 39 * 4, struct.pack("<I", word(path, at + 39 * 4) + ahead), at, 0)
+        write_superblock(path, (128 + 32 * gone + 4) * 4, struct.pack("<I", 1), at, 0)
+
+
+@pytest.mark.parametrize("ahead", [0, 1, 2])
+def test_a_member_that_failed_one_event_ago_is_not_read_in_metadata_090_either(env, ahead):
+    """Linux asks a 0.90 member's own superblock only, and reads one that failed as the last thing that happened: its
+    data is old from then on. Such a one was read here with no word."""
+    case = "md-raid5-0.90"
+    paths = members(env, case)
+    fail_090(paths, (paths[0], paths[2]), 1, ahead)
+    change(paths[1], 0, b"old!" * 65536)                            # what it missed
+    got, said = opened(md(paths))
+    assert got == linux(case) and "2 of 3 members" in said
+    assert "disk 2 (member 1) is " + ("stale" if ahead > 1 else "out of the array by the newest superblock") in said
+    assert ("reads a member that failed" in said) == (ahead < 2)
+
+
+def test_a_dirty_array_of_metadata_090_short_of_a_member_says_so(env):
+    paths = members(env, "md-raid5-0.90")
+    assert "shut down cleanly" not in opened(md(paths[:2]))[1]
+    for path in paths:
+        write_superblock(path, 33 * 4, bytes(4), old_super(path), 0)            # state: not clean
+    assert "shut down cleanly" not in opened(md(paths))[1]
+    assert "it was not shut down cleanly and a member is missing" in opened(md(paths[:2]))[1]
+
+
+@pytest.mark.parametrize("number", [200, 0xFFFFFFFF])
+def test_one_superblock_with_an_odd_number_does_not_stop_the_array(env, number):
+    """Linux takes such a member for a spare; here it was "list index out of range"."""
+    case = "md-small-raid6-la"
+    paths = members(env, case)
+    write_superblock(paths[2], 160, struct.pack("<I", number))
+    got, said = opened(md(paths))
+    assert got == linux(case) and "4 of 5 members" in said
+    assert f"disk 3 is a spare or failed: its number, {number}, is none of the array's" in said
+
+
+def test_halves_of_a_mirror_used_apart_are_said_to_be(env):
+    """Each half was started without the other: Linux takes the one named first and so does cdexp, which called it "the
+    newest". No one of them is; each can be read alone."""
+    case = "md-small-raid1-inside"
+    paths = members(env, case)
+    numbers = [word(path, V1 + 160) for path in paths]
+    for path, other in zip(paths, reversed(numbers), strict=True):
+        write_superblock(path, 256 + 2 * other, b"\xfe\xff")
+    said = opened(md(paths))[1]
+    assert "used apart" in said and "Read from disk 1, which was named first" in said and "newest" not in said
+    assert "Read from disk 1, which was named first" in opened(md(paths[::-1]))[1]
 
 
 # ---------------------------------------------------------------- reads that end early or cannot be answered

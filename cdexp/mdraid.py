@@ -137,15 +137,12 @@ def is_ddf(fh: BinaryIO) -> bool:
         return False
 
 
-def member_info(fh: BinaryIO) -> tuple[str, int, int] | None:
-    """(set name, RAID level, member count) for an MD member, for the listing, or None if it cannot be read."""
-    from dissect.volume.md.md import MDPhysicalDisk
-
+@answered()
+def _look(fh: BinaryIO) -> Member | None:
     from .unread import soft
 
     try:
-        pd = MDPhysicalDisk(fh)
-        return set_label(pd), int(pd.sb.level), int(pd.sb.raid_disks)
+        return Member(fh)
     except RemoteError:
         raise
     except Exception as exc:
@@ -153,16 +150,24 @@ def member_info(fh: BinaryIO) -> tuple[str, int, int] | None:
         return None
 
 
+def member_info(fh: BinaryIO) -> tuple[str, int, int] | None:
+    """(set name, RAID level, member count) for an MD member, for the listing, or None if it cannot be read."""
+    pd = _look(fh)
+    return None if pd is None else (set_label(pd), pd.level, pd.raid_disks)
+
+
 def describe_member(fh: BinaryIO) -> str:
     """The listing line for an MD member disk."""
-    info = member_info(fh)
-    if info is None:
+    pd = _look(fh)
+    if pd is None:
         return "Linux MD RAID member (not read; open the array with md:DISK1+DISK2...)"
-    name, level, disks = info
+    name, level, disks = set_label(pd), pd.level, pd.raid_disks
     kind = _LEVEL_NAMES.get(level, f"level {level}")
+    doubt = "" if pd.sum_right else "; its superblock does not match its checksum, so this may be wrong"
     if level == 1:      # its array is listed beside it as LABEL:md (disk.volumes)
-        return f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; the array is the :md volume below)"
-    return f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; open the array with md:DISK1+...+DISK{disks})"
+        return f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; the array is the :md volume below{doubt})"
+    return (f"Linux MD RAID member (set {name!r}, {kind}, {disks} members; open the array with "
+            f"md:DISK1+...+DISK{disks}{doubt})")
 
 
 def table_note(disk: BinaryIO, volumes: list) -> str:
@@ -191,15 +196,12 @@ def raid1_view(fh: BinaryIO):
     alone, as ``md:DISK`` reads it; None for another level. An error says why it cannot be read from it. A volume
     listing shows it beside the member, so a mirror's file system is browsed without naming the array (before
     2026-12-03 the listing only said how to open it)."""
-    info = member_info(fh)
-    if info is None or info[1] != 1:
+    pd = _look(fh)
+    if pd is None or pd.level != 1:
         return None
-    from dissect.volume.md.md import MDPhysicalDisk
-
     needs.check("dissect.volume", MdError)
-    pd = MDPhysicalDisk(fh)
     vd, said = assemble([pd])
-    return open_stream(vd), vd.size, info[0], [*alone(pd), *said]
+    return open_stream(vd), vd.size, set_label(pd), [*alone(pd), *said]
 
 
 def alone(pd) -> list[str]:
@@ -568,6 +570,70 @@ def find_super_block(fh) -> tuple[int | None, int | None, int | None]:
     return None, None, None
 
 
+class Member:
+    """A member disk by its superblock, as md.c's super_90_load and super_1_load read one."""
+
+    def __init__(self, fh: BinaryIO):
+        from dissect.volume.md.md import c_md
+
+        sector, major, _ = find_super_block(fh)
+        if sector is None:
+            raise MdError("no MD RAID superblock")
+        fh.seek(sector * 512)
+        raw = fh.read(4096)                     # the most a superblock of either kind takes
+        length = 4096 if major == 0 else 256 + 2 * struct.unpack_from("<I", raw, 220)[0] if len(raw) >= 256 else 256
+        if len(raw) < length:
+            raise CutShort(f"its superblock is cut short: {len(raw)} of {length} bytes are there")
+        raw = raw[:length]
+        self.sum_right = struct.unpack_from("<I", raw, 152 if major == 0 else 216)[0] == _sum(raw, major)
+        if major == 1:
+            sb = self.sb = c_md.mdp_superblock_1(raw)
+            self.set_uuid, self.events = sb.set_uuid, sb.events
+            self.set_name = sb.set_name.split(b"\0", 1)[0].decode(errors="surrogateescape")
+            self.chunk_size, self.dev_number = sb.chunksize * 512, sb.dev_number
+            offset, size = sb.data_offset * 512, sb.data_size * 512
+        else:
+            sb = self.sb = c_md.mdp_super_t(raw)
+            self.set_uuid = sb.set_uuid0 + sb.set_uuid1 + sb.set_uuid2 + sb.set_uuid3
+            self.set_name, self.events = None, sb.events_hi << 32 | sb.events_lo
+            self.chunk_size, self.dev_number = sb.chunk_size, sb.this_disk.number
+            offset, size = 0, sector * 512
+        self.level, self.layout, self.raid_disks = _signed(sb.level), sb.layout, sb.raid_disks
+        self.fh, self.offset, self.size = fh, offset, size
+
+    def open(self) -> BinaryIO:
+        return RangeStream(self.fh, self.offset, self.size)
+
+    def role_of(self, number: int) -> int | None:
+        """The place in the array this superblock gives the member numbered `number`; None for a spare, a failed
+        member, a journal, or a number it does not know, which Linux takes for a spare."""
+        if self.sb.major_version == 1:
+            role = self.sb.dev_roles[number] if number < len(self.sb.dev_roles) else 0xFFFF
+            return role if role < 0xFF00 else None
+        if number >= len(self.sb.disks):
+            return None
+        disk = self.sb.disks[number]            # state: 1 faulty, 8 removed
+        return disk.raid_disk if disk.raid_disk < self.raid_disks and not disk.state & 9 else None
+
+    @property
+    def dirty(self) -> bool:
+        """Whether writes were under way when the array was last written down: its parity can be behind."""
+        sb = self.sb
+        if sb.major_version == 1:
+            return sb.resync_offset != _ALL
+        return not sb.state & 1
+
+
+def _sum(raw: bytes, major: int) -> int:
+    """A superblock's checksum, as md.c's calc_sb_csum and calc_sb_1_csum make it."""
+    at = 152 if major == 0 else 216
+    raw = raw[:at] + bytes(4) + raw[at + 4:]
+    total = sum(struct.unpack_from(f"<{len(raw) // 4}I", raw))
+    if len(raw) % 4:
+        total += struct.unpack_from("<H", raw, len(raw) - 2)[0]
+    return (total & 0xFFFFFFFF) + (total >> 32) & 0xFFFFFFFF
+
+
 def _install_reads() -> None:
     from dissect.volume.md import md
     from dissect.volume.raid import stream
@@ -609,20 +675,16 @@ def set_label(pd) -> str:
     """The array's name, or its UUID as mdadm writes it (metadata 0.90 has no names, and keeps the UUID as numbers)."""
     if pd.set_name:
         return pd.set_name
-    if pd.sb.major_version == 1:
-        words = struct.unpack(">4I", pd.sb.set_uuid)
-    else:
-        words = struct.unpack("<4I", pd.sb.set_uuid0 + pd.sb.set_uuid1 + pd.sb.set_uuid2 + pd.sb.set_uuid3)
+    words = struct.unpack(">4I" if pd.sb.major_version == 1 else "<4I", pd.set_uuid)
     return ":".join(f"{word:08x}" for word in words)
 
 
 def _role(pd) -> int | None:
     """The member's place in the array by its own superblock; None for a spare, a failed member or a journal."""
     if pd.sb.major_version == 1:
-        roles = pd.sb.dev_roles
-        role = roles[pd.dev_number] if pd.dev_number < len(roles) else 0xFFFF
-        return role if role < 0xFF00 else None
-    return pd.raid_disk if pd.raid_disk < pd.raid_disks and not pd.sb.this_disk.state & 1 else None
+        return pd.role_of(pd.dev_number)
+    this = pd.sb.this_disk
+    return this.raid_disk if this.raid_disk < pd.raid_disks and not this.state & 1 else None
 
 
 def current_members(disks: list) -> tuple[dict, list[str]]:
@@ -632,26 +694,86 @@ def current_members(disks: list) -> tuple[dict, list[str]]:
     is, so an array with such a member gave its old contents in the stripes it held (found 2026-12-23 by comparing
     with Linux). Left out too: a journal (dissect takes it for member 0), a spare, a member whose rebuild had not
     ended, and one the newest superblock calls failed. Two members that differ by one event were both in the array
-    when it stopped."""
+    when it stopped.
+
+    Linux takes no member whose superblock does not match its checksum. Nor is it taken here while the array can be
+    read without it. Where it cannot, what the superblock says is used, and said, if it agrees with the others."""
+    for n, pd in enumerate(disks, 1):
+        pd.name = f"disk {getattr(pd, 'given', n)}"
+    trusted = [pd for pd in disks if pd.sum_right]
+    doubtful = [pd for pd in disks if not pd.sum_right]
+    if not trusted:                     # no superblock is better than another: all that agree are read
+        newest = max(doubtful, key=lambda pd: pd.events)
+        found, said = _by_events([pd for pd in doubtful if _agrees(pd, newest)])
+        lacking = 0
+    else:
+        found, said = _by_events(trusted)
+        newest = max(found.values() or trusted, key=lambda pd: pd.events)
+        lacking = newest.raid_disks - len(found) - _spare(newest)
+    for pd in doubtful:
+        role = _role(pd)
+        what = f"{pd.name}{'' if role is None else f' (member {role})'}: its superblock does not match its checksum"
+        if pd in found.values() or lacking > 0 and role is not None and role not in found and _agrees(pd, newest):
+            found[role] = pd
+            lacking -= 1
+            said.append(f"{what}, so Linux does not use this disk. The array cannot be read without it: it is read as "
+                        "that superblock says, and what comes from it may be wrong")
+        else:
+            said.append(f"{what}: not read, as Linux does not")
+    if not found:
+        raise MdError("none of the disks is a member the array can be read from: " + "; ".join(said))
+    return dict(sorted(found.items())), said
+
+
+def _spare(pd) -> int:
+    """How many members the array can be read without."""
+    return {1: pd.raid_disks - 1, 4: 1, 5: 1, 6: 2,
+            10: (pd.layout & 0xFF) * (pd.layout >> 8 & 0xFF) - 1}.get(pd.level, 0)
+
+
+def _agrees(pd, newest) -> bool:
+    """Whether a superblock that does not match its checksum says of the array what `newest` says, and is as new."""
+    def shape(one):
+        return (one.sb.major_version, one.set_uuid, one.level, one.layout, one.chunk_size, one.raid_disks, one.sb.size,
+                one.offset)
+    return shape(pd) == shape(newest) and abs(pd.events - newest.events) <= 1 and not (
+        pd.sb.major_version == 1 and pd.sb.feature_map & _RECOVERY_OFFSET)
+
+
+def _by_events(disks: list) -> tuple[dict, list[str]]:
     newest = max(disks, key=lambda pd: pd.events)
+    # metadata 0.90: Linux asks each member's own superblock only, so one that failed a single event ago is read
+    judges = [pd for pd in disks if pd.events == newest.events
+              and (_role(newest) is None or newest.role_of(pd.dev_number) is not None)]
     found: dict = {}
     said = []
-    for n, pd in enumerate(disks, 1):
+    for pd in disks:
         role = _role(pd)
-        what = f"disk {getattr(pd, 'given', n)}" + (f" (member {role})" if role is not None else "")
+        what = pd.name + (f" (member {role})" if role is not None else "")
         v1 = pd.sb.major_version == 1
         if role is None:
-            journal = v1 and pd.dev_number < len(pd.sb.dev_roles) and pd.sb.dev_roles[pd.dev_number] == 0xFFFD
-            said.append(f"{what} is {'the write journal' if journal else 'a spare or failed'}")
+            known = not v1 or pd.dev_number < len(pd.sb.dev_roles)
+            journal = v1 and known and pd.sb.dev_roles[pd.dev_number] == 0xFFFD
+            said.append(f"{what} is {'the write journal' if journal else 'a spare or failed'}" + (
+                "" if known else f": its number, {pd.dev_number}, is none of the array's"))
+            continue
+        apart = pd is not newest and _role(newest) is not None and newest.role_of(pd.dev_number) is None \
+            and pd.role_of(newest.dev_number) is None
+        if apart:                       # each was started and written without the other
+            said.append(f"{what} and {newest.name} each call the other failed: they were used apart, and each holds what "
+                        f"was written to it alone. Read from {newest.name}, which "
+                        f"{'has more events' if newest.events > pd.events else 'was named first'}; md: with {pd.name} "
+                        "alone, or named first, reads the other")
             continue
         if pd.events + 1 < newest.events:
             said.append(f"{what} is stale, {newest.events - pd.events} events behind the array: not read")
             continue
-        if v1 and pd is not newest:
-            roles = newest.sb.dev_roles
-            if (roles[pd.dev_number] if pd.dev_number < len(roles) else 0xFFFF) >= 0xFF00:
-                said.append(f"{what} is out of the array by its newest superblock: not read")
-                continue
+        judge = next((one for one in judges if one is not pd and one.role_of(pd.dev_number) is None), None)
+        if judge is not None:
+            said.append(f"{what} is out of the array by the newest superblock ({judge.name}'s): not read"
+                        + ("" if v1 else ", though Linux, with metadata 0.90, reads a member that failed as the last "
+                           "thing that happened"))
+            continue
         if v1 and pd.sb.feature_map & _RECOVERY_OFFSET:
             said.append(f"{what} was still being rebuilt ({pd.sb.recovery_offset * 512} bytes done): not read")
             continue
@@ -662,17 +784,14 @@ def current_members(disks: list) -> tuple[dict, list[str]]:
             if not (other.sb.major_version == 1 and other.sb.feature_map & _REPLACEMENT):
                 raise MdError(f"two of the disks are member {role} of the array: name each member once")
         found[role] = pd
-    if not found:
-        raise MdError("none of the disks is a member the array can be read from: " + "; ".join(said))
-    return dict(sorted(found.items())), said
+    return found, said
 
 
 def _whole(members: dict, newest, said: list[str]) -> dict:
     """The members without those whose images end before their data does, as Linux leaves them out, when the array can
     do without them; when it cannot, they stay and a read of what is missing fails."""
-    level, total = _signed(newest.level), newest.raid_disks
-    spare = {1: total - 1, 4: 1, 5: 1, 6: 2, 10: (newest.layout & 0xFF) * (newest.layout >> 8 & 0xFF) - 1}.get(level, 0)
-    spare -= total - len(members)
+    level, total = newest.level, newest.raid_disks
+    spare = _spare(newest) - (total - len(members))
     out = {}
     for role, pd in members.items():
         used = min(pd.size, newest.sb.size * (512 if newest.sb.major_version == 1 else 1024)) if level > 0 else pd.size
@@ -680,7 +799,7 @@ def _whole(members: dict, newest, said: list[str]) -> dict:
             raise MdError(f"the superblock of member {role} puts its data {pd.offset} bytes on, outside any disk")
         missing = pd.offset + used - end_of(pd.fh)
         if missing > 0:
-            what = f"the image of disk {getattr(pd, 'given', 1)} (member {role})"
+            what = f"the image of {pd.name} (member {role})"
             if spare > 0:
                 spare -= 1
                 said.append(f"{what} is cut short, {missing} bytes of its data are missing: not read")
@@ -689,7 +808,8 @@ def _whole(members: dict, newest, said: list[str]) -> dict:
                 said.append(f"{what} is cut short, {missing} bytes of its data are missing: the array ends early")
             else:
                 said.append(f"{what} is cut short, {missing} bytes of its data are missing: what lies there is refused")
-                pd.fh = WholeReads(pd.fh, what)
+        if level != 1:
+            pd.fh = WholeReads(pd.fh, f"the image of {pd.name} (member {role})")
         out[role] = pd
     return out
 
@@ -701,7 +821,7 @@ def assemble(disks: list):
     members, said = current_members(disks)
     newest = max(members.values(), key=lambda pd: pd.events)
     members = _whole(members, newest, said)
-    vd = VirtualDisk(set_label(newest), str(newest.set_uuid), 0, _signed(newest.level),
+    vd = VirtualDisk(set_label(newest), set_label(newest), 0, newest.level,
                      newest.layout, newest.chunk_size, newest.raid_disks,
                      {role: (0, pd) for role, pd in members.items()})
     _possible(vd)
@@ -721,8 +841,7 @@ def assemble(disks: list):
             said.append("its members differ in size and its superblock does not say which of Linux's two RAID0 "
                         "layouts it has: read as kernels from 3.14 on write it; what lies past the first "
                         f"{zones[0][0]} bytes may be out of order")
-    if vd.level in (4, 5, 6) and len(members) < vd.num_disks and newest.sb.major_version == 1 \
-            and newest.sb.resync_offset != _ALL:
+    if vd.level in (4, 5, 6) and len(members) < vd.num_disks and any(pd.dirty for pd in members.values()):
         said.append("it was not shut down cleanly and a member is missing: where a write was under way, its parity "
                     "can be wrong, and so what is rebuilt from it (Linux does not start such an array unless forced)")
     if newest.sb.major_version == 1 and newest.sb.feature_map & _JOURNAL:
@@ -754,7 +873,7 @@ def _reshape(vd, newest, said: list[str]):
     v1 = sb.major_version == 1
     if not (sb.feature_map & _RESHAPE if v1 else sb.minor_version >= 91):
         return None
-    if vd.level not in (4, 5, 6, 10) or sb.new_level != newest.level:
+    if vd.level not in (4, 5, 6, 10) or _signed(sb.new_level) != newest.level:
         raise MdError(f"the array was stopped while being changed from RAID{vd.level} to RAID{_signed(sb.new_level)}: "
                       "this change is not supported")
     if sb.reshape_position == _ALL:
@@ -884,12 +1003,10 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
             md = DDF([fh for _, fh, _ in member_fhs])
             arrays = [(len(cfg.physical_disks), vd) for cfg in md.configurations for vd in cfg.virtual_disks]
         else:
-            from dissect.volume.md.md import MDPhysicalDisk
-
             sets: dict = {}
             for _, fh, given in member_fhs:
                 try:
-                    pd = MDPhysicalDisk(fh)
+                    pd = Member(fh)
                 except OSError as exc:
                     if damage(exc) is None:
                         raise
