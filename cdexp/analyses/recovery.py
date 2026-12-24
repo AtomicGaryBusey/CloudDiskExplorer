@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import bulkhash
 from .. import bounded
 from .. import ops as _ops
 
@@ -51,8 +52,6 @@ def run_fat_orphans(session, opts, log) -> Result:
     """FAT: deleted directories no directory names any more, found by the "." entry at the start of a free cluster
     (fatdeleted.orphan_scan), with what each still lists. Reads the first 64 bytes of every free cluster."""
     import struct
-
-    import hashlib
 
     from .. import fatdeleted, filetype
     from ..index import _time
@@ -205,7 +204,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                     ends = filetype.end_check(read, entry.size)
                     ends_wrong[0] += ends.startswith("does not end")
                     if hashing:
-                        sha, zeros = hashlib.sha256(), onlyzeros.Zeros(fs.cluster_size)
+                        sha, zeros = bulkhash.sha256(), onlyzeros.Zeros(fs.cluster_size)
                         for data in onlyzeros.passing(pieces(), zeros):
                             sha.update(data)
                             tick(done, len(data))
@@ -752,8 +751,6 @@ def run_recycle_bin(session, opts, log) -> Result:
         """--contents-info: the contents' file type, whether the original name's extension fits it, and SHA-256,
         read from the volume, or else from the first shadow copy that has them (the MCP server's round r1110, carried
         over: the Data Leakage PC's items only in 1@vss1 were named, and typed and hashed by hand)."""
-        import hashlib
-
         from .. import filetype
 
         none = dict.fromkeys(("contents_type", "contents_type_mismatch", "contents_sha256", "contents_read_from"))
@@ -797,7 +794,7 @@ def run_recycle_bin(session, opts, log) -> Result:
             return fh.read(length)
         try:
             typed = filetype.describe(name, read, size)
-            digest = hashlib.sha256()
+            digest = bulkhash.sha256()
             fh.seek(0)
             done = 0
             # The whole of it, whatever its size: a hash of part of a file is not the file's (looked at for the
@@ -1316,8 +1313,6 @@ def _udf_version_times(item) -> str | None:
 def run_udf_history(session, opts, log) -> Result:
     """UDF: files and folders earlier directory versions name that the current tree no longer reaches
     (cdexp/udfhistory.py). Reads every block of the volume. --extract writes the files whose data is recorded."""
-    import hashlib
-
     from .. import udfhistory
     from ..udf import UdfFS
 
@@ -1383,7 +1378,7 @@ def run_udf_history(session, opts, log) -> Result:
                     read, _ = filetype.runs_reader(fs.fh, version.runs, version.size)
                     kind = filetype.describe(item.path, read, version.size)
             if readable and (hashing or extract is not None):
-                sha = hashlib.sha256()
+                sha = bulkhash.sha256()
                 zeros = onlyzeros.Zeros() if any(o is not None for o, _ in version.runs) else None
                 out = None
                 if extract is not None:

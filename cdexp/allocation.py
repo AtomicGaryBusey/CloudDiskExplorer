@@ -21,6 +21,7 @@ import re
 import struct
 from dataclasses import dataclass, field
 
+from . import bulkhash
 from . import private
 from .damaged import MAX_TABLE, Budget, around
 from .mftfast import apply_fixups
@@ -239,7 +240,6 @@ def default_cluster_size(volume_bytes: int) -> int:
 
 
 def extract_clusters(volume, runs: list[tuple[int, int]], out_dir, prefix: str) -> list[dict]:
-    import hashlib
     from pathlib import Path
 
     out = Path(out_dir)
@@ -251,7 +251,7 @@ def extract_clusters(volume, runs: list[tuple[int, int]], out_dir, prefix: str) 
         if limit is not None:
             count = max(0, min(count, limit - lcn))  # a run is never read past the volume's end
         path = out / f"{prefix}-{lcn}-{count}.bin"
-        md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
+        md5, sha256 = bulkhash.md5(usedforsecurity=False), bulkhash.sha256()
         with private.create(path) as fh:     # Windows: private access list, long form (D-301)
             position, end = lcn * cs, (lcn + count) * cs
             while position < end:  # in chunks: a run of unowned clusters can be as large as the volume

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import bulkhash
 from .. import cli
 from pathlib import Path
 import json
@@ -638,11 +639,9 @@ def _duration(seconds: float) -> str:
 def _check_aff(image, log, volumes=None) -> Result:
     """An AFF image checked whole: every page decompressed, and the MD5, SHA-1 and SHA-256 of the media against the
     ones aimage stored (see cdexp/aff.py)."""
-    import hashlib
-
     from ..aff import AffReadError
 
-    hashes = {"md5": hashlib.md5(usedforsecurity=False), "sha1": hashlib.sha1(usedforsecurity=False), "sha256": hashlib.sha256(), "sha384": hashlib.sha384()}
+    hashes = {"md5": bulkhash.md5(usedforsecurity=False), "sha1": bulkhash.sha1(usedforsecurity=False), "sha256": bulkhash.sha256(), "sha384": bulkhash.sha384()}
     rows, damaged = [], 0
     total = -(-image.size // image.page_size)
     step = max(1, total // 20)
@@ -740,7 +739,7 @@ def _check_aff4(image, log, volumes) -> Result:
     bad_blocks: dict = {}               # stream URN -> chunks whose stored block hash differs
     began = last_said = time.monotonic()
     for stream in [s for s in image._all_streams() if isinstance(s, _ImageStream)]:
-        hashes = {k: hashlib.new(names[k], usedforsecurity=False) for k in stream.hashes if k in names}
+        hashes = {k: bulkhash.new(names[k], usedforsecurity=False) for k in stream.hashes if k in names}
         algos = stream.block_hash_algos()
         stream_node = image.graph.get(stream.urn, {})
         outer = {}
@@ -767,7 +766,7 @@ def _check_aff4(image, log, volumes) -> Result:
             for h in hashes.values():
                 h.update(data)
             for algo, pattern in algos.items():
-                digest = hashlib.new(names[algo], data, usedforsecurity=False).digest()
+                digest = bulkhash.new(names[algo], data, usedforsecurity=False).digest()
                 if algo in outer:
                     outer[algo][0].update(digest)
                 stored = stream.stored_block_hash(n, algo, pattern)
@@ -944,8 +943,6 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     """An EnCase (E01) image checked whole: every chunk against its Adler-32, and the media's MD5 and SHA-1, as
     computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py). With `volumes` (see
     place_findings), each damaged range also names the files whose data is there."""
-    import hashlib
-
     from ..ewf import EwfReadError
 
     image = getattr(disk, "disk", disk)          # the GUI passes a view of the shared disk
@@ -965,7 +962,7 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
 
     # SHA-256 and SHA-384 of the media too, from the same read: E01 stores only MD5 and SHA-1 (collision-broken), so
     # a legacy image gains modern hashes the first time it is checked (the post-quantum evidence review, 2026-12-11)
-    md5, sha1, sha256, sha384 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384()
+    md5, sha1, sha256, sha384 = bulkhash.md5(usedforsecurity=False), bulkhash.sha1(usedforsecurity=False), bulkhash.sha256(), bulkhash.sha384()
     rows, damaged = [], 0
     total = len(image.chunks)
     step = max(1, total // 20)

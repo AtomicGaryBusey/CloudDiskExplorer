@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import bulkhash
 from . import bounded
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
@@ -6381,11 +6382,9 @@ def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
     """What OUTPUT.provenance.json says of an output file: the analysis and format, the disks and volumes it was
     read from (`read_from`: each Session this command opened), when it was written, its size and SHA-256 (so a later change to the file shows), and the build that wrote it (build.stamp: version with
     commit, whether the tree had changes, parser library versions)."""
-    import hashlib
-
     from . import build
 
-    digest = hashlib.sha256()
+    digest = bulkhash.sha256()
     with open(path, "rb") as fh:
         for block in iter(lambda: fh.read(1 << 20), b""):
             digest.update(block)

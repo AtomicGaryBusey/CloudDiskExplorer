@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import bulkhash
 from .. import ops as _ops
 
 from .. import cli
@@ -407,9 +408,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     def digest(session, row) -> str | None:
         """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there."""
-        import hashlib
-
-        found = hashlib.sha256()
+        found = bulkhash.sha256()
         try:
             for data in files.stream(session.volume, session.disk, row):
                 found.update(data)
@@ -1131,7 +1130,6 @@ def run_hashset(session, opts, log) -> Result:
     (kind, path)). Rows by opts.show: matches (in any set, the default), known-bad, not-known-good (every file no
     known-good set holds: what is left to look at once known software is set aside) or all. Deleted files only with
     opts.deleted: their clusters may have been reused, so their hashes may not be the file's."""
-    import hashlib
     import re as _re
 
     from .. import cli as _cli, files, hashset, onlyzeros
@@ -1169,7 +1167,7 @@ def run_hashset(session, opts, log) -> Result:
         if max_size is not None and (row["size"] or 0) > max_size:
             item["note"] = f"not hashed: {row['size']} bytes, over --max-size {max_size}"
         else:
-            digests = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384())
+            digests = (bulkhash.md5(usedforsecurity=False), bulkhash.sha1(usedforsecurity=False), bulkhash.sha256(), bulkhash.sha384())
             try:
                 zeros = onlyzeros.of_entry(session.volume, row)
                 for chunk in onlyzeros.passing(files.stream(session.volume, session.disk, row), zeros):

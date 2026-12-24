@@ -15,10 +15,10 @@
 
 from __future__ import annotations
 
-import hashlib
 import struct
 from pathlib import Path
 
+from . import bulkhash
 from . import private
 from .mftmirror import boot_sector
 from .winpath import io_path
@@ -94,7 +94,7 @@ def extract_bad(volume, disk, runs: list[tuple[int, int]], out_dir: Path) -> lis
         # stops at the first short read.
         count = max(0, min(count, volume.size // cluster - lcn))
         path = out_dir / f"badclus-{lcn}-{count}.bin"
-        md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
+        md5, sha256 = bulkhash.md5(usedforsecurity=False), bulkhash.sha256()
         with private.create(path) as out:    # Windows: private access list, long form (D-301)
             for _, data in _chunks(volume.fh, lcn * cluster, (lcn + count) * cluster):
                 out.write(data)
@@ -152,7 +152,7 @@ def extract_slack(volume, regions: list[dict], out_dir: Path) -> list[dict]:
         if not r["length"]:
             continue
         path = out_dir / f"{r['kind'].replace(' ', '-')}-{r['offset']}-{r['length']}.bin"
-        md5, sha256 = hashlib.md5(usedforsecurity=False), hashlib.sha256()
+        md5, sha256 = bulkhash.md5(usedforsecurity=False), bulkhash.sha256()
         with private.create(path) as out:    # Windows: private access list, long form (D-301)
             for _, data in _chunks(volume.fh, r["offset"], r["offset"] + r["length"]):
                 out.write(data)

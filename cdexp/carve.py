@@ -12,7 +12,6 @@ temporary raw file in the output folder (sparse: blocks the image never stored a
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
@@ -22,6 +21,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import bulkhash
 from . import private
 from .winpath import remove_tree
 
@@ -195,7 +195,7 @@ def report(folder: Path) -> list[Carved]:
 
 
 def hash_file(path: Path) -> dict:
-    md5, sha1, sha256, sha384 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384()
+    md5, sha1, sha256, sha384 = bulkhash.md5(usedforsecurity=False), bulkhash.sha1(usedforsecurity=False), bulkhash.sha256(), bulkhash.sha384()
     with open(path, "rb") as fh:
         while block := fh.read(PIECE):
             for digest in (md5, sha1, sha256, sha384):
@@ -398,7 +398,7 @@ def run(session, opts, log, out_dir: Path):
                 c.hashes = hash_file(c.path)
                 parts = (c.path.parent.name, c.path.name)      # carved.N/NAME, as PhotoRec named them
                 target = out_dir.joinpath(*parts)
-                copy = hashlib.sha256()
+                copy = bulkhash.sha256()
                 writing = False
                 if anchor is not None:
                     out = anchor.create(parts)

@@ -48,6 +48,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
+from .. import bulkhash
 from .. import __version__, applesparse, cli, desktopini, files, optional, parallels, private, zoneofrecord
 from ..index import build_index
 from .export import collect_targets, export
@@ -3438,7 +3439,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         # What was sent, for the examination record's line (_record): its SHA-256 and size, and whether it ended
         # (complete False: the client went away or the read failed after the headers, so a copy is partial).
-        digest, size, complete = hashlib.sha256(), 0, False
+        digest, size, complete = bulkhash.sha256(), 0, False
 
         def sent() -> dict:
             return {"sha256": digest.hexdigest(), "size": size, "complete": complete,
