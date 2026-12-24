@@ -152,6 +152,8 @@ class Pv:
             locations.append(found)
         self.text, self.problems = None, []     # the group's metadata here, and why an area was not read
         self.group: dict | None = None
+        self.split = False                      # two of its areas hold different metadata with the same number
+        found = []
         for offset, size in locations[1]:
             try:
                 text = self._area(offset, size)
@@ -159,8 +161,17 @@ class Pv:
             except (LvmError, ValueError, struct.error, RecursionError) as exc:
                 self.problems.append(str(exc))
                 continue
-            if group and (self.group is None or group["seqno"] > self.group["seqno"]):
-                self.text, self.group = text, group
+            if group:
+                found.append(group)
+                if self.group is None or group["seqno"] > self.group["seqno"]:
+                    self.text, self.group = text, group
+        for group in found:
+            if group["id"] != self.group["id"]:     # left of an earlier use; Linux goes by the number all the same
+                self.problems.append(f"it holds another volume group, {group['name']}, at change {group['seqno']}, and "
+                                     f"{self.group['name']} is at change {self.group['seqno']}: the higher number "
+                                     "counts, as in Linux")
+            elif group["seqno"] == self.group["seqno"] and group != self.group:
+                self.split = True
         self.areas = len(locations[1])
 
     def _area(self, offset: int, size: int) -> str | None:
@@ -219,6 +230,10 @@ class Group:
                 raise LvmError(f"two of the disks are the same physical volume {name} of {self.name}: name one")
             if here:
                 self.pvs[name] = here[0]
+        self.split: str | None = None               # why it is not known which metadata is meant
+        self._doubts = {name: f"physical volume {name} says itself that it belongs to another volume group, "
+                        f"{pv.group['name']}: what this one has there may have been overwritten since"
+                        for name, pv in self.pvs.items() if pv.group is not None and pv.group["id"] != self.id}
         self._opens = self._all_opens = 0
         self._pools: dict[str, ThinPool | None] = {}
         self._used: set[str] = set()                # the physical volumes the volume being opened lies on
@@ -296,6 +311,8 @@ class Group:
 
     def open(self, name: str) -> tuple[BinaryIO, list[str]]:
         """(the volume's bytes as Linux gives them, what there is to say about them)."""
+        if self.split:
+            raise LvmError(self.split)
         said: list[str] = []
         self._opens, self._used = 0, set()
         try:
@@ -372,6 +389,8 @@ class Group:
         if name not in self.pvs:
             raise LvmError(f"Physical volume not found: {name} (id={pv.get('id')}, device={pv.get('device')})")
         self._used.add(name)
+        if name in self._doubts:
+            said.append(self._doubts[name])
         whole = WholeReads(self.pvs[name].fh, f"the image of physical volume {name}")
         return RangeStream(whole, self._pv_byte(name, extent), size)
 
@@ -715,6 +734,14 @@ def groups_of(pvs: list[Pv]) -> tuple[list[Group], list[Pv]]:
             if behind:
                 group.said.append(f"disk {pv.given} holds metadata {behind} changes older than disk {best.given}'s: "
                                   "the newer one is used")
+        disks = {pv.given: pv for pv in pvs if pv.group is not None and pv.group["id"] == group.id
+                 and pv.group["seqno"] == best.group["seqno"] and (pv.split or pv.group != best.group)}
+        if disks:
+            group.split = (f"two different metadata of volume group {group.name} have the same number, "
+                           f"{best.group['seqno']}" + (f" (disk {best.given}'s and disk {min(disks)}'s): each was changed "
+                           "without the other, so name only disks that agree" if best not in disks.values() else
+                           f", on disk {best.given}") + "; which of them is meant is not known (Linux takes the one it "
+                           "sees first)")
         groups.append(group)
         used.update(id(pv) for pv in group.pvs.values())
         used.update(id(pv) for pv in pvs if pv.group is not None and pv.group["id"] == group.id)

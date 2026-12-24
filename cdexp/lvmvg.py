@@ -152,13 +152,16 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
     if want_vg:
         groups = [group for group in groups if want_vg in (group.name, group.id)]
         if not groups:
-            raise LvmError(f"no volume group {want_vg!r} in the given PVs (found: {names})")
+            raise LvmError(f"no volume group {want_vg!r} in the given PVs (found: {names})" + "".join(
+                f"; disk {pv.given}: {why}" for pv in pvs for why in pv.problems))
         if len(groups) > 1:
             raise LvmError(f"the PVs hold {len(groups)} different volume groups named {want_vg!r}; choose one by its "
                            f"id: {', '.join(f'vg:...#{group.id}/LV' for group in groups)}")
     elif len(groups) > 1:
         raise LvmError(f"the PVs belong to several volume groups ({names}); choose one with vg:...#VG/LV")
     vg = groups[0]
+    if vg.split:
+        raise LvmError(vg.split)
 
     if want_lv:
         if want_lv not in vg.lvs:
