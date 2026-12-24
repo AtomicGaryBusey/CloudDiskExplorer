@@ -107,7 +107,7 @@ def test_a_source_that_is_gone_ends_the_build_there(tmp_path, name):
         source.left = 1 << 60                               # it is back: the same open volume gives all of it
         again, meta, missing = _build(volume, source, tmp_path / "again")
         assert (again, meta.get("problems"), missing) == (whole, problems, 0), left
-    assert {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix", "again"}
+    assert {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix", "ix.lock", "again", "again.lock"}
 
 
 @pytest.mark.parametrize("name", IMAGES)
@@ -183,7 +183,7 @@ def test_a_cancelled_build_leaves_the_index_that_was_there(tmp_path):
             raise Cancelled
     with pytest.raises(Cancelled):
         index.build_index(volume, source, tmp_path / "ix", log=cancel)
-    assert _kept(tmp_path / "ix") == whole and {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix"}
+    assert _kept(tmp_path / "ix") == whole and {p.name for p in tmp_path.iterdir()} == {"disk.img", "ix", "ix.lock"}
 
 
 def test_a_process_that_ends_in_the_middle_leaves_the_index_that_was_there(tmp_path):

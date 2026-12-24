@@ -1324,6 +1324,9 @@ is cancelled or is killed, the earlier one is what it was.
 When another cdexp is reading the earlier one at that moment (a long analysis, a window), the finished index waits for up to
 60 seconds, says so, and can be cancelled. The earlier one can be read meanwhile. After that the build ends with an error,
 and the earlier index stays: close what reads it and index again.
+Two builds of the same volume at once (a command and the window, or two commands) are made one after the other: the second
+says that it waits, can be cancelled, and uses the index the first made if that is whole and of the same version of the
+source. Otherwise it builds its own. Commands that only read an index do not wait.
 
 For performance measurements, see the [research log](../research-log.md). The design of the
 prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
@@ -8993,6 +8996,7 @@ and inode.
 | `volumes.json` | Detected kind per volume label, for example `{"0": "ntfs", "1": "bitlocker:ntfs", "2": "luks:locked", "3": null}` |
 | `audit.jsonl` | One JSON line per HTTP request |
 | `index-LABEL.sqlite` | The volume's index (a label that is not plain letters, digits, `.` and `-` gets `_` for the other characters and a hash: `index-lvm_rootvg_rootlv_<hash>.sqlite`) |
+| `index-LABEL.sqlite.lock` | Held while that index is built, by the one process that builds it. Empty, and it stays |
 
 The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-audit-log)).
 

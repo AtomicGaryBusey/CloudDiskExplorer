@@ -12,6 +12,8 @@ import contextlib
 import copy
 import io
 import json
+import os
+import secrets
 import sqlite3
 import stat
 import struct
@@ -20,13 +22,13 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import account, bounded
+from . import account, bounded, proclock
 from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
 from .unread import NoAnswer, answered, unanswered
-from .winpath import sqlite_path, sqlite_uri
+from .winpath import io_path, sqlite_path, sqlite_uri
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -835,8 +837,81 @@ def _put(made: Index, path: Path, log) -> None:
         time.sleep(PUT_AGAIN)
 
 
+LOCK_SAID = 5.0             # seconds between the messages of a build that waits for another of the same volume
+
+
+@contextlib.contextmanager
+def _one_build(path: Path, label: str, log):
+    """Held while the volume's index is built, by one build of one process: (the name to build it under, whether another
+    build was waited for). It waits as long as that takes, which a cancel ends (each message asks), and is not refused:
+    the index it was asked for is then most often there (_made_meanwhile). The lock is on a file of its own, NAME.lock,
+    which stays: SQLite locks its database itself, and who only opens an index asks for none. A process that ends lets go
+    of it, however it ends. Where the file system has no locks each build has a name of its own."""
+    with os.fdopen(os.open(io_path(path.with_name(path.name + ".lock")), os.O_RDWR | os.O_CREAT, 0o600), "r+b") as fh:
+        held: bool | None
+        try:
+            held = proclock.try_hold(fh)
+        except OSError:
+            held = None
+        if held is None:
+            yield path.with_name(f"{path.name}.{secrets.token_hex(4)}.new"), False
+            return
+        started, said = time.monotonic(), None
+        waited = not held
+        while not held:
+            so_far = time.monotonic() - started
+            if said is None or so_far - said >= LOCK_SAID:
+                said = so_far
+                log(f"another cdexp is building the index of volume {label}: waiting for it"
+                    + (f" ({so_far:.0f} seconds)" if so_far >= 1 else ""))
+            time.sleep(PUT_AGAIN)
+            held = proclock.try_hold(fh)
+        try:
+            yield path.with_name(path.name + ".new"), waited    # one name: what a killed process left is used again
+        finally:
+            proclock.release(fh)
+
+
+def _state(path: Path) -> tuple | None:
+    try:
+        found = os.stat(io_path(path))
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_size
+
+
+def _made_meanwhile(volume: Volume, disk, path: Path) -> Index | None:
+    """The index another build put at `path` while this one waited for it, when nothing would be better in a new one: it is
+    whole, and of this volume and this version of the source (one that has no known version can have changed)."""
+    if not open_complete(path):
+        return None
+    index = open_index(path)
+    try:
+        meta, place = index.meta(), getattr(volume, "place", getattr(volume, "offset", None))
+        if meta.get("volume") == volume.label and meta.get("fs_type") == volume.fs_type and not any(_missing(meta)) \
+                and (not isinstance(place, int) or meta.get("volume_offset") == str(place)) \
+                and meta.get("source_version", NOT_KNOWN) == (source_version(disk) or ""):
+            found, index = index, None
+            return found
+        return None
+    finally:
+        if index is not None:
+            index.db.close()
+
+
 def _built(volume: Volume, disk, path: Path, log) -> Index:
-    made = path.with_name(path.name + ".new")       # one name: what a process that was killed left is used again
+    before = _state(path)
+    with _one_build(path, volume.label, log) as (made, waited):
+        if waited and _state(path) != before:
+            index = _made_meanwhile(volume, disk, path)
+            if index is not None:
+                log("the index the other one made is used")
+                return index
+        return _build(volume, disk, path, made, log)
+
+
+def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
+    """The volume's index built at `made` and put at `path` (build_index)."""
     index = Index(made)
     try:
         index._reset()
