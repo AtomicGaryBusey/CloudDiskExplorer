@@ -393,7 +393,7 @@ def test_the_note_of_the_volume_names_the_view_or_says_why_there_is_none(cut, ca
 
 
 def test_a_volume_with_nothing_to_replay_says_nothing_of_it(env, tmp_path, capsys):
-    for name in ("ext4", "ext4-last-inode", "xfs-cut"):
+    for name in ("ext4", "ext4-last-inode", "xfs-v5", "xfs-v4"):
         path = tmp_path / f"{name}.img"
         path.write_bytes(bytes(_raw(name)))
         assert "@replayed" not in _run(capsys, "info", path).out

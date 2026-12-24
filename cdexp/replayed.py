@@ -1,5 +1,7 @@
 """A volume as Linux would show it after it replayed the journal: the volume LABEL@replayed.
 
+This is the layer, and ext3 and ext4; XFS is in xfsreplay.py.
+
 A volume cut off while mounted has changes in its journal that are not in place (notreplayed.py). Linux writes them at
 its next mount. Here nothing is written: a map in memory says which blocks of the volume have a newer copy in the
 journal, and where, and `Overlay` is the volume read through it. The readers above it need no change.
@@ -34,6 +36,7 @@ from typing import TYPE_CHECKING
 from . import jbd2
 from .bounded import Capped, Table
 from .unread import answered, unanswered
+from .xfsdeleted import Geometry
 
 if TYPE_CHECKING:
     from .disk import Volume
@@ -149,6 +152,11 @@ class Replay:
     def left_out(self) -> int:
         """What of the journal is not in the view though it can change files."""
         return self.fast_commits
+
+    @property
+    def unfinished(self) -> dict:
+        """What Linux does beside, in figures (volinfo, the GUI's volume list)."""
+        return {"fast_commits_left_out": self.fast_commits, "orphans_not_finished": len(self.orphans)}
 
     @property
     def note(self) -> str:
@@ -574,10 +582,15 @@ def rests_on(volume, entry) -> str:
     number = entry["ref"]
     try:
         fs, size = volume.fs, entry["size"] or 0
-        group, index = divmod(number - 1, fs.sb.s_inodes_per_group)
-        gd = fs._read_group_desc(group)
-        at = ((getattr(gd, "bg_inode_table_hi", 0) << 32) | gd.bg_inode_table_lo) * fs.block_size
-        inode = volume.fh.copies(at + index * fs.sb.s_inode_size, fs.sb.s_inode_size)
+        if volume.fs_type == "xfs":
+            geo = Geometry(fs.sb)
+            low = geo.agblklog + geo.inopblog
+            inode = volume.fh.copies(geo.inode_byte(number >> low, number & (1 << low) - 1), geo.inode_size)
+        else:
+            group, index = divmod(number - 1, fs.sb.s_inodes_per_group)
+            gd = fs._read_group_desc(group)
+            at = ((getattr(gd, "bg_inode_table_hi", 0) << 32) | gd.bg_inode_table_lo) * fs.block_size
+            inode = volume.fh.copies(at + index * fs.sb.s_inode_size, fs.sb.s_inode_size)
         contents, reached = [], 0
         for start, count in fs.get_inode(number).dataruns():
             length = min(count * fs.block_size, size - reached)

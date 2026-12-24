@@ -666,7 +666,7 @@ def compare(result, image) -> dict:
                 report.add("NOTE a log to replay changes what Linux shows, and indexing does not say so", "/")
         if result["ending"] == "cut" and result["fs"].startswith(("ext", "xfs")):
             compare_replayed(session, report, result, image)
-        if result["fs"] == "ext-journal":           # made on the host: no file was deleted by the guest
+        if result["fs"].endswith("-journal"):         # made on the host: no file was deleted by the guest
             return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
         DELETED.get(fs.analysis or fs.name, indexed_deleted)(session, report, result)
     finally:

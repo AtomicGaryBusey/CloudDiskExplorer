@@ -110,8 +110,10 @@ OPTICAL_READER = "1"
 # 4: what the journal holds that is not in place, among the index's problems (notreplayed.py)
 UNIX_READER = "4"
 UNIX_WALKED = ("ext", "xfs")
-# LABEL@replayed (replayed.py): 1, ext without its fast commits
+# LABEL@replayed (replayed.py), ext: 1, without its fast commits
 REPLAY_READER = "1"
+# LABEL@replayed, XFS (xfsreplay.py): 1, version 5, without what the log had begun and not finished
+XFS_REPLAY_READER = "1"
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
 BTRFS_READER = "1"
@@ -349,8 +351,11 @@ class Index:
             return False   # files deleted within the log not listed: built again (ReFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
             return False   # names beside a damaged one not listed: built again (these volumes only)
-        if (meta.get("volume") or "").endswith("@replayed") and meta.get("replay_reader") != REPLAY_READER:
-            return False   # made by another reading of the journal (replayed views only)
+        if (meta.get("volume") or "").endswith("@replayed"):        # made by another reading of the journal
+            if meta.get("fs_type") == "xfs" and meta.get("xfs_replay_reader") != XFS_REPLAY_READER:
+                return False
+            if meta.get("fs_type") != "xfs" and meta.get("replay_reader") != REPLAY_READER:
+                return False
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -564,6 +569,7 @@ class Index:
         info["ntfs_reader"] = NTFS_READER
         info["unix_reader"] = UNIX_READER
         info["replay_reader"] = REPLAY_READER
+        info["xfs_replay_reader"] = XFS_REPLAY_READER
         info["apple_reader"] = APPLE_READER
         info["optical_reader"] = OPTICAL_READER
         info["btrfs_reader"] = BTRFS_READER
@@ -1163,14 +1169,15 @@ _XFS_BMAP_MAGIC = (b"BMA3", b"BMAP")
 _XFS_MAX_LEVELS = 9      # XFS_BTREE_MAXLEVELS
 
 
-def _xfs_read(disk, offset: int, length: int) -> bytes:
-    disk.seek(offset)
-    return disk.read(length)
+def _xfs_read(volume: Volume, offset: int, length: int) -> bytes:
+    """Bytes of the volume, never of the disk: of LABEL@replayed the two are not the same."""
+    volume.fh.seek(offset)
+    return volume.fh.read(length)
 
 
 def _build_xfs(volume: Volume, disk, index: Index, log) -> dict:
     fs = volume.fs
-    if volume.is_contiguous:
+    if volume.fetch_at is not None:
         try:
             _xfs_prefetch(volume, disk, fs, log)
         except Exception as exc:  # a planner failure only costs speed
@@ -1182,7 +1189,7 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
     sb = fs.sb
     bs, sect = sb.sb_blocksize, sb.sb_sectsize
     ag_bytes = sb.sb_agblocks * bs
-    base = volume.offset
+    base = volume.fetch_at
     crc = sb.sb_versionnum & 0xF == 5
     header = 56 if crc else 16
     sparse = bool(getattr(sb, "sb_features_incompat", 0) & 0x2)  # XFS_SB_FEAT_INCOMPAT_SPINODES
@@ -1193,7 +1200,7 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
     disk.prefetch_ranges([(base + ag * ag_bytes, 4 * sect) for ag in range(ag_count)])
     level_blocks = []  # (ag, agbno, expected level)
     for ag in range(ag_count):
-        agi = _xfs_read(disk, base + ag * ag_bytes + 2 * sect, 40)
+        agi = _xfs_read(volume, ag * ag_bytes + 2 * sect, 40)
         if agi[:4] != b"XAGI":
             raise ValueError(f"AG {ag}: bad AGI magic")
         root, level = struct.unpack_from(">II", agi, 20)
@@ -1212,7 +1219,7 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
         for ag, bno, level in level_blocks:
             if not 0 < bno < sb.sb_agblocks:
                 raise ValueError(f"AG {ag}: inobt block {bno} outside the AG")
-            block = _xfs_read(disk, base + ag * ag_bytes + bno * bs, bs)
+            block = _xfs_read(volume, ag * ag_bytes + bno * bs, bs)
             magic, blevel, numrecs, _, _ = _XFS_SBLOCK.unpack_from(block, 0)
             if magic not in _XFS_INOBT_MAGIC or blevel != level:
                 raise ValueError(f"AG {ag} block {bno}: not an inobt block at level {level}")
@@ -1274,7 +1281,7 @@ def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
             for block, count in node_runs(node):
                 if block is not None:
                     # dissect already converts AG-encoded block numbers to linear blocks
-                    ranges.append((volume.offset + block * bs, count * bs))
+                    ranges.append((base + block * bs, count * bs))
         except Exception:
             continue
     log(f"prefetching XFS directory blocks ({len(directories)} directories, {len(ranges)} extents)")
@@ -1315,10 +1322,10 @@ def _xfs_prefetch_bmbt(volume: Volume, disk, fs, nodes, log) -> None:
         level_blocks = [(block, level) for block, level in dict(level_blocks).items() if block not in visited]
         visited.update(block for block, _ in level_blocks)
         blocks += len(level_blocks)
-        disk.prefetch_ranges([(volume.offset + block * bs, bs) for block, _ in level_blocks])
+        disk.prefetch_ranges([(volume.fetch_at + block * bs, bs) for block, _ in level_blocks])
         current, level_blocks = level_blocks, []
         for block, level in current:
-            data = _xfs_read(disk, volume.offset + block * bs, bs)
+            data = _xfs_read(volume, block * bs, bs)
             magic, blevel, numrecs = _XFS_LBLOCK.unpack_from(data)
             if magic not in _XFS_BMAP_MAGIC or blevel != level or blevel == 0 or numrecs > maxrecs:
                 continue   # a leaf (its extents are read from cache), or not the block its parent names

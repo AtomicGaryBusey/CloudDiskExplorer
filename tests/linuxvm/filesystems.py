@@ -481,6 +481,15 @@ class ExtJournal(Given):
     size_mb = (8, 8)
 
 
+class XfsJournal(Given):
+    """XFS version 5 not unmounted, its log written on the host: sound, and damaged."""
+    name = "xfs-journal"
+    kernel_type = module = "xfs"
+    raw_view = "ro,norecovery"
+    replays = True
+    size_mb = (24, 24)
+
+
 class CramfsDirect(Given):
     name = "cramfs-direct"
     kernel_type = module = "cramfs"
@@ -508,4 +517,4 @@ class Qnx6(Given):
 
 
 FILESYSTEMS = {c.name: c for c in (Ext2, Ext3, Ext4, Xfs, XfsLog, Btrfs, Squashfs, F2fs, Erofs, Reiserfs, Jffs2, Jffs2Nand, Jffs2Image,
-                                   Cramfs, ExtJournal, CramfsDirect, Ufs, F2fsCluster, Qnx4, Qnx6)}
+                                   Cramfs, ExtJournal, XfsJournal, CramfsDirect, Ufs, F2fsCluster, Qnx4, Qnx6)}

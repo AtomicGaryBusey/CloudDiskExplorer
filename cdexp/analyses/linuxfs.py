@@ -7,6 +7,7 @@ from .. import ops as _ops
 from .. import cli
 from .. import rawread
 from ..onlyzeros import ONLY_ZEROS, Zeros
+from ..replayed import refuse_deleted
 from collections import Counter
 import bisect
 import collections
@@ -38,6 +39,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
     volume = session.volume
     if volume.fs_type != "xfs":
         raise SystemExit("xfs-deleted works on XFS volumes only")
+    refuse_deleted(volume, "xfs-deleted")
     fs = volume.fs
     geo = X.Geometry(fs.sb)
     hashing = not getattr(opts, "no_hash", False)
@@ -261,6 +263,7 @@ def run_xfs_log(session, opts, log) -> Result:
     volume = session.volume
     if volume.fs_type != "xfs":
         raise SystemExit("xfs-log works on XFS volumes only")
+    refuse_deleted(volume, "xfs-log")
     fs = volume.fs
     sb = fs.sb
     geo = X.Geometry(sb)

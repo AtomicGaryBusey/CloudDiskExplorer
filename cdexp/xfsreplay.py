@@ -272,7 +272,7 @@ class Log:
             raise refused("the newest record of the log gives a tail that is not in it")
         found, at, _ = self._back(self.head, self.tail, MAX_ICLOGS)
         if not found:
-            raise refused("the log has no record between its tail and its head")
+            raise NoReplay("the log has no record between its tail and its head, which Linux does not look for")
         try:
             self._check(self.head, at)
         except Damaged as bad:
@@ -284,11 +284,8 @@ class Log:
             newest = Header(self.ring, at)
             self.head, self.tail = bad.block, newest.tail & 0xFFFFFFFF
             self.cycle, self.clean = newest.cycle + wrapped, self._is_unmount(newest)
-            if self.head == self.tail:
-                return
-        self._find_tail(newest.size)
-        if self.clean:
-            return
+        if self.head != self.tail:
+            self._find_tail(newest.size)
         begun, start = newest.tail >> 32, newest.tail & 0xFFFFFFFF       # xlog_clear_stale_blocks
         if not (start <= self.head < size if begun == self.cycle else self.head < start and self.cycle == begun + 1):
             raise refused("the log's tail does not lie before its head")
@@ -601,6 +598,11 @@ class XfsReplay(Replay):
         return sum(self.intents.get(kind, 0) for kind in CHANGE_FILES)
 
     @property
+    def unfinished(self) -> dict:
+        return {"updates_left_out": self.left_out, "intents_not_finished": sum(self.intents.values()) - self.left_out,
+                "orphans_not_finished": len(self.orphans)}
+
+    @property
     def note(self) -> str:
         said = (f"{_count(self.transactions, 'transaction')} ({self.first} to {self.last}), {_count(self.blocks, 'block')} "
                 f"read from the log, {self.differs} of them different in place")
@@ -829,8 +831,9 @@ class _Changes:
                 continue
             region, within = found
             pointer = region.data[within + place % CHUNK:within + place % CHUNK + 4]
-            if pointer == bytes(4):
-                raise refused("the log has an inode cluster with an unlinked pointer of 0")
+            block = int.from_bytes(pointer, "big") >> self.sb.inopblog
+            if pointer != b"\xff" * 4 and not 3 * self.sb.sector // self.sb.block < block < self.sb.agblocks:
+                raise refused("the log has an inode cluster with an unlinked pointer that cannot be")
             piece = bytearray(self._read(at + place // CHUNK * CHUNK, CHUNK))
             piece[place % CHUNK:place % CHUNK + 4] = pointer
             self.view.hold(at + place // CHUNK * CHUNK, piece, region.places[0][1])
@@ -872,7 +875,7 @@ class _Changes:
             self.whole_cluster(at, length)
         at += offset
         if offset < 0 or offset + sb.inode > length or at != sb.inode_byte(ino) or not fields & L.ILOG_CORE:
-            raise refused(f"the log's copy of inode {ino} is damaged")
+            raise NoReplay(f"the log puts inode {ino} where no such inode is, which Linux does not look for")
         core = regions[1].data if len(regions) > 1 else b""
         if len(core) != CORE or core[:2] != b"NI" or core[4] != 3:
             raise refused(f"the log's copy of inode {ino} is damaged")

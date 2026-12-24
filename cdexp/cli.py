@@ -1983,7 +1983,7 @@ def xfs_slack_entries(volume, folder: dict) -> tuple[list[dict], str | None]:
     than MAX_EXT_SLACK_NAMES or the blocks could not be read. Asked by the audit of 2026-10-27 (deleted XFS entries
     in the GUI's tree)."""
     if volume is None or volume.fs_type != "xfs" or folder["kind"] != "dir" or folder["ref"] is None \
-            or folder["deleted"]:
+            or folder["deleted"] or getattr(volume, "replay", None) is not None:       # (the volume's own `ls` does)
         return [], None
     from . import xfsdeleted as X
     from .names import escape_component, escape_lone_surrogates
