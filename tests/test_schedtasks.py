@@ -4,14 +4,13 @@ crafted machine shows: a hidden task (no SD), a removed one's name left in Tree,
 a file never registered."""
 
 import hashlib
-import io
 import struct
 import types
 
 import pytest
-from dissect.regf.regf import RegistryHive
 
-from cdexp import files, ops, schedtasks
+from cdexp import files, ops, registry, schedtasks
+from cdexp.hivecells import Hive
 
 import hivewriter as hw
 from test_execution import _index
@@ -120,7 +119,10 @@ def _tree(change=lambda tree: None):
 
 def _read(data):
     notes = []
-    return schedtasks.registry_tasks(RegistryHive(io.BytesIO(bytes(data))), notes)[1], " | ".join(notes)
+    hive = Hive(bytes(data))
+    tasks, tree = schedtasks.registry_tasks(hive, notes)
+    _read.tasks = tasks
+    return tree, " | ".join(registry.add_lookup_notes(notes, hive))
 
 
 def _lists(data) -> tuple[int, dict]:
@@ -133,29 +135,76 @@ def _lists(data) -> tuple[int, dict]:
     return struct.unpack_from("<I", data, at[b"Tree"] + 28)[0], at
 
 
-def test_a_tree_key_that_lists_itself_is_read_once():
+def test_a_tree_key_that_lists_itself_is_not_followed_again():
     data = _tree()
     listed, at = _lists(data)
     for name in (b"A", b"B", b"C"):             # each lists Tree's own subkeys: 3 to the power of 33 keys to walk
         struct.pack_into("<I", data, at[name] + 28, listed)
     tree, notes = _read(data)
     assert set(tree) == {"\\a", "\\b", "\\c"}
-    assert "3 key(s) under TaskCache\\Tree name a list of subkeys that another key has" in notes
+    assert "3 key(s) under TaskCache\\Tree list themselves or a key above them" in notes
+
+
+def test_a_decoy_that_names_anothers_list_does_not_take_its_entries():
+    """The commit security review of 3b3b8ef6: A, read first, lists B's subkeys. They are B's all the same."""
+    data = _tree()
+    _, at = _lists(data)
+    data[at[b"A"] + 28:at[b"A"] + 32] = data[at[b"B"] + 28:at[b"B"] + 32]
+    tree, notes = _read(data)
+    assert set(tree) == {"\\a", "\\a\\inner", "\\b", "\\b\\inner", "\\c", "\\c\\inner"}
+    assert tree["\\b\\inner"]["id"] == "{Bi}" and "name another key as their parent" in notes and not tree.whole
 
 
 def test_a_tree_key_that_cannot_be_read_costs_what_lies_in_it():
-    data = _tree()
-    _, at = _lists(data)
-    struct.pack_into("<I", data, at[b"B"] + 28, 0x20)       # the hive's first bytes: no list of subkeys
+    for change, said in ((lambda at: (at + 28, 0x20), "key 'B': a subkey list cannot be read"),
+                         (lambda at: (at + 20, 0), "key 'B': its record counts no subkeys, but names a list of them")):
+        data = _tree()
+        _, at = _lists(data)
+        struct.pack_into("<I", data, *change(at[b"B"]))
+        tree, notes = _read(data)
+        assert set(tree) == {"\\a", "\\a\\inner", "\\b", "\\c", "\\c\\inner"} and not tree.whole
+        assert said in notes and "no TaskCache" not in notes
+        # a task below it: not said to be in sight, as nobody can tell
+        row, = [r for r in schedtasks.combine({}, {"\\b\\inner": {"guid": "{Bi}", "path": "\\B\\Inner"}}, tree)
+                if r["path"] == "\\B\\Inner"]
+        assert row["hidden"] is None and "whether it is hidden is not known" in row["note"]
+
+
+def test_the_first_of_two_tree_keys_of_one_path_is_read():
+    """The same review: a second key of the path, with an SD, was read over the first, which has none."""
+    def change(tree):
+        tree.key("Twin").value("Id", hw.REG_SZ, "{1}")
+        tree.key("TWIN").value("Id", hw.REG_SZ, "{2}").value("SD", hw.REG_BINARY, b"\x01\x00\x04\x80")
+    tree, notes = _read(_tree(change))
+    assert tree["\\twin"]["id"] == "{1}" and "1 key(s) under TaskCache\\Tree have the path of one before them" in notes
+    lone, = [r for r in schedtasks.combine({}, {"\\lone": {"guid": "{1}", "path": "\\Lone"}}, tree) if r["path"] == "\\Lone"]
+    assert lone["hidden"] is False and "it has no Tree entry" in lone["note"]
+    row, = [r for r in schedtasks.combine({}, {}, tree) if r["path"] == "\\Twin"]
+    assert row["hidden"] is True and "2 Tree entries have this path (Ids {1}, {2}), 1 of them with no SD value" in row["note"]
+
+
+def test_the_values_of_the_task_keys_are_bounded(monkeypatch):
+    def change(tree):
+        tree.key("D").value("Id", hw.REG_SZ, "{" + "9" * 5000 + "}").value("SD", hw.REG_BINARY, bytes(9000))
+    monkeypatch.setattr(schedtasks, "MAX_KEY_BYTES", 12000)
+    tree, notes = _read(_tree(change))
+    assert tree["\\d"]["id"] == "{" + "9" * 99 and tree["\\d"]["sd"] is True     # not read, and there all the same
+    assert "1 value(s) not read" in notes and tree.whole
+    monkeypatch.setattr(schedtasks, "MAX_VALUE_BYTES", 12500)
+    tree, notes = _read(_tree(change))
+    assert 0 < len(tree) < 7 and not tree.whole and "holds more than is read" in notes
+    monkeypatch.setattr(schedtasks, "MAX_VALUE_BYTES", 11000)
+    data = _software()
     tree, notes = _read(data)
-    assert set(tree) == {"\\a", "\\a\\inner", "\\b", "\\c", "\\c\\inner"}
-    assert "TaskCache\\Tree\\B: its subkeys cannot all be read" in notes and "no TaskCache" not in notes
+    assert not _read.tasks and not _read.tasks.whole and "bytes of values read: the rest are not read" in notes
+    row, = schedtasks.combine({}, _read.tasks, {"\\x": {"path": "\\X", "id": "{1}", "sd": True}})
+    assert "not among those read" in row["note"]
 
 
 def test_what_the_limits_leave_of_the_tree_is_said(monkeypatch):
     whole, notes = _read(_tree())
     assert len(whole) == 6 and not notes
-    for name, value, left in (("MAX_TREE_KEYS", 3, 3), ("MAX_TREE_TEXT", 12, 3), ("MAX_TASKS", 4, 4)):
+    for name, value, left in (("MAX_TREE_KEYS", 3, 3), ("MAX_TREE_TEXT", 12, 3)):
         with monkeypatch.context() as patch:
             patch.setattr(schedtasks, name, value)
             tree, notes = _read(_tree())

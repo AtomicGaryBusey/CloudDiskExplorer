@@ -8,9 +8,11 @@
 ### Scheduled tasks: a crafted registry cannot keep `tasks` busy (2026-12-24)
 
 - **Fixed:** a key under TaskCache\Tree that lists itself was walked again and again, up to 32 deep, so a few such keys could keep
-  `tasks` busy without end. Each list of subkeys is read once now, the keys are counted, and what is left out is said.
-- **Fixed:** where one key there could not be read, the rest of the tree was dropped and the note said there was no such key. The
-  other keys are read now, and the note names the one that could not be.
+  `tasks` busy without end. It is not followed again now, the keys and their values are counted, and what is left out is said.
+- **Fixed:** of two Tree keys with one path the last was read, so a second one could cover a hidden task. The first is read now, as
+  Windows does, and the row's note names both.
+- **Changed:** `hidden` is empty, not false, for a task whose Tree entry was not read while part of the Tree could not be. A
+  registered task with no Tree entry at all has a note. A Windows 10 registry gives the same rows as before.
 
 ### A FAT file that was read through the second FAT says so (2026-12-24)
 

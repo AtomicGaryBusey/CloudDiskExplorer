@@ -23,6 +23,7 @@ import struct
 from defusedxml import ElementTree as ET
 
 from . import registry
+from .bounded import Capped
 
 TASKS_FOLDER = "/Windows/System32/Tasks"
 TASK_CACHE = "Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache"
@@ -32,6 +33,9 @@ MAX_TASKS = 100_000
 MAX_TREE_KEYS = 200_000         # keys of the Tree looked at: a Windows 10 had 228 with a task
 MAX_TREE_TEXT = 32 << 20        # characters of the paths kept from it
 MAX_TREE_DEPTH = 32
+MAX_VALUE_BYTES = 256 << 20     # of the values of Tasks, and of Tree
+MAX_KEY_BYTES, MAX_KEY_VALUES = 1 << 20, 1000       # of one key: a security descriptor is 64 KiB at most
+MAX_ID = 100                    # characters kept of a Tree entry's Id: a GUID has 38
 FILETIME_EPOCH = 116_444_736_000_000_000
 
 
@@ -83,72 +87,129 @@ def parse_xml(raw: bytes) -> dict:
             "triggers": triggers, "actions": actions}
 
 
-def _walk_tree(top, tree: dict, notes: list) -> None:
-    """Fills `tree` with the entries below TaskCache\\Tree. A crafted key can list itself, or a list be named again and
-    again, so each subkey list is walked once, and the keys and the paths are counted; what is left out is said."""
-    walked: set[int] = set()        # the places of the subkey lists walked: a sound hive has one for each key
-    looked = held = again = deep = 0
+class Entries(dict):
+    """{path (lower case): what the registry holds}; `whole` is False where something of it was not read, so that a
+    path which is not here may still be in the registry."""
 
-    def walk(key, path, depth) -> bool:
-        """False once a limit is met: nothing more is looked at."""
-        nonlocal looked, held, again, deep
+    whole = True
+
+
+class _Reader:
+    """The values of a hive's task keys, within MAX_VALUE_BYTES for all of them: values can share one cell, so their sum
+    is not bounded by the hive's size."""
+
+    def __init__(self, notes: list):
+        self.notes, self.left = notes, MAX_VALUE_BYTES
+
+    def values(self, key):
+        """registry.values() of a key, or None once the budget is spent."""
+        if self.left < MAX_KEY_BYTES:
+            return None
+        self.left -= registry.HELD_EACH * min(key.cell.ValueList.Count, MAX_KEY_VALUES)
+        found = registry.values(key, self.notes, limit=MAX_KEY_VALUES, max_bytes=MAX_KEY_BYTES)
+        self.left -= found.held
+        return found
+
+
+def _damaged(key) -> bool:
+    """Whether something of a key could not be read, or is not as Windows writes it (hivecells.KeyNode.lost)."""
+    return bool(getattr(getattr(key, "problems", None), "values", None))
+
+
+def _walk_tree(top, tree: Entries, reader: _Reader) -> None:
+    """Fills `tree` with the entries below TaskCache\\Tree. A key that lists itself, or a key above it, is not followed
+    again. A list that two keys name is read under each: a crafted key named earlier would else take the entries of the
+    real one from the path they belong to. The keys, their paths and their values are counted; what is left out is said."""
+    notes = reader.notes
+    looked = held = loops = deep = 0
+    twice = Capped(8)
+
+    def walk(key, path, above) -> bool:
+        """False once a limit is met: nothing more is looked at. `above`: the places of the lists this key lies in."""
+        nonlocal looked, held, loops, deep
+        at = key.cell.SubKeyLists[0]
         if not key.cell.SubKeyCounts[0]:
+            next(iter(key.subkeys()), None)             # says so where the record names a list all the same
+            tree.whole = tree.whole and not _damaged(key)
             return True
-        if depth > MAX_TREE_DEPTH:
+        if at in above:
+            loops += 1
+            return True
+        if len(above) > MAX_TREE_DEPTH:
             deep += 1
             return True
-        at = key.cell.SubKeyLists[0]
-        if at in walked:
-            again += 1
-            return True
-        walked.add(at)
+        above = above | {at}
         try:
             for sub in key.subkeys():
                 looked += 1
                 here = f"{path}\\{sub.name}"
                 held += len(here)
-                if looked > MAX_TREE_KEYS or held > MAX_TREE_TEXT or len(tree) >= MAX_TASKS:
+                if looked > MAX_TREE_KEYS or held > MAX_TREE_TEXT:
                     return False
-                try:
-                    values = registry.values(sub, notes)
-                except Exception:
-                    values = {}
+                values = reader.values(sub)
+                if values is None:
+                    return False
                 if "Id" in values:
-                    tree[here.lower()] = {"path": here, "id": str(values["Id"]), "index": values.get("Index"),
-                                          "sd": "SD" in values, "written": registry.key_written_ns(sub)}
-                if not walk(sub, here, depth + 1):
+                    index = values.get("Index")
+                    # an SD that cannot be read is there all the same: the task is not hidden
+                    entry = {"path": here, "id": str(values["Id"])[:MAX_ID], "index": index if isinstance(index, int) else None,
+                             "sd": "SD" in values or any(registry.fold(v.name or "") == "SD" for v in
+                                                         itertools.islice(sub.values(), MAX_KEY_VALUES)),
+                             "written": registry.key_written_ns(sub)}
+                    if here.lower() in tree:            # Windows opens the first of its parent's list
+                        tree[here.lower()].setdefault("others", []).append(entry)
+                        twice.add(repr(here[:200]))
+                    else:
+                        tree[here.lower()] = entry
+                if not walk(sub, here, above):
                     return False
         except Exception as exc:
+            tree.whole = False
             notes.append(f"TaskCache\\Tree{path[:200]}: its subkeys cannot all be read ({type(exc).__name__}), so tasks can be "
                          f"missing here")
+        tree.whole = tree.whole and not _damaged(key)
         return True
 
-    if not walk(top, "", 0):
-        notes.append(f"TaskCache\\Tree holds more than is read ({MAX_TREE_KEYS} keys, {MAX_TASKS} tasks): the rest is not looked "
-                     f"at, so tasks can be missing here")
-    if again:
-        notes.append(f"{again} key(s) under TaskCache\\Tree name a list of subkeys that another key has (a key that lists itself, "
-                     f"for one): Windows writes no such hive; each list is read once")
+    if not walk(top, "", frozenset()):
+        tree.whole = False
+        notes.append(f"TaskCache\\Tree holds more than is read ({MAX_TREE_KEYS} keys, {MAX_TREE_TEXT} characters of paths, "
+                     f"{MAX_VALUE_BYTES} bytes of values): the rest is not looked at, so tasks can be missing here")
+    if loops:
+        notes.append(f"{loops} key(s) under TaskCache\\Tree list themselves or a key above them: Windows writes no such hive; "
+                     f"they are not followed again")
     if deep:
+        tree.whole = False
         notes.append(f"{deep} key(s) under TaskCache\\Tree lie more than {MAX_TREE_DEPTH} deep: the keys below them are not read")
+    if twice.items:
+        notes.append(f"{len(twice) + twice.dropped} key(s) under TaskCache\\Tree have the path of one before them ({twice.said()}): "
+                     f"Windows writes no such hive, and opens the first")
 
 
-def registry_tasks(software, notes: list) -> tuple[dict, dict]:
+def registry_tasks(software, notes: list) -> tuple[Entries, Entries]:
     """({path (lower case): Tasks key fields}, {path (lower case): Tree entry}) of a SOFTWARE hive."""
-    tasks, tree = {}, {}
+    tasks, tree, reader = Entries(), Entries(), _Reader(notes)
     try:
-        keys = list(itertools.islice(registry.open_path(software, f"{TASK_CACHE}\\Tasks", notes).subkeys(), MAX_TASKS + 1))
+        top = registry.open_path(software, f"{TASK_CACHE}\\Tasks", notes)
+        keys = list(itertools.islice(top.subkeys(), MAX_TASKS + 1))
+        tasks.whole = not _damaged(top)
     except Exception:
         notes.append("no TaskCache\\Tasks key in the SOFTWARE hive")
         keys = []
     if len(keys) > MAX_TASKS:
+        tasks.whole = False
         notes.append(f"more than {MAX_TASKS} keys in TaskCache\\Tasks: the rest are not read")
     for key in keys[:MAX_TASKS]:
         try:
-            values = registry.values(key, notes)
+            values = reader.values(key)
         except Exception:
+            tasks.whole = False
             notes.append(f"TaskCache\\Tasks\\{key.name}: its values cannot be read")
             continue
+        if values is None:
+            tasks.whole = False
+            notes.append(f"the keys in TaskCache\\Tasks hold more than the {MAX_VALUE_BYTES} bytes of values read: the rest are "
+                         f"not read")
+            break
         path = values.get("Path")
         if isinstance(path, str) and path:
             found = {"guid": key.name, "path": path, "hash": values.get("Hash"),
@@ -159,19 +220,20 @@ def registry_tasks(software, notes: list) -> tuple[dict, dict]:
                 tasks[path.lower()].setdefault("others", []).append(found)
             else:
                 tasks[path.lower()] = found
-
     try:
         top = registry.open_path(software, f"{TASK_CACHE}\\Tree", notes)
     except Exception:
         notes.append("no TaskCache\\Tree key in the SOFTWARE hive")
     else:
-        _walk_tree(top, tree, notes)
+        reader.left = MAX_VALUE_BYTES           # of its own: what Tasks holds costs the Tree nothing
+        _walk_tree(top, tree, reader)
     return tasks, tree
 
 
 def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
     """One row per task the files, the Tasks keys or the Tree entries know, with what they say and disagree on.
     `xml_files`: {path in the Tasks folder, as \\A\\B (lower case): (path, raw bytes)}."""
+    tasks_whole, tree_whole = getattr(tasks, "whole", True), getattr(tree, "whole", True)
     guids = {t["guid"].lower() for first in tasks.values() for t in [first, *first.get("others", [])]}
     rows = []
     for key in sorted(set(xml_files) | set(tasks) | set(tree)):
@@ -188,19 +250,30 @@ def combine(xml_files: dict, tasks: dict, tree: dict) -> list[dict]:
                 fields = parse_xml(raw)
             except Exception as exc:
                 notes.append(f"its XML cannot be read: {str(exc)[:120]}")
-        hidden = entry is not None and not entry["sd"]
+        # not known where the task has no Tree entry that was read, though the Tree was not read whole
+        hidden = not entry["sd"] if entry is not None else None if task is not None and not tree_whole else False
         if hidden:
             notes.append("hidden: its Tree entry has no SD value, so schtasks and the Task Scheduler do not list it")
+        elif hidden is None:
+            notes.append("whether it is hidden is not known: no Tree entry of it was read, and the Tree could not be read whole")
+        elif task is not None and entry is None:
+            notes.append("registered, but it has no Tree entry, as every task of a sound registry has: the entry was removed, or the "
+                         "task was put there by hand")
+        if same := (entry or {}).get("others"):
+            notes.append(f"{len(same) + 1} Tree entries have this path (Ids {', '.join(e['id'] for e in [entry, *same][:8])}), "
+                         f"{sum(not e['sd'] for e in [entry, *same])} of them with no SD value: the first is read, as Windows does")
         # each said on its own: one never hides another (D-418)
         if entry is not None and entry["id"].lower() not in guids:
-            notes.append("a Tree entry whose task is gone: a task removed, its name left")
+            notes.append("a Tree entry whose task is gone: a task removed, its name left" if tasks_whole else
+                         "a Tree entry whose task is not among those read: the Tasks keys could not be read whole")
         elif entry is not None and task is not None and entry["id"].lower() not in {
                 t["guid"].lower() for t in [task, *others]}:
             notes.append(f"its Tree entry's Id ({entry['id']}) is another task's, not this path's ({task['guid']})")
         if raw is None and task is not None:
             notes.append("registered, but its XML file is not in the Tasks folder")
         if raw is not None and task is None:
-            notes.append("an XML file the Task Scheduler has not registered")
+            notes.append("an XML file the Task Scheduler has not registered" if tasks_whole else
+                         "an XML file whose task is not among those read: the Tasks keys could not be read whole")
         changed = None
         if raw is not None and task is not None and isinstance(task.get("hash"), (bytes, bytearray)):
             changed = bytes(task["hash"]).hex() != xml_hash(raw)
