@@ -3,6 +3,7 @@ import os
 import sys
 import threading
 import types
+from pathlib import Path
 
 import pytest
 
@@ -249,6 +250,62 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
     assert rows[1]["sha256"] == rows[1]["output"] == rows[1]["size"] == ""
     assert (out / "Windows" / "System32" / "hello.txt").read_text() == "hello from fat\n"
     assert not (out / "big.bin").exists()
+
+
+@pytest.mark.parametrize("command", [["cp", "/", "-r"], ["collect", "-t", "linux"]])
+@pytest.mark.parametrize("comes_back", [False, True])
+def test_a_prefetch_that_fails_does_not_end_a_copy(tmp_path, monkeypatch, capsys, command, comes_back):
+    """The files are fetched ahead in one batch, and one place the source did not give ended cp and collect with status
+    2 before a file was copied, with no row in the manifest. Each file is read on its own now: the one that cannot be
+    has its row and the others are copied; and what was only fetched ahead in vain is not said to be missing."""
+    import csv
+    import io
+    import tarfile
+
+    from cdexp import blob, cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    disk, size = tmp_path / "disk.tar", 2 << 20
+    with tarfile.open(disk, "w") as tar:
+        for n in range(4):
+            info = tarfile.TarInfo(f"var/log/f{n}.log")
+            info.size = size
+            tar.addfile(info, io.BytesIO((b"needle %d\n" % n).ljust(size, b".")))
+    bad = disk.read_bytes().index(b"needle 2\n") + (1 << 20)
+    failing, failed = [], []
+
+    def fault(_n, wanted):
+        first, last = map(int, wanted.removeprefix("bytes=").split("-"))
+        if failing and first <= bad <= last and not (comes_back and len(failed) >= blob.RETRIES):
+            failed.append(wanted)
+            return 503
+    server, url, _ = _faulty_server(disk, fault)
+    status, out = 0, tmp_path / "out"
+    try:
+        cli.main(["ls", url])
+        failing.append(True)
+        capsys.readouterr()
+        try:
+            cli.main([command[0], url, *command[1:], "-o", str(out)])
+        except SystemExit as exc:
+            status = exc.code
+    finally:
+        server.shutdown()
+        server.server_close()
+    err = capsys.readouterr().err
+    with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
+        rows = {row["path"]: row for row in csv.DictReader(f)}
+    assert len(failed) >= blob.RETRIES and "prefetching failed: HTTP 503" in err
+    assert list(rows) == [f"/var/log/f{n}.log" for n in range(4)]
+    copied = [path for path, row in rows.items() if row["sha256"] and Path(row["output"]).stat().st_size == size]
+    if comes_back:
+        assert status == 0 and len(copied) == 4 and "INCOMPLETE" not in err and "failed after" not in err
+    else:
+        assert status == 1 and copied == [f"/var/log/f{n}.log" for n in (0, 1, 3)]
+        assert rows["/var/log/f2.log"]["notes"].startswith("NOT EXPORTED: HTTP 503")
+        assert "INCOMPLETE: 1 file was not read because the source did not answer: /var/log/f2.log" in err
 
 
 def test_redact_drops_user_and_password():

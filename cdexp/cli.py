@@ -5744,7 +5744,13 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     entries = [entry for entry, stream in targets if not stream]
     if len(entries) > 1:
         log(f"prefetching {len(entries)} files")
-        files.prefetch_entries(session.volume, session.disk, entries)
+        from .blob import FAILED_REQUESTS
+
+        try:
+            with FAILED_REQUESTS.apart():       # (counted below, if the source still does not give it)
+                files.prefetch_entries(session.volume, session.disk, entries)
+        except Exception as exc:        # only an optimisation: each file is still read below, and says so if it fails
+            log(f"prefetching failed: {_printable(str(exc))}; each file is read on its own")
     copied = partial = 0
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
 
