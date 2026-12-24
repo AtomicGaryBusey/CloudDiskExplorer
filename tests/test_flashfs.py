@@ -377,8 +377,7 @@ def test_bad_crcs_obsolete_nodes_and_compressions():
     bad[70] ^= 1                                                     # its data, so its data CRC is wrong
     obsolete = _inode(o, 3, 1, 0, 0, b"")
     obsolete = bytearray(obsolete)
-    struct.pack_into(o + "H", obsolete, 2, J.INODE & ~J.ACCURATE)    # the kernel clears the bit; the header CRC with it
-    struct.pack_into(o + "I", obsolete, 8, J.crc(bytes(obsolete[:8])))
+    struct.pack_into(o + "H", obsolete, 2, J.INODE & ~J.ACCURATE)    # the kernel clears the bit; the CRCs stay
     fs = _fs(o, _dirent(o, 1, 1, 2, b"f"), good, bytes(bad), bytes(obsolete),
              _dirent(o, 1, 2, 5, b"z"), _inode(o, 5, 1, 4096, 0, bytes(4096), compr=J.COMPR_ZERO, stored=b""),
              _dirent(o, 1, 3, 6, b"zl"), _inode(o, 6, 1, 1000, 0, b"ab" * 500, compr=J.COMPR_ZLIB,
@@ -886,3 +885,90 @@ def test_a_folders_times_are_its_newest_entrys_where_that_is_newer(order):
     assert times(folder, removed, made) == (7, 7, 1_700_000_000)
     fs = _fs(order, _dirent(order, 1, 1, 3, b"f"), _inode(order, 3, 5, 0, 0, b""), made)      # no folder: its own
     assert {e.path: e.mtime for e in fs.entries()}["/f"] == 1_700_000_005 * 10**9
+
+
+def _unused(order, node):
+    """The node as Linux leaves it on NOR flash when it is no longer used: one bit of its type cleared in place."""
+    at = 3 if order == "<" else 2
+    return node[:at] + bytes([node[at] & 0xDF]) + node[at + 1:]
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+def test_nodes_marked_as_no_longer_used_are_a_deleted_files_and_never_a_live_ones(order):
+    """On NOR flash Linux writes no deleting entry: it marks the name's entry and the file's nodes."""
+    fs = _fs(order,
+             _dirent(order, 1, 9, 2, b"live"), _inode(order, 2, 1, 4, 0, b"live"),
+             _unused(order, _inode(order, 2, 7, 5, 0, b"other")),            # an earlier file's with this number
+             _unused(order, _dirent(order, 1, 2, 3, b"gone")), _unused(order, _inode(order, 3, 1, 4, 0, b"gone")),
+             _unused(order, _inode(order, 3, 3, 6, 4, b"!!")),                # version 2 is left nowhere
+             _unused(order, _dirent(order, 1, 3, 4, b"live")), _unused(order, _inode(order, 4, 5, 3, 0, b"old")),
+             _unused(order, _dirent(order, 1, 4, 2, b"former")))
+    assert fs.counts["bad_crc"] == 0 and fs.counts["obsolete"] == 7 and fs.order == order
+    got = {(e.path, e.deleted): e for e in fs.entries()}
+    assert sorted(got) == [("/former", True), ("/gone", True), ("/live", False), ("/live", True)]
+    assert fs.open(got["/live", False]).read() == b"live" and got["/live", False].mtime == 1_700_000_001 * 10**9
+    gone = got["/gone", True]
+    assert fs.open(gone).read() == b"gone!!"
+    assert gone.note.startswith("deleted, when is not known: entry version 2, which the flash marks as no longer used: "
+                                "inode 3, read from its 2 node(s)")
+    assert "1 of its 3 versions are in no node left" in gone.note and fs.in_use_again(gone) == "unknown"
+    assert fs.open(got["/live", True]).read() == b"old"
+    former = got["/former", True]
+    assert former.mtime is None and "or a later file given the same number" in former.note
+    assert not fs.problems
+
+
+def test_a_deleted_files_number_given_again_is_said():
+    """After a mount Linux numbers on from the highest inode in use, so two deleted files can have one number."""
+    o = "<"
+    one = [_unused(o, _dirent(o, 1, 1, 3, b"one")), _unused(o, _inode(o, 3, 1, 3, 0, b"one"))]
+    two = [_unused(o, _dirent(o, 1, 5, 3, b"two")), _unused(o, _inode(o, 3, 1, 3, 0, b"two"))]
+    fs = _fs(o, *one, *two)
+    for entry in fs.entries():                                # two nodes of one version: neither is given
+        assert "nodes are of more than one deleted file" in entry.note and fs.in_use_again(entry) == "unknown"
+        with pytest.raises(J.Jffs2Error, match="cannot be told apart"):
+            fs.open(entry)
+    fs = _fs(o, *one, two[0])                                 # the second file's nodes are erased
+    notes = {e.path: e.note for e in fs.entries()}
+    assert "number 3 was given to another file after a mount" in notes["/two"]
+    assert "was given to another file" not in notes["/one"]
+    fs = _fs(o, *one, one[1])                                 # one node twice, as garbage collection leaves it
+    assert fs.open(fs.entries()[0]).read() == b"one"
+    # a deleted folder's number, a live file's now: its names are not that file's, and it has none of its details
+    fs = _fs(o, _dirent(o, 1, 1, 3, b"file"), _inode(o, 3, 1, 1, 0, b"x"), _unused(o, _dirent(o, 3, 2, 4, b"in")),
+             _unused(o, _inode(o, 4, 1, 2, 0, b"in")))
+    got = {e.path: e for e in fs.entries()}
+    assert sorted(got) == ["/(inode 3)", "/(inode 3)/in", "/file"]
+    assert got["/(inode 3)"].attributes is None and "number 3 is another file's now" in got["/(inode 3)"].note
+
+
+def test_attributes_of_nodes_marked_as_no_longer_used():
+    o = "<"
+    fs = _fs(o, _dirent(o, 1, 1, 2, b"f"), _inode(o, 2, 1, 1, 0, b"x"), _xattr(o, 1, 1, 1, b"kept", b"k"), _xref(o, 2, 1, 2),
+             _unused(o, _xattr(o, 2, 1, 1, b"gone", b"g")), _xref(o, 2, 2, 4),               # its value's node
+             _xattr(o, 3, 1, 1, b"shared", b"s"), _unused(o, _xref(o, 2, 3, 6)),            # its reference
+             _unused(o, _dirent(o, 1, 2, 5, b"d")), _unused(o, _inode(o, 5, 1, 1, 0, b"y")), _unused(o, _xref(o, 5, 2, 8)))
+    got = {e.path: e for e in fs.entries()}
+    assert [(s.name, s.value) for s in got["/f"].streams] == [("user.kept", b"k")]
+    assert [(h["name"], h["value"]) for h in got["/f"].attribute_history] == [("user.shared", b"s"), ("user.gone", b"g")]
+    assert all("no longer used" in h["state"] for h in got["/f"].attribute_history)
+    assert [(s.name, s.value) for s in got["/d"].streams] == [("user.gone", b"g")]
+
+
+def test_a_header_crc_made_with_the_bit_clear_is_not_a_node():
+    o = "<"
+    node = bytearray(_unused(o, _inode(o, 3, 1, 3, 0, b"one")))
+    struct.pack_into(o + "I", node, 8, J.crc(bytes(node[:8])))
+    fs = _fs(o, bytes(node))
+    assert fs.counts["bad_crc"] == 1 and fs.entries() == []
+
+
+def test_a_deleted_file_on_nor_flash_as_linux_left_it():
+    """kernel-jffs2 (tests/linuxvm): made by Linux 6.8 on NOR flash, with files deleted and one written again."""
+    fs = J.JFFS2(io.BytesIO(lzma.decompress((FIX / "kernel-jffs2.img.xz").read_bytes())))
+    got = {(e.path, e.deleted): e for e in fs.entries()}
+    assert fs.counts["bad_crc"] == 0 and fs.counts["obsolete"]
+    assert fs.open(got["/gone", True]).read() == (b"gone " * 2000)[:9000]
+    assert fs.open(got["/d/a", True]).read() == b"a" and got["/gonelink", True].link == "there"
+    assert ("/twice", True) not in got
+    assert all("which the flash marks as no longer used" in e.note for e in got.values() if e.deleted)

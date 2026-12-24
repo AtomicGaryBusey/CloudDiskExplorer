@@ -8,7 +8,8 @@ mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs
 
 - Every node starts on a 4-byte boundary with a header (magic 0x1985, node type, total length, and a CRC of those
   8 bytes) in the byte order of the device. A node the kernel made obsolete has bit 0x2000 of its type cleared;
-  it is still read (an older version is evidence) and, where a newer node exists, loses to it anyway.
+  its CRCs stay as they were made, with the bit set. Linux skips such a node, and so does the live tree here; it is
+  read for what has no other (NOR flash only: NAND has no such bit).
 - A directory entry node names a child: its parent's inode number, a version, the child's inode number (0: the
   name was deleted), its type and its name. For each name in a folder the entry with the highest version is the
   one in effect.
@@ -22,8 +23,9 @@ mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs
   is the folder's modification and change time, as Linux gives it.
 - CRCs (CRC-32 from 0, without the final inversion) are checked: a node whose header, node or data CRC is wrong
   is not used, and is counted.
-- Deleted files: unlinking writes a directory entry with inode 0 (the deletion) and marks the inode's nodes
-  obsolete; they stay on the flash until garbage collection erases their block. Each name keeps the inodes its
+- Deleted files: unlinking writes a directory entry with inode 0 (the deletion), or on NOR flash marks the name's entry
+  as no longer used, which leaves no time of the deletion; the inode's nodes are obsolete (marked too on NOR) and stay on the flash
+  until garbage collection erases their block. Each name keeps the inodes its
   older entries named, so a deleted name is listed with the inode it named last, read from those nodes; a name now
   given to another file lists the earlier file too; a deleted folder's names are listed the same way. A deleted
   name with no node of its inode left is the name only, and an inode with nodes left that no entry names any more is
@@ -101,6 +103,15 @@ FIND_IN = 1 << 20                   # how far past a volume's erased (0xFF) star
 NAND_LAYOUTS = ((2048, 64), (4096, 128), (4096, 224), (512, 16), (8192, 448), (8192, 640), (16384, 1280))
 NAND_SAMPLE = 4096                  # nodes looked at to choose a layout (and 4 times as many magic numbers at most)
 NAND_SAMPLE_PAGES = 4096            # pages of a layout read to choose it: 8 MiB of 2 KiB pages
+
+
+def _as_made(image, at: int, size: int, order: str) -> bytes:
+    """The first `size` bytes of a node as they were when its CRCs were made: with ACCURATE set in its type. On NOR
+    flash the kernel clears that bit in place when the node is no longer used, and leaves the CRCs."""
+    head = bytearray(image[at:at + size])
+    if len(head) > 3:
+        head[3 if order == "<" else 2] |= ACCURATE >> 8
+    return bytes(head)
 
 
 def byte_order(fh) -> str | None:
@@ -215,7 +226,7 @@ def _valid_nodes(image, limit: int = NAND_SAMPLE) -> tuple[int, int]:
                 if kind in (DIRENT, INODE):
                     seen += 1
                     end, stored = (32, 32) if kind == DIRENT else (60, 64)     # the CRC's span, where it is kept
-                    score += 1 if crc(image[at:at + end]) == struct.unpack_from(order + "I", image, at + stored)[0] \
+                    score += 1 if crc(_as_made(image, at, end, order)) == struct.unpack_from(order + "I", image, at + stored)[0] \
                         else -1
             at = image.find(magic, at + 1)
     return score, seen
@@ -243,13 +254,13 @@ def _whole(image, at: int, order: str, kind: int, total: int) -> int | None:
     extended attribute's and a reference's); None if one fails or the node is not of those kinds."""
     view = memoryview(image)
     if kind == DIRENT:
-        if total < DIRENT_HEAD or crc(view[at:at + 32]) != struct.unpack_from(order + "I", image, at + 32)[0]:
+        if total < DIRENT_HEAD or crc(_as_made(view, at, 32, order)) != struct.unpack_from(order + "I", image, at + 32)[0]:
             return None
         nsize = image[at + 28]
         name_crc = struct.unpack_from(order + "I", image, at + 36)[0]
         return 40 + nsize if DIRENT_HEAD + nsize <= total and crc(view[at + 40:at + 40 + nsize]) == name_crc else None
     if kind == INODE:
-        if total < INODE_HEAD or crc(view[at:at + 60]) != struct.unpack_from(order + "I", image, at + 64)[0]:
+        if total < INODE_HEAD or crc(_as_made(view, at, 60, order)) != struct.unpack_from(order + "I", image, at + 64)[0]:
             return None
         csize = struct.unpack_from(order + "I", image, at + 48)[0]
         data_crc = struct.unpack_from(order + "I", image, at + 60)[0]
@@ -257,7 +268,7 @@ def _whole(image, at: int, order: str, kind: int, total: int) -> int | None:
             return None
         return 68 + csize if crc(view[at + 68:at + 68 + csize]) == data_crc else None
     if kind == XATTR:
-        if total < XATTR_HEAD or crc(view[at:at + 28]) != struct.unpack_from(order + "I", image, at + 28)[0]:
+        if total < XATTR_HEAD or crc(_as_made(view, at, 28, order)) != struct.unpack_from(order + "I", image, at + 28)[0]:
             return None
         name_len, value_len = image[at + 21], struct.unpack_from(order + "H", image, at + 22)[0]
         size = name_len + 1 + value_len
@@ -267,7 +278,7 @@ def _whole(image, at: int, order: str, kind: int, total: int) -> int | None:
         return 32 + size if crc(view[at + 32:at + 32 + size]) == data_crc else None
     if kind == XREF:
         node_crc = struct.unpack_from(order + "I", image, at + 24)[0]
-        return 28 if total >= XREF_SIZE and crc(view[at:at + 24]) == node_crc else None
+        return 28 if total >= XREF_SIZE and crc(_as_made(view, at, 24, order)) == node_crc else None
     return None
 
 
@@ -335,7 +346,7 @@ def nand_layout(image) -> tuple[tuple[int, int] | None, tuple[int, int]]:
 def _order_at(head: bytes) -> str | None:
     for order in ("<", ">"):
         magic, _type, _total, check = struct.unpack(order + "HHII", head)
-        if magic in (MAGIC, MAGIC_OLD) and crc(head[:8]) == check:
+        if magic in (MAGIC, MAGIC_OLD) and crc(_as_made(head, 0, 8, order)) == check:
             return order
     return None
 
@@ -433,7 +444,19 @@ class JFFS2:
         self.folder_times: dict[int, tuple[int, int]] = {}   # inode -> (version, mctime) of the newest entry in it
         self.xdatums: dict[int, tuple[int, str, bytes]] = {}     # attribute ID -> (version, full name, value)
         self.xrefs: dict[int, dict[int, int]] = {}               # inode -> {attribute ID: highest sequence number}
+        # The same of nodes marked as no longer used (NOR flash only): never part of the live tree. A file deleted there
+        # has nothing else: Linux writes no deleting entry, it marks the file's entry and its nodes
+        self._unused_dirents: dict[tuple[int, bytes], tuple[int, int, int, int]] = {}
+        self._unused_times: dict[int, tuple[int, int]] = {}
+        self._unused_meta: dict[int, tuple] = {}
+        self._unused_data: dict[int, list[_Data]] = {}
+        self._unused_versions: dict[tuple[int, int], tuple[int, int]] = {}   # (inode, version) -> its node's CRCs
+        self._unused_xdatums: dict[int, tuple[int, str, bytes]] = {}
+        self._unused_xrefs: dict[int, dict[int, int]] = {}
+        self.renumbered: set[int] = set()        # inodes whose name may be another file's (_number_again)
+        self.mixed: set[int] = set()             # inodes with two such nodes of one version: of more than one file
         self._scan()
+        self._take_unused()
         # What the names of one inode share, by inode: built once, however many names a crafted flash gives it
         self._attribute_lists: dict[int, tuple[list, list, int]] = {}
         self._links: dict[int, str | Jffs2Error] = {}
@@ -462,85 +485,109 @@ class JFFS2:
                 at = image.find(magic, at + 1)
                 continue
             _m, nodetype, total, check = struct.unpack_from(order + "HHII", image, at)
-            if crc(image[at:at + 8]) != check or total < 12 or at + total > end:
-                self.counts["bad_crc"] += crc(image[at:at + 8]) != check
+            sound = crc(_as_made(image, at, 8, order)) == check
+            if not sound or total < 12 or at + total > end:
+                self.counts["bad_crc"] += not sound
                 at = image.find(magic, at + 4)
                 continue
             self.counts["nodes"] += 1
             if self.counts["nodes"] > MAX_NODES:
                 self.problems.append(f"more than {MAX_NODES} nodes: the rest not read")
                 return
-            accurate = nodetype & ACCURATE
+            accurate = bool(nodetype & ACCURATE)
             self.counts["obsolete"] += not accurate and nodetype & 0xC000 == 0xC000
             kind = nodetype | ACCURATE
             if kind == DIRENT and total >= DIRENT_HEAD:
-                self._dirent(at, total)
+                self._dirent(at, total, accurate)
             elif kind == INODE and total >= INODE_HEAD:
-                self._inode(at, total)
+                self._inode(at, total, accurate)
             elif kind == XATTR and total >= XATTR_HEAD:
-                self._xattr(at, total)
+                self._xattr(at, total, accurate)
             elif kind == XREF and total >= XREF_SIZE:
-                self._xref(at)
+                self._xref(at, accurate)
             else:
                 self.counts["other"] += 1
             at = image.find(magic, at + ((total + 3) & ~3))
 
-    def _dirent(self, at: int, total: int) -> None:
+    def _take_unused(self) -> None:
+        """Give what nodes marked as no longer used hold to what has no other: a name with no entry in use is
+        deleted (its time is not known: None), an inode with no node in use is a deleted file's, read from those. An
+        inode with one in use is not: an older version of the file, or an earlier file's (after a mount, Linux may
+        give a deleted file's number again)."""
+        for key, (version, _ino, dtype, _mctime) in self._unused_dirents.items():
+            self.dirents.setdefault(key, (version, 0, dtype, None))
+        self.unused = set(self._unused_meta) - set(self.meta)
+        self.mixed &= self.unused
+        for ino in self.unused:
+            self.meta[ino], self.data[ino] = self._unused_meta[ino], self._unused_data[ino]
+            times = max(self.folder_times.get(ino, (-1, 0)), self._unused_times.get(ino, (-1, 0)))
+            if times[0] >= 0:
+                self.folder_times[ino] = times
+        del self._unused_dirents, self._unused_meta, self._unused_data, self._unused_times, self._unused_versions
+
+    def _dirent(self, at: int, total: int, accurate: bool) -> None:
         image, order = self.image, self.order
         pino, version, ino, mctime, nsize, dtype = struct.unpack_from(order + "IIIIBB", image, at + 12)
         node_crc, name_crc = struct.unpack_from(order + "II", image, at + 32)
         name = image[at + DIRENT_HEAD:at + DIRENT_HEAD + nsize]
-        if (crc(image[at:at + 32]) != node_crc or len(name) != nsize or DIRENT_HEAD + nsize > total
+        if (crc(_as_made(image, at, 32, order)) != node_crc or len(name) != nsize or DIRENT_HEAD + nsize > total
                 or crc(name) != name_crc or not nsize):
             self.counts["bad_crc"] += 1
             return
-        if version > self.folder_times.get(pino, (-1, 0))[0]:
-            self.folder_times[pino] = version, mctime
+        times = self.folder_times if accurate else self._unused_times
+        if version > times.get(pino, (-1, 0))[0]:
+            times[pino] = version, mctime
         key = (pino, name)
-        have = self.dirents.get(key)
+        entries = self.dirents if accurate else self._unused_dirents
+        have = entries.get(key)
         if have is None or version > have[0]:
-            self.dirents[key] = (version, ino, dtype, mctime)
+            entries[key] = (version, ino, dtype, mctime)
         if ino:                                  # every inode the name has named, with the newest entry for each
             named = self.named.setdefault(key, {})
             if ino not in named or version > named[ino][0]:
                 named[ino] = (version, dtype, mctime)
 
-    def _inode(self, at: int, total: int) -> None:
+    def _inode(self, at: int, total: int, accurate: bool) -> None:
         image, order = self.image, self.order
         (ino, version, mode, uid, gid, isize, atime, mtime, ctime, offset, csize, dsize, compr, _usercompr,
          _flags, data_crc, node_crc) = struct.unpack_from(order + "IIIHHIIIIIIIBBHII", image, at + 12)
-        if crc(image[at:at + 60]) != node_crc or INODE_HEAD + csize > total:
+        if crc(_as_made(image, at, 60, order)) != node_crc or INODE_HEAD + csize > total:
             self.counts["bad_crc"] += 1
             return
         if csize and crc(image[at + INODE_HEAD:at + INODE_HEAD + csize]) != data_crc:
             self.counts["bad_crc"] += 1
             return
-        have = self.meta.get(ino)
+        metas, datas = (self.meta, self.data) if accurate else (self._unused_meta, self._unused_data)
+        have = metas.get(ino)
         if have is None or version > have[0]:
-            self.meta[ino] = (version, mode, uid, gid, isize, atime, mtime, ctime)
-        self.data.setdefault(ino, []).append(_Data(version, offset, dsize, isize, compr, at + INODE_HEAD, csize))
+            metas[ino] = (version, mode, uid, gid, isize, atime, mtime, ctime)
+        if not accurate and self._unused_versions.setdefault((ino, version), (node_crc, data_crc)) != (
+                node_crc, data_crc):
+            self.mixed.add(ino)
+        datas.setdefault(ino, []).append(_Data(version, offset, dsize, isize, compr, at + INODE_HEAD, csize))
 
-    def _xattr(self, at: int, total: int) -> None:
+    def _xattr(self, at: int, total: int, accurate: bool) -> None:
         image, order = self.image, self.order
         xid, version, prefix, name_len, value_len, data_crc, node_crc = struct.unpack_from(order + "IIBBHII", image,
                                                                                             at + 12)
         data = image[at + XATTR_HEAD:at + XATTR_HEAD + name_len + 1 + value_len]
-        if (crc(image[at:at + XATTR_HEAD - 4]) != node_crc or XATTR_HEAD + len(data) > total
+        if (crc(_as_made(image, at, XATTR_HEAD - 4, order)) != node_crc or XATTR_HEAD + len(data) > total
                 or len(data) != name_len + 1 + value_len or crc(data) != data_crc):
             self.counts["bad_crc"] += 1
             return
         name = XPREFIXES.get(prefix, f"prefix {prefix}.") + data[:name_len].decode("utf-8", "surrogateescape")
-        have = self.xdatums.get(xid)
+        datums = self.xdatums if accurate else self._unused_xdatums
+        have = datums.get(xid)
         if have is None or version > have[0]:
-            self.xdatums[xid] = (version, name, data[name_len + 1:])
+            datums[xid] = (version, name, data[name_len + 1:])
 
-    def _xref(self, at: int) -> None:
+    def _xref(self, at: int, accurate: bool) -> None:
         image, order = self.image, self.order
         ino, xid, seqno, node_crc = struct.unpack_from(order + "IIII", image, at + 12)
-        if crc(image[at:at + XREF_SIZE - 4]) != node_crc:
+        if crc(_as_made(image, at, XREF_SIZE - 4, order)) != node_crc:
             self.counts["bad_crc"] += 1
             return
-        refs = self.xrefs.setdefault(ino, {})
+        refs = (self.xrefs if accurate else self._unused_xrefs).setdefault(ino, {})
         if xid in refs or len(refs) < MAX_ATTRS:
             refs[xid] = max(refs.get(xid, -1), seqno)
         elif len(refs) == MAX_ATTRS:
@@ -567,24 +614,40 @@ class JFFS2:
         in_effect, history = [], []
         by_name: dict[str, list[tuple[int, int]]] = {}
         unknown = 0
-        for xid, seqno in self.xrefs.get(ino, {}).items():
+        unused = dict(self._unused_xrefs.get(ino, {}))
+        refs = self.xrefs.get(ino, {})
+        if ino in self.unused:                     # a deleted file: its references marked too are all it has
+            refs, unused = {xid: max(refs.get(xid, -1), unused.get(xid, -1)) for xid in refs | unused}, {}
+        values: dict[int, bytes] = {}
+        for xid, seqno in refs.items():
             if xid < 0:
                 continue                           # the marker of references not kept
             datum = self.xdatums.get(xid)
+            if datum is None and xid in self._unused_xdatums and ino not in self.unused:
+                unused[xid] = seqno                # Linux skips the attribute's node, so gives no such attribute
+                continue
+            datum = datum or self._unused_xdatums.get(xid)
             if datum is None:
                 unknown += 1
                 continue
+            values[xid] = datum[2]
             by_name.setdefault(datum[1], []).append((seqno, xid))
         for name in sorted(by_name):
             refs = sorted(by_name[name], reverse=True)
             seqno, xid = refs[0]                  # the newest reference decides
             if not seqno & XREF_DELETED:
-                value = self.xdatums[xid][2]
+                value = values[xid]
                 in_effect.append(Stream(name, len(value), value))
             for old_seqno, old_xid in refs[0 if seqno & XREF_DELETED else 1:]:
                 history.append({
-                    "name": name, "value": self.xdatums[old_xid][2], "sequence": old_seqno,
+                    "name": name, "value": values[old_xid], "sequence": old_seqno,
                     "state": "removed" if old_seqno & XREF_DELETED else "replaced by a later value"})
+        for xid, seqno in sorted(unused.items(), key=lambda ref: -ref[1]):
+            datum = self._unused_xdatums.get(xid) or self.xdatums.get(xid)
+            if xid >= 0 and xid not in values and datum is not None:
+                history.append({"name": datum[1], "value": datum[2], "sequence": seqno,
+                                "state": "marked as no longer used: replaced, removed, or an earlier file's with this "
+                                         "inode number"})
         if unknown:
             history.append({"name": None, "value": None, "state": f"{unknown} reference(s) to an attribute whose node "
                                                                   "is not on the flash", "sequence": None})
@@ -733,8 +796,12 @@ class JFFS2:
                 continue
             self._listed.add(pino)
             entry = Entry(f"/(inode {pino})", f"(inode {pino})", "dir", 0, self._next_ref, ino=pino)
-            self._fill(entry, pino)
-            entry.note = (f"a folder that is not reachable: {self._known_as(pino) or 'no entry on the flash names it'}. "
+            again = pino in self.meta and self._kind(pino, 0) != "dir"
+            if not again:
+                self._fill(entry, pino)
+            entry.note = ("a folder that is not reachable: "
+                          + (f"number {pino} is another file's now" if again else
+                             self._known_as(pino) or "no entry on the flash names it") + ". "
                           f"Whether it was deleted is not known. Its {len(self._by_pino[pino])} name(s) are on the flash "
                           f"and are listed in it")
             found += 1
@@ -751,7 +818,8 @@ class JFFS2:
             entry.note = (f"not reachable: {known}; inode {ino}, read from its {len(self.data.get(ino, ()))} node(s) on "
                           f"the flash" if known else
                           f"deleted: inode {ino}'s {len(self.data.get(ino, ()))} node(s) are still on the flash, but "
-                          "no directory entry left names it (its name and folder are unknown; listed at the root)"
+                          "no directory entry left names it (its name and folder are unknown; listed at the root). It is "
+                          "as the newest node left has it, which need not be its last state"
                           ) + self._missing(entry, ino)
             entry.deleted = not known
             if not self._add(out, entry):
@@ -814,7 +882,7 @@ class JFFS2:
                 if newest_ino == 0 and not any(i in self.meta for _v, i, _t, _m in former):
                     # the name only: no node of an inode it named is left
                     named_ino = former[0][1] if former else 0
-                    note = f"deleted (entry version {newest_version}): the name only"
+                    note = f"deleted ({_entry_said(newest_version, deleted_at)}): the name only"
                     if named_ino:
                         note += f"; it named inode {named_ino}, which has no node left"
                     else:
@@ -822,29 +890,34 @@ class JFFS2:
                         alive = sorted(i for i in self.named.get(key, {}) if i in live and i in self._by_ref)
                         if alive:
                             note += (f"; it named inode {alive[0]}, which is not deleted: its file is "
-                                     f"{self._by_ref[alive[0]].path} (renamed, or another name of it)")
+                                     f"{self._by_ref[alive[0]].path} ("
+                                     + ("renamed, or another name of it)" if deleted_at is not None else
+                                        "renamed, another name of it, or a later file given the same number)"))
                     held = named_ino in self._by_pino and named_ino not in self._listed
                     entry = Entry(path, shown_name, "dir" if held else DT_TYPES.get(newest_type, "other"), 0,
-                                  self._next_ref, deleted=True, mtime=deleted_at * 1_000_000_000, ino=0,
+                                  self._next_ref, deleted=True, ino=0,
+                                  mtime=None if deleted_at is None else deleted_at * 1_000_000_000,
                                   note=note + within + odd)
                     if not self._add(out, entry):
                         return False
                     if held:                        # a folder whose own nodes are gone, and names it held are not
                         enter(entry, named_ino, "deleted")
                     continue
-                for version, ino, dtype, _mctime in former:
+                for version, ino, dtype, named_at in former:
                     if ino not in self.meta:
                         continue
                     self._shown.add(ino)
                     kind = self._kind(ino, dtype)
                     entry = Entry(path, shown_name, kind, 0, self._next_ref, deleted=True, ino=ino)
                     self._fill(entry, ino)
-                    how = (f"deleted by entry version {newest_version} at {_utc(deleted_at)}" if newest_ino == 0
+                    how = (f"deleted, when is not known: {_entry_said(newest_version, None)}" if deleted_at is None
+                           else f"deleted by entry version {newest_version} at {_utc(deleted_at)}" if newest_ino == 0
                            else f"an earlier file of this name (entry version {version}); the name is inode "
                                 f"{newest_ino}'s now")
                     entry.note = (f"{how}: inode {ino}, read from its {len(self.data.get(ino, ()))} node(s) still on "
-                                  "the flash (a deleted file's nodes are obsolete, and garbage collection erases them)"
-                                  + self._missing(entry, ino) + within + odd)
+                                  "the flash (a deleted file's nodes are obsolete, and garbage collection erases them: "
+                                  "it is as the newest one left has it, which need not be its last state)"
+                                  + self._missing(entry, ino) + self._number_again(ino, named_at) + within + odd)
                     if not self._add(out, entry):
                         return False
                     if kind == "dir":
@@ -859,10 +932,33 @@ class JFFS2:
             self._gaps[ino] = self._missing_of(entry, ino)
         return self._gaps[ino]
 
-    def _missing_of(self, entry: Entry, ino: int) -> str:
-        if entry.kind != "file" or not entry.size:
+    def _number_again(self, ino: int, named_at: int) -> str:
+        """For a deleted file whose nodes are marked as no longer used: that its name may be another file's. After a
+        mount Linux gives numbers on from the highest in use, so a deleted file's can be given again."""
+        if ino not in self.unused or named_at <= max(self.meta[ino][6:8]):
             return ""
-        covered = sorted((n.offset, n.offset + n.dsize) for n in self.data.get(ino, ()) if n.dsize)
+        self.renumbered.add(ino)
+        return (f"; it got this name at {_utc(named_at)}, after the time of its last node: it was renamed or linked then, "
+                f"or number {ino} was given to another file after a mount, and these nodes are the earlier file's")
+
+    def _missing_of(self, entry: Entry, ino: int) -> str:
+        if ino in self.mixed:
+            return (f"; its nodes are of more than one deleted file (number {ino} was given again), which cannot be told "
+                    "apart: its size and times are one's of them, its contents are not read")
+        if entry.kind != "file":
+            return ""
+        nodes = self.data.get(ino, ())
+        last = max((n.version for n in nodes), default=0)
+        lost = last - len({n.version for n in nodes if n.version})
+        older = (f"; {lost} of its {last} versions are in no node left (written over, or erased), so what they changed "
+                 "may be given as it was before") if lost else ""
+        return older + self._holes(entry, nodes)
+
+    @staticmethod
+    def _holes(entry: Entry, nodes) -> str:
+        if not entry.size:
+            return ""
+        covered = sorted((n.offset, n.offset + n.dsize) for n in nodes if n.dsize)
         gaps, at = [], 0
         for start, end in covered:
             if start > at:
@@ -904,6 +1000,8 @@ class JFFS2:
         range, the file then cut to that node's size. What a later node cuts off is never built: a file is as long as
         its newest node says, and of each node only what every later size leaves is written. (Built node by node, 400
         nodes that raise a link to 256 MiB and cut it to 0 again wrote 50 GiB of zeros while the volume was listed.)"""
+        if ino in self.mixed:
+            raise Jffs2Error(f"inode {ino}: its nodes are of more than one deleted file, which cannot be told apart")
         nodes = sorted(self.data.get(ino, ()), key=lambda n: n.version)
         if not nodes:
             return b""
@@ -958,8 +1056,9 @@ class JFFS2:
 
     def in_use_again(self, entry: Entry) -> str | None:
         """files.deleted_clusters for a deleted file. None: its contents are its own, as each node read names its
-        inode, and an inode number is not given again; "unknown" where bytes no node has left are read as zeros."""
-        if not entry.ino or self._missing(entry, entry.ino):
+        inode, and nodes of two files with one number are told by their versions; "unknown" where bytes no node has left
+        are read as zeros, or the name may be another file's."""
+        if not entry.ino or entry.ino in self.renumbered or self._missing(entry, entry.ino):
             return "unknown"
         return None
 
@@ -967,6 +1066,10 @@ class JFFS2:
         if entry.kind in ("dir", "other") or not entry.ino:
             return io.BytesIO(b"")
         return io.BytesIO(self._contents(entry.ino))
+
+
+def _entry_said(version: int, deleted_at: int | None) -> str:
+    return f"entry version {version}" + (", which the flash marks as no longer used" if deleted_at is None else "")
 
 
 def _utc(seconds: int) -> str:

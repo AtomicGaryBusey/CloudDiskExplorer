@@ -350,7 +350,9 @@ dump with each page's out-of-band bytes after it, as `nanddump --oob` or a chip-
 without them: `volinfo` says the page and out-of-band sizes): JFFS2's nodes resolved
 as the kernel does (the newest version of each name and each byte range), its CRCs checked, and deleted files listed
 from what the flash still holds: a deleted name with the inode it named, read from that inode's nodes (`stat`'s
-`recovered` says which inode, how many nodes, and the deleting entry's version and time), a deleted folder's names
+`recovered` says which inode, how many nodes, and the deleting entry's version and time; on NOR flash Linux writes no deleting entry but marks
+the nodes as no longer used, so when the file was deleted is not known, and a number Linux may have given to a second
+file is said), a deleted folder's names
 under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
 `(inode N)`; a name deleted while its file lives on (one name of a hard-linked file, a renamed file's old name) is
 listed as a name whose note gives the live file's path; names whose folder nothing on the flash reaches any more are
@@ -358,7 +360,7 @@ listed under `/(inode N)`, not as deleted, since that is not known; extended att
 (`ls -l`'s `[+N streams]`, `stat`'s `stream :NAME`) and read with `cat PATH:NAME`, a deleted file's too, and a value
 since changed or an attribute since removed, which JFFS2 leaves on the flash, is `stat`'s `earlier attribute`
 (the API's `attribute_history`); a deleted file whose nodes garbage collection partly erased says which bytes no node left covers (they read as
-zeros); a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
+zeros), and how many of its versions are in no node left; a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
 deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
 obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
 keeps none; group IDs only to 8 bits; images made to be run in place, whose block pointers say where a block
