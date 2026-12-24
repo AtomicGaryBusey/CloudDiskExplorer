@@ -405,8 +405,9 @@ def test_a_local_file_answers_while_it_can_be_opened(tmp_path):
     path.write_bytes(b"x" * 4096)
     with blob.LocalDisk(str(path)) as fh:
         assert fh.answers()
-        path.rename(tmp_path / "y.img")
-        assert not fh.answers()
+    assert fh.answers()                 # asked by name: Windows lets nobody move a file that is held open
+    path.rename(tmp_path / "y.img")
+    assert not fh.answers()
 
 
 def test_an_ebs_snapshot_is_asked_for_a_block_it_gave():
