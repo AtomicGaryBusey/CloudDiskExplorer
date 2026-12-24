@@ -166,6 +166,9 @@ Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts
 
 ### Analyses whose source stops answering (2026-12-23)
 
+- **Fixed, can affect results:** `owner`, and what uses its table (`find --shared`, `nonzero-map --live`, the files `check-image`
+  names), kept a table built while the disk's source did not answer: files were missing from it, and their bytes said to be in no
+  file, in every later run too. The build stops with an error now, nothing is kept, and tables kept before are built again.
 - **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
   no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
 

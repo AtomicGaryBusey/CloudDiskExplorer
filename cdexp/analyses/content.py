@@ -388,8 +388,11 @@ def run_doc_meta(session, opts, log) -> Result:
 
             try:
                 owners["table"] = owner.build(session.volume, session.index, log)
-            except Exception:
+            except Exception as exc:
                 owners["table"] = None
+                owners["unknown"] = isinstance(exc, owner.NotBuilt)
+        if owners.get("unknown"):
+            return f"its clusters in use again, by which file is {cli.HOLDER_UNKNOWN}"
         held = cli._held_now(session, row, state.get("cluster"), owners["table"]) if owners["table"] is not None \
             else None
         return f"its clusters held now by {held}" if held else \
