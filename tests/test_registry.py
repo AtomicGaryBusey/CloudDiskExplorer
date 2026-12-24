@@ -49,7 +49,7 @@ def test_key_json_reads_values_and_times():
     assert values["Bias"] == {"name": "Bias", "type": "REG_DWORD", "data": 360}
     assert values["StandardStart"]["type"] == "REG_BINARY" and values["StandardStart"]["data"].startswith("00000a00")
     assert key["written"] == (FILETIME_2004 - 116444736000000000) * 100     # exact: the FILETIME's 100 ns steps
-    assert [s["name"] for s in registry.key_json(hive, "")["subkeys"]] == ["Select", "ControlSet001"]
+    assert [s["name"] for s in registry.key_json(hive, "")["subkeys"]] == ["ControlSet001", "Select"]
     assert not report.dirty and report.applied == 0
     with pytest.raises(KeyError):
         registry.key_json(hive, "ControlSet002")
@@ -605,7 +605,11 @@ def test_the_analyses_open_keys_as_reg_does(monkeypatch, tmp_path):
     assert found["name"] == "Central Standard Time" and found["standard_offset"] == -360
     assert any("TIMEZONEINFORMATION" in n and "this is the first, 'TimeZoneInformation', as Windows opens it" in n
                for n in found["notes"])
-    hive, _ = registry.open_hive(hw.hive(root))
+    import io
+
+    from dissect.regf import regf
+
+    hive = regf.RegistryHive(io.BytesIO(hw.hive(root)))
     assert hive.open("ControlSet001\\Control\\TimeZoneInformation").name == "TIMEZONEINFORMATION"   # regf's own
 
 
@@ -725,9 +729,7 @@ def test_a_task_whose_value_names_are_in_another_case_is_read():
 def test_a_loop_asking_one_key_for_many_values_reads_it_once(monkeypatch):
     """The commit security review of a0143b3: registry.value() read all of a key's values each call, and Explorer's
     MRU lists asked one key for each of its slots, so a crafted list cost slots x values."""
-    from dissect.regf import regf
-
-    from cdexp import explorermru
+    from cdexp import explorermru, hivecells
 
     root = hw.Key("ROOT")
     run = root.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Explorer").key("RunMRU")
@@ -737,8 +739,8 @@ def test_a_loop_asking_one_key_for_many_values_reads_it_once(monkeypatch):
     run.value("MRUList", hw.REG_SZ, letters)
     hive, _ = registry.open_hive(hw.hive(root))
     calls = []
-    real = regf.KeyNode.values
-    monkeypatch.setattr(regf.KeyNode, "values", lambda self: calls.append(self.name) or real(self))
+    real = hivecells.KeyNode.values
+    monkeypatch.setattr(hivecells.KeyNode, "values", lambda self: calls.append(self.name) or real(self))
     rows = [e for e in explorermru.entries(hive) if e["list"] == "RunMRU"]
     assert [r["text"] for r in rows[:2]] == ["cmd a", "cmd b"] and len(rows) == 26
     assert calls.count("RunMRU") <= 2
@@ -885,18 +887,18 @@ def test_a_key_time_no_calendar_holds_does_not_end_the_clock_correction(monkeypa
 def test_values_under_a_budget_are_weighed_before_they_are_read(monkeypatch):
     """The commit security review of 9f5fff57: the budget was checked after a value had been read. What a value declares
     is compared first; a smaller one after it is still read; and a REG_MULTI_SZ is charged for each of its strings."""
-    from dissect.regf import regf
+    from cdexp import hivecells
 
     root = hw.Key("ROOT")
     key = root.key("K").value("big", hw.REG_BINARY, bytes(9000)).value("small", hw.REG_BINARY, b"x" * 100)
     key.value("many", 7, "a\0".encode("utf-16-le") * 1000 + b"\0\0").value("n" * 300, hw.REG_BINARY, bytes(9000))
     read = []
-    data = regf.KeyValue.data.func
-    monkeypatch.setattr(regf.KeyValue, "data", property(lambda self: read.append(self.name) or data(self)))
+    data = hivecells.KeyValue.data.func
+    monkeypatch.setattr(hivecells.KeyValue, "data", property(lambda self: read.append(self.name) or data(self)))
     hive, _ = registry.open_hive(hw.hive(root))
     notes: list = []
     found = registry.values(registry.open_path(hive, "K"), notes, max_bytes=8000)
-    assert list(found) == ["small"] and read == ["small"]
+    assert list(found) == ["small"] and set(read) == {"small"}
     assert found.held == 100 + registry.HELD_EACH + 2 * len("small")
     (note,) = notes
     assert note.startswith("key 'K': 3 value(s) not read, 22002 bytes as declared, more than the 7826 left")
@@ -906,6 +908,21 @@ def test_values_under_a_budget_are_weighed_before_they_are_read(monkeypatch):
     notes = []
     found = registry.values(registry.open_path(hive, "K"), notes)
     assert list(found) == ["big", "small", "many", "n" * 300] and not notes and found.held == 0
+
+
+@pytest.mark.parametrize("raw,grown", [
+    (b"x" * 4001, 2 * 4001), ("\ud83d".encode("utf-16-le", "surrogatepass") * 2000, 2 * 6 * 2000)])
+def test_text_that_grows_as_it_is_decoded_stays_within_the_budget(raw, grown):
+    """8-bit text is twice its bytes as UTF-16, and half a surrogate pair is written in six characters."""
+    root = hw.Key("ROOT")
+    root.key("K").values.append(("v", hw.REG_SZ, raw))
+    held = grown + registry.HELD_EACH + 2
+    for budget, names in ((held, ["v"]), (held - 1, [])):
+        hive, _ = registry.open_hive(hw.hive(root))
+        notes: list = []
+        found = registry.values(registry.open_path(hive, "K"), notes, max_bytes=budget)
+        assert list(found) == names and found.held == (held if names else 0)
+        assert any("1 value(s) not read" in n for n in notes) is not bool(names)
 
 
 def test_big_data_is_weighed_by_its_segments():

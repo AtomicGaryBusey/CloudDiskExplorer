@@ -5166,7 +5166,10 @@ def cmd_reg(args):
     except registry.HiveError as exc:
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:
-        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(args.key)}")
+        parts = getattr(args, "segments", None) or registry.path_parts(args.key or "")
+        lost = registry.lost_beside(hive, parts)
+        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(chr(92).join(parts))}"
+                         + (f" ({_printable(lost)})" if lost else ""))
     replayed.notes[:0] = log_notes
     if used:
         replayed.notes.append("logs read: " + "; ".join(f"{_printable(u['path'])} (ref {u['ref']}"
@@ -5199,7 +5202,12 @@ def cmd_reg(args):
         for value in key["values"]:
             data = value.get("data", value.get("error"))
             shown = _printable(json.dumps(data, ensure_ascii=False) if not isinstance(data, str) else data)
-            print(f"  {value['type']:<14} {_printable(value['name'] or '(default)')} = {shown[:400]}"
+            named = not value.get("default") and value["name"].lower() == "(default)"
+            print(f"  {value['type']:<14} {_printable(value['name'])} = {shown[:400]}"
+                  + (f" ... ({len(shown)} characters; --json has all)" if len(shown) > 400 else "")
+                  + ("  (a value of that name, not the key's default)" if named else "")
+                  + (f"  ({'; '.join(filter(None, (_printable(value.get('note') or ''), 'data_hex' in value and '--json has the bytes')))})"
+                     if "note" in value or "data_hex" in value else "")
                   + (f"  (Java name: {_printable(value['java_name'])})" if "java_name" in value else "")
                   + (f"  (Java value: {_printable(value['java_data'])[:400]})" if "java_data" in value else "")
                   + ("  (case duplicate)" if value.get("case_duplicate") else ""))

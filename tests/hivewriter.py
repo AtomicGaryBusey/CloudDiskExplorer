@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import struct
 
-from cdexp.registry import BASE_BLOCK, marvin32
+from cdexp.registry import BASE_BLOCK, fold, marvin32
 
 KEY_HIVE_ENTRY, KEY_COMP_NAME, VALUE_COMP_NAME = 0x04, 0x20, 0x01
 REG_SZ, REG_BINARY, REG_DWORD = 1, 3, 4
@@ -21,6 +21,7 @@ class Key:
         self.values: list[tuple[str, int, bytes]] = []
         self.list_kind = "li"       # "lf": the subkey list with each name's first four characters as a hint
         self.hint: bytes | None = None   # this key's hint in its parent's lf list (None: its name's, as Windows)
+        self.class_name: bytes | None = None      # its class name's bytes (UTF-16)
 
     def key(self, name: str, written: int = 0) -> "Key":
         child = Key(name, written)
@@ -57,8 +58,25 @@ class _Bins:
         return bytes(self.data)
 
 
+def _stored(name: str) -> tuple[bytes, bool]:
+    """(a name's bytes, whether they are 8-bit characters), as Windows stores it: 8-bit when every one fits."""
+    try:
+        return name.encode("latin-1"), True
+    except UnicodeEncodeError:
+        return name.encode("utf-16-le", "surrogatepass"), False
+
+
+def _data(bins: _Bins, data: bytes) -> int:
+    """Where a value's data is written: one cell, or past 16,344 bytes a big-data record and its segments (1.4 on)."""
+    if len(data) <= 16344:
+        return bins.cell(data)
+    parts = [bins.cell(data[i:i + 16344]) for i in range(0, len(data), 16344)]
+    return bins.cell(b"db" + struct.pack("<HI", len(parts), bins.cell(struct.pack(f"<{len(parts)}I", *parts))))
+
+
 def _write_key(bins: _Bins, key: Key, parent: int, root: bool) -> int:
-    name = key.name.encode("ascii")
+    key.subkeys.sort(key=lambda k: fold(k.name).encode("utf-16-be", "surrogatepass"))     # as Windows keeps its lists
+    name, comp = _stored(key.name)
     nk = bytearray(76 + len(name))
     offset = bins.cell(bytes(nk))   # reserve, then fill in once the children's offsets are known
     sub_offsets = [_write_key(bins, child, offset, False) for child in key.subkeys]
@@ -73,18 +91,20 @@ def _write_key(bins: _Bins, key: Key, parent: int, root: bool) -> int:
             if sub_offsets else 0xFFFFFFFF
     value_offsets = []
     for vname, kind, data in key.values:
-        raw = vname.encode("ascii")
+        raw, vcomp = _stored(vname)
         if len(data) <= 4:
             size, where = len(data) | 0x80000000, struct.unpack("<I", data.ljust(4, b"\0"))[0]
         else:
-            size, where = len(data), bins.cell(data)
-        value_offsets.append(bins.cell(b"vk" + struct.pack("<HIIIHH", len(raw), size, where, kind, VALUE_COMP_NAME, 0)
+            size, where = len(data), _data(bins, data)
+        value_offsets.append(bins.cell(b"vk" + struct.pack("<HIIIHH", len(raw), size, where, kind, VALUE_COMP_NAME * vcomp, 0)
                                        + raw))
     values = bins.cell(b"".join(struct.pack("<I", o) for o in value_offsets)) if value_offsets else 0xFFFFFFFF
-    flags = KEY_COMP_NAME | (KEY_HIVE_ENTRY if root else 0)
+    class_at = bins.cell(key.class_name) if key.class_name else 0xFFFFFFFF
+    flags = KEY_COMP_NAME * comp | (KEY_HIVE_ENTRY if root else 0)
     struct.pack_into("<2sHQIIIIIIII", nk, 0, b"nk", flags, key.written, 0, parent, len(sub_offsets), 0, subs,
                      0xFFFFFFFF, len(value_offsets), values)
-    struct.pack_into("<IIIIIIIHH", nk, 44, 0xFFFFFFFF, 0xFFFFFFFF, 0, 0, 0, 0, 0, len(name), 0)
+    struct.pack_into("<IIIIIIIHH", nk, 44, 0xFFFFFFFF, class_at, 0, 0, 0, 0, 0, len(name),
+                     len(key.class_name or b""))
     nk[76:] = name
     bins.data[offset + 4:offset + 4 + len(nk)] = nk
     return offset
