@@ -9,14 +9,30 @@ A source that does not answer (blob.RemoteError, a network's errors) is not dama
 
 from __future__ import annotations
 
+from dissect.util.stream import RangeStream
+
 from .unread import SECTOR, damage
 
-MAX_FAILED = 1 << 16        # reads that failed, of one `around`: past it a piece that fails is given up whole
+MAX_FAILED = 1 << 16        # reads that failed, of one `around` that is given no budget: past it a piece that fails is
+                            # given up whole, and those after it are tried
+MAX_TABLE = 1 << 20         # of a whole $MFT
+
+
+class Budget:
+    """How many reads may still fail, for every `around` it is given to: a failing disk can take seconds over each, and
+    a crafted volume can name one bad place in many folders. When it is spent a piece that fails is not divided, and
+    nothing after it in that call is tried: `stopped` is where that was (None: all was tried), `spent` whether it ever
+    came to that. What was not looked at is to be said to be so."""
+
+    def __init__(self, left: int):
+        self.left, self.stopped, self.spent = left, None, False
 
 
 def exact(stream, at: int, size: int) -> bytes:
     """`size` bytes of `stream` at `at`, asking its source for those alone: dissect's streams read whole clusters, so
     that one bad sector took the records beside it."""
+    if type(stream) is RangeStream:             # which reads 8 KiB at a time
+        return exact(stream._fh, stream.offset + at, min(size, stream.size - at) if stream.size is not None else size)
     if not (hasattr(stream, "runlist") and hasattr(stream, "_fh")):
         stream.seek(at)
         return stream.read(size)
@@ -29,8 +45,7 @@ def exact(stream, at: int, size: int) -> bytes:
             if block is None:
                 out.append(bytes(high - low))
             else:
-                stream._fh.seek(block * unit + low - start)
-                out.append(stream._fh.read(high - low))
+                out.append(exact(stream._fh, block * unit + low - start, high - low))
                 if len(out[-1]) < high - low:
                     break                       # the image ends here: nothing after it is in its place
         start = stop
@@ -39,23 +54,33 @@ def exact(stream, at: int, size: int) -> bytes:
     return b"".join(out)
 
 
-def around(stream, at: int, size: int) -> tuple[bytes, list[tuple[int, int]]]:
+def around(stream, at: int, size: int, budget: Budget | None = None) -> tuple[bytes, list[tuple[int, int]]]:
     """(the bytes, [(first byte, end) of each part that cannot be read]), those parts as zeros in the bytes. Offsets
-    are the stream's. Shorter than `size` where the stream ends."""
-    out, bad, failed = [], [], 0
+    are the stream's. Shorter than `size` where the stream ends. The last part is one not looked at when `budget`, which
+    each read that fails is charged to, says that it `stopped`."""
+    given = budget is not None
+    budget = budget if given else Budget(MAX_FAILED)
+    budget.stopped = None
+    out, bad = [], []
     pieces = [(at, size)]
     while pieces:
         start, length = pieces.pop()
+        if budget.stopped is not None:
+            out.append(bytes(length))
+            bad[-1] = bad[-1][0], start + length
+            continue
         try:
             data = exact(stream, start, length)
         except OSError as exc:
             if damage(exc) is None:
                 raise
-            failed += 1
+            budget.left -= 1
             half = (start + length // 2) // SECTOR * SECTOR
-            if start < half and failed < MAX_FAILED:
+            if start < half and budget.left > 0:
                 pieces += [(half, start + length - half), (start, half - start)]
                 continue
+            if given and budget.left <= 0:
+                budget.stopped, budget.spent = start, True
             data = bytes(length)
             if bad and bad[-1][1] == start:
                 bad[-1] = bad[-1][0], start + length

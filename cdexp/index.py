@@ -8,6 +8,7 @@ the network.
 
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import stat
@@ -22,7 +23,7 @@ from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
 from .unread import answered
-from .winpath import sqlite_path
+from .winpath import sqlite_path, sqlite_uri
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -70,15 +71,17 @@ VSS_READER = "2"
 # exFAT volumes indexed by this version of _build_exfat. 1: each entry's recorded UTC offsets in the ntfs column;
 # 2: deleted directories entered while their clusters are free; 3: each live directory's clusters and how many of them
 # the allocation bitmap marks free (`exfat_dir`: what an empty listing read, and a live directory the bitmap disowns);
-# 4: a deleted file whose clusters another deleted entry claims too (`shared_with`).
-EXFAT_READER = "4"
+# 4: a deleted file whose clusters another deleted entry claims too (`shared_with`); 5: a folder with a damaged part is
+# listed but for that part, and said (it ended there, or was not listed).
+EXFAT_READER = "5"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
 # (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
 # is free and not blank (fatdeleted.narrowed); 5: a live directory listed where a deleted entry met before it names
 # the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted
-# entry claims too (`shared_with`).
-FAT_READER = "6"
+# entry claims too (`shared_with`); 7: a folder with a damaged part is listed but for that part, and said, and the second
+# FAT is read where the first is damaged.
+FAT_READER = "7"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 # 2: such a name's note (`recovery_note`), pointing to udf-history; 3: names after a damaged identifier, live names whose
@@ -104,7 +107,8 @@ OPTICAL_READER = "1"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
-UNIX_READER = "3"
+# 4: what the journal holds that is not in place, among the index's problems (notreplayed.py)
+UNIX_READER = "4"
 UNIX_WALKED = ("ext", "xfs")
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
@@ -349,6 +353,12 @@ class Index:
     def meta(self) -> dict:
         return dict(self.db.execute("SELECT key, value FROM meta"))
 
+    def problems(self) -> list[str]:
+        """What the build noted as not read, odd, or not as the system that wrote the volume would show it (the
+        reader's problems, and a journal not replayed): `info`, the GUI's volume list and an export's manifest say it,
+        `ls` and `find` that there is some."""
+        return meta_problems(self.meta())
+
     def unreadable(self) -> dict:
         """{path: why} of the directories the build could not list (the first MAX_UNREADABLE_KEPT; meta's
         unreadable_dirs counts them all): what they held is missing from the index."""
@@ -573,6 +583,36 @@ def open_index(path: Path) -> Index:
     return index
 
 
+def meta_problems(meta: dict) -> list[str]:
+    try:
+        found = json.loads(meta.get("problems") or "[]")
+    except ValueError:
+        return []
+    return [str(problem) for problem in found] if isinstance(found, list) else []
+
+
+def recorded_problems(path: Path, volume) -> list[str]:
+    """The problems a finished index of `volume` recorded, read from its file; [] where there is no such index.
+    Nothing is built or written."""
+    from types import SimpleNamespace
+
+    if not path.exists():
+        return []
+    try:
+        db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
+        try:
+            if not Index.complete.fget(SimpleNamespace(db=db)):
+                return []
+            meta = dict(db.execute("SELECT key, value FROM meta"))
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return []
+    place = getattr(volume, "place", getattr(volume, "offset", None))
+    moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
+    return [] if meta.get("volume") != volume.label or moved or other_kind(meta, volume) else meta_problems(meta)
+
+
 def other_kind(meta: dict, volume) -> bool:
     """Whether an index was built when its volume was taken for something else: an archive that is a file system now
     (a ZIP near the end of an image hid the image's file system before 2026-12-23) or the reverse, or another file
@@ -605,6 +645,14 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         builder = builders.get(volume.fs_type, _build_walk)
         start = time.perf_counter()
         info = builder(volume, disk, index, log)
+        if volume.fs_type in UNIX_WALKED:
+            from . import notreplayed
+
+            said = notreplayed.problems(volume)
+            for problem in said:
+                log(f"note: {problem}")
+            if said:
+                info["problems"] = json.dumps([*json.loads(info.get("problems") or "[]"), *said])
         info.update(fs_type=volume.fs_type, volume=volume.label, seconds=round(time.perf_counter() - start, 1))
         place = getattr(volume, "place", getattr(volume, "offset", None))
         if isinstance(place, int):
@@ -615,6 +663,10 @@ def build_index(volume: Volume, disk, path: Path, log=print) -> Index:
         if index.sizes_unknown:
             log(f"warning: {index.sizes_unknown} entries record a size of 2^63 bytes or more, which no file has; "
                 f"it is shown as {_INT64[1]}, so every size limit refuses them")
+        if getattr(volume.fh, "cdexp_boot", None) is not None:
+            log(f"warning: {volume.fh.cdexp_note}")
+        for part in getattr(volume.fs, "cdexp_not_opened", None) or ():
+            log(f"warning: not read, {part}")
         index._finish(info)
     except BaseException:       # a build that fails or is cancelled closes its connection (a GUI job's
         index.db.close()        # would stay open, and on Windows keep the index file locked)
@@ -757,6 +809,12 @@ def retry_remote(read, on_retry=None):
     return read()
 
 
+def _asked(read, on_retry=None):
+    """retry_remote, and a request that failed inside read() is never made less of there: parsers take any error for a
+    value that is not there, or a name that is not one."""
+    return retry_remote(answered()(read), on_retry)
+
+
 class _Unreadable:
     """The directories a build could not list. One whose listing failed on a remote read (after the reader's own
     retries) is listed again after DIR_RETRY_WAITS; one that still fails, or fails for another reason (damage), is
@@ -773,7 +831,7 @@ class _Unreadable:
             self.retried += 1
             self.log(f"  listing {path} failed on a remote read ({exc}); trying again in {wait} s")
         try:
-            return retry_remote(read, told)
+            return _asked(read, told)
         except Exception as exc:
             last = exc
         if ignore is None or not ignore(last):
@@ -986,7 +1044,8 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
             f"{'...' if len(corrupt) > 10 else ''})")
         if corrupt.unread:
-            log(f"warning: a part of {len(corrupt.unread)} of them cannot be read from the image")
+            log(f"warning: a part of {len(corrupt.unread)} of them cannot be read from the image"
+                + (", or was not looked at: too many reads of $MFT failed" if corrupt.budget.spent else ""))
         if lost:
             log(f"warning: {len(lost)} of them hold nothing that can be read: a file whose record it was is not "
                 f"listed (segments {sorted(lost)[:10]}{'...' if len(lost) > 10 else ''})")
@@ -995,8 +1054,6 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
                 f"the record's number, with what names them as its folder: their names are not known")
     if from_mirror:
         log(f"warning: $MFT records {from_mirror} are damaged; what they say was read from $MFTMirr's copies")
-    for part in getattr(fs, "cdexp_not_opened", ()):
-        log(f"warning: not read, {part}")
     mirror = compare(volume.fh)
     mismatch = describe(mirror)
     if mismatch:
@@ -1293,11 +1350,18 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
         # A deleted directory whose clusters are in use again lists nothing below it, and is not a gap in the index;
         # a remote read failing on it still is.
         deleted = directory is not None and directory.deleted
-        children = unreadable.list(path, lambda: fs.directory(directory),
+        damage: list[str] = []
+
+        def listed():
+            damage.clear()                  # a listing tried again
+            return fs.directory(directory, damage)
+        children = unreadable.list(path, listed,
                                    ignore=lambda exc: deleted and isinstance(exc, (ExfatError, OSError))
                                    and not _remote_failure(exc))
         if children is None:
             continue
+        if damage:
+            unreadable.record(path, ValueError("; ".join(damage)), "in part: ")
         for child in children:
             name = clean(child.name)
             child_path, parent_path = clean.place(path, name)
@@ -1307,9 +1371,9 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             details = {"utc_offsets": list(child.offsets)} if any(
                 t is not None for t in (child.btime, child.mtime, child.atime)) else {}
             if child.is_dir and not child.deleted:
-                details["exfat_dir"] = _exfat_dir_state(fs, child)
+                details["exfat_dir"] = _asked(lambda: _exfat_dir_state(fs, child))
             if child.deleted:
-                details["exfat_deleted"] = _exfat_deleted_state(fs, child)
+                details["exfat_deleted"] = _asked(lambda: _exfat_deleted_state(fs, child))
                 _exfat_claim(fs, child, details["exfat_deleted"]["contents"], claims, child_path)
                 if details["exfat_deleted"]["contents"] == "first cluster in use again":
                     reused.append((child_path, child.offset, details, child.first_cluster))
@@ -1421,6 +1485,11 @@ def _exfat_deleted_state(fs, entry) -> dict:
         # and a fragmented file's clusters are taken only while free, so those are not read
         found["contents"] = (READ_UNCHECKED if entry.contiguous and not entry.is_dir else
                              "not read: no allocation bitmap to tell free clusters by")
+        return found
+    if fs.not_known(entry.first_cluster):
+        found["contents"] = "not read: the allocation bitmap, which says what is free, cannot be read there"
+        if fs.bitmap_given_up:
+            found["contents"] += ", or was not looked at: too many reads of it failed"
         return found
     if entry.is_dir:
         free = len(fs.deleted_clusters(entry))
@@ -1856,31 +1925,46 @@ def _is_dissect_fat(node) -> bool:
 def _fat_entries(directory):
     """dissect.fat's iterdir, also giving where each entry's 8.3 directory entry is on the volume; then the deleted
     entries dissect skips (fatdeleted.py)."""
-    from dissect.fat.exceptions import EmptyDirectoryError, LastEmptyDirectoryError
+    from dissect.fat.exceptions import EmptyDirectoryError, InvalidDirectoryError, LastEmptyDirectoryError
     from dissect.fat.fat import DirectoryEntry, RootDirectory
+    from dissect.util.stream import RunlistStream
+
+    from . import fatdeleted
+    from .fatfix import folder_runs
 
     fs = directory.fs
-    fh = directory.open()
-    fixed_root = isinstance(directory, RootDirectory) and directory.cluster is None   # FAT12/16
-    runs = None if fixed_root else directory.dataruns()
+    is_root = isinstance(directory, RootDirectory)
+    fixed_root = is_root and directory.cluster is None   # FAT12/16
+    runs, why = (None, None) if fixed_root or not directory.cluster else folder_runs(fs, directory.cluster)
+    stream = directory.open() if runs is None else RunlistStream(
+        fs.data_stream, runs, sum(count for _, count in runs) * fs.cluster_size, fs.cluster_size)
+    data, directory.cdexp_damage = fatdeleted.folder_bytes(stream, is_root, fs.cdexp_failing)
+    if why:
+        directory.cdexp_damage.append(why)
+    fh = io.BytesIO(data)
     root_start = (fs.bpb.BPB_RsvdSecCnt + fs.fat_size * fs.bpb.BPB_NumFATs) * fs.sector_size
 
     def offset_of(position):
         return root_start + position if fixed_root else _fat_offset(fs, runs, position)
 
+    empty = True
     while True:
         try:
             child = DirectoryEntry(fs, fh, directory)
         except EmptyDirectoryError:
             continue
+        except InvalidDirectoryError:       # a second long name begins inside the first: read on from there
+            fh.seek(-32, 1)
+            continue
         except (LastEmptyDirectoryError, EOFError):
             break
         position = fh.tell() - 32
+        empty = False
         yield child, offset_of(position)
-    fh.seek(0)
-    from . import fatdeleted
-
-    yield from fatdeleted.scan(fs, fh.read(fatdeleted.MAX_DIRECTORY), offset_of)
+    if is_root and empty and not directory.cdexp_damage and (used := fatdeleted.clusters_in_use(fs, directory.cluster)):
+        directory.cdexp_damage.append(f"it holds no live entry, though the FAT says that {used} other clusters are in "
+                                      f"use: what named them is lost, or was removed without freeing them")
+    yield from fatdeleted.scan(fs, data[:fatdeleted.MAX_DIRECTORY], offset_of)
 
 
 def _fat_offset(fs, runs, position: int) -> int | None:
@@ -1955,9 +2039,13 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                     link_unread = f"{LINK_UNREAD} ({str(exc)[:200] or type(exc).__name__})"
                     links_unread.add(f"{child_path}: {link_unread}")
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
-            extra = child.extra() if deleted else None
+            extra = None
             if deleted:
-                child.claim(claims, child_path, extra["fat_deleted"]["contents"])
+                def recovered():
+                    found = child.extra()
+                    child.claim(claims, child_path, found["fat_deleted"]["contents"])
+                    return found
+                extra = _asked(recovered)
             unix = None
             if unix_of:
                 try:
@@ -2007,6 +2095,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
     _mark_shared(index, claims, "fat_deleted", log)
+    second = getattr(getattr(getattr(root, "fs", None), "fat", None), "cdexp_from_second", None)
+    if second:
+        log(f"warning: {len(second)} entries of the first FAT cannot be read or lead nowhere: the second FAT's were used")
+        if root.fs.fat.fh.budget.spent:
+            log("warning: a part of the first FAT was not looked at, as too many reads of it failed: the second FAT's "
+                "entries were used there")
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
     if loops:
         log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")

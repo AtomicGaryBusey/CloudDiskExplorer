@@ -358,7 +358,7 @@ def run_doc_meta(session, opts, log) -> Result:
 
     created_after_saved = [0]
 
-    def meta_row(path, deleted, meta, note):
+    def meta_row(path, deleted, meta, note, recovery=None):
         made, saved = meta.get("created"), meta.get("last_saved")
         if isinstance(made, int) and isinstance(saved, int) and made - saved > 60 * 1_000_000_000:
             # The cdexp MCP server's round 32: times the document keeps that disagree
@@ -370,10 +370,10 @@ def run_doc_meta(session, opts, log) -> Result:
         if not why and not meta.get("text_preview") and meta.get("format"):      # a document that was read
             why = f"no text preview: the text of this {meta['format']} document is not read here"
         note = "; ".join(filter(None, [note, why]))
-        return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-1]},
+        return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-2]},
                 **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
                    for k, v in meta.items() if k in DOC_META_COLUMNS},
-                "note": note or None}
+                "note": note or None, "recovery": recovery}
 
     owners: dict = {}
 
@@ -388,15 +388,28 @@ def run_doc_meta(session, opts, log) -> Result:
 
             try:
                 owners["table"] = owner.build(session.volume, session.index, log)
-            except Exception:
+            except Exception as exc:
                 owners["table"] = None
+                owners["unknown"] = isinstance(exc, owner.NotBuilt)
+        if owners.get("unknown"):
+            return f"its clusters in use again, by which file is {cli.HOLDER_UNKNOWN}"
         held = cli._held_now(session, row, state.get("cluster"), owners["table"]) if owners["table"] is not None \
             else None
         return f"its clusters held now by {held}" if held else \
             "its clusters in use again by data no indexed file holds (an orphaned directory's file, or metadata)"
 
+    def recovery_of(row) -> str | None:
+        """What stat says of a deleted document's contents: on FAT and exFAT the index's words, with the other deleted
+        file that claims its clusters too; elsewhere whether its clusters are in use again (files.deleted_clusters)."""
+        extra = cli._ntfs_extra(row)
+        state = extra.get("fat_deleted") or extra.get("exfat_deleted")
+        if state:
+            return "; ".join(filter(None, [state.get("contents"),
+                                           *(f"{what} {who}" for what, who in cli._shared_said(state))])) or None
+        return files.recovery_said(files.deleted_clusters(session.volume, row), "document") or None
+
     def rows(result):
-        read = zips = 0
+        read = zips = doubted = 0
         for (path, deleted), row in sorted(found.items()):
             try:
                 meta = docmeta.read(_ops._read_capped(session, row, docmeta.MAX_FILE), getattr(opts, "preview", None))
@@ -411,16 +424,22 @@ def run_doc_meta(session, opts, log) -> Result:
                 meta, note = {}, f"not read: {str(exc)[:200]}"
             if meta.get("pdf_note"):
                 note = "; ".join(filter(None, [note, meta.pop("pdf_note")]))
+            recovery = None
             if deleted:
                 note = "; ".join(filter(None, [note, reused(row)]))
-            yield meta_row(path, deleted, meta, note)
+                recovery = recovery_of(row)
+                doubted += recovery is not None
+            yield meta_row(path, deleted, meta, note, recovery)
         recovered_read = recovered_listed = 0
         from ..bounded import Capped
         recovered_zips = Capped(MAX_RECOVERED_NAMED)     # zips that are not OOXML packages: named, not dropped unsaid
         for item in (recovered or {}).get("items", []):
             where = f"recovered by {item['source']} from its data runs ({item['runs_text']})"
             try:
-                meta = docmeta.read(item["read"](), getattr(opts, "preview", None))
+                data = item["read"]()
+                if len(data) < item["size"]:        # a hole in its runs, or the end of the image
+                    where += f"; short read: only {len(data)} of {item['size']} bytes could be read"
+                meta = docmeta.read(data, getattr(opts, "preview", None))
                 recovered_read += 1
                 note = where
             except docmeta.NotOOXML:
@@ -431,7 +450,8 @@ def run_doc_meta(session, opts, log) -> Result:
             if meta.get("pdf_note"):
                 note = f"{note}; {meta.pop('pdf_note')}"
             recovered_listed += 1
-            yield meta_row(item["path"], True, meta, note)
+            doubted += item["recovery"] is not None
+            yield meta_row(item["path"], True, meta, note, item["recovery"])
         result.summary.update(documents=len(found) - zips, read=read)
         if created_after_saved[0]:
             result.summary["created_after_last_save"] = created_after_saved[0]
@@ -445,13 +465,16 @@ def run_doc_meta(session, opts, log) -> Result:
             if "source" in recovered:
                 result.notes.append(f"{recovered_listed} document(s) among the files {recovered['source']} recovers "
                                     f"({recovered['checked']} looked at by their first bytes), {recovered_read} read "
-                                    f"from their data runs; a recovered file's runs may hold other data since, which "
-                                    f"its reading shows")
+                                    f"from their data runs; a recovered file's runs may hold other data since: "
+                                    f"recovery gives what {recovered['source']} says of each")
             result.notes.extend(recovered["notes"])
             if len(recovered_zips) or recovered_zips.dropped:
                 result.notes.append(f"{len(recovered_zips) + recovered_zips.dropped} recovered zip file(s) looked at "
                                     f"are not OOXML packages (no [Content_Types].xml): "
                                     + recovered_zips.said(show=cli._printable))
+        if doubted:
+            result.notes.append(f"{doubted} deleted document(s) have a recovery: how far the bytes read can be taken "
+                                f"for the document's own, in the words of stat, or of the analysis that recovered it")
         if by_content:
             result.summary["by_content"] = len(sniffed) - zips
             result.notes.append(f"{len(sniffed) - zips} document(s) found by their contents under names that are not "

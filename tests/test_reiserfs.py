@@ -176,7 +176,6 @@ def test_journal_blocks_claimed_by_many_transactions_are_read_once():
     """The commit security review: a journal whose every block is both a descriptor and a matching commit, each
     claiming 2036 blocks, was 8193 x 2036 block reads; each journal block is read once now."""
     import struct
-    import time
 
     data = bytearray(_linux_image())
     fs = ReiserFS(io.BytesIO(bytes(data)))
@@ -188,8 +187,7 @@ def test_journal_blocks_claimed_by_many_transactions_are_read_once():
         data[(start + n) * bs:(start + n + 1) * bs] = block
     fs = ReiserFS(io.BytesIO(bytes(data)))
     assert sum(1 for _ in fs.journal_copies()) <= size            # not 8193 x 2036 (16.7 million) reads
-    began = time.perf_counter()
-    assert fs.history() == [] and time.perf_counter() - began < 20
+    assert fs.history() == []                   # no clock: the count of the copies above is what holds the bound
 
 
 def test_a_hole_is_read_in_chunks():

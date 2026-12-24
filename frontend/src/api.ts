@@ -220,6 +220,9 @@ export interface VolumeInfo {
   description: string;
   offset: number | null;
   indexed: boolean;
+  /** How many problems the build of the index noted, and the first of them; absent when none. */
+  problem_count?: number;
+  problems?: string[];
   /** "bitlocker" or "luks" for an encrypted volume, "archive" for a password-protected archive, "apfs" for an encrypted
    *  APFS volume (FileVault), "zfs" for a ZFS dataset with native encryption, else null. */
   encryption: "bitlocker" | "luks" | "archive" | "apfs" | "zfs" | null;

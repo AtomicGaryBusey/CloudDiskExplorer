@@ -197,6 +197,10 @@ class _Info(tarfile.TarInfo):
             if key in kept:
                 kept[key] = kept.pop(key)
         super()._apply_pax_info(kept, encoding, errors)
+        if "size" in pax_headers and "size" not in kept:
+            # A newer tarfile (Python 3.13.17 and 3.14.10; not 3.12.16) looks for the next header by this record, not by
+            # the size put in here: 0 for one that is no number, so the member's data was read as headers.
+            del pax_headers["size"]
 
 
 def _header_time(info, at: int) -> int | None:

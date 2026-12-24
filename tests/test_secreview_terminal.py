@@ -65,7 +65,7 @@ def test_index_build_note_is_escaped(capsys):
     class FS:
         root_cluster = 4
 
-        def directory(self, d=None):
+        def directory(self, d=None, damage=None):
             if d is None:
                 return [evil]
             raise ExfatError(f"directory {d.name!r} claims {d.size} bytes")

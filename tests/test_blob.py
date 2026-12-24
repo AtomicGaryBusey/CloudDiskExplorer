@@ -341,6 +341,35 @@ def test_a_gui_job_that_read_past_a_failed_request_says_so_first():
     assert job.message.startswith("2 row(s). 1 read(s) from the disk's source failed")
 
 
+@pytest.mark.parametrize("lost", [0, 2])
+def test_a_job_that_ends_without_a_result_says_its_reads_failed(lost):
+    """An analysis that ends with "there is none" because it could not look: the job has read_failures, and its error
+    says what the answer is worth; without a failed read, neither."""
+    import time as _time
+
+    from cdexp import blob
+    from cdexp.gui.analysis import Analyses
+    from cdexp.gui.jobs import JobManager
+
+    class App:
+        jobs = JobManager()
+
+    def build(job, log):
+        for _ in range(lost):
+            blob.FAILED_REQUESTS.add()
+        raise SystemExit("this volume has no change journal")
+
+    job = App.jobs.jobs[Analyses(App())._run("Test", "test", "d", "0", build)["job"]["id"]]
+    for _ in range(200):
+        if job.status != "running":
+            break
+        _time.sleep(0.01)
+    said = json.dumps(job.to_json())
+    assert job.status == "error" and "this volume has no change journal" in said
+    assert job.meta.get("read_failures") == (lost or None) and len(job.meta.get("failed_reads", ())) <= lost
+    assert ("2 read(s) from the disk's source failed while it was looked for" in said) == bool(lost)
+
+
 def test_a_rows_read_error_does_not_name_the_source(tmp_path, monkeypatch, capsys):
     """The cdexp MCP server's eval round r1104: exif rows' notes read "not read: HTTP 500 Internal Server Error from
     https://archive.org/.../001Win10.E14": row data, which goes into reports, named the host and the image's segment.
@@ -755,6 +784,7 @@ def test_the_disk_route_says_a_read_of_it_is_waiting_without_waiting_itself(tmp_
             assert answer["volumes"] == first["volumes"]          # indexed from the local index files
             disk_state = app.library.opened("w")
             with disk_state.lock:                       # a layout being read: no queueing behind it
+                # a clock: what is checked is that the route does not sit in a wait. It answers at once; the wait is far longer
                 began = _time.monotonic()
                 answer = gui.json("GET", "/api/disks/w")
                 assert _time.monotonic() - began < 2

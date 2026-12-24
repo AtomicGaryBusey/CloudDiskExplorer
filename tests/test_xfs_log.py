@@ -22,6 +22,7 @@ import fixturecopy
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "xfs-log.json").read_text(encoding="utf-8"))
 BLOCK = 4096
+FREE_NOW = "free now (they may still have been overwritten while free)"
 
 
 @pytest.fixture(scope="module")
@@ -145,6 +146,20 @@ def test_every_item_and_inode_core_as_xfs_logprint(images, name):
     assert len(items) > (50 if name == "v4" else 100) and not notes
 
 
+@pytest.mark.parametrize("name,cancelled", [("clean", 2), ("forks", 54), ("v4", 5)])
+def test_a_buffer_freed_is_cancelled(images, name, cancelled):
+    """XFS_BLF_CANCEL is 0x2, as xfs_logprint shows the same items: a buffer with that flag has no data logged, and all
+    others have. (0x4, which was read for it, is a user quota block.)"""
+    log, _geo, notes, fh = _log_of(images[name])
+    with fh:
+        found = []
+        for trans in L.transactions(log, list(log.records()), notes):
+            order = L.byte_order(trans)
+            found += [(L.buffer_item(regions, order)["cancelled"], len(regions) == 1) for regions in trans.items
+                      if L.item_type(regions, order) == L.LI_BUF]
+    assert all(cancel == empty for cancel, empty in found) and sum(cancel for cancel, _ in found) == cancelled
+
+
 def _rows(image, tmp_path, monkeypatch, **opts):
     monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
     monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
@@ -166,7 +181,7 @@ def test_files_made_and_deleted_in_one_mount(images, tmp_path, monkeypatch):
         used, freed = _copies(rows, before["inode"])[:2]      # later copies: a new folder took the number
         want = "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in before["extents"])
         assert (used["kind"], used["size"], used["extents"], used["names"]) == ("file", before["size"], want, path)
-        assert used["inode_now"] != "in use, the same file" and used["blocks_state"] == "free"
+        assert used["inode_now"] != "in use, the same file" and used["blocks_state"] == FREE_NOW
         assert used["sha256"] == before["sha256"]                  # its own hash: the size is in the copy
         assert freed["kind"] == "free" and freed["names"] == path and freed["generation"] == used["generation"] + 1
         assert freed["changed"] > used["changed"]
@@ -286,6 +301,27 @@ def _inodes(xlog, notes, recs=None):
     return out
 
 
+def test_a_record_that_goes_round_the_logs_end_is_read():
+    """Linux stamps the part of a record that goes on at the log's start with the next cycle, before the checksum is
+    made (found on volumes cut off while mounted: tests/linuxvm; it replayed the records cdexp gave as overwritten)."""
+    ops_ = _ops(0x1234, [_trans_header()] + _inode(200, 0o100644, 7, 5000) + [b"\0" * 900])
+    raw = bytearray(_record(5, 62, ops_, crc=False))
+    assert len(raw) > 3 * 512
+    for i in range(2, len(raw) // 512):                             # blocks 62 and 63, then the log's first ones
+        raw[i * 512:i * 512 + 4] = struct.pack(">I", 6)
+    length, = struct.unpack_from(">I", raw, 12)
+    struct.pack_into("<I", raw, 32, _crc32c.crc32c(bytes(raw[:32]) + b"\0\0\0\0" + bytes(raw[36:L.REC_HEADER_LEN])
+                                                   + bytes(raw[512:512 + length])))
+    xlog, notes = _log(64, (62, bytes(raw)))
+    rec, = xlog.records()
+    assert xlog.load(rec) and rec.state == "checksum good"
+    assert [found[1] for found in _inodes(xlog, notes, [rec])] == [200]
+    raw[2 * 512:2 * 512 + 4] = struct.pack(">I", 5)                 # the record's own cycle there: an older one's block
+    xlog, _ = _log(64, (62, bytes(raw)))
+    rec, = xlog.records()
+    assert xlog.load(rec) == b"" and rec.state == "partly overwritten"
+
+
 @pytest.mark.parametrize("order", ["<", ">"])
 def test_byte_order_and_a_region_continued_in_the_next_record(order):
     regions = [_trans_header(order)] + _inode(200, 0o100644, 7, 5000, [(0, 11, 2)], order)
@@ -296,14 +332,6 @@ def test_byte_order_and_a_region_continued_in_the_next_record(order):
     a = _record(1, 2, first)
     xlog, notes = _log(64, (2, a), (2 + len(a) // 512, _record(1, 2 + len(a) // 512, second)))
     assert _inodes(xlog, notes) == [(True, 200, 0o100644, 5000, [(0, 11, 2, False)])] and not notes
-
-
-def test_a_record_that_wraps_round_the_end_of_the_log():
-    regions = [_trans_header()] + _inode(201, 0o100644, 1, 1, [(0, 12, 1)]) + [bytes(400)] * 0
-    rec = _record(3, 62, _ops(9, regions + [struct.pack("<HH", 0x9999, 1) + bytes(600)]))
-    assert len(rec) > 1024                                  # header at 62, data on through 63 and on to 0, 1
-    xlog, notes = _log(64, (62, rec))
-    assert _inodes(xlog, notes) == [(True, 201, 0o100644, 1, [(0, 12, 1, False)])]
 
 
 def test_overwritten_torn_and_damaged_records():
@@ -367,6 +395,59 @@ def test_directory_entries_from_logged_chunks():
     sf = bytes([1, 0]) + struct.pack(">I", 128) + bytes([6]) + struct.pack(">H", 0x60) + b"f1.txt" + b"\x01" + \
         struct.pack(">I", 134)
     assert [(e["name"], e["inode"]) for e in L.shortform_entries(sf, True)] == [(b"..", 128), (b"f1.txt", 134)]
+
+
+def _folder_block(*names):
+    """A v5 directory block of these entries from byte 64, and the offset of each."""
+    block, at, offsets = bytearray(4096), 64, []
+    block[0:4] = b"XDD3"
+    struct.pack_into(">Q", block, 40, 262272)
+    for n, name in enumerate(names):
+        entry = struct.pack(">Q", 262333 + n) + bytes([len(name)]) + name + b"\x01"
+        entry += bytes((-len(entry) - 2) % 8) + struct.pack(">H", at)
+        block[at:at + len(entry)] = entry
+        offsets.append(at)
+        at += len(entry)
+    return block, [*offsets, at]
+
+
+def _free(block, start, end):
+    struct.pack_into(">HH", block, start, 0xFFFF, end - start)
+    struct.pack_into(">H", block, end - 2, start)
+
+
+def test_an_entry_inside_a_joined_free_region_is_not_live():
+    """Linux joins free regions by their first start and last two bytes only: an entry between keeps its own tag."""
+    block, at = _folder_block(b"kept", b"one", b"two", b"three", b"last")
+    _free(block, at[1], at[2])
+    _free(block, at[3], at[4])
+    _free(block, at[1], at[4])                              # "two" deleted last
+    _, found = L.directory_entries({o: bytes(block[o:o + 128]) for o in (0, 128)}, GEO)
+    assert [(e["name"], e["state"], e.get("whole"), e["inode"]) for e in found] == [
+        (b"kept", "live", None, 262333), (b"one", "freed", None, 262334), (b"two", "freed", True, 262335),
+        (b"last", "live", None, 262337)]
+
+    # the region's start in bytes that were not logged: its last two bytes still give it
+    names = [b"name number %02d" % n for n in range(12)]    # 32 bytes each, four to a chunk of 128
+    block, at = _folder_block(*names)
+    _free(block, at[1], at[2])
+    _free(block, at[5], at[6])
+    _free(block, at[1], at[6])
+    _, found = L.directory_entries({128: bytes(block[128:256])}, GEO)
+    assert {e["name"]: e["state"] for e in found} == {names[2]: "freed", names[3]: "freed", names[4]: "freed"}
+    _, found = L.directory_entries({256: bytes(block[256:384])}, GEO)
+    assert {e["state"] for e in found} == {"live"} and len(found) == 4
+
+
+@pytest.mark.parametrize("size", [0, 2, 8, 15, 0xFFF8, 0xFFFF])
+def test_free_regions_of_impossible_lengths(size):
+    block, at = _folder_block(b"one", b"two", b"three")
+    struct.pack_into(">HH", block, at[0], 0xFFFF, size)
+    for chunks in ({0: bytes(block[0:128])}, {128: b"\xff" * 128}, {128: bytes(128)}):
+        _, found = L.directory_entries(chunks, GEO)
+        assert all(e["name"] in (b"one", b"two", b"three") for e in found)
+    for cut in range(0, 24):                                # nothing read past the end of the logged bytes
+        assert L._region_start(bytes(block[at[1]:at[1] + 9 + cut]).ljust(9, b"\0"), 0, GEO) == -1 or cut >= 7
 
 
 def test_reuse_lookups_share_a_budget(monkeypatch):
@@ -503,21 +584,30 @@ def test_a_deleted_folder_keeps_its_own_path_after_its_inode_is_used_again(image
 def test_a_freed_entry_of_another_type_is_not_a_name_of_the_file_with_its_inode(images, tmp_path, monkeypatch):
     """block/wasfile.txt was deleted and a symbolic link given its inode in the same checkpoint, so the log's only
     copy of the inode with the folder block is the link's. The file's freed entry keeps its type (a file), so it is
-    not taken for the link's own name (on a RHEL 9 volume, a deleted file's name was given to the folder that had
-    its inode next, and so to every path under it); it is still shown, flagged, as the type is on the volume and
-    can be edited. A renamed file's old name, freed, is the same type and kept."""
+    not taken for the link's own name, and is shown there, flagged, only where the log does not say whose it was (on
+    a RHEL 9 volume, a deleted file's name was given to the folder that had its inode next, and so to every path
+    under it)."""
     retyped = MANIFEST["retyped"]
     assert retyped["link"] == retyped["inode"]               # the fixture shows the reuse
     rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
     copies = _copies(rows, retyped["inode"])
     assert [(r["kind"], r["names"]) for r in copies] == [
         ("file", "/block/wasfile.txt"),
-        ("symlink", "/block/a-symbolic-link-with-a-long-name | /block/wasfile.txt (a freed entry of a file: perhaps "
-                    "an earlier file with this number)")]
+        ("symlink", "/block/a-symbolic-link-with-a-long-name")]     # the log has the entry live too: it was the file's
     blocks = [r for r in rows if r["item"] == "directory block" and r["directory"] == "/block"]
     assert any(f"wasfile.txt -> {retyped['inode']} (freed" in r["entries"] for r in blocks)   # still shown there
     renamed = next(r for r in _copies(rows, retyped["renamed"]) if r["kind"] == "file")
-    assert renamed["names"] == "/block/.tmp-rename-XYZ123 | /block/renamed.txt"
+    # renamed before the log was written: the old name is there as a freed entry only
+    assert renamed["names"] == "/block/renamed.txt | /block/.tmp-rename-XYZ123 (a freed entry: perhaps an earlier " \
+                               "file with this number)"
+
+    real = L.directory_entries                              # with the entry's live copies gone from the log
+    monkeypatch.setattr(L, "directory_entries", lambda chunks, geo: (lambda owner, entries: (owner, [
+        e for e in entries if e["name"] != b"wasfile.txt" or e["state"] == "freed"]))(*real(chunks, geo)))
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    assert _copies(rows, retyped["inode"])[1]["names"] == \
+        "/block/a-symbolic-link-with-a-long-name | /block/wasfile.txt (a freed entry of a file: perhaps an earlier " \
+        "file with this number)"
 
 
 def test_a_freed_copy_is_the_generation_before_it(images, tmp_path, monkeypatch):
@@ -560,8 +650,8 @@ def test_b_tree_extents_and_attributes_as_the_kernel_had_them(images, tmp_path, 
 
     def extents(path):
         return "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in want[path]["extents"])
-    for path, state in (("/tree/inplace.bin", "used again"), ("/tree/live.bin", None), ("/tree/logonly.bin", "free"),
-                        ("/tree/deep.bin", "free")):
+    for path, state in (("/tree/inplace.bin", "used again"), ("/tree/live.bin", None), ("/tree/logonly.bin", FREE_NOW),
+                        ("/tree/deep.bin", FREE_NOW)):
         copies = [r for r in _copies(rows, want[path]["inode"]) if r["names"] == path and r["kind"] == "file"]
         # the record's xfs_bmap parse keeps no flags: the blocks between those written (every other one) are
         # unwritten, preallocated by the kernel, and only those
@@ -572,8 +662,8 @@ def test_b_tree_extents_and_attributes_as_the_kernel_had_them(images, tmp_path, 
         assert same and all(r["extents_from"].startswith("its B+tree as logged") for r in same), path
         if state is None:
             assert {r["inode_now"] for r in same} == {"in use, the same file"}
-        elif state == "free":
-            assert {(r["blocks_state"], r["sha256"]) for r in same} == {("free", want[path]["sha256"])}, path
+        elif state == FREE_NOW:
+            assert {(r["blocks_state"], r["sha256"]) for r in same} == {(FREE_NOW, want[path]["sha256"])}, path
         else:
             assert all(r["blocks_state"].startswith("used again later in the log (inode 132,") and not r["sha256"]
                        for r in same)
@@ -675,7 +765,7 @@ def test_a_version_4_volume(images, tmp_path, monkeypatch):
     for path, w in want.items():
         copies = [r for r in _copies(rows, w["inode"]) if r["kind"] == "file" and r["size"] == w["size"]]
         assert copies and all(r["names"] == path for r in copies), path
-        assert {(r["blocks_state"], r["sha256"]) for r in copies} == {("free", w["sha256"])}, path
+        assert {(r["blocks_state"], r["sha256"]) for r in copies} == {(FREE_NOW, w["sha256"])}, path
         assert all(_attribute_values(r) == w["attributes"] for r in copies), path
     leaf = _copies(rows, want["/fresh/leaf.txt"]["inode"])[0]
     assert leaf["attributes_from"] == "its attribute blocks and B+tree as logged"
@@ -696,7 +786,7 @@ def test_a_log_on_another_volume(images, tmp_path, monkeypatch):
     rows, result = _rows(images["extlog"], tmp_path, monkeypatch, volume="0", log_volume="1")
     gone = want["/work/gone.txt"]
     used = [r for r in _copies(rows, gone["inode"]) if r["kind"] == "file" and r["size"] == gone["size"]]
-    assert used and {(r["blocks_state"], r["sha256"]) for r in used} == {("free", gone["sha256"])}
+    assert used and {(r["blocks_state"], r["sha256"]) for r in used} == {(FREE_NOW, gone["sha256"])}
     many = want["/work/many.txt"]
     for r in [r for r in _copies(rows, many["inode"]) if r["kind"] == "file"]:
         got = _attribute_values(r)

@@ -4,6 +4,7 @@ mount options if any, "cut" if the disk is taken while mounted); the steps get t
 
 from __future__ import annotations
 
+import mmap
 import os
 import random
 import subprocess
@@ -138,6 +139,28 @@ def ext4_reused(root, remount):
     os.rmdir(root + "/two")
 
 
+def ext4_metadata(root, remount):
+    """A deleted file's blocks used for other files' attributes since, which are gone too."""
+    for n in range(8):
+        write(f"{root}/kept{n}", b"")
+    write(root + "/victim", text("victim", 8000))
+    fd = os.open(root + "/fill", os.O_CREAT | os.O_WRONLY)      # no room, so that freed blocks are used again
+    try:
+        while True:
+            os.write(fd, bytes(1 << 10))
+    except OSError:
+        pass
+    os.close(fd)
+    remount()
+    os.unlink(root + "/victim")
+    remount()
+    for n in range(8):                                          # a block each: too long for the inode, all different
+        os.setxattr(f"{root}/kept{n}", "user.long", text(f"value{n}", 900))
+    remount()
+    for n in range(8):
+        os.removexattr(f"{root}/kept{n}", "user.long")
+
+
 def ext4_journaled(root, remount):
     """Data that only the journal has (chattr +j, as data=journal does for every file), and a file in blocks that were
     folders', whose copies in the journal are not its data."""
@@ -224,6 +247,72 @@ def xfs_deleted(root, remount, grown=False):
         os.truncate(root + "/d/grown", 50_000)          # longer than its blocks
         os.sync()
         os.unlink(root + "/d/grown")
+
+
+def xfs_folders(root, remount):
+    """Folders renamed while files were in them: a file's path is its folder's at the time, not another of its names."""
+    for folder in ("zold", "zold/in", "gone1"):
+        os.mkdir(f"{root}/{folder}")
+    for name in ("zold/moved", "zold/stays", "zold/in/deep", "gone1/x"):
+        write(f"{root}/{name}", text(name, 3000))
+    remount()
+    write(root + "/other", b"other")                # the root is logged again, "zold" is not
+    remount()
+    os.rename(root + "/zold/moved", root + "/moved")
+    remount()
+    os.rename(root + "/zold", root + "/new")
+    os.rename(root + "/gone1", root + "/gone2")
+    remount()
+    write(root + "/new/late", text("late", 3000))
+    remount()
+    os.rename(root + "/new", root + "/aend")
+    remount()
+    for name in ("aend/stays", "aend/late", "aend/in/deep", "moved", "gone2/x"):
+        os.unlink(f"{root}/{name}")
+    os.rmdir(root + "/gone2")
+    remount()
+
+
+def xfs_log(root, remount):
+    """What the log cannot say of a deleted file, and where a name or a block in it is another file's."""
+    os.mkdir(root + "/d")
+    for n in range(40):                             # a folder with a block: it keeps names that were deleted
+        write(f"{root}/d/a longer name {n}", b"")
+    remount()
+    for n in (12, 14, 13):                          # the last joins the two free regions: its own entry is not marked
+        os.unlink(f"{root}/d/a longer name {n}")
+        remount()
+    for n in range(3):                              # they take the three inodes
+        write(f"{root}/later{n}", b"later")
+    remount()
+    os.unlink(root + "/d/a longer name 15")         # and the block is logged again
+    remount()
+    write(root + "/grown", text("grown", 9000))
+    fd = os.open(root + "/grown", os.O_WRONLY | os.O_APPEND)
+    os.fsync(fd)
+    os.write(fd, text("more", 9000))
+    os.close(fd)
+    os.unlink(root + "/grown")                      # its last copy with data has 9,000 bytes
+    remount()
+    write(root + "/first", text("first", 9000))
+    write(root + "/victim", text("victim", 9000))
+    remount()
+    os.unlink(root + "/victim")
+    remount()
+    for n in range(20, 40):                         # attributes in a block each, on the blocks of "victim" too
+        os.setxattr(f"{root}/d/a longer name {n}", "user.long", text("value", 900))
+    remount()
+    for n in range(20, 40):
+        os.removexattr(f"{root}/d/a longer name {n}", "user.long")
+    remount()
+    os.unlink(root + "/first")
+    remount()
+    fd = os.open(root + "/second", os.O_CREAT | os.O_WRONLY | os.O_DIRECT)     # on the blocks of "first"
+    data = mmap.mmap(-1, 9216)
+    data.write(text("second", 9216))
+    os.write(fd, data)
+    os.close(fd)
+    os.unlink(root + "/second")                     # nothing of its data in the log
 
 
 def btrfs(root, remount):
@@ -399,7 +488,46 @@ def jffs2(root, remount):
 
 JFFS2 = ["python3", "-c", filesystems.ERASE]
 INODE = ["-b", "1024", "-I", "256", "-E", "lazy_itable_init=0,nodiscard,hash_seed=11111111-2222-4333-a444-555555555555"]
+def cut_off(root, remount):
+    """Changes that are only in the log when the plug is pulled: a file deleted, one renamed, one written over at the
+    same size, one made; the last fsync puts them in the log, and nothing writes them in place."""
+    os.mkdir(root + "/d")
+    for name in ("deleted", "renamed", "written", "kept"):
+        write(f"{root}/d/{name}.txt", text(name, 3000))
+    remount()
+    os.unlink(root + "/d/deleted.txt")
+    os.rename(root + "/d/renamed.txt", root + "/d/new name.txt")
+    with open(root + "/d/written.txt", "r+b") as f:      # no fsync of its own: with data=journal that writes it in place
+        f.write(text("over", 3000))
+    write(root + "/d/made.txt", text("made", 3000))
+    fd = os.open(root + "/d", os.O_RDONLY)
+    os.fsync(fd)
+    os.close(fd)
+
+
+def cut_off_fast(root, remount):
+    """The same for ext4's fast commits, which an fsync of one file writes: a whole transaction, then files made."""
+    os.mkdir(root + "/d")
+    write(root + "/d/kept.txt", text("kept", 3000))
+    os.sync()
+    for n in range(3):
+        write(f"{root}/d/made{n}.txt", text(f"made{n}", 3000))
+
+
+# recipes that end with the plug pulled, not an unmount; and those mounted with options of their own
+CUT = {"xfs-cut", "xfs-cut-v4", "ext4-cut", "ext4-cut-fast"}
+MOUNT = {"ext4-cut": "noatime,data=journal", "ext4-cut-fast": "noatime"}
+
 RECIPES = {
+    "ext4-cut": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
+                             "64"], cut_off),
+    "ext4-cut-fast": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode,fast_commit", "-J",
+                                  "size=2", "-N", "64"], cut_off_fast),
+    "xfs-cut": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                            "-d", "agcount=1"], cut_off),
+    "xfs-cut-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i",
+                               "size=256,attr=2", "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l", "size=4m"],
+                   cut_off),
     "ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^metadata_csum,^dir_index,"
                          "^resize_inode", "-J", "size=1", "-N", "400"], ext4),
     "ext4-deleted": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
@@ -410,6 +538,8 @@ RECIPES = {
                                     "^resize_inode,^metadata_csum", "-J", "size=1", "-N", "64"], ext4_reused),
     "ext4-journaled": ("ext4", 4, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1",
                                    "-N", "64"], ext4_journaled),
+    "ext4-metadata": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",
+                                  "64", "-m", "0"], ext4_metadata),
     "ext4-last-inode": ("ext4", 2, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^has_journal,^resize_inode",
                                     "-N", "32"], ext4_last_inode),
     "ext4-bigalloc": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "bigalloc,^resize_inode", "-C",
@@ -418,6 +548,11 @@ RECIPES = {
                            "size=4m"], xfs),
     "xfs-v5": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=0,rmapbt=0,reflink=0",
                            "-d", "agcount=1"], xfs),
+    "xfs-folders": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                                "-d", "agcount=1"], xfs_folders),
+    "xfs-folders-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i",
+                                   "size=256,attr=2", "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l", "size=4m"],
+                       xfs_folders),
     "xfs-deleted": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                                 "-d", "agcount=1"], xfs_deleted),
     "xfs-grown": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
@@ -445,5 +580,7 @@ RECIPES = {
     "reiserfs-holes": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_holes),
     "reiserfs-moved": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_moved),
     "reiserfs-cut": ("reiserfs", 16, ["mkreiserfs", "-q", "-f", "-s", "1024"], reiserfs_cut, "cut"),
+    "xfs-log": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                            "-d", "agcount=1"], xfs_log),
     "btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], btrfs),
 }

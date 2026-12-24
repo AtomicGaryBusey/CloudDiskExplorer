@@ -23,6 +23,8 @@ from __future__ import annotations
 import struct
 from array import array
 
+from .mftmirror import boot_sector
+
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (FAT32 allows 2^28; arrays of 4 bytes each)
 MAX_ENTRIES = 2_000_000         # directory entries walked
 MAX_DIRECTORY = 2 << 20         # bytes: 65536 entries of 32, FAT's own limit for one directory
@@ -37,7 +39,7 @@ class FatCheckError(Exception):
 class Fat:
     def __init__(self, fh):
         self.fh = fh
-        boot = self.read(0, 512)
+        boot = boot_sector(fh)
         if len(boot) < 512 or boot[510:512] != b"\x55\xaa":
             raise FatCheckError("no boot sector signature (55 AA)")
         self.boot = boot
@@ -138,6 +140,8 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     def finding(kind, severity, detail, path=None):
         findings.append({"check": kind, "severity": severity, "detail": detail, "path": path})
 
+    if getattr(fh, "cdexp_boot", None) is not None:
+        finding("boot", "inconsistent", fh.cdexp_note)
     # FAT copies
     # The FAT the chains are read from: with FAT32 mirroring off, the active one (BPB_ExtFlags bits 0-3), as the
     # reader takes it (fatfix.py), not FAT 1, which may be stale (the engineering review's D-512)

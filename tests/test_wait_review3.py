@@ -50,7 +50,7 @@ def test_every_volume_route_answers_503_and_none_drops_details(server, fat_image
     with _Held("a", state):
         for route, query in (("ls", {"path": "/"}), ("entry", {"path": "/big.bin"}), ("find", {"pattern": "big.bin"}),
                              ("zone", {}), ("metadata", {})):
-            began = time.monotonic()
+            began = time.monotonic()      # a clock: the route must not queue behind the holder, which is a real wait
             response, raw = server.request("GET", vol_url("a", label, route, **query))
             assert response.status == 503 and json.loads(raw)["code"] == "source_waiting", route
             assert time.monotonic() - began < 5, route

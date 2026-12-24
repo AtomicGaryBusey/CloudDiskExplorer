@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+FREED = " (a freed entry: perhaps an earlier file with this number)"
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -143,15 +144,20 @@ def test_xfs_deleted_checks_what_the_inode_kept_against_the_log(analysis):
     second = by_name["/d/second"]
     at = int(second["extents"].split("@")[1])
     assert second["extents"].startswith("0+5@") and data[at:at + 14] == b"second second "
-    assert second["blocks_state"] == "free" and "the log's last list" in second["note"]
-    assert second is by_name["/d/spare"] and "2 names for this inode number" in second["note"]
+    assert second["blocks_state"].startswith("free now (") and "the log's last list" in second["note"]
+    # "spare" was a name of "second" too, by the number they had one after the other: the log says whose it was
+    assert second["names"] == "/d/second" and "/d/spare" not in by_name
+    spare, = [r for r in rows if r["names"] == "/d/spare"]
+    assert spare["inode"] == second["inode"] and "another file that had this inode number" in spare["note"]
+    logged, _ = analysis("xfs-deleted", "xfs-log")
+    assert {r["generation"] for r in logged if r["names"] == "/d/second" and r["mode"] != "0"} == {second["generation"]}
     old = by_name["/d/old"]
     at = int(old["extents"].split("@")[1])
     assert b"old old" not in data[at:at + 9000]
-    assert old["blocks_state"] == "free, but reused before" and "used again later in the log" in old["note"]
+    assert old["blocks_state"].startswith("used again later in the log (inode ") and "another use of them" in old["note"]
     assert old["blocks_sha256"] is None
     first = [r for r in rows if r.get("extents") and r is not second and r is not old]
-    assert len(first) == 1 and first[0]["blocks_state"] == "free" and first[0]["note"] is None
+    assert len(first) == 1 and first[0]["blocks_state"].startswith("free now (") and first[0]["note"] is None
 
 
 def test_xfs_deleted_says_when_the_log_cannot_be_read(analysis, monkeypatch):
@@ -163,6 +169,68 @@ def test_xfs_deleted_says_when_the_log_cannot_be_read(analysis, monkeypatch):
     rows, _ = analysis("xfs-deleted", "xfs-deleted")
     listed = [r for r in rows if r.get("extents")]
     assert len(listed) == 3 and all("may be older than the file's end" in r["note"] for r in listed)
+    # nothing says whose the names left in the folder were
+    assert any(f"/d/spare{FREED}" in (r["names"] or "") for r in listed) and all(
+        n.endswith(FREED) for r in listed for n in (r["names"] or FREED).split(" | "))
+
+
+def test_xfs_deleted_names_shared_by_two_files_of_one_number(analysis, monkeypatch):
+    """The log's names are taken with their folders: the same name elsewhere is not the entry's. One that both files of
+    an inode number had is this file's, and not listed as the other's too."""
+    from cdexp import ops
+
+    real = ops.run_xfs_log
+    rows, _ = analysis("xfs-deleted", "xfs-deleted")
+    second = next(r for r in rows if r["names"] == "/d/second")
+
+    def names_with(change):
+        def run(session, opts, log):
+            result = real(session, opts, log)
+            if getattr(opts, "names_of", None):
+                change(opts.names_of[second["inode"]])
+            return result
+        monkeypatch.setattr(ops, "run_xfs_log", run)
+        rows, _ = analysis("xfs-deleted", "xfs-deleted")
+        return [r["names"] for r in rows if r["inode"] == second["inode"]]
+
+    def both(names):
+        _, _, *folder = names[second["generation"]][0]
+        for generation in names:
+            names[generation] = [(b"second", "/d/second", *folder), (b"spare", "/d/spare", *folder)]
+    assert names_with(both) == ["/d/second | /d/spare"] or names_with(both) == ["/d/spare | /d/second"]
+
+    def in_another_folder(names):
+        names.clear()
+        names[second["generation"]] = [(b"second", "/e/second", 999, 1)]
+    said, = names_with(in_another_folder)
+    assert set(said.split(" | ")) == {"/e/second", "/d/second" + FREED, "/d/spare" + FREED}
+
+    def folder_not_known(names):
+        names.clear()
+        names[second["generation"]] = [(b"second", "(directory not known)/second", None, None)]
+    said, = names_with(folder_not_known)
+    assert set(said.split(" | ")) == {"/d/second", "/d/spare" + FREED}
+
+
+def test_xfs_deleted_of_a_volume_whose_log_was_not_replayed(analysis, monkeypatch):
+    """A volume copied or cut off while mounted: its free inode was an earlier file's, and the log had a later one."""
+    from cdexp import ops
+
+    real = ops.run_xfs_log
+    rows, _ = analysis("xfs-deleted", "xfs-deleted")
+    assert not any("not replayed" in (r["note"] or "") for r in rows)
+    first = next(r for r in rows if r["names"] == "/d/first")
+
+    def with_a_later_file(*args):
+        result = real(*args)
+        copy = next(r for r in real(*args).rows if r["item"] == "inode" and r["mode"] != "0")
+        for state in ("committed; in the active log: replayed on the next mount",):
+            result.rows = [*result.rows, {**copy, "inode": first["inode"], "generation": first["generation"] + 1,
+                                          "state": state}]
+        return result
+    monkeypatch.setattr(ops, "run_xfs_log", with_a_later_file)
+    rows, _ = analysis("xfs-deleted", "xfs-deleted")
+    assert [r["names"] for r in rows if "the log, not replayed yet, has a later file" in (r["note"] or "")] == ["/d/first"]
 
 
 def test_xfs_extents_text_read_back():
@@ -897,3 +965,160 @@ def test_reiserfs_deleted_gives_no_file_a_later_folder_with_the_key_of_its_own(a
         assert gone["path"] == f"(folder {gone['parent_object']})/a{n}"
         assert gone["name_note"] == "its folder is deleted: the live folder with that key is a later one"
         assert (kept["path"], kept["name_note"]) == (f"/kept/k{n}", None)
+
+
+def test_xfs_log_does_not_say_a_blocks_data_is_the_files(analysis):
+    """/first's blocks were free, and held /second's data: the row said "free" and gave the hash with no warning. The
+    log has nothing of /second's data. /victim's were an attribute's for a while: that it has."""
+    rows, data = analysis("xfs-log", "xfs-log")
+    copies = {r["names"]: r for r in rows if r["item"] == "inode" and r["extents"]}
+    first, victim = copies["/first"], copies["/victim"]
+    at = int(first["extents"].split("@")[1])
+    assert data[at:at + 7] == b"second " and first["sha256"] == hashlib.sha256(data[at:at + 9000]).hexdigest()
+    assert first["blocks_state"] == "free now (they may still have been overwritten while free)"
+    at = int(victim["extents"].split("@")[1])               # the hash is of what is there, with the words beside it
+    assert victim["blocks_state"].startswith("free now, but used again later in the log (as metadata: ")
+    assert victim["sha256"] == hashlib.sha256(data[at:at + 9000]).hexdigest()
+    deleted, _ = analysis("xfs-log", "xfs-deleted")         # and xfs-deleted says it as xfs-log does
+    same = next(r for r in deleted if r["inode"] == victim["inode"])
+    assert same["blocks_state"] == victim["blocks_state"] and same["blocks_sha256"] and same["note"]
+
+
+def test_ext_deleted_blocks_used_as_metadata_since(analysis):
+    """/victim's blocks held other files' attributes for a while: called "overwritten", as if by another file."""
+    rows, data = analysis("ext4-metadata", "ext-deleted")
+    victim = next(r for r in rows if r.get("likely_name") == "victim")
+    assert victim["recovery"].startswith("free now, but used again later in the journal (as metadata: ")
+    start, length = map(int, victim["data_runs"].split("+"))
+    assert victim["sha256"] == hashlib.sha256(data[start:start + length]).hexdigest()
+    for name in ("ext4-reused", "ext4-reused-128"):         # blocks another file had since: no hash
+        rows, _ = analysis(name, "ext-deleted")
+        taken = [r for r in rows if (r.get("recovery") or "").startswith("overwritten: ")]
+        assert taken and not any(r["sha256"] for r in taken) and any(r["data_runs"] for r in taken)
+
+
+def test_xfs_log_entry_in_a_joined_free_region_names_no_later_file(analysis):
+    """Three files deleted from /d, the one in the middle last: its entry still looks live. /later1 has its number."""
+    rows, _ = analysis("xfs-log", "xfs-log")
+    names = {r["inode"]: r["names"] for r in rows if r["item"] == "inode" and "/later" in (r["names"] or "")}
+    assert sorted(names.values()) == ["/later0", "/later1", "/later2"]
+    entries = [r["entries"] for r in rows if r["item"] == "directory block" and r["entries"]]
+    assert f"a longer name 13 -> {next(i for i, n in names.items() if n == '/later1')} (freed)" in entries[-1]
+
+
+def test_xfs_log_names_from_before_the_inodes_first_copy(analysis, monkeypatch):
+    """The same log with its older part gone, as when it has gone round: whose the old entries were is not known."""
+    from cdexp import xfslog as L
+
+    rows, _ = analysis("xfs-log", "xfs-log")
+    later = {r["names"]: r["lsn"] for r in reversed(rows) if (r["names"] or "").startswith("/later")}
+    cut = min(int(lsn.split(":")[1]) for lsn in later.values())
+    real, keep = L.events, {}
+
+    def without(kinds):
+        def events(xlog, recs, notes):
+            for event in real(xlog, recs, notes):
+                trans = event[1]
+                if event[0] in ("start", "end") or trans.lsn & 0xFFFFFFFF >= cut or \
+                        L.item_type(event[2], L.byte_order(trans)) not in kinds:
+                    yield event
+        return events
+
+    def names():
+        rows, _ = analysis("xfs-log", "xfs-log")
+        return {n: r["names"] for r in rows if r["item"] == "inode" and r["mode"] != "0"
+                for n in ("/later0", "/later1", "/a longer name 20", "/first") if n in (r["names"] or "").replace("/d", "")}
+
+    monkeypatch.setattr(L, "events", without({L.LI_BUF, L.LI_INODE}))       # only the freed entries are left
+    found = names()
+    assert found["/later0"] == "/later0 | /d/a longer name 12" + FREED
+    assert found["/later1"] == "/later1 | /d/a longer name 13" + FREED
+
+    # the live entries too, and each folder's old copies, but not the files': a file made by then keeps its name
+    real_item = L.inode_item
+    monkeypatch.setattr(L, "events", real)
+    folder = next(r["inode"] for r in rows if r["item"] == "directory block")
+    numbers = {r["inode"]: r["names"] for r in rows if r["item"] == "inode" and r["names"] in later}
+    seen = set()
+
+    def late(regions, order, geo):
+        copy = real_item(regions, order, geo)
+        if copy and copy["inode"] != folder and copy["size"] == 0 and copy["mode"] == 0o100644 \
+                and "attribute_extents" not in copy or copy and copy["inode"] in numbers and not copy["mode"]:
+            seen.add(copy["inode"])
+            return None
+        return copy
+    monkeypatch.setattr(L, "inode_item", late)
+    found = names()
+    assert set(numbers) <= seen
+    assert found["/later0"] == "/later0 | /d/a longer name 12" + FREED
+    assert found["/a longer name 20"] == "/d/a longer name 20"
+
+    # only the freeing of the number's last file is left of its inode: "a longer name 15" was the first one's
+    gone = next(r["inode"] for r in rows if r["names"] == "/d/a longer name 15" and r["mode"] != "0")
+    last = [r["generation"] for r in rows if r["inode"] == gone and r["mode"] == "0"][-1]
+
+    def freed(regions, order, geo):
+        copy = real_item(regions, order, geo)
+        return None if copy and copy["inode"] == gone and (copy["mode"] or copy["generation"] != last) else copy
+    monkeypatch.setattr(L, "inode_item", freed)
+    left, _ = analysis("xfs-log", "xfs-log")
+    said = {r["names"] for r in left if r["item"] == "inode" and r["inode"] == gone}
+    assert said and all("/d/a longer name 15" + FREED in n for n in said)
+
+
+@pytest.mark.parametrize("name", ["xfs-folders", "xfs-folders-v4"])
+def test_xfs_paths_are_the_folders_at_the_time(analysis, name):
+    """A folder that was renamed gave its files its first name by the alphabet, or its name now: "/aend/moved" and
+    "/gone1/x" never were, or were no longer, the files' paths (54 files of 240 random volumes)."""
+    rows, _ = analysis(name, "xfs-log")
+    said = {r["inode"]: r["names"] for r in rows if r["item"] == "inode"}
+    assert sorted(n for n in said.values() if n) == [
+        "/aend | /new | /zold", "/aend/in", "/aend/in/deep", "/aend/late", "/aend/stays", "/gone1 | /gone2", "/gone2/x",
+        "/moved | /zold/moved", "/other"]
+    zold = next(i for i, n in said.items() if n == "/aend | /new | /zold")
+    listed = [r["directory"] for r in rows if r["inode"] == zold and r["directory"]]
+    assert list(dict.fromkeys(listed)) == ["/zold", "/new", "/aend"]            # each copy with the path of its time
+    rows, _ = analysis(name, "xfs-deleted")
+    assert {r["names"] for r in rows} == {"/aend/in/deep", "/aend/late", "/aend/stays", "/gone2/x",
+                                          "/moved | /zold/moved"}
+
+
+@pytest.mark.parametrize("name", ["xfs-folders", "xfs-folders-v4"])
+def test_xfs_log_folder_it_does_not_place_is_said(analysis, monkeypatch, name):
+    """The root's older copies gone from the log: "zold" is first in it with "other", or only with its new name."""
+    from cdexp import xfslog as L
+
+    rows, _ = analysis(name, "xfs-log")
+    root = next(r["inode"] for r in rows if r["directory"] == "/")
+    zold = next(r["inode"] for r in rows if r["names"] == "/aend | /new | /zold")
+    real = L.inode_item
+
+    def moved_with(first):
+        """The names of "moved", with the root's copies in the log only from the one that has an entry `first`."""
+        monkeypatch.setattr(L, "inode_item", lambda regions, order, geo: None if (copy := real(regions, order, geo)) and
+                            copy["inode"] == root and first not in {e["name"] for e in copy.get("entries", ())} and
+                            not any(e["name"] == b"aend" for e in copy.get("entries", ())) else copy)
+        rows, _ = analysis(name, "xfs-log")
+        return next(r["names"] for r in rows if "moved" in (r["names"] or ""))
+    # "other" was made while the folder was "zold", and the folder's inode was not changed with it: it was "zold" before
+    assert moved_with(b"other") == "/moved | /zold/moved"
+    # the first entry left is of its rename: what it was called before is not in the log
+    assert moved_with(b"new") == f"(directory inode {zold}, now /aend: where it was then is not known)/moved | /moved"
+
+
+def test_xfs_log_version_4_file_with_only_its_deletion_logged(analysis, monkeypatch):
+    """A version 4 inode keeps no creation time, so nothing says that an older entry was that file's: it is marked."""
+    from cdexp import xfslog as L
+
+    rows, _ = analysis("xfs-folders-v4", "xfs-log")
+    late = next(r["inode"] for r in rows if r["names"] == "/aend/late")
+    assert all(r["created"] is None for r in rows)
+    real = L.inode_item
+    monkeypatch.setattr(L, "inode_item", lambda regions, order, geo: None if (copy := real(regions, order, geo)) and
+                        copy["inode"] == late and copy["mode"] else copy)
+    rows, _ = analysis("xfs-folders-v4", "xfs-log")
+    only, = [r for r in rows if r["inode"] == late]
+    assert only["mode"] == "0" and only["names"] == "/new/late" + FREED
+    rows, _ = analysis("xfs-folders-v4", "xfs-deleted")
+    assert next(r["names"] for r in rows if r["inode"] == late) is None

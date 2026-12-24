@@ -12,6 +12,7 @@ import types
 import uuid
 
 import pytest
+from workcount import at_most
 
 import hivewriter as hw
 from cdexp import files, names, ops, registry, shellitems, shortcuts
@@ -992,14 +993,12 @@ def test_gui_kinds_and_features():
 def test_custom_destinations_count_every_marker(monkeypatch):
     """Every shortcut marker counts against the cap, parsed or not, and is checked in place before any copy (security
     review: a file of bare CLSIDs made one parse attempt, and one copy of up to 1 MiB, per 16 bytes)."""
-    import time
 
     monkeypatch.setattr(shortcuts, "MAX_SHORTCUTS", 1000)
     data = struct.pack("<4i", 2, 0, 0, 0) + shortcuts.LINK_CLSID * 200_000 + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
     problems: list[str] = []
-    began = time.monotonic()
-    assert shortcuts.read_custom(data, problems) == []
-    assert time.monotonic() - began < 5
+    with at_most(30_000, shortcuts):   # a count: 1,000 markers looked at of 200,000
+        assert shortcuts.read_custom(data, problems) == []
     assert any("more than 1000 shortcut markers" in p for p in problems)
 
 
@@ -1182,6 +1181,20 @@ def test_a_phone_in_explorer_is_named_and_tied_to_its_usb_device():
     assert isinstance(item, shellitems.DELEGATE) and item.name == "LG Q7"
     assert str(item.shell_identifier) == "35786d3c-b075-49b9-88dd-029876e11c01"
     assert item.device == "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"          # usb's row: serial LMQ725K2C1B72A
+
+
+@pytest.mark.parametrize("name", ["\u0422\u0435\u043b\u0435\u0444\u043e\u043d", "\u624b\u673a", "Galaxy \u0410\u043d\u043d\u044b", "LG \U0001f4f1"])
+def test_a_phone_named_in_another_script_keeps_its_name(name):
+    """The name was looked for as a run of ASCII text: one in another script was left out, a mixed one cut short."""
+    old, new = "LG Q7\0".encode("utf-16-le"), (name + "\0").encode("utf-16-le")
+    at = PHONE_ITEM.index(old)
+    body = bytearray(PHONE_ITEM[:at] + new + PHONE_ITEM[at + len(old):-2])      # -2: the list's end
+    struct.pack_into("<H", body, 0, len(body))
+    struct.pack_into("<H", body, 4, struct.unpack_from("<H", PHONE_ITEM, 4)[0] + len(new) - len(old))
+    struct.pack_into("<I", body, 0x1E, len(new) // 2)
+    (item,) = list(shellitems.parse_shell_item_list(bytes(body) + b"\0\0"))
+    assert isinstance(item, shellitems.DELEGATE) and item.name == name
+    assert item.device == "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"
 
 
 def test_the_device_reaches_every_folder_below_it():

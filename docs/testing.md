@@ -604,6 +604,8 @@ through the reader `gcp open` started for it.
 | `test_journal.py` | `cdexp journal`: the change journal listed with reasons, reconstructed paths, filters and rules (on `history.vhd.gz`, whose journal has wrapped) |
 | `test_logfile.py` | The `$LogFile` of a volume Windows made: all its records read (pages that begin with the end of the record before them too), and the eleven steps found in order with the times Windows wrote between each step and the one before; `cdexp logfile` with `--record`; the decoder on random records; LFS 2.0 on `vhdx-windows.tar.xz`'s copy taken while attached, whose newest records are only in the fast pages |
 | `test_ntfs_damage.py` | A sector of `$MFT` that cannot be read, holds zeros or other bytes: only its records are lost, a lost folder's files stay together, the first records come from `$MFTMirr`, and a source that does not answer is raised (on copies of `ntfs-traps.img.gz` and `ntfs-meta.img.gz`). `tools/damage_sweep.py` slides such a range over every file system's tables |
+| `test_fat_damage.py` | FAT32 and exFAT volumes with a sector unreadable, zeros or random: the boot sector's copy, the second FAT, a folder's sectors, a broken cluster chain, the allocation bitmap, and a request that fails at each place of a listing (on changed copies of `fat32-names.img.gz`, `exfat.img.gz` and `exfat-deleted-dirs.img.gz`) |
+| `test_ntfs_boot_copy.py` | An NTFS volume with a damaged boot sector opens by the copy at its end, and not when another file system, encryption, LVM or swap is there now; `check-volume` and `check-times` on an `$MFT` with a sector that cannot be read (on copies of `ntfs-meta.img.gz` and `ntfs-traps.img.gz`) |
 | `test_mftmirror.py` | `$MFTMirr` compared with `$MFT`, and a broken `$MFT` record 0 read from the mirror (on damaged copies of `ntfs-tricks.img.gz`) |
 | `test_placement.py` | Where each saved disk lives (the GUI's Explorer tree, `cdexp sources --tree`), with `az` stubbed out |
 | `test_preserve.py` | `cdexp azure preserve` without Azure: a fake Blob service that "copies" by serving a file, with the source and copy as real HTTP range servers; the sampled comparison's picks differ from run to run and are repeated exactly from the recorded seed |
@@ -860,6 +862,12 @@ Record results, timings and any differences in the [research log](research-log.m
   `tests/test_bounded.py` holds the raw forms (`len(x) < MAX_...` caps, bare `fromtimestamp`) at their counts of
   2026-12-19, so a new one fails there; lower the counts as old code moves over. These patterns were 15 of 78
   commits on 2026-12-19, each a commit security review's follow-up.
+- **Count work, not seconds.** A test that hostile input costs little gives the most it may take with
+  `tests/workcount.py`: `at_most(N, module)` counts the Python run in a module and stops it past N, and `Bytes` counts
+  what is searched and copied of a file. A bound on the time fails on a busy machine, passes a lost guard on a fast one,
+  and is looked at only after a call that may never return. Give N as two to six times what the code takes now, and see
+  the test fail with the guard taken out. Neither count sees inside other C calls: a regular expression's backtracking,
+  a real timeout or a child process keeps a clock, several times wider than it needs, and says why.
 - **Put tests next to the matching file**: `test_blob.py` for `blob.py`, and so on. Add a new
   `tests/test_<module>.py` for a new module.
 - **Never touch real configuration.** Use the `env` fixture pattern (`monkeypatch.setattr(cli,

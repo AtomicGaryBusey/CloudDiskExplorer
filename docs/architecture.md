@@ -114,6 +114,7 @@ flowchart TD
 | `cdexp/archive/l01fs.py` | An L01 as an archive volume (`archive:l01`, set by `disk.volumes` for an `EwfDisk` with `l01`): its entries below the root as members, a folder's own data as `[folder data]` | `L01FS` |
 | `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
 | `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; `/` and NUL in a name shown as `\x2f` and `\x00` on every file system; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `unescape_lone_surrogates`, `escape_component`, `decode_utf16`, `patch_wchar` |
+| `cdexp/registry.py`, `cdexp/hivecells.py` | Registry hives: transaction log replay in memory, keys and values found by name as Windows finds them (its own upper-case table); the hive's cells on dissect.regf's structures, decoded as the registry API gives them, with what a damaged hive has lost counted | `open_hive`, `key_json`, `values`, `fold`, `lookup_notes`; `Hive`, `KeyNode`, `KeyValue`, `decode` |
 | `cdexp/seeking.py` | The new position of a seek, refusing a negative one with `OSError(EINVAL)` as a real file does; every seekable stream in cdexp uses it (a test checks) | `position` |
 | `cdexp/placement.py` | Where each saved disk lives, for the Explorer tree (Azure, AWS, Google Cloud, local, unplaced) | `of`, `record`, `from_aws`, `from_gcp`, `locate`, `place` |
 | `cdexp/about.py` | The independence and trademark statement shown by `cdexp about` and the GUI's About box | `text`, `as_json` |
@@ -370,8 +371,9 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 dissect.xfs read unwritten extents as zeros, checks its B+tree walks for level, record count and repeated
 blocks, and reads directories in whole directory blocks (`sb_blocksize << sb_dirblklog`); `extfix.patch`, which
 checks ext4 extent trees and builds ext2/3 block maps as merged runs; and `fatfix.patch`, which stops a looping FAT
-cluster chain and shows lower-case 8.3 names as Windows does), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
-falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount),
+cluster chain, shows lower-case 8.3 names as Windows does and reads the second FAT where the first is damaged), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
+falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount; last of all, when nothing else
+is recognised, `bootcopy.py` by the copy of its boot sector that a FAT32, exFAT or NTFS volume keeps),
 `dissect.extfs.ExtFS`, `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`,
 then FAT readers for floppies `FATFS` refuses (`floppy.bpbless_fat`: a DOS 1.x disk with no BIOS parameter
 block; `floppy.atari_fat`: an Atari ST disk), then HFS+ (`H+`, `HX` or `BD` at byte 1024, through

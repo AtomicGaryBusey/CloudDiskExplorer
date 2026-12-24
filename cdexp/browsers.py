@@ -718,8 +718,10 @@ def _chromium(db, notes, kinds):
                     if decoded:
                         by_query.setdefault(decoded.casefold().strip(), []).append(uid)
             key = frozenset(said)
-            if key not in own_cache:
-                own_cache[key] = sorted({uid for t in said for uid in by_query.get(t, ())})
+            if key not in own_cache:            # split once for the terms: N stale rows of them over N URL rows
+                found = sorted({uid for t in said for uid in by_query.get(t, ())})
+                listed = {uid for uid in found if any((uid, t) in keyed for t in said)}
+                own_cache[key] = [uid for uid in found if uid not in listed], sorted(listed)
             return own_cache[key]
 
         own_cache: dict = {}
@@ -743,10 +745,7 @@ def _chromium(db, notes, kinds):
                     # "how to leak a secret" and "cloud storage" both timed by a results page for "information
                     # leakage cases"). The term's own results pages, by their query, give its times; with none, it
                     # has no time rather than that other search's
-                    own = own_rows(said)
-                    listed = {uid for uid in own if any((uid, t) in keyed for t in said)}
-                    own = [uid for uid in own if uid not in listed]     # those give their visits under their own row
-                    listed = sorted(listed)
+                    own, listed = own_rows(said)        # `listed` give their visits under their own keyword row
                     if own and frozenset(said) in given:
                         # a second stale row of the same terms: its own rows' visits were given with the first, and
                         # are not given again (the adversarial review of 2026-11-12: N such rows over N URL rows

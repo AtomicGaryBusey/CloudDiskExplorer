@@ -18,11 +18,12 @@ import secrets
 import sqlite3
 from pathlib import Path
 
-from . import bounded, proclock
+from . import bounded, proclock, unread
 from .winpath import io_path, sqlite_path
 
-TABLE_VERSION = "7"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
-                            # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared)
+TABLE_VERSION = "8"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
+                            # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared);
+                            # 8: none from a source that stopped answering (NotBuilt): an older one may lack files
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 SHARED_NAMES = 5             # live entries named in a note about a byte they share
 BATCH = 5000
@@ -32,6 +33,11 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS extents (start INTEGER, end INTEGER, entry INTEGER, stream TEXT, file_offset INTEGER,
                                     reach INTEGER);
 """
+
+
+class NotBuilt(OSError):
+    """The table was not built, as the disk's source did not answer: a file whose place could not be read would be missing
+    from it, and its bytes said to be no file's, in every later answer too."""
 
 
 def _source_key(index) -> str:
@@ -236,8 +242,13 @@ def _fill(db, volume, index, key: str, log) -> None:
     for done, row in enumerate(index.db.execute(query), 1):
         located = False
         try:
-            found = list(runs_of(volume, row))
-        except Exception:
+            with unread.answered():     # also when what reads the runs made "none" of a read that got no answer
+                found = list(runs_of(volume, row))
+        except Exception as exc:
+            if unread.unanswered(exc) is not None:
+                raise NotBuilt(f"which file holds which bytes is not known: the disk's source did not answer after "
+                               f"{done - 1} of {total} entries' locations were read ({exc}). Nothing is kept of them: "
+                               f"run it again") from exc
             found = []          # a damaged record: its location unknown, and counted so
         for stream, runs, unit in found:
             position = 0

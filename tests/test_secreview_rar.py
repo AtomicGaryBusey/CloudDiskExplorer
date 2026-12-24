@@ -4,12 +4,12 @@ import io
 import os
 import struct
 import threading
-import time
 import zlib
 
 import pytest
+from workcount import Bytes
 
-from cdexp.archive import ArchiveError, Member, rar, rardec
+from cdexp.archive import ArchiveError, Member, crypto, rar, rardec
 from cdexp.archive.rar import RarFS, _vint_bytes as V
 from cdexp.archive.rardec import Rar4, Rar5, RarDataError
 
@@ -173,11 +173,9 @@ def test_rar4_ppmd_model_restarts_reuse_the_arena(monkeypatch):
 
     monkeypatch.setattr(rardec.Ppmd7, "__init__", counting)
     data = bytes.fromhex("E1FF000000000000") * (MAX_EMPTY_BLOCKS + 50)
-    t = time.time()
     with pytest.raises(RarDataError, match="table blocks"):
         b"".join(Rar4().member(reader(data), 10, 1 << 22, False))
     assert len(made) == 1
-    assert time.time() - t < 10
 
 
 def test_rar4_ppmd_arena_size_changes_are_limited():
@@ -348,7 +346,7 @@ def test_rar5_pending_filters_are_limited():
 
 # -- encrypted members (rar.py) ----------------------------------------------------------------------------------
 
-def test_encrypted_reader_is_linear_and_chunked():
+def test_encrypted_reader_is_linear_and_chunked(monkeypatch):
     """rar-04: each read once copied the rest of a whole decrypted segment (quadratic: 4 MiB in 90 s)."""
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -368,17 +366,19 @@ def test_encrypted_reader_is_linear_and_chunked():
     fs._rar5 = lambda password, salt, count: (key, None, None)
     m = Member(stored="x", kind="file", size=n, ref=0,
                info={"_segments": [(0, n + 3)], "encrypted": True, "_crypt5": {"salt": b"s" * 16, "count": 15, "iv": iv}})
+    # what is copied of the decrypted pieces is counted, not the seconds: each byte once, not the rest of a piece for
+    # each of 131,000 reads. The chunks alone passed with that copy back, now that a piece is a megabyte at most
+    opened, decrypt = [], crypto.cbc_decrypt
+    monkeypatch.setattr(crypto, "cbc_decrypt", lambda *a: opened.append(Bytes(decrypt(*a), times=2)) or opened[-1])
     read = fs._reader(m, "pw")
     out = []
-    t = time.time()
     while True:   # what the RAR 5 decoder does for tiny blocks
         head = read(2)
         if not head:
             break
         out += [head, read(1), read(13)]
     assert b"".join(out) == plain
-    assert max(reads) <= DECRYPT_CHUNK
-    assert time.time() - t < 10
+    assert max(reads) <= DECRYPT_CHUNK and sum(piece.gone_over for piece in opened) >= n - len(opened) * 16
 
 
 def rar5_encrypted_archive(salts: list[bytes], count: int) -> bytes:

@@ -266,6 +266,7 @@ def test_a_step_that_stops_writing_is_ended_with_everything_it_started(tmp_path,
               f"open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
               "print('one line', flush=True)\n"
               "time.sleep(120)\n")
+    # a clock: real processes are ended by a real silence timeout; 30 s is wide of the few it takes
     began = time.monotonic()
     result = ci.step([sys.executable, "-c", script], tmp_path / "log.txt", stall=1.5)
     assert time.monotonic() - began < 30

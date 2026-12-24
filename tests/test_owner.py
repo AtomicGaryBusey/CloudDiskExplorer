@@ -526,3 +526,64 @@ def test_owner_says_that_cross_linked_files_share(env, tmp_path, capsys):
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert len(rows) == 2 and "/TWIN.DAT" in {r["path"] for r in rows}
     assert all("shared: this byte is in the data of more than one live entry" in r["note"] for r in rows), rows
+
+
+@pytest.mark.parametrize("name", ["exfat.img.gz", "ntfs-tricks.img.gz", "ext4-metabg.img.gz"])
+def test_no_table_is_kept_from_a_source_that_stopped_answering(env, tmp_path, monkeypatch, name):
+    """A cloud source that stops answering while the table is built: files whose places could not be read were left out,
+    the table was saved as whole, and every later answer said that their bytes are no file's. Nothing is saved now, the
+    error says so, a deleted file's holder is "not known", and the next build is whole."""
+    from cdexp import blob
+
+    image = _image(tmp_path, name)
+    session = _session(image)
+    try:
+        whole = owner.build(session.volume, session.index)
+        db = sqlite3.connect(whole)
+        extents = db.execute("SELECT * FROM extents ORDER BY start, entry, file_offset").fetchall()
+        db.close()
+        whole.unlink()
+    finally:
+        session.close()
+    session = _session(image)
+    try:
+        real = type(session.disk).read
+        with monkeypatch.context() as patch:
+            def read(self, n=-1):
+                raise blob.RemoteError("HTTP 503 from the disk's source")
+            patch.setattr(type(session.disk), "read", read)
+            with pytest.raises(owner.NotBuilt, match="did not answer after .* run it again"):
+                owner.build(session.volume, session.index)
+            row = {"path": "/x", "size": 10}
+            if session.volume.fs_type == "exfat":
+                assert cli._held_now(session, row, 624) == cli.HOLDER_UNKNOWN
+        assert type(session.disk).read is real
+        assert not whole.exists() and owner.ready(session.index) is None
+        assert not [p for p in whole.parent.iterdir() if ".partial" in p.name]
+        db = sqlite3.connect(owner.build(session.volume, session.index))
+        assert db.execute("SELECT * FROM extents ORDER BY start, entry, file_offset").fetchall() == extents and extents
+        db.close()
+    finally:
+        session.close()
+
+
+def test_a_damaged_record_still_costs_only_itself(env, tmp_path, monkeypatch):
+    """A bad sector is no source that stopped answering: the table is built and kept, and the file counted as unknown."""
+    import errno
+
+    session = _session(_image(tmp_path, "exfat.img.gz"))
+    try:
+        real = owner._other_runs
+
+        def runs(volume, row, seen):
+            if row["path"] == "/frag-a.bin":
+                raise OSError(errno.EIO, "Input/output error")
+            return real(volume, row, seen)
+        monkeypatch.setattr(owner, "_other_runs", runs)
+        table = owner.build(session.volume, session.index)
+        assert owner.ready(session.index) == table
+        db = sqlite3.connect(table)
+        assert int(dict(db.execute("SELECT key, value FROM meta"))["unknown"]) >= 1
+        db.close()
+    finally:
+        session.close()

@@ -26,7 +26,7 @@ from .blob import RemoteError, redact, scrub
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem, encryption_of,
                    find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, open_index, other_kind
+from .index import build_index, open_index, other_kind, recorded_problems
 
 APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
@@ -1358,13 +1358,10 @@ class Session:
 
     @property
     def index_path(self) -> Path:
-        if self.disk.cache_path is not None:
-            base = self.disk.cache_path
-        else:
-            key = hashlib.sha256((_local_identity(self.source) + _chain_identity(self.disk)).encode())
-            base = CACHE / f"local-{key.hexdigest()[:24]}"
-            base.mkdir(parents=True, exist_ok=True)
-        return base / index_file_name(self.volume.label)
+        path = _index_path(self.source, self.disk, self.volume.label)
+        if self.disk.cache_path is None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     @property
     def index(self):
@@ -2534,6 +2531,36 @@ def _place_at(text: str) -> str:
     return text
 
 
+MAX_PROBLEMS_SHOWN = 20             # of an index's problems, in `info` and the API's volume list
+
+
+def _index_path(source, disk, label: str) -> Path:
+    """Where the index of the volume `label` is kept, if there is one; no folder is made."""
+    base = disk.cache_path
+    if base is None:
+        key = hashlib.sha256((_local_identity(source) + _chain_identity(disk)).encode())
+        base = CACHE / f"local-{key.hexdigest()[:24]}"
+    return base / index_file_name(label)
+
+
+def problem_lines(problems: list[str]) -> list[str]:
+    """An index's problems as `info` lists them: the first MAX_PROBLEMS_SHOWN, and how many more there are."""
+    lines = [f"note: {_printable(problem)}" for problem in problems[:MAX_PROBLEMS_SHOWN]]
+    if len(problems) > MAX_PROBLEMS_SHOWN:
+        lines.append(f"and {len(problems) - MAX_PROBLEMS_SHOWN} more notes (`cdexp index` prints them all)")
+    return lines
+
+
+def _say_problems(session) -> None:
+    """One line on stderr when the index has problems, never the problems themselves: a listing read without them
+    can be taken for all the volume held, as the system that wrote it would show it."""
+    count = len(session.index.problems())
+    if count:
+        log(f"note: volume {_printable(session.volume.label)}: {count} problem{'s' if count > 1 else ''} noted when it "
+            f"was indexed, which can bear on what is listed or copied: `cdexp info {_describe(session.disk_name)}` "
+            f"gives {'them' if count > 1 else 'it'}")
+
+
 def cmd_info(args):
     session = Session(args, need_volume=False)
     disk = session.disk
@@ -2615,6 +2642,8 @@ def cmd_info(args):
             kind = f"refs {vol.fs.version}"
             where += f"  ({vol.fs.describe()})"
         _out(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
+        for line in problem_lines(recorded_problems(_index_path(session.source, disk, vol.label), vol)):
+            _out(f"      {line}")
     # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:
         try:
@@ -2676,6 +2705,7 @@ def _listed_time(row, key: str, fs_type, zone, mode: str, mac_volume: bool = Fal
 def cmd_ls(args):
     session = Session(args)
     entry = session.entry(args.path)
+    _say_problems(session)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
     slack_note = None
     if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type in SLACK_FS:
@@ -2841,9 +2871,13 @@ def exfat_empty_note(session, entry) -> str | None:
         else f", and the next {size - 32} bytes are zeros"))
 
 
+HOLDER_UNKNOWN = "not known: the disk's source did not answer while the files' locations were read; run it again"
+
+
 def _held_now(session, row, cluster, table=None) -> str | None:
     """FAT and exFAT: the live files whose data is in a deleted entry's clusters now (its first cluster and size, as
-    owner.py places it), or None. `table` is owner.build's, when the caller asks for many (built here otherwise)."""
+    owner.py places it), or None; HOLDER_UNKNOWN when that could not be read. `table` is owner.build's, when the caller
+    asks for many (built here otherwise)."""
     from . import owner
 
     if not isinstance(cluster, int) or cluster < 2:
@@ -2856,6 +2890,8 @@ def _held_now(session, row, cluster, table=None) -> str | None:
         table = table if table is not None else owner.build(session.volume, session.index, log)
         end = start + max(1, -(-(row["size"] or 0) // unit)) * unit
         found, more = owner.overlapping(session.index, table, start, end)
+    except owner.NotBuilt:
+        return HOLDER_UNKNOWN
     except Exception:
         return None
     live = []
@@ -2894,6 +2930,8 @@ def reused_note(session, row) -> str | None:
     if "in use again" not in str(state.get("contents") or ""):
         return None
     held = _held_now(session, row, state.get("cluster"))
+    if held == HOLDER_UNKNOWN:
+        return f"its clusters are in use again, by which file is {held}"
     return (f"its clusters are held now by {held}" if held else
             "its clusters are in use again by data no indexed file holds (an orphaned directory's file, or metadata)")
 
@@ -3419,6 +3457,7 @@ def cmd_find(args):
     if times and session.volume.fs_type in ("fat", "exfat"):
         log("note: FAT times (and exFAT times recorded without an offset) are the writer's local time, compared here "
             "as if UTC")
+    _say_problems(session)
     keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
@@ -5234,7 +5273,10 @@ def cmd_reg(args):
     except registry.HiveError as exc:
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:
-        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(args.key)}")
+        parts = getattr(args, "segments", None) or registry.path_parts(args.key or "")
+        lost = registry.lost_beside(hive, parts)
+        raise SystemExit(f"{_printable(args.hive)}: no key {_printable(chr(92).join(parts))}"
+                         + (f" ({_printable(lost)})" if lost else ""))
     replayed.notes[:0] = log_notes
     if used:
         replayed.notes.append("logs read: " + "; ".join(f"{_printable(u['path'])} (ref {u['ref']}"
@@ -5267,7 +5309,12 @@ def cmd_reg(args):
         for value in key["values"]:
             data = value.get("data", value.get("error"))
             shown = _printable(json.dumps(data, ensure_ascii=False) if not isinstance(data, str) else data)
-            print(f"  {value['type']:<14} {_printable(value['name'] or '(default)')} = {shown[:400]}"
+            named = not value.get("default") and value["name"].lower() == "(default)"
+            print(f"  {value['type']:<14} {_printable(value['name'])} = {shown[:400]}"
+                  + (f" ... ({len(shown)} characters; --json has all)" if len(shown) > 400 else "")
+                  + ("  (a value of that name, not the key's default)" if named else "")
+                  + (f"  ({'; '.join(filter(None, (_printable(value.get('note') or ''), 'data_hex' in value and '--json has the bytes')))})"
+                     if "note" in value or "data_hex" in value else "")
                   + (f"  (Java name: {_printable(value['java_name'])})" if "java_name" in value else "")
                   + (f"  (Java value: {_printable(value['java_data'])[:400]})" if "java_data" in value else "")
                   + ("  (case duplicate)" if value.get("case_duplicate") else ""))
@@ -5573,8 +5620,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if private.keeps_access_lists(files.io_path(out_dir)) is False:
         log(f"warning: {_printable(str(out_dir))} is on a volume without access lists (FAT or exFAT?): the exported "
             "files are readable by every user of this computer")
+    _say_problems(session)
     manifest_path = out_dir / "cdexp-manifest.csv"
-    manifest, write_row = files.open_manifest(manifest_path)
+    manifest, write_row = files.open_manifest(manifest_path, problems=session.index.problems())
 
     source = redact(session.source) if session.source.startswith("http") else session.source
     total = 0
@@ -8197,7 +8245,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "first bytes of every file there")
     p.add_argument("--recovered", action="store_true",
                    help="also read the documents the volume's recovery finds from their data runs: fat-orphans on "
-                        "FAT and exFAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
+                        "FAT, udf-history on UDF, ext-deleted on ext (a PATH keeps those under it)")
     p.add_argument("--preview", type=int, metavar="N",
                    help="characters of each document's text in text_preview (default 300, at most 65536)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
