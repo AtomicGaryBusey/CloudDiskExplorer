@@ -181,14 +181,15 @@ Commit `4c15fc47086978e1d5bd8a77b2b94e74d2257baa`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 7,377 passed, 0 failed, 0 errors, 118 skipped, 0 ResourceWarnings | 15 reports, all met or partly met | 894 of 894 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 75 min |
 | Windows 11 x64, Azure VM (a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 7,386 passed, 0 failed, 0 errors, 109 skipped (96 in `stable-20261223c`'s run; the new ones need `mkfs` tools or a Unix shell), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261223c`'s | 894 of 894 | 3.11.18, 3.12.10, 3.13.14 and 3.14.6: 190 passed each; both installs passed | 105 min |
-| Linux ARM64 | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run --jobs 3` | 7,425 passed, 0 failed, 0 errors, 70 skipped (16 more than `stable-20261223c`'s run, all for Windows only), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261223c`'s | 894 of 894 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; both installs passed | 44 min |
 | Windows 11 ARM64 | 2 | (pending) | | | | | |
 
 Not verified: 12 cases that compare cdexp with FAT and NTFS volumes made by Linux's `mkfs` have not run on Windows. The cloud
 commands were not run against live accounts for this build.
 
 The MCP server's build for it is `aad2d21f` (`mcp-stable-20261224`, tag object `3513c331`), whose suite passed against it on macOS
-(10,157 passed, 78 skipped, 0 failed) and Windows x64 (10,139 passed, 96 skipped, 0 failed). Its session compared the rows of 25
+(10,157 passed, 78 skipped, 0 failed), Windows x64 (10,139 passed, 96 skipped, 0 failed) and Linux ARM64 (10,151 passed, 84
+skipped, 0 failed). Its session compared the rows of 25
 commands with `stable-20261223c`'s on a Windows 10 and a Linux case: 18 are the same, and the other 7 differ by changes named in
 CHANGELOG.md.
 
@@ -198,6 +199,9 @@ missing, 0 warnings), and the server names both commits. To go back, on every ma
 
 **Deployed** the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server
 names both commits, and a test export matched its hash.
+
+**Deployed** the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok), where a test volume's `0@replayed` listed the files that
+only its journal has, and the image's SHA-256 was the same before and after.
 
 ### stable-20261223c: a5077c8c (named 2026-12-23, tag object `1591b684`)
 
