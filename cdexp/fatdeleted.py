@@ -29,6 +29,8 @@ import struct
 from datetime import datetime
 
 from . import bounded
+from .damaged import around
+from .unread import damage
 
 DELETED = 0xE5
 ATTR_LONG_NAME = 0x0F
@@ -48,6 +50,7 @@ AMBIGUOUS = "first cluster ambiguous"   # FAT32 with the high 16 bits cleared: s
 OUTSIDE = "first cluster outside the data area"
 EMPTY = "empty"
 UNPLACED = "cannot be placed: its directory fits no known geometry"   # see foreign_dot
+NOT_KNOWN = "not known: the FAT or the clusters it would be told by cannot be read"
 MAX_UNPLACED = 4096          # directories of unknown geometry listed; more are counted, not listed
 
 
@@ -70,6 +73,91 @@ def _short_text(name11: bytes, nt_res: int) -> str:
     base = name11[:8].decode("cp437", "replace").rstrip(" ")
     ext = name11[8:11].decode("cp437", "replace").rstrip(" ")
     return cased_short_name(base + ("." + ext if ext else ""), nt_res)
+
+
+def _known(ask, otherwise):
+    """ask()'s answer, or `otherwise` where damage keeps it from being known: it must not cost the folder it is asked
+    for. A source that does not answer is raised."""
+    try:
+        return ask()
+    except OSError as exc:
+        if damage(exc) is None:
+            raise
+        return otherwise
+
+
+# -- folders -------------------------------------------------------------------------------------
+
+SECTOR = 512
+MAX_FOLDER = 64 << 20       # bytes of a live folder read: FAT's own limit is 2 MiB, a crafted one's is not
+NO_ENTRY = b"\xe5" + b" " * 10 + bytes([ATTR_VOLUME_ID]) + bytes(20)     # a slot that readers of either kind pass over
+
+
+def _broken(slot: bytes) -> bool:
+    """Whether a slot that is in use holds what no writer puts in one."""
+    if slot[0] in (0, DELETED):
+        return False
+    if slot[11] == ATTR_LONG_NAME:
+        return not 1 <= slot[0] & 0x3F <= 20 or bool(slot[26] or slot[27])
+    return bool(slot[11] & 0xC0) or any(b < 0x20 for b in slot[1:11]) or slot[0] < 0x20 and slot[0] != 0x05
+
+
+def folder_bytes(stream, is_root: bool) -> tuple[bytes, list[str]]:
+    """(a live folder's bytes, what is damaged in them). A part that cannot be read holds slots readers pass over; so
+    does a whole sector of zeros with entries after it, where the folder would end for a reader (and for Windows)."""
+    size = min(stream.size, MAX_FOLDER)
+    data, bad = around(stream, 0, size)
+    data, said = bytearray(data[:len(data) // 32 * 32]), []
+    if stream.size > size:
+        said.append(f"only its first {MAX_FOLDER >> 20} MiB are read")
+    for start, end in bad:
+        data[start:end] = NO_ENTRY * ((end - start) // 32)
+    if bad:
+        said.append(f"{sum(end - start for start, end in bad)} bytes at byte {bad[0][0]} of it cannot be read"
+                    + (f" (and {len(bad) - 1} more places)" if len(bad) > 1 else ""))
+    if len(data) >= 64 and not is_root and not (bad and bad[0][0] == 0) and data[:11] != b".          ":
+        said.append('it does not begin with the "." entry every folder has')
+    at = broken = 0
+    while at < len(data) and (data[at] or _resumes(data, at, bool(broken))):
+        if not data[at]:
+            after = _resumes(data, at, bool(broken))
+            said.append(f"bytes {at} to {after} of it are zeros or hold an end mark, and entries follow: what is after "
+                        f"them is listed, though Windows stops there")
+            data[at:after] = NO_ENTRY * ((after - at) // 32)
+            at = after
+            continue
+        broken += _broken(data[at:at + 32])
+        at += 32
+    if broken:
+        said.append(f"{broken} of its 32-byte entries hold what no entry does: what was there is lost, and names listed "
+                    f"from them are not to be trusted")
+    return bytes(data), said
+
+
+def _resumes(data: bytearray, end: int, broken: bool) -> int | None:
+    """Where the entries go on after an end mark that is damage: a whole sector of zeros, or a mark among broken
+    entries, with a sector after it that begins with an entry. A folder that ends has nothing, or what its clusters
+    held before, after the mark in the same sector."""
+    sector = end - end % SECTOR
+    broken = broken or any(_broken(bytes(data[at:at + 32])) for at in range(end + 32, min(sector + SECTOR, len(data)), 32))
+    if not broken and (end % SECTOR or any(data[sector:sector + SECTOR])):
+        return None
+    for at in range(sector + SECTOR, len(data) - 31, SECTOR):
+        if data[at]:
+            slot = bytes(data[at:at + 32])
+            return at if _plausible(slot) and not _broken(slot) else None
+    return None
+
+
+def clusters_in_use(fs, root: int | None) -> int:
+    """How many of the volume's first 65,536 clusters its FAT says are in use, the root folder's own left out. Bad ones
+    are not in use."""
+    end = min(65536, fs.data_stream.size // fs.cluster_size + 2)
+    from .fatfix import folder_runs
+
+    own = {start + 2 + n for start, count in _known(lambda: folder_runs(fs, root)[0], []) if root
+           for n in range(min(count, end))} if root else set()
+    return sum(1 for c in range(2, end) if c not in own and fs.fat.usable(_known(lambda c=c: fs.fat.get(c), 0)))
 
 
 # -- clusters ------------------------------------------------------------------------------------
@@ -95,9 +183,8 @@ def run_is_free(fs, start: int, count: int) -> bool:
     bits = getattr(fs.fat, "bits_per_entry", 0)
     if bits in (16, 32):       # one read of that part of the FAT
         width = bits // 8
-        fs.fh.seek((fs.bpb.BPB_RsvdSecCnt + getattr(fs, "cdexp_active_fat", 0) * fs.fat_size) * fs.sector_size
-                   + start * width)       # the FAT kept current (fatfix): the first unless mirroring is off
-        raw = fs.fh.read(count * width)
+        fs.fat.fh.seek(start * width)       # the FAT kept current (fatfix): the first unless mirroring is off
+        raw = fs.fat.fh.read(count * width)
         if len(raw) < count * width:
             return False
         if bits == 16:
@@ -105,6 +192,8 @@ def run_is_free(fs, start: int, count: int) -> bool:
         return not any(value & 0x0FFFFFFF for value in struct.unpack(f"<{count}I", raw))
     try:
         return all(fs.fat.get(c) == 0 for c in range(start, start + count))
+    except OSError:
+        raise
     except Exception:
         return False
 
@@ -215,11 +304,11 @@ class Deleted:
         if not placed:
             pass
         elif self.is_directory() and self.cluster is None:     # its "." entry has the high 16 bits too
-            found = [c for c in self.candidates if _dot_names(fs, c)]
+            found = [c for c in self.candidates if _known(lambda: _dot_names(fs, c), False)]
             if len(found) == 1:
                 self.cluster, self.cluster_from = found[0], "its own \".\" entry, which keeps all 32 bits"
         elif self.cluster is None and size:
-            self.cluster, self.cluster_from = narrowed(fs, self.candidates, size)
+            self.cluster, self.cluster_from = _known(lambda: narrowed(fs, self.candidates, size), (None, None))
         crt_tenth, crt_time, crt_date, acc_date = struct.unpack_from("<BHHH", slot, 13)
         wrt_time, wrt_date = struct.unpack_from("<HH", slot, 22)
 
@@ -253,7 +342,7 @@ class Deleted:
             return "directory"
         if self.cluster is not None and len(self.candidates) > 1:     # inferred (narrowed) in __init__
             return READABLE
-        return contents_state(self.fs, self.candidates, self._size)
+        return _known(lambda: contents_state(self.fs, self.candidates, self._size), NOT_KNOWN)
 
     def recovery(self) -> dict:
         """How far to trust this entry: kept beside the index row (its JSON column), shown by stat and the GUI."""
@@ -276,6 +365,9 @@ class Deleted:
     def claim(self, claims: Claims, path: str, contents: str) -> None:
         """Add the clusters this entry says were its own, where they are free now: a file's run as it is read, the
         first cluster of one that is not read, or a folder's, where its "." entry still is."""
+        _known(lambda: self._claim(claims, path, contents), None)
+
+    def _claim(self, claims: Claims, path: str, contents: str) -> None:
         if not self.placed or self.cluster is None or not 2 <= self.cluster < data_clusters(self.fs):
             return          # (not placed: its cluster number means nothing on this volume)
         if self.is_directory():

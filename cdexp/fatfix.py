@@ -22,6 +22,14 @@ other letters the two can differ, and Windows is followed.
 
 from __future__ import annotations
 
+import errno
+
+from dissect.util.stream import RangeStream
+
+from . import seeking
+from .damaged import around, exact
+from .unread import damage
+
 _patched = False
 
 CASE_LOWER_BASE, CASE_LOWER_EXT = 0x08, 0x10
@@ -44,6 +52,74 @@ def cased_short_name(short_name: str, nt_res: int) -> str:
     return base + dot + ext
 
 
+class FatTable:
+    """A FAT, read from the second where a sector of the first cannot be read: `used` gets ("byte", where) of each."""
+
+    def __init__(self, first, second, used: set):
+        self.first, self.second, self.used, self.pos, self.size = first, second, used, 0, first.size
+
+    def tell(self) -> int:
+        return self.pos
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
+        return self.pos
+
+    def read(self, n: int = -1) -> bytes:
+        at = self.pos
+        n = max(0, self.size - at) if n is None or n < 0 else n
+        try:
+            self.first.seek(at)
+            data = self.first.read(n)
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            data = self._around(at, n)
+        self.pos = at + len(data)
+        return data
+
+    def _around(self, at: int, n: int) -> bytes:
+        data, bad = around(self.first, at, n)
+        out = bytearray(data)
+        for start, end in bad:
+            if self.second is None:
+                exact(self.first, start, end - start)       # the error, for the caller
+                raise OSError(errno.EIO, "a sector of the FAT cannot be read")
+            out[start - at:end - at] = exact(self.second, start, end - start)
+            self.used.add(("byte", start))
+        return bytes(out)
+
+
+def folder_runs(fs, cluster: int) -> tuple[list[tuple[int, int]], str | None]:
+    """((cluster - 2, count) of a folder's clusters, why there may be more): a chain that breaks gives the clusters
+    before the break and the one whose entry is broken, which is still the folder's."""
+    from dissect.fat.exceptions import Error
+
+    clusters, why = [], None
+    try:
+        for at in fs.fat.chain(cluster):
+            clusters.append(at)
+    except (Error, OSError, ValueError) as exc:
+        if isinstance(exc, OSError) and damage(exc) is None:
+            raise
+        last = cluster
+        if clusters:
+            last = fs.fat.link(clusters[-1])
+        if not 2 <= last < fs.data_stream.size // fs.cluster_size + 2 or last in clusters[-1:]:
+            if not clusters:
+                raise
+        elif last not in set(clusters):
+            clusters.append(last)
+        why = f"its cluster chain breaks after {len(clusters)} cluster(s) ({exc or type(exc).__name__})"
+    runs: list[list[int]] = []
+    for at in clusters:
+        if runs and runs[-1][0] + runs[-1][1] == at - 2:
+            runs[-1][1] += 1
+        else:
+            runs.append([at - 2, 1])
+    return [(start, count) for start, count in runs], why
+
+
 def patch() -> None:
     global _patched
     if _patched:
@@ -52,6 +128,33 @@ def patch() -> None:
 
     class FatChainError(exceptions.Error):
         pass
+
+    def usable(self, value: int) -> bool:
+        """Whether a FAT entry leads to a cluster or ends a chain."""
+        bits = self.bits_per_entry
+        return (fat.DATA_CLUSTER_MIN <= value <= fat.mask(fat.DATA_CLUSTER_MAX, bits) and value < self.entry_count
+                or fat.mask(fat.END_OF_CLUSTER_MIN, bits) <= value <= fat.mask(fat.END_OF_CLUSTER_MAX, bits)
+                or bits == 12 and value == fat.FAT12_EOC)
+
+    def link(self, cluster: int) -> int:
+        """The entry of a cluster that is in use: the second FAT's where this one's leads nowhere (free, bad, or no
+        cluster's number), as a chain has no such entry. Which were taken from there is counted."""
+        value = self.get(cluster)
+        second = getattr(self, "cdexp_second", None)
+        if second is None or usable(self, value):
+            return value
+        try:
+            other = second.get(cluster)
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            return value
+        if not usable(self, other):
+            return value
+        self.cdexp_from_second.add(cluster)
+        return other
+
+    fat.FAT.link, fat.FAT.usable = link, usable
 
     def chain(self, cluster: int):
         bits = self.bits_per_entry
@@ -62,7 +165,7 @@ def patch() -> None:
         start = cluster
         tortoise, power, lam, steps = cluster, 1, 0, 0
         while True:
-            value = self.get(cluster)
+            value = self.link(cluster)
             if fat.DATA_CLUSTER_MIN <= value <= data_max:
                 yield cluster
             if bits == 12 and value == fat.FAT12_EOC:
@@ -98,13 +201,27 @@ def patch() -> None:
         flags = int(getattr(self.bpb_ext, "BPB_ExtFlags", 0))
         active = flags & 0x0F
         if flags & 0x80 and 0 < active < (self.bpb.BPB_NumFATs or 1):
-            from dissect.util.stream import RangeStream
-
             start = (self.bpb.BPB_RsvdSecCnt + active * self.fat_size) * self.sector_size
             self.fat = fat.FAT(RangeStream(fh, start, self.fat_size * self.sector_size), self.type)
             self.cdexp_active_fat = active
 
     fat.FATFS.__init__ = fs_init
+
+    original_whole = fat.FATFS.__init__
+
+    def fs_init_whole(self, fh, *args, **kwargs):
+        original_whole(self, fh, *args, **kwargs)
+        start = self.bpb.BPB_RsvdSecCnt * self.sector_size
+        size = self.fat_size * self.sector_size
+        mirrored = not (self.type == fat.Fattype.FAT32 and int(getattr(self.bpb_ext, "BPB_ExtFlags", 0)) & 0x80)
+        second = None
+        if mirrored and self.bpb.BPB_NumFATs >= 2:
+            second = RangeStream(fh, start + size, size)
+            self.fat.cdexp_second = fat.FAT(FatTable(second, None, set()), self.type)
+        self.fat.cdexp_from_second = set()          # clusters whose entry was taken from the second FAT
+        self.fat.fh = FatTable(self.fat.fh, second, self.fat.cdexp_from_second)
+
+    fat.FATFS.__init__ = fs_init_whole
 
     original_init = fat.DirectoryEntry.__init__
 

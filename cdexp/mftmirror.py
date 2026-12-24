@@ -136,7 +136,6 @@ def open_by_copy(fh, found: tuple[int, bytes]):
         raise ValueError("no $MFT record where the copy says it is")
     fs, mirrored = open_ntfs(view)
     view.patches = []
-    fh.cdexp_boot = found
     return fs, mirrored
 
 

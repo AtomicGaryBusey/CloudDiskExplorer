@@ -1136,6 +1136,23 @@ How the index is built depends on the filesystem:
 | ReFS | ReFS 3.x: the root page of every directory's table (listed in the object table) in one batch of parallel requests, then their child pages level by level (when contiguous). ReFS 1.x: none | Cloud Disk Explorer's own reader (`cdexp/refs`) | Yes: entries still in the directory pages' node slack (see [index-slack on ReFS](#index-slack-on-refs)) |
 | Archives; Amiga and Commodore disks | None (the archive's file list is read when it is opened) | Cloud Disk Explorer's own readers (`cdexp/archive`) | Commodore disks only: scratched files |
 
+#### Damaged FAT and exFAT volumes
+
+A damaged part of a FAT or exFAT volume costs what lies in it, and the build says what that was:
+
+- **Boot sector.** When nothing else is recognised, a FAT32 volume opens by the copy in its sector 6, and an exFAT volume
+  by the copy that starts at its sector 12 when that copy's checksum is right. The volume's description says so. FAT12 and
+  FAT16 keep no copy.
+- **FAT.** Where a sector of the first FAT cannot be read, or an entry in it leads nowhere, the second FAT's entry is
+  used. The build counts these. This is not done on FAT32 when mirroring is off. exFAT has one FAT.
+- **Folders.** What is in the damaged part is lost and the rest is listed, also after a sector of zeros, where Windows stops.
+  A folder whose cluster chain breaks is listed up to the break. `ls` and the build's warning give the reason, with "in
+  part".
+- **exFAT checksums.** A live entry set whose checksum is wrong is listed, and its folder's note counts it.
+
+A sector of zeros at the end of a folder looks the same as a folder that ends there, so its loss is not said.
+[`check-volume`](#check-volume) can show it: the clusters of the lost files belong to no file.
+
 #### Deleted FAT entries
 
 Deleting a file on FAT overwrites the first byte of its directory entries with 0xE5 and frees its clusters in the

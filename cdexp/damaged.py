@@ -9,6 +9,8 @@ A source that does not answer (blob.RemoteError, a network's errors) is not dama
 
 from __future__ import annotations
 
+from dissect.util.stream import RangeStream
+
 from .unread import SECTOR, damage
 
 MAX_FAILED = 1 << 16        # reads that failed, of one `around`: past it a piece that fails is given up whole
@@ -17,6 +19,8 @@ MAX_FAILED = 1 << 16        # reads that failed, of one `around`: past it a piec
 def exact(stream, at: int, size: int) -> bytes:
     """`size` bytes of `stream` at `at`, asking its source for those alone: dissect's streams read whole clusters, so
     that one bad sector took the records beside it."""
+    if type(stream) is RangeStream:             # which reads 8 KiB at a time
+        return exact(stream._fh, stream.offset + at, min(size, stream.size - at) if stream.size is not None else size)
     if not (hasattr(stream, "runlist") and hasattr(stream, "_fh")):
         stream.seek(at)
         return stream.read(size)
@@ -29,8 +33,7 @@ def exact(stream, at: int, size: int) -> bytes:
             if block is None:
                 out.append(bytes(high - low))
             else:
-                stream._fh.seek(block * unit + low - start)
-                out.append(stream._fh.read(high - low))
+                out.append(exact(stream._fh, block * unit + low - start, high - low))
                 if len(out[-1]) < high - low:
                     break                       # the image ends here: nothing after it is in its place
         start = stop

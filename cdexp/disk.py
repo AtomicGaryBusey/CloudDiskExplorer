@@ -407,51 +407,61 @@ def _detect(fh, seen: Soft, tree: str | None):
     if known:
         fh.cdexp_unreadable = known
         return None, None
-    return _ntfs_by_copy(fh, seen)
+    return _by_boot_copy(fh, seen)
 
 
-def _ntfs_by_copy(fh, seen: Soft):
-    """An NTFS volume whose boot sector is damaged, by the copy of it at the volume's end. A volume that was formatted
-    again keeps the copy of the one before: only where nothing else is recognised, and said."""
-    from .mftmirror import backup_boot, open_by_copy
+def _by_boot_copy(fh, seen: Soft):
+    """A FAT32, exFAT or NTFS volume whose boot sector is damaged, by the copy of it these keep. A volume that was
+    formatted again can keep the copy of the one before: only where nothing else is recognised, and said. FAT32's and
+    exFAT's copies are among the first sectors, which each of the three writes anew: they are newer than one at the end."""
+    from . import bootcopy
 
     size = getattr(fh, "size", None)
-    found = backup_boot(fh, fh.seek(0, io.SEEK_END) if size is None else size)
-    if found is None or getattr(fh, "cdexp_unreadable", None) or _holds_other(seen):
-        return None, None
-    seen.seek(0)
-    head = seen.read(SECTOR_0)
-    why = ("cannot be read" if len(head) < SECTOR_0 else "is all zeros" if not any(head) else
-           "holds something else")
-    where = f"byte {found[0]}, {'just after the volume' if found[0] == size else 'the last sector of the volume'}"
-    try:
-        fs, fs.cdexp_mirrored = open_by_copy(fh, found)
-    except Exception as exc:
-        if unanswered(exc) is not None:
-            raise
-        fh.cdexp_note = (f"sector 0 {why}, and nothing is recognised; an NTFS boot sector's copy is at {where}, but no "
-                         f"NTFS volume opens by it: {exc or type(exc).__name__}")
-        return None, None
-    fh.cdexp_note = (f"sector 0 {why}: opened by the copy of the NTFS boot sector at {where}. Nothing else is recognised "
-                     f"here, but if the volume was formatted again, this is what it held before")
-    return "ntfs", fs
+    size = fh.seek(0, io.SEEK_END) if size is None else size
+    for kind, name, find, open_by in bootcopy.KINDS:
+        found = find(fh, size)
+        if found is None:
+            continue
+        if getattr(fh, "cdexp_unreadable", None) or _holds_other(seen, name):
+            return None, None
+        seen.seek(0)
+        head = seen.read(SECTOR_0)
+        why = ("cannot be read" if len(head) < SECTOR_0 else "is all zeros" if not any(head) else
+               "is damaged" if head[3:11] == found[1][3:11] else "holds something else")
+        where = f"byte {found[0]}" + (", just after the volume" if found[0] == size else
+                                      ", the last sector of the volume" if kind == "ntfs" else "")
+        try:
+            fs = open_by(fh, found)
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                raise
+            fh.cdexp_note = (f"sector 0 {why}, and nothing is recognised; an {name} boot sector's copy is at {where}, but "
+                             f"no {name} volume opens by it: {exc or type(exc).__name__}").replace("an FAT32", "a FAT32")
+            continue
+        fh.cdexp_note = (f"sector 0 {why}: opened by the copy of the {name} boot sector at {where}. Nothing else is "
+                         f"recognised here, but if the volume was formatted again, this is what it held before")
+        fh.cdexp_boot = found
+        return kind, fs
+    return None, None
 
 
 SECTOR_0 = 512
 
 
-def _holds_other(seen: Soft) -> bool:
+def _holds_other(seen: Soft, name: str) -> bool:
     """Whether a volume no file system reader opened is something else that is known: encrypted, a container, an array's
-    member, a disc, swap, or a file system too damaged to open."""
+    member, a disc, swap, or a file system too damaged to open, other than `name`, whose own boot sector may be there in
+    part."""
     from . import lvmvg, mdraid, spaces
     from .apple import is_apfs_container
     from .archive.tail import _signature
     from .optical import trees
     from .zfs.volume import looks_like_zfs
 
+    left = _signature(seen)
     return bool(detect_encryption(seen) or is_apfs_container(seen) or looks_like_zfs(seen) or spaces.is_member(seen)
                 or mdraid.is_md(seen) or mdraid.is_ddf(seen) or _is_lvm_pv(seen) or lvmvg.is_pv(seen)
-                or describe_swap(seen) or trees(seen) or _signature(seen))
+                or describe_swap(seen) or trees(seen) or left and not left.startswith(f"{name}, "))
 
 
 # File systems recognised by their superblock's magic number but not read: named, so a volume is not just blank.
@@ -769,7 +779,7 @@ def _whole_disk_use(found: list) -> str | None:
         return "a pool, a container or an array's member"
     kind = detect_filesystem(whole.fh)[0]
     if getattr(whole.fh, "cdexp_boot", None) is not None:
-        kind = None         # an NTFS volume by its boot sector's copy alone: older than a GPT that is still whole
+        kind = None         # a volume by its boot sector's copy alone: older than a GPT that is still whole
     kind = kind or detect_encryption(whole.fh) or describe_swap(whole.fh)
     if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):
         return f"{kind or 'a file system'} on the whole disk"

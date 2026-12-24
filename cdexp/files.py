@@ -459,7 +459,7 @@ def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:
         else:
             runs.append([cluster - 2, 1])
         if i + 1 < needed:
-            cluster = fs.fat.get(cluster)
+            cluster = fs.fat.link(cluster)
     return [(start, count) for start, count in runs]
 
 
