@@ -128,10 +128,11 @@ def _time(data: bytes, ref) -> int | None:
     return (value - FILETIME_EPOCH) * 100 if 0 < value < 0x7FFFFFFFFFFFFFFF else None
 
 
-def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool, int]:
-    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each, and
-    the work it took). Each block walked costs its header and its data, so empty blocks are not free; the walk stops
-    when that reaches `limit`, or when the text has its `size`."""
+def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) -> tuple[bytes, bool, int, bool]:
+    """A message's text from its first block: (text, whether it came from freed blocks, which lose 4 bytes each, the
+    work it took, and whether it stops before its last block: a block it names is not there, or `limit`). Each block
+    walked costs its header and its data, so empty blocks are not free; the walk stops when that reaches `limit`, or
+    when the text has its `size`."""
     out, seen, at, freed = [], set(), start, None
     limit = 2 * mbox.MAX_MESSAGE if limit is None else limit
     wanted = min(size or mbox.MAX_MESSAGE, mbox.MAX_MESSAGE)
@@ -156,7 +157,21 @@ def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) 
         have += len(piece)
         at = _u32(data, at + 12)
     text = b"".join(out)
-    return (text[:size] if size else text), bool(freed), total
+    return (text[:size] if size else text), bool(freed), total, at != 0 and (not size or have < size)
+
+
+FREED = "its text is from freed blocks, which lose 4 bytes of each 512"
+END_LINES = 5       # a news article's recorded size counts the server's last line (".") and an empty one, not kept
+
+
+def _cut(text: bytes, size: int | None, broken: bool) -> str | None:
+    """Why a message's text is not all of it: the blocks stop early, or give less than the size its record has."""
+    of = f"{len(text)} of its {size}" if size else f"the first {len(text)}"
+    if broken:
+        return f"only {of} bytes are read: the block after them is not in the file any more, or was not reached"
+    if size and len(text) < size - END_LINES:
+        return f"only {of} bytes are in the file"
+    return None
 
 
 def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], list[str]]:
@@ -222,10 +237,10 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
         if work["budget"] <= 0:
             work["skipped"] += 1
             continue
-        text, _, cost = _chain(data, at, None, work["budget"])
+        text, _, cost, broken = _chain(data, at, None, work["budget"])
         work["budget"] -= cost
         if text:
-            row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies)
+            row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies, lost=_cut(text, None, broken))
             row.update(orphan=True, orphan_basis="no index record points to it", note="; ".join(filter(None, [
                 "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
             out.append(row)
@@ -258,10 +273,13 @@ def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: 
     if start and work["budget"] <= 0:
         work["skipped"] += 1
     elif start:
-        text, from_freed, cost = _chain(data, start, size, work["budget"])
+        text, from_freed, cost, broken = _chain(data, start, size, work["budget"])
         work["budget"] -= cost
         if text:
-            row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies)
+            lost = _cut(text, None if from_freed else size, broken)
+            row = mbox.message(b"From - dbx\n" + text, folder, props.get(0x00), at, bodies,
+                               lost="; ".join(filter(None, [lost, FREED if from_freed else None])) or None,
+                               everywhere=from_freed)
             if from_freed:
                 notes.append("its text is from freed blocks: 4 bytes are lost at the start of each 512")
     if row is None:

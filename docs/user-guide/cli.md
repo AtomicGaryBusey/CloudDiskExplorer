@@ -4675,8 +4675,26 @@ Message text that no record points to is listed too, `orphan` true. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
 its recipients from the recipient table, the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of
-`attachments`, `-` for one not hashed: larger than 256 MiB, or deleted or detached from the copy), and the body. A
-message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
+`attachments`, `-` for one not hashed: larger than 256 MiB, deleted or detached from the copy, or not readable whole),
+and the body.
+
+`cut_short` says what of a message is not whole in its store, and why; it is empty for a whole one. Where an attachment
+is cut, its size and SHA-256 are of what is there, not of the file that was sent: they stay, `attachments` says `cut
+short` (or `not whole`) after the size, and the hash will match nothing. A note, given first, counts these messages
+(`summary.cut_short`). What is looked at:
+
+- mbox, and a `.dbx` message's text: a message in parts that ends with no closing boundary. The part it ends in is cut;
+  the parts before it are whole. (A few programs leave that boundary out of a whole message.)
+- `.dbx`: a message whose blocks stop before the last one, or give less than the size in its index record; and one
+  rebuilt from freed blocks, which lose 4 bytes of each 512, so none of its attachments is whole.
+- `.pst`, `.ost`: an attachment of which libpff can read less than its recorded size (not hashed), and a body it cannot
+  read. A store shorter than its own header says is named in a note: libpff opens it and lists what it can, without a
+  word of the rest.
+
+A message in one part, in an mbox, has no end mark: one cut there cannot be told from a whole one. `mail` reads no
+loose `.eml` or `.msg` file.
+
+A message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
 or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In an mbox the message's
 own MIME structure narrows it: one that is not `multipart/mixed` has no part an attachment could have been in, so the note
 says that most likely none was attached (not for a message read in part, nor one with a uuencoded file in its text), and

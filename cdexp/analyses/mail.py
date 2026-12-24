@@ -132,7 +132,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "from_owner": None, "message_id": None, "filled_from_index": "every field (only in the index)",
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
                     "or from a part of these stores not read); its fields are the index's",
-            "body": None}
+            "body": None, "cut_short": None}
 
 
 def _mail_preview(text):
@@ -265,7 +265,7 @@ def run_mail(session, opts, log) -> Result:
     indexed: dict = {}          # Windows Search's messages on this volume, read once when a message is recovered
 
     def rows(result):
-        messages = 0
+        messages = cut_short = 0
         per_store: list[dict] = []  # the summary's stores: one line each (the MCP server's round r1205, item 9)
         outlook: dict = {}          # subject (casefolded) -> [(submitted, delivered)] of every Outlook message listed
         # Each store numbered, in this order (sorted, so the same run numbers them alike): per_store gives the number,
@@ -337,6 +337,7 @@ def run_mail(session, opts, log) -> Result:
                     "owner": owner})
             for m in items:
                 messages += 1
+                cut_short += bool(m.get("cut_short"))
                 kinds["news" if m.get("newsgroups") else "mail"] += 1
                 address = _mail_address(m) if owned else None
                 from_owner["unknown" if address is None else "yes" if address in owned else "no"] += 1
@@ -386,7 +387,8 @@ def run_mail(session, opts, log) -> Result:
                        "delivered": _ns_text(m.get("delivered")), "submitted": _ns_text(m.get("submitted")),
                        "created": _ns_text(m.get("created")), "modified": _ns_text(m.get("modified")),
                        "conversation_topic": m.get("conversation_topic"),
-                       "attachments": "; ".join(f"{a.get('name')} ({a.get('size')} bytes)" for a in attachments)
+                       "attachments": "; ".join(f"{a.get('name')} ({a.get('size')} bytes{', ' + a['cut'] if a.get('cut') else ''})"
+                                                for a in attachments)
                        or None, "attachment_count": None if m.get("attachments_unknown") else len(attachments),
                        # in the order of attachments; "-" for one not hashed (detached, deleted, or too large)
                        "attachment_sha256": "; ".join(a.get("sha256") or "-" for a in attachments) or None,
@@ -404,7 +406,7 @@ def run_mail(session, opts, log) -> Result:
                        "from_owner": None if not owned or (address := _mail_address(m)) is None
                        else address in owned,
                        "filled_from_index": ", ".join(m.get("filled_from_index") or ()) or None,
-                       "note": m.get("note"), "body": m.get("body")}
+                       "note": m.get("note"), "body": m.get("body"), "cut_short": m.get("cut_short")}
         # The folder the stores share, given once, each store named from it: Outlook Express keeps every folder of an
         # identity as a store of its own under one long path, which the note gave in full for each (the MCP server's
         # round r1217: 27 times on the Hacking Case). per_store and the rows keep the whole paths (a caller matches a
@@ -539,6 +541,10 @@ def run_mail(session, opts, log) -> Result:
                                     f"{cli._printable(owner)}, from {basis}"
                                     for (owner, basis), numbers in list(grouped.items())[:50]))
         result.notes.extend(problems)
+        if cut_short:
+            result.summary["cut_short"] = cut_short
+            result.notes.insert(0, f"{cut_short} message(s) cut short, not whole: the size, SHA-256 or body given is of "
+                                   f"what is there, not of the whole file or message (cut_short says of what, and why)")
         if not_read:      # evidence left out is said first, not as one note among many
             result.notes.insert(0, f"{len(not_read)} of {len(found)} mail store(s) not read: their messages are "
                                    f"missing from these results (the notes below name each store and why)"

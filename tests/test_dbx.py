@@ -151,7 +151,7 @@ def test_empty_blocks_are_charged_to_the_budget():
     blocks, n = 0x3000, 400
     chain = b"".join(struct.pack("<IIII", blocks + i * 16, dbx.BLOCK, 0, blocks + (i + 1) * 16 if i + 1 < n else 0)
                      for i in range(n))
-    text, freed, cost = dbx._chain(_file([(blocks, chain)]), blocks, None)
+    text, freed, cost, _ = dbx._chain(_file([(blocks, chain)]), blocks, None)
     assert text == b"" and cost == 16 * n
     assert dbx._chain(_file([(blocks, chain)]), blocks, None, limit=160)[2] <= 160 + 16
 

@@ -101,12 +101,32 @@ def mime_parts(msg, cut_short: bool) -> str:
     return "; ".join(kinds[:MAX_TYPES]) + more + (" (as far as parsed)" if cut_short else "")
 
 
+CUT = "cut short, not the whole file"
+
+
+def _cut_at(msg):
+    """(whether the message ends before its closing boundary, the part it ends in, or None between two parts), from what
+    Python's parser noted: followed down the last parts only, as a part another one follows was not cut there."""
+    node, cut = msg, False
+    while True:
+        defects = {type(d).__name__ for d in node.defects}
+        if "StartBoundaryNotFoundDefect" in defects:            # it ends before its first part
+            return True, None
+        if node.get_content_type() == "message/rfc822" or not node.is_multipart():
+            return cut, node if cut else None
+        if "CloseBoundaryNotFoundDefect" not in defects or not node.get_payload():
+            return cut, None
+        node, cut = node.get_payload()[-1], True
+
+
 UUENCODED = re.compile(r"^begin [0-7]{3} \S", re.MULTILINE)
 
 
-def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None) -> dict:
+def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None,
+            lost: str | None = None, everywhere: bool = False) -> dict:
     """One message's row, as mailstore.py makes them for Outlook. `raw` may be cut short (`size` is its whole
-    length): at most the "From " line and MAX_MESSAGE bytes after it are given."""
+    length): at most the "From " line and MAX_MESSAGE bytes after it are given. `lost`: why the store no longer has all
+    of the message, in words (dbx.py), which are missing at its end, or `everywhere` in it."""
     cut = raw.find(b"\n", 0, MAX_ENVELOPE)       # the "From " line: the envelope sender and the time it arrived
     head, rest = (raw[:cut], raw[cut + 1:]) if cut >= 0 else (raw[:MAX_ENVELOPE], raw[MAX_ENVELOPE:])
     msg = email.message_from_bytes(rest[:MAX_MESSAGE], policy=email.policy.compat32)
@@ -121,6 +141,11 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     # the file's (the adversarial review of 2026-11-12)
     cut_short = (size if size is not None else len(raw)) > len(head) + 1 + MAX_MESSAGE
     unhashed = []
+    ends_early, last = _cut_at(msg)
+    if lost and not everywhere and not msg.is_multipart():
+        last = msg
+    unclosed = "the message ends inside it, with no closing boundary (or its writer left that out)"
+    not_whole = []          # what of the message is not all here, and why: the row's cut_short
     for count, part in enumerate(_parts(msg)):
         if count >= MAX_PARTS:
             break
@@ -167,8 +192,15 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
                 else:
                     import hashlib
                     digest = hashlib.sha256(payload).hexdigest()
+            partial = {}
+            if part is last or lost and everywhere:
+                partial = {"cut": "not whole" if part is not last else "cut short"}
+                if len(not_whole) < 10:
+                    not_whole.append(f"{str(name or 'an attachment')[:200]}: "
+                                     + (f"{CUT}: {lost or unclosed}" if part is last else f"not the whole file: {lost}")
+                                     + ("; its size and sha256 are of what is there" if digest else ""))
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
-                attachments.append({"name": name, "size": length, "sha256": digest})
+                attachments.append({"name": name, "size": length, "sha256": digest, **partial})
         elif part.get_content_type() == "text/plain" and plain is None:
             plain = _text(part)
         elif part.get_content_type() == "text/html" and html is None:
@@ -195,15 +227,25 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         # the message's type says whether it ever had room for an attachment: not of a message cut short, nor of one
         # whose text holds a uuencoded file, the way before MIME
         kinds = {part.get_content_type() for part in itertools.islice(_parts(msg), MAX_PARTS)}
-        structure = None if cut_short or UUENCODED.search(plain or "") else \
+        structure = None if cut_short or ends_early or lost or UUENCODED.search(plain or "") else \
             "multipart/mixed" if "multipart/mixed" in kinds else msg.get_content_type()
         said = mailstore.attachment_note(body, len(attachments), structure)
+        if said and (ends_early or lost):
+            said += "; not all of the message is here, so one may have been in what is missing"
         if said:
             notes.append(said + ("; the profile's global-messages-db.sqlite (messagesText_content, attachmentNames) "
                                  "lists the attachment names Thunderbird indexed for a message" if status else ""))
     whole = size if size is not None else len(raw)
     if whole > len(head) + 1 + MAX_MESSAGE:
         notes.append(f"{whole} bytes: only the first {MAX_MESSAGE} after its From line parsed")
+    if lost:
+        not_whole.insert(0, f"the message: {'not whole' if everywhere else 'cut short'}: {lost}")
+    elif whole > len(head) + 1 + MAX_MESSAGE:
+        not_whole = [f"the message: not whole here: only the first {MAX_MESSAGE} of its {whole} bytes are read, and none "
+                     f"of its attachments is hashed"]
+    elif ends_early:
+        not_whole.insert(0, "the message: cut short: it ends with no closing boundary (or its writer left that out), so "
+                            "parts of it may be missing")
     # orphan here is Thunderbird's deleted mark, with orphan_basis saying so: "orphan" beside the note's "deleted
     # (X-Mozilla-Status 0x0008)" read as two states (the MCP server's round r1217, Drafts)
     return {"folder": folder, "orphan": bool(flags & MOZILLA_DELETED),
@@ -211,7 +253,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             if flags & MOZILLA_DELETED else None, "identifier": number,
             # attachments Thunderbird marks as deleted or detached from this copy: 0 says none is marked, so a Sent
             # copy with none was not stripped by Thunderbird's own commands (the MCP server's round r1217)
-            "attachments_removed": len(altered), "mime_parts": mime_parts(msg, cut_short),
+            "attachments_removed": len(altered),
+            "mime_parts": mime_parts(msg, cut_short or ends_early or bool(lost) and not everywhere),
+            "cut_short": "; ".join(not_whole) or None,
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
             "header_date": headers["Date"], "header_date_utc": date_utc, "header_message_id": headers["Message-ID"],
