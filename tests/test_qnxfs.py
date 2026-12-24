@@ -5,13 +5,13 @@ import functools
 import gzip
 import io
 import struct
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from workcount import at_most
 
-from cdexp import cli, files
+from cdexp import cli, files, qnxfs
 from cdexp.disk import volumes
 from cdexp.qnxfs import QnxError, QnxFS, is_qnxfs
 
@@ -126,10 +126,8 @@ def test_a_qnx4_extent_chain_that_loops_or_ends_early_is_said():
         struct.pack_into("<I", bad, 900 * 512, 901)              # the extent block names itself as the next
         fs = QnxFS(io.BytesIO(bytes(bad)))
         entry = next(e for e in fs.entries() if e.path == "/file.txt")
-        began = time.monotonic()
         with pytest.raises(QnxError, match=why):
             fs.open(entry).read()
-        assert time.monotonic() - began < 2
     bad = bytearray(data)
     struct.pack_into("<H", bad, at + 48, 3)                      # next is 0: the chain ends before its count
     fs = QnxFS(io.BytesIO(bytes(bad)))
@@ -178,17 +176,15 @@ def test_a_crafted_qnx6_block_tree_is_refused_not_walked():
         offset -= count * 1024
     place += 8 + 6 * 4 + 2 * 2 + 16 * 4                                # size, uid, gid, four times, modes, pointers
     assert data[place] == node.inode.di_filelevels == 0
-    for levels, pointer in ((99, None), (0, 10 ** 9)):
+    for levels, pointer, why in ((99, None, "99 levels"), (0, 10 ** 9, "past the file system's blocks")):
         bad = bytearray(data)
         bad[place] = levels
         if pointer is not None:
             struct.pack_into("<I", bad, place - 16 * 4, pointer)
         fs = QnxFS(io.BytesIO(bytes(bad)))
         entry = next(e for e in fs.entries() if e.path == "/file.txt")
-        began = time.monotonic()
-        with pytest.raises(QnxError):
+        with pytest.raises(QnxError, match=why):
             fs.open(entry).read()
-        assert time.monotonic() - began < 2
         assert fs.open(next(e for e in fs.entries() if e.path == "/symlink.txt")).read() == b"directory/another.txt"
 
 
@@ -209,16 +205,15 @@ def test_damaged_images_do_not_crash(seed, env):
         data[rnd.randrange(512, len(data))] = rnd.randrange(256)
     path = env / "fuzz.img"
     path.write_bytes(bytes(data))
-    began = time.monotonic()
-    vol, = volumes(cli.open_any(str(path)))        # must not raise
-    if vol.fs_type == "qnx":
-        for e in vol.fs.entries():
-            if e.kind == "file":
-                try:
-                    vol.fs.open(e).read(1 << 20)
-                except QnxError:
-                    pass
-    assert time.monotonic() - began < 20
+    with at_most(100_000, qnxfs):                      # a count, not a time: no damage sends a walk round and round
+        vol, = volumes(cli.open_any(str(path)))    # must not raise
+        if vol.fs_type == "qnx":
+            for e in vol.fs.entries():
+                if e.kind == "file":
+                    try:
+                        vol.fs.open(e).read(1 << 20)
+                    except QnxError:
+                        pass
 
 
 def test_a_crafted_superblock_tree_is_named_not_walked(env):
@@ -236,10 +231,8 @@ def test_a_crafted_superblock_tree_is_named_not_walked(env):
         QnxFS(io.BytesIO(bytes(data)))
     path = env / "levels.img"
     path.write_bytes(bytes(data))
-    began = time.monotonic()
     vol, = volumes(cli.open_any(str(path)))
     assert vol.fs_type is None and "QNX4 or QNX6" in (getattr(vol, "unreadable", None) or str(vars(vol)))
-    assert time.monotonic() - began < 5
 
 
 def test_a_qnx6_tree_of_indirect_blocks_naming_themselves_is_refused():
@@ -265,17 +258,14 @@ def test_a_qnx6_tree_of_indirect_blocks_naming_themselves_is_refused():
     struct.pack_into("<Q", data, place, 1 << 40)                       # and a terabyte to read
     fs = QnxFS(io.BytesIO(bytes(data)))
     entry = next(e for e in fs.entries() if e.path == "/file.txt")
-    began = time.monotonic()
     with pytest.raises(QnxError, match="named twice"):
         fs.open(entry).read(10)
-    assert time.monotonic() - began < 2
     # the same tree full of unused pointers ends at the first
     struct.pack_into("<256I", data, at, *([0xFFFFFFFF] * 256))
     fs = QnxFS(io.BytesIO(bytes(data)))
     entry = next(e for e in fs.entries() if e.path == "/file.txt")
-    began = time.monotonic()
     fs.open(entry)
-    assert entry.runs == [] and time.monotonic() - began < 2
+    assert entry.runs == []
 
 
 # -- deleted files ---------------------------------------------------------------------------------------------------

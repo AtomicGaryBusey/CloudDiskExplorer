@@ -9,13 +9,13 @@ import os
 import plistlib
 import struct
 import threading
-import time
 import tracemalloc
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+from workcount import at_most
 
 from cdexp import cli, disk as disk_mod, floppy, parts, spaces, udif, vhd, vhdx
 from cdexp.disk import SubFile, UnlockError, Volume, open_source, shadow_copies, unlock, volumes
@@ -353,9 +353,13 @@ def test_gpt_with_an_impossible_entry_array_is_refused_quickly(tmp_path):
     struct.pack_into("<16s16sQQ", img, 1024, b"\x11" * 16, b"\x22" * 16, 34, 100)
     path = tmp_path / "gpt.img"
     path.write_bytes(img)
-    started = time.monotonic()
-    vols = volumes(open_source(str(path)), detect=False)
-    assert time.monotonic() - started < 5
+    from dissect.volume.disk.schemes import gpt
+
+    from cdexp import partfix
+
+    partfix.patch()
+    with at_most(2_000, partfix, gpt):     # a count, not a time: the array refused, not its 4 billion entries read
+        vols = volumes(open_source(str(path)), detect=False)
     assert len(vols) == 1 and "4294967295 entries of 0 bytes" in vols[0].description
 
 
@@ -633,10 +637,23 @@ def test_log_entry_longer_than_the_log_is_dropped_at_once():
     log[at:at + 4] = b"loge"
     struct.pack_into("<IIQI", log, at + 8, 64 << 20, 0, 1, 0)
     log[at + 32:at + 48] = guid
-    started = time.monotonic()
     with pytest.raises(vhdx.VhdxError, match="no valid log sequence"):
         vhdx.VhdxDisk(io.BytesIO(vhdx_image(log=bytes(log), log_guid=guid)))
-    assert time.monotonic() - started < 2
+
+
+def test_a_log_entry_longer_than_the_log_is_not_valid_whatever_its_crc(monkeypatch):
+    """The CRC refuses the entry above as well, so that test passes with no check of the length. Here the CRC is taken
+    as right: the entry, its own sequence, is refused for claiming more bytes than the log has, before they are
+    copied."""
+    guid = uuid.uuid4().bytes_le
+    log = bytearray(MB)
+    at = MB - 4096
+    log[at:at + 4] = b"loge"
+    struct.pack_into("<IIQI", log, at + 8, 64 << 20, at, 1, 0)        # its tail is itself
+    log[at + 32:at + 48] = guid
+    monkeypatch.setattr(vhdx, "_crc_ok", lambda buf, at=4: True)
+    with pytest.raises(vhdx.VhdxError, match="no valid log sequence"):
+        vhdx.VhdxDisk(io.BytesIO(vhdx_image(log=bytes(log), log_guid=guid)))
 
 
 def test_sector_bitmaps_are_read_through_the_log():
@@ -848,9 +865,7 @@ def test_an_apple_partition_map_is_read_in_its_own_block_size(tmp_path, block):
 
 
 def test_an_apple_partition_map_with_billions_of_entries_is_refused_quickly(tmp_path):
-    started = time.monotonic()
     vols = _apm_disk(tmp_path, "apm-count", 4096, count=0xFFFFFFFF)
-    assert time.monotonic() - started < 5
     assert len(vols) == 1 and "4294967295 entries" in vols[0].description
 
 

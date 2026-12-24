@@ -5,6 +5,7 @@ machine could not be driven to save real files, so this is not checked against t
 import struct
 
 import pytest
+from workcount import at_most
 
 from cdexp import docmeta, officetext
 
@@ -105,18 +106,16 @@ def test_doc_meta_previews_them(monkeypatch):
 
 def test_hostile_streams_finish_fast_and_never_raise_anything_else():
     import os
-    import time
 
-    began = time.monotonic()
     for data in (BOF8 + os.urandom(200_000), BOF8 + rec(0x00FC, struct.pack("<II", 1, 0xFFFFFFFF)) * 5000,
                  BOF8 + rec(0x00FC, struct.pack("<II", 1, 0xFFFFFFFF) + struct.pack("<HB", 0, 0) * 2000),
                  os.urandom(200_000), struct.pack("<HHI", 0x000F, 1, 0) * 50_000):
         for read in (officetext.xls_text, officetext.ppt_text):
-            try:
-                read(data)
-            except officetext.OfficeTextError:
-                pass
-    assert time.monotonic() - began < 10
+            with at_most(1_500_000, officetext):     # a count: a table claiming 4 billion strings ends where its bytes do
+                try:
+                    read(data)
+                except officetext.OfficeTextError:
+                    pass
 
 
 def test_control_characters_in_a_cell_are_not_text():

@@ -189,30 +189,40 @@ def test_zone_names_from_evidence_are_checked():
 
 def test_a_commit_frame_cannot_make_the_replay_allocate_what_the_evidence_does_not_hold(tmp_path):
     """A small WAL whose commit frame claims a huge database is refused, not rebuilt (automated security review)."""
-    import time
 
     database, wal, _ = _wal_database(tmp_path, rows_after=0)
     page = struct.unpack(">I", wal[8:12])[0]
     big = struct.unpack(">I", wal[:4])[0] == sqlitewal.MAGIC_BE
     frame = bytearray(wal[32:32 + 24 + page])
-    struct.pack_into(">I", frame, 4, 70_000)                      # commit: "the database now has 70,000 pages"
+    # commit: "the database now has 60,000 pages", 245 MB: under MAX_DATABASE, so only what the database and the log
+    # hold refuses it (70,000 pages, as this was, were refused by MAX_DATABASE whether or not that bound was there)
+    assert 60_000 * page <= sqlitewal.MAX_DATABASE
+    struct.pack_into(">I", frame, 4, 60_000)
     s0, s1 = struct.unpack(">II", wal[24:32])
     s0, s1 = sqlitewal._checksum(bytes(frame[:8]), big, s0, s1)
     s0, s1 = sqlitewal._checksum(bytes(frame[24:]), big, s0, s1)
     struct.pack_into(">II", frame, 16, s0, s1)
-    start = time.perf_counter()
     data, report = sqlitewal.apply_wal(database, wal[:32] + bytes(frame))
-    assert time.perf_counter() - start < 1 and len(data) == len(database) and "not applied" in report.notes[-1]
+    assert len(data) == len(database) and "not applied" in report.notes[-1]
 
 
 def test_settings_xml_of_unclosed_elements_is_read_in_linear_time():
     """A file of '<setting ' with no '>' once made the search quadratic (automated security review)."""
-    import time
 
-    start = time.perf_counter()
-    assert timezone._xml_settings(b"<setting " * ((32 << 20) // 9), ("auto_time_zone", "auto_time")) == {}
-    assert timezone._xml_settings(b'<setting name="x">' * 200_000, ("auto_time",)) == {}
-    assert time.perf_counter() - start < 2
+    # the bytes the searches go over are counted, not the seconds: searched to the end from every '<setting', they are
+    # the file's size times itself (and a bound on the time, looked at after the call, never got to fail)
+    class File(bytes):
+        scanned = 0
+
+        def find(self, sub, start=0):
+            at = super().find(sub, start)
+            self.scanned += (len(self) if at < 0 else at + len(sub)) - start
+            assert self.scanned <= 3 * len(self), "the file is searched again from element after element"
+            return at
+
+    for data, wanted in ((File(b"<setting " * ((32 << 20) // 9)), ("auto_time_zone", "auto_time")),
+                         (File(b'<setting name="x">' * 200_000), ("auto_time",))):
+        assert timezone._xml_settings(data, wanted) == {} and data.scanned > 0
     assert timezone._xml_settings(b'<setting value="0" name="auto_time" id="5" />', ("auto_time",)) == {"auto_time": "0"}
 
 

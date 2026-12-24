@@ -8,6 +8,7 @@ import types
 from pathlib import Path
 
 import pytest
+from workcount import at_most
 
 from cdexp import files, ops, persistence as P
 
@@ -315,7 +316,9 @@ def test_a_crafted_at_job_or_periodic_setting_does_not_hide_the_rest(tmp_path, m
     import time
 
     extra = {"/private/var/at/jobs/a00009ffffffff": b"#!/bin/sh\n# atrun uid=0 gid=0\n",
-             "/private/etc/periodic.conf": b"local_periodic=" + b" " * 200_000 + b"'\n"}
+             "/private/etc/periodic.conf": b"local_periodic=" + b" " * 50_000 + b"'\n"}
+    # a clock: backtracking is inside one match. Read now it takes well under a second; the pattern once used takes
+    # about half a minute over these 50,000 spaces (over the 200,000 this had, minutes, before the bound was looked at)
     began = time.monotonic()
     rows = list(_mac_scheduled(tmp_path, monkeypatch, extra).rows)
     assert time.monotonic() - began < 5
@@ -504,12 +507,10 @@ def test_a_store_naming_the_same_values_many_times_over_is_cut_and_says_so(depth
     """A keyed archive's objects are shared, so its text can be far larger than the file: each field is given to
     MAX_FIELD_TEXT characters, counted before the text is built, whatever the depth; the cut is said in the field and
     in a note."""
-    import time
 
     notes: list = []
-    started = time.perf_counter()
-    record = P.btm_records(_shared(depth), notes)[0]
-    assert time.perf_counter() - started < 5
+    with at_most(4_000_000, P):             # a count: past its cut a field is walked no further (2 ** depth members)
+        record = P.btm_records(_shared(depth), notes)[0]
     cut = P.CUT.format(limit=P.MAX_FIELD_TEXT)
     assert record["name"].endswith(cut) and len(record["name"]) == P.MAX_FIELD_TEXT + len(cut)
     if depth <= P.MAX_ARCHIVE_DEPTH - 4:
@@ -523,16 +524,15 @@ def test_a_store_naming_the_same_values_many_times_over_is_cut_and_says_so(depth
 def test_values_with_no_text_are_bounded_by_their_separators():
     """Shared arrays of nothing have no text of their own, but every member after the first costs its separator, so
     the same bound stops them."""
-    import time
 
     objects = ["$null", {"records": plistlib.UID(2)}, {"NS.objects": [plistlib.UID(3)]}, {"name": plistlib.UID(4)}]
     for i in range(60):
         objects.append({"NS.objects": [plistlib.UID(5 + i), plistlib.UID(5 + i)]})
     objects.append({"NS.objects": []})
     raw = plistlib.dumps({"$objects": objects, "$top": {"root": plistlib.UID(1)}}, fmt=plistlib.FMT_BINARY)
-    started = time.perf_counter()
-    record = P.btm_records(raw)[0]
-    assert time.perf_counter() - started < 5 and record["name"].endswith("the rest is not shown]")
+    with at_most(2_500_000, P):             # a count: 2 ** 60 separators if the walk went past the cut
+        record = P.btm_records(raw)[0]
+    assert record["name"].endswith("the rest is not shown]")
     assert len(record["name"]) == P.MAX_FIELD_TEXT + len(P.CUT.format(limit=P.MAX_FIELD_TEXT))
 
 
@@ -820,11 +820,11 @@ def test_a_value_cut_for_one_record_is_whole_for_a_record_that_reaches_it_within
 
 
 def test_a_depth_cut_is_bounded_work_when_every_level_names_the_next_twice():
-    import time
 
-    started = time.perf_counter()
-    record = P.btm_records(_shared(3000))[0]
-    assert time.perf_counter() - started < 10 and record["name"].startswith(P.CUT_DEEP)
+    # a count: what lies above a cut is kept for its depth. Without that it took 5 s, inside the 10 this was
+    with at_most(400_000, P):
+        record = P.btm_records(_shared(3000))[0]
+    assert record["name"].startswith(P.CUT_DEEP)
 
 
 def test_a_reader_that_does_not_report_cuts_refuses_an_archive_nested_too_deep():
@@ -840,32 +840,29 @@ def test_a_reader_that_does_not_report_cuts_refuses_an_archive_nested_too_deep()
 
 def test_many_different_values_cut_for_depth_cost_time_in_proportion():
     """The security review's second verification: each object cut for depth was looked up in a growing list, so
-    40,000 of them took 16 times as long as 10,000. Their number is counted in time that grows with it, not with
-    its square (four times the values: well under eight times the time; with the list it was sixteen)."""
-    import time
+    40,000 of them took 16 times as long as 10,000. They are kept in a set: the list is never searched (a count of
+    searches, not a growth in seconds, which other work on a machine moves)."""
 
     U = plistlib.UID
 
-    def seconds(count: int) -> float:
+    def raw_of(count: int) -> bytes:
         objects = ["$null", {"records": U(2)}, {"NS.objects": [U(3)]}, {"name": U(4)}]
         for i in range(60):
             objects.append({"NS.objects": [U(5 + i)]})
         objects.append({"NS.objects": [U(65 + i) for i in range(count)]})
         objects.extend(["x"] * count)
-        raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
-        best = None
-        for _ in range(3):                                  # the best of three: other work on the machine aside
-            notes: list = []
-            started = time.perf_counter()
-            records = P.btm_records(raw, notes)
-            took = time.perf_counter() - started
-            best = took if best is None else min(best, took)
-            assert len(records) == 1 and notes[0].startswith(f"{count} value(s) cut")
-        return best
+        return plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
 
-    small, large = seconds(20_000), seconds(80_000)
-    assert large < 8 * max(small, 0.005), (small, large)
-    assert large < 5                                        # and little in itself: it was 10 s and more
+    notes: list = []
+    records = P.btm_records(raw_of(20_000), notes)
+    assert len(records) == 1 and notes[0].startswith("20000 value(s) cut")
+
+    class Cuts(list):                   # the caller's list of what was cut: added to, never searched
+        def __contains__(self, item):
+            raise AssertionError("a value cut for depth is looked up in the list of them")
+    deep = Cuts()
+    P.unarchive(raw_of(20_000), deep=deep)
+    assert len(deep) == 20_000
 
 
 def test_a_wide_array_reached_at_many_depths_is_bounded_work_and_the_next_record_is_given():
@@ -873,7 +870,6 @@ def test_a_wide_array_reached_at_many_depths_is_bounded_work_and_the_next_record
     depths with a depth cut below it, cost 59 times its size (5 s for 800 KB of archive). The references followed
     for one store are bounded; past the bound a value is cut and said so, and each record after is still resolved
     with a minimum of its own."""
-    import time
 
     U = plistlib.UID
     fan, chain = 400_000, 59
@@ -887,9 +883,8 @@ def test_a_wide_array_reached_at_many_depths_is_bounded_work_and_the_next_record
     objects += [{"NS.objects": [U(wide + 2 + i)]} for i in range(70)] + ["x"]
     raw = plistlib.dumps({"$objects": objects, "$top": {"root": U(1)}}, fmt=plistlib.FMT_BINARY)
     notes: list = []
-    started = time.perf_counter()
-    first, later = P.btm_records(raw, notes)
-    assert time.perf_counter() - started < 4                # it was 5 s and growing with the array
+    with at_most(90_000_000, P):             # a count of the references followed: it grew with the array
+        first, later = P.btm_records(raw, notes)
     assert first["type"] == 2 and first["name"].endswith("the rest is not shown]")
     assert (later["name"], later["identifier"], later["type"]) == ("later benign", "16.org.example.later", 8)
     assert any(f"more than {P.MAX_ARCHIVE_WORK} references to follow" in n for n in notes)
