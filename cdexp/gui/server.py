@@ -3666,7 +3666,10 @@ def _stop_at_stdin_eof(server, watched: int) -> None:
                 pass
     except (OSError, ValueError):
         pass
-    print("cdexp gui: stdin closed; stopping", file=sys.stderr, flush=True)
+    try:
+        print("cdexp gui: stdin closed; stopping", file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        pass            # stderr was a pipe to that parent too, and nobody reads it any more
     server.shutdown()   # serve_forever returns and run() cleans up as after Ctrl+C
 
 
