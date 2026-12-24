@@ -153,6 +153,9 @@ def _merged(units) -> list[tuple[int, int]]:
 def free_space(volume, notes: list) -> tuple[list[tuple[int, int]], object]:
     """The volume's free space as sorted (byte offset, length) ranges, and a function giving the number of the block or
     cluster at an offset. ValueError for a file system whose free space is not read here, or one that cannot be."""
+    from .replayed import refuse_deleted
+
+    refuse_deleted(volume, "a search of free space")
     fs, kind = volume.fs, volume.fs_type
     if kind == "ext":
         from . import extdeleted

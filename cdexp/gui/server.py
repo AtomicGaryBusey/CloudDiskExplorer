@@ -132,7 +132,7 @@ class _VaultKeys:
 def _key_label(label: str) -> str:
     """The volume whose key opens `label`: an APFS snapshot's or an earlier ZFS state's is its volume's, and a merged
     Mac volume's (LABEL:apfsN+apfsM) is its Data volume's."""
-    base = label.partition("@snap")[0].partition("@txg")[0]
+    base = label.removesuffix("@replayed").partition("@snap")[0].partition("@txg")[0]
     return merged_data_label(base) or base
 
 
@@ -776,9 +776,11 @@ class App:
         # a dataset at an earlier pool state (@txgN) is not listed: its dataset is, and opening it checks the txg
         info = next((v for v in near if v["label"] == (base if "@txg" in label else label)), None)
         if info is None and (place := at_place(label)):
-            if place in (label, label.partition("@vss")[0]) or not near:
+            if place in (label, label.partition("@vss")[0], label.removesuffix("@replayed")) or not near:
                 return self.library.disk(name).volume(label)   # a file system at an offset (get_volume checks it)
             raise ApiError(404, f"no volume {label!r} on {name!r}: {place} is {near[0]['description']}", "no_volume")
+        if info is None and label.endswith("@replayed"):    # not listed: opening it says why there is none
+            info = next((v for v in near if v["label"] == label.removesuffix("@replayed")), None)
         if info is None:
             raise ApiError(404, f"no volume {label!r} on {name!r}", "no_volume")
         if info.get("locked") and not allow_locked and base not in self.library.keys(name):

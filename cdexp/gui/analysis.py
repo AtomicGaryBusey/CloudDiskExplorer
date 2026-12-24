@@ -203,6 +203,8 @@ class GuiSession(cli.Session):
         self._state = state
         self._index = None
         self.notes: list[str] = []  # what the CLI logs about the entry used (several share a path, ...)
+        if getattr(self.volume, "replay", None) is not None:
+            self.notes.append(f"volume {self.volume.label} is {self.volume.replay.short}")
 
     def note(self, message: str) -> None:
         self.notes.append(message)

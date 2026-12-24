@@ -1088,6 +1088,9 @@ def _ext_layout(session, what):
 
     if session.volume.fs_type != "ext":
         raise SystemExit(f"{what} works on ext2, ext3 and ext4 volumes only")
+    from .replayed import refuse_deleted
+
+    refuse_deleted(session.volume, what)
     notes: list[str] = []
     return session.volume.fs, extdeleted.Layout(session.volume.fs, notes), notes
 
@@ -1359,6 +1362,9 @@ def diff_order(a, b) -> dict:
     for older, (copy, base) in (("A", labels), ("B", labels[::-1])):
         if same_source and "@vss" in copy and copy.partition("@vss")[0] == base:
             return {"older": older, "basis": f"{copy} is a shadow copy of volume {base}"}
+        if same_source and copy == f"{base}@replayed":      # `older` is this side's label: the volume is the earlier
+            return {"older": "B" if older == "A" else "A",
+                    "basis": f"{copy} is volume {base} with what its journal holds later replayed in memory"}
     if ta is not None and tb is not None and ta != tb:
         first = "A" if ta < tb else "B"
         # A bound is not a moment: an inner disk's contents are no later than its image's acquisition. The side

@@ -48,6 +48,12 @@ class Volume:
         return self.offset is not None
 
     @property
+    def fetch_at(self) -> int | None:
+        """Where the volume's own bytes lie on the disk, to fetch them ahead: `offset`, or for LABEL@replayed (whose
+        reads go through a map, so it is no range of the disk) its volume's. Never where a file's bytes are."""
+        return self.replay.at if self.replay is not None else self.offset
+
+    @property
     def place(self) -> int | None:
         """Where the partition table puts the volume (what an index records), whatever unlocking did to `offset`."""
         return self.placed_at if self.placed_at is not None else self.offset

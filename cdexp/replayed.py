@@ -29,10 +29,14 @@ import struct
 import zlib
 from array import array
 from bisect import bisect_left, bisect_right
+from typing import TYPE_CHECKING
 
 from . import jbd2
 from .bounded import Table
 from .unread import answered, unanswered
+
+if TYPE_CHECKING:
+    from .disk import Volume
 
 SUFFIX = "@replayed"
 MAX_BLOCKS = 1 << 18              # blocks in a map: more, and the view is refused, never given in part
@@ -44,13 +48,19 @@ KNOWN_INCOMPAT = 0x3F
 COMPAT_CHECKSUM = 0x1
 CRC32C = 4                        # s_checksum_type
 COMMIT_HEADER = 64                # struct commit_header
+MADE_OF = ("ext",)
+MAX_SAID = 4                      # of a file's blocks read from the journal, how many places are given
 MIN_JOURNAL = 1024                # blocks the ring keeps beside the fast commits' (JBD2_MIN_JOURNAL_BLOCKS)
 DEFAULT_FAST_BLOCKS = 256
 _BITS = bytes(int(f"{n:08b}"[::-1], 2) for n in range(256))
 
 
 class NoReplay(ValueError):
-    """There is no such view of this volume; the message says why."""
+    """There is no such view of this volume; the message says why. `nothing`: because Linux would change nothing."""
+
+    def __init__(self, why: str, nothing: bool = False):
+        super().__init__(why)
+        self.nothing = nothing
 
 
 class Overlay(io.RawIOBase):
@@ -133,7 +143,7 @@ class Replay:
         self.orphans: list[int] = []    # inodes on the orphan list, which Linux frees, or cuts to their size
         self.orphans_more = False       # the list goes on, or loops
         self.first = self.last = None   # sequence numbers
-        self.journal: _Blocks | None = None
+        self.at: int | None = None      # where the volume lies on the disk (Volume.fetch_at)
 
     @property
     def note(self) -> str:
@@ -157,6 +167,13 @@ class Replay:
         """The same in a few words, for each thing read."""
         left = f", without {_count(self.fast_commits, 'fast commit')}" if self.fast_commits else ""
         return f"read with the journal replayed in memory by cdexp{left}: not as the bytes lie on the disk"
+
+
+def _fetch(volume, ranges: list) -> None:
+    """Fetch these ranges of the volume together, where its source can: a request each would be a round trip each."""
+    fetch = getattr(getattr(volume.fh, "parent", None), "prefetch_ranges", None)
+    if fetch is not None and volume.offset is not None and ranges:
+        fetch([(volume.offset + at, n) for at, n in ranges])
 
 
 def _count(n: int, noun: str) -> str:
@@ -379,9 +396,9 @@ def _ext(volume) -> tuple[Overlay, Replay]:
     fs, fh = volume.fs, volume.fh
     sb = fs.sb
     if not sb.s_feature_compat & 0x4:
-        raise NoReplay("the volume has no journal")
+        raise NoReplay("the volume has no journal", nothing=True)
     if not sb.s_feature_incompat & 0x4:
-        raise NoReplay("the volume was unmounted cleanly: its journal holds nothing to replay")
+        raise NoReplay("the volume was unmounted cleanly: its journal holds nothing to replay", nothing=True)
     if not sb.s_journal_inum:
         raise NoReplay("the journal is on another device")
     count = Layout(fs, []).block_count
@@ -395,9 +412,8 @@ def _ext(volume) -> tuple[Overlay, Replay]:
             raise
         raise NoReplay(f"the journal's inode cannot be read: {exc}") from None
     log, replay = _Log(blocks), Replay()
-    replay.journal = blocks
     if not log.start:
-        raise NoReplay("the journal is empty: nothing is to be replayed")
+        raise NoReplay("the journal is empty: nothing is to be replayed", nothing=True)
     transactions, following = _scan(log)
     replay.transactions, replay.first, replay.last = len(transactions), log.sequence, (following - 1) & 0xFFFFFFFF
 
@@ -431,6 +447,7 @@ def _ext(volume) -> tuple[Overlay, Replay]:
     replay.fast_commits, replay.fast_inodes = found.fast_commits, found.fast_inodes
 
     order = sorted(copies)
+    _fetch(volume, [(block * fs.block_size, fs.block_size) for block in order])
     overlay = Overlay(fh, volume.size, fs.block_size, array("Q", order), array("Q", (copies[b] for b in order)))
     replay.blocks = len(order)
     for block in order:
@@ -439,11 +456,11 @@ def _ext(volume) -> tuple[Overlay, Replay]:
         fh.seek(block * fs.block_size)
         replay.differs += fh.read(fs.block_size) != copy
     if not transactions and not replay.fast_commits:
-        raise NoReplay("the log holds no whole transaction: nothing is to be replayed")
+        raise NoReplay("the log holds no whole transaction: nothing is to be replayed", nothing=True)
     if not replay.differs:
         raise NoReplay("all that Linux would replay is in place already" if not replay.fast_commits else
                        f"what is not in place is in {_count(replay.fast_commits, 'fast commit')} only, which cdexp does "
-                       f"not replay yet")
+                       f"not replay yet", nothing=not replay.fast_commits)
     return overlay, replay
 
 
@@ -502,6 +519,74 @@ def view_of(base):
         if unanswered(exc) is not None:
             raise
         raise NoReplay(f"its journal could not be read ({type(exc).__name__}: {str(exc)[:200]})") from None
+    replay.at = base.offset
     view.replay = replay
     view.description = f"volume {base.label}, {replay.note}"
     return view
+
+
+def is_view(volume) -> bool:
+    return getattr(volume, "replay", None) is not None
+
+
+def offered(volume) -> tuple[Volume | None, str | None]:
+    """(the view of a detected volume, or None; why there is none where Linux would replay something, or refuse to).
+    (None, None) where nothing is to be replayed, or no view is made of this file system yet."""
+    if volume.fs_type not in MADE_OF or is_view(volume) or not isinstance(getattr(volume, "label", None), str):
+        return None, None
+    try:
+        return view_of(volume), None
+    except NoReplay as exc:
+        return None, None if exc.nothing else str(exc)
+
+
+def said_with(volume, note: str) -> str:
+    """notreplayed.py's note of a volume, and where to read it as Linux would show it."""
+    view, why = offered(volume)
+    if view is not None:
+        return f"{note}. {view.label} is the volume with its journal replayed in memory (-v {view.label})"
+    return f"{note}. There is no {volume.label}{SUFFIX} view of it: {why}" if why else note
+
+
+def refuse_deleted(volume, what: str) -> None:
+    """What reads deleted files reads the volume as it lies: in the view, a block of theirs may be the journal's."""
+    if is_view(volume):
+        label = volume.label.removesuffix(SUFFIX)
+        raise SystemExit(f"{what} reads what is left of deleted files, from the volume as it lies: run it on volume "
+                         f"{label}, not on {volume.label}")
+
+
+def rests_on(volume, entry) -> str:
+    """What an export's row says of a file read from the view: that it is, and which of the journal's blocks its inode
+    and contents were read from. "" for any other volume."""
+    if not is_view(volume):
+        return ""
+    said = volume.replay.short
+    number = entry["ref"]
+    try:
+        fs, size = volume.fs, entry["size"] or 0
+        group, index = divmod(number - 1, fs.sb.s_inodes_per_group)
+        gd = fs._read_group_desc(group)
+        at = ((getattr(gd, "bg_inode_table_hi", 0) << 32) | gd.bg_inode_table_lo) * fs.block_size
+        inode = volume.fh.copies(at + index * fs.sb.s_inode_size, fs.sb.s_inode_size)
+        contents, reached = [], 0
+        for start, count in fs.get_inode(number).dataruns():
+            length = min(count * fs.block_size, size - reached)
+            if length <= 0:
+                break
+            if start is not None:
+                contents += volume.fh.copies(start * fs.block_size, length)
+            reached += count * fs.block_size
+    except Exception as exc:            # what it rests on is not known then: the view is said all the same
+        if unanswered(exc) is not None:
+            raise
+        return said
+
+    def places(copies):
+        shown = ", ".join(str(at) for _, at in copies[:MAX_SAID])
+        return shown + (f" and {len(copies) - MAX_SAID} more" if len(copies) > MAX_SAID else "")
+    parts = [f"its inode from the journal's copy at volume byte {places(inode)}"] if inode else []
+    if contents:
+        parts.append(f"{_count(len(contents), 'block')} of its contents from the journal's copies at volume bytes "
+                     f"{places(contents)}")
+    return f"{said} ({'; '.join(parts) or 'its inode and contents are those in place'})"

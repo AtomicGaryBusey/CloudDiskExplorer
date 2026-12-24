@@ -10,6 +10,7 @@ import io
 import json
 import lzma
 import random
+import sqlite3
 import struct
 import sys
 from pathlib import Path
@@ -283,3 +284,252 @@ def test_damage_never_crashes_and_never_leaves_a_hole(tools):
                         copy == want[block].replace(b"over", b"once")
             if mode == "v3":
                 assert list(view.fh.blocks) == list(sound.fh.blocks)
+
+
+# -- everywhere a volume is named --------------------------------------------------------------------------------------
+
+SAID = "read with the journal replayed in memory by cdexp"
+
+
+@pytest.fixture
+def cut(env, tmp_path):
+    path = tmp_path / "cut.img"
+    path.write_bytes(bytes(_raw()))
+    return path
+
+
+def _run(capsys, *args):
+    capsys.readouterr()
+    cli.main([str(a) for a in args])
+    return capsys.readouterr()
+
+
+def _refused(capsys, *args):
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as found:
+        cli.main([str(a) for a in args])
+    return str(found.value) + capsys.readouterr().err
+
+
+def test_info_lists_it_and_nothing_picks_it(cut, capsys):
+    line, = [x for x in _run(capsys, "info", cut).out.splitlines() if "[0@replayed]" in x]
+    assert "as Linux would show it after its replay of the journal, computed by cdexp" in line and "13 blocks" in line
+    opened = disk.open_source(str(cut))
+    assert [v.label for v in disk.volumes(opened)] == ["0"]
+    assert disk.get_volume(opened, "auto").label == "0"
+    view = disk.get_volume(opened, "0@replayed")
+    assert not view.is_contiguous and view.offset is None       # no reader may take its bytes from the disk itself
+    assert view.fetch_at == 0
+    said = _run(capsys, "ls", cut, "/d")
+    assert "deleted.txt" in said.out and SAID not in said.err
+
+
+def test_each_command_says_what_it_reads(cut, tmp_path, capsys):
+    before = cut.read_bytes()
+    said = _run(capsys, "ls", cut, "/d", "-v", "0@replayed")
+    assert set(said.out.split("\n")) >= {"made.txt", "new name.txt"} and "deleted.txt" not in said.out
+    assert f"volume 0@replayed is {SAID}: not as the bytes lie on the disk" in said.err
+    said = _run(capsys, "cat", cut, "/d/written.txt", "-v", "0@replayed")
+    assert said.out.startswith("over") and SAID in said.err
+    assert "made.txt" in (said := _run(capsys, "find", cut, "*.txt", "-v", "0@replayed")).out and SAID in said.err
+    out = tmp_path / "out"
+    _run(capsys, "cp", "-r", cut, "/d", "-v", "0@replayed", "-o", out)
+    import csv
+
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as f:
+        rows = {row["path"]: row for row in csv.DictReader(f)}
+    assert {row["volume"] for row in rows.values()} == {"0@replayed"} and len(rows) == 4
+    assert all(SAID in row["notes"] for row in rows.values())
+    note = rows["/d/written.txt"]["notes"]
+    data = cut.read_bytes()
+    assert "3 blocks of its contents from the journal's copies at volume bytes " in note
+    places = [int(n) for n in note.split("at volume bytes ")[1].split(")")[0].split(", ")]
+    assert b"".join(data[at:at + 1024] for at in places)[:3000] == (out / "d" / "written.txt").read_bytes()
+    assert "of its contents" not in rows["/d/kept.txt"]["notes"]
+    meta = json.loads(_run(capsys, "volinfo", "--json", cut, "-v", "0@replayed").out)
+    assert meta["fields"]["journal_replayed_in_memory"] is True and meta["fields"]["fast_commits_left_out"] == 0
+    assert meta["fields"]["journal_blocks_different_in_place"] == 8 and "journal_clean" not in meta["fields"]
+    assert cut.read_bytes() == before
+
+
+def test_its_index_is_its_own(cut, capsys):
+    _run(capsys, "index", cut)
+    opened = disk.open_source(str(cut))
+    first, second = (cli._index_path(str(cut), opened, label) for label in ("0", "0@replayed"))
+    before = first.read_bytes()
+    _run(capsys, "index", cut, "-v", "0@replayed")
+    assert first != second and second.exists() and first.read_bytes() == before
+    from cdexp import index
+
+    built = index.open_index(second)
+    assert built.complete
+    built.db.execute("UPDATE meta SET value = '0' WHERE key = 'replay_reader'")
+    built.db.commit()
+    assert not built.complete               # made by another reading of the journal
+    built.db.close()
+
+
+def test_the_note_of_the_volume_names_the_view_or_says_why_there_is_none(cut, capsys, tools, tmp_path):
+    _run(capsys, "index", cut)
+    assert "0@replayed is the volume with its journal replayed" in _run(capsys, "info", cut).out
+    assert "-v 0@replayed" in _run(capsys, "volinfo", cut).out
+    bad = tmp_path / "bad.img"
+    bad.write_bytes(bytes(Journal(tools.given).write(mode="v3", damage="descriptor", hit=1)))
+    out = _run(capsys, "info", bad).out
+    assert "no 0@replayed view: a descriptor block in transaction 10 has a wrong checksum" in out
+    assert "[0@replayed]" not in out
+    assert "There is no 0@replayed view of it: a descriptor block" in _run(capsys, "volinfo", bad).out
+    assert "a descriptor block" in _refused(capsys, "ls", bad, "-v", "0@replayed")
+
+
+def test_a_volume_with_nothing_to_replay_says_nothing_of_it(env, tmp_path, capsys):
+    for name in ("ext4", "ext4-last-inode", "xfs-cut"):
+        path = tmp_path / f"{name}.img"
+        path.write_bytes(bytes(_raw(name)))
+        assert "@replayed" not in _run(capsys, "info", path).out
+        assert "no volume '0@replayed'" in _refused(capsys, "ls", path, "-v", "0@replayed")
+
+
+def test_deleted_files_are_read_from_the_volume_as_it_lies(cut, tmp_path, capsys):
+    for command in (["ext-deleted"], ["ext-journal"]):
+        assert "run it on volume 0, not on 0@replayed" in _refused(capsys, *command, cut, "-v", "0@replayed")
+    from cdexp import freesearch
+
+    view = disk.get_volume(disk.open_source(str(cut)), "0@replayed")
+    with pytest.raises(SystemExit, match="run it on volume 0"):
+        freesearch.free_space(view, [])
+    assert "from the volume as it lies, 0" in _refused(capsys, "stat", cut, "@40", "-v", "0@replayed")
+    listed = {"kind": "dir", "ref": 12, "deleted": 0, "path": "/d"}
+    assert cli.ext_slack_entries(view, listed) == ([], None)
+
+
+def test_diff_tells_what_only_one_of_the_two_views_has(cut, capsys):
+    """/d/deleted.txt was made in the same tick as /d/renamed.txt, which kept its inode: it was called moved to the new
+    name, and the renamed file removed."""
+    said = _run(capsys, "diff", cut, cut, "-a", "0", "-b", "0@replayed", "--json")
+    rows = {(r["change"], r["path"]): r for r in json.loads(said.out)}
+    assert set(rows) == {("added", "/d/made.txt"), ("removed", "/d/deleted.txt"), ("moved", "/d/new name.txt"),
+                         ("modified", "/d/written.txt")}
+    assert rows["moved", "/d/new name.txt"]["from"] == "/d/renamed.txt"
+    before, after = rows["modified", "/d/written.txt"]["detail"].removeprefix("modified ").split(" -> ")
+    assert before != after                  # less than a second apart
+    sessions = [cli.Session(cli.argparse.Namespace(disk=str(cut), volume=v, rebuild=False)) for v in ("0@replayed", "0")]
+    from cdexp import ops
+
+    assert ops.diff_order(*sessions)["older"] == "B" and ops.diff_order(*sessions[::-1])["older"] == "A"
+    for session in sessions:
+        session.close()
+
+
+def test_two_files_of_one_tick_that_went_are_not_one_that_came(cut, capsys, tmp_path):
+    """Neither can be told to be the new one by its created time and size."""
+    from types import SimpleNamespace
+
+    from cdexp import index
+    from cdexp.analyses import casework
+
+    def side(names, label):
+        path = tmp_path / f"{label}.db"
+        built = index.Index(path)
+        built._reset()
+        built.db.row_factory = sqlite3.Row
+        for number, name in names:
+            built.db.execute("INSERT INTO entries (path, name, kind, size, ref, deleted, btime, mtime) VALUES "
+                             "(?, ?, 'file', 5, ?, 0, 7, 7)", ("/" + name, name, number))
+        return SimpleNamespace(index=built, volume=SimpleNamespace(fs_type="ext", label=label), case_insensitive=False,
+                               source=label, disk=None)
+    options = cli.argparse.Namespace(only=None)
+    result = casework.run_diff(side([(20, "a"), (21, "b")], "one"), side([(22, "c")], "two"), options)
+    assert sorted(r["change"] for r in result.rows) == ["added", "removed", "removed"]
+    result = casework.run_diff(side([(20, "a")], "three"), side([(22, "c")], "four"), options)
+    assert [r["change"] for r in result.rows] == ["moved"]
+
+
+# -- the note ----------------------------------------------------------------------------------------------------------
+
+def test_fast_commits_left_out_are_said_first(tools, env, tmp_path, capsys):
+    data = _raw("ext4-cut-fast")
+    (blocks, _), = [t for t in tools.given.logged(data)[0] if t[0]][-1:]
+    at = next(b for b, copy in sorted(blocks.items()) if b"kept.txt" in copy) * 1024
+    data[at + 1000] ^= 0xFF                 # something of the whole transactions not in place
+    path = tmp_path / "fast.img"
+    path.write_bytes(bytes(data))
+    line, = [x for x in _run(capsys, "info", path).out.splitlines() if "[0@replayed]" in x]
+    said = line.split("volume 0, ")[1]
+    assert said.startswith("3 fast commits (") and "are left out, so this is not yet what Linux would show" in said
+    assert "as Linux would show it" not in said
+    assert "without 3 fast commits" in _run(capsys, "ls", path, "-v", "0@replayed").err
+    path.write_bytes(bytes(_raw("ext4-cut-fast")))
+    assert "no 0@replayed view: what is not in place is in 3 fast commits only" in _run(capsys, "info", path).out
+
+
+def test_the_orphan_list_is_counted_as_the_replay_leaves_it(tools):
+    journal = Journal(tools.given)
+    table = next(b for b, c in journal.own[0][0].items() if b == 37)
+    copy, superblock = (bytearray(journal.own[0][0][b]) for b in (table, 1))
+    volume = _volume(journal.data)
+    first = volume.fs._read_group_desc(0).bg_inode_table_lo
+    size = volume.fs.sb.s_inode_size
+
+    def view(links):
+        blocks = {1: bytearray(superblock)}
+        struct.pack_into("<I", blocks[1], 0xE8, links[0][0])
+        for number, following in links:
+            block, at = divmod((number - 1) * size, 1024)
+            raw = blocks.setdefault(first + block, bytearray(journal.own[0][0].get(
+                first + block, _block(journal.data, first + block))))
+            struct.pack_into("<I", raw, at + 0x14, following)
+        return _view(journal.write([journal.own[0], ({b: bytes(c) for b, c in blocks.items()}, [])])).replay
+    assert copy and view([(14, 0)]).orphans == [14]
+    found = view([(14, 13), (13, 0)])
+    assert found.orphans == [14, 13] and "2 files on the orphan list" in found.note and "not done here" in found.note
+    looped = view([(14, 13), (13, 14)])
+    assert looped.orphans == [14, 13] and "at least 2 files" in looped.note
+    assert "orphan" not in _view(journal.data).replay.note
+
+
+# -- the GUI's API -----------------------------------------------------------------------------------------------------
+
+def test_the_gui_lists_indexes_reads_and_exports_it(cut, tmp_path, server):
+    import csv
+
+    from test_gui import vol_url
+
+    server.json("POST", "/api/disks", {"name": "x", "url": str(cut)}, expect=201)
+    base, view = server.json("GET", "/api/disks/x")["volumes"]
+    assert (base["label"], view["label"], view["offset"], view["fs_type"]) == ("0", "0@replayed", None, "ext")
+    assert view["replayed"]["of"] == "0" and view["replayed"]["blocks"] == 13 and "replayed" not in base
+    assert view["replayed"]["note"] in view["description"]
+    job = server.json("POST", vol_url("x", "0@replayed", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    base, view = server.json("GET", "/api/disks/x")["volumes"]
+    assert view["indexed"] and not base["indexed"] and view["problems"] == [view["replayed"]["note"]]
+    out = tmp_path / "exported"
+    job = server.json("POST", vol_url("x", "0@replayed", "export"), {"paths": ["/d"], "output": str(out)}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    with open(out / "cdexp-manifest.csv", newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert {r["volume"] for r in rows} == {"0@replayed"} and all(SAID in r["notes"] for r in rows)
+
+
+def test_the_gui_says_why_there_is_no_view(tools, tmp_path, server):
+    from test_gui import vol_url
+
+    path = tmp_path / "bad.img"
+    path.write_bytes(bytes(Journal(tools.given).write(mode="v3", damage="copy", hit=1)))
+    server.json("POST", "/api/disks", {"name": "bad", "url": str(path)}, expect=201)
+    base, = server.json("GET", "/api/disks/bad")["volumes"]
+    assert "has a wrong checksum" in base["not_replayed"]
+    job = server.json("POST", vol_url("bad", "0@replayed", "index"), {}, expect=202)["job"]
+    ended = server.wait_job(job["id"])
+    assert ended["status"] == "error" and "has a wrong checksum" in json.dumps(ended)
+
+
+def test_a_source_that_fails_while_the_list_is_made_is_an_error(cut, monkeypatch, capsys):
+    def fails(volume):
+        raise RemoteError("no answer")
+    monkeypatch.setattr(R, "_ext", fails)
+    with pytest.raises((RemoteError, SystemExit)):
+        cli.main(["info", str(cut)])
+    said = capsys.readouterr()
+    assert "no answer" in said.err and "view" not in said.out

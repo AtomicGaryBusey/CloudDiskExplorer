@@ -617,7 +617,7 @@ class VolumeState:
     def open_volume(self):
         """The parsed volume (call with fs_lock held)."""
         if self.volume is None and ("@vss" in self.label or "@snap" in self.label or "@txg" in self.label
-                                    or self.label.startswith("at:")):
+                                    or self.label.endswith("@replayed") or self.label.startswith("at:")):
             from .. import cli
             from ..disk import get_volume
 
@@ -628,12 +628,12 @@ class VolumeState:
                 raise ApiError(423, f"volume {self.label} is {exc.encryption}-encrypted; unlock it with Unlock… in the "
                                     f"GUI or `cdexp unlock {self.disk_state.name} -v {exc.label} ...`", "locked") from None
             except (KeyError, UnlockError) as exc:
-                if "@vss" in self.label:
+                if "@vss" in self.label and not self.label.endswith("@replayed"):
                     raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
                 if isinstance(exc, UnlockError):    # never the underlying error: it could quote key material
                     raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; unlock it again",
                                    "locked") from None
-                if self.label.startswith("at:"):   # the message says why (no such volume there, past the end)
+                if self.label.startswith("at:") or self.label.endswith("@replayed"):   # the message says why (no such volume there, past the end)
                     raise ApiError(404, str(exc).strip(chr(39)), "no_volume") from None
                 raise ApiError(404, f"cannot open {self.label!r}: {str(exc).strip(chr(39))}", "no_volume") from None
             return self.volume
@@ -1291,7 +1291,8 @@ class DiskState:
                          "description": description, "offset": vol.offset,
                          "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
                          "locked": locked})
-        vols += self._shadow_volumes(view, vols, keys)
+        replayed = self._replayed_volumes(view, vols, keys)
+        vols += self._shadow_volumes(view, vols, keys) + replayed
         vols += self._apfs_snapshots(listed, vols)
         return vols
 
@@ -1315,6 +1316,35 @@ class DiskState:
                 for oldest in list(self._at)[:-MAX_PLACES_KEPT]:        # each is a client's to name
                     del self._at[oldest]
             return self._at[place]
+
+    def _replayed_volumes(self, view, vols: list, keys: dict) -> list:
+        """The volumes whose journal holds what is not in place, as extra volumes LABEL@replayed; where Linux would not
+        replay it, or cdexp does not, the volume's own row says why (`not_replayed`). A source that does not answer
+        fails the layout: a list without the view would say that there is none."""
+        from .. import replayed
+        from ..disk import get_volume
+
+        extra = []
+        for info in vols:
+            if info["fs_type"] not in replayed.MADE_OF or info.get("locked"):
+                continue
+            try:
+                volume, why = replayed.offered(get_volume(view, info["label"], keys=keys))
+            except (KeyError, UnlockError):
+                continue
+            if why:
+                info["not_replayed"] = scrub(why)
+            if volume is not None:
+                replay = volume.replay
+                extra.append({"label": volume.label, "size": info["size"], "fs_type": volume.fs_type,
+                              "description": scrub(volume.description), "offset": None, "encryption": None,
+                              "key_saved": False, "locked": False,
+                              "replayed": {"of": info["label"], "note": scrub(replay.note),
+                                           "transactions": replay.transactions, "blocks": replay.blocks,
+                                           "different_in_place": replay.differs,
+                                           "fast_commits_left_out": replay.fast_commits,
+                                           "orphans_not_finished": len(replay.orphans)}})
+        return extra
 
     def _shadow_volumes(self, view, vols: list, keys: dict) -> list:
         """Volume Shadow Copies of readable NTFS volumes, as extra volumes LABEL@vssN."""

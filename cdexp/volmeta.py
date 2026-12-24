@@ -463,8 +463,15 @@ def _ext(volume, fields: dict, notes: list) -> None:
 def _not_replayed(volume, fields: dict, notes: list) -> None:
     """What the journal holds that is not in place (notreplayed.py), in figures and a note; fields for ext and XFS
     alike, None where not known, and none at all on a volume without a journal."""
-    from . import notreplayed
+    from . import notreplayed, replayed
 
+    if replayed.is_view(volume):
+        replay = volume.replay
+        fields.update(journal_replayed_in_memory=True, journal_transactions_replayed=replay.transactions,
+                      journal_blocks_read_from_it=replay.blocks, journal_blocks_different_in_place=replay.differs,
+                      fast_commits_left_out=replay.fast_commits, orphans_not_finished=len(replay.orphans))
+        notes.append(replay.note)
+        return
     found = notreplayed.read(volume)
     if found is None:
         return
@@ -475,9 +482,9 @@ def _not_replayed(volume, fields: dict, notes: list) -> None:
         fields["journal_blocks_not_in_place"] = found.blocks if known else None
         if volume.fs_type == "xfs":
             fields["journal_inodes_not_in_place"] = found.inodes if known else None
-    note, _problem = notreplayed.describe(volume, found)
+    note, problem = notreplayed.describe(volume, found)
     if note:
-        notes.append(note)
+        notes.append(replayed.said_with(volume, note) if problem else note)
 
 
 # -- XFS -----------------------------------------------------------------------------------------

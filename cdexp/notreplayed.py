@@ -122,9 +122,13 @@ def describe(volume, found: Pending | None) -> tuple[str | None, bool]:
 
 
 def problems(volume) -> list[str]:
-    """What the index says of a volume's journal, among its problems."""
+    """What the index says of a volume's journal, among its problems; of a replayed view (replayed.py), what it is."""
+    from . import replayed
+
+    if replayed.is_view(volume):
+        return [volume.replay.note]
     note, problem = describe(volume, read(volume))
-    return [note] if problem else []
+    return [replayed.said_with(volume, note)] if problem else []
 
 
 EXTERNAL = "external"

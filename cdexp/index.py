@@ -110,6 +110,8 @@ OPTICAL_READER = "1"
 # 4: what the journal holds that is not in place, among the index's problems (notreplayed.py)
 UNIX_READER = "4"
 UNIX_WALKED = ("ext", "xfs")
+# LABEL@replayed (replayed.py): 1, ext without its fast commits
+REPLAY_READER = "1"
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it
 BTRFS_READER = "1"
@@ -347,6 +349,8 @@ class Index:
             return False   # files deleted within the log not listed: built again (ReFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
             return False   # names beside a damaged one not listed: built again (these volumes only)
+        if (meta.get("volume") or "").endswith("@replayed") and meta.get("replay_reader") != REPLAY_READER:
+            return False   # made by another reading of the journal (replayed views only)
         # A shadow copy's index from an older VSS reader holds what that reader got wrong: built again
         return "@vss" not in (meta.get("volume") or "") or meta.get("vss_reader") == VSS_READER
 
@@ -559,6 +563,7 @@ class Index:
         info["qnx_reader"] = QNX_READER
         info["ntfs_reader"] = NTFS_READER
         info["unix_reader"] = UNIX_READER
+        info["replay_reader"] = REPLAY_READER
         info["apple_reader"] = APPLE_READER
         info["optical_reader"] = OPTICAL_READER
         info["btrfs_reader"] = BTRFS_READER
@@ -1084,7 +1089,7 @@ def _ext_used_groups(fs):
 
 def _build_ext(volume: Volume, disk, index: Index, log) -> dict:
     fs = volume.fs
-    if volume.is_contiguous:
+    if volume.fetch_at is not None:
         try:
             _ext_prefetch(volume, disk, fs, log)
         except Exception as exc:  # a planner failure only costs speed
@@ -1110,7 +1115,7 @@ def _ext_prefetch(volume: Volume, disk, fs, log) -> None:
         groups.append((group, table, used))
     if sum(u for *_, u in groups) * isz > volume.size:
         raise ValueError("more inodes than the volume can hold")
-    ranges = [(volume.offset + table * bs, used * isz) for _, table, used in groups]
+    ranges = [(volume.fetch_at + table * bs, used * isz) for _, table, used in groups]
     log(f"prefetching inode tables ({sum(u for *_, u in groups)} inodes)")
     disk.prefetch_ranges(ranges, _progress(log, "inode tables"))
 
@@ -1122,7 +1127,7 @@ def _ext_prefetch(volume: Volume, disk, fs, log) -> None:
                 raw = node.inode
                 if raw.i_links_count == 0 or not stat.S_ISDIR(raw.i_mode):
                     continue
-                ranges.extend((volume.offset + block * bs, count * bs)
+                ranges.extend((volume.fetch_at + block * bs, count * bs)
                               for block, count in node_runs(node) if block is not None)
             except Exception:
                 continue
