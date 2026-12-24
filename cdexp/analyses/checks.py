@@ -243,6 +243,8 @@ def run_check_volume(session, opts, log) -> Result:
                          "detail": f"the backup boot sector ({boot['where']}, byte {boot['offset']}) differs from "
                                    f"the boot sector in: {', '.join(boot['regions'])}. One of them was changed "
                                    f"after formatting (bootkits and wipers change the boot sector)"})
+    elif "said" in boot:
+        findings.append({"check": "boot", "severity": "inconsistent", "detail": boot["said"]})
     elif boot["status"] == "no size":
         findings.append({"check": "boot", "severity": "inconsistent",
                          "detail": f"the boot sector gives {boot['total']} sectors of {boot['sector']} bytes: its "
@@ -278,8 +280,10 @@ def run_check_volume(session, opts, log) -> Result:
         findings.append({"check": "unowned", "severity": "inconsistent",
                          "detail": f"$Bitmap marks {sum(c for _, c in unowned)} cluster(s) in use that no file owns, in "
                                    f"{len(unowned)} run(s) (LCN " + ", ".join(f"{a}+{c}" for a, c in unowned[:10])
-                                   + "). NTFS never leaves clusters like that (0 on four Windows volumes): data may "
-                                     "be hidden there. Export them with --extract-unowned"})
+                                   + (f"). {alloc.damaged} MFT record(s) are damaged: the files they were of may own "
+                                      f"these" if alloc.damaged else
+                                      "). NTFS never leaves clusters like that (0 on four Windows volumes): data may "
+                                      "be hidden there") + ". Export them with --extract-unowned"})
     for segment, stream, real, allocated in alloc.over:
         extra = (allocated - (real + volume.fs.cluster_size - 1) // volume.fs.cluster_size * volume.fs.cluster_size)
         findings.append({"check": "overalloc", "severity": "note", "path": paths.get(segment, f"@{segment}")
@@ -325,7 +329,9 @@ def run_check_volume(session, opts, log) -> Result:
                 "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
                 "badclus": f"{sum(c for _, c in bad)} bad cluster(s)",
                 "dirdata": f"{len(hidden_dirs)} directories with an unnamed $DATA attribute",
-                "allocation": f"{alloc.records} records; {sum(c for _, c in unowned)} used cluster(s) no file owns; "
+                "allocation": f"{alloc.records} records; " + (f"{alloc.damaged} damaged; " if alloc.damaged else "") +
+                              ("too many reads of $MFT failed, and some of these were not looked at; " if alloc.given_up else "") +
+                              f"{sum(c for _, c in unowned)} used cluster(s) no file owns; "
                               f"{len(alloc.over)} stream(s) allocated whole clusters beyond their size; $Boot "
                               f"{alloc.boot_allocated} bytes; cluster size {volume.fs.cluster_size} "
                               f"({'default' if volume.fs.cluster_size == expected else 'not the default'})",

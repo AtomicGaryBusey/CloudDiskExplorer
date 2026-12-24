@@ -371,8 +371,9 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 dissect.xfs read unwritten extents as zeros, checks its B+tree walks for level, record count and repeated
 blocks, and reads directories in whole directory blocks (`sb_blocksize << sb_dirblklog`); `extfix.patch`, which
 checks ext4 extent trees and builds ext2/3 block maps as merged runs; and `fatfix.patch`, which stops a looping FAT
-cluster chain and shows lower-case 8.3 names as Windows does), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
-falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount),
+cluster chain, shows lower-case 8.3 names as Windows does and reads the second FAT where the first is damaged), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
+falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount; last of all, when nothing else
+is recognised, `bootcopy.py` by the copy of its boot sector that a FAT32, exFAT or NTFS volume keeps),
 `dissect.extfs.ExtFS`, `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`,
 then FAT readers for floppies `FATFS` refuses (`floppy.bpbless_fat`: a DOS 1.x disk with no BIOS parameter
 block; `floppy.atari_fat`: an Atari ST disk), then HFS+ (`H+`, `HX` or `BD` at byte 1024, through
