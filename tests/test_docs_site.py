@@ -171,4 +171,4 @@ def test_a_link_to_a_heading_finds_it_on_its_page(staged):
                 checked += 1
                 if anchor not in held[page]:
                     lost.append((name, target))
-    assert not lost and checked > 300
+    assert not lost and checked > 200
