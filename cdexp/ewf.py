@@ -41,6 +41,7 @@ from datetime import datetime
 from . import bounded
 from .blob import RemoteError
 from . import seeking
+from .unread import answered
 
 MAGIC = b"EVF\x09\x0d\x0a\xff\x00"
 LOGICAL = b"LVF\x09\x0d\x0a\xff\x00"         # EWF-L01: files, not a disk
@@ -117,6 +118,7 @@ class EwfReadError(EwfError, OSError):
     readers report it for that file and go on."""
 
 
+@answered()
 def kind_of(fh) -> str | None:
     """'ewf', 'l01' or 'ewf2' from a file's first bytes, or None."""
     try:

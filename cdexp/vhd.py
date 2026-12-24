@@ -29,6 +29,7 @@ from posixpath import dirname, join, normpath
 from urllib.parse import urlsplit, urlunsplit
 
 from .blob import RemoteError
+from .unread import answered
 
 FOOTER = 512
 SECTOR = 512
@@ -121,6 +122,7 @@ def _start_copy(fh, size: int) -> bytes | None:
     return copy if entries and FOOTER <= table and table + 4 * entries <= size else None
 
 
+@answered()
 def sparse_type(fh) -> int | None:
     """DYNAMIC or DIFFERENCING if the file ends in a VHD footer of that type, or has lost its end (a file cut short)
     and starts with the copy such a VHD keeps there (_start_copy); else None."""

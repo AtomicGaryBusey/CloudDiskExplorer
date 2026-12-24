@@ -25,6 +25,7 @@ import zlib
 from collections import OrderedDict
 
 from . import seeking
+from .unread import answered
 
 MAGIC = b"AFF10\r\n\0"
 SEGMENT, TAIL = b"AFF\0", b"ATT\0"
@@ -48,6 +49,7 @@ class AffReadError(AffError, OSError):
     pass
 
 
+@answered()
 def is_aff(fh) -> bool:
     try:
         fh.seek(0)

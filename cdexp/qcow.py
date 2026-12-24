@@ -32,6 +32,8 @@ import threading
 import zlib
 from collections import OrderedDict
 
+from .unread import answered
+
 MAGIC = b"QFI\xfb"
 L1_MASK = 0x00FFFFFFFFFFFE00
 COMPRESSED = 1 << 62
@@ -66,6 +68,7 @@ class QcowReadError(QcowError, OSError):
     pass
 
 
+@answered()
 def is_qcow(fh) -> bool:
     try:
         fh.seek(0)

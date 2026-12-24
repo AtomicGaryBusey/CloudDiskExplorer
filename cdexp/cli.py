@@ -27,6 +27,7 @@ from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_en
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import build_index, open_index, other_kind, recorded_problems
+from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
@@ -307,7 +308,6 @@ def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
     inside when it opens and holds something cdexp knows, else `disk` as it is, its first bytes being left from an
     earlier use. `info` says it either way."""
     from .blob import FAILED_REQUESTS
-    from .unread import unanswered
 
     name, under = found
     inner, failed_before = None, FAILED_REQUESTS.count
@@ -1012,7 +1012,7 @@ def _format_of(disk) -> str | None:
     container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate
     from .archive.start import whole_zip
-    from .unread import Lost, Soft, answered
+    from .unread import Lost, Soft
 
     with answered():
         found = locate(Soft(disk, Lost())) if container is None or hasattr(disk, "boundaries") else None
@@ -1095,6 +1095,7 @@ class ContainerError(Exception):
     pass
 
 
+@answered()
 def _unsupported_format(disk) -> str | None:
     """The name of a disk image format cdexp does not read yet, from its first bytes, or None. Refused by name rather
     than read as a raw disk with no file system (the cdexp MCP server opened a VM's .vmdk that way)."""
@@ -1124,7 +1125,9 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
     try:
         disk.seek(0)
         head = disk.read(len(b"# Disk DescriptorFile"))
-    except OSError:
+    except OSError as exc:
+        if unanswered(exc) is not None:
+            raise
         head = b""
     if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2, and the first qcow (version 1)
         try:

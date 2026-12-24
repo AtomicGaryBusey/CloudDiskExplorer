@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from . import seeking
+from .unread import answered
 
 SEGMENT = b"ADSEGMENTEDFILE\x00"
 LOGICAL = b"ADLOGICALIMAGE\x00\x00"
@@ -75,6 +76,7 @@ class Ad1Locked(Ad1Error, SystemExit):
         self.code = args[0] if args else 1      # Exception.__init__ comes first in the MRO: SystemExit's never runs
 
 
+@answered()
 def kind_of(fh) -> str | None:
     """"ad1" for an AD1 segment file, "adcrypt" for an encrypted one, else None."""
     try:

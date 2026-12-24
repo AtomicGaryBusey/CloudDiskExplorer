@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from .blob import RemoteError
 from .mftfast import filetime_ns
 from .refs.minstore import crc32c
+from .unread import answered
 
 SIGNATURE = b"vhdsetv1"
 HEADERS = (64 * 1024, 128 * 1024)
@@ -58,6 +59,7 @@ class Snapshot:
     rct_id: str | None
 
 
+@answered()
 def is_vhd_set(fh) -> bool:
     try:
         fh.seek(0)

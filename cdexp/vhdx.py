@@ -35,6 +35,7 @@ from collections import OrderedDict
 from .refs.minstore import crc32c
 from .blob import RemoteError
 from .vhd import clip, parent_search
+from .unread import answered
 
 MB = 1 << 20
 SIGNATURE = b"vhdxfile"
@@ -63,6 +64,7 @@ class VhdxReadError(VhdxError, OSError):
     """A read past the end of the VHDX file: an OSError too, so file system walkers treat it as one bad block."""
 
 
+@answered()
 def is_vhdx(fh) -> bool:
     try:
         fh.seek(0)
