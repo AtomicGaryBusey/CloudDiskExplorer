@@ -116,7 +116,8 @@ def test_a_source_that_is_gone_ends_the_run_and_the_rows_before_are_kept(source,
     source.asked.clear()
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
     assert status == 3 and "f1.txt" in out and "f4.txt" not in out
-    assert "The source is gone" in err
+    notes = [line for line in err.splitlines() if "INCOMPLETE: " in line]
+    assert len(notes) == 2 and all("The source is gone" in line for line in notes)      # the note, and the last line
     failed = [asked for asked in source.asked if asked[0] > source.at["f3.txt"] - 4096]
     assert len(set(failed)) == 1                    # one place was asked for in vain, and then only the earlier one
 

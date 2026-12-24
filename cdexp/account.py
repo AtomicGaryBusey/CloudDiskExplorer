@@ -194,6 +194,9 @@ def met(exc: OSError, reader=None) -> None:
             account.stopped = (f"{MAX_IN_A_ROW} files in a row could not be read, so the run stopped there, and these are "
                                "the results found before")
     if account.stopped:
+        one = account.outer
+        while one is not None:              # the command says why too, in its last line
+            one.stopped, one = one.stopped or account.stopped, one.outer
         raise Stopped(account.stopped) from exc
 
 
