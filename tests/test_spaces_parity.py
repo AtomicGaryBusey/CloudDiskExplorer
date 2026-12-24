@@ -556,3 +556,26 @@ def test_the_source_without_a_member_leaves_its_tokens_out():
         "or give the members by saved name)")
     assert spaces.VirtualDisk.without(disk, b) == "spaces:m1.vhdx+saved-m3#Data"
     assert spaces.VirtualDisk.without(disk, b"z" * 16) is None
+
+
+@pytest.mark.parametrize("columns, groups, weights, dropped", [
+    (7, None, (9, 1, 8, 2, 11), (3,)), (7, None, (9, 1, 8, 2, 11), (2, 3)), (7, None, (9, 1, 8, 2, 11), ())])
+def test_a_member_that_ends_early_is_a_failed_read_that_moves_nothing(columns, groups, weights, dropped):
+    """Its image is cut short. Rebuilt from parity or not, that is an OSError, as every failed read of a volume is, and
+    the next read starts where this one did."""
+    cells, virtual, sp = _dual_space(columns, groups, weights, 512)
+    members, _ = _dual_members(cells, sp, dropped=dropped)
+    end = 2 * UNIT + 4 * 8192           # of the 8 cells of column 0
+
+    class Cut(_At):
+        def read(self, n=-1):
+            return super().read(max(0, min(n, end - self.pos)))
+
+    members[0].fh = Cut(members[0].fh.base, members[0].fh.data)
+    disk = VirtualDisk(members, 1, 8192)
+    first = (22 if dropped else 19) * 8192      # two units before one on a missing column, or on column 0, in row 4
+    disk.seek(first)
+    with pytest.raises(OSError, match="short read from a member disk" + (" while rebuilding" if dropped else "")):
+        disk.read(3 * 8192)
+    assert disk.tell() == first
+    assert disk.read(8192) == virtual[first:first + 8192]

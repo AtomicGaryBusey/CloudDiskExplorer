@@ -387,7 +387,7 @@ class _ParityRebuild:
             member.fh.seek(base + self._pos)
             data = member.fh.read(n)
             if len(data) != n:
-                raise SpacesError("short read from a member disk while rebuilding from parity")
+                raise SpacesDamage("short read from a member disk while rebuilding from parity")
             acc ^= int.from_bytes(data, "little")
         self._pos += n
         return acc.to_bytes(n, "little")
@@ -423,7 +423,7 @@ class _DualRebuild:
         member.fh.seek(base + at)
         data = member.fh.read(n)
         if len(data) != n:
-            raise SpacesError("short read from a member disk while rebuilding from parity")
+            raise SpacesDamage("short read from a member disk while rebuilding from parity")
         return int.from_bytes(data, "little")
 
     def read(self, n: int) -> bytes:
@@ -1915,9 +1915,9 @@ class VirtualDisk(io.RawIOBase):
         if n is None or n < 0:
             n = self.size - self._pos
         n = max(0, min(n, self.size - self._pos))
-        out = bytearray()
+        out, at = bytearray(), self._pos        # a read that fails leaves the position where it was
         while n:
-            member, physical, run = self._locate(self._pos)
+            member, physical, run = self._locate(at)
             take = min(n, run)
             if member is None:
                 out += bytes(take)
@@ -1927,8 +1927,9 @@ class VirtualDisk(io.RawIOBase):
                 if len(data) != take:
                     raise SpacesDamage("short read from a member disk")
                 out += data
-            self._pos += take
+            at += take
             n -= take
+        self._pos = at
         return bytes(out)
 
     def readinto(self, buffer):
