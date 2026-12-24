@@ -246,6 +246,30 @@ def xfs_deleted(root, remount, grown=False):
         os.unlink(root + "/d/grown")
 
 
+def xfs_folders(root, remount):
+    """Folders renamed while files were in them: a file's path is its folder's at the time, not another of its names."""
+    for folder in ("zold", "zold/in", "gone1"):
+        os.mkdir(f"{root}/{folder}")
+    for name in ("zold/moved", "zold/stays", "zold/in/deep", "gone1/x"):
+        write(f"{root}/{name}", text(name, 3000))
+    remount()
+    write(root + "/other", b"other")                # the root is logged again, "zold" is not
+    remount()
+    os.rename(root + "/zold/moved", root + "/moved")
+    remount()
+    os.rename(root + "/zold", root + "/new")
+    os.rename(root + "/gone1", root + "/gone2")
+    remount()
+    write(root + "/new/late", text("late", 3000))
+    remount()
+    os.rename(root + "/new", root + "/aend")
+    remount()
+    for name in ("aend/stays", "aend/late", "aend/in/deep", "moved", "gone2/x"):
+        os.unlink(f"{root}/{name}")
+    os.rmdir(root + "/gone2")
+    remount()
+
+
 def xfs_log(root, remount):
     """What the log cannot say of a deleted file, and where a name or a block in it is another file's."""
     os.mkdir(root + "/d")
@@ -336,6 +360,11 @@ RECIPES = {
                            "size=4m"], xfs),
     "xfs-v5": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=0,rmapbt=0,reflink=0",
                            "-d", "agcount=1"], xfs),
+    "xfs-folders": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                                "-d", "agcount=1"], xfs_folders),
+    "xfs-folders-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i",
+                                   "size=256,attr=2", "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l", "size=4m"],
+                       xfs_folders),
     "xfs-deleted": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                                 "-d", "agcount=1"], xfs_deleted),
     "xfs-grown": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",

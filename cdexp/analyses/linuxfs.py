@@ -54,13 +54,14 @@ def run_xfs_deleted(session, opts, log) -> Result:
     logged, logged_names, later = logged or (None, {}, set())
     log("reading the free space and directories")
     free = X.FreeMap(X.free_extents(fs, geo, notes))
-    names: dict = {}            # inode -> [(name, path)]; low 32 bits -> the same where the high bits were overwritten
+    names: dict = {}            # inode -> [(name, path, directory, its generation)]; low 32 bits -> the same where the high bits were overwritten
     low_names: dict = {}
     loose: list = []
     for row in session.index.db.execute("SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
                                         "ref IS NOT NULL"):
         try:
             node = fs.get_inode(row["ref"])
+            folder = row["ref"], node.inode.di_gen
             if node.inode.di_format not in (2, 3):          # short-form directories keep no freed names
                 continue
             stream = node.open()
@@ -76,10 +77,10 @@ def run_xfs_deleted(session, opts, log) -> Result:
                 path = (row["path"].rstrip("/") + "/" + cli._printable(
                     entry["name"].decode("utf-8", "surrogateescape")))
                 if entry["inode"] is not None:
-                    names.setdefault(entry["inode"], []).append((entry["name"], path))
+                    names.setdefault(entry["inode"], []).append((entry["name"], path, *folder))
                 else:
-                    low_names.setdefault(entry["inode_low32"], []).append((entry["name"], path))
-                loose.append((entry, path))
+                    low_names.setdefault(entry["inode_low32"], []).append((entry["name"], path, *folder))
+                loose.append((entry, path, folder))
         if len(loose) >= X.MAX_NAMES:
             notes.append(f"more than {X.MAX_NAMES} freed names: the rest of the directories not read")
             break
@@ -96,17 +97,17 @@ def run_xfs_deleted(session, opts, log) -> Result:
         others = [pair for g, pairs in known.items() if g != generation for pair in pairs]
         left = names.get(number, []) + low_names.get(number & 0xFFFFFFFF, [])
 
-        def among(pairs):       # the same name in another folder is another name, unless the log's folder is not known
-            exact, anywhere = set(pairs), {name for name, path in pairs if path.startswith("(directory")}
-            return lambda pair: pair in exact or pair[0] in anywhere
+        def among(entries):     # the same name in another folder is another name, unless the log does not know its folder
+            exact = {(name, d, g) for name, _, d, g in entries} | {(name, d) for name, _, d, g in entries if g is None}
+            anywhere = {name for name, _, d, _ in entries if d is None}
+            return lambda e: (e[0], *e[2:]) in exact or (e[0], e[2]) in exact or e[0] in anywhere
         is_own, is_others = among(own), among(others)
-        here, called = set(left), {name for name, _ in left}
-        out = [path for name, path in left if is_own((name, path))]
-        out += [path for name, path in own if (name, path) not in here and not (
-            path.startswith("(directory") and name in called)]
-        out += [f"{path} (a freed entry: {XFS_FREED_ENTRY})" for name, path in left if not is_own((name, path)) and
-                not is_others((name, path))]
-        return list(dict.fromkeys(out)), {pair for pair in left if not is_own(pair) and is_others(pair)}
+        called = {e[0] for e in left}
+        out = [e[1] for e in own if e[2] is not None or e[0] not in called]     # the log's path: the folder's then
+        placed = {e[0] for e in own if e[2] is not None}
+        out += [e[1] for e in left if is_own(e) and e[0] not in placed]
+        out += [f"{e[1]} (a freed entry: {XFS_FREED_ENTRY})" for e in left if not is_own(e) and not is_others(e)]
+        return list(dict.fromkeys(out)), {e for e in left if not is_own(e) and is_others(e)}
 
     def data_reader(extents):
         return lambda offset, length: xfs_file_bytes(fs.fh, geo, extents, offset, length)
@@ -174,11 +175,11 @@ def run_xfs_deleted(session, opts, log) -> Result:
                    "extents": text_of(info["extents"]),
                    "blocks_state": state, "file_type": file_type, "blocks_sha256": digest,
                    "note": "; ".join(said) or None, "generation": generation}
-        for entry, path in loose:
+        for entry, path, folder in loose:
             number = entry["inode"]
             holders = [number] if number in matched else found_low.get(entry["inode_low32"], []) if number is None else []
             if holders:
-                if all((n, entry["name"], path) in shown for n in holders):
+                if all((n, entry["name"], path, *folder) in shown for n in holders):
                     counts["names_only"] += 1
                     yield {**{c: None for c in XFS_DELETED_COLUMNS}, "inode": holders[0], "names": path,
                            "note": "a deleted name of another file that had this inode number: the log has it for that"}
@@ -199,7 +200,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
             "extents as zeros, as the file read (the size, and so the file's own hash, is gone); names come from the log, where it has the file's, and from "
             "the entries left in block, leaf and node directories (a short-form directory keeps none): such an entry has "
             "the inode number only, so one the log has for no file can be of an earlier file that had the number, which "
-            "is said beside it; generation tells the files of one inode number apart, as in xfs-log")
+            "is said beside it (its path is the folder's now; a name from the log has the folder's then); generation tells the files of one inode number apart, as in xfs-log")
         result.notes.extend(notes)
 
     return _simple_result("xfs-deleted", XFS_DELETED_COLUMNS, rows)
@@ -209,7 +210,7 @@ def _xfs_last_logged(session, wanted, notes, log) -> tuple[dict, dict, set] | No
     """What the log says of the deleted files `wanted` ((inode, generation)): {(inode, generation): {"extents": the
     list in its last committed copy that has one, as xfs-log writes it, or None; "reused": who used those blocks
     later, or None, "size": the size in its last committed copy with a name}}, and the names the log has for each
-    generation of those inodes: {inode: {generation: [(name, path)]}}, and the inodes the log, not replayed yet, has a
+    generation of those inodes: {inode: {generation: [(name, path, directory, its generation)]}}, and the inodes the log, not replayed yet, has a
     later file on. None when the log could not be read."""
     from types import SimpleNamespace
 
@@ -423,8 +424,14 @@ def run_xfs_log(session, opts, log) -> Result:
     entry_facts: list = []      # (item index, transaction ordinal, owner, daddr, inode, name, state, file type)
     claims = _XfsLogClaims(geo)
     n_items = 0
+    moment: dict = {}           # transaction ordinal -> its place in the log's order, by its first item
+    short_copies: dict = {}     # folder's inode -> the moments of its copies in short form, which list all its entries
+    links_seen: dict = {}       # inode -> (its generation, links) in its last copy, folders left out
+    links_lost: dict = {}       # (inode, generation) -> the moments of its copies with fewer links than the one before
+    freeings: dict = {}         # (inode, generation) -> the moment that file's inode was freed
     for i, (trans, kind, found) in enumerate(items_of(first=True)):
         n_items, t_index = i + 1, trans.ordinal
+        now_at = moment.setdefault(t_index, len(moment))
         if kind == "inode":
             seen = copies.get(found["inode"])
             if seen is None:
@@ -434,6 +441,16 @@ def run_xfs_log(session, opts, log) -> Result:
             seen[0].append(i), seen[1].append(t_index)
             seen[2].append(found["generation"] if found["mode"] else (found["generation"] - 1) & 0xFFFFFFFF)
             seen[3].append(found["mode"] & 0o170000)
+            if not found["mode"]:
+                freeings.setdefault((found["inode"], seen[2][-1]), now_at)
+            elif found["mode"] & 0o170000 != 0o040000:
+                this = found["inode"], found["generation"]
+                before = links_seen.get(found["inode"], (None, 0))
+                if before[0] == found["generation"] and found["links"] < before[1]:
+                    links_lost.setdefault(this, array.array("q")).append(now_at)
+                links_seen[found["inode"]] = found["generation"], found["links"]
+            if "entries" in found:
+                short_copies.setdefault(found["inode"], array.array("q")).append(now_at)
             if found["mode"]:
                 if found["mode"] & 0o170000 == 0o040000:
                     changed[t_index, found["inode"]] = found["changed"]
@@ -475,20 +492,27 @@ def run_xfs_log(session, opts, log) -> Result:
         k = copy_at(ino, i, t_index)
         return None if k is None else copies[ino][2][k]
 
-    # (inode, generation) -> (directory inode, its generation, name), or a set of them when more than one. A folder
-    # is a generation too: an inode number freed and used again for another folder must not lend it its path.
+    # (inode, generation) -> (directory inode, its generation, name, moment), or a dict of moments by the first three
+    # when more than one: the last moment the log has the entry live. A folder is a generation too: an inode number
+    # freed and used again for another folder must not lend it its path.
     names: dict = {}
-    freed_names: dict = {}      # the same for freed entries the log never has live, with the type where another
-    block_owner: dict = {}
+    freed_names: dict = {}      # the same for freed entries the log never has live, with the type where another, and the
+    block_owner: dict = {}      # first moment the log has it so
+    places: dict = {}           # (folder's inode, generation) -> [(moment, ordinal, (directory, its generation, name))]
+    freed_first: dict = {}      # (directory, low 32 bits of the inode, name) -> when it was first freed since it was live
 
-    def add(table, key, pair):
+    def add(table, key, pair, at, latest=True):
         have = table.get(key)
         if have is None:
-            table[key] = pair
-        elif isinstance(have, set):
-            have.add(pair)
-        elif have != pair:
-            table[key] = {have, pair}
+            table[key] = (*pair, at)
+            return
+        if not isinstance(have, dict):
+            if have[:-1] == pair:
+                table[key] = (*pair, at if latest else have[-1])
+                return
+            have = table[key] = {have[:-1]: have[-1]}
+        if latest or pair not in have:
+            have[pair] = at
 
     # (inode, name) of each live entry: a freed entry with both is that file's, which its live entry named already
     live = {(ino, name) for *_, ino, name, state, _ in entry_facts if state == "live"}
@@ -498,6 +522,11 @@ def run_xfs_log(session, opts, log) -> Result:
                 block_owner[daddr] = owners.get(daddr) or _xfs_block_owner(fs, daddr)
             owner = block_owner[daddr]
         owner_generation = generation_at(owner, i, t_index) if owner is not None else None
+        now_at = moment[t_index]
+        if state == "live":
+            freed_first.pop((owner, ino & 0xFFFFFFFF, name), None)
+        else:
+            freed_first.setdefault((owner, ino & 0xFFFFFFFF, name), now_at)
         targets = (ino, *low_inodes.get(ino, ())) if state == "freed" else (ino,)
         for target in targets:
             k = copy_at(target, i, t_index)
@@ -509,59 +538,135 @@ def run_xfs_log(session, opts, log) -> Result:
                 if (target, name) not in live and k is not None:
                     other = ftype if ftype in XFS_FTYPE_MODES and copies[target][3][k] and \
                         XFS_FTYPE_MODES[ftype] != copies[target][3][k] else None
-                    add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, other))
+                    add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, other), now_at, False)
                 continue
             # A live entry from before the inode's first copy in the log: it is that copy's file's if the file was
             # made by the time the folder was last changed then (v5). Else the number can have been another file's.
             if k is not None and copies[target][0][k] > i and copies[target][1][k] != t_index and not (
                     created.get(target) is not None and created[target] <= changed.get((t_index, owner), -1 << 70)):
-                add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, None))
+                add(freed_names, (target, copies[target][2][k]), (owner, owner_generation, name, None), now_at,
+                    False)
                 continue
-            add(names, (target, None if k is None else copies[target][2][k]), (owner, owner_generation, name))
+            key, pair = (target, None if k is None else copies[target][2][k]), (owner, owner_generation, name)
+            add(names, key, pair, now_at)
+            if (copies[target][3][k] in (0, 0o040000) if k is not None else ftype in (None, 2)) and \
+                    (outcome[t_index] or (False,))[0]:
+                seen = places.setdefault(key, [])
+                if not seen or seen[-1][2] != pair:
+                    seen.append((now_at, t_index, pair))
     del entry_facts
 
     def pairs_of(table, key):
         have = table.get(key)
-        return set() if have is None else have if isinstance(have, set) else {have}
+        return {} if have is None else have if isinstance(have, dict) else {have[:-1]: have[-1]}
     log(f"{n_items} item(s) of interest; comparing with the volume")
 
     paths: dict = {}
+    folders_now: dict = {}
+    settled: dict = {}          # (folder's inode, generation) -> its place before the log first has it; False: not known
+    named: dict = {}            # (inode, generation) -> the names text of its rows
 
-    def path_of(ino, generation=None, depth=0):
-        """A directory's path at a generation: the index's when the inode on the volume is still that generation
-        (or no copy in the log says which it was), else from its names in the log, else "(directory inode N)"."""
-        key = (ino, generation)
+    def folder_now(ino):
+        """(path, name, the folder above) of a live folder in the volume's index; None when it has none."""
+        if ino not in folders_now:
+            row = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND kind = 'dir' AND deleted = 0",
+                                           (ino,)).fetchone()
+            above = None
+            if row and row["path"] != "/":
+                above = session.index.db.execute(
+                    "SELECT ref FROM entries WHERE path = ? AND kind = 'dir' AND deleted = 0",
+                    (row["path"].rsplit("/", 1)[0] or "/",)).fetchone()
+            folders_now[ino] = row and (row["path"], row["path"].rsplit("/", 1)[1], above and above["ref"])
+        return folders_now[ino]
+
+    def place_of(ino, generation, at):
+        """Where the log has the folder at that moment: (directory, its generation, name), None when it never has it,
+        False when it does not tell. A rename logs the folder's new entry and the folder's own inode in one
+        transaction. So the last entry up to then is its place; where the log first has it later, it was there already
+        unless that transaction changed the folder's inode too."""
+        seen = places.get((ino, generation))
+        if not seen:
+            return None
+        k = bisect.bisect_right(seen, at, key=lambda p: p[0])
+        if k:
+            return seen[k - 1][2]
+        if (ino, generation) not in settled:
+            _, ordinal, pair = seen[0]
+            after, sure = changed.get((ordinal, ino)), True
+            if after is not None:
+                mine = copies[ino]
+                first = next(n for n, t in enumerate(mine[1]) if t == ordinal)
+                sure = first > 0 and mine[2][first - 1] == generation and \
+                    changed.get((mine[1][first - 1], ino)) == after
+            settled[ino, generation] = pair if sure else False
+        return settled[ino, generation]
+
+    def path_of(ino, generation, at, depth=0):
+        """A folder's path at a moment of the log, each folder above it as it was then too: from the log's entries, and
+        where it has none, from the volume's index, as no rename since then was logged. In parentheses what is not
+        known."""
+        if ino is None:
+            return "(directory not known)"
+        key = (ino, generation, at)
         if key in paths:
             return paths[key]
-        row = session.index.db.execute("SELECT path FROM entries WHERE ref = ? AND kind = 'dir' AND deleted = 0",
-                                       (ino,)).fetchone() if ino is not None else None
-        current = inode_now(ino) if row and generation is not None else None
-        logged = pairs_of(names, key) if ino is not None else set()
-        if row and (generation is None or isinstance(current, tuple) and current[1] == generation):
-            text = row["path"]
-        elif logged and depth < 32:
-            parent, parent_generation, name = sorted(logged, key=lambda p: (p[0] is None, p[0] or 0, p[1] or 0,
-                                                                            p[2]))[0]
-            text = path_of(parent, parent_generation, depth + 1).rstrip("/") + "/" + cli._printable(
-                name.decode("utf-8", "surrogateescape"))
-        elif ino is None:
-            text = "(directory not known)"
-        elif row:
+        here = folder_now(ino)
+        current = inode_now(ino) if here and generation is not None else None
+        same = here and (generation is None or isinstance(current, tuple) and current[1] == generation)
+        place = place_of(ino, generation, at)
+        if same and here[0] == "/":
+            text = "/"
+        elif depth >= 64:
+            text = f"(directory inode {ino})"
+        elif place:
+            text = path_of(*place[:2], at, depth + 1).rstrip("/") + "/" + cli._printable(
+                place[2].decode("utf-8", "surrogateescape"))
+        elif place is False:
+            text = f"(directory inode {ino}{f', now {here[0]}' if same else ''}: where it was then is not known)"
+        elif same:
+            above = inode_now(here[2]) if here[2] is not None else None
+            text = path_of(here[2], above[1] if isinstance(above, tuple) and here[2] in copies else None, at,
+                           depth + 1).rstrip("/") + "/" + here[1]
+        elif here:
             text = f"(directory inode {ino}, generation {generation}: another folder has its number now)"
         else:
             text = f"(directory inode {ino})"
+        if len(paths) >= 1 << 17:
+            paths.clear()
         paths[key] = text
         return text
 
-    def joined(pairs):
-        return sorted({path_of(d, g).rstrip("/") + "/" + cli._printable(n.decode("utf-8", "surrogateescape"))
-                       for d, g, n in pairs})
+    def until(ino, generation, pair, pairs):
+        """The last moment the file surely still had this name: up to where the log first shows it freed, the folder in
+        short form without it, a link lost, the file deleted or, for a name before its last, when it was last seen."""
+        at = pairs[pair]
+        if any(other > at for other in pairs.values()):
+            return at
+        ends = [freed_first.get((pair[0], (ino or 0) & 0xFFFFFFFF, pair[2])), freeings.get((ino, generation))]
+        for moments in (short_copies.get(pair[0], ()), links_lost.get((ino, generation), ())):
+            k = bisect.bisect_right(moments, at)
+            ends.append(moments[k] if k < len(moments) else None)
+        return max(at, min((e for e in ends if e is not None and e > at), default=len(moment) + 1) - 1)
+
+    def paths_named(ino, generation):
+        """[(name, path, directory, its generation)] of the file that was this generation of the inode."""
+        pairs = pairs_of(names, (ino, generation))
+        return [(name, path_of(d, g, until(ino, generation, (d, g, name), pairs)).rstrip("/") + "/"
+                 + cli._printable(name.decode("utf-8", "surrogateescape")), d, g) for d, g, name in pairs]
+
+    def names_text(ino, generation):
+        if (ino, generation) not in named:
+            if len(named) >= 1 << 17:
+                named.clear()
+            named[ino, generation] = " | ".join(sorted({p[1] for p in paths_named(ino, generation)}) + flagged(
+                pairs_of(freed_names, (ino, generation)))) or None
+        return named[ino, generation]
 
     def flagged(pairs):
         """Names from freed entries whose file is not known, each with its type where the copy's is another."""
         out = set()
-        for d, g, name, ftype in pairs:
-            out.add(path_of(d, g).rstrip("/") + "/" + cli._printable(name.decode("utf-8", "surrogateescape"))
+        for (d, g, name, ftype), at in pairs.items():
+            out.add(path_of(d, g, at).rstrip("/") + "/" + cli._printable(name.decode("utf-8", "surrogateescape"))
                     + f" (a freed entry{f' of a {XFS_FTYPE_NAMES[ftype]}' if ftype else ''}: {XFS_FREED_ENTRY})")
         return sorted(out)
 
@@ -619,8 +724,7 @@ def run_xfs_log(session, opts, log) -> Result:
                            links=found["links"], generation=found["generation"],
                            modified=_ns_text(found["modified"]), accessed=_ns_text(found["accessed"]),
                            changed=_ns_text(found["changed"]), created=_ns_text(found["created"]),
-                           names=" | ".join(joined(pairs_of(names, (ino, generation)))
-                                            + flagged(pairs_of(freed_names, (ino, generation)))) or None)
+                           names=names_text(ino, generation))
                 if extents:
                     row["extents"] = "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}"
                                                for fb, fsb, c, u in extents)
@@ -648,7 +752,7 @@ def run_xfs_log(session, opts, log) -> Result:
                 if "link" in found:
                     row["link"] = cli._printable(found["link"].decode("utf-8", "surrogateescape"))
                 if "entries" in found:
-                    row["directory"] = path_of(ino, generation)
+                    row["directory"] = path_of(ino, generation, moment[trans.ordinal])
                     entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
                                 "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
                     row["entries"] = " | ".join(f"{e['name']} -> {e['inode']}" for e in entries)
@@ -690,7 +794,7 @@ def run_xfs_log(session, opts, log) -> Result:
             elif kind == "directory block":
                 row.update(block=found["daddr"] * L.BB,
                            directory=path_of(found["owner"], generation_at(found["owner"], index, trans.ordinal)
-                                             if found["owner"] is not None else None),
+                                             if found["owner"] is not None else None, moment[trans.ordinal]),
                            inode=found["owner"])
                 entries = [{"name": cli._printable(e["name"].decode("utf-8", "surrogateescape")),
                             "inode": e["inode"], "state": e["state"]} for e in found["entries"]]
@@ -717,7 +821,9 @@ def run_xfs_log(session, opts, log) -> Result:
             "what those blocks hold now, which may not be the file's: it is only if nothing else was written there "
             "while they were free, less likely where they were used again as metadata (blocks_state), and the log does not show every such use (a file made and deleted between two commits leaves "
             "nothing); a copy is the file as it was then: changes made just before its deletion may not be logged; "
-            "names come from the directory entries in the log, a folder that was renamed by one of its paths; a freed "
+            "names come from the directory entries in the log, each with its folder's path as it was when the file last "
+            "had that name (as far as the log shows), not the folder's path now; a folder the log does not place then is "
+            "in parentheses, by its inode number; a freed "
             "entry (most keep only the low 32 bits of the inode number) can be of an earlier file that had the number, "
             "said where the log does not show whose it was; every record is read, those the volume no longer needs too, so a file made and deleted "
             "between two writes of its inode in place can be here and nowhere else")
@@ -731,12 +837,11 @@ def run_xfs_log(session, opts, log) -> Result:
                                 + ", ".join(f"{n} {name}(s)" for name, n in sorted(unread.items())))
         result.notes.extend(notes)
 
-    asked = getattr(opts, "names_of", None)         # xfs-deleted's: {inode: {}}, filled with generation -> [(name, path)]
+    asked = getattr(opts, "names_of", None)         # xfs-deleted's: {inode: {}}, filled with generation -> paths_named's
     if asked is not None:
         for ino, generation in names:
             if ino in asked and generation is not None:
-                asked[ino][generation] = [(p[2], joined([p])[0]) for p in sorted(
-                    pairs_of(names, (ino, generation)), key=lambda p: (p[0] or 0, p[1] or 0, p[2]))]
+                asked[ino][generation] = sorted(paths_named(ino, generation), key=lambda p: p[1])
     return _simple_result("xfs-log", XFS_LOG_COLUMNS, rows)
 
 

@@ -6059,7 +6059,7 @@ XFS adds one each time it frees an inode) tells the files of one number apart, a
 name the log has for another file of that number is on a row of its own, whose `note` says so; one the log has for no
 file has `(a freed entry: perhaps an earlier file with this number)` after it. A short-form directory (inside its inode)
 is compacted when an entry goes, so those names are only in the log. A deleted name whose inode was used again is listed
-on its own row.
+on its own row. A name from the log has its folder's path at the time; one only left in a folder has the folder's path now.
 
 What is left depends on the inode having been written in place with its extents before it was freed: a file that
 lived a while (past a log checkpoint, a remount) keeps them; one made and deleted within moments may only be in the
@@ -6095,8 +6095,10 @@ the ring, those before the tail too, and lists its items oldest first. One row p
   target in `link`, a short-form directory's `entries`, `attributes` (extended attributes, `NAMESPACE.NAME=VALUE`, a
   value as text or `0x` and its hex; all of them, uncut, in `attributes_json`), and `names`, from the directory entries in the log that point at this inode and
   generation. A folder's path goes with its generation too: a deleted folder whose inode number another folder has
-  now is named from its own entries in the log, not given the new folder's path; a folder that was renamed is given by
-  one of its paths. A name the log does not tie to this very file has `(a freed entry: perhaps an earlier file with
+  now is named from its own entries in the log, not given the new folder's path. A name's path is its folder's at the
+  last moment the log shows the file still had that name, and `directory` is the folder's at the time of the row: a
+  folder renamed since has another path now. Where the log does not say what a folder was called then, the path has
+  `(directory inode N, now PATH: where it was then is not known)` in its place. A name the log does not tie to this very file has `(a freed entry: perhaps an earlier file with
   this number)` after it: the entry was of a file deleted or renamed by then, and the inode number may have been
   another file's before. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
   another file (generation N: PATH)` (the live file that holds the number now, from the volume's index), `free`, or `no inode there on the volume (its chunk not written in place)`.

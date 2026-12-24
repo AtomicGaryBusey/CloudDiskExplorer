@@ -194,19 +194,20 @@ def test_xfs_deleted_names_shared_by_two_files_of_one_number(analysis, monkeypat
         return [r["names"] for r in rows if r["inode"] == second["inode"]]
 
     def both(names):
+        _, _, *folder = names[second["generation"]][0]
         for generation in names:
-            names[generation] = [(b"second", "/d/second"), (b"spare", "/d/spare")]
+            names[generation] = [(b"second", "/d/second", *folder), (b"spare", "/d/spare", *folder)]
     assert names_with(both) == ["/d/second | /d/spare"] or names_with(both) == ["/d/spare | /d/second"]
 
     def in_another_folder(names):
         names.clear()
-        names[second["generation"]] = [(b"second", "/e/second")]
+        names[second["generation"]] = [(b"second", "/e/second", 999, 1)]
     said, = names_with(in_another_folder)
     assert set(said.split(" | ")) == {"/e/second", "/d/second" + FREED, "/d/spare" + FREED}
 
     def folder_not_known(names):
         names.clear()
-        names[second["generation"]] = [(b"second", "(directory not known)/second")]
+        names[second["generation"]] = [(b"second", "(directory not known)/second", None, None)]
     said, = names_with(folder_not_known)
     assert set(said.split(" | ")) == {"/d/second", "/d/spare" + FREED}
 
@@ -651,3 +652,43 @@ def test_xfs_log_names_from_before_the_inodes_first_copy(analysis, monkeypatch):
     left, _ = analysis("xfs-log", "xfs-log")
     said = {r["names"] for r in left if r["item"] == "inode" and r["inode"] == gone}
     assert said and all("/d/a longer name 15" + FREED in n for n in said)
+
+
+@pytest.mark.parametrize("name", ["xfs-folders", "xfs-folders-v4"])
+def test_xfs_paths_are_the_folders_at_the_time(analysis, name):
+    """A folder that was renamed gave its files its first name by the alphabet, or its name now: "/aend/moved" and
+    "/gone1/x" never were, or were no longer, the files' paths (54 files of 240 random volumes)."""
+    rows, _ = analysis(name, "xfs-log")
+    said = {r["inode"]: r["names"] for r in rows if r["item"] == "inode"}
+    assert sorted(n for n in said.values() if n) == [
+        "/aend | /new | /zold", "/aend/in", "/aend/in/deep", "/aend/late", "/aend/stays", "/gone1 | /gone2", "/gone2/x",
+        "/moved | /zold/moved", "/other"]
+    zold = next(i for i, n in said.items() if n == "/aend | /new | /zold")
+    listed = [r["directory"] for r in rows if r["inode"] == zold and r["directory"]]
+    assert list(dict.fromkeys(listed)) == ["/zold", "/new", "/aend"]            # each copy with the path of its time
+    rows, _ = analysis(name, "xfs-deleted")
+    assert {r["names"] for r in rows} == {"/aend/in/deep", "/aend/late", "/aend/stays", "/gone2/x",
+                                          "/moved | /zold/moved"}
+
+
+@pytest.mark.parametrize("name", ["xfs-folders", "xfs-folders-v4"])
+def test_xfs_log_folder_it_does_not_place_is_said(analysis, monkeypatch, name):
+    """The root's older copies gone from the log: "zold" is first in it with "other", or only with its new name."""
+    from cdexp import xfslog as L
+
+    rows, _ = analysis(name, "xfs-log")
+    root = next(r["inode"] for r in rows if r["directory"] == "/")
+    zold = next(r["inode"] for r in rows if r["names"] == "/aend | /new | /zold")
+    real = L.inode_item
+
+    def moved_with(first):
+        """The names of "moved", with the root's copies in the log only from the one that has an entry `first`."""
+        monkeypatch.setattr(L, "inode_item", lambda regions, order, geo: None if (copy := real(regions, order, geo)) and
+                            copy["inode"] == root and first not in {e["name"] for e in copy.get("entries", ())} and
+                            not any(e["name"] == b"aend" for e in copy.get("entries", ())) else copy)
+        rows, _ = analysis(name, "xfs-log")
+        return next(r["names"] for r in rows if "moved" in (r["names"] or ""))
+    # "other" was made while the folder was "zold", and the folder's inode was not changed with it: it was "zold" before
+    assert moved_with(b"other") == "/moved | /zold/moved"
+    # the first entry left is of its rename: what it was called before is not in the log
+    assert moved_with(b"new") == f"(directory inode {zold}, now /aend: where it was then is not known)/moved | /moved"

@@ -568,7 +568,7 @@ def xfs_deleted(session, report, result):
         mine = [r for r in copies[gone["ino"]] if (r["generation"] == gone["generation"] if known else
                                                    (not v5 or ns_of(r["created"]) == gone["btime"]) and
                                                    r["kind"] not in ("file", "dir") and
-                                                   gone["btime"] != ((1 << 31) - 1) * SECOND and    # all alike then
+                                                   ("bigtime=1" in result["mkfs"][0] or gone["when"] < ((1 << 31) - 1) * SECOND) and  # else alike
                                                    ns_of(r["changed"]) <= gone["when"] + SECOND)]
         if mine and (known or v5 or last[gone["ino"]] is gone):
             row = mine[-1]
