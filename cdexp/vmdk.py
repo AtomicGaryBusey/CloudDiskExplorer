@@ -31,6 +31,7 @@ from array import array
 from collections import OrderedDict
 
 from .blob import RemoteError
+from .unread import answered
 
 SECTOR = 512
 MAGIC = b"KDMV"
@@ -54,6 +55,7 @@ class VmdkReadError(VmdkError, OSError):
     pass
 
 
+@answered()
 def is_sparse(fh) -> bool:
     try:
         fh.seek(0)
@@ -587,6 +589,7 @@ class SeSparseDisk(VmdkDisk):
         return f"VMDK SEsparse extent, {self.size / 2**30:.2f} GiB, {self.grain >> 10} KiB grains"
 
 
+@answered()
 def snapshot_extent(fh) -> str | None:
     """"COWD" or "SEsparse" when `fh` is such an extent, judged by its whole header as the readers check it (not by
     the magic alone): a file that holds only what a snapshot changed, whose disk is read through the descriptor

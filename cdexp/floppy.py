@@ -30,6 +30,7 @@ import io
 import struct
 
 from . import seeking
+from .unread import answered
 
 
 class FloppyError(Exception):
@@ -497,6 +498,7 @@ def lzhuf_decode(data: bytes) -> bytes:
 MAX_FILE = 64 << 20   # far beyond any floppy container (an 2.88 MB disk, a 1.2 MB 8-inch one)
 
 
+@answered()
 def open_container(disk):
     """The sector image inside an ImageDisk or Teledisk file, or None if `disk` is neither."""
     try:

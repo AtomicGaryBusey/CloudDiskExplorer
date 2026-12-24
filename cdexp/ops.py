@@ -29,9 +29,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import cli, private, rawread, registry
+from . import account, cli, private, rawread, registry
 from .winpath import exists, io_path, sqlite_path
 
+TEXT_FORMATS = ("txt",)         # those with a place for a sentence: the rows of CSV and JSON stay as they are
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
 
 
@@ -43,13 +44,45 @@ class Result:
     renderers: dict[str, Renderer]          # format -> text chunks
     summary: dict = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)   # what the CLI logs to stderr afterwards
+    account: account.Account | None = None  # of the reads the disk's source did not answer (account.analysis)
 
     @property
     def formats(self) -> list[str]:
         return list(self.renderers)
 
     def render(self, fmt: str, rows: Iterable[dict] | None = None) -> Iterator[str]:
-        return self.renderers[fmt](self.rows if rows is None else rows, self.summary)
+        chunks = self.renderers[fmt](self.rows if rows is None else rows, self.summary)
+        return self._whole(chunks) if fmt not in TEXT_FORMATS else self._said(chunks)
+
+    def _whole(self, chunks: Iterator[str]) -> Iterator[str]:
+        """A format for programs. One that is of the whole (journal --summary's object) does not exist when the run was
+        ended early: that is the source's error."""
+        try:
+            yield from chunks
+        except KeyError:
+            if self.account is None or not self.account.stopped or self.account.first is None:
+                raise
+            raise self.account.first from None
+
+    def _said(self, chunks: Iterator[str]) -> Iterator[str]:
+        """A report for people with the note of what the disk's source did not give: before the rest when it is known by
+        then (most read every row before they write a line), else after it. A run that was ended early never got to
+        what its report says of the whole."""
+        run, said, chunks = self.account, "", iter(chunks)
+        while True:
+            try:
+                chunk = next(chunks, None)
+            except KeyError:
+                if run is None or not run.stopped:
+                    raise
+                chunk = None
+            note = run.note() if run is not None else ""
+            if note and (not said or chunk is None and note != said):
+                yield f"{note}\n"
+                said = note
+            if chunk is None:
+                return
+            yield chunk
 
 
 def public(row: dict) -> dict:
@@ -2190,3 +2223,6 @@ from .analyses.volumes import (run_free_search, run_nonzero_map, run_pageranges,
 from .analyses.casework import (_diff_by_folder, _diff_category, _diff_into_images, _diff_root, run_collect_dry, run_diff, run_hashset, run_timeline)  # noqa: E402,F401
 from .analyses.winruns import (_clock_sessions, _command_folders, _count_after, _uninstall_of, run_clock_changes, run_launched, run_ps_history)  # noqa: E402,F401
 from .analyses.inventory import (run_crypto_inventory, run_explorer, run_owner, run_sqlite)  # noqa: E402,F401
+
+for _name in [name for name in globals() if name.startswith("run_")]:      # each keeps account of what it was not given
+    globals()[_name] = account.analysis(globals()[_name])

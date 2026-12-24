@@ -7,6 +7,8 @@ from .. import ops as _ops
 from .. import bounded
 from .. import cli
 from .. import private
+from ..account import MAX_NAMED, NO_ANSWER
+from ..unread import answered, needed, unanswered
 from ..winpath import io_path
 from collections import Counter
 from pathlib import Path
@@ -74,12 +76,15 @@ def run_journal(session, opts, log) -> Result:
     except (ValueError, OSError) as exc:
         raise SystemExit(str(exc))
     try:
-        if refs:
-            if journal.refs_journal(session.volume.fs) is None:
-                raise LookupError
-        else:
-            session.volume.fs.mft.get("$Extend/$UsnJrnl")
-    except Exception:
+        with needed():
+            if refs:
+                if journal.refs_journal(session.volume.fs) is None:
+                    raise LookupError
+            else:
+                session.volume.fs.mft.get("$Extend/$UsnJrnl")
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
         raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
                          "system volumes, not always for data volumes) or it was deleted (fsutil usn "
                          "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
@@ -964,7 +969,8 @@ def run_dedup(session, opts, log) -> Result:
 
     _require_ntfs(session, "dedup")
     fs = session.volume.fs
-    stores = dedup.chunk_stores(fs)
+    with needed():
+        stores = dedup.chunk_stores(fs)
     if not stores:
         raise SystemExit("dedup: no Data Deduplication chunk store on this volume")
     # Which files name which stream, by (store, stream ID, sequence number, digest). Deleted files too, while their
@@ -975,11 +981,15 @@ def run_dedup(session, opts, log) -> Result:
         "OR deleted = 1)", (dedup.TAG,)).fetchall()
     for ref, path, deleted in candidates:
         try:
-            record = fs.mft.get(ref)
-            if deleted and record.header.Flags & 1:
-                continue   # the record holds another file now
-            reparse = dedup.parse_reparse(record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(dedup.REPARSE_MAX + 1))
-        except Exception:
+            with needed():      # a stream is in use, or no file's, by all of these
+                record = fs.mft.get(ref)
+                if deleted and record.header.Flags & 1:
+                    continue   # the record holds another file now
+                reparse = dedup.parse_reparse(
+                    record.open("", ATTRIBUTE_TYPE_CODE.REPARSE_POINT).read(dedup.REPARSE_MAX + 1))
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                raise
             continue
         for ref_ in reparse.refs:
             named[(reparse.store, ref_.stream_id, ref_.sequence, ref_.digest)].append((path, bool(deleted)))
@@ -1018,11 +1028,11 @@ def run_dedup(session, opts, log) -> Result:
         counts: Counter = Counter()
         for store in stores:
             try:
-                streams = store.stored_streams()
+                with needed():
+                    streams, logged = store.stored_streams(), store.deleted_streams()
             except dedup.DedupError as exc:
                 result.notes.append(f"chunk store {store.guid}: {exc}")
                 continue
-            logged = store.deleted_streams()
             for stored in streams:
                 files = named.get((store.guid, stored.stream_id, stored.sequence, stored.digest), [])
                 live = [path for path, deleted in files if not deleted]
@@ -1221,15 +1231,19 @@ def run_index_slack(session, opts, log) -> Result:
 
         records: dict = {}
         counts: dict[str, int] = {}
-        unreadable = 0
+        unreadable, not_read = 0, []
         for number, (segment, directory) in enumerate(sorted(directories.items(), key=lambda item: item[1])):
             if number and number % 5000 == 0:
                 log(f"{number} of {len(directories)} directories")
             try:
-                hits = indexslack.scan_directory(fs, segment, segments)
-                live = indexslack.live_entries(fs, segment) if hits else set()
-            except Exception:
-                unreadable += 1
+                with answered():        # an entry is stale, or deleted, by all of the directory's index
+                    hits = indexslack.scan_directory(fs, segment, segments)
+                    live = indexslack.live_entries(fs, segment) if hits else set()
+            except Exception as exc:
+                if unanswered(exc) is not None:
+                    not_read.append(directory)
+                else:
+                    unreadable += 1
                 continue
             for hit in hits:
                 indexslack.classify(fs, hit, live, current_path, records)
@@ -1249,6 +1263,10 @@ def run_index_slack(session, opts, log) -> Result:
         result.notes.append(f"{len(directories)} directories scanned ({unreadable} unreadable): "
                             f"{shown or 'no entries in slack'}"
                             + ("" if opts.all else "; stale copies of live entries not listed (--all)"))
+        if not_read:
+            result.notes.append(f"{len(not_read)} of them not scanned, as {NO_ANSWER}: "
+                                + ", ".join(cli._printable(path) for path in not_read[:MAX_NAMED])
+                                + (f" and {len(not_read) - MAX_NAMED} more" if len(not_read) > MAX_NAMED else ""))
 
     def as_csv(rows, _summary):
         yield _csv_line(SLACK_COLUMNS)

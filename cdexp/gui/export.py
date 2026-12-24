@@ -14,8 +14,8 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import files, private
-from ..blob import redact
+from .. import account, files, private
+from ..blob import FAILED_REQUESTS, redact
 from ..cli import AT_REF, REF_WITH_SEQUENCE, manifest_times, unread_note
 from ..files import safe_destination
 from .jobs import Job
@@ -25,11 +25,12 @@ MANIFEST_COLUMNS = files.MANIFEST_COLUMNS
 COMMAND = "gui"
 
 
-def collect_targets(state: VolumeState, items: list, recursive: bool, streams: bool = True) -> list:
+def collect_targets(state: VolumeState, items: list, recursive: bool, streams: bool = True,
+                    folders: list | None = None) -> list:
     """Resolve the requested items to file entries, like `cdexp cp`.
 
     Each item is a path, "@N" (MFT segment / inode N), or {"path": ..., "ref": N} to pick one of
-    several entries sharing a path.
+    several entries sharing a path. The folders exported whole are put in `folders`.
     """
     targets = []
     carved = []     # (path, ref, the not-found error): items the index lacks, looked for as carved entries below
@@ -60,6 +61,8 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
                 if not recursive:
                     raise ApiError(400, f"{path} is a directory (enable recursive)", "is_directory")
                 rows = [entry, *index.walk(entry["path"])]
+                if folders is not None:
+                    folders.append(entry["path"])
             else:
                 # Named explicitly: copied even if deleted, as `cdexp cp` does.
                 rows = [{**dict(entry), "_explicit": True}]
@@ -93,9 +96,14 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     file is then made relative to it, and no part of the output path is created or followed (the security review's
     H2/H3). It is closed when the export ends."""
     written = {"rows": 0, "not_whole": 0}
+    failures = {"count": 0, "requests": []}
     try:
-        return _export(job, state, targets, output, deleted, command, anchor, written)
+        with FAILED_REQUESTS.counted() as failures:
+            return _export(job, state, targets, output, deleted, command, anchor, written)
     finally:
+        if failures["count"]:       # as an analysis's
+            job.meta["read_failures"] = failures["count"]
+            job.meta["failed_reads"] = failures["requests"]
         # for the examination record, also of an export cancelled or stopped by an error: its rows are in the manifest
         if not written["rows"]:
             job.exports = []
@@ -170,19 +178,36 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     with state.fs_lock:
         fs_type = state.open_volume().fs_type
     zone = state.zone()         # FAT's times are its writer's wall clock (manifest_times)
+    run = account.Account(stops=True, outer=job.account)
+
+    def not_exported(entry, shown: str, reason: str) -> None:
+        """The manifest alone must show the export is incomplete: a row for what was not copied."""
+        try:
+            times = manifest_times(entry, fs_type, zone)
+        except Exception:
+            times = ["", "", "", ""]
+        write_row([source, state.label, shown, "", "", "", "", entry["deleted"], *times,
+                   datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "", entry["ref"], command,
+                   f"NOT EXPORTED: {scrub(reason)}"])
+
+    not_tried = 0
     with manifest:
         mains = [entry for entry in wanted if not (isinstance(entry, dict) and entry.get("_stream"))]
         if len(mains) > 1:  # fetch many small files in parallel batches first, like `cdexp cp`
             job.update(f"Prefetching {len(mains)} files", None)
             try:
-                with state.fs_lock:
+                with state.fs_lock, FAILED_REQUESTS.apart():
                     files.prefetch_entries(state.open_volume(), disk_state.disk, mains)
-            except Exception as exc:  # only an optimisation; each file is still read below
-                errors.append(scrub(f"prefetch: {exc}"))
+            except Exception:  # only an optimisation; each file is still read below, and says so if that fails
+                pass
         for n, entry in enumerate(wanted, 1):
             job.check_cancelled()
             stream = entry.get("_stream", "") if isinstance(entry, dict) else ""
             shown = files.target_shown(entry["path"], stream)
+            if run.stopped:         # each read would wait out its retries: the files left are named, and not tried
+                not_exported(entry, shown, run.not_tried())
+                not_tried += 1
+                continue
             job.update(f"[{n}/{len(wanted)}] {shown}", done_bytes / total_bytes)
             created = None
             try:
@@ -195,7 +220,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                 below = destination.relative_to(root).parts
                 if anchor is None:
                     private.make_dirs(destination.parent)
-                with state.fs_lock:
+                with state.fs_lock, account.use(run):
                     volume = state.open_volume()
                     # never overwrite, even if raced; private on Windows too
                     with (anchor.create(below) if anchor is not None
@@ -212,18 +237,13 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                     anchor.remove(below)
                 elif created is not None:
                     created.unlink(missing_ok=True)
+                if isinstance(exc, account.Stopped):        # raised for the read that got no answer: this file's
+                    exc = exc.__cause__
                 if not isinstance(exc, Exception):
                     raise
                 reason = f"{exc}" + (" (the partial copy was removed)" if created else "")
                 errors.append(scrub(f"{shown}: {reason}"))
-                # The manifest alone must show the export is incomplete: a row for what was not copied.
-                try:
-                    times = manifest_times(entry, fs_type, zone)
-                except Exception:
-                    times = ["", "", "", ""]
-                write_row([source, state.label, shown, "", "", "", "", entry["deleted"], *times,
-                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "", entry["ref"], command,
-                           f"NOT EXPORTED: {scrub(reason)}"])
+                not_exported(entry, shown, reason)
                 manifest.flush()
                 continue
             done_bytes += size_of(entry)
@@ -244,9 +264,9 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                 manifest.flush()
                 continue
             try:
-                with state.fs_lock:
+                with state.fs_lock, account.use(run):
                     efs = files.export_efs_metadata(state.open_volume(), entry, output, taken, anchor)
-            except Exception as exc:
+            except (Exception, account.Stopped) as exc:
                 errors.append(scrub(f"{entry['path']}:$EFS: {exc}"))
                 efs = None
             if efs:
@@ -281,4 +301,6 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
         summary += f"; {len(partial)} not the whole file(s) copied from (first: {partial[0]})"
     if errors:
         summary += f"; {len(errors)} failed (first: {errors[0]})"
+    if not_tried:
+        summary += f"; {not_tried} {run.not_tried()}"
     return summary

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -17,7 +18,7 @@ from . import bulkhash
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
 from .winpath import LONG_PATH, _extended, io_path, sqlite_path, sqlite_uri  # noqa: F401 (re-exported)
-from . import private, rawread, seeking, sparse
+from . import account, private, rawread, seeking, sparse, unread
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -150,6 +151,20 @@ def _udf_unit(fs, default: int) -> int:
     return block if isinstance(block, int) and block > 0 else default
 
 
+def _on_account(opens):
+    """An entry's contents, known by its path to the run's account (account.py): a read of them that gets no answer
+    from the disk's source is that file's."""
+    @functools.wraps(opens)
+    def opened(volume, entry, *args, **kwargs):
+        run = account.current()
+        found = opens(volume, entry, *args, **kwargs)
+        if run is not None:
+            run.opened(found[0], str(entry["path"]))
+        return found
+    return opened
+
+
+@_on_account
 def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None,
                raw: bool = False, before_recall: bool = False) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
     """Return (file object, extents in filesystem units, unit size) for an index entry.
@@ -233,7 +248,8 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         try:
             if volume.fs_type == "apfs" and entry["ref"] is not None:
                 return fs.open_stream_ref(entry["ref"], stream), [], 1   # by inode number: no walk of the volume
-            fs.entries()
+            if entry["path"] == "/":
+                fs.entries()
             found = fs.root_entry if entry["path"] == "/" else fs.entry(entry["ref"])
             return fs.open_stream(found, stream), [], 1   # an extended attribute: read through the reader
         except AppleError as exc:
@@ -344,7 +360,9 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         node = fs.get_inode(entry["ref"])
         try:
             runs = node_runs(node)
-        except Exception:
+        except Exception as exc:
+            if unread.unanswered(exc):      # a file with no runs is one with no blocks
+                raise
             runs = []
         return node.open(), runs, fs.block_size
     if volume.fs_type == "fat":
@@ -1857,7 +1875,8 @@ def by_type_note(counts: dict) -> str:
 
 def file_type(volume, entry) -> dict:
     """{"file_type", "type_mismatch"} of an index entry from its first bytes (filetype.py); both None for directories,
-    empty files and contents that cannot be read (a deleted file whose clusters are in use again)."""
+    empty files and contents that cannot be read (a deleted file whose clusters are in use again); file_type is
+    account.NOT_READ where the disk's source did not answer."""
     from . import filetype
 
     none = {"file_type": None, "type_mismatch": None}
@@ -1865,13 +1884,13 @@ def file_type(volume, entry) -> dict:
         return none
     try:
         fh, _, _ = open_entry(volume, entry)
-    except Exception:
-        return none
+    except Exception as exc:
+        return dict(none, file_type=account.NOT_READ) if unread.unanswered(exc) else none
 
     def read(offset: int, length: int) -> bytes:
         fh.seek(offset)
         return fh.read(length)
     try:
         return filetype.describe(entry["name"], read, entry["size"])
-    except Exception:
-        return none
+    except Exception as exc:        # (dissect's errors, which describe leaves)
+        return dict(none, file_type=account.NOT_READ) if unread.unanswered(exc) else none

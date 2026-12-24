@@ -338,7 +338,9 @@ def draft(directory: Path) -> dict:
         "without_authority": sum(1 for e in work if not e.get("authority")),
         "sources": sorted({s for e in work if (s := _source(e))}),
         "commands": Counter(e.get("command") or f"GUI {e.get('action')}" for e in work).most_common(),
-        "failed": sum(1 for e in work if e.get("status") not in (0, "0", 200, "200", None)),
+        "failed": sum(1 for e in work if e.get("status") not in (0, "0", 3, "3", 200, "200", None)),
+        # finished, without what the disk's source did not give (account.EXIT_STATUS)
+        "incomplete": sum(1 for e in work if e.get("status") in (3, "3")),
         "not_ended": _not_ended(entries),
         "gui_not_ended": _gui_not_ended(entries),
         "builds": [{"version": v, "uses": n, "uncommitted": v.endswith(".dirty"),
@@ -492,7 +494,9 @@ def markdown(data: dict) -> str:
              f"- Sources examined: {', '.join(_md(s) for s in data['sources']) or '-'}.",
              f"- Actions recorded: {sum(n for _, n in data['commands'])} ("
              + ", ".join(f"{_md(c)} {n}" for c, n in data["commands"]) + ")"
-             + (f"; {data['failed']} ended with an error status." if data["failed"] else ".")]
+             + (f"; {data['failed']} ended with an error status" if data["failed"] else "")
+             + (f"; {data['incomplete']} ended with status 3: finished, but incomplete, as the disk's source did not answer "
+                "for all of it" if data["incomplete"] else "") + "."]
     if data["not_ended"]:
         def where(e):
             line = e["seq"] + 1 if isinstance(e["seq"], int) else e["seq"]

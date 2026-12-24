@@ -34,6 +34,7 @@ from collections import OrderedDict
 
 from . import plists
 from .blob import RemoteError, not_mapped
+from .unread import answered
 
 SECTOR = 512
 HEADER = 4096
@@ -48,6 +49,7 @@ class SparseError(Exception):
     pass
 
 
+@answered()
 def is_sparse_image(fh) -> bool:
     try:
         fh.seek(0)

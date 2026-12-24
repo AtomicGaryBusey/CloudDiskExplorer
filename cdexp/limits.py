@@ -155,7 +155,8 @@ KNOWN: list[Limit] = [
           "a note: \"this directory could not be read when the index was built\"; X-Cdexp-Unread in the API",
           "tests/test_unreadable_dirs.py::test_a_directory_that_keeps_failing_is_recorded", "9f48f6ea"),
     Limit("remote-read-failures", "remote sources", "a read that fails after every retry leaves its bytes out of "
-          "the output", "\"N read(s) from the disk's source failed after every retry\" (CLI) and read_failures (API)",
+          "the output", "\"INCOMPLETE: N files were not read because the source did not answer\" and exit status 3 (CLI), source_failures "
+          "and read_failures (API)",
           "tests/test_blob.py::test_cp_over_http_reports_a_file_it_could_not_read", "d50c6fcf"),
     # Caps that cut output short (all caps: `cdexp limits --caps`)
     Limit("cap-pcap-files", "pcap", "at most MAX_PCAP_FILES capture files are read, the first by path",

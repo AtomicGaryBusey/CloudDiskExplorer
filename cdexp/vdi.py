@@ -26,6 +26,8 @@ import struct
 import threading
 import uuid
 
+from .unread import answered
+
 SIGNATURE = 0xBEDA107F
 FREE, ZERO = 0xFFFFFFFF, 0xFFFFFFFE
 TYPES = {1: "dynamic", 2: "fixed", 3: "undo", 4: "differencing"}
@@ -43,6 +45,7 @@ class VdiReadError(VdiError, OSError):
     pass
 
 
+@answered()
 def is_vdi(fh) -> bool:
     try:
         fh.seek(0x40)

@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .names import escape_component, escape_lone_surrogates
-from . import seeking
+from . import account, seeking
+from .unread import answered, reason, unanswered
 
 
 class AppleError(Exception):
@@ -386,7 +387,7 @@ def _join(path: str, name: str) -> str:
 def _unread(reader, path: str, exc: Exception) -> None:
     """A directory the reader could not list: a problem to log, and a gap the index keeps (reader.unreadable)."""
     _note(reader.problems, f"unreadable directory {path}: {exc}")
-    reader.unreadable[path] = f"{type(exc).__name__}: {exc}"[:500]
+    reader.unreadable[path] = reason(exc, f"{type(exc).__name__}: {exc}"[:500])
 
 
 def _note(problems: list, text: str) -> None:
@@ -438,7 +439,8 @@ class _LibyalFile(io.RawIOBase):
 
     def readinto(self, buffer):
         n = min(len(buffer), max(0, self.size - self.pos))
-        data = self.entry.read_buffer_at_offset(n, self.pos) if n else b""
+        with answered():        # libfshfs makes an error of its own of the source's
+            data = self.entry.read_buffer_at_offset(n, self.pos) if n else b""
         buffer[:len(data)] = data
         self.pos += len(data)
         return len(data)
@@ -446,6 +448,8 @@ class _LibyalFile(io.RawIOBase):
 
 class HfsFS:
     fs_type = "hfs"
+
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for a folder the source did not answer for
 
     def __init__(self, fh):
         try:
@@ -471,6 +475,7 @@ class HfsFS:
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}   # path -> why, of directories that could not be listed
         self.root_entry = Entry("/", "", "dir", 0, 2)   # the root directory's own attributes (catalog ID 2)
+        self._gap: OSError | None = None        # why the walk is short: the disk's source did not answer
         self._forks: dict[int, tuple | None] = {}       # files libfshfs refuses, read from their catalog records
         self._resource_forks: dict[int, tuple | None] = {}   # theirs, and those libfshfs would read wrongly
         self._slots: dict[int, tuple[int, int]] = {}    # catalog ID -> (its folder's, its position there) (_file_entry)
@@ -526,67 +531,81 @@ class HfsFS:
         return "HFS+" + (f", label {self.label!r}" if self.label else "")
 
     def entries(self) -> list[Entry]:
-        # One unreadable catalog record (or directory) is counted and skipped, never the end of the walk.
+        # One unreadable catalog record (or directory) is counted and skipped, never the end of the walk. One that the
+        # disk's source did not give (after more tries) leaves its directory listed in part, and said so.
         if self._entries is None:
             out: list[Entry] = []
             root = self.volume.get_root_directory()
-            self.root_entry.streams = self._xattrs(root, "/")
             stack = [("/", root)]
             seen = set()
-            from .index import retry_remote
+            from .index import Retried
 
+            tried = Retried()
+            try:
+                self.root_entry.streams = tried(lambda: self._xattrs(root, "/"))
+            except OSError as exc:
+                self.root_entry.streams = []
+                _unread(self, "/", exc)
+                self._gap = unanswered(exc)
             while stack:
                 path, directory = stack.pop()
                 try:
-                    count = retry_remote(lambda: directory.number_of_sub_file_entries)
+                    count = tried(lambda: directory.number_of_sub_file_entries)
                 except Exception as exc:
                     _unread(self, path, exc)
+                    self._gap = self._gap or unanswered(exc)
                     continue
                 for i in range(count):
                     try:
-                        fe = retry_remote(lambda: directory.get_sub_file_entry(i))
-                        name = escape_component(escape_lone_surrogates(fe.name or ""))
-                        mode = fe.file_mode
-                        kind = _kind(mode)
-                        child = _join(path, name)
-                        entry = Entry(child, name, kind, 0, fe.identifier,
-                                      btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
-                                      ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time),
-                                      attributes=mode)
-                        entry.added = self._finder.get(entry.ref, (b"", None))[1]
-                        refused = False
-                        if kind != "dir":
-                            try:
-                                entry.size = fe.size or 0
-                            except Exception:
-                                # libfshfs refuses a file with a decmpfs attribute and data in its data fork; one the
-                                # catalog does not mark compressed is plain data to macOS: read from the catalog below
-                                if kind != "file" or self.compressed is None or fe.identifier in self.compressed:
-                                    raise
-                                refused = True
-                        if kind == "symlink":
-                            entry.link = fe.symbolic_link_target
-                        elif kind == "file" and not refused:
-                            try:
-                                entry.runs = [fe.get_extent(e)[:2] for e in range(fe.number_of_extents)]
-                            except Exception:   # a compressed file (decmpfs) has no data extents: read through
-                                entry.runs = []  # libfshfs, which decompresses it, with no prefetch ranges
+                        entry, fe, refused = tried(lambda: self._entry_at(directory, i, path))
                     except Exception as exc:
+                        if unanswered(exc) and path not in self.unreadable:
+                            _unread(self, path, exc)
+                            self._gap = self._gap or unanswered(exc)
                         _note(self.problems, f"unreadable entry {i} of {path}: {exc}")
                         continue
                     if refused:
                         self._forks[entry.ref] = None   # filled in from the catalog after the walk
-                    entry.streams = self._xattrs(fe, child, None if refused else entry, forks=not refused)
                     out.append(entry)
                     if self._by_ref.setdefault(entry.ref, entry) is entry:
                         self._slots[entry.ref] = (directory.identifier, i)
-                    if kind == "dir" and fe.identifier not in seen:
-                        seen.add(fe.identifier)
-                        stack.append((child, fe))
+                    if entry.kind == "dir" and entry.ref not in seen:
+                        seen.add(entry.ref)
+                        stack.append((entry.path, fe))
             if self._forks or self._overflowing:
                 self._read_forks(out)
             self._entries = out
         return self._entries
+
+    def _entry_at(self, directory, i: int, path: str):
+        """(entry, libfshfs's file entry, whether libfshfs refuses its data) of the `i`th in a directory."""
+        fe = directory.get_sub_file_entry(i)
+        name = escape_component(escape_lone_surrogates(fe.name or ""))
+        mode = fe.file_mode
+        kind = _kind(mode)
+        entry = Entry(_join(path, name), name, kind, 0, fe.identifier,
+                      btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
+                      ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time), attributes=mode)
+        entry.added = self._finder.get(entry.ref, (b"", None))[1]
+        refused = False
+        if kind != "dir":
+            try:
+                entry.size = fe.size or 0
+            except Exception:
+                # libfshfs refuses a file with a decmpfs attribute and data in its data fork; one the
+                # catalog does not mark compressed is plain data to macOS: read from the catalog after the walk
+                if kind != "file" or self.compressed is None or fe.identifier in self.compressed:
+                    raise
+                refused = True
+        if kind == "symlink":
+            entry.link = fe.symbolic_link_target
+        elif kind == "file" and not refused:
+            try:
+                entry.runs = [fe.get_extent(e)[:2] for e in range(fe.number_of_extents)]
+            except Exception:   # a compressed file (decmpfs) has no data extents: read through
+                entry.runs = []  # libfshfs, which decompresses it, with no prefetch ranges
+        entry.streams = self._xattrs(fe, entry.path, None if refused else entry, forks=not refused)
+        return entry, fe, refused
 
     def _read_forks(self, entries: list[Entry]) -> None:
         """Size and runs of the files libfshfs refused, from their catalog records' data forks, and of the resource
@@ -624,10 +643,16 @@ class HfsFS:
             entry.size = data_fork[0]
             entry.runs, self._forks[entry.ref] = data_fork[1], data_fork
 
+    @account.made_again()       # what the walk did not get elsewhere on the volume is no loss to an entry that is found
     def entry(self, ref: int) -> Entry:
         self.entries()
         found = self._by_ref.get(ref)
         if found is None:
+            gap, self._gap = self._gap, None
+            if gap is not None:         # it may be in what the source did not give: walked again when next asked for
+                self._entries = None
+                self.unreadable.clear()
+                raise gap
             raise AppleError(f"no catalog entry {ref}")
         return found
 
@@ -654,6 +679,7 @@ class HfsFS:
                 raise
             return found
 
+    @answered()
     def open(self, entry: Entry):
         if entry.embedded is not None:   # a decmpfs attribute on a file not marked compressed: its empty data fork
             return io.BytesIO(entry.embedded)
@@ -667,10 +693,13 @@ class HfsFS:
         fe = self._file_entry(entry.ref)
         return _LibyalFile(fe, entry.size)
 
+    @answered()
     def open_stream(self, entry: Entry, name: str):
         """An extended attribute's value, or the resource fork (com.apple.ResourceFork), read like a file's data: the
         one listed, by its position, and only while it still has the size listed."""
         found = next((s for s in entry.streams if s.name == name), None)
+        if found is None and entry.path in self.unreadable and self._gap is not None:
+            raise self._gap         # the attributes of the root, which the source did not give
         if found is None:
             raise AppleError(f"no extended attribute named {name!r}")
         if found.slot is None and name == FINDER_INFO:
@@ -1145,13 +1174,13 @@ class MergedMacFS:
         # The directories either volume could not list, where the merged view shows them: the system volume's as
         # they are (but under a firmlink, which shows the Data volume's), the Data volume's under DATA_MOUNT and at
         # each firmlinked folder that shows them
-        self.unreadable = {p: f"system volume: {why}" for p, why in getattr(self.system, "unreadable", {}).items()
+        self.unreadable = {p: type(why)(f"system volume: {why}") for p, why in getattr(self.system, "unreadable", {}).items()
                            if not any(under(p, f) for f in self.firmlinks)}
         for p, why in getattr(self.data, "unreadable", {}).items():
-            self.unreadable[DATA_MOUNT + ("" if p == "/" else p)] = f"Data volume: {why}"
+            self.unreadable[DATA_MOUNT + ("" if p == "/" else p)] = type(why)(f"Data volume: {why}")
             for folder, target in self.firmlinks.items():
                 if under(p, target):
-                    self.unreadable[folder + p[len(target):]] = f"Data volume: {why}"
+                    self.unreadable[folder + p[len(target):]] = type(why)(f"Data volume: {why}")
         if not any(e.path == DATA_MOUNT for e in out):
             _note(self.problems, f"the system volume has no {DATA_MOUNT} folder; the Data volume is shown there anyway")
         for e in data:

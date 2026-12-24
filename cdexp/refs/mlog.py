@@ -22,6 +22,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from ..unread import needed
 from .fs import RefsFS
 
 OPCODES = {0x00: "open table", 0x01: "insert row", 0x02: "delete row", 0x03: "update row",
@@ -94,6 +95,7 @@ def _pages(data: bytes, base: int, out: list) -> None:
         at = data.find(b"MLog", at + PAGE)
 
 
+@needed()
 def _records(store):
     """(LSN, record bytes) of every MLog data record in the volume, in LSN order: each 4 KiB page that starts with
     "MLog" and has version 2 at +0xA8. Up to the first page that cannot be read (an image cut short). A piece the

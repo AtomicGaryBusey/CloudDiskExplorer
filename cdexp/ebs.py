@@ -227,3 +227,14 @@ class EbsSnapshotDisk(RemoteDisk):
             if self.store:
                 self.store.put_run(index, data)
             self._remember(index, data)
+            self._answered = index
+
+    def _ask_again(self) -> None:
+        index = self._answered
+        if not isinstance(index, int):          # none given yet: the first of those it lists
+            index = min(self._tokens, default=None)
+        if index is None:                       # a snapshot with nothing written: its list is all there is to ask
+            self._list_blocks()
+            return
+        reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=self._token(index))
+        self._check_block(index, reply, reply["BlockData"].read())

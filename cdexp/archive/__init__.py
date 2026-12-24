@@ -28,6 +28,8 @@ import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from ..account import NOT_READ
+from ..unread import unanswered
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
@@ -182,8 +184,9 @@ class ArchiveFS:
                     close = getattr(stream, "close", None)      # an external tool's output is a temporary file:
                     if close is not None:                       # left open, one stayed for each such link read
                         close()
-            except Exception:
-                pass
+            except Exception as exc:
+                if unanswered(exc):
+                    m.info.setdefault("note", f"symlink target {NOT_READ}; opening the member reads it")
 
     # -- the listing -------------------------------------------------------------------------------------
 
@@ -371,7 +374,9 @@ def recognize(fh) -> str | None:
     try:
         fh.seek(0)
         head = fh.read(512)
-    except Exception:
+    except Exception as exc:
+        if unanswered(exc) is not None:         # no answer, which is no "none"
+            raise
         return None
     if head.startswith(b"7z\xbc\xaf\x27\x1c"):
         return "7z"

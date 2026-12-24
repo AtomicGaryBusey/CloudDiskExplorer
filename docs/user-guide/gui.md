@@ -478,7 +478,9 @@ file and its replacement, or exporting the same file twice into one folder) get 
 nothing is written outside the output folder.
 
 When the export finishes, Activities shows `Exported X of Y file(s) to FOLDER`, and the number of
-failures with the first error. A file that fails is skipped and the rest continue.
+failures with the first error. A file that fails is skipped and the rest continue. If the disk's source is gone, the
+files that are left are not tried: the message counts them, and each has its row in the manifest, whose notes begin with
+`NOT EXPORTED:`.
 
 A stream found by a search (`NAME:STREAM`) is exported on its own as `NAME[STREAM]`, as
 `cdexp cp DISK 'PATH:STREAM'` does.
@@ -707,6 +709,14 @@ exact build, and the file's SHA-256 and size. **Open results** in Activities
 reopens the tab. Results stay until the Activities list is cleared or the GUI stops; they are kept
 in a private folder (`~/.config/clouddiskexplorer/gui/results`, mode 0700) meanwhile, since they
 hold names and paths from the evidence.
+
+If the first note begins with `INCOMPLETE:`, something of the disk was not read because its source did not answer (a
+server error, a lost connection or a network share that went away, after every retry). The note names the files, and
+says when the run was ended early (its source is gone, or 25 files in a row could not be read though the source answers;
+Activities says so from the third on, and you can cancel it): the rows are then those found before, and what comes after
+was not looked at. Run the analysis again. When the note says that folders were not read when the index was built, choose **Rebuild index** first,
+since running it again would miss the same folders. An activity that failed or was cancelled can have lost reads too: the
+API's `source_failures` of the job has them. See [Exit status](cli.md#exit-status) for the same on the command line.
 
 ### What hashing would read
 

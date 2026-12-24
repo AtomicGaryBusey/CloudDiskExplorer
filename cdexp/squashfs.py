@@ -30,7 +30,8 @@ from dissect.squashfs.c_squashfs import c_squashfs
 from dissect.squashfs.exceptions import Error as _DissectSquashError
 
 from .names import escape_component
-from . import lzodata, zstdframe
+from . import account, lzodata, zstdframe
+from .unread import answered, reason, unanswered
 
 ZSTD_COMPRESSION = 6
 
@@ -161,6 +162,8 @@ def _ns(when) -> int | None:
 
 
 class SquashFsFS:
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for a folder the source did not answer for
+
     def __init__(self, fh: BinaryIO):
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}
@@ -177,6 +180,7 @@ class SquashFsFS:
         self._by_ref: dict[int, Entry] = {self.root_entry.ref: self.root_entry}
         self._inodes: dict[int, INode] = {self.root_entry.ref: root}
         self._entries: list[Entry] | None = None
+        self._gap: OSError | None = None        # why the walk is short: the disk's source did not answer
 
     def describe(self) -> str:
         return "SquashFS file system"
@@ -198,7 +202,25 @@ class SquashFsFS:
             return None
         return inode.link
 
+    def _entry_of(self, child: INode, path: str, text: str) -> Entry:
+        kind = self._kind(child)
+        # ref is the inode's physical location (metadata block, offset): the reader assigns it, the image cannot make two
+        # different inodes collide, and the same location always reads the same bytes, so a shared ref (a hard link) is
+        # not a misattribution. inode_number is a label the image chooses.
+        return Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), _loc(child), mtime=_ns(child.mtime),
+                     link=self._link(child, path) if kind == "symlink" else None, attributes=child.mode, uid=child.uid,
+                     gid=child.gid)
+
+    def _short(self, path: str, exc: BaseException) -> None:
+        """A directory not listed, or in part."""
+        if path not in self.unreadable:
+            self.unreadable[path] = reason(exc, f"{type(exc).__name__}: {exc}"[:500] if unanswered(exc) else None)
+            self.problems.append(f"{path}: not listed ({exc})")
+        self._gap = self._gap or unanswered(exc)
+
     def entries(self) -> list[Entry]:
+        from .index import Retried
+
         if self._entries is not None:
             return self._entries
         out: list[Entry] = []
@@ -206,14 +228,13 @@ class SquashFsFS:
         # ancestor (or itself) is listed once, not descended into forever.
         walked: set[int] = {self.root_entry.ref}
         stack: list[tuple[str, INode, int]] = [("", self._root_inode, 0)]
-        count = 0
+        count, tried = 0, Retried()
         while stack:
             parent_path, node, depth = stack.pop()
-            try:
-                children = list(node.iterdir())
-            except _READ_ERRORS as exc:
-                self.unreadable[parent_path or "/"] = str(exc)
-                self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
+            try:                # a directory the disk's source does not give whole, after more tries, is not listed
+                children = tried(lambda: list(node.iterdir()))
+            except (OSError, *_READ_ERRORS) as exc:
+                self._short(parent_path or "/", exc)
                 continue
             for child in children:
                 name = child.name
@@ -221,20 +242,15 @@ class SquashFsFS:
                     continue
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
-                kind = "other"
                 try:
-                    kind = self._kind(child)
-                    # ref is the inode's physical location (metadata block, offset): the reader assigns it, the image
-                    # cannot make two different inodes collide, and the same location always reads the same bytes, so
-                    # a shared ref (a hard link) is not a misattribution. inode_number is a label the image chooses.
-                    ref = _loc(child)
-                    entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
-                                  mtime=_ns(child.mtime), link=self._link(child, path) if kind == "symlink" else None,
-                                  attributes=child.mode, uid=child.uid, gid=child.gid)
-                except _READ_ERRORS as exc:
+                    entry = tried(lambda: self._entry_of(child, path, text))
+                except (OSError, *_READ_ERRORS) as exc:
+                    if unanswered(exc):             # not an entry of another kind: one that is missing
+                        self._short(parent_path or "/", exc)
+                        continue
                     self.problems.append(f"{path}: not read ({exc})")
-                    kind = "other"
-                    entry = Entry(path, text, kind, 0, _loc(child) if _has_loc(child) else len(out))
+                    entry = Entry(path, text, "other", 0, _loc(child) if _has_loc(child) else len(out))
+                kind = entry.kind
                 out.append(entry)
                 self._by_ref.setdefault(entry.ref, entry)     # first wins: a shared location is the same inode
                 self._inodes.setdefault(entry.ref, child)
@@ -255,11 +271,21 @@ class SquashFsFS:
         self._entries = out
         return out
 
+    def _ask_again(self) -> None:
+        """What is not in the tree may be in what the source did not give of it: its error, and a new walk next time."""
+        gap, self._gap = self._gap, None
+        if gap is not None:
+            self._entries = None
+            self.unreadable.clear()
+            raise gap
+
+    @account.made_again()       # what the walk did not get elsewhere on the volume is no loss to an entry that is found
     def entry(self, ref: int) -> Entry:
         if self._entries is None:
             self.entries()
         found = self._by_ref.get(ref)
         if found is None:
+            self._ask_again()
             raise SquashfsError(f"no inode {ref} in the SquashFS tree")
         return found
 
@@ -272,10 +298,14 @@ class SquashFsFS:
             self.entries()
         inode = self._inodes.get(entry.ref)
         if inode is None:
+            self._ask_again()
             raise SquashfsError(f"no inode {entry.ref} in the SquashFS tree")
         try:
-            return _Reader(inode.open())
+            with answered():
+                return _Reader(inode.open())
         except _READ_ERRORS as exc:
+            if unanswered(exc):
+                raise
             raise SquashfsError(str(exc)) from exc
 
 
@@ -295,18 +325,21 @@ class _Reader(io.RawIOBase):
     def tell(self) -> int:
         return self._inner.tell()
 
+    @answered()
     def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
         try:
             return self._inner.seek(offset, whence)
         except _READ_ERRORS as exc:
             raise SquashfsError(str(exc)) from exc
 
+    @answered()
     def read(self, size: int = -1) -> bytes:
         try:
             return self._inner.read(size)
         except _READ_ERRORS as exc:
             raise SquashfsError(str(exc)) from exc
 
+    @answered()
     def readinto(self, buffer) -> int:
         try:
             data = self._inner.read(len(buffer))

@@ -9,6 +9,7 @@ import time
 import traceback
 from typing import Callable
 
+from .. import account
 from .state import ApiError, scrub
 
 
@@ -26,6 +27,7 @@ class Job:
         self.started = time.time()
         self.finished: float | None = None
         self.cancel_requested = threading.Event()
+        self.account = account.Account()    # what the disk's source does not give it, whatever the job is
         self.waits = None                   # an analysis's Waits (state.py): its reads waiting out an outage
         self.exports: list | None = None    # an export's manifest (none: no rows), for its end line (case.manifest_summary)
         self.record = None                  # the "gui started" line of the request that started it (case.py)
@@ -54,6 +56,8 @@ class Job:
         out = {"id": self.id, "kind": self.kind, "title": self.title, "progress": self.progress,
                "status": self.status, "message": self.message, "started": self.started,
                "finished": self.finished, "cancellable": self.kind in ("export", "analysis", "index"), **self.meta}
+        if self.status == "running" and self.account.progress:      # so that a person can decide to cancel
+            out["message"] = ". ".join(filter(None, (self.message, self.account.progress)))
         if self.waits is not None:
             # the job's time with no read waiting out an outage, while it runs too: a pace taken from `started`
             # counts the waits (asked by the cdexp MCP server, 2026-11-12)
@@ -85,7 +89,14 @@ class JobManager:
 
         def run():
             try:
-                message = work(job)
+                try:
+                    with account.use(job.account):
+                        message = work(job)
+                finally:                    # before the status says it has ended, and however it ends
+                    if job.account.short:
+                        job.meta["source_failures"] = job.account.summary()
+                    if job.account.reads:   # a read that failed with no request of its own (a network share's, or of
+                        job.meta.setdefault("read_failures", job.account.reads)    # a place known not to be given)
                 job.status, job.progress = "done", 1.0
                 if message:
                     job.message = scrub(message)
@@ -104,6 +115,7 @@ class JobManager:
                 print(_printable(scrub(f"cdexp gui: job {job.id} ({job.kind}) failed at {frame.filename}:"
                                        f"{frame.lineno}: {type(exc).__name__}: {exc}")), file=sys.stderr)
             finally:
+                job.account.over()
                 if "progress_phase" in job.meta:
                     job.meta["progress_phase"] = None       # a phase is of a running job: none once it has ended
                 with job._end_lock:

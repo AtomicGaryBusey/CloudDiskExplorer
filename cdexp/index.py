@@ -18,11 +18,11 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import bounded
+from . import account, bounded
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .unread import answered
+from .unread import NoAnswer, answered, unanswered
 from .winpath import sqlite_path, sqlite_uri
 
 SCHEMA = """
@@ -405,6 +405,26 @@ class Index:
             return max(0, int(self.meta().get("unreadable_dirs") or 0) - len(self.unreadable()))
         except ValueError:
             return 0
+
+    def unanswered(self, paths=None, below: bool = True) -> int:
+        """How many folders the disk's source did not answer for when the index was built (not those damaged on the
+        disk), of the ones that bear on `paths` (one, or several; None: the whole volume): they hold one of them, or,
+        with `below`, lie under one. 0 too for an index that does not know (_Unreadable.report): its `unreadable_dirs`
+        are said as ever."""
+        meta = self.meta()
+        try:
+            count, named = int(meta.get("unanswered_dirs") or 0), json.loads(meta.get("unanswered_paths") or "[]")
+        except ValueError:
+            return 0
+        if not count:
+            return 0
+        wanted = [paths] if isinstance(paths, str) else [p for p in paths or [] if isinstance(p, str)]
+        wanted = [("/" + p.replace("\\", "/").strip("/")).rstrip("/").casefold() for p in wanted]
+        if not wanted or "" in wanted and below or any("*" in p for p in wanted):
+            return count
+        folders = [p.rstrip("/").casefold() for p in named]
+        return sum(1 for folder in folders if any(
+            p == folder or p.startswith(folder + "/") or below and folder.startswith(p + "/") for p in wanted))
 
     def lookup(self, path: str):
         path = "/" + path.strip("/") if path.strip("/") else "/"
@@ -826,16 +846,39 @@ def _remote_failure(exc: BaseException) -> bool:
 def retry_remote(read, on_retry=None):
     """read(), tried again after each of DIR_RETRY_WAITS while it fails on a remote read (_remote_failure); any other
     failure, or the last remote one, is raised. on_retry(exc, wait) is told before each wait."""
-    for wait in DIR_RETRY_WAITS:
+    with account.made_again():
+        for wait in DIR_RETRY_WAITS:
+            try:
+                return read()
+            except Exception as exc:
+                if not _remote_failure(exc):
+                    raise
+                if on_retry is not None:
+                    on_retry(exc, wait)
+                time.sleep(wait)
+        return read()
+
+
+class Retried:
+    """retry_remote for a reader's own walk of its volume. After MAX_VAIN reads in a row that got no answer after all
+    tries, each one after them is asked once, until one is answered: a source that is gone would hold every entry of the
+    walk for DIR_RETRY_WAITS."""
+
+    MAX_VAIN = 3
+
+    def __init__(self):
+        self.vain = 0
+
+    def __call__(self, read):
+        read = answered()(read)
         try:
-            return read()
+            got = read() if self.vain >= self.MAX_VAIN else retry_remote(read)
         except Exception as exc:
-            if not _remote_failure(exc):
-                raise
-            if on_retry is not None:
-                on_retry(exc, wait)
-            time.sleep(wait)
-    return read()
+            if unanswered(exc) is not None:
+                self.vain += 1
+            raise
+        self.vain = 0
+        return got
 
 
 def _asked(read, on_retry=None):
@@ -852,6 +895,8 @@ class _Unreadable:
 
     def __init__(self, log):
         self.log, self.paths, self.count, self.retried = log, {}, 0, 0
+        # those of them the source did not answer for, apart from the damaged; None: which they are is not known
+        self.unanswered: list[str] | None = []
 
     def list(self, path: str, read, ignore=None):
         """read()'s result, or None when the directory could not be listed: recorded, unless ignore(exc) says the
@@ -871,6 +916,8 @@ class _Unreadable:
         self.count += 1
         if len(self.paths) < MAX_UNREADABLE_KEPT:
             self.paths[path] = f"{what}{type(exc).__name__}: {exc}"[:500]
+        if self.unanswered is not None and _remote_failure(exc):
+            self.unanswered.append(path)
         self.log(f"  unreadable directory {path}: {what}{exc}")
 
     def kind(self, path: str, read):
@@ -889,6 +936,9 @@ class _Unreadable:
     def report(self, info: dict) -> dict:
         info["unreadable_dirs"] = self.count
         info["unreadable_paths"] = json.dumps(self.paths)
+        if self.unanswered is not None:
+            info["unanswered_dirs"] = len(self.unanswered)
+            info["unanswered_paths"] = json.dumps(self.unanswered[:MAX_UNREADABLE_KEPT])
         if self.count:
             self.log(f"warning: {self.count} directories could not be read, so what they hold is missing from the "
                      f"index (e.g. {next(iter(self.paths))}); index the volume again to try them again")
@@ -1840,7 +1890,9 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     log(f"reading the {fs.describe()}")
     from .archive.stream import progress_hook
 
-    with progress_hook(lambda done: log(f"  decompressed {done / 2**30:.0f} GiB to learn its size")):
+    listed_before = getattr(fs, "_entries", None) is not None
+    with progress_hook(lambda done: log(f"  decompressed {done / 2**30:.0f} GiB to learn its size")), \
+            account.use(account.Account(outer=account.current())) as asked:
         entries = fs.entries()
     root = getattr(fs, "root_entry", None)   # UDF, HFS+, APFS: the root directory's own streams
     root_streams = {st.name: st.size for st in getattr(root, "streams", ()) if not st.deleted}
@@ -1896,6 +1948,10 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     gaps = getattr(fs, "unreadable", None) or {}
     unreadable.count = len(gaps)
     unreadable.paths = dict(list(gaps.items())[:MAX_UNREADABLE_KEPT])
+    unreadable.unanswered = [path for path, why in gaps.items() if isinstance(why, NoAnswer)]
+    if len(gaps) > len(unreadable.unanswered) and not getattr(fs, "tells_no_answer", False) and (
+            asked.reads or listed_before):
+        unreadable.unanswered = None        # a reader that does not tell the two apart, and there were such reads
     return unreadable.report(info)
 
 

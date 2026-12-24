@@ -27,6 +27,7 @@ from dissect.vmfs.c_vmfs import FS3_ZeroLevelAddrType
 from dissect.vmfs.exception import Error as _DissectVmfsError
 
 from .names import escape_component
+from .unread import reason
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -139,7 +140,7 @@ class VmfsFS:
             try:
                 listing = fd.listdir()
             except _READ_ERRORS as exc:
-                self.unreadable[parent_path or "/"] = str(exc)
+                self.unreadable[parent_path or "/"] = reason(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
                 continue
             for name, dirent in listing.items():

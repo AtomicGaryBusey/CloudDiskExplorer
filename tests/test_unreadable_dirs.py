@@ -68,6 +68,42 @@ def test_damage_is_recorded_but_not_retried(tmp_path):
     assert broken.listed == 1 and ix.unreadable() == {"/broken": "ValueError: a bad directory entry"}
 
 
+def test_a_folder_not_given_is_told_from_a_damaged_one(tmp_path):
+    """Both are missing from the index; only the first may be there when the index is built again."""
+    kids = [Node("lost", [], fail=99, inum=11), Node("broken", [], fail=99, error=ValueError("a bad entry"), inum=12),
+            Node("kept.txt", inum=13)]
+    ix = _build(tmp_path, Node("", kids, inum=10))
+    assert ix.meta()["unreadable_dirs"] == "2" and json.loads(ix.meta()["unanswered_paths"]) == ["/lost"]
+    assert ix.unanswered() == ix.unanswered("/") == ix.unanswered("/Lost/x") == ix.unanswered(["/kept.txt", "/lost"]) == 1
+    assert ix.unanswered("/broken") == ix.unanswered("/kept.txt") == ix.unanswered("/", below=False) == 0
+    ix.db.execute("DELETE FROM meta WHERE key LIKE 'unanswered%'")          # an index built before they were told apart
+    assert ix.unanswered() == 0 and ix.meta()["unreadable_dirs"] == "2"
+
+
+@pytest.mark.parametrize("tells, met, kept", [(True, True, "1"), (False, True, None), (False, False, "0"), (True, False, "1")])
+def test_a_reader_that_does_not_tell_them_apart_is_not_guessed_for(tmp_path, tells, met, kept):
+    from cdexp import unread
+
+    lost = RemoteError("no answer")
+
+    class Reader:
+        root_entry, fs_type, problems, tells_no_answer = None, "other", [], tells
+        unreadable = {"/broken": "bad", **({"/lost": unread.reason(lost)} if tells else {})}
+
+        def describe(self):
+            return "a file system"
+
+        def entries(self):
+            if met:
+                unread.met(lost)
+            return []
+    ix = Index(tmp_path / "ix")
+    ix._reset()
+    info = indexmod._build_optical(types.SimpleNamespace(fs=Reader(), fs_type="other"), None, ix, lambda m: None)
+    assert info["unreadable_dirs"] == 1 + tells
+    assert kept is None and "unanswered_dirs" not in info or str(info["unanswered_dirs"]) == kept
+
+
 def test_a_failure_whose_cause_is_remote_is_retried(tmp_path):
     error = OSError("read failed")
     error.__cause__ = RemoteError("example.org reset the connection")
@@ -100,7 +136,9 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
         return real(node)
     monkeypatch.setattr(indexmod, "_children", flaky)
 
-    assert cli.main(["ls", str(fat_image), "/Windows/System32"]) in (None, 0)
+    with pytest.raises(SystemExit) as ended:
+        cli.main(["ls", str(fat_image), "/Windows/System32"])
+    assert ended.value.code == 3
     err = capsys.readouterr().err
     assert "1 directories could not be read" in err and "this directory could not be read" in err
     with pytest.raises(SystemExit, match="could not be read when the index was built"):

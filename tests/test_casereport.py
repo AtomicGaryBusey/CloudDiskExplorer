@@ -325,3 +325,11 @@ def test_the_manifests_rows_are_read_by_the_path_its_hash_is_read_by(tmp_path, m
     checked = casereport._check_export({"manifest": str(long_name)}, tmp_path)
     assert checked["current_sha256"] is not None and checked["problem"] is None, checked
     assert checked["rows_total"] == 1
+
+
+def test_a_command_that_ended_incomplete_is_not_counted_as_failed(worked, capsys):
+    """Status 3: finished, without what the disk's source did not give."""
+    case.append(worked / "case", {"event": "command", "build": build.version(), "command": "ls", "status": 3})
+    data = casereport.draft(worked / "case")
+    text = casereport.markdown(data)
+    assert f"; {data['failed']} ended with an error status; 1 ended with status 3: finished, but incomplete" in text

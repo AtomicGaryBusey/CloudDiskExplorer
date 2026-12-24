@@ -203,7 +203,7 @@ def test_a_lasting_failure_is_reported_after_the_retries(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
-    assert len(gets) == blob.RETRIES
+    assert len(gets) == 1 + blob.RETRIES        # with what is read ahead, once; then the page alone
     # a server answering with errors is given about 40 s (archive.org's 500s outlasted the 7.5 s of before), and
     # the failure is counted, so a job that read past it says so
     assert waits == list(blob.STATUS_WAITS) and sum(waits) > 30
@@ -212,7 +212,7 @@ def test_a_lasting_failure_is_reported_after_the_retries(tmp_path, monkeypatch):
 
 def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fat_image, capsys):
     """A source that stops answering part way through a copy: the file read before is kept and in the manifest, the
-    one that failed is named, left out of the manifest and removed, and cp exits 1. (A run whose messages and exit
+    one that failed is named, left out of the manifest and removed, and cp exits 3. (A run whose messages and exit
     status are thrown away, as `| tail -1` does, can look like a copy that skipped a file without a word.)"""
     import csv
 
@@ -235,12 +235,13 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
     finally:
         server.shutdown()
         server.server_close()
-    assert exited.value.code == 1
+    assert exited.value.code == 3         # nothing but the source stood in the way
     err = capsys.readouterr().err
     assert "! /big.bin: HTTP 500" in err and "the partial copy was removed" in err
     assert "warning: 1 file(s) failed" in err
-    assert err.rstrip().endswith("read(s) from the disk's source failed after every retry: what they held is missing "
-                                 "from this output (the messages above name it); run it again")
+    last = err.rstrip().splitlines()[-1]
+    assert last.startswith("cdexp: warning: INCOMPLETE: 1 file was not read because the source did not answer: "
+                           "/big.bin. The source is gone: ") and last.endswith("Run it again")
     with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     # the manifest alone shows the export is incomplete: the failed file has a row, with no hash and no copy
@@ -301,11 +302,11 @@ def test_a_prefetch_that_fails_does_not_end_a_copy(tmp_path, monkeypatch, capsys
     assert list(rows) == [f"/var/log/f{n}.log" for n in range(4)]
     copied = [path for path, row in rows.items() if row["sha256"] and Path(row["output"]).stat().st_size == size]
     if comes_back:
-        assert status == 0 and len(copied) == 4 and "failed after every retry" not in err
+        assert status == 0 and len(copied) == 4 and "INCOMPLETE" not in err and "failed after" not in err
     else:
-        assert status == 1 and copied == [f"/var/log/f{n}.log" for n in (0, 1, 3)]
+        assert status == 3 and copied == [f"/var/log/f{n}.log" for n in (0, 1, 3)]
         assert rows["/var/log/f2.log"]["notes"].startswith("NOT EXPORTED: HTTP 503")
-        assert "read(s) from the disk's source failed after every retry" in err
+        assert "INCOMPLETE: 1 file was not read because the source did not answer: /var/log/f2.log" in err
 
 
 def test_redact_drops_user_and_password():

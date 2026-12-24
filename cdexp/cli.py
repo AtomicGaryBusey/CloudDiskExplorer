@@ -21,14 +21,14 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import bulkhash
-from . import bounded
+from . import account, bounded, bulkhash
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import build_index, open_index, other_kind, recorded_problems
+from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
@@ -309,7 +309,6 @@ def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
     inside when it opens and holds something cdexp knows, else `disk` as it is, its first bytes being left from an
     earlier use. `info` says it either way."""
     from .blob import FAILED_REQUESTS
-    from .unread import unanswered
 
     name, under = found
     inner, failed_before = None, FAILED_REQUESTS.count
@@ -1014,7 +1013,7 @@ def _format_of(disk) -> str | None:
     container = describe() if callable(describe) else None
     from .archive import FORMAT_NAMES, locate
     from .archive.start import whole_zip
-    from .unread import Lost, Soft, answered
+    from .unread import Lost, Soft
 
     with answered():
         found = locate(Soft(disk, Lost())) if container is None or hasattr(disk, "boundaries") else None
@@ -1097,6 +1096,7 @@ class ContainerError(Exception):
     pass
 
 
+@answered()
 def _unsupported_format(disk) -> str | None:
     """The name of a disk image format cdexp does not read yet, from its first bytes, or None. Refused by name rather
     than read as a raw disk with no file system (the cdexp MCP server opened a VM's .vmdk that way)."""
@@ -1126,7 +1126,9 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
     try:
         disk.seek(0)
         head = disk.read(len(b"# Disk DescriptorFile"))
-    except OSError:
+    except OSError as exc:
+        if unanswered(exc) is not None:
+            raise
         head = b""
     if qcow.is_qcow(disk) and _unsupported_format(disk) is None:      # qcow2, and the first qcow (version 1)
         try:
@@ -2676,6 +2678,16 @@ def _say_problems(session) -> None:
             f"gives {'them' if count > 1 else 'it'}")
 
 
+def _short_index(session, paths=None, below: bool = True) -> None:
+    """Tell the command's account of the folders its index misses because the disk's source did not answer when it was
+    built, where they bear on `paths` (index.Index.unanswered): the command then ends with account.EXIT_STATUS."""
+    run = account.current()
+    if run is not None:
+        folders = session.index.unanswered(paths, below)
+        if folders:
+            run.index_short(folders, account.rebuild(session.disk_name, session.volume.label))
+
+
 def _info_replayed(disk, vols, keys) -> None:
     """The volumes whose journal holds what is not in place, as LABEL@replayed, or why there is no such view."""
     from . import replayed
@@ -2842,6 +2854,8 @@ def cmd_ls(args):
     session = Session(args)
     entry = session.entry(args.path)
     _say_problems(session)
+    if entry["kind"] == "dir":
+        _short_index(session, entry["path"], below=False)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
     slack_note = None
     if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type in SLACK_FS:
@@ -2891,6 +2905,7 @@ def cmd_ls(args):
 def cmd_tree(args):
     session = Session(args)
     root = session.entry(args.path)["path"]
+    _short_index(session, root)
 
     def show(path, prefix, depth):
         children = session.index.children(path, include_deleted=not args.no_deleted)
@@ -3594,6 +3609,7 @@ def cmd_find(args):
         log("note: FAT times (and exFAT times recorded without an offset) are the writer's local time, compared here "
             "as if UTC")
     _say_problems(session)
+    _short_index(session, args.under)
     keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
@@ -5740,6 +5756,7 @@ def cmd_cp(args):
                 raise SystemExit(f"{path} is a directory (use -r)")
             # Directories are not files, but their alternate data streams are (C:\Windows\Tracing:x.dll).
             rows = [entry, *session.index.walk(entry["path"])]
+            _short_index(session, entry["path"])
             targets.extend(_with_streams(rows, streams=not args.no_streams, fs_type=session.volume.fs_type))
         elif stream:
             targets.append((entry, stream))
@@ -5750,18 +5767,21 @@ def cmd_cp(args):
         # explicitly (a path or @N) is always copied. (Looked up again here, each named path's notes were logged
         # twice: the engineering review's D-709.)
         targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
-    failed = _export(session, targets, Path(args.output), note="cp")
+    status = _export(session, targets, Path(args.output), note="cp")
     session.close()
     _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")   # a manifest that lists failures is sealed too
-    if failed:
-        sys.exit(1)
+    if status:
+        sys.exit(status)
 
 
 def _export(session, targets, out_dir: Path, note: str) -> int:
     """Copy (entry, stream) pairs under out_dir with hashes, appending to cdexp-manifest.csv.
 
-    Returns the number of files that could not be copied.
-    """
+    Returns the command's exit status: 0; account.EXIT_STATUS when files were not copied for want of an answer from the
+    disk's source, and for no other reason; else 1. Once the source is gone the files left are not tried: each has its
+    row all the same."""
+    from .unread import unanswered
+
     private.make_dirs(out_dir)
     if private.keeps_access_lists(files.io_path(out_dir)) is False:
         log(f"warning: {_printable(str(out_dir))} is on a volume without access lists (FAT or exFAT?): the exported "
@@ -5780,13 +5800,13 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         log(f"prefetching {len(entries)} files")
         from .blob import FAILED_REQUESTS
 
-        failed_before = FAILED_REQUESTS.count
         try:
-            files.prefetch_entries(session.volume, session.disk, entries)
+            with FAILED_REQUESTS.apart():       # (counted below, if the source still does not give it)
+                files.prefetch_entries(session.volume, session.disk, entries)
         except Exception as exc:        # only an optimisation: each file is still read below, and says so if it fails
-            FAILED_REQUESTS.count = failed_before       # (counted there, if the source still does not give it)
             log(f"prefetching failed: {_printable(str(exc))}; each file is read on its own")
-    copied = partial = 0
+    copied = partial = other = 0            # other: files not copied for a reason that is not the source's
+    run = account.Account(stops=True, outer=account.current())
     fs_type, zone = session.volume.fs_type, session.zone()     # FAT's times are its writer's wall clock
 
     def not_exported(entry, shown, reason):
@@ -5801,6 +5821,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
 
     for n, (entry, stream) in enumerate(targets, 1):
         shown = files.target_shown(entry["path"], stream)
+        if run.stopped:
+            not_exported(entry, shown, run.not_tried())
+            continue
         try:
             renamed: list[str] = []
             target = dict(entry)
@@ -5817,11 +5840,14 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         except Exception as exc:
             log(f"  ! {_printable(shown)}: {_printable(str(exc))}")
             not_exported(entry, shown, str(exc))
+            other += 1
             continue
         try:
-            with out:
+            with out, account.use(run):
                 result = files.extract(session.volume, session.disk, entry, out, size=size, ads=stream)
         except BaseException as exc:
+            if isinstance(exc, account.Stopped):        # raised for the read that got no answer: this file's
+                exc = exc.__cause__
             # A copy that failed (or was interrupted) part way must not stay at the clean name: nothing in the
             # manifest describes it, and the next export would put the full copy beside it as "name (ref N)".
             files.io_path(destination).unlink(missing_ok=True)
@@ -5829,6 +5855,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                 raise
             log(f"  ! {_printable(shown)}: {_printable(str(exc))} (the partial copy was removed)")
             not_exported(entry, shown, f"{exc} (the partial copy was removed)")
+            other += unanswered(exc) is None
             continue
         copied += 1
         total += result["size"]
@@ -5857,8 +5884,9 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                 + (f", written as {_printable(written)}" if k == len(renamed) else ""))
         if not stream:
             try:
-                efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
-            except Exception as exc:
+                with account.use(run):
+                    efs = files.export_efs_metadata(session.volume, entry, out_dir, taken)
+            except (Exception, account.Stopped) as exc:
                 log(f"  ! {_printable(shown)}:$EFS: {_printable(str(exc))}")
                 efs = None
             if efs:
@@ -5877,8 +5905,10 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if copied < len(targets):
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
+    if run.stopped:
+        log(f"warning: {_printable(run.stopped)}")
     log(str(session.disk.stats))
-    return len(targets) - copied
+    return 0 if copied == len(targets) else 1 if other else account.EXIT_STATUS
 
 def _password_text(raw: bytes, where: str) -> str:
     """Password bytes as text, as Windows shells write them too: a UTF-8 or UTF-16 byte order mark honoured, else
@@ -6323,14 +6353,15 @@ def cmd_collect(args):
         session.close()
         return
     names, selected, total, warning = ops.select_collect(session, args)
+    _short_index(session)
     if warning:
         log(f"warning: {warning}")
     log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
-    failed = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
+    status = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
     _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")
-    if failed:
-        sys.exit(1)
+    if status:
+        sys.exit(status)
 
 
 def cmd_mail_diff(args):
@@ -6380,10 +6411,11 @@ def _when(text: str | None) -> int | None:
         int(finer[1].ljust(3, "0")) if finer else 0)
 
 
-def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
+def provenance_of(path: Path, analysis: str, fmt: str, failures: dict | None = None) -> dict:
     """What OUTPUT.provenance.json says of an output file: the analysis and format, the disks and volumes it was
     read from (`read_from`: each Session this command opened), when it was written, its size and SHA-256 (so a later change to the file shows), and the build that wrote it (build.stamp: version with
-    commit, whether the tree had changes, parser library versions)."""
+    commit, whether the tree had changes, parser library versions). `failures`: what the disk's source did not give
+    (account.Account.summary), said only where there is any."""
     from . import build
 
     digest = bulkhash.sha256()
@@ -6391,6 +6423,7 @@ def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
         for block in iter(lambda: fh.read(1 << 20), b""):
             digest.update(block)
     return {"output": path.name, "analysis": analysis, "format": fmt,
+            **({"source_failures": failures} if failures else {}),
             "read_from": [dict(s) for s in {json.dumps(o, sort_keys=True): o for o in OPENED}.values()],
             # sources with no strong version marker, as opened: the output cannot be tied to one version of them
             "sources_not_strongly_versioned": __import__("cdexp.blob", fromlist=["x"]).not_pinned_lines(),
@@ -6398,13 +6431,13 @@ def provenance_of(path: Path, analysis: str, fmt: str) -> dict:
             "size": path.stat().st_size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
 
-def write_provenance(path: Path, analysis: str, fmt: str) -> Path | None:
+def write_provenance(path: Path, analysis: str, fmt: str, failures: dict | None = None) -> Path | None:
     """Write OUTPUT.provenance.json beside an output file (replacing an earlier run's, as the output was).
     Not for a device or pipe given as --output (/dev/stdout): there is no file to describe. Returns its path."""
     if not path.is_file():
         return None
     side = path.with_name(path.name + ".provenance.json")
-    side.write_text(json.dumps(provenance_of(path, analysis, fmt), indent=1) + "\n", encoding="utf-8")
+    side.write_text(json.dumps(provenance_of(path, analysis, fmt, failures), indent=1) + "\n", encoding="utf-8")
     return side
 
 
@@ -6471,8 +6504,12 @@ def _emit(result, fmt: str, output: str | None = None) -> None:
         tty = getattr(sys.stdout, "isatty", lambda: False)()
         for chunk in result.render(fmt):
             sys.stdout.write(_terminal(chunk) if tty else chunk)
+    run, missing = getattr(result, "account", None), None
+    if run is not None and run.short:       # a format that needs no rows did not read them to their end
+        run.tell(result)
+        missing = run.summary()
     if output:
-        write_provenance(Path(output), result.analysis, fmt)
+        write_provenance(Path(output), result.analysis, fmt, missing)
     for note in result.notes:
         log(note)
 
@@ -9460,13 +9497,15 @@ def _warn_not_pinned(prog: str) -> None:
         print(f"{prog}: warning: the source {_printable(line)}", file=sys.stderr)
 
 
-def _warn_failed_reads(prog: str, before: int) -> None:
+def _warn_failed_reads(prog: str, before: int, run: account.Account, no_output: bool = False) -> None:
     """A read that failed after every retry (a server error, a lost connection) leaves out what it held; the command
     names that in its own messages, among others, so say it last, where it is seen."""
     from .blob import FAILED_REQUESTS
 
     failed = FAILED_REQUESTS.count - before
-    if failed:
+    if said := run.note(failed=no_output):
+        print(f"{prog}: warning: {said}", file=sys.stderr)
+    elif failed:            # a request that was no read of the disk (is there another part of the set?)
         print(f"{prog}: warning: {failed} read(s) from the disk's source failed after every retry: "
               "what they held is missing from this output (the messages above name it); run it again",
               file=sys.stderr)
@@ -9526,6 +9565,8 @@ def main(argv=None, prog: str = "cdexp"):
     from .blob import FAILED_REQUESTS
 
     failed_before = FAILED_REQUESTS.count
+    run = account.Account()                 # of what the disk's source does not give this command
+    run.log = log
     blob.NOT_PINNED.clear()
     if getattr(args, "strict_source", False):
         os.environ["CDEXP_STRICT_SOURCE"] = "1"
@@ -9537,18 +9578,20 @@ def main(argv=None, prog: str = "cdexp"):
     files.NOT_WHOLE.clear()
     OPENED.clear()
     open_before = {id(thing) for thing in LEFT_OPEN}   # a caller's own, opened before: not this command's
+    no_output = False                      # it failed, with an error of its own to say why
     status, start_seq = 2, None            # the examination record's (case.py): changed below as it ends
     if args.command != "case":            # `case` commands write their own lines
         started, start_seq = case.record_start(CONFIG, args, log)
     else:
         started = case._now()
     try:
-        returned = args.func(args)
+        with account.use(run):
+            returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)
         returned = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
         _flush_stdout()         # before the status is set: output that cannot be written is not a command's success
-        status = returned
+        status = returned or (account.EXIT_STATUS if run.short else 0)
     except KeyboardInterrupt:
         status = 130
         sys.exit(130)
@@ -9565,12 +9608,14 @@ def main(argv=None, prog: str = "cdexp"):
         # can quote a URL with its SAS or reader token (a differencing VHD's parent): Python would print
         # them raw. Escape and scrub them like the generic handler below.
         if isinstance(exc.code, str):
+            no_output = True
             raise SystemExit(_printable(scrub(exc.code))) from None
         raise
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
             status = 0
             sys.exit(0)
+        no_output = True
         # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
         if os.environ.get("CDEXP_DEBUG"):
             import traceback
@@ -9592,7 +9637,7 @@ def main(argv=None, prog: str = "cdexp"):
             except Exception as exc:        # said, not passed over
                 log(f"warning: closing a {type(thing).__name__} the command opened: {type(exc).__name__}: {exc}")
         _warn_not_pinned(prog)
-        _warn_failed_reads(prog, failed_before)     # last: what is missing from this output is said last of all
+        _warn_failed_reads(prog, failed_before, run, no_output)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n, files.NOT_WHOLE.get(p, 0)) for p, n in files.EXPORTED.items()]
             case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)

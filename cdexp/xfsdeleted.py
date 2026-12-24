@@ -24,6 +24,9 @@ from __future__ import annotations
 
 import struct
 
+from .account import NOT_READ
+from .unread import unanswered
+
 MAX_INODES = 1 << 26        # inode slots read, at most
 MAX_DELETED = 1 << 20       # deleted inodes reported, at most
 MAX_DIR_BYTES = 1 << 28     # bytes of one directory read for freed names
@@ -197,6 +200,8 @@ def free_extents(fs, geo: Geometry, notes: list) -> list[tuple[int, int]]:
                     for i in range(min(count, most)):
                         stack.append(struct.unpack_from(">I", node, head + 8 * most + 4 * i)[0])
         except Exception as exc:
+            if unanswered(exc):
+                raise
             notes.append(f"allocation group {agno}: its free space not read ({str(exc)[:120]})")
     return _merged(out)
 
@@ -220,8 +225,21 @@ class FreeMap:
         self.starts = [s for s, _ in self.free]
 
 
-def block_state(extents, geo: Geometry, free: "FreeMap") -> str:
-    """free (every block still free), reused (none), or partly free."""
+def free_map(fs, geo: Geometry, notes: list) -> "FreeMap | None":
+    """The volume's free extents, or None where the disk's source did not give them all."""
+    try:
+        return FreeMap(free_extents(fs, geo, notes))
+    except Exception as exc:
+        if unanswered(exc) is None:
+            raise
+        notes.append(f"the free space was {NOT_READ}: whether the blocks of a deleted file are free is not known here")
+        return None
+
+
+def block_state(extents, geo: Geometry, free: "FreeMap | None") -> str:
+    """free (every block still free), reused (none), or partly free; account.NOT_READ without the free space (None)."""
+    if free is None:
+        return NOT_READ
     import bisect
 
     starts, free = free.starts, free.free

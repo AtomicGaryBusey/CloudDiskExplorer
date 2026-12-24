@@ -22,6 +22,7 @@ from dissect.ffs.ffs import FFS, SBLOCKSEARCH
 from dissect.util.stream import RunlistStream
 
 from .names import escape_component
+from .unread import reason
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -139,7 +140,7 @@ class UfsFS:
             try:
                 listing = node.listdir()
             except _READ_ERRORS as exc:
-                self.unreadable[parent_path or "/"] = str(exc)
+                self.unreadable[parent_path or "/"] = reason(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
                 continue
             for name, child in listing.items():

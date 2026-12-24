@@ -18,7 +18,7 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import blob, cli, imagesample, ops, private
+from .. import account, blob, cli, imagesample, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -298,7 +298,7 @@ class StoredResult:
         self.path = results_dir() / f"{os.getpid()}-{job.id}-{secrets.token_hex(4)}.jsonl"
         self.offsets: list[int] = []
         self.lock = threading.Lock()
-        self.partial = False        # cancelled: the rows before the cancel
+        self.partial = False        # cancelled: the rows before that
 
     def fill(self, job: Job) -> None:
         fd = private.open_new(self.path, os.O_WRONLY | os.O_EXCL)
@@ -1289,6 +1289,8 @@ class Analyses:
                 if stored is not None:
                     stored.partial = True
                     where = job.message.strip()
+                    if result.account is not None:
+                        result.account.tell(result)
                     result.summary["cancelled"] = True
                     result.notes.insert(0, f"cancelled: these {len(stored.offsets)} row(s) are what was found before "
                                            f"the cancel, not the whole result" + (f"; it had {where}" if where else "")
@@ -1334,8 +1336,11 @@ class Analyses:
                 result.summary["failed_reads"] = failures["requests"]
                 result.notes.insert(0, f"{failed} read(s) from the disk's source failed after every retry while this "
                                        "job ran (a server error, or the connection lost), each after waiting out an "
-                                       f"outage of up to {sum(blob.PATIENT_WAITS)} s: what they held is missing "
-                                       "from these results. failed_reads gives each one's byte range in the source's files"
+                                       f"outage of up to {sum(blob.PATIENT_WAITS)} s"
+                                       + (f" (but {failures['not_waited']}, for files that came after others the source "
+                                          "did not give though it answers)" if failures.get("not_waited") else "")
+                                       + ": what they held is missing from these results. failed_reads gives each one's "
+                                         "byte range in the source's files"
                                        + (f" (the first {len(failures['requests'])})"
                                           if len(failures["requests"]) < failed else "")
                                        + "; a note below names a file left out only where the analysis saw one. "
@@ -1348,6 +1353,11 @@ class Analyses:
                 result.summary["chunks_not_decoded"] = undecoded
             if result.summary.get("missing_readers"):   # evidence this install could not read (mail without libpff)
                 job.meta["missing_readers"] = result.summary["missing_readers"]
+            if job.account.reads and not failed:
+                result.summary["read_failures"] = job.account.reads
+            # the job's account has the analysis's, and what its volume and index were opened with; its note comes first
+            result.account = job.account
+            job.account.tell(result)
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
             return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
@@ -1367,6 +1377,7 @@ class Analyses:
             session = GuiSession(state)
             try:
                 names, selected, _total, warning = ops.select_collect(session, opts)
+                job.account.index_short(session.index.unanswered(), account.rebuild(name, label))
             except SystemExit as exc:
                 if anchor is not None:      # export, which closes it, is not reached
                     anchor.close()
@@ -1482,6 +1493,7 @@ class Analyses:
                 "read_from": read_from, "job": {"id": job.id, "started": utc(job.started), "finished": utc(job.finished),
                                                 "status": job.status, "rows": len(stored.offsets),
                                                 "partial": stored.partial},
+                **({"source_failures": job.meta["source_failures"]} if "source_failures" in job.meta else {}),
                 "written_at": utc(time.time()), "size": size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
     def forget(self, job_ids) -> None:

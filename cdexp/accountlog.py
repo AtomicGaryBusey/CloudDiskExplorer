@@ -20,6 +20,8 @@ import re
 import zoneinfo
 
 from . import bounded, files, linuxlogs, seeking, textlogs, timezone
+from .account import NOT_READ
+from .unread import unanswered
 
 LOG_NAME = re.compile(r"(?i)^(?:auth\.log|secure)(?:[.-]\d{1,8})?(?:\.(?:gz|bz2|xz|zst|lz4|zip))?$")
 MAX_LOG_FILES = 100
@@ -183,8 +185,12 @@ def boots_local(volume, disk, index, zone, notes: list | None = None) -> list:
                     label = _utc(rec.time_ns)
                     if at is not None and label is not None:
                         boots.append((at.replace(tzinfo=None), label))
-        except Exception:       # noqa: BLE001 - a damaged wtmp gives no years; the logs are read without
-            skipped += 1
+        except Exception as exc:       # noqa: BLE001 - a damaged wtmp gives no years; the logs are read without
+            if not unanswered(exc):
+                skipped += 1
+            elif notes is not None:
+                notes.append(f"{row['path']}: {NOT_READ}: its boots date no syslog line here, so a line's year may rest on "
+                             f"less than the volume has (year_from says on what)")
         left = max(0, left - spent[0])
     if skipped and notes is not None:
         notes.append(f"{skipped} wtmp file(s) not read for the boot times that date syslog lines (damaged, or past "

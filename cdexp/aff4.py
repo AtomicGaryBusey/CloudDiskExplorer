@@ -54,6 +54,7 @@ from urllib.parse import unquote
 
 from . import bulkhash
 from . import seeking
+from .unread import answered
 
 AFF4 = "http://aff4.org/Schema#"
 RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
@@ -272,6 +273,7 @@ def _from_prestd(graph: dict) -> dict:
     return out
 
 
+@answered()
 def is_aff4(fh) -> bool:
     """A ZIP whose first member is one an AFF4 container starts with, or whose comment is an AFF4 volume URN."""
     try:

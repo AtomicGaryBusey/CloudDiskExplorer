@@ -20,6 +20,7 @@ import re
 import sys
 import threading
 
+from . import account
 from .bounded import Capped
 
 SECTOR = 512
@@ -65,6 +66,23 @@ def unanswered(exc: BaseException) -> OSError | None:
     return None
 
 
+def unread_because(exc: BaseException, otherwise: str | None = None) -> str:
+    """Why something was not read, for a row or a note: account.NOT_READ where the source did not answer, else
+    `otherwise` (what the error itself says)."""
+    if unanswered(exc) is not None:
+        return account.NOT_READ
+    return f"not read: {str(exc)[:200] or type(exc).__name__}" if otherwise is None else otherwise
+
+
+class NoAnswer(str):
+    """Why a folder was not read, when its source did not answer: told apart so from what is damaged (index.py)."""
+
+
+def reason(exc: BaseException, text: str | None = None) -> str:
+    """Why a folder could not be listed, in `text` (or the error's own words): a NoAnswer where that is the reason."""
+    return (NoAnswer if unanswered(exc) is not None else str)(str(exc) if text is None else text)
+
+
 class _Watch:
     def __init__(self):
         self.first = None                   # the first error met
@@ -74,12 +92,14 @@ class _Watch:
 _watches = threading.local()        # .open: the _Watch of each `answered` this thread is in
 
 
-def met(exc: OSError) -> None:
-    """Note a failed read for the `answered` blocks it happened in, when it is a source that did not answer."""
+def met(exc: OSError, reader=None) -> None:
+    """Note a failed read for the `answered` blocks it happened in, and for the run's account (account.py), when it is a
+    source that did not answer. `reader`: what the failed read was asked of."""
     watches = getattr(_watches, "open", None)
-    if watches and (found := unanswered(exc)) is not None:
-        for watch in watches:
+    if (watches or account.current() is not None) and (found := unanswered(exc)) is not None:
+        for watch in watches or ():
             watch.first = watch.first or found
+        account.met(found, reader)
 
 
 @contextlib.contextmanager
@@ -100,6 +120,23 @@ def answered():
         watches.pop()
     if watch.first is not None:
         raise watch.first
+
+
+@contextlib.contextmanager
+def needed():
+    """`answered`, for what a whole result rests on: what is compared, or what says that there is nothing. A read in it
+    that gets no answer ends the analysis there with the source's error, whatever would have been made of it: a
+    comparison with what was not read finds differences that are not on the disk, or misses those that are."""
+    run = account.current()
+    with answered():
+        if run is None:
+            yield
+            return
+        run.needed += 1
+        try:
+            yield
+        finally:
+            run.needed -= 1
 
 
 def damage(exc: BaseException) -> OSError | None:

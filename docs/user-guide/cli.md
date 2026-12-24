@@ -1869,6 +1869,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
 | `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
+| `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of the unreadable directories the disk's source did not answer for (the rest are damaged on the disk): how many, and the first 1000. Absent where the two could not be told apart |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
 | `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
@@ -5905,7 +5906,7 @@ Behavior:
   and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
   [The manifest](#the-manifest)). The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
   file failed, Cloud Disk Explorer also prints `warning: N file(s) failed; see the messages above` and exits
-  with status 1.
+  with status 1, or with 3 when the disk's source not answering was the only reason (see [Exit status](#exit-status)).
 - **Sparse output.** Runs of zeros of 64 KiB or more are left as holes in the output file instead of
   being written, so a sparse or mostly empty file does not fill the output disk. The file reads back the
   same, and the hashes are those of every byte.
@@ -6039,7 +6040,7 @@ Pattern rules:
 
 stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `command` column is
 `collect` followed by the target names. As with `cp`, failed files are reported and skipped, and
-the command exits 1 if any failed. An unknown `-t` target stops with
+the command exits 1 if any failed (3 if only because the disk's source did not answer). An unknown `-t` target stops with
 `unknown target 'NAME'; available: ...`.
 
 ### check-archive
@@ -6078,7 +6079,8 @@ stopped early, Zip64 counts that disagree, a zip whose own list is lost or damag
 7-Zip must match its stored CRC-32 too.
 
 The report lists the members that are not `ok` (`--all`: every member, with its recorded time) after a count by
-status. `--json` and `--csv` give one row per member: `status` (ok, bad, warning, unchecked), `path`, `method`,
+status. `--json` and `--csv` give one row per member: `status` (ok, bad, warning, unchecked, or not read when the disk's
+source did not answer for it: nothing is known of that member then), `path`, `method`,
 `size`, `modified` and `time_basis` (where the time comes from: a zip's MS-DOS time is the writer's local clock with
 no zone, so it is given without `Z`; its UTC extra fields' times with it), `stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`. Text output
 escapes names and tool messages; CSV guards formula-like cells (see [Output conventions](#output-conventions)).
@@ -6343,7 +6345,8 @@ adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.
 from the journal's own records for that directory: the name it had most recently before the record,
 or, when the journal no longer holds one (it is circular), a later one, such as the directory's own
 deletion record. If neither exists, the live directory's path is used when its sequence number still
-matches; otherwise the path starts with `<parent SEGMENT-SEQ>`. On three clean Windows systems, every
+matches; otherwise the path starts with `<parent SEGMENT-SEQ>`, or with `<parent SEGMENT-SEQ, not read>` when
+the disk's source did not give that directory's record (`file_now` says so for the file's own). On three clean Windows systems, every
 one of 551,956 records got a full path, including files in folders deleted long before.
 
 **Rules.** The format of ntfstool's `usn.analyze` (by thewhiteninja, MIT): a JSON list of
@@ -7205,6 +7208,7 @@ Each entry gets a status from the file's MFT record now:
 |---|---|
 | `deleted` | The file's MFT record is free |
 | `deleted, record reused` | The record now holds another file (its sequence number moved on) |
+| `not known (the file's record was not read)` | The disk's source did not give the file's MFT record: whether it is deleted, renamed or moved is not known. A directory whose index was not given is named in a note |
 | `renamed or moved` | The same file exists under another name or in another directory; `now` gives its path |
 | `deleted or renamed (file reference overwritten)` | The entry's header is gone (removing entries moves the end-of-block entry over the first stale one), so the file can't be identified, and the directory has no entry with that name now |
 | `earlier entry, name still in use` | As above, but the directory has an entry with that name: a stale copy whose times changed, or a file deleted and made again under that name. Shown with `--all` |
@@ -8757,9 +8761,48 @@ has none: use `--output` for a file you will cite.
 | Status | When |
 |---|---|
 | `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... \| head`). |
-| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied, and `check-image` when the image does not verify (with `--sample`: when the sample finds damage). |
+| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied for a reason other than the disk's source (see `3`), and `check-image` when the image does not verify (with `--sample`: when the sample finds damage). |
 | `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
+| `3` | Finished, but incomplete: something of the disk was not read because its source did not answer (a server error or a lost connection after every retry, or a network share that went away). `cp` and `collect` too, when that is the only reason files were not copied. Also when a folder is missing from the volume's index because the source did not answer when it was built: for an analysis, `tree`, `find` and `cp -r` when such a folder lies under what was asked for, for `ls` when it is the folder listed or one above it. Its first note, and the last line on stderr, begin with `INCOMPLETE:` and say what is missing. A command that fails keeps its `1` or `2`. Damage of the disk itself is no such failure: it is said with its place, and the status stays as it is. |
 | `130` | Interrupted with Ctrl+C. |
+
+When the source does not answer, an analysis names the files it could not read:
+
+```
+INCOMPLETE: 2 files were not read because the source did not answer: /Users/x/a.db, /Users/x/b.db. Run it again
+```
+
+Reads that were for no file, but for the file system's own structures, are counted beside the files (`and 2 other
+reads of the disk`). It goes on with the next file as long as the source is there. After each read that failed, cdexp asks the source again
+for a block it gave earlier, past everything it has kept. If that fails too, the source is gone: the analysis stops at
+once, since every read after it would wait out its retries as well, and keeps the rows it found before; the note says
+so, and that what comes after was not looked at. It also stops after 25 files in a row that could not be read though the
+source answers; from the third on, each one is said as it happens (`4 files in a row could not be read; the source
+answers`), so that you can stop it yourself. What an analysis counts in all (its summary) is then left out, never given
+as 0. An analysis that needs what it could not read (a journal, a table of the file system) ends with the source's error and status `2` instead, never
+with "there is none". Where only something about a row could not be looked up (who a user is, whether a package is
+installed now, whether a deleted file's blocks are free), the row stays and that column, its note or a note of the
+analysis says `not read: the disk's source did not answer`; `installed_now` is empty then. With `-o FILE`, `FILE.provenance.json` has the same account as `source_failures`: the number of
+failed `reads`, of `files` not read, the first 100 of their `paths` (the note says when there are more), `index_folders`
+(below), and `stopped` with the reason when the run was ended early (`stopped_reason` has it in one word: `source-gone`
+or `files-in-a-row`; more may come). The text format of a report has the note as well; CSV and JSON have rows only.
+
+`cp`, `collect` and the GUI's export go on past a file that was not read, and stop trying when the source is gone. Each
+file that comes after has its row in the manifest, `NOT EXPORTED: not tried: the disk's source is gone`.
+
+Folders the source did not answer for when the volume's index was built are missing from every later run, though every
+read of that run is answered. Such a run says so and names the command that builds the index again:
+
+```
+INCOMPLETE: 1 folder of the volume was not read when its index was built because the source did not answer, so what it holds is missing here. Build the index again: cdexp index web01 -v 1
+```
+
+Folders that are damaged on the disk are not counted there: building the index again would not bring them back. An index
+built by an earlier version, and those of a few file systems, do not tell the two apart. Those give the warning they
+always gave (`N directories could not be read when this index was built`), and the status stays `0`.
+
+A command that fails (`1` or `2`) after a read got no answer has no output that could be incomplete. Its last line says
+instead that the source did not answer, which may be why it failed.
 
 An unexpected error is printed as one line, followed by a hint:
 

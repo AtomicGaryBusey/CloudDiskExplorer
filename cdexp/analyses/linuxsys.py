@@ -12,6 +12,7 @@ from .. import ops as _ops
 from .. import cli
 from .. import norows
 from ..norows import Looked
+from ..unread import unread_because
 from collections import Counter
 import calendar
 import collections
@@ -45,6 +46,7 @@ def run_installs(session, opts, log) -> Result:
         return b"".join(files.stream(session.volume, session.disk, row))
 
     notes, entries, receipts = [], [], []
+    failed: set[str] = set()            # packages whose receipt is there and was not read
     strange, looked_at = [], 0          # property lists beside the receipts that are none; how many were read
     row = live(installs.HISTORY)
     if row is not None:
@@ -66,7 +68,8 @@ def run_installs(session, opts, log) -> Result:
                 got = installs.receipt(read(r, installs.MAX_RECEIPT))
             except Exception as exc:
                 got = None
-                notes.append(f"{cli._printable(r['path'])}: not read: {cli._printable(str(exc)[:200])}")
+                notes.append(f"{cli._printable(r['path'])}: {cli._printable(unread_because(exc))}")
+                failed.add(r["name"][:-len(".plist")])      # a receipt is named by its package
             if got is not None:
                 receipts.append((got, r))
             elif len(notes) == notes_before:
@@ -106,13 +109,16 @@ def run_installs(session, opts, log) -> Result:
                 by_package.setdefault(p, []).append(e)
         out = []
         for e in entries:
-            missing = [p for p in e["packages"] if p not in have]
+            missing = [p for p in e["packages"] if p not in have | failed]
+            unread_ones = [p for p in e["packages"] if p in failed - have]
+            said = [f"no receipt on this volume for {', '.join(missing)} (removed, forgotten with pkgutil --forget, or on "
+                    "another volume)"] if missing else []
+            said += [f"the receipt of {', '.join(unread_ones)} is there and was not read"] if unread_ones else []
             out.append({"time": e["time"], "kind": "install", "name": e["name"], "version": e["version"],
                         "process": e["process"], "content_type": e["content_type"],
                         "packages": ", ".join(e["packages"]) or None, "package_file": None, "prefix": None,
                         "token": None, "paths": None, "path": installs.HISTORY,
-                        "note": f"no receipt on this volume for {', '.join(missing)} (removed, forgotten with "
-                                "pkgutil --forget, or on another volume)" if missing else None})
+                        "note": "; ".join(said) or None})
         for g, r in receipts:
             # The install it came with: the history entry naming the package, nearest in time.
             near = min(by_package.get(g["package"], []), default=None,
@@ -130,7 +136,7 @@ def run_installs(session, opts, log) -> Result:
             yield {k: (_ns_text(v) if k == "time" else cli._printable(v) if isinstance(v, str) else v)
                    for k, v in x.items()}
         result.summary.update(installs=len(entries), receipts=len(receipts),
-                              packages_without_receipt=len({p for e in entries for p in e["packages"]} - have))
+                              packages_without_receipt=len({p for e in entries for p in e["packages"]} - have - failed))
         result.notes.append("times are UTC; an install is an InstallHistory.plist entry (entries stay after a "
                             "package is removed); a receipt is a package pkgutil knows of, named by the install that "
                             "listed it nearest in time; paths: how many its bill of materials lists (--files lists "
@@ -579,16 +585,16 @@ def run_text_logs(session, opts, log) -> Result:
             mirc_found += 1
             found.setdefault(row["path"], row)
     notes_set: set = set()
-    zone_name = None
+    zone_name, zone_unknown = None, "unknown"
     try:
         finding = timezone.unix(session.volume, session.disk, index)
         zone_name = finding.get("name") if finding else None
         zone = zoneinfo.ZoneInfo(zone_name) if zone_name else None
-    except Exception:
-        zone = None
+    except Exception as exc:
+        zone, zone_unknown = None, unread_because(exc, zone_unknown)
     problems = []
     boots = accountlog.boots_local(session.volume, session.disk, index, zone, problems)
-    log(f"reading {len(found)} text log(s); time zone {zone_name or 'unknown'}; {len(boots)} boot(s) in wtmp")
+    log(f"reading {len(found)} text log(s); time zone {zone_name or zone_unknown}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
     record_zone = [...]
 
@@ -831,7 +837,7 @@ def run_text_logs(session, opts, log) -> Result:
                                        if sessions_cut[0] else ""))
         result.notes.append(f"{counts['files']} text log(s), {counts['lines']} line(s), {counts['shown']} shown; "
                             f"time is UTC, time_local as the line has it (syslog lines: with the year worked out, "
-                            f"in the volume's zone, {zone_name or 'unknown'}); year_from says what the year rests on")
+                            f"in the volume's zone, {zone_name or zone_unknown}); year_from says what the year rests on")
         if counts.get("continued"):
             result.notes.append(f"{counts['continued']} line(s) with no time of their own (the rest of the entry "
                                 f"before, or output written while it ran) have none in time: time_after and "

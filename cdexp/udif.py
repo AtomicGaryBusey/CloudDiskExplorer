@@ -31,6 +31,7 @@ from dataclasses import dataclass
 
 from . import plists
 from .blob import RemoteError
+from .unread import answered
 
 SECTOR = 512
 KOLY = 512
@@ -59,6 +60,7 @@ class Chunk:
     length: int          # compressed length
 
 
+@answered()
 def is_udif(fh) -> bool:
     try:
         fh.seek(0, io.SEEK_END)

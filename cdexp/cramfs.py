@@ -40,6 +40,7 @@ import zlib
 from dataclasses import dataclass, field
 
 from .names import escape_component
+from .unread import reason
 
 MAGIC = 0x28CD3D45
 SIGNATURE = b"Compressed ROMFS"
@@ -245,7 +246,7 @@ class CramFS:
                             walked.add(offset)
                             stack.append((entry, fsize, depth + 1))
             except CramfsError as exc:
-                self.unreadable[folder.path] = str(exc)
+                self.unreadable[folder.path] = reason(exc)
                 self.problems.append(f"{folder.path}: not listed to its end ({exc})")
         self._entries = out
         return out

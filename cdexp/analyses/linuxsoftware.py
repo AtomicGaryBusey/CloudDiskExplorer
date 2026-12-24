@@ -7,6 +7,7 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from ..unread import unread_because
 from ..ops import Result, _simple_result
 
 
@@ -53,13 +54,13 @@ def run_packages(session, opts, log) -> Result:
     from .. import packages, timezone
 
     index = session.index
-    zone_name = None
+    zone_name, zone_unknown = None, "not found"
     try:
         finding = timezone.unix(session.volume, session.disk, index)
         zone_name = finding.get("name") if finding else None
         zone = zoneinfo.ZoneInfo(zone_name) if zone_name else None
-    except Exception:
-        zone = None
+    except Exception as exc:
+        zone, zone_unknown = None, unread_because(exc, zone_unknown)
     sources = []
     for path in ("/var/lib/dpkg/status", "/var/lib/rpm/rpmdb.sqlite", "/var/lib/rpm/Packages"):
         # a live one first; a deleted one only where there is none, and read as what it is: index.lookup gave a
@@ -181,7 +182,9 @@ def run_packages(session, opts, log) -> Result:
                            "commandline": item.get("commandline"), "requested_by": item.get("requested_by"),
                            "by_hand": item.get("by_hand"), "note": item.get("note")}
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: {cli._printable(unread_because(exc))}")
+                if name == "status":        # then nothing says what is installed now: not "false"
+                    live_dpkg = False
             problems.extend(f"{cli._printable(path)}: {t}" for t in told)
             if capped:
                 break
@@ -189,7 +192,7 @@ def run_packages(session, opts, log) -> Result:
         # last record of it, so installed-then-removed is one row (the MCP server's round r1212: phpMyAdmin in apt's
         # history, absent from the status, read as a lookup that failed)
         gone = 0
-        if not capped and any(p == "/var/lib/dpkg/status" and not r["deleted"] for p, r in sources) and in_status:
+        if not capped and live_dpkg and in_status:
             for package, arch, record in instances():
                 status = packages.state_of(in_status.get(package, {}), arch)
                 if packages.is_installed(status):
@@ -232,7 +235,7 @@ def run_packages(session, opts, log) -> Result:
                 f"APT::Status-Fd)" + (f"; the installer's last ran {packages.utc_text(end)}" if end else "")
                 + (f"; the last 30 of them" if len(typed) > 30 else "") + ", oldest first: " + said)
         result.notes.append(f"{len(sources)} file(s), {listed} row(s); dpkg.log and apt's history record local "
-                            f"time: converted with the volume's zone ({zone_name or 'not found: times are left out'}); "
+                            f"time: converted with the volume's zone ({zone_name or zone_unknown + ': times are left out'}); "
                             f"time_local is as the log has it")
         result.notes.extend(sorted(times_seen))
         result.notes.extend(problems)
