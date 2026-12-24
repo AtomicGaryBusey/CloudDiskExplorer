@@ -215,7 +215,7 @@ class Account:
                 if kept is not None and kept[0]() is frame.f_locals["self"]:
                     found = kept[1]
             frame = frame.f_back
-        return found
+        return found or _handed.get()
 
     # -- what the run says -------------------------------------------------------------------------------------
 
@@ -305,6 +305,18 @@ def still_there() -> None:
     run = _current.get()
     if run is not None and run.stops and run.stopped:
         raise Stopped(run.stopped)
+
+
+_handed: contextvars.ContextVar = contextvars.ContextVar("cdexp_handed", default=None)     # the file work was handed on for
+
+
+def handed(work):
+    """`work`, to be called on other threads: in the run this thread is in, and for the file being read here. A thread of
+    its own has neither, so that a read in it that gets no answer was in no account."""
+    run, context = _current.get(), contextvars.copy_context()
+    if run is not None:
+        context.run(_handed.set, run.path_of(sys._getframe(1)))
+    return lambda *args: context.copy().run(work, *args)        # (one context is in one thread at a time)
 
 
 _lock = threading.Lock()

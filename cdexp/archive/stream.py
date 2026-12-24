@@ -21,6 +21,7 @@ import threading
 import zlib
 
 from .. import seeking
+from ..account import handed
 from ..blob import FAILED_REQUESTS
 from ..unread import unanswered
 
@@ -957,7 +958,7 @@ class IndexedBzip2(io.RawIOBase):
                         raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short")
                     used = 0
                     decodes += len(run)
-                    for (start, end, _), size in zip(run, list(pool.map(size_of, run))):
+                    for (start, end, _), size in zip(run, list(pool.map(handed(size_of), run))):
                         if start != cursor:
                             break                       # an earlier block took a later magic as its end
                         used += 1

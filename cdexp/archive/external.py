@@ -23,6 +23,8 @@ import tempfile
 import threading
 import time
 
+from ..account import Stopped, handed
+from ..unread import unanswered
 from ..winpath import program
 from . import ArchiveError
 
@@ -368,9 +370,10 @@ def _run(tool: str, command: list, fs, member, feed=None):
     def pump():
         try:
             feed(proc.stdin)
-        except (BrokenPipeError, OSError):
-            pass   # the tool stops reading once the member is out
-        except Exception as exc:
+        except OSError as exc:          # the tool stops reading once the member is out
+            if unanswered(exc) is not None and not isinstance(exc, BrokenPipeError):
+                failed.append(exc)
+        except (Exception, Stopped) as exc:
             failed.append(exc)
         finally:
             try:
@@ -380,7 +383,7 @@ def _run(tool: str, command: list, fs, member, feed=None):
 
     threads = [threading.Thread(target=drain, daemon=True)]
     if feed:
-        threads.append(threading.Thread(target=pump, daemon=True))
+        threads.append(threading.Thread(target=handed(pump), daemon=True))
     for thread in threads:
         thread.start()
     started = time.monotonic()
@@ -417,6 +420,8 @@ def _run(tool: str, command: list, fs, member, feed=None):
                            f"(a damaged or crafted archive?)")
     if failed:
         out.close()
+        if isinstance(failed[0], (OSError, Stopped)):       # the source's own: nothing is wrong with the archive
+            raise failed[0]
         raise ArchiveError(f"reading the archive for {tool} failed: {failed[0]}")
     return code, out, message
 
