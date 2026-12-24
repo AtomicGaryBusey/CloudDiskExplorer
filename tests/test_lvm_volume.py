@@ -103,3 +103,7 @@ def test_lvm_metadata_that_cannot_be_followed_is_said_on_the_partition(tmp_path)
     assert "its checksum" in bad[1].description and "at 0x" not in bad[1].description
     assert "metadata cannot be read" in holds_note(bad[0])
     assert not any("physical volume" in bad[n].description for n in (0, 2))
+    path = tmp_path / "whole.img"                   # the same with no partition table
+    path.write_bytes(pv.replace(b"stripe_count = 1", b"stripe_count = z"))
+    whole = volumes(open_source(str(path)))
+    assert [v.label[:6] for v in whole] == ["0", "lvm:2S"] and "metadata cannot be read" in holds_note(whole[0])

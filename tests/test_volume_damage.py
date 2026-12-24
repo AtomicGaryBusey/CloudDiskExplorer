@@ -515,6 +515,12 @@ def test_what_ends_the_listing_of_a_physical_volume_is_said_on_it(env, monkeypat
 
     whole = Volume("whole", 0, 4096, "x", SubFile(io.BytesIO(bytes(4096)), 0, 4096))
     assert _whole_disk_lvm(whole) == [] and "whether it holds LVM volumes is not known: KeyError" in whole.description
+    from test_volume_stacks import raw
+
+    system = env / "ext4.img"
+    system.write_bytes(raw("ext4-cut"))
+    whole, = volumes(cli.open_any(str(system)))     # with a file system on it: said once too
+    assert whole.fs_type == "ext" and whole.description.count("whether it holds LVM volumes is not known") == 1
 
 
 @pytest.mark.parametrize("error", [RemoteError("the disk's source did not answer"), OSError(errno.ESTALE, "Stale")])

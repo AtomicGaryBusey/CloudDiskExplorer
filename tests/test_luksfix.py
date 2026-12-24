@@ -277,6 +277,21 @@ def test_a_luks1_volume_has_no_second_header(tmp_path):
     assert encryption_left(io.BytesIO(data)) == "luks"
 
 
+def test_the_sizes_of_a_second_header_are_not_asked_of_a_luks1_volume(tmp_path, monkeypatch):
+    """dissect.fve gives the version of the second one it finds: LUKS1's cipher name was read as a size, and refused."""
+    from cdexp.disk import check_luks_header
+
+    monkeypatch.setattr("dissect.fve.luks.luks.find_luks_headers", lambda fh: (0, 0x4000, 2))
+    check_luks_header(io.BytesIO(luks1(b"what the volume holds\n".ljust(1024, b"-"))))
+
+
+def test_a_group_on_a_luks2_volume_with_its_first_header_lost_asks_for_the_passphrase(tmp_path):
+    path, = members(tmp_path, "luks2-small")
+    change(path, 0, bytes(0x4000))
+    with pytest.raises(SystemExit, match="volume 0 of .* is LUKS: "):
+        cli.open_any(f"vg:{path}")
+
+
 def test_no_other_place_is_asked_for_a_header_when_the_first_is_whole(tmp_path):
     """A bad sector at 32 KiB, in the key slots, stopped a volume both of whose headers, of 16 KiB, are whole."""
     path, = members(tmp_path, "luks2-small")
