@@ -469,6 +469,8 @@ def _by_boot_copy(fh, seen: Soft):
             continue
         fh.cdexp_note = (f"sector 0 {why}: opened by the copy of the {name} boot sector at {where}. No other file "
                          f"system is recognised here, but if the volume was formatted again, this is what it held before")
+        if getattr(fh, "cdexp_over", None):
+            fh.cdexp_note += f"; {fh.cdexp_over}"
         fh.cdexp_boot = found
         return kind, fs
     return None, None
@@ -974,7 +976,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
 
     # An optical image (ISO 9660, UDF): one volume per directory tree, over the whole image. A hybrid ISO
     # (most Linux install media) also has an MBR/GPT whose partitions are listed as well.
-    from .archive.start import CANNOT_TELL, FS_LABEL, archive_beside, volume_under
+    from .archive.start import CANNOT_TELL, archive_beside, volume_under
     from .optical import TREE_NAMES, trees as optical_trees
 
     front = Soft(SubFile(disk, 0, usable), seen.lost)
@@ -985,6 +987,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         seen.note(exc)
         found_trees = []
     beside, said_beside, bare = [], "", False    # what a disk with no partitions carries beside the volume it starts with
+    over = None                                  # the archive over the start of a volume that is there
     if found_trees and not partitions:
         found_trees, beside, said_beside, bare = _trees_or_volume(disk, usable, found_trees)
     base = "0" if not partitions else "iso"
@@ -1045,8 +1048,10 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             vol = Volume("0", at, usable - at, what, SubFile(disk, at, usable - at))
             vol.tree = f"archive:{archive}"
             under = archive_beside(front, archive)
-            if under and (under.sure or cut and under.kind):
+            if under and (under.sure or under.kind):
                 vol.label, vol.beside = f"0:{archive}", True
+                whole_zip = archive == "zip" and starts_a_zip_without_its_end(front) and not cut
+                over = f"{'a whole ' if whole_zip else ''}{what} lies over its start: volume {vol.label}"
                 said_beside += f" (the first bytes are an archive's too, volume {vol.label}: {what}; {CANNOT_TELL})"
                 vol.description += " beside volume 0"
                 beside.append(vol)
@@ -1056,10 +1061,6 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                     vol.description += f" ({under.what})" if under.unknown else \
                         f" (the disk starts with a volume too: {under.what}; {CANNOT_TELL})"
                 result.append(vol)
-                if under and under.kind:        # by its boot sector's copy: older than the archive, or damaged by it
-                    beside.append(Volume(FS_LABEL, 0, usable, f"whole disk, beside the archive: {under.what}",
-                                         SubFile(disk, 0, usable), beside=True))
-                    said_beside += f" (volume {FS_LABEL})"
     if not partitions and not found_trees and not archive:
         # A raw CD image (BIN, MDF: 2352-byte sectors) holds its file system in the sectors' data bytes.
         from .rawcd import CookedStream, SessionView, detect as detect_raw, nrg_tracks
@@ -1123,6 +1124,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
     said_first = said_beside
     if result:
         result[0].fh.cdexp_no_udf = bare        # the UDF found on it is the one listed beside it
+        result[0].fh.cdexp_over = over          # for the note of a volume that only its boot sector's copy opens
     if zipped:
         from .archive.tail import ZIP_LABEL
 

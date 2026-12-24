@@ -378,6 +378,12 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
+- [ ] **Can hide evidence:** a disk with a ZIP at its first byte and another ZIP near its end (any .docx in the last 64 KiB) is
+  listed as the archive alone, and its volume is not named: `tail_zip` and `start.whole_zip` take the two for one.
+- [ ] A record of the source's reliability in every result and export manifest (after the account of failed reads per run):
+  reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
+  version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
+  cache is said to have been read earlier. It costs no extra request.
 - [ ] **High:** a second view of a volume with its journal replayed in memory (XFS, ext4), beside the view as it lies.
   Design (ZGX, 2026-12-23): a volume of its own, `0@replayed`, only where something is pending, with its own index and its label in
   every manifest row. Volume 0 stays the default. A map in memory (at most 262,144 blocks) from block to its last logged copy;
