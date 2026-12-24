@@ -24,6 +24,8 @@ which is past the limit of 1,000,000 records (said in a note).
   The bytes a header keeps at pages' ends are searched. Pages in two tables' trees, or marked as holding no rows, are told
   and their rows given.
 - **Fixed, can affect results:** records of SQLite's own list of tables were given as live rows of a table with five columns.
+- **Fixed, can affect results:** a deleted record of SQLite's own list of tables says so also when it is cut or partly written
+  over. It came as a deleted row of a table with five columns, with no word of it.
 - **Added:** rows in use that cannot be read are counted, by table and rowid.
 
 ### Partition tables with odd or damaged entries (2026-12-23)

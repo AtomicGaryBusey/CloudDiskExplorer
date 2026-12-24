@@ -2222,8 +2222,16 @@ def _matches_sqlite(data, wal, folder, notes=None):
     return records
 
 
-def _of_512(path, *statements):
+def _wiping(path, wipes=True):
+    """A connection whose SQLite wipes what it deletes, or does not: that is a choice of who built it (Apple's does, and
+    most of Linux's do not), so a test that depends on it says which."""
     con = sqlite3.connect(path)
+    con.execute(f"PRAGMA secure_delete = {'ON' if wipes else 'OFF'}")
+    return con
+
+
+def _of_512(path, *statements, wipes=True):
+    con = _wiping(path, wipes)
     con.execute("PRAGMA page_size = 512")
     for one in statements:
         con.execute(one)
@@ -2342,13 +2350,16 @@ def test_a_deleted_row_with_no_rowid_left_is_one_of_those_alike(tmp_path):
     assert found and sorted((r.rowid, r.state) for r in records if r.table == "t") == [(1, "live"), (2, "live")]
 
 
-def test_the_schemas_own_records_are_no_rows_of_a_table(tmp_path):
+@pytest.mark.parametrize("wipes", (True, False))
+def test_the_schemas_own_records_are_no_rows_of_a_table(tmp_path, wipes):
     """sqlite_master has five columns: its records of indexes came back as live rows of a table of five."""
     tables = ["CREATE TABLE five (id TEXT PRIMARY KEY, b TEXT, c TEXT, d INTEGER, e INTEGER)", "INSERT INTO five VALUES ('r','s','t',1,2)",
               *(f"CREATE TABLE t{n} (a TEXT PRIMARY KEY, b TEXT UNIQUE, c TEXT)" for n in range(20))]
-    data = _of_512(tmp_path / "a.db", *tables)
-    records = _matches_sqlite(data, None, tmp_path / "copy")
-    assert [r.values["id"] for r in records if r.table == "five"] == ["r"]
+    data = _of_512(tmp_path / "a.db", *tables, wipes=wipes)
+    records = [r for r in _matches_sqlite(data, None, tmp_path / "copy") if r.table == "five"]
+    assert [r.values["id"] for r in records if r.state == "live"] == ["r"]
+    left = [r for r in records if r.state != "live"]                # copies left where the list was moved
+    assert bool(left) != wipes and all(any("one of sqlite_master" in n for n in r.notes) for r in left)
     # nor an earlier copy's in the -wal, nor a dropped table's
     db = _Logged(tmp_path, "b.db")
     db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)", *tables, "PRAGMA secure_delete = OFF")
@@ -2381,7 +2392,7 @@ def test_bytes_a_database_keeps_at_its_pages_ends(tmp_path):
     changed = changed[:512]
     changed[20], changed[28:32], changed[32:40], changed[105:107] = 32, struct.pack(">I", 1), bytes(8), struct.pack(">H", 480)
     path.write_bytes(bytes(changed))
-    con = sqlite3.connect(path)
+    con = _wiping(path)
     con.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
     for n in range(1, 60):
         con.execute("INSERT INTO t VALUES (?, ?, 'after')", (n, f"{n} " + "x" * (n * 9)))
@@ -2434,7 +2445,7 @@ def _keeping_32(path, *statements):
     data = bytearray(_of_512(path, "CREATE TABLE x (a)", "DROP TABLE x")[:512])
     data[20], data[28:32], data[32:40], data[105:107] = 32, struct.pack(">I", 1), bytes(8), struct.pack(">H", 480)
     path.write_bytes(bytes(data))
-    con = sqlite3.connect(path)
+    con = _wiping(path)
     for one in statements:
         con.execute(one)
     con.commit()
@@ -2559,10 +2570,10 @@ def test_the_newest_first_page_says_what_is_kept(tmp_path):
     assert [sqlitecarve._claimed(data, parts) for data in (first(9), None, first(9)[:50], b"other")] == [9, 8, 8, 8]
 
 
-def _edited_schema(path, *statements, tables=("CREATE TABLE x (one)", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)"), rows=12):
+def _edited_schema(path, *statements, tables=("CREATE TABLE x (one)", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)"), rows=12, wipes=True):
     """A database of 512-byte pages, its list of tables then changed by `statements`."""
-    _of_512(path, *tables, *(f"INSERT INTO t VALUES ({n}, 'row {n}')" for n in range(1, rows + 1)))
-    con = sqlite3.connect(path)
+    _of_512(path, *tables, *(f"INSERT INTO t VALUES ({n}, 'row {n}')" for n in range(1, rows + 1)), wipes=wipes)
+    con = _wiping(path, wipes)
     con.execute("PRAGMA writable_schema = ON")
     for one in statements:
         con.execute(one)
@@ -2577,14 +2588,15 @@ def _root_of(data, table):
                 if v["name"] == table)
 
 
+@pytest.mark.parametrize("wipes", (True, False))
 @pytest.mark.parametrize("listed", (True, False))
-def test_rows_on_a_page_hung_under_the_schemas_are_given(tmp_path, listed):
+def test_rows_on_a_page_hung_under_the_schemas_are_given(tmp_path, listed, wipes):
     """Only sqlite_master's own records are left out there, one that goes on on an overflow page too."""
     many = [f"CREATE TABLE other{n} (c{n} TEXT, {', '.join(f'long_name_{k}' for k in range(n * 8))} last)" for n in range(9)]
     path = tmp_path / "a.db"
     data = _edited_schema(path, *([] if listed else ["UPDATE sqlite_master SET rootpage = 0 WHERE name = 't'"]), tables=(
         "CREATE TABLE five (type TEXT, name TEXT, tbl TEXT, root INTEGER, sql TEXT)",
-        "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)", *many))
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)", *many), wipes=wipes)
     leaf = next(n for n, p in sqlitecarve.database_pages(bytes(data)) if n > 1 and p[0] == 0x0D and b"row 12" in p)
     assert data[100] == 0x05                                    # the list takes more pages than one
     count, content = struct.unpack_from(">HH", data, 103)
@@ -2596,7 +2608,8 @@ def test_rows_on_a_page_hung_under_the_schemas_are_given(tmp_path, listed):
     rows = {r.values["a"]: r for r in records if r.table == "t"}
     assert rows.keys() == {f"row {n}" for n in range(1, 13)}
     assert all(r.state == "live" and sqlitecarve.SCHEMAS_PAGE in r.notes for r in rows.values())
-    assert not [r for r in records if r.table == "five"]
+    left = [r for r in records if r.table == "five"]                # copies left where the list was moved, some of them cut
+    assert bool(left) != wipes and all(r.state == "deleted" and any("one of sqlite_master" in n for n in r.notes) for r in left)
     assert any("of more than one table" in n and "root page of 't'" in n for n in notes) == listed
 
 
