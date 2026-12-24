@@ -304,6 +304,25 @@ def test_luks_costs_are_bounded_over_all_key_slots():
             check_luks_costs(NS(keyslots={"0": slot(NS(type="pbkdf2", iterations=bad))}, digests={}))
 
 
+def test_a_key_slots_own_key_size_is_bounded():
+    """PBKDF2 makes a longer key at the whole cost again for each piece: a slot of 64 MiB never came to an end."""
+    from types import SimpleNamespace as NS
+
+    from cdexp.disk import LUKS_MAX_KEY, check_luks_costs
+
+    def one(key_size, area, iterations=1000):
+        slot = NS(af=NS(stripes=1), key_size=key_size, area=NS(key_size=area), kdf=NS(type="pbkdf2", iterations=iterations))
+        return NS(keyslots={"0": slot}, digests={"0": NS(type="pbkdf2", iterations=1000)})
+
+    check_luks_costs(one(32, 64, 100_000_000))
+    check_luks_costs(one(LUKS_MAX_KEY, 64))                             # a key of another use, bound to no data
+    for sizes in ((64, LUKS_MAX_KEY + 1), (LUKS_MAX_KEY + 1, 64)):
+        with pytest.raises(UnlockError, match="declares a key of 1025 bytes"):
+            check_luks_costs(one(*sizes))
+    with pytest.raises(UnlockError, match="together"):
+        check_luks_costs(one(32, LUKS_MAX_KEY, 100_000_000))
+
+
 def test_luks2_header_size_is_checked_before_dissect_reads_it(tmp_path):
     def both(data):
         struct.pack_into(">Q", data, 8, 0)

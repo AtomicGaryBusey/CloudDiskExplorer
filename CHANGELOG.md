@@ -16,6 +16,8 @@
 - **Fixed, can affect results:** `ext-deleted`: a long symlink's target is given only where its block still holds nothing else; a
   modification time that is only the 2038 limit is "not known"; the notes say that a size from the journal is as of the copy named.
 - **Fixed:** `crypto-inventory` checks a LUKS header's sizes before it reads by them: a crafted one read the whole volume to memory.
+- **Fixed:** `unlock` refuses a LUKS key slot with a key of more than 1 KiB. A crafted header with a very long one kept it busy: each
+  piece of the key costs all of the slot's iterations again.
   `unlock` also checks the second header's size where the first is there.
 - **Fixed, can hide evidence:** what the index build warns of (damaged NTFS file records and the folders they cost, folders that could
   not be read, the second FAT used) was in the build's own output only. It is kept with the index now: `info`, `ls`, `find`, the
