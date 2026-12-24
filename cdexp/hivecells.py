@@ -28,6 +28,7 @@ from functools import cached_property
 from dissect.regf import regf
 
 from . import registry
+from .bounded import Capped, Distinct
 from .names import decode_utf16
 
 BIG_SEGMENT = registry.BIG_SEGMENT  # bytes of a big value in each of its segments
@@ -54,12 +55,11 @@ class _Unread:
     """Records that could not be read: how many, and the first reasons."""
 
     def __init__(self):
-        self.count, self.reasons = 0, []
+        self.count, self.reasons = 0, Capped(MAX_REASONS)
 
     def add(self, exc: Exception) -> None:
         self.count += 1
-        if len(self.reasons) < MAX_REASONS:
-            self.reasons.append(_reason(exc))
+        self.reasons.add(_reason(exc))
 
     def text(self, what: str) -> str:
         return f"{self.count} of its {what} cannot be read ({'; '.join(self.reasons)})"
@@ -362,7 +362,7 @@ class KeyNode(regf.KeyNode):
     def __init__(self, hive, data: bytes):
         regf.Cell.__init__(self, hive, data)
         self._cache = {}
-        self.problems: dict = {}
+        self.problems = Distinct(MAX_PROBLEMS)
         blob = data[len(self.__struct__):][:self.cell.NameLength]
         self.name = _name(blob, regf.KEY.COMP_NAME in self.cell.Flags)
         # what its parent's list is sorted by: the name's UTF-16 units, upper-cased as Windows does
@@ -374,11 +374,15 @@ class KeyNode(regf.KeyNode):
 
     def lost(self, text: str) -> None:
         """Something of this key that cannot be read: kept on it, and among the hive's notes."""
-        if text not in self.problems and len(self.problems) >= MAX_PROBLEMS:
+        said = self.problems.values
+        if text in said:
+            return
+        if not self.problems.add(text):
             text = f"more of it is damaged than these {MAX_PROBLEMS} notes say"
-        if text not in self.problems:
-            self.problems[text] = None
-            registry._note(self, None, f"key {self.name!r}: {text}")
+            if text in said:
+                return
+            said[text] = None
+        registry._note(self, None, f"key {self.name!r}: {text}")
 
     @cached_property
     def class_name(self) -> str | None:
