@@ -162,6 +162,11 @@ Run again the reports that read the registry: `reg`, `usb`, `network`, `accounts
   block is damaged is opened with the copy in its transaction log, as Windows does. Crafted lists no longer hang.
 - **Fixed, can affect results:** `shellbags` showed a phone or camera whose name is not all ASCII with its name cut, or as a GUID.
 
+### Analyses whose source stops answering (2026-12-23)
+
+- **Fixed, can affect results:** in the browser and the API, an analysis that ended with "there is none" after reads had failed gave
+  no sign of them. The job has `read_failures` however it ends, and its error says that the answer may be for want of those reads.
+
 ### Mail and documents that are not whole (2026-12-23)
 
 - **Fixed, can hide evidence:** `mail` cut the end off an Outlook Express message longer than about 16 KB. It is read whole.
