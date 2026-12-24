@@ -2683,7 +2683,9 @@ def _short_index(session, paths=None, below: bool = True) -> None:
     built, where they bear on `paths` (index.Index.unanswered): the command then ends with account.EXIT_STATUS."""
     run = account.current()
     if run is not None:
-        run.index_short(session.index.unanswered(paths, below), account.rebuild(session.disk_name, session.volume.label))
+        folders = session.index.unanswered(paths, below)
+        if folders:
+            run.index_short(folders, account.rebuild(session.disk_name, session.volume.label))
 
 
 def _info_replayed(disk, vols, keys) -> None:
