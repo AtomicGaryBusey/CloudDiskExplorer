@@ -111,12 +111,12 @@ class Report:
         self.differences.append((what, path, str(detail)[:400]))
 
 
-def open_session(image):
+def open_session(image, label="0"):
     from cdexp import cli
 
     logged: list = []
     cli.log = logged.append
-    session = cli.Session(SimpleNamespace(disk=str(image), volume="0", rebuild=True))
+    session = cli.Session(SimpleNamespace(disk=str(image), volume=label, rebuild=True))
     session.index
     return session, logged
 
