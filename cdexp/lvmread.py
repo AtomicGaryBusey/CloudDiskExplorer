@@ -471,9 +471,14 @@ class Group:
                 supers[n] = None
                 said.append(f"RAID {name}: the superblock of image {n} could not be read ({exc}): not read")
         if level:
-            self._in_step(name, members, supers, count, said)
+            self._in_step(name, members, supers, level, said)
         if not members:
             raise LvmError(problems[0] if problems else f"RAID {name} has no image to read from")
+        if level in (4, 5, 6) and len(members) < count and any(sb and sb.resync != 0xFFFFFFFFFFFFFFFF
+                                                               for sb in supers.values()):
+            said.append(f"RAID {name} was not in step when it was last used (no clean end, or a first synchronizing not "
+                        "finished), and an image is missing: what is rebuilt from its parity can be wrong (Linux does "
+                        "not start it)")
         chunk = 0 if level == 1 else _positive(segment, "stripe_size") * SECTOR
         disk = VirtualDisk(name, name, size, level, 2 if level == 0 else layout, chunk, count,
                            {n: (0, member) for n, member in members.items()})
@@ -491,11 +496,14 @@ class Group:
         return stream
 
     @staticmethod
-    def _in_step(name: str, members: dict, supers: dict, count: int, said: list[str]) -> None:
+    def _in_step(name: str, members: dict, supers: dict, level: int, said: list[str]) -> None:
         """Takes out the images that are not current: dm-raid.c's analyse_superblocks and super_validate."""
         known = {n: sb for n, sb in supers.items() if n in members and sb is not None}
         if not known:
-            return                      # never started: every image is as good as the others
+            said.append(f"RAID {name}: none of its images has a superblock, so nothing says which of them are current: "
+                        "read as Linux reads it, which starts such a RAID anew, "
+                        + ("from its first image" if level == 1 else "all of them taken for current"))
+            return
         newest = max(known.values(), key=lambda sb: sb.events)
         if newest.flags & 1:
             raise LvmError(f"RAID {name} was stopped while being reshaped: this is not read")
@@ -1009,6 +1017,6 @@ def _dm_raid_super(fh) -> SimpleNamespace | None:
     head = _read_at(fh, 0, 512)
     if len(head) < 512 or head[:4] != b"DmRd":
         return None
-    position, events, failed, recovered = struct.unpack_from("<IQQQ", head, 12)
-    return SimpleNamespace(position=position, events=events, failed=failed, recovered=recovered,
+    position, events, failed, recovered, resync = struct.unpack_from("<IQQQQ", head, 12)
+    return SimpleNamespace(position=position, events=events, failed=failed, recovered=recovered, resync=resync,
                            flags=struct.unpack_from("<I", head, 60)[0])

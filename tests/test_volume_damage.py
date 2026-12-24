@@ -514,6 +514,27 @@ def test_a_source_that_fails_at_the_label_is_raised(error):
         _whole_disk_lvm(Volume("whole", 0, 1 << 20, "x", SubFile(Gone(bytes(1 << 20)), 0, 1 << 20)))
 
 
+def test_a_raid_with_no_superblock_left_says_that_nothing_tells_which_image_is_current(env):
+    """The stale image of a RAID1 was read with no word. Linux starts such a RAID anew, from its first image."""
+    paths = members(env, "lvm-small-raid1-stale")
+    for path in paths:
+        change(path, extent(0), bytes(4))
+    assert "none of its images has a superblock, so nothing says which of them are current: read as Linux reads it, " \
+        "which starts such a RAID anew, from its first image" in opened("vg:" + "+".join(paths) + "#vg0/r")[1]
+
+
+def test_a_raid_out_of_step_and_short_of_an_image_says_so(env):
+    """array_resync_offset was never read. Linux: "cannot start dirty degraded array"."""
+    paths = members(env, "lvm-small-raid5")
+    for path, n in zip(paths, (4, 0, 0), strict=True):
+        assert word(path, extent(n) + 40, "<Q") == (1 << 64) - 1
+    assert "not in step" not in opened("vg:" + "+".join(paths[:2]) + "#vg0/r")[1]
+    for path, n in zip(paths, (4, 0, 0), strict=True):
+        change(path, extent(n) + 40, bytes(8))
+    assert "not in step" not in opened("vg:" + "+".join(paths) + "#vg0/r")[1]
+    assert "RAID r was not in step when it was last used" in opened("vg:" + "+".join(paths[:2]) + "#vg0/r")[1]
+
+
 def test_what_a_snapshot_is_recorded_in_is_said_to_be_no_volume(env):
     """snapshot0 stood as "segments of type 'snapshot' are not read" beside the snapshot that is read."""
     found = listed_as(members(env, "lvm-small-snapshot")[0])
