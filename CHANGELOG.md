@@ -87,6 +87,14 @@ to 10 and Server, and logs of a running computer, were not compared.
 - **Fixed, can affect results:** a volume is no longer listed as "recognised but not read", or left out, when the disk's source
   did not answer. The command stops with the source's error, and trying again opens the volume.
 
+### LVM and Linux RAID (2026-12-23)
+
+- **Known fault, can affect results:** LVM snapshots, striped volumes and thin volumes can be read wrong, with no warning. So can
+  Linux RAID arrays with a missing or out-of-date member. This version and all earlier ones have this fault. Until it is fixed,
+  check what you read from such volumes with another tool.
+- **Fixed, can hide evidence:** when LVM's own records cannot be followed, the partition says that its volumes are not all
+  listed, and why. They were missing with no word.
+
 ### Btrfs volumes with a damaged tree (2026-12-23)
 
 - **Fixed, can hide evidence:** one damaged sector could keep a Btrfs volume from ever being listed: `cdexp info` did not end. The
