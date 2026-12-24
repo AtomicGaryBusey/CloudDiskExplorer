@@ -17,6 +17,11 @@ import uuid
 from ..ops import (COMPAT_HAS_JOURNAL, EXT_DELETED_COLUMNS, EXT_JOURNAL_COLUMNS, F2FS_DELETED_COLUMNS, JOURNAL_DEV, MAX_BITMAP_CHECKS, MAX_DIR_READ, MAX_HOLDER_LOOKUPS, MAX_NOW_NAME_BYTES, MAX_PARENT_DIRS, MAX_PARENT_RUNS, REISERFS_DELETED_COLUMNS, Result, XFS_ATTRIBUTE_BYTES, XFS_DELETED_COLUMNS, XFS_FTYPE_MODES, XFS_FTYPE_NAMES, XFS_HASH_MAX, XFS_LOG_COLUMNS, _counting_unread, _csv_line, _ext_layout, _jsonl, _ns_text, _run_columns, _simple_result, unread_in_runs, xfs_file_bytes)
 
 
+# Said of a deleted file whose blocks were all read as zeros, beside its SHA-256 (which is of those zeros): an SSD gives
+# zeros for what was trimmed: with fstrim's weekly run, every deleted file
+ONLY_ZEROS = "only zeros: its blocks were discarded (TRIM) or never written, or the file held zeros"
+
+
 def run_xfs_deleted(session, opts, log) -> Result:
     """XFS: deleted files from free inodes that still hold their extent records (xfsdeleted.py), named from the
     entries left in directory blocks; each with its times, old extents, whether those blocks are still free, and for
@@ -844,34 +849,41 @@ class _BlockClaims(_XfsLogClaims):
 
 
 def _reiserfs_reused(fs, found: list[dict]) -> tuple[list, bool]:
-    """([what is known to have had some of a deleted object's blocks after it, or None, for each], whether the lookups
-    were all done). The deleted objects are compared with each other and with the tree's nodes, live and as copied:
+    """([(what is known to have had some of a deleted object's blocks after it, or None; whether that is another file or
+    the tree as it is now, not only a node some copy in the journal shows, which may never have been written in place)
+    for each], whether the lookups were all done). The deleted objects are compared with each other and with the tree's nodes, live and as copied:
     a block one item names and a later copy gives to another was written again (or may have been)."""
-    claims = _BlockClaims()
+    claims, nodes = _BlockClaims(), _BlockClaims()
     for item in found:
         for first, count, trans in item["blocks"]:
             claims.add(trans, item["object"], [(0, first, count, 0)])
     now = 1 << 33                       # after every transaction: their numbers are 32 bits
     for trans, number in fs.node_copies:
-        claims.add(trans, "node", [(0, number, 1, 0)])
+        nodes.add(trans, "node", [(0, number, 1, 0)])
     for number in fs.tree_nodes:
-        claims.add(now, "node", [(0, number, 1, 0)])
+        nodes.add(now, "node", [(0, number, 1, 0)])
     claims.done()
+    nodes.done()
     names = {item["object"]: item["name"] for item in found}
     out = []
     for item in found:
-        said = None
-        for first, count, trans in item["blocks"]:
-            # a copy of the same time counts too: it cannot be told which of the two is right
-            by = claims.reused([(0, first, count, 0)], trans - 1, item["object"])
-            if by is not None:
-                said = ("the file system's own tree" if by == "node" else
-                        f"object {by[0]}/{by[1]}" + (f" ({names[by]})" if names[by] else "") + ", deleted too")
-                if trans < 0:
-                    said += " (before or after: free space does not say)"
-                break
-        out.append(said)
-    return out, not claims.exhausted
+        said, taken = None, False
+        for lookup in (claims, nodes):
+            for first, count, trans in item["blocks"] if not taken else ():
+                # a copy of the same time counts too: it cannot be told which of the two is right
+                by = lookup.reused([(0, first, count, 0)], trans - 1, item["object"])
+                if by is None:
+                    continue
+                taken = by != "node" or nodes.reused([(0, first, count, 0)], now - 1, item["object"]) is not None
+                if said is None:
+                    said = ("the file system's own tree" if by == "node" else
+                            f"object {by[0]}/{by[1]}" + (f" ({names[by]})" if names[by] else "") + ", deleted too")
+                    if trans < 0:
+                        said += " (before or after: free space does not say)"
+                if taken:
+                    break
+        out.append((said, taken))
+    return out, not (claims.exhausted or nodes.exhausted)
 
 
 def _reiserfs_names(fs, found: list[dict]) -> list[tuple[bool, str | None]]:
@@ -980,6 +992,17 @@ def _pieces_reader(fs, pieces, size: int):
     return read
 
 
+def _hash_deleted(chunks, data: str, in_blocks: bool) -> tuple[str, str]:
+    """(SHA-256 of a deleted file's bytes, `data` with ONLY_ZEROS before it where blocks were read and all is zeros)."""
+    import hashlib
+
+    sha, zeros = hashlib.sha256(), in_blocks
+    for chunk in chunks:
+        sha.update(chunk)
+        zeros = zeros and chunk.count(0) == len(chunk)
+    return sha.hexdigest(), f"{ONLY_ZEROS}; {data}" if zeros else data
+
+
 def _live_overlap(entries):
     """overlaps(offset, length): whether a live file's data runs hold any of those volume bytes now."""
     import bisect
@@ -1030,7 +1053,6 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
     """ReiserFS: files and folders the journal's copies of leaves still hold and the live tree does not (cdexp/
     reiserfs.py history): their stat data, the name a logged directory entry gave them, and the data their logged
     items name."""
-    import hashlib
     import stat as statmod
 
     from .. import filetype
@@ -1048,7 +1070,7 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
     budget = {"bytes": _ops.MAX_TOTAL_HASHED}
 
     def rows():
-        for item, reused_by, (same_folder, name_note) in zip(found, reused, names):
+        for item, (reused_by, taken), (same_folder, name_note) in zip(found, reused, names):
             info = item["stat"]
             mode = info.get("mode")
             kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
@@ -1057,19 +1079,21 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
             pieces = fs._pieces(item["object"], size, item["items"]) if size else []
             runs, data_map, complete = _run_columns(pieces, size)
             held = sum(n for _, n, at, inline in pieces if at is not None or inline is not None)
+            holes = sum(n for _, n, at, inline in pieces if at is None and inline is None)
+            rest = [f"{holes} bytes in holes"] if holes else []
+            if held + holes < size:
+                rest.append("the rest: no logged item names it")
             data = None if kind not in ("file", "symlink") else "empty" if not size else (
-                f"{held} of {size} bytes named by the logged items" + ("" if held >= size else
-                                                                      " (the rest: no logged item names it)"))
+                f"{held} of {size} bytes named by the logged items" + (f" ({'; '.join(rest)})" if rest else ""))
+            overlap = any(overlaps(a, n) for a, n in runs) if runs else None
             kinds, digest = {"file_type": None, "type_mismatch": None}, None
             name = item["name"] or f"(object {item['object'][0]}/{item['object'][1]})"
             if kind == "file" and size and held:
                 kinds = filetype.describe(name, _pieces_reader(fs, pieces, size), size)
-                if hashing and size <= budget["bytes"]:
+                # none where the bytes there are another file's, or part of the file is not known: as in ext-deleted
+                if hashing and not (overlap or taken or held + holes < size) and size <= budget["bytes"]:
                     budget["bytes"] -= size
-                    sha = hashlib.sha256()
-                    for chunk in _read_pieces(fs.fh, pieces, size):
-                        sha.update(chunk)
-                    digest = sha.hexdigest()
+                    digest, data = _hash_deleted(_read_pieces(fs.fh, pieces, size), data, bool(runs))
             parent = item["parent_path"] if same_folder else None
             path = (f"{parent.rstrip('/')}/{name}" if parent is not None else
                     f"(folder {item['parent'][0]}/{item['parent'][1]})/{name}" if item["parent"] else f"?/{name}")
@@ -1084,8 +1108,7 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                    "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
                    "unread_bytes": unread_in_runs(session, runs) if runs else None,
                    "data_map": data_map, "runs_complete": complete,
-                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None, "reused_by": reused_by,
-                   **kinds, "sha256": digest, "found_in": item["found_in"]}
+                   "live_overlap": overlap, "reused_by": reused_by, **kinds, "sha256": digest, "found_in": item["found_in"]}
         result.summary.update(found=len(found), free_space=sum(i["found_in"] == "free space" for i in found))
         result.notes.append(f"{len(found)} file(s) and folder(s) the journal's copies of leaves, or leaves left in "
                             f"free space, hold and the live tree does not (deleted, or made and removed between "
@@ -1124,7 +1147,6 @@ def run_f2fs_deleted(session, opts, log) -> Result:
     """F2FS: files whose inodes' older copies are left in the log's node segments (cdexp/f2fs.py history): deleted
     files, with their own name, folder, times and data where it is still named; --earlier adds earlier versions of
     live files. Reads the segment summary area and every node segment."""
-    import hashlib
     import stat as statmod
 
     from .. import filetype
@@ -1175,17 +1197,19 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                 data = (f"{held} of {size} bytes named by the inode copy and the nodes still its own"
                         + (f" ({len(notes)} node(s) freed or reused: their part is unknown)" if notes else ""))
                 unknown += bool(notes)
+            overlap = any(overlaps(a, n) for a, n in runs) if runs else None
+            again_by = reused_by(item) if runs else None
             kinds = {"file_type": None, "type_mismatch": None}
             digest = None
             if kind == "file" and size and pieces:
                 read = _pieces_reader(fs, pieces, size)
                 kinds = filetype.describe(item["name"], read, size)
-                if hashing and size <= budget["bytes"]:
+                # none where the bytes there are something else's, or part of the file is not known: as in ext-deleted.
+                # A live file's earlier version shares the blocks not written since: those are its own
+                other = again_by or overlap and item["state"].startswith("deleted")
+                if hashing and not (other or notes) and size <= budget["bytes"]:
                     budget["bytes"] -= size
-                    sha = hashlib.sha256()
-                    for chunk in fs.read_pieces(pieces, size):
-                        sha.update(chunk)
-                    digest = sha.hexdigest()
+                    digest, data = _hash_deleted(fs.read_pieces(pieces, size), data, bool(runs))
             parent = item["parent_path"]
             path = (f"{parent.rstrip('/')}/{item['name']}" if parent is not None
                     else f"(folder inode {ino['parent']})/{item['name']}")
@@ -1197,8 +1221,7 @@ def run_f2fs_deleted(session, opts, log) -> Result:
                    "data": data, "data_runs": ";".join(f"{a}+{n}" for a, n in runs) or None,
                    "unread_bytes": unread_in_runs(session, runs) if runs else None,
                    "data_map": data_map, "runs_complete": complete,
-                   "live_overlap": any(overlaps(a, n) for a, n in runs) if runs else None,
-                   "reused_by": reused_by(item) if runs else None, **kinds, "sha256": digest}
+                   "live_overlap": overlap, "reused_by": again_by, **kinds, "sha256": digest}
         deleted = sum(1 for f in found if f["state"].startswith("deleted"))
         result.summary.update(found=len(found), deleted=deleted)
         result.notes.append(f"{len(found)} file(s) found in older inode copies ({deleted} deleted). F2FS writes "
@@ -2149,9 +2172,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                         zeros = zeros and chunk.count(0) == len(chunk)
                     digest = sha.hexdigest()
                     if zeros and size and recovery.startswith("recoverable"):
-                        # an SSD gives zeros for what was trimmed: with fstrim's weekly run, every deleted file
-                        recovery = ("only zeros: its blocks were discarded (TRIM) or never written, or the file held "
-                                    "zeros; " + recovery)
+                        recovery = f"{ONLY_ZEROS}; {recovery}"
             # the inode's earlier files, read first so its row can count them (--no-earlier-files leaves them out: the
             # MCP server's round r1212, up to 16 rows of one inode's history, the 20-second .stat churn among them)
             others = list(earlier_files(number, now))
