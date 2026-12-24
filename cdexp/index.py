@@ -102,8 +102,9 @@ BTRFS_READER = "1"
 # its note (they were left out)
 FOLDER_READER = "1"
 # ReFS volumes indexed by this version of _build_refs. 1: files deleted within the metadata log listed under
-# /$LogOnly, deleted, one row per file
-REFS_READER = "1"
+# /$LogOnly, deleted, one row per file; 2: a live entry the log deletes, renames or moves after the checkpoint says so
+# (recovery_note)
+REFS_READER = "2"
 MAX_LOG_DELETED = 100_000            # files deleted within the metadata log listed in the index (a crafted log is long)
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
@@ -1400,10 +1401,14 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                      RefsFS.pack_id(e.file_id), 1, ns(e.created), ns(e.modified), ns(e.changed), ns(e.accessed),
                      None, None, None, None, e.attributes))
         deleted += 1
-    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log, index)
+    later: list = []
+    log_only = 0 if v1 else _refs_log_only(fs, dir_paths, rows, ns, log, index, later)
     if clean.too_deep:
         rows.append((ORPHAN_DIR, "/", ORPHAN_DIR[1:], "dir", 0, None, 0, None, None, None, None, None, None, None))
     index._insert(rows)
+    for path, note in later:                    # live in the tree, changed by the log after it: said, not hidden
+        index.db.execute("UPDATE entries SET ntfs = json_set(coalesce(ntfs, '{}'), '$.recovery_note', ?) "
+                         "WHERE path = ? AND deleted = 0 AND ref IS NOT NULL", (note, path))
     stats = fs.store.stats
     errors = unreadable.count
     log(f"indexed {count} entries and {deleted} deleted ones from node slack ({errors} unreadable directories); "
@@ -1416,7 +1421,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
                                                 "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)}))
 
 
-def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log, index=None) -> int:
+def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log, index=None, later: list | None = None) -> int:
     """ReFS: names only in the metadata log (logged after the checkpoint the tree is read from: Windows would replay
     them at its next mount), listed under LOG_ONLY_DIR at the paths the log gives, with the times and (3.14) size it
     logs (on 3.14 the latest it logs: a file written after its creation has its new times, as Windows shows them). The log holds no file's data (refs/mlog.py), so they open to nothing: files.open_entry says so."""
@@ -1429,6 +1434,11 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log, index=None) -> int:
         log(f"  the metadata log is unreadable, so names only in it are not listed: {exc}")
         return 0
     events = [e for e in logged if not e.in_checkpoint]
+    if later is not None:
+        later.extend(_changed_after_checkpoint(events))
+        if later:
+            log(f"  {len(later)} entries the tree shows are deleted, renamed or moved by the log after its checkpoint: "
+                f"each says so")
     gone = _log_deleted(logged, rows, log, index)
     present: dict[str, object] = {}           # path -> its latest event, after the log's creates, moves and deletes
     for e in events:
@@ -1488,6 +1498,29 @@ def _refs_log_only(fs, dir_paths: dict, rows: list, ns, log, index=None) -> int:
     if gone:
         log(f"  {len(gone)} file(s) and folder(s) deleted within the metadata log, under {top}, deleted")
     return len(present) + len(gone)
+
+
+def _changed_after_checkpoint(events: list) -> list:
+    """(path, note) for each name the checkpoint's tree has that the log deletes, renames or moves after it: the
+    tree, which the index lists, is as it was at the checkpoint, and Windows would apply these at its next mount.
+    A name the log itself made after the checkpoint is under /$LogOnly, not in the tree, and is left out."""
+    made: set = set()
+    out = {}
+    for e in events:                            # all after the checkpoint, oldest first
+        if e.action in ("create", "hard link"):
+            made.add(e.path)
+            continue
+        if e.action in ("rename", "move") and e.old_path is not None:
+            if e.old_path not in made and e.old_path not in out:
+                out[e.old_path] = (f"the metadata log has a {e.action} of it to {e.path} at LSN {e.lsn:#x}, after "
+                                   f"the last checkpoint: Windows would have applied it")
+            made.discard(e.old_path)
+            made.add(e.path)
+        elif e.action in ("delete", "name removed") and e.path not in made and e.path not in out:
+            what = "a delete of it" if e.action == "delete" else "this name removed"
+            out[e.path] = (f"the metadata log has {what} at LSN {e.lsn:#x}, after the last checkpoint: Windows would "
+                           f"have applied it")
+    return sorted(out.items())
 
 
 def _log_deleted(logged: list, rows: list, log, index=None) -> list:

@@ -208,3 +208,51 @@ def test_files_deleted_within_the_log_are_listed_once_each(monkeypatch):
     said.clear()
     index_mod._refs_log_only(object(), {}, rows, lambda t: t, said.append)
     assert sum(r[6] == 1 for r in rows if len(r) > 6) == 1 and any("more than 1 files deleted" in m for m in said)
+
+
+def test_an_entry_the_log_changes_after_the_checkpoint_says_so(monkeypatch):
+    """The tree the index lists is the checkpoint's: a file the log deletes, renames or moves after it is still
+    listed live there (as nothing is hidden), with a note saying what the log has and where. On the Dev Drive,
+    /deleted/victim0.bin was listed live with nothing to say Windows had deleted it. A name the log itself made after
+    the checkpoint is under /$LogOnly and has no such note."""
+    from cdexp import index as index_mod
+    from cdexp.refs.mlog import Event
+
+    def ev(lsn, action, path, old=None):
+        return Event(lsn, action, path, old, None, False, None, in_checkpoint=False)
+
+    events = [ev(0x10, "delete", "/gone.txt"), ev(0x11, "rename", "/new name.txt", "/old name.txt"),
+              ev(0x12, "move", "/elsewhere/x.txt", "/x.txt"), ev(0x13, "name removed", "/link.txt"),
+              ev(0x14, "create", "/made.txt"), ev(0x15, "delete", "/made.txt")]
+    monkeypatch.setattr("cdexp.refs.mlog.timeline", lambda fs, paths: events)
+    later = []
+    index_mod._refs_log_only(object(), {}, [("/", None, "", "dir")], lambda t: t, lambda m: None, None, later)
+    assert later == [
+        ("/gone.txt", "the metadata log has a delete of it at LSN 0x10, after the last checkpoint: Windows would "
+                      "have applied it"),
+        ("/link.txt", "the metadata log has this name removed at LSN 0x13, after the last checkpoint: Windows "
+                      "would have applied it"),
+        ("/old name.txt", "the metadata log has a rename of it to /new name.txt at LSN 0x11, after the last "
+                          "checkpoint: Windows would have applied it"),
+        ("/x.txt", "the metadata log has a move of it to /elsewhere/x.txt at LSN 0x12, after the last checkpoint: "
+                   "Windows would have applied it")]
+
+
+def test_the_note_of_an_entry_the_log_deletes_is_in_the_index(images, env, capsys, monkeypatch):  # noqa: F811
+    """The build writes each such note on the live entry, which `stat` shows (here a file of the EFS volume's tree,
+    given a delete after its checkpoint)."""
+    from cdexp.refs import mlog
+
+    path = str(images["efs"])
+    session = cli.Session(argparse.Namespace(disk=path, volume="auto"))
+    live = session.index.db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0 AND ref IS NOT NULL "
+                                    "ORDER BY path LIMIT 1").fetchone()[0]
+    session.close()
+    real = mlog.timeline
+    monkeypatch.setattr(mlog, "timeline", lambda fs, paths: real(fs, paths) + [
+        mlog.Event(1 << 40, "delete", live, None, None, False, None, in_checkpoint=False)])
+    cli.main(["index", path])
+    capsys.readouterr()
+    cli.main(["stat", path, live])
+    assert f"the metadata log has a delete of it at LSN {1 << 40:#x}, after the last checkpoint" in \
+        capsys.readouterr().out
