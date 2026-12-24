@@ -757,8 +757,12 @@ def replay_wrote(fs, cut_copy, out):
     other = "/tmp/replayed.img"
     try:
         run("cp", "--sparse=always", cut_copy, other)
-        mount(other, RAW, fs.kernel_type, "loop,ro,noatime")
-        umount(RAW)
+        loop = run("losetup", "-f", "--show", other).stdout.decode().strip()     # a device it may write to
+        try:
+            mount(loop, RAW, fs.kernel_type, "ro,noatime")
+            umount(RAW)
+        finally:
+            run("losetup", "-d", loop, check=False)
         runs = out["replay_wrote"] = []
         with open(cut_copy, "rb") as a, open(other, "rb") as b:
             at = 0
