@@ -339,6 +339,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             found = clusters_of("(up-case table)", first_cluster, length, False, False)
             if found and length <= 128 << 10:
                 claim("(up-case table)", found)
+                found = found[:-(-length // vol.cluster)]       # no more than its length needs, as for the bitmap
                 raw, gaps = vol.data(found)
                 raw = raw[:length]
                 if gaps.over(0, length):
@@ -431,6 +432,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             if not found:
                 continue
             claim(child, found)
+            found = found[:-(-length // vol.cluster)]
             if is_dir and depth < 64 and first_cluster not in walked:
                 walked.add(first_cluster)
                 read_bytes[0] += len(found) * vol.cluster

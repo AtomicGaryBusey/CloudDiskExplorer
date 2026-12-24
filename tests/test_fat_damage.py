@@ -7,6 +7,7 @@ import struct
 from types import SimpleNamespace
 
 import pytest
+from dissect.util.stream import RangeStream
 
 from cdexp import cli, damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix, files, index as indexmod
 from cdexp.blob import RemoteError
@@ -605,3 +606,47 @@ def test_gaps_are_joined_and_asked_for_by_place():
     assert [gaps.over(*at) for at in ((0, 1), (599, 601), (600, 1024), (1000, 1025), (1535, 1536), (1536, 1600))] == \
         [True, True, False, True, True, False]
     assert not damaged.Gaps([]) and not damaged.Gaps([]).over(0, 1 << 40)
+
+
+def test_nothing_past_the_end_of_a_range_is_read():
+    """The commit security review: a place past the end made the size negative, and all that follows was read."""
+    asked = []
+
+    class Under(io.BytesIO):
+        def read(self, n=-1):
+            asked.append(n)
+            return super().read(n)
+
+    volume = RangeStream(Under(b"v" * 4096 + b"another volume's" * 512), 0, 4096)
+    assert damaged.exact(volume, 8192, 512) == b"" and damaged.exact(volume, 4096, 512) == b"" and not asked
+    assert damaged.exact(volume, 3840, 512) == b"v" * 256 and asked == [256]
+    assert damaged.exact(volume, 0, -1) == b"" and damaged.exact(volume, -512, 512) == b""
+    data, gaps = damaged.pieces(volume, [8192, 0], 512, damaged.Budget(9))
+    assert data == b"v" * 512 and not gaps
+
+
+def test_no_more_of_a_long_chain_is_read_than_the_length_needs():
+    """The commit security review: the up-case table's length said 1 KiB, and its chain went through the volume."""
+    data = _image("exfat")
+    fs = exfat.ExFAT(io.BytesIO(bytes(data)))
+    root = fs.cluster_offset(fs.root_cluster)
+    at = next(at for at in range(root, root + fs.cluster_size, 32) if data[at] == 0x82)
+    first, = struct.unpack_from("<I", data, at + 20)
+    fat, = struct.unpack_from("<I", data, 80)
+    chain = [first] + list(range(fs.cluster_count - 200, fs.cluster_count))
+    for this, after in zip(chain, chain[1:] + [0xFFFFFFFF]):
+        struct.pack_into("<I", data, fat * 512 + 4 * this, after)
+    struct.pack_into("<Q", data, at + 24, 1024)
+    far, read = fs.cluster_offset(chain[1]), []
+
+    class Counted(BadDisk):
+        def read(self, n=-1):
+            if self.tell() >= far:
+                read.append(self.tell())
+            return super().read(n)
+
+    volume = next(v for v in volumes(Counted(bytes(data))) if v.fs_type)
+    del read[:]
+    findings, _ = exfatcheck.check(volume.fh)
+    assert any("goes on past the" in f["detail"] and f["path"] == "(up-case table)" for f in _of(findings, "chain"))
+    assert not read

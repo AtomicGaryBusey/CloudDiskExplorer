@@ -33,8 +33,11 @@ class Budget:
 def exact(stream, at: int, size: int) -> bytes:
     """`size` bytes of `stream` at `at`, asking its source for those alone: dissect's streams read whole clusters, so
     that one bad sector took the records beside it."""
+    if at < 0 or size <= 0:                     # a negative size would read to the end of what lies under the stream
+        return b""
     if type(stream) is RangeStream:             # which reads 8 KiB at a time
-        return exact(stream._fh, stream.offset + at, min(size, stream.size - at) if stream.size is not None else size)
+        left = size if stream.size is None else min(size, stream.size - at)
+        return exact(stream._fh, stream.offset + at, left)
     if not (hasattr(stream, "runlist") and hasattr(stream, "_fh")):
         stream.seek(at)
         return stream.read(size)
