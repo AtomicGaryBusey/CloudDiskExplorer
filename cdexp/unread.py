@@ -74,6 +74,15 @@ def unread_because(exc: BaseException, otherwise: str | None = None) -> str:
     return f"not read: {str(exc)[:200] or type(exc).__name__}" if otherwise is None else otherwise
 
 
+class NoAnswer(str):
+    """Why a folder was not read, when its source did not answer: told apart so from what is damaged (index.py)."""
+
+
+def reason(exc: BaseException, text: str | None = None) -> str:
+    """Why a folder could not be listed, in `text` (or the error's own words): a NoAnswer where that is the reason."""
+    return (NoAnswer if unanswered(exc) is not None else str)(str(exc) if text is None else text)
+
+
 class _Watch:
     def __init__(self):
         self.first = None                   # the first error met

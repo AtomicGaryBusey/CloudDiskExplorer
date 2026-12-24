@@ -226,9 +226,10 @@ def test_what_was_not_read_is_not_a_failed_checksum(reads, capsys, tmp_path, nam
     for n, (status, out, err) in reads.each(capsys, "check-archive", path, "--all", most=50):
         assert status in (2, 3) and "[bad]" not in out, (n, status, out, err)
         if status == 3:         # that member is not read; what is said of the others is what the whole run says
-            missing = [line for line in out.splitlines()[2:] if line not in reads.whole]
+            missing = [line for line in out.splitlines()
+                       if line not in reads.whole and not line.startswith("INCOMPLETE: ")][1:]     # (the counts first)
             assert len(missing) == 1 and missing[0].startswith("[not read]") and "1 not read" in out, (n, out, err)
-            goes_on.add(len(out.splitlines()))
+            goes_on.add(len(out.splitlines()) - 1)
     assert name != "x.zip" or goes_on == {5}
 
 
@@ -527,10 +528,11 @@ def test_a_listing_names_the_folder_the_source_did_not_give(reads, image, capsys
         if status == 2:
             assert GONE in err, (n, err)
             continue
-        _, out, said = reads.run(capsys, "find", path, "*")
+        ended, out, said = reads.run(capsys, "find", path, "*")
         rows = out.splitlines()
         assert not [row for row in rows if row not in whole], (n, rows)
         if len(rows) < len(whole):
             assert "could not be read" in said or "unreadable" in said, (n, said)
+            assert ended == 3 and "Build the index again: cdexp index " in said, (n, said)     # and not damaged
             short += 1
     assert short

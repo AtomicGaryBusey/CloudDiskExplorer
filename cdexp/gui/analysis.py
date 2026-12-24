@@ -18,7 +18,7 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import blob, cli, imagesample, ops, private
+from .. import account, blob, cli, imagesample, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -298,7 +298,7 @@ class StoredResult:
         self.path = results_dir() / f"{os.getpid()}-{job.id}-{secrets.token_hex(4)}.jsonl"
         self.offsets: list[int] = []
         self.lock = threading.Lock()
-        self.partial = False        # cancelled, or ended early (account.Stopped): the rows before that
+        self.partial = False        # cancelled: the rows before that
 
     def fill(self, job: Job) -> None:
         fd = private.open_new(self.path, os.O_WRONLY | os.O_EXCL)
@@ -1281,7 +1281,6 @@ class Analyses:
                     with self.lock:
                         self.results[job.id] = stored
                     stored.fill(job)
-                    stored.partial = result.account is not None and bool(result.account.stopped)
                     if kind == "hashset" and label is not None:     # asked about before a download (server.py)
                         self.app.note_known_bad(name, label, stored.rows())
             except Cancelled:
@@ -1351,9 +1350,11 @@ class Analyses:
                 result.summary["chunks_not_decoded"] = undecoded
             if result.summary.get("missing_readers"):   # evidence this install could not read (mail without libpff)
                 job.meta["missing_readers"] = result.summary["missing_readers"]
-            if result.account is not None and result.account.reads:     # its note comes first of all
-                result.account.tell(result)
-                job.meta["source_failures"] = result.summary["source_failures"]
+            if job.account.reads and not failed:
+                result.summary["read_failures"] = job.account.reads
+            # the job's account has the analysis's, and what its volume and index were opened with; its note comes first
+            result.account = job.account
+            job.account.tell(result)
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
             return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
@@ -1373,6 +1374,7 @@ class Analyses:
             session = GuiSession(state)
             try:
                 names, selected, _total, warning = ops.select_collect(session, opts)
+                job.account.index_short(session.index.unanswered(), account.rebuild(name, label))
             except SystemExit as exc:
                 if anchor is not None:      # export, which closes it, is not reached
                     anchor.close()

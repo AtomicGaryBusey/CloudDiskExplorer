@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import re
+import sys
 import tarfile
 import threading
 import types
@@ -84,7 +85,8 @@ def _run(capsys, *args):
     try:
         cli.main([*args])
     except SystemExit as exc:
-        status = exc.code
+        status = exc.code if isinstance(exc.code, int) else 1        # (words: what Python makes of them)
+        print(exc.code if isinstance(exc.code, str) else "", end="", file=sys.stderr)
     said = capsys.readouterr()
     return status, said.out, said.err
 
@@ -129,11 +131,15 @@ def test_a_run_goes_on_past_bad_places(source, capsys):
     assert "4 files were not read because the source did not answer: /f1.txt, /f2.txt, /f4.txt and 1 more" in err
 
 
-def test_three_files_in_a_row_end_the_run(source, capsys):
-    _fail(source, "f1.txt", "f2.txt", "f3.txt")
+def test_files_in_a_row_end_the_run(source, capsys, monkeypatch):
+    assert account.MAX_IN_A_ROW == 25
+    _fail(source, *(f"f{n}.txt" for n in range(1, 6)))
+    status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
+    assert status == 3 and "f0.txt" in out and "f7.txt" in out          # a damaged part of a source that is there
+    monkeypatch.setattr(account, "MAX_IN_A_ROW", 5)
     status, out, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv")
     assert status == 3 and "f0.txt" in out and "f7.txt" not in out
-    assert "3 files in a row could not be read" in err
+    assert "5 files in a row could not be read" in err and "what comes after was not looked at" in err
 
 
 def test_the_gui_says_it_first_in_the_summary_the_notes_and_the_job(source, env, server):
@@ -369,6 +375,154 @@ def test_a_read_made_again_and_answered_is_no_loss_to_the_block_around_it():
     assert ask([None, "given"]) == "given"
     with pytest.raises(RemoteError):
         ask([None, None])
+
+
+def _fails_at(failing, paths, stops=True, there=True):
+    """An account that was told of a read in vain for each of `paths` (None: for no file)."""
+    run = account.Account(stops=stops)
+    failing.there = there
+    with account.use(run), contextlib.suppress(account.Stopped):
+        for path in paths:
+            fh = disk.SubFile(failing, 0, 4096)
+            failing.bad = [(0, 512)]
+            if path is not None:
+                run.opened(fh, path)
+            Read(fh).read()
+    return run
+
+
+class Read:
+    """A reader above the file, so that the file is found on the stack."""
+
+    def __init__(self, fh):
+        self.fh = fh
+
+    def read(self):
+        with contextlib.suppress(OSError):
+            self.fh.read(512)
+
+
+def test_files_and_structures_are_both_named(failing):
+    run = _fails_at(failing, [None, "/a", None, "/b"])
+    assert "2 files were not read because the source did not answer: /a, /b, and 2 other reads of the disk" in run.note()
+    run = account.Account()
+    for n in range(101):
+        run.failed(OSError("x"), f"/{n}")
+    assert "/2 and 98 more (source_failures lists the first 100 files only)" in run.note()
+    assert len(run.summary()["paths"]) == 100 and run.summary()["files"] == 101
+
+
+def test_the_reason_of_a_stop_is_a_word_too(failing):
+    gone = _fails_at(failing, ["/a", "/b"], there=False)
+    assert gone.summary()["stopped_reason"] == "source-gone" and gone.reads == 1
+    row = _fails_at(failing, [f"/{n}" for n in range(30)])
+    assert row.summary()["stopped_reason"] == "files-in-a-row" and row.reads == 25
+    assert "stopped_reason" not in _fails_at(failing, ["/a"]).summary()
+
+
+def test_a_stopped_run_with_no_row_is_not_an_empty_one(failing):
+    failing.there = False
+
+    @account.analysis
+    def run():
+        def rows():
+            with contextlib.suppress(OSError):
+                disk.SubFile(failing, 0, 4096).read(512)
+            yield from ()
+            result.summary["no_rows"] = "empty"
+        result = _result(rows())
+        return result
+    result = run()
+    assert list(result.rows) == [] and result.summary["no_rows"] == "not read"
+    assert result.summary["source_failures"]["stopped_reason"] == "source-gone"
+
+
+def test_a_command_that_failed_is_not_called_incomplete(source, capsys, monkeypatch):
+    _fail(source, "f3.txt")
+
+    def fails(session, *args):
+        fh, _, _ = files.open_entry(session.volume, session.entry("/f3.txt"))
+        with contextlib.suppress(OSError):
+            fh.read()
+        raise SystemExit("nothing of the kind on this volume")
+    monkeypatch.setattr(ops, "run_grep", fails)
+    status, out, err = _run(capsys, "grep", source.url, "--text", "needle")
+    assert status == 1 and not out and "INCOMPLETE" not in err
+    assert "the disk's source did not answer for /f3.txt, which may be why this failed" in err
+
+
+def _index_lacks(source, monkeypatch, *folders):
+    """The volume's index, as if the source had not answered for `folders` when it was built."""
+    found = {"unanswered_dirs": str(len(folders)), "unanswered_paths": json.dumps(folders),
+             "unreadable_dirs": str(len(folders)), "unreadable_paths": json.dumps(dict.fromkeys(folders, "no answer"))}
+    real = index.Index.meta
+    monkeypatch.setattr(index.Index, "meta", lambda self: real(self) | found)
+
+
+def test_what_a_short_index_leaves_out_is_said(source, capsys, tmp_path, monkeypatch):
+    _index_lacks(source, monkeypatch, "/lost/deep")
+    out = tmp_path / "hits.csv"
+    status, _, err = _run(capsys, "grep", source.url, "--text", "needle", "--format", "csv", "-o", str(out))
+    assert status == 3 and all(name in out.read_text(encoding="utf-8") for name in NAMES)
+    beside = json.loads((tmp_path / "hits.csv.provenance.json").read_text(encoding="utf-8"))
+    assert beside["source_failures"] == {"reads": 0, "files": 0, "paths": [], "index_folders": 1}
+    last = err.splitlines()[-1]
+    assert "INCOMPLETE: 1 folder of the volume was not read when its index was built" in last
+    assert "Build the index again: cdexp index http://127.0.0.1" in last and "Run it again" not in last
+    for command, wanted in ((("ls", source.url), 0), (("tree", source.url), 3), (("find", source.url, "*"), 3),
+                            (("find", source.url, "*", "--under", "/other"), 0),
+                            (("cp", source.url, "/f1.txt", "-o", str(tmp_path / "a")), 0),
+                            (("cp", source.url, "-r", "/", "-o", str(tmp_path / "b")), 3)):
+        status, _, err = _run(capsys, *command)
+        assert status == wanted and ("INCOMPLETE" in err) == bool(wanted), command
+    _index_lacks(source, monkeypatch, "/")
+    assert _run(capsys, "ls", source.url)[0] == 3
+
+
+@pytest.mark.parametrize("ends", ["error", "cancelled", "done"])
+def test_a_job_says_what_its_source_did_not_give_however_it_ends(failing, ends):
+    """`read_failures` too, though the read made no request (a share's), or was of a place known not to be given."""
+    from cdexp.gui.jobs import JobManager
+
+    def work(job):
+        with contextlib.suppress(OSError):
+            disk.SubFile(failing, 0, 4096).read(512)
+        if ends == "error":
+            raise ValueError("no")
+        if ends == "cancelled":
+            job.cancel_requested.set()
+        job.check_cancelled()
+    failing.bad = [(0, 512)]
+    jobs = JobManager()
+    job = jobs.start("analysis", "x", work)
+    for thread in threading.enumerate():
+        if thread.name == f"cdexp-job-{job.id}":
+            thread.join(20)
+    said = job.to_json()
+    assert said["status"] == ends and said["read_failures"] == 1
+    assert said["source_failures"] == {"reads": 1, "files": 0, "paths": []}
+
+
+def test_a_report_for_people_has_the_note_too(failing):
+    """CSV and JSON rows stay as they are."""
+    @account.analysis
+    def run(early):
+        def rows():
+            yield {"n": 1}
+            disk.SubFile(failing, 0, 4096).read(512)
+
+        def as_text(rows, summary):
+            if early:
+                yield "rows:\n"
+            yield f"{len(list(rows))} row(s)\n"
+            yield f"{summary['told at the end']}\n"
+        return ops.Result("test", [("n", "n")], rows(), {"txt": as_text, "csv": lambda rows, _s: (str(r) for r in rows)})
+    failing.bad, failing.there = [(0, 512)], False
+    text = "".join(run(False).render("txt"))
+    assert text.startswith("INCOMPLETE: 1 read of the disk") and text.endswith("1 row(s)\n")
+    text = "".join(run(True).render("txt")).splitlines()
+    assert text[:2] == ["rows:", text[1]] and any(line.startswith("INCOMPLETE: ") for line in text)
+    assert "".join(run(False).render("csv")) == "{'n': 1}"
 
 
 def test_a_bad_place_among_what_is_fetched_ahead_costs_nothing(source):

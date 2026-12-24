@@ -10,6 +10,9 @@ and the first note. It also ends a run whose source is gone. After a failed read
 asked for again, past every cache: if that fails too, the run stops there and the rows found before are kept; if it is
 answered, the fault is the file's own, and the run goes on, but not past MAX_IN_A_ROW such files with none read well in
 between. `Stopped` is no Exception, as gui.jobs.Cancelled: an analysis passes over a file for any error of its own.
+
+A volume's index can be short too: folders the source did not give when it was built (Index.unanswered). A run that
+rests on it says so in the same place, though every read of its own was answered.
 """
 
 from __future__ import annotations
@@ -17,17 +20,20 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import sqlite3
 import sys
 import threading
 import weakref
 
 MAX_PATHS = 100             # files named in source_failures; the count goes on
 MAX_NAMED = 3               # and in the note
-MAX_IN_A_ROW = 3            # files not read, one after the other, though the source answers: the run stops
+MAX_IN_A_ROW = 25           # files not read, one after the other, though the source answers: the run stops
 MAX_HANDLES = 4096          # open files whose path is kept, the last ones opened
 MAX_FRAMES = 1000
 SAID = "INCOMPLETE: "
+GONE, IN_A_ROW = "source-gone", "files-in-a-row"      # Account.stopped_reason: more may come
 EXIT_STATUS = 3             # a command that finished, with something the source did not give (cli.main)
+STOPPED_THERE = "stopped there: these are the results found before, and what comes after was not looked at"
 NO_ANSWER = "the disk's source did not answer"
 NOT_READ = f"not read: {NO_ANSWER}"    # what a row says of a file, or of a part of it
 
@@ -55,7 +61,11 @@ class Account:
         self.reads = 0                      # failed reads
         self.first: OSError | None = None   # the first one's error
         self.files: dict[str, bool] = {}    # each file a failed read was for, in order
-        self.stopped = ""                   # why the run was ended early
+        self.others = 0                     # failed reads that were for no file: the file system's own structures
+        self.stopped = ""                   # why the run was ended early, in words
+        self.stopped_reason = ""            # and in one: GONE, ...
+        self.index_folders = 0              # folders the source did not give when the volume's index was built
+        self.index_again = ""               # the command that builds that index again
         self.needed = 0                     # unread.needed blocks the run is in
         self._row: list[str] = []           # files not read, since one was read well
         self._last: str | None = None       # the file opened last
@@ -77,13 +87,34 @@ class Account:
         if len(self._handles) > MAX_HANDLES:
             del self._handles[next(iter(self._handles))]
 
+    def index_short(self, folders: int, again: str) -> None:
+        """The run rests on an index that misses what `folders` folders hold; `again` is the command that builds it."""
+        one: Account | None = self if folders else None
+        while one is not None:
+            if folders > one.index_folders:
+                one.index_folders, one.index_again = folders, again
+            one = one.outer
+
+    def stop(self, reason: str, words: str) -> None:
+        """The run ends here. The command it runs in says why too, in its last line."""
+        one: Account | None = self
+        while one is not None:
+            if not one.stopped:
+                one.stopped, one.stopped_reason = words, reason
+            one = one.outer
+
+    def not_tried(self) -> str:
+        """Why a file that comes after the end was not copied, for its row."""
+        return "not tried: " + ("the disk's source is gone" if self.stopped_reason == GONE else
+                                f"{MAX_IN_A_ROW} files in a row before it could not be read")
+
     def mark(self) -> tuple:
         """The account as it is, for `forget`."""
-        return self.reads, self.first, len(self.files), len(self._row)
+        return self.reads, self.first, len(self.files), len(self._row), self.others
 
     def forget(self, mark: tuple) -> None:
         """What failed since `mark` was asked for again, and given: nothing of it is missing."""
-        self.reads, self.first, files, row = mark
+        self.reads, self.first, files, row, self.others = mark
         for path in list(self.files)[files:]:
             del self.files[path]
         del self._row[row:]
@@ -95,6 +126,8 @@ class Account:
             self.files[path] = True
             if path not in self._row:
                 self._row.append(path)
+        else:
+            self.others += 1
 
     def path_of(self, frame) -> str | None:
         """The file being read where `frame` is: the outermost open file, or call of files.py for an entry, on the
@@ -118,29 +151,65 @@ class Account:
 
     # -- what the run says -------------------------------------------------------------------------------------
 
+    @property
+    def short(self) -> bool:
+        """Whether something is missing from the run's result."""
+        return bool(self.reads or self.index_folders)
+
     def summary(self) -> dict:
         found = {"reads": self.reads, "files": len(self.files), "paths": list(self.files)[:MAX_PATHS]}
-        return found | ({"stopped": self.stopped} if self.stopped else {})
+        if self.index_folders:
+            found["index_folders"] = self.index_folders
+        if self.stopped:
+            found |= {"stopped": self.stopped, "stopped_reason": self.stopped_reason}
+        return found
 
-    def note(self) -> str:
-        """What is missing, in a sentence; "" when every read was answered."""
+    def _missing(self) -> list[str]:
+        """What got no answer: the files, and the reads that were for none."""
         from .cli import _printable
 
-        if not self.reads:
+        said = []
+        if self.files:
+            said.append(named([_printable(path) for path in list(self.files)[:MAX_NAMED]]
+                              + list(self.files)[MAX_NAMED:]))
+        if self.others:
+            said.append(f"{self.others} {'other ' if self.files else ''}read{'s' if self.others > 1 else ''} of the disk")
+        return said
+
+    def note(self, failed: bool = False) -> str:
+        """What is missing, in a sentence; "" when nothing is. `failed`: the command ended with an error, and has no
+        output that could be incomplete."""
+        if not self.short:
             return ""
-        count = len(self.files)
+        count, missing = len(self.files), self._missing()
+        if failed:
+            if not self.reads:
+                return ""
+            return (f"the disk's source did not answer for {' and '.join(missing)}, which may be why this failed: "
+                    "what is said above may be for want of them, not what the disk holds. Run it again")
+        said = []
         if count:
-            named = ", ".join(_printable(path) for path in list(self.files)[:MAX_NAMED])
-            said = (f"{SAID}{count} file{'s were' if count > 1 else ' was'} not read because the source did not answer: "
-                    f"{named}" + (f" and {count - MAX_NAMED} more" if count > MAX_NAMED else ""))
-        else:
-            said = (f"{SAID}{self.reads} read{'s' if self.reads > 1 else ''} of the disk got no answer from its source, so "
-                    "what they would have shown is missing here")
-        return said + (f". {self.stopped}" if self.stopped else "") + ". Run it again"
+            said.append(f"{count} file{'s were' if count > 1 else ' was'} not read because the source did not answer: "
+                        + ", and ".join(missing)
+                        + (f" (source_failures lists the first {MAX_PATHS} files only)" if count > MAX_PATHS else ""))
+        elif self.reads:
+            said.append(f"{self.reads} read{'s' if self.reads > 1 else ''} of the disk got no answer from its source, so "
+                        "what they would have shown is missing here")
+        if self.stopped:
+            said.append(self.stopped)
+        if self.reads:
+            said.append("Run it again")
+        if self.index_folders:
+            many = self.index_folders > 1
+            said.append(f"{self.index_folders} folder{'s' if many else ''} of the volume {'were' if many else 'was'} not "
+                        "read when its index was built because the source did not answer, so what "
+                        f"{'they hold' if many else 'it holds'} is missing here. Build the index again: "
+                        f"{self.index_again}")
+        return SAID + ". ".join(said)
 
     def tell(self, result) -> None:
         """Say in an ops.Result what is missing from it, as known now (asked again as its rows are read)."""
-        if not self.reads:
+        if not self.short:
             return
         result.summary["source_failures"] = self.summary()
         result.notes[:] = [self.note(), *(note for note in result.notes if not note.startswith(SAID))]
@@ -208,15 +277,11 @@ def met(exc: OSError, reader=None) -> None:
         with use(None):                     # the question itself is no read of the run
             answers = reader.answers() if hasattr(reader, "answers") else None
         if answers is False:
-            account.stopped = ("The source is gone: a block it gave earlier could not be read again either, so the run "
-                               "stopped there, and these are the results found before")
+            account.stop(GONE, "The source is gone: a block it gave earlier could not be read again either, so the run "
+                               f"{STOPPED_THERE}")
         elif len(account._row) >= MAX_IN_A_ROW:
-            account.stopped = (f"{MAX_IN_A_ROW} files in a row could not be read, so the run stopped there, and these are "
-                               "the results found before")
+            account.stop(IN_A_ROW, f"{MAX_IN_A_ROW} files in a row could not be read, so the run {STOPPED_THERE}")
     if account.stopped:
-        one = account.outer
-        while one is not None:              # the command says why too, in its last line
-            one.stopped, one = one.stopped or account.stopped, one.outer
         raise Stopped(account.stopped) from exc
 
 
@@ -233,8 +298,33 @@ def _watched(account: Account):
             raise account.first from (None if exc.__cause__ is account.first else exc)
 
 
-def _rows(account: Account, result, rows):
-    rows = iter(rows)
+def _indexes(account: Account, args: tuple) -> None:
+    """The indexes the analysis read, of the sessions it was given: whether folders are missing from them."""
+    opts = next((arg for arg in args if hasattr(arg, "__dict__") and not hasattr(arg, "_index")), None)
+    for session in args:
+        index = getattr(session, "_index", None)
+        if index is None or not hasattr(index, "unanswered"):
+            continue
+        with contextlib.suppress(sqlite3.Error):        # (closed: the analysis said what it had to)
+            account.index_short(index.unanswered(getattr(opts, "path", None)),
+                                rebuild(session.disk_name, session.volume.label))
+
+
+def rebuild(disk_name: str, label: str) -> str:
+    """The command that builds a volume's index again."""
+    from .cli import _describe, _printable
+
+    return _printable(f"cdexp index {_describe(disk_name)} -v {label}")
+
+
+def _none(account: Account, result, rows: int) -> None:
+    """A result with no row that something is missing from was never found empty: norows.NO_ROWS' "not read"."""
+    if not rows and (account.stopped or account.reads and "no_rows" in result.summary):
+        result.summary["no_rows"] = "not read"
+
+
+def _rows(account: Account, result, rows, args: tuple):
+    rows, given = iter(rows), 0
     try:
         while True:
             try:
@@ -246,10 +336,13 @@ def _rows(account: Account, result, rows):
                 break
             if row is _END:
                 break
+            given += 1
             yield row
     finally:
         with use(account), contextlib.suppress(Stopped):
             getattr(rows, "close", lambda: None)()
+        _indexes(account, args)
+        _none(account, result, given)
         account.tell(result)
 
 
@@ -268,7 +361,10 @@ def analysis(run):
             raise account.first from None       # before there was a result: it has no rows to keep
         result.account = account
         if not isinstance(result.rows, (list, tuple)):      # read as they are asked for: the account goes on
-            result.rows = _rows(account, result, result.rows)
+            result.rows = _rows(account, result, result.rows, args)
+        else:
+            _none(account, result, len(result.rows))
+        _indexes(account, args)
         account.tell(result)
         return result
     return accounted

@@ -2650,6 +2650,14 @@ def _say_problems(session) -> None:
             f"gives {'them' if count > 1 else 'it'}")
 
 
+def _short_index(session, paths=None, below: bool = True) -> None:
+    """Tell the command's account of the folders its index misses because the disk's source did not answer when it was
+    built, where they bear on `paths` (index.Index.unanswered): the command then ends with account.EXIT_STATUS."""
+    run = account.current()
+    if run is not None:
+        run.index_short(session.index.unanswered(paths, below), account.rebuild(session.disk_name, session.volume.label))
+
+
 def _info_replayed(disk, vols, keys) -> None:
     """The volumes whose journal holds what is not in place, as LABEL@replayed, or why there is no such view."""
     from . import replayed
@@ -2813,6 +2821,8 @@ def cmd_ls(args):
     session = Session(args)
     entry = session.entry(args.path)
     _say_problems(session)
+    if entry["kind"] == "dir":
+        _short_index(session, entry["path"], below=False)
     rows = session.index.children(entry["path"], include_deleted=not args.no_deleted) if entry["kind"] == "dir" else [entry]
     slack_note = None
     if entry["kind"] == "dir" and not args.no_deleted and session.volume.fs_type in SLACK_FS:
@@ -2862,6 +2872,7 @@ def cmd_ls(args):
 def cmd_tree(args):
     session = Session(args)
     root = session.entry(args.path)["path"]
+    _short_index(session, root)
 
     def show(path, prefix, depth):
         children = session.index.children(path, include_deleted=not args.no_deleted)
@@ -3565,6 +3576,7 @@ def cmd_find(args):
         log("note: FAT times (and exFAT times recorded without an offset) are the writer's local time, compared here "
             "as if UTC")
     _say_problems(session)
+    _short_index(session, args.under)
     keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
@@ -5709,6 +5721,7 @@ def cmd_cp(args):
                 raise SystemExit(f"{path} is a directory (use -r)")
             # Directories are not files, but their alternate data streams are (C:\Windows\Tracing:x.dll).
             rows = [entry, *session.index.walk(entry["path"])]
+            _short_index(session, entry["path"])
             targets.extend(_with_streams(rows, streams=not args.no_streams, fs_type=session.volume.fs_type))
         elif stream:
             targets.append((entry, stream))
@@ -6442,7 +6455,7 @@ def _emit(result, fmt: str, output: str | None = None) -> None:
         for chunk in result.render(fmt):
             sys.stdout.write(_terminal(chunk) if tty else chunk)
     run, missing = getattr(result, "account", None), None
-    if run is not None and run.reads:       # a format that needs no rows did not read them to their end
+    if run is not None and run.short:       # a format that needs no rows did not read them to their end
         run.tell(result)
         missing = run.summary()
     if output:
@@ -9434,14 +9447,14 @@ def _warn_not_pinned(prog: str) -> None:
         print(f"{prog}: warning: the source {_printable(line)}", file=sys.stderr)
 
 
-def _warn_failed_reads(prog: str, before: int, run: account.Account) -> None:
+def _warn_failed_reads(prog: str, before: int, run: account.Account, no_output: bool = False) -> None:
     """A read that failed after every retry (a server error, a lost connection) leaves out what it held; the command
     names that in its own messages, among others, so say it last, where it is seen."""
     from .blob import FAILED_REQUESTS
 
     failed = FAILED_REQUESTS.count - before
-    if run.reads:
-        print(f"{prog}: warning: {run.note()}", file=sys.stderr)
+    if said := run.note(failed=no_output):
+        print(f"{prog}: warning: {said}", file=sys.stderr)
     elif failed:            # a request that was no read of the disk (is there another part of the set?)
         print(f"{prog}: warning: {failed} read(s) from the disk's source failed after every retry: "
               "what they held is missing from this output (the messages above name it); run it again",
@@ -9514,6 +9527,7 @@ def main(argv=None, prog: str = "cdexp"):
     files.NOT_WHOLE.clear()
     OPENED.clear()
     open_before = {id(thing) for thing in LEFT_OPEN}   # a caller's own, opened before: not this command's
+    no_output = False                      # it failed, with an error of its own to say why
     status, start_seq = 2, None            # the examination record's (case.py): changed below as it ends
     if args.command != "case":            # `case` commands write their own lines
         started, start_seq = case.record_start(CONFIG, args, log)
@@ -9526,7 +9540,7 @@ def main(argv=None, prog: str = "cdexp"):
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)
         returned = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
         _flush_stdout()         # before the status is set: output that cannot be written is not a command's success
-        status = returned or (account.EXIT_STATUS if run.reads else 0)
+        status = returned or (account.EXIT_STATUS if run.short else 0)
     except KeyboardInterrupt:
         status = 130
         sys.exit(130)
@@ -9543,12 +9557,14 @@ def main(argv=None, prog: str = "cdexp"):
         # can quote a URL with its SAS or reader token (a differencing VHD's parent): Python would print
         # them raw. Escape and scrub them like the generic handler below.
         if isinstance(exc.code, str):
+            no_output = True
             raise SystemExit(_printable(scrub(exc.code))) from None
         raise
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
             status = 0
             sys.exit(0)
+        no_output = True
         # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
         if os.environ.get("CDEXP_DEBUG"):
             import traceback
@@ -9570,7 +9586,7 @@ def main(argv=None, prog: str = "cdexp"):
             except Exception as exc:        # said, not passed over
                 log(f"warning: closing a {type(thing).__name__} the command opened: {type(exc).__name__}: {exc}")
         _warn_not_pinned(prog)
-        _warn_failed_reads(prog, failed_before, run)     # last: what is missing from this output is said last of all
+        _warn_failed_reads(prog, failed_before, run, no_output)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n, files.NOT_WHOLE.get(p, 0)) for p, n in files.EXPORTED.items()]
             case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)

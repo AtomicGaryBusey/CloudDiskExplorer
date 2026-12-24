@@ -9,6 +9,7 @@ import time
 import traceback
 from typing import Callable
 
+from .. import account
 from .state import ApiError, scrub
 
 
@@ -26,6 +27,7 @@ class Job:
         self.started = time.time()
         self.finished: float | None = None
         self.cancel_requested = threading.Event()
+        self.account = account.Account()    # what the disk's source does not give it, whatever the job is
         self.waits = None                   # an analysis's Waits (state.py): its reads waiting out an outage
         self.exports: list | None = None    # an export's manifest (none: no rows), for its end line (case.manifest_summary)
         self.record = None                  # the "gui started" line of the request that started it (case.py)
@@ -85,7 +87,14 @@ class JobManager:
 
         def run():
             try:
-                message = work(job)
+                try:
+                    with account.use(job.account):
+                        message = work(job)
+                finally:                    # before the status says it has ended, and however it ends
+                    if job.account.short:
+                        job.meta["source_failures"] = job.account.summary()
+                    if job.account.reads:   # a read that failed with no request of its own (a network share's, or of
+                        job.meta.setdefault("read_failures", job.account.reads)    # a place known not to be given)
                 job.status, job.progress = "done", 1.0
                 if message:
                     job.message = scrub(message)

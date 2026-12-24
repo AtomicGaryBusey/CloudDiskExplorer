@@ -32,6 +32,7 @@ from typing import Callable, Iterable, Iterator
 from . import account, cli, private, rawread, registry
 from .winpath import exists, io_path, sqlite_path
 
+TEXT_FORMATS = ("txt",)         # those with a place for a sentence: the rows of CSV and JSON stay as they are
 Renderer = Callable[[Iterable[dict], dict], Iterator[str]]
 
 
@@ -50,7 +51,28 @@ class Result:
         return list(self.renderers)
 
     def render(self, fmt: str, rows: Iterable[dict] | None = None) -> Iterator[str]:
-        return self.renderers[fmt](self.rows if rows is None else rows, self.summary)
+        chunks = self.renderers[fmt](self.rows if rows is None else rows, self.summary)
+        return chunks if fmt not in TEXT_FORMATS else self._said(chunks)
+
+    def _said(self, chunks: Iterator[str]) -> Iterator[str]:
+        """A report for people with the note of what the disk's source did not give: before the rest when it is known by
+        then (most read every row before they write a line), else after it. A run that was ended early never got to
+        what its report says of the whole."""
+        run, said, chunks = self.account, "", iter(chunks)
+        while True:
+            try:
+                chunk = next(chunks, None)
+            except KeyError:
+                if run is None or not run.stopped:
+                    raise
+                chunk = None
+            note = run.note() if run is not None else ""
+            if note and (not said or chunk is None and note != said):
+                yield f"{note}\n"
+                said = note
+            if chunk is None:
+                return
+            yield chunk
 
 
 def public(row: dict) -> dict:

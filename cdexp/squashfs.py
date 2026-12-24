@@ -31,7 +31,7 @@ from dissect.squashfs.exceptions import Error as _DissectSquashError
 
 from .names import escape_component
 from . import account, lzodata, zstdframe
-from .unread import answered, unanswered
+from .unread import answered, reason, unanswered
 
 ZSTD_COMPRESSION = 6
 
@@ -162,6 +162,8 @@ def _ns(when) -> int | None:
 
 
 class SquashFsFS:
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for a folder the source did not answer for
+
     def __init__(self, fh: BinaryIO):
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}
@@ -212,7 +214,7 @@ class SquashFsFS:
     def _short(self, path: str, exc: BaseException) -> None:
         """A directory not listed, or in part."""
         if path not in self.unreadable:
-            self.unreadable[path] = f"{type(exc).__name__}: {exc}"[:500] if unanswered(exc) else str(exc)
+            self.unreadable[path] = reason(exc, f"{type(exc).__name__}: {exc}"[:500] if unanswered(exc) else None)
             self.problems.append(f"{path}: not listed ({exc})")
         self._gap = self._gap or unanswered(exc)
 

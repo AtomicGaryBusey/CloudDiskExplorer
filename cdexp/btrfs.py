@@ -381,6 +381,8 @@ def _time(node, name: str) -> int | None:
 
 
 class BtrfsFS:
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for a folder the source did not answer for
+
     def __init__(self, fh: BinaryIO):
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}

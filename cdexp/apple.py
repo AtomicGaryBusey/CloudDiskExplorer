@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from .names import escape_component, escape_lone_surrogates
 from . import account, seeking
-from .unread import answered, unanswered
+from .unread import answered, reason, unanswered
 
 
 class AppleError(Exception):
@@ -387,7 +387,7 @@ def _join(path: str, name: str) -> str:
 def _unread(reader, path: str, exc: Exception) -> None:
     """A directory the reader could not list: a problem to log, and a gap the index keeps (reader.unreadable)."""
     _note(reader.problems, f"unreadable directory {path}: {exc}")
-    reader.unreadable[path] = f"{type(exc).__name__}: {exc}"[:500]
+    reader.unreadable[path] = reason(exc, f"{type(exc).__name__}: {exc}"[:500])
 
 
 def _note(problems: list, text: str) -> None:
@@ -448,6 +448,8 @@ class _LibyalFile(io.RawIOBase):
 
 class HfsFS:
     fs_type = "hfs"
+
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for a folder the source did not answer for
 
     def __init__(self, fh):
         try:
@@ -1171,13 +1173,13 @@ class MergedMacFS:
         # The directories either volume could not list, where the merged view shows them: the system volume's as
         # they are (but under a firmlink, which shows the Data volume's), the Data volume's under DATA_MOUNT and at
         # each firmlinked folder that shows them
-        self.unreadable = {p: f"system volume: {why}" for p, why in getattr(self.system, "unreadable", {}).items()
+        self.unreadable = {p: type(why)(f"system volume: {why}") for p, why in getattr(self.system, "unreadable", {}).items()
                            if not any(under(p, f) for f in self.firmlinks)}
         for p, why in getattr(self.data, "unreadable", {}).items():
-            self.unreadable[DATA_MOUNT + ("" if p == "/" else p)] = f"Data volume: {why}"
+            self.unreadable[DATA_MOUNT + ("" if p == "/" else p)] = type(why)(f"Data volume: {why}")
             for folder, target in self.firmlinks.items():
                 if under(p, target):
-                    self.unreadable[folder + p[len(target):]] = f"Data volume: {why}"
+                    self.unreadable[folder + p[len(target):]] = type(why)(f"Data volume: {why}")
         if not any(e.path == DATA_MOUNT for e in out):
             _note(self.problems, f"the system volume has no {DATA_MOUNT} folder; the Data volume is shown there anyway")
         for e in data:
