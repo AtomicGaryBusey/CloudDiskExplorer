@@ -862,7 +862,6 @@ class _Changes:
             struct.pack_into(">Q16s", raw, 152, number + i, sb.meta_uuid)
             self.view.hold(start + i * sb.inode, raw, origin)
             self._laid(start + i * sb.inode, INODE_FIELDS)
-            self.lsns[start + i * sb.inode] = -1                # written with none
 
     def inode(self, regions: list) -> None:
         sb = self.sb
@@ -890,6 +889,11 @@ class _Changes:
         if (allowed and form not in allowed) or struct.unpack_from(">Q", new, 152)[0] != ino \
                 or new[160:176] != sb.meta_uuid or CORE + fork > sb.inode:
             raise refused(f"the log's copy of inode {ino} is damaged")
+        many = new[127] & NREXT64                       # xlog_dinode_verify_extent_counts
+        blocks, pad = struct.unpack_from(">Q", new, 64)[0], core[80:82] if many else core[24:32]
+        extents = sum(struct.unpack_from(">Q44xI" if many else ">52xIH", new, 24))
+        if any(pad) or extents > blocks or many and not sb.incompat & 0x20:
+            raise refused(f"the log's copy of inode {ino} has a number of extents that cannot be")
         if fields & L.ILOG_DEV:
             new[CORE:CORE + 4] = regions[0].data[24 if len(regions[0].data) == 56 else 20:][:4][::-1]
         parts = [r.data for r in regions[2:]]

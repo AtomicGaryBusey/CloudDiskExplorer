@@ -113,6 +113,11 @@ def test_a_log_does_what_it_does_in_linux(tools, seed):
 
 def test_what_lies_in_place_is_kept_where_it_is_newer(log):
     """An inode with a later LSN than the log's copies, then one a little older."""
+    data = log.write([log.first])
+    for lsn, kept in ((3 << 32 | 100, True), (3 << 32 | 99, False)):        # a block needs a newer copy, an inode does not
+        struct.pack_into(">Q", data, 1024 + 320, lsn)
+        _sealed(data, 1024, BB, 312)
+        assert (_view(data).fh.at(1024, BB) == data[1024:1024 + BB]) is kept
     for lsn, names in ((3 << 32 | 100, NEW), (3 << 32 | 99, NEW), (3 << 32 | 101, _names(_volume(log.data)))):
         data = log.write([log.first])
         struct.pack_into(">Q", data, FOLDER * BB + 112, lsn)
@@ -156,6 +161,10 @@ def test_reads_of_any_place_and_length_agree_with_a_replayed_copy(log):
                 daddr, = struct.unpack_from("<q", regions[0], 8)
                 assert whole[daddr * BB:daddr * BB + len(regions[1])] == regions[1]
         chance = random.Random(3)
+        noise = chance.randbytes(4096)
+        for name in (bytes(24), bytes(25)):                             # the second leaves what follows it off its 4 bytes
+            item = [struct.pack("<HHHHqII", 0x123C, 2, 0, 8, 40000, 1, 0xFFFFFFFF) + name[24:], noise]
+            assert _view(log.write([[item], log.second], start=start, per=per)).fh.at(40000 * BB, 4096) == noise
         for _ in range(3000):
             at = chance.choice([*fh.map]) * 1024 + chance.randrange(-1500, 1500)
             n = chance.choice([1, 4, 100, 128, 1000, 5000])
@@ -243,6 +252,25 @@ def test_what_is_laid_over_is_not_called_damaged_and_a_newer_block_with_a_wrong_
     assert "the superblock's checksum is wrong, so Linux would not mount" in _why(data)
 
 
+def test_a_checksum_and_an_lsn_alone_are_no_difference(log):
+    data = log.write([log.first])
+    view = _view(data)
+    for block in view.fh.map:
+        data[block * 1024:(block + 1) * 1024] = view.fh.at(block * 1024, 1024)
+    struct.pack_into(">Q", data, 2048 + 24, 3 << 32 | 99)           # a B+tree block of the free space
+    _sealed(data, 2048, 1024, 52)
+    with pytest.raises(R.NoReplay, match="is in place already") as found:
+        _view(data)
+    assert found.value.nothing
+
+
+def test_an_inode_whose_number_of_extents_cannot_be_is_refused_as_linux_does(log):
+    for at, value in ((24, 1), (76, 1), (120, 0x10)):
+        folder = [bytearray(r) for r in log.folder]
+        folder[1][at] |= value
+        assert "a number of extents that cannot be" in _why(log.write([log.first, [folder]]))
+
+
 # -- the items --------------------------------------------------------------------------------------------------------
 
 def test_a_buffer_cancelled_later_is_not_replayed_nor_an_inode_in_it(log):
@@ -253,6 +281,9 @@ def test_a_buffer_cancelled_later_is_not_replayed_nor_an_inode_in_it(log):
     same = _view(log.write([log.first, [[freed]]])).fh
     assert same.at(1024, 512) == log.data[1024:1536] != _view(log.write([log.first])).fh.at(1024, 512)
     assert _view(log.write([log.first, [[freed]], [agi]])).fh.at(1024, 512) != log.data[1024:1536]     # used again since
+    made = [struct.pack("<HH", 0x123F, 1) + struct.pack(">6I", 0, 2592, 64, 512, 32, 1)]
+    assert _view(log.write([[made]])).fh.at(5200 * BB, BB) != log.data[5200 * BB:5201 * BB]
+    assert _view(log.write([[made, agi], [[cluster]]])).fh.at(5200 * BB, BB) == log.data[5200 * BB:5201 * BB]
     data = log.write([log.first, [[cluster]]])
     assert _view(data).fh.at(FOLDER * BB, BB) == log.data[FOLDER * BB:(FOLDER + 1) * BB]
     assert _names(_view(log.write([log.first, [[cluster]]], damage="no commit"))) == NEW                # not freed after all
@@ -261,8 +292,8 @@ def test_a_buffer_cancelled_later_is_not_replayed_nor_an_inode_in_it(log):
 
 def test_a_new_inode_chunk_is_made_and_filled(log):
     """Free inodes whatever lies there, as xfs_ialloc_inode_init makes them; the inodes logged after it are laid over it."""
-    data = log.write([[[struct.pack("<HH6I", 0x123F, 1, *(int.from_bytes(struct.pack(">I", n), "little") for n in (
-        0, 2592, 64, 512, 32, 0xABCD1234)))], *log.first], log.second])
+    made = [struct.pack("<HH", 0x123F, 1) + struct.pack(">6I", 0, 2592, 64, 512, 32, 0xABCD1234)]
+    data = log.write([[made, *log.first], log.second])
     data[FOLDER * BB + 112:FOLDER * BB + 120] = b"\x7f" * 8                # in place it bears a later LSN: it is made anew
     fh = _view(data).fh
     fresh = fh.at(5200 * BB, BB)
@@ -280,6 +311,9 @@ def test_the_unlinked_pointer_alone_is_taken_of_an_inode_cluster(log):
     pointers = bytearray(b"\xaa" * 128)
     pointers[96:100] = struct.pack(">I", 5190)
     item = [struct.pack("<HHHHqII", 0x123C, 2, 1 | 8 << 11, 32, 5184, 1, 1 << 12), bytes(pointers)]
+    made = [struct.pack("<HH", 0x123F, 1) + struct.pack(">6I", 0, 2592, 64, 512, 32, 1)]
+    fresh = _view(log.write([[item, made]])).fh.at(FOLDER * BB, BB)         # last of all, wherever the item stands
+    assert fresh[96:100] == pointers[96:100]
     before, after = (_view(log.write([[*log.first, *more]])).fh.at(FOLDER * BB, BB) for more in ((), (item,)))
     assert after[96:100] == pointers[96:100] and before[:96] + before[100:] == after[:96] + after[100:]
 
@@ -302,6 +336,8 @@ def test_an_inode_is_converted_from_the_logs_form():
             logged += want[at:at + size][::-1]
             at += size
         logged += want[160:176]
+        if not flags2 & 0x10:
+            logged[24:32] = b"\x66" * 8
         logged[6:8], logged[112:120] = b"\x55\x55", b"\x77" * 8          # not taken from the log
         old = bytearray(chance.randbytes(512))
         want[96:104], want[176:] = old[96:104], old[176:]                   # kept as they lie
@@ -311,10 +347,10 @@ def test_an_inode_is_converted_from_the_logs_form():
 
 def test_a_forks_tree_root_is_put_together_as_on_the_disk():
     keys, pointers = struct.pack(">3Q", 0, 50, 90), struct.pack(">3Q", 700, 800, 900)
-    logged = b"BMA3" + struct.pack(">HH", 1, 3) + bytes(64) + keys + pointers
+    logged = b"BMA3" + struct.pack(">HH", 1, 3) + bytes(64) + keys + b"\x55" * 16 + pointers + b"\x55" * 16    # room for 5
     root = X._root(logged, 336)                                             # room for 20 of each
     assert root == struct.pack(">HH", 1, 3) + keys.ljust(160, b"\0") + pointers.ljust(160, b"\0")
-    for bad, room in ((logged[:60], 336), (logged, 36), (logged[:-8], 336), (logged[:4] + bytes(2) + logged[6:], 336)):
+    for bad, room in ((logged[:60], 336), (logged, 36), (logged[:72 + 47], 336), (logged[:4] + bytes(2) + logged[6:], 336)):
         with pytest.raises(R.NoReplay, match="damaged B.tree root"):
             X._root(bad, room)
 

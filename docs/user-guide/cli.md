@@ -1807,8 +1807,9 @@ read from. The view has its own index.
 Making the view reads the active part of the journal, and the places of the blocks it names, each time the volume is
 opened (from the page cache for a remote disk). It was compared with Linux 6.8 after its replay on 300 random volumes
 cut off while mounted: every name, time, size and SHA-256, and the reasons for no view on more than 1,000 journals with
-damage put in (`tests/linuxvm`). XFS was compared the same way on @V@ random volumes and @J@ logs with damage put in. On @R@ of
-those logs Linux refused the mount and cdexp gave a view: each had an item with a right checksum that says what cannot be.
+damage put in (`tests/linuxvm`). XFS was compared the same way on 271 random volumes and 970 logs with damage put in. On 12 of
+those logs Linux refused the mount and cdexp gave a view, and on 2 it could not read a file or folder that the view lists:
+the damage was in what an item says, with its checksum put right. cdexp does not check whether what an item says can be.
 
 ### index
 
