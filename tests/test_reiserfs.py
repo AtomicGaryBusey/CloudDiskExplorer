@@ -44,6 +44,17 @@ def test_the_tree_its_folders_and_files(two_levels):
     assert fs.problems == []
 
 
+def test_a_file_of_more_items_than_are_kept_says_so(monkeypatch):
+    """big.bin has an indirect and a direct item. The second was left out and read as zeros, unsaid."""
+    from cdexp import reiserfs
+
+    monkeypatch.setattr(reiserfs, "MAX_FILE_RUNS", 1)
+    fs = ReiserFS(io.BytesIO(rw.sample(True)[0]))
+    fs.entries()
+    assert [p.split(" has ")[1] for p in fs.problems] == [
+        "more than 1 data items: 1 not used, so its contents there read as zeros"]
+
+
 def test_through_the_index_and_the_commands(env, tmp_path, capsys):
     data, facts = rw.sample(two_levels=True)
     path = tmp_path / "reiser.img"
