@@ -1792,10 +1792,11 @@ def _prefetch_refs(volume: Volume, disk, fs, log) -> None:
 
     if not volume.is_contiguous:
         return
+    passed = (RefsError, OSError)       # damage, or no answer: whoever needs the page asks for it again
     store = fs.store
     try:
         refs = [o.root for o in store.objects().values()]
-    except RefsError as exc:
+    except passed as exc:
         log(f"  no prefetch: {exc}")
         return
 
@@ -1819,7 +1820,7 @@ def _prefetch_refs(volume: Volume, disk, fs, log) -> None:
         for ref in refs:
             try:
                 node = store.parse_node(store.read_page(ref))
-            except RefsError:
+            except passed:
                 continue
             if node.level:
                 children.extend(PageRef.parse(value) for _, value in node.rows)
@@ -1838,7 +1839,8 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     fs: RefsFS = volume.fs
     v1 = getattr(fs, "v1", False)                   # ReFS 1.x (refs/v1.py): no batched prefetch yet
     if not v1:
-        _prefetch_refs(volume, disk, fs, log)
+        with account.made_again():
+            _prefetch_refs(volume, disk, fs, log)
 
     def ns(filetime):
         return (filetime - 116444736000000000) * 100 if filetime else None

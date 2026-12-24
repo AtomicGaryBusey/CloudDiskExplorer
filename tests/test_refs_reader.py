@@ -692,3 +692,41 @@ def test_journal_places_a_folder_whose_id_is_past_64_bits(volume, tmp_path, caps
     capsys.readouterr()
     assert seen and seen[0].get(crafted) == "/crafted"
     assert real(seen[0]).directory((0x123456789ABCDEF, 0)) == "/crafted"
+
+
+def test_a_folder_the_source_did_not_give(volume, tmp_path, monkeypatch):
+    """The index lacks it and says so, and its live files are not found "deleted" in the space around them. A page that
+    is not given while it is read ahead costs nothing."""
+    from cdexp import index
+    from cdexp.blob import RemoteError
+    from cdexp.disk import volumes
+    from cdexp.refs.fs import ROOT, RefsFS
+    from cdexp.refs.minstore import Minstore
+
+    monkeypatch.setattr(index, "DIR_RETRY_WAITS", (0, 0))
+    disk = cli.open_any(str(volume[1]))
+    vol = next(v for v in volumes(disk) if v.fs_type == "refs")
+    listed, read, failed = RefsFS.list, Minstore.read_page, []
+
+    def once(self, *args, **kwargs):
+        if not failed:
+            failed.append(1)
+            raise RemoteError("no answer")
+        return read(self, *args, **kwargs)
+    monkeypatch.setattr(Minstore, "read_page", once)
+    ix = index.build_index(vol, disk, tmp_path / "whole", log=lambda m: None)
+    folder = next(r for r in ix.db.execute("SELECT * FROM entries WHERE kind = 'dir' AND parent_path = '/' AND deleted = 0 "
+                                           "AND path IN (SELECT parent_path FROM entries WHERE deleted = 0)"))
+    assert failed and ix.unanswered() == 0
+    ix.db.close()
+
+    def lost(self, oid):
+        if oid != ROOT and oid == folder["ref"] >> 32:
+            raise RemoteError("no answer")
+        return listed(self, oid)
+    monkeypatch.setattr(RefsFS, "list", lost)
+    ix = index.build_index(vol, disk, tmp_path / "short", log=lambda m: None)
+    assert json.loads(ix.meta()["unanswered_paths"]) == [folder["path"], "/"]
+    assert "not searched for deleted entries" in ix.unreadable()["/"]
+    assert not list(ix.db.execute("SELECT 1 FROM entries WHERE deleted = 1"))
+    ix.db.close()
