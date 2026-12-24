@@ -268,17 +268,19 @@ def test_a_cached_volume_is_read_through_its_cache(env, case, words):  # noqa: F
 
 def test_damaged_cache_metadata_is_refused():
     from cdexp.lvmread import CacheStream, WriteCacheStream, _Blocks
+    from test_volume_damage import summed
 
     size = 1 << 16
     head = bytearray(4096)
     struct.pack_into("<Q", head, 32, 0o6142003)
     struct.pack_into("<Q", head, 192, 1)
     struct.pack_into("<III", head, 232, 64, 8, 4)
+    head = summed(head, _Blocks.CACHE)
 
     def node(own, flags, pairs, each=8):
         data = struct.pack("<IIQIIII", 0, flags, own, len(pairs), 8, each, 0)
-        return (data + b"".join(struct.pack("<Q", k) for k, _ in pairs).ljust(64, b"\0")
-                + b"".join(struct.pack("<Q", v) for _, v in pairs)).ljust(4096, b"\0")
+        return summed(data + b"".join(struct.pack("<Q", k) for k, _ in pairs).ljust(64, b"\0")
+                      + b"".join(struct.pack("<Q", v) for _, v in pairs), _Blocks.NODE)
 
     def blank(*blocks):
         fh = io.BytesIO(b"".join(blocks))
@@ -286,20 +288,20 @@ def test_damaged_cache_metadata_is_refused():
         return fh
 
     origin, data = blank(b"o" * size), blank(b"c" * size * 2)
-    array = struct.pack("<IIIIQ", 0, 8, 3, 8, 2) + struct.pack("<3Q", 1 << 16 | 1, 0, 0 << 16 | 2)
-    good = CacheStream(origin, blank(head, node(1, 2, [(0, 2)]), array.ljust(4096, b"\0")), data, size)
+    array = summed(struct.pack("<IIIIQ", 0, 8, 3, 8, 2) + struct.pack("<3Q", 1 << 16 | 1, 0, 0 << 16 | 2), _Blocks.ARRAY)
+    good = CacheStream(origin, blank(head, node(1, 2, [(0, 2)]), array), data, size, [])
     assert good.where == {1: 0} and good.read() == b"o" * 32768 + b"c" * 32768
-    twice = struct.pack("<IIIIQ", 0, 8, 2, 8, 2) + struct.pack("<2Q", 1, 1)
+    twice = summed(struct.pack("<IIIIQ", 0, 8, 2, 8, 2) + struct.pack("<2Q", 1, 1), _Blocks.ARRAY)
     for blocks in ((b"",), (bytes(4096),), (head,), (head, bytes(4096)), (head, node(1, 1, [(0, 1)])),
                    (head, node(1, 2, [(0, 9)])), (head, node(1, 2, [(0, 2)]), bytes(4096)),
-                   (head, node(1, 2, [(0, 2)]), twice.ljust(4096, b"\0"))):
+                   (head, node(1, 2, [(0, 2)]), twice)):
         with pytest.raises(LvmError):
-            CacheStream(origin, blank(*blocks), data, size).where
+            CacheStream(origin, blank(*blocks), data, size, []).read()
     circle = _Blocks(blank(bytes(4096), node(1, 1, [(0, 1), (9, 1)])))
     with pytest.raises(LvmError, match="too deep"):
         circle.lookup(1, 5)
-    with pytest.raises(LvmError, match="in circles"):
-        list(circle.items(1))
+    lost: list = []
+    assert list(circle.items(1, lost)) == [] and "in circles" in lost[0]
     for bad in (b"", bytes(64), struct.pack("<IIIIQQ", 0x23489321, 1, 4096, 0, 1 << 40, 1).ljust(4096, b"\0"),
                 struct.pack("<IIIIQQ", 0x23489321, 1, 0, 0, 1, 1).ljust(4096, b"\0")):
         with pytest.raises(LvmError):

@@ -538,15 +538,16 @@ class Group:
             raise LvmError(f"its cache {pool} is not in the group")
         origin = self._open(_text(segment, "origin"), depth, said)
         if "metadata_start" in segment:             # --cachevol: both parts in one volume
-            whole = self._open(pool, depth, said)
-            meta, data = (RangeStream(whole, _number(segment, f"{part}_start") * SECTOR,
+            whole = self._store(pool, depth, said)
+            meta, data = (RangeStream(WholeReads(whole, f"volume {pool}"), _number(segment, f"{part}_start") * SECTOR,
                                       _number(segment, f"{part}_len") * SECTOR) for part in ("metadata", "data"))
         else:
             inner = next((s for s in self.segments(pool) if _kind(s) == "cache-pool"), None)
             if inner is None:
                 raise LvmError(f"{pool} is no cache pool")
-            meta, data = (self._open(_text(inner, part), depth, said) for part in ("metadata", "data"))
-        stream = CacheStream(origin, meta, data, size)
+            meta = self._store(_text(inner, "metadata"), depth, said)
+            data = self._open(_text(inner, "data"), depth, said)
+        stream = CacheStream(origin, meta, data, size, said)
         said.append(f"what its cache {pool} holds is read from there")
         return stream
 
@@ -750,21 +751,47 @@ class _Blocks:
     """The metadata device of a thin pool or a cache: its blocks, checked, and lookups in its trees."""
 
     SIZE = 4096
+    NODE, ARRAY, THIN, CACHE = 121107, 595846735, 160774, 9031977      # what each kind's checksum is XORed with
+    DEEPEST = 16                        # levels of a tree; Linux's have at most 7 for all numbers of 64 bits
 
     def __init__(self, fh):
         self.fh = fh
         self.block = lru_cache(4096)(self._block)
         self.node = lru_cache(4096)(self._node)
 
-    def _block(self, number: int) -> bytes:
+    def _block(self, number: int, kind: int) -> bytes:
+        data = self._raw(number)
+        if not self._right(data, kind):
+            raise LvmError(f"metadata block {number} does not match its checksum")
+        return data
+
+    def _raw(self, number: int) -> bytes:
         data = _read_at(self.fh, number * self.SIZE, self.SIZE)
         if len(data) < self.SIZE:
             raise LvmError(f"metadata block {number} lies outside the metadata")
         return data
 
+    @staticmethod
+    def _right(data: bytes, kind: int) -> bool:
+        """dm_bm_checksum: CRC-32C of all but the first 4 bytes, not inverted at the end."""
+        from dissect.util.hash import crc32c
+
+        return struct.unpack_from("<I", data)[0] == crc32c.crc32c(data[4:]) ^ 0xFFFFFFFF ^ kind
+
+    def superblock(self, kind: int, magic: int, what: str, said: list[str]) -> bytes:
+        """Block 0. There is no copy of it, and what it leads to has checksums of its own: one that does not match its
+        checksum is used, and said to."""
+        head = self._raw(0)
+        if struct.unpack_from("<Q", head, 32)[0] != magic:
+            raise LvmError(f"{what}'s metadata has no superblock")
+        if not self._right(head, kind):
+            said.append(f"the superblock of {what}'s metadata does not match its checksum: Linux does not use it; what "
+                        "is read by it here may be wrong")
+        return head
+
     def _node(self, number: int) -> tuple[bool, tuple, bytes, int]:
         """(leaf, keys, the values' bytes, size of one) of a B-tree node (btree_node, dm-btree-internal.h)."""
-        data = self.block(number)
+        data = self.block(number, self.NODE)
         _, flags, own, entries, most, size, _ = struct.unpack_from("<IIQIIII", data)
         if own != number or flags not in (1, 2) or entries > most or 32 + most * (8 + size) > self.SIZE \
                 or flags == 1 and size != 8:
@@ -773,7 +800,7 @@ class _Blocks:
         return flags == 2, keys, data[32 + most * 8:32 + most * 8 + entries * size], size
 
     def lookup(self, root: int, key: int) -> bytes | None:
-        for _ in range(16):
+        for _ in range(self.DEEPEST):
             leaf, keys, values, size = self.node(root)
             n = bisect_right(keys, key) - 1
             if n < 0:
@@ -784,19 +811,26 @@ class _Blocks:
             root = int.from_bytes(value, "little")
         raise LvmError("a metadata tree is too deep")
 
-    def items(self, root: int, seen: set | None = None):
-        """Every (key, value) of a tree."""
-        seen = set() if seen is None else seen
-        if root in seen:
-            raise LvmError("a metadata tree goes in circles")
-        seen.add(root)
-        leaf, keys, values, size = self.node(root)
-        for n, key in enumerate(keys):
-            value = values[n * size:(n + 1) * size]
+    def items(self, root: int, lost: list[str]):
+        """Every (key, value) of a tree. What cannot be read of it is put into `lost`."""
+        seen, left = set(), [(root, 1)]
+        while left:
+            number, level = left.pop()
+            try:
+                if number in seen:
+                    raise LvmError("a metadata tree goes in circles")
+                if level > self.DEEPEST:
+                    raise LvmError("a metadata tree is too deep")
+                seen.add(number)
+                leaf, keys, values, size = self.node(number)
+            except (LvmError, OSError) as exc:
+                _lose(lost, exc)
+                continue
+            each = [values[n * size:(n + 1) * size] for n in range(len(keys))]
             if leaf:
-                yield key, value
+                yield from zip(keys, each, strict=True)
             else:
-                yield from self.items(int.from_bytes(value, "little"), seen)
+                left += [(int.from_bytes(value, "little"), level + 1) for value in reversed(each)]
 
 
 class ThinPool:
@@ -806,10 +840,8 @@ class ThinPool:
 
     def __init__(self, meta, data, said: list[str]):
         self.data, self.said, self.blocks = data, said, _Blocks(meta)
-        head = self.blocks.block(0)
-        flags, magic = struct.unpack_from("<I", head, 4)[0], struct.unpack_from("<Q", head, 32)[0]
-        if magic != self.MAGIC:
-            raise LvmError("the thin pool's metadata has no superblock")
+        head = self.blocks.superblock(_Blocks.THIN, self.MAGIC, "the thin pool", said)
+        flags = struct.unpack_from("<I", head, 4)[0]
         self.mapping, self.devices, sectors, meta_sectors = struct.unpack_from("<QQII", head, 320)
         if not 128 <= sectors <= 1 << 21 or sectors % 128 or meta_sectors != 8:
             raise LvmError(f"the thin pool has blocks of {sectors} sectors")
@@ -865,39 +897,45 @@ class CacheStream(_BlockStream):
 
     MAGIC = 0o6142003                   # written as an octal number in dm-cache-metadata.c
 
-    def __init__(self, origin, meta, data, size: int):
+    def __init__(self, origin, meta, data, size: int, said: list[str]):
         self.blocks = _Blocks(meta)
-        head = self.blocks.block(0)
-        if struct.unpack_from("<Q", head, 32)[0] != self.MAGIC:
-            raise LvmError("the cache's metadata has no superblock")
+        head = self.blocks.superblock(_Blocks.CACHE, self.MAGIC, "the cache", said)
         self.root = struct.unpack_from("<Q", head, 192)[0]
         sectors, meta_sectors, self.count = struct.unpack_from("<III", head, 232)
         if not 64 <= sectors <= 1 << 21 or sectors % 64 or meta_sectors != 8:
             raise LvmError(f"the cache has blocks of {sectors} sectors")
         self.block, self.origin, self.data = sectors * SECTOR, origin, data
+        self.lost: list[str] = []       # why some of the mappings are not known
         super().__init__(size)
 
     @cached_property
-    def where(self) -> dict[int, int]:
-        """{block of the volume: block of the cache}, read when first needed: it can be large."""
-        found: dict[int, int] = {}
-        for index, place in self.blocks.items(self.root):   # an array (dm-array.c): a tree of blocks of values
+    def where(self) -> dict[int, int | None]:
+        """{block of the volume: block of the cache, None for one mapped twice}, read when first needed."""
+        found: dict[int, int | None] = {}
+        most_here = (self.blocks.SIZE - 24) // 8
+        for index, place in self.blocks.items(self.root, self.lost):    # an array (dm-array.c): a tree of blocks of values
             number = int.from_bytes(place, "little")
-            array = self.blocks.block(number)
-            _, most, entries, each, own = struct.unpack_from("<IIIIQ", array)
-            if own != number or each != 8 or entries > most or 24 + most * 8 > self.blocks.SIZE:
-                raise LvmError(f"metadata block {number} is no array block")
+            try:
+                array = self.blocks.block(number, _Blocks.ARRAY)
+                _, most, entries, each, own = struct.unpack_from("<IIIIQ", array)
+                if own != number or each != 8 or not entries <= most <= most_here:
+                    raise LvmError(f"metadata block {number} is no array block")
+            except (LvmError, OSError) as exc:
+                _lose(self.lost, exc)
+                continue
             for n, value in enumerate(struct.unpack_from(f"<{entries}Q", array, 24)):
                 at = index * most + n
                 if value & 1 and at < self.count:   # M_VALID
-                    if value >> 16 in found:
-                        raise LvmError(f"the cache's metadata maps block {value >> 16} twice")
-                    found[value >> 16] = at
+                    found[value >> 16] = None if value >> 16 in found else at
         return found
 
     def _from(self, number: int):
-        at = self.where.get(number)
-        return (self.origin, number * self.block) if at is None else (self.data, at * self.block)
+        at = self.where.get(number, -1)
+        if at is None:
+            raise LvmError(f"the cache's metadata maps block {number} twice")
+        if at < 0 and self.lost:
+            raise LvmError(f"whether the cache holds newer data for block {number} is not known: {self.lost[0]}")
+        return (self.origin, number * self.block) if at < 0 else (self.data, at * self.block)
 
 
 class WriteCacheStream(_BlockStream):

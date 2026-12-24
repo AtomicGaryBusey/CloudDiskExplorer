@@ -355,6 +355,29 @@ def pieces(source: str, n: int = 4096) -> tuple[int, list[bytes | None]]:
         disk.close()
 
 
+def test_a_damaged_block_of_a_pools_metadata_does_not_end_the_listing(env, capsys):
+    """LvmError came from a read, and is no OSError: `info` ended with it, and nothing of the disk was listed."""
+    path = patched(env, "lvm-small-thin", lambda image: image.__setitem__(
+        slice(at := extent(32) + mappings(image) * 4096, at + 4096), bytes(4096)))
+    cli.main(["info", path])
+    said = capsys.readouterr().out
+    assert "[lvm:vg0/t]" in said and "[lvm:vg0/s]" in said and "does not match its checksum" in said
+    disk = cli.open_any(of(path, "t"))
+    with pytest.raises(LvmDamage, match="metadata block .* does not match its checksum"):
+        disk.read(4096)
+    disk.close()
+
+
+def test_two_mappings_changed_in_a_pools_tree_are_not_believed(env):
+    """The checksum of the tree's blocks was never looked at. Linux (its checks before activation left out) starts the
+    volume and gives errors for what the block maps."""
+    path = patched(env, "lvm-small-thin", leaf_changed(lambda a, b: (b, a), right=False))
+    with pytest.raises(OSError, match="does not match its checksum"):
+        digest(cli.open_any(of(path, "t")))
+    path = patched(env, "lvm-small-thin", leaf_changed(lambda a, b: (a, b), right=True))
+    assert digest(cli.open_any(of(path, "t"))) == linux("lvm-small-thin")
+
+
 def test_a_mapping_past_the_pools_data_is_an_error_and_moves_nothing(env):
     """The volume came out shorter, all that followed at a wrong place. Linux gives an error for that block only."""
     case = "lvm-small-thin"
@@ -380,6 +403,51 @@ def test_a_segment_longer_than_what_it_lies_on_is_an_error_past_its_end(env):
     assert stream.read(4 << 18) == b"".join(got)[4 << 18:]
     with pytest.raises(OSError, match="cut short"):
         stream.read(4096)
+
+
+def test_a_damaged_superblock_is_used_with_the_doubt_said(env):
+    """There is no copy of it, and the blocks it leads to have checksums of their own."""
+    def change(image):
+        image[extent(32) + 60] ^= 1                                         # of the space map's root
+    path = patched(env, "lvm-small-thin", change)
+    got, said = opened(of(path, "t"))
+    assert got == linux("lvm-small-thin") and "the superblock of the thin pool's metadata does not match" in said
+
+
+def test_a_cache_block_that_is_damaged_costs_what_it_may_hold(env):
+    """Whether the cache holds a newer copy of a block is then not known: neither copy is given for the volume's. What
+    the other blocks of the metadata map is read."""
+    said: list = []
+    head = bytearray(4096)
+    struct.pack_into("<Q", head, 32, 0o6142003)
+    struct.pack_into("<Q", head, 192, 1)
+    struct.pack_into("<III", head, 232, 64, 8, 1000)
+    most = 509
+    node = struct.pack("<IIQIIII", 0, 2, 1, 2, 8, 8, 0) + struct.pack("<8Q", 0, 1, *[0] * 6) + struct.pack("<2Q", 2, 3)
+    first = struct.pack("<IIIIQ", 0, most, most, 8, 2) + struct.pack("<Q", 1 << 16 | 1)
+    second = struct.pack("<IIIIQ", 0, most, 100, 8, 3) + struct.pack("<Q", 0 << 16 | 1)
+
+    def stream(bad):
+        blocks = [summed(head, _Blocks.CACHE), summed(node, _Blocks.NODE), summed(first, _Blocks.ARRAY),
+                  summed(second, _Blocks.ARRAY)]
+        if bad:
+            blocks[3] = blocks[3][:4000] + b"!" + blocks[3][4001:]
+        return CacheStream(io.BytesIO(b"o" * 98304), io.BytesIO(b"".join(blocks)), io.BytesIO(b"c" * 32768 * 600),
+                           98304, said)
+    assert stream(False).read() == b"c" * 65536 + b"o" * 32768 and not said
+    damaged = stream(True)
+    assert damaged.readoffset(32768, 32768) == b"c" * 32768
+    for at in (0, 65536):
+        with pytest.raises(LvmDamage, match="whether the cache holds newer data for block . is not known"):
+            damaged.readoffset(at, 512)
+
+
+def test_a_tree_of_1500_levels_is_said_to_be_too_deep():
+    blocks = _Blocks(io.BytesIO(b"".join(
+        summed(struct.pack("<IIQIIII", 0, 1, n, 1, 8, 8, 0) + bytes(64) + struct.pack("<Q", n + 1), _Blocks.NODE)
+        for n in range(1500))))
+    lost: list = []
+    assert list(blocks.items(0, lost)) == [] and lost == ["a metadata tree is too deep"]
 
 
 def test_a_volume_of_many_segments_is_opened_and_read_with_little_work(monkeypatch):
