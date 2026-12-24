@@ -127,6 +127,31 @@ def test_diff_leaves_out_what_one_side_could_not_read(tmp_path):
     assert any("not compared" in n and "not read in B" in n for n in result.notes)
 
 
+@pytest.mark.parametrize("known", [True, False])
+def test_an_index_job_says_whether_indexing_again_can_help(server, env, fat_image, monkeypatch, known):  # noqa: F811
+    """A damaged folder stays unread however often it is indexed; where the two are not told apart, that is not known."""
+    real, report = indexmod._children, indexmod._Unreadable.report
+
+    def damaged(node):
+        if str(getattr(node, "name", "")).lower() == "system32":
+            raise ValueError("a bad directory entry")
+        return real(node)
+
+    def untold(self, info):
+        self.unanswered = None
+        return report(self, info)
+    monkeypatch.setattr(indexmod, "_children", damaged)
+    if not known:
+        monkeypatch.setattr(indexmod._Unreadable, "report", untold)
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    label = next(v for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")["label"]
+    job = server.wait_job(server.json("POST", vol_url("t", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
+    assert job["incomplete"] is True and job["unreadable_dirs"] == 1 and "source_failures" not in job
+    assert job.get("unanswered_dirs") == (0 if known else None) and ("unanswered_dirs" in job) == known
+    assert ("would not bring them back" in job["message"]) == known
+    assert ("to try them again" in job["message"]) == (not known)
+
+
 def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noqa: F811
     real = indexmod._children
 
@@ -150,6 +175,7 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     job = server.wait_job(server.json("POST", vol_url("t", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
     assert job["status"] == "done" and job["incomplete"] is True and job["unreadable_dirs"] == 1
     assert job["unreadable_paths"][0].lower() == "/windows/system32" and "with gaps" in job["message"]
+    assert job["unanswered_dirs"] == 1 and "index again to try them again" in job["message"]
     root = server.json("GET", vol_url("t", label, "ls", path="/"))
     windows = next(r for r in root if r["name"].lower() == "windows")["name"]
     response, _ = server.request("GET", vol_url("t", label, "ls", path=f"/{windows}/System32"))
