@@ -20,6 +20,7 @@ from pathlib import Path
 
 from . import bounded, proclock, unread
 from .winpath import io_path, sqlite_path
+from .account import NOT_READ
 
 TABLE_VERSION = "8"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
                             # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared);
@@ -444,8 +445,8 @@ def _free_space(volume, offset: int) -> str | None:
             cluster = 2 + (offset - fs.heap) // fs.cluster_size
             return f"cluster {cluster}, " + ("free" if fs.is_free(cluster) else
                                             "in use by no indexed file (a directory, the bitmap or the up-case table)")
-    except Exception:
-        return None
+    except Exception as exc:
+        return f"no indexed file's data is here; whether it is free space: {NOT_READ}" if unread.unanswered(exc) else None
     return None
 
 

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from .. import cli
 from .. import norows
+from ..account import NOT_READ, named as named_first
 from ..norows import Looked
+from ..unread import unanswered
 from collections import Counter
 import json
 import re
@@ -45,11 +47,15 @@ def run_unified_log(session, opts, log) -> Result:
     archive = root.endswith(".logarchive")
     strings_root = root if archive else "/private/var/db/uuidtext"
 
+    not_given: list[str] = []       # files of message texts that the disk's source did not give
+
     def strings_read(rel):
         row = entry(f"{strings_root}/{rel}")
         try:
             return read(row, 256 << 20) if row is not None and row["kind"] == "file" else None
-        except Exception:
+        except Exception as exc:
+            if unanswered(exc):
+                not_given.append(cli._printable(row["path"]))
             return None
 
     strings = unifiedlog.Strings(strings_read)
@@ -112,9 +118,13 @@ def run_unified_log(session, opts, log) -> Result:
                             "Persist, Special, Signpost, HighVolume, then the live one: not merged by time as log "
                             "show does; a message is as log show prints it (its decoders as far as cdexp knows "
                             "them: a value no decoder covers is shown as its number)")
-        if strings.missing:
-            result.notes.append(f"{len(strings.missing)} uuidtext or dsc file(s) not on the volume: those messages "
-                                f"have no text (format None); e.g. {', '.join(sorted(strings.missing)[:3])}")
+        if not_given:
+            result.notes.append(f"{len(not_given)} uuidtext or dsc file(s) {NOT_READ}: those messages have no text here "
+                                f"(format None), though the volume has it; {named_first(not_given)}")
+        if len(strings.missing) > len(not_given):
+            result.notes.append(f"{len(strings.missing) - len(not_given)} uuidtext or dsc file(s) not on the volume: those messages "
+                                "have no text (format None)" + ("" if not_given else
+                                                                f"; e.g. {', '.join(sorted(strings.missing)[:3])}"))
         result.notes.extend(notes)
 
     return _simple_result("unified-log", UNIFIED_LOG_COLUMNS, rows)
@@ -754,14 +764,17 @@ def run_tcc(session, opts, log) -> Result:
     found = {row["path"]: row for row in _one_copy(index.db.execute(
         "SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name = 'TCC.db'")) if tcc.is_tcc_db(row["path"])}
     users, notes, unread = {}, [], []
+    nameless: list = []             # accounts' files that the disk's source did not give
     folder = index.lookup_all("/private/var/db/dslocal/nodes/Default/users", case_insensitive=session.case_insensitive)
     if folder and folder[0]["kind"] == "dir":
         for row in index.walk(folder[0]["path"]):
             if row["kind"] == "file" and not row["deleted"] and row["name"].endswith(".plist"):
                 try:
                     record = tcc.user_record(read(row, 1 << 20))
-                except Exception:
+                except Exception as exc:
                     record = None
+                    if unanswered(exc):
+                        nameless.append(row["path"])
                 if record:
                     users[record[0]] = record[1]
     log(f"reading {len(found)} TCC database(s)")
@@ -777,11 +790,14 @@ def run_tcc(session, opts, log) -> Result:
             if meta is not None:
                 try:
                     uid = tcc.container_uid(read(meta, 1 << 20))
-                except Exception:
+                except Exception as exc:
+                    if unanswered(exc):
+                        return "user", NOT_READ
                     uid = None
             if uid is None:
                 return "user", None
-            return "user", users.get(uid, f"uid {uid}") + (f" (uid {uid})" if uid in users else "")
+            return "user", users.get(uid, f"uid {uid}") + (f" (uid {uid})" if uid in users else
+                                                               f" (its name {NOT_READ})" if nameless else "")
         home = path.removeprefix("/System/Volumes/Data").removesuffix(tcc.SUFFIX).split("/")
         if len(home) == 3 and home[:2] == ["", "Users"]:       # /Users/NAME
             return "user", home[2]

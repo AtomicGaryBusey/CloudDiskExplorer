@@ -8747,7 +8747,9 @@ for a block it gave earlier, past everything it has kept. If that fails too, the
 once, since every read after it would wait out its retries as well, and keeps the rows it found before; the note says
 so. It also stops after 3 files in a row that could not be read though the source answers. An analysis that needs what
 it could not read (a journal, a table of the file system) ends with the source's error and status `2` instead, never
-with "there is none". With `-o FILE`, `FILE.provenance.json` has the same account as `source_failures`: the number of
+with "there is none". Where only something about a row could not be looked up (who a user is, whether a package is
+installed now, whether a deleted file's blocks are free), the row stays and that column, its note or a note of the
+analysis says `not read: the disk's source did not answer`; `installed_now` is empty then. With `-o FILE`, `FILE.provenance.json` has the same account as `source_failures`: the number of
 failed `reads`, of `files` not read, the first 100 of their `paths`, and `stopped` with the reason when the run was
 ended early.
 

@@ -14,6 +14,8 @@ from __future__ import annotations
 import struct
 
 from . import seeking
+from .account import NOT_READ
+from .unread import unanswered, unread_because
 
 HEAD = 8192                 # bytes read from the start of a file
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
@@ -340,10 +342,13 @@ def mismatch(name: str, found: dict | None) -> str | None:
 
 
 def describe(name: str, read, size: int | None = None) -> dict:
-    """{"file_type", "type_mismatch"} for a file: what it is, and why its extension does not fit (or None)."""
+    """{"file_type", "type_mismatch"} for a file: what it is, and why its extension does not fit (or None).
+    The type is account.NOT_READ where the disk's source did not answer: not "unknown"."""
     try:
         found = identify(read, size)
-    except (OSError, ValueError, struct.error):
+    except (OSError, ValueError, struct.error) as exc:
+        if unanswered(exc):
+            return {"file_type": NOT_READ, "type_mismatch": None}
         found = None
     return {"file_type": found["type"] if found else None, "type_mismatch": mismatch(name, found)}
 
@@ -405,8 +410,8 @@ def end_check(read, size: int) -> str:
             return f"does not end as a ZIP should: {after} bytes follow its end record and comment"
         else:
             return "not checked: no end mark is checked for this type"
-    except (OSError, ValueError, struct.error):
-        return "not checked: its end could not be read"
+    except (OSError, ValueError, struct.error) as exc:
+        return "not checked: its end " + unread_because(exc, "could not be read")
     if tail.endswith(mark):
         return f"ends as a {kind} should: its {what} is at its end"
     last = tail.rfind(mark)

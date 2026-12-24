@@ -7,7 +7,9 @@ from .. import ops as _ops
 from .. import cli
 from ..bounded import Capped
 from .. import norows
+from ..account import NOT_READ
 from ..norows import Looked
+from ..unread import answered, unanswered
 from collections import Counter
 import bisect
 import collections
@@ -444,6 +446,7 @@ def run_pcap(session, opts, log) -> Result:
     def ns_text(ns):
         return cli._time_full(ns) if ns is not None else None
 
+    network_unread = [False]    # what Windows recorded of its networks was not given: no address is "not its own"
     own: dict | None = None     # this volume's Windows' adapter addresses -> what records them
 
     def volume_addresses() -> dict:
@@ -455,9 +458,12 @@ def run_pcap(session, opts, log) -> Result:
             from .. import winsys
 
             try:
-                findings = winsys.find_network(session.volume, session.disk, index)
-            except Exception:
+                with answered():
+                    findings = winsys.find_network(session.volume, session.disk, index)
+            except Exception as exc:
                 findings = []
+                if unanswered(exc):
+                    network_unread[0] = True
             for finding in findings:
                 for adapter in finding.get("adapters") or []:
                     named = adapter.get("description") or adapter.get("connection_name") or adapter.get("guid")
@@ -484,9 +490,12 @@ def run_pcap(session, opts, log) -> Result:
             from .. import winsys
 
             try:
-                findings = winsys.find_network(session.volume, session.disk, index)
-            except Exception:
+                with answered():
+                    findings = winsys.find_network(session.volume, session.disk, index)
+            except Exception as exc:
                 findings = []
+                if unanswered(exc):
+                    network_unread[0] = True
             for finding in findings:
                 for profile in finding.get("profiles") or []:
                     name = cli._printable(str(profile.get("name") or "(no name)"))
@@ -545,7 +554,9 @@ def run_pcap(session, opts, log) -> Result:
                                         and sum(map(len, logged.values())) < MAX_LOGGED_TIMES:
                                     logged.setdefault(address, []).append(
                                         int(rec.time_created.timestamp()) * 1_000_000_000)
-                    except Exception:
+                    except Exception as exc:
+                        if unanswered(exc):
+                            network_unread[0] = True
                         continue
             for times in logged.values():
                 times.sort()
@@ -590,7 +601,8 @@ def run_pcap(session, opts, log) -> Result:
             return "source", at_source
         if at_destination:
             return "destination", at_destination
-        return None, None
+        return None, (f"what this volume's Windows recorded of its own addresses: {NOT_READ}" if network_unread[0]
+                      else None)
 
     def rows():
         for path, row in sorted(found.items())[:_ops.MAX_PCAP_FILES]:

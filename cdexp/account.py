@@ -31,6 +31,12 @@ EXIT_STATUS = 3             # a command that finished, with something the source
 NO_ANSWER = "the disk's source did not answer"
 NOT_READ = f"not read: {NO_ANSWER}"    # what a row says of a file, or of a part of it
 
+
+def named(paths: list[str]) -> str:
+    """The first MAX_NAMED of `paths`, as printed, and how many more."""
+    return ", ".join(paths[:MAX_NAMED]) + (f" and {len(paths) - MAX_NAMED} more" if len(paths) > MAX_NAMED else "")
+
+
 _current: contextvars.ContextVar = contextvars.ContextVar("cdexp_account", default=None)
 
 

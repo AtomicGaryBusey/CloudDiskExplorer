@@ -6,7 +6,9 @@ from .. import ops as _ops
 
 from .. import cli
 from .. import rawread
+from ..account import NOT_READ, named as named_first
 from ..bounded import Distinct
+from ..unread import unanswered
 from collections import Counter
 import fnmatch
 import json
@@ -58,6 +60,7 @@ def run_exif(session, opts, log) -> Result:
     # read for their type and not images: named with what they were read as (the MCP server's round r1221: a .qce,
     # Quick Crypto's ciphertext, was only counted as "1 file without an image extension … none is an image")
     not_images = Capped(10)
+    not_given: list[str] = []       # files whose type the disk's source did not give: they may be images
     if not opts.path:       # every file the index has with an image's extension, live and deleted (no content read)
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND size > 0 ORDER BY path, deleted"):
             if other_video(row["name"]):
@@ -97,6 +100,9 @@ def run_exif(session, opts, log) -> Result:
                     continue
                 checks += 1
                 read_as = files.file_type(session.volume, row)["file_type"]
+                if read_as == NOT_READ:
+                    not_given.append(cli._printable(row["path"]))
+                    continue
                 if read_as not in exif.IMAGE_TYPES + mp4meta.VIDEO_TYPES:
                     not_images.add(f"{cli._printable(row['path'])}{' (deleted)' if row['deleted'] else ''} "
                                    f"({cli._printable(str(read_as or 'type not known'))})")
@@ -178,6 +184,9 @@ def run_exif(session, opts, log) -> Result:
                                    + (f" and {len(sniffed) - 10} more" if len(sniffed) > 10 else "")
                                    if sniffed else "; none is an image")
                                 + (f"; not images: {not_images.said()}" if len(not_images) else ""))
+        if not_given:
+            result.notes.append(f"{len(not_given)} file(s) without an image extension may be images: their first bytes "
+                                f"were {NOT_READ}: {named_first(not_given)}")
         if checks >= exif.MAX_EXIF_TYPE_CHECKS:
             result.notes.append(f"only {exif.MAX_EXIF_TYPE_CHECKS} files without an image extension were read for "
                                 f"their type; the rest were taken by extension only")
@@ -335,6 +344,7 @@ def run_doc_meta(session, opts, log) -> Result:
         every, _ = _ops._artifact_files(session, opts, None, lambda name: True)
         passed = sum(1 for key in every if key not in found and not recyclebin.I_NAME.match(key[0]))
     sniffed = set()
+    not_given: list[str] = []       # files whose first bytes the source did not give: they may be documents
     if by_content:          # files named for something else whose first bytes are an OLE file's, a zip's or a PDF's
         others = [key for key, row in found.items() if not named(row["name"])]
         log(f"reading the first bytes of {len(others)} file(s) without a document's extension")
@@ -347,8 +357,9 @@ def run_doc_meta(session, opts, log) -> Result:
                 try:
                     fh, _, _ = files.open_entry(session.volume, row)
                     head = fh.read(8)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    if unanswered(exc):
+                        not_given.append(cli._printable(row["path"]))
             if docmeta.is_document_start(head):
                 sniffed.add(key)
             else:
@@ -453,6 +464,9 @@ def run_doc_meta(session, opts, log) -> Result:
             doubted += item["recovery"] is not None
             yield meta_row(item["path"], True, meta, note, item["recovery"])
         result.summary.update(documents=len(found) - zips, read=read)
+        if not_given:
+            result.notes.append(f"{len(not_given)} file(s) without a document's name may be documents: their first bytes "
+                                f"were {NOT_READ}: {named_first(not_given)}")
         if created_after_saved[0]:
             result.summary["created_after_last_save"] = created_after_saved[0]
             result.notes.append(f"{created_after_saved[0]} document(s) created after their last save, by their own "

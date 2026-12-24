@@ -66,6 +66,14 @@ def unanswered(exc: BaseException) -> OSError | None:
     return None
 
 
+def unread_because(exc: BaseException, otherwise: str | None = None) -> str:
+    """Why something was not read, for a row or a note: account.NOT_READ where the source did not answer, else
+    `otherwise` (what the error itself says)."""
+    if unanswered(exc) is not None:
+        return account.NOT_READ
+    return f"not read: {str(exc)[:200] or type(exc).__name__}" if otherwise is None else otherwise
+
+
 class _Watch:
     def __init__(self):
         self.first = None                   # the first error met

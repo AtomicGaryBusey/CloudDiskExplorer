@@ -6,8 +6,10 @@ from .. import ops as _ops
 
 from .. import cli
 from .. import rawread
+from ..account import NOT_READ, named
 from ..onlyzeros import ONLY_ZEROS, Zeros
 from ..replayed import refuse_deleted
+from ..unread import needed, unanswered
 from collections import Counter
 import bisect
 import collections
@@ -52,15 +54,20 @@ def run_xfs_deleted(session, opts, log) -> Result:
             notes.append(f"more than {X.MAX_DELETED} deleted inodes: the rest not read")
             break
     # freeing an inode adds one to its generation
+    unscanned = ", or was not read (the notes say of which allocation groups)" if any(
+        "its inode B+tree not read" in note for note in notes) else ""
     log(f"{len(found)} deleted inode(s) with extents; checking them against the log")
-    logged = _xfs_last_logged(session, {(n, (i["generation"] - 1) & 0xFFFFFFFF) for n, i in found.items()}, notes,
-                              log) if found else None
+    with needed():              # the log says which list of extents was a file's last, and what is not in it is told too
+        logged = _xfs_last_logged(session, {(n, (i["generation"] - 1) & 0xFFFFFFFF) for n, i in found.items()}, notes,
+                                  log) if found else None
     logged, logged_names, later = logged or (None, {}, set())
     log("reading the free space and directories")
-    free = X.FreeMap(X.free_extents(fs, geo, notes))
+    free = X.free_map(fs, geo, notes)
     names: dict = {}            # inode -> [(name, path, directory, its generation)]; low 32 bits -> the same where the high bits were overwritten
     low_names: dict = {}
     loose: list = []
+    not_given: list[str] = []
+    damaged: list[str] = []
     for row in session.index.db.execute("SELECT path, ref FROM entries WHERE kind = 'dir' AND deleted = 0 AND "
                                         "ref IS NOT NULL"):
         try:
@@ -70,7 +77,8 @@ def run_xfs_deleted(session, opts, log) -> Result:
                 continue
             stream = node.open()
             data = stream.read(X.MAX_DIR_BYTES)
-        except Exception:
+        except Exception as exc:
+            (not_given if unanswered(exc) else damaged).append(cli._printable(row["path"]))
             continue
         for at in range(0, len(data), geo.dir_block):
             if len(loose) >= X.MAX_NAMES:
@@ -88,6 +96,10 @@ def run_xfs_deleted(session, opts, log) -> Result:
         if len(loose) >= X.MAX_NAMES:
             notes.append(f"more than {X.MAX_NAMES} freed names: the rest of the directories not read")
             break
+    for folders, reason in ((not_given, NOT_READ), (damaged, "not readable")):
+        if folders:
+            notes.append(f"{len(folders)} folder(s) {reason}, so the deleted names left in them are missing here: "
+                         f"{named(folders)}")
 
     def text_of(extents):
         return "; ".join(f"{fb}+{c}@{geo.fsb_to_byte(fsb)}{' unwritten' if u else ''}" for fb, fsb, c, u in extents)
@@ -148,8 +160,10 @@ def run_xfs_deleted(session, opts, log) -> Result:
                 said.append(f"the log's last copy of the file gives {last['size']} bytes, more than these extents reach: "
                             f"the rest was a hole, or in extents not found")
             state = X.block_state(info["extents"], geo, free)
-            counts[state if not reused or state != "free" else "used again"] += 1
-            if state != "free":
+            counts["not read" if state == NOT_READ else state if not reused or state != "free" else "used again"] += 1
+            if state == NOT_READ:
+                pass
+            elif state != "free":
                 said.append("some or all of its blocks were reused: what is there now may be another file's")
             elif reused:
                 state = reused
@@ -194,7 +208,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
             counts["names_only"] += 1
             which = number if number is not None else f"low 32 bits {entry['inode_low32']}"
             yield {**{c: None for c in XFS_DELETED_COLUMNS}, "inode": number, "names": path,
-                   "note": f"a deleted name whose inode ({which}) is in use again or holds no extents"}
+                   "note": f"a deleted name whose inode ({which}) is in use again or holds no extents{unscanned}"}
         result.summary.update(deleted_inodes=len(found), **counts)
         result.notes.append(
             "times are UTC; deleted is the inode's change time (XFS records no deletion time: this is the last change it recorded, "
@@ -640,6 +654,9 @@ def run_xfs_log(session, opts, log) -> Result:
             above = inode_now(here[2]) if here[2] is not None else None
             text = path_of(here[2], above[1] if isinstance(above, tuple) and here[2] in copies else None, at,
                            depth + 1).rstrip("/") + "/" + here[1]
+        elif here and current in (None, NOT_READ):
+            text = (f"(directory inode {ino}, generation {generation}: whether it is {here[0]} now is not known, its "
+                    f"inode {current or 'not read'})")
         elif here:
             text = f"(directory inode {ino}, generation {generation}: another folder has its number now)"
         else:
@@ -693,8 +710,8 @@ def run_xfs_log(session, opts, log) -> Result:
                 raw = fs.fh.read(geo.inode_size)
                 now[ino] = (struct.unpack_from(">H", raw, 2)[0], struct.unpack_from(">I", raw, 92)[0]) \
                     if raw[:2] == b"IN" else "none" if len(raw) == geo.inode_size else None
-            except Exception:
-                now[ino] = None
+            except Exception as exc:
+                now[ino] = NOT_READ if unanswered(exc) else None
         return now[ino]
 
     holders: dict = {}
@@ -708,7 +725,7 @@ def run_xfs_log(session, opts, log) -> Result:
             holders[ino] = f": {hit[0]}" if hit else ": not in the index"
         return holders[ino]
 
-    free = None
+    free = False                        # read when first asked for
     hashed: dict = {}
     blank: set = set()                  # the keys of `hashed` whose bytes were only zeros
 
@@ -773,8 +790,8 @@ def run_xfs_log(session, opts, log) -> Result:
                     row["entries"] = " | ".join(f"{e['name']} -> {e['inode']}" for e in entries)
                     row["entries_json"] = json.dumps(entries, ensure_ascii=False)
                 current = inode_now(ino)
-                if current is None:
-                    row["inode_now"] = "not read"
+                if current in (None, NOT_READ):
+                    row["inode_now"] = current or "not read"
                 elif current == "none":
                     row["inode_now"] = "no inode there on the volume (its chunk not written in place)"
                 elif current[0] == 0:
@@ -784,9 +801,10 @@ def run_xfs_log(session, opts, log) -> Result:
                 else:
                     row["inode_now"] = f"in use by another file (generation {current[1]}{live_holder(ino)})"
                 if row["inode_now"] != "in use, the same file" and found["mode"] and extents:
-                    seen_only_log.add((ino, found["generation"]))
-                    if free is None:
-                        free = X.FreeMap(X.free_extents(fs, geo, notes))
+                    if current not in (None, NOT_READ):
+                        seen_only_log.add((ino, found["generation"]))
+                    if free is False:
+                        free = X.free_map(fs, geo, notes)
                     row["blocks_state"] = X.block_state(extents, geo, free)
                     later = claims.reused(extents, index, (ino, found["generation"]))
                     if later:

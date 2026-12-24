@@ -18,6 +18,8 @@ import base64
 import re
 import struct
 
+from .unread import answered, unread_because
+
 TABLE_DATE = "2026-12-11"
 MAX_FILE = 4 << 20                 # bytes of one certificate or key file read
 MAX_CERTS = 2000                   # certificates of one file (a CA bundle has a few hundred)
@@ -90,7 +92,7 @@ class Inventory:
         try:
             return b"".join(files.stream(self.reader.volume, self.reader.disk, row))[:MAX_FILE]
         except Exception as exc:                        # noqa: BLE001 (one unreadable file is said, not fatal)
-            self.notes.append(f"{row['path']}: not read: {type(exc).__name__}")
+            self.notes.append(f"{row['path']}: " + unread_because(exc, f"not read: {type(exc).__name__}"))
             return None
 
     def walk(self, folder: str, depth: int = 0):
@@ -652,28 +654,31 @@ def disk_encryption(inv: Inventory, disk_obj) -> None:
     from . import disk as diskmod
 
     try:
-        volumes = diskmod.volumes(disk_obj)
+        with answered():
+            volumes = diskmod.volumes(disk_obj)
     except Exception as exc:                            # noqa: BLE001 (a disk whose volumes do not list is said)
-        inv.notes.append(f"the disk's volumes not listed: {type(exc).__name__}")
+        inv.notes.append("the disk's volumes, whose encryption would be listed here: "
+                         + unread_because(exc, f"not listed: {type(exc).__name__}"))
         return
     for vol in volumes:
         where = f"volume {vol.label}"
         raw = diskmod.SubFile(disk_obj, vol.place, vol.size) if vol.place is not None else vol.fh
         try:
-            encryption = vol.encryption or diskmod.encryption_left(raw) if not vol.fs_type else vol.encryption   # volumes() leaves it to the unlock
-            if encryption == "luks":
-                _luks(inv, where, raw)
-            elif encryption == "bitlocker":
-                _bitlocker(inv, where, raw)
-            elif vol.encryption == "apfs":
-                inv.add(where, "volume-encryption", "aes-xts-128 (FileVault)", 256, vol.description[:200],
-                        note="APFS encrypts with AES-XTS, a 256-bit key (two AES-128 keys)", cls="symmetric")
-            elif vol.fs_type == "zfs" and getattr(getattr(vol.fs, "dataset", None), "bp", None) is not None and \
-                    vol.fs.dataset.bp.encrypted:
-                _zfs(inv, where, vol)
+            with answered():
+                encryption = vol.encryption or diskmod.encryption_left(raw) if not vol.fs_type else vol.encryption   # volumes() leaves it to the unlock
+                if encryption == "luks":
+                    _luks(inv, where, raw)
+                elif encryption == "bitlocker":
+                    _bitlocker(inv, where, raw)
+                elif vol.encryption == "apfs":
+                    inv.add(where, "volume-encryption", "aes-xts-128 (FileVault)", 256, vol.description[:200],
+                            note="APFS encrypts with AES-XTS, a 256-bit key (two AES-128 keys)", cls="symmetric")
+                elif vol.fs_type == "zfs" and getattr(getattr(vol.fs, "dataset", None), "bp", None) is not None and \
+                        vol.fs.dataset.bp.encrypted:
+                    _zfs(inv, where, vol)
         except Exception as exc:                        # noqa: BLE001 (one unreadable header is said, not fatal)
             inv.add(where, "volume-encryption", vol.encryption or "encrypted", cls="unknown",
-                    note=f"its encryption header not read: {type(exc).__name__}")
+                    note="its encryption header " + unread_because(exc, f"not read: {type(exc).__name__}"))
 
 
 def _aes_note(bits: int | None) -> str | None:

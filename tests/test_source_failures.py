@@ -5,12 +5,15 @@ its reads failing, in turn (all of them, or as many as given, spread over the ru
 import csv
 import errno
 import gzip
+import hashlib
 import importlib
 import io
 import lzma
+import plistlib
 import random
 import tarfile
 import zipfile
+from datetime import datetime
 from pathlib import Path
 
 import fixturecopy
@@ -266,3 +269,216 @@ def test_an_archives_folders_are_counted_or_the_source_is_named(reads, capsys, t
              if not (status == 2 and GONE in err and not out or status == 3 and "[not read] /in/a.txt: the disk's" in out
                      and "INCOMPLETE: 1 file was not read because the source did not answer: /in/a.txt" in err)]
     assert not wrong, wrong[:3]
+
+
+# -- what is looked up for a row -------------------------------------------------------------------------------------
+
+def tree(path, contents):
+    """A tar of {path: bytes}, which the commands read as a volume."""
+    with tarfile.open(path, "w") as tar:
+        for name, data in contents.items():
+            info = tarfile.TarInfo(name.lstrip("/"))
+            info.size, info.mtime = len(data), 1_460_000_000
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+def differing(reads, capsys, *args, most=200):
+    """(rows not in the whole run's, rows of it that are missing, stderr) of each failing read the command went on after.
+    Every other one must have ended with the source's error."""
+    for n, (status, out, err) in reads.each(capsys, *args, "--format", "csv", most=most):
+        whole, rows = (list(csv.DictReader(io.StringIO(text))) for text in (reads.whole, out))
+        assert status == 2 and GONE in err and all(row in whole for row in rows) or \
+            status == 3 and "INCOMPLETE" in err, (n, status, out, err)
+        if status == 3:
+            yield [row for row in rows if row not in whole], [row for row in whole if row not in rows], err
+
+
+UNREAD = "not read: the disk's source did not answer"
+
+
+def test_a_grants_user_is_not_unknown_when_not_read(reads, capsys, tmp_path):
+    from test_tcc import T, _database, tcc
+
+    container = tcc.CONTAINERS + "ABEEC9EE-C04E-44C5-9578-89BF5A59D34E"
+    path = tree(tmp_path / "mac.tar", {
+        container + "/Data" + tcc.SUFFIX: _database(
+            [("kTCCServiceCamera", "us.zoom.xos", 0, 2, 6, None, None, "UNUSED", T, T)]),
+        container + "/.com.apple.containermanagerd.metadata.plist": plistlib.dumps({"MCMMetadataOwnership": {"uid": 501}}),
+        "/private/var/db/dslocal/nodes/Default/users/carol.plist": plistlib.dumps({"name": ["carol"], "uid": ["501"]})})
+    users = {row["user"] for rows, _, _ in differing(reads, capsys, "tcc", path) for row in rows}
+    assert users == {UNREAD, f"uid 501 (its name {UNREAD})"}
+
+
+def test_a_receipt_that_was_not_read_is_not_missing(reads, capsys, tmp_path):
+    from test_installs import HISTORY, PARALLELS, _receipt, installs
+
+    path = tree(tmp_path / "mac.tar", {installs.HISTORY: HISTORY, **{
+        f"/private/var/db/receipts/{name}.plist": _receipt(name, "1", datetime(2026, 10, 20, 18, 26, 29), "x.pkg")
+        for name in PARALLELS}})
+    seen = set()
+    for rows, _, err in differing(reads, capsys, "installs", path):
+        for row in rows:
+            if row["kind"] == "install":
+                name = next(name for name in PARALLELS if f"/{name}.plist: {UNREAD}" in err)
+                assert row["note"] == ("no receipt on this volume for com.example.removed (removed, forgotten with pkgutil "
+                                       f"--forget, or on another volume); the receipt of {name} is there and was not read")
+                seen.add(name)
+    assert seen == set(PARALLELS)
+
+
+def test_a_package_is_not_removed_because_dpkgs_status_was_not_read(reads, capsys, tmp_path):
+    from test_packages import DPKG_LOG, STATUS, ZONE
+
+    path = tree(tmp_path / "linux.tar", {"/var/lib/dpkg/status": STATUS, "/var/log/dpkg.log": DPKG_LOG,
+                                         "/etc/timezone": ZONE})
+    seen = set()
+    for rows, missing, err in differing(reads, capsys, "packages", path):
+        if f"/var/lib/dpkg/status: {UNREAD}" in err:
+            assert rows and all(row["installed_now"] == "" for row in rows), rows
+            seen.add("status")
+        elif f"the volume's zone ({UNREAD}" in err:
+            assert all(row["time"] == "" and row["time_local"] for row in rows)
+            seen.add("zone")
+        else:
+            assert not rows, (rows, err)
+    assert seen == {"status", "zone"}
+
+
+def test_a_syslog_lines_year_says_what_it_rests_on_without_wtmp(reads, capsys, tmp_path):
+    from test_textlogs import _wtmp_boot
+
+    path = tree(tmp_path / "linux.tar", {
+        "/var/log/syslog": b"Oct  5 11:05:47 web kernel: one\nOct  6 11:05:47 web kernel: two\n",
+        "/var/log/wtmp": _wtmp_boot(1_444_043_000), "/etc/timezone": b"Europe/Berlin\n"})
+    seen = set()
+    for rows, _, err in differing(reads, capsys, "text-logs", path):
+        for what in (f"/var/log/wtmp: {UNREAD}", f"in the volume's zone, {UNREAD}"):
+            if what in err:
+                seen.add(what)
+        assert not rows or f"{UNREAD}" in err, (rows, err)
+        assert "damaged" not in err
+    assert len(seen) == 2
+
+
+def test_a_file_that_may_be_a_document_or_an_image_is_named(reads, capsys, tmp_path):
+    path = tree(tmp_path / "x.tar", {"/d/one": b"%PDF-1.4\n" + bytes(3000), "/d/two": b"\xff\xd8\xff\xe0" + bytes(3000)})
+    for command, may_be in (("doc-meta", "documents"), ("exif", "images")):
+        args = ["--by-content"] if command == "doc-meta" else []
+        named = set()
+        for _, _, err in differing(reads, capsys, command, path, "/d", *args):
+            named |= {name for name in ("one", "two") if f"may be {may_be}: their first bytes were {UNREAD}: /d/{name}" in err}
+        assert named == {"one", "two"}, command
+
+
+def test_a_file_not_read_is_named_among_those_in_no_hash_set(reads, capsys, tmp_path):
+    path = tree(tmp_path / "x.tar", {"/one": b"1" * 3000, "/two": b"2" * 3000})
+    (tmp_path / "bad.txt").write_text(hashlib.md5(b"1" * 3000).hexdigest() + "\n")
+    named = {name for _, _, err in differing(reads, capsys, "hashset", path, "--known-bad", tmp_path / "bad.txt")
+             for name in ("one", "two") if f"though counted among those in no set: /{name}" in err}
+    assert named == {"one", "two"}
+
+
+def test_the_disks_encryption_is_not_none_when_its_volumes_were_not_given(reads, image, capsys):
+    said = 0
+    for rows, missing, err in differing(reads, capsys, "crypto-inventory", image("ntfs-tricks.img.gz"), most=30):
+        assert not rows and (UNREAD in err or "not read" in err), err
+        said += f"whose encryption would be listed here: {UNREAD}" in err
+    assert said
+
+
+@pytest.mark.parametrize("command, name", [("xfs-log", "xfs-log-clean.img.xz"), ("xfs-deleted", "xfs-deleted.img.xz")])
+def test_a_deleted_xfs_files_blocks_are_not_reused_because_the_free_space_was_not_given(reads, image, capsys, command, name):
+    """Nor is the inode another file's now, or a folder's number another folder's: both are compared with the volume."""
+    seen = set()
+    for rows, _, err in differing(reads, capsys, command, image(name), most=100):
+        for row in rows:
+            unread_ones = {key for key, value in row.items() if UNREAD in (value or "")}
+            assert unread_ones or "its blocks not read ([" in err or f"{UNREAD}, so the deleted names" in err or \
+                row["note"].endswith("holds no extents, or was not read (the notes say of which allocation groups)"), (row, err)
+            seen |= unread_ones
+    assert "blocks_state" in seen and (command == "xfs-deleted" or "inode_now" in seen)
+
+
+def test_a_messages_text_that_was_not_read_is_not_missing_from_the_volume(reads, capsys, tmp_path):
+    from test_unifiedlog import _catalog, _chunkset, _firehose, _header, _uuidtext
+
+    log = _header() + _catalog() + _chunkset(_firehose([(4, 0x10, 0x2, 0x100, 7, 24, bytes(4) + b"\0\1\0\4*\0\0\0")]))
+    path = tree(tmp_path / "mac.tar", {
+        "/private/var/db/diagnostics/Persist/0000000000000001.tracev3": log,
+        "/private/var/db/uuidtext/D3/39377B2AD63AED8AF72A437F8C71FE": _uuidtext([(0x100, b"hello %d\0")])})
+    notes = [err for rows, _, err in differing(reads, capsys, "unified-log", path) if rows]
+    assert notes and "hello 42" in reads.whole
+    for err in notes:
+        assert f"1 uuidtext or dsc file(s) {UNREAD}: those messages have no text here" in err and "not on the volume" not in err
+
+
+def test_a_captures_side_is_not_unknown_when_the_registry_was_not_read(reads, capsys, tmp_path, monkeypatch):
+    from cdexp import winsys
+
+    def gone(*_args):
+        raise blob.RemoteError("HTTP 503")
+    path = tree(tmp_path / "x.tar", {"/lo.pcap": (FIX / "pcap-loopback.pcap").read_bytes()})
+    monkeypatch.setattr(winsys, "find_network", gone)
+    _, out, _ = reads.run(capsys, "pcap", path, "--format", "csv")
+    said = {(row["local_side"], row["local_from"]) for row in csv.DictReader(io.StringIO(out)) if row["kind"] == "flow"}
+    assert said == {("", f"what this volume's Windows recorded of its own addresses: {UNREAD}")}
+
+
+class Fails(io.BytesIO):
+    """A file whose bytes from `start` on the source does not give, with `error`."""
+
+    def __init__(self, data, start=0, error=None):
+        super().__init__(data)
+        self.start, self.error = start, error or blob.RemoteError("HTTP 503")
+
+    def read(self, n=-1):
+        if self.tell() + (n if n >= 0 else len(self.getvalue())) > self.start:
+            raise self.error
+        return super().read(n)
+
+    def at(self, offset, length):
+        self.seek(offset)
+        return self.read(length)
+
+
+def test_a_type_or_an_end_that_was_not_read_is_said(capsys):
+    from cdexp import filetype, winsearch
+
+    data = b"\x89PNG\r\n\x1a\n" + bytes(200_000)
+    assert filetype.describe("a.jpg", Fails(data).at, len(data)) == {"file_type": UNREAD, "type_mismatch": None}
+    assert filetype.end_check(Fails(data, start=100_000).at, len(data)) == f"not checked: its end {UNREAD}"
+    damaged = OSError(errno.EIO, "Input/output error")
+    assert filetype.describe("a.jpg", Fails(data, error=damaged).at, len(data))["file_type"] is None
+    with pytest.raises(blob.RemoteError):
+        winsearch.database_state(Fails(bytes(100)))
+    assert winsearch.database_state(Fails(bytes(100), error=damaged)) is None
+
+
+def test_free_space_that_was_not_read_is_not_called_free_or_used():
+    from types import SimpleNamespace
+
+    from cdexp import owner
+
+    fs = SimpleNamespace(heap=0, cluster_size=512, is_free=lambda cluster: Fails(b"1").read(1))
+    volume = SimpleNamespace(fs_type="exfat", fs=fs)
+    assert owner._free_space(volume, 5000) == f"no indexed file's data is here; whether it is free space: {UNREAD}"
+
+
+def test_a_links_target_that_was_not_read_is_said():
+    from cdexp import archive
+
+    made = io.BytesIO()
+    with zipfile.ZipFile(made, "w") as out:
+        link = zipfile.ZipInfo("link")
+        link.create_system, link.external_attr = 3, 0o120777 << 16
+        out.writestr(link, "to/there")
+    found = archive.open_archive(io.BytesIO(made.getvalue()), "zip")
+    (member,) = found.members()
+    assert member.link == "to/there" and "note" not in member.info
+    fh = Fails(made.getvalue(), start=1 << 30)
+    found = archive.open_archive(fh, "zip")
+    opened = found._open
+    found._open = lambda *args, **kwargs: (setattr(fh, "start", 0), opened(*args, **kwargs))[1]
+    (member,) = found.members()
+    assert member.link is None and member.info["note"] == f"symlink target {UNREAD}; opening the member reads it"

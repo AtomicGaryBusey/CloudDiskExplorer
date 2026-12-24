@@ -27,6 +27,7 @@ import struct
 
 from . import xpress
 from .names import decode_utf16
+from .unread import unanswered
 
 MAX_RECORDS = 2_000_000
 MAX_TEXT = 1 << 20              # characters of indexed text kept
@@ -132,7 +133,9 @@ def database_state(fh) -> int | None:
         head = fh.read(0x40)
         return struct.unpack_from("<I", head, 0x34)[0] if len(head) >= 0x38 and head[4:8] == b"\xef\xcd\xab\x89" \
             else None
-    except OSError:
+    except OSError as exc:
+        if unanswered(exc):
+            raise
         return None
 
 

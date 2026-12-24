@@ -44,6 +44,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 
 from .files import ContentsUnavailable
+from .unread import unanswered
 
 TAG = 0x80000013
 STORE = "System Volume Information/Dedup/ChunkStore"
@@ -459,7 +460,9 @@ class ChunkStore:
         their CRC-32 are left out."""
         try:
             names = list(self.fs.mft.get(f"{self.path}/Stream").listdir().keys())
-        except Exception:
+        except Exception as exc:
+            if unanswered(exc):
+                raise
             return set()
         deleted = set()
         for name in names:
@@ -469,7 +472,9 @@ class ChunkStore:
                 fh = self._open(f"{self.path}/Stream/{name}")
                 fh.seek(0)
                 data = fh.read(_DELETE_LOG_MAX + 1)
-            except DedupError:
+            except DedupError as exc:
+                if unanswered(exc):
+                    raise
                 continue
             if len(data) < 16 or len(data) > _DELETE_LOG_MAX or data[:4] != b"Dlog" \
                     or zlib.crc32(data[:12]) != struct.unpack_from("<I", data, 12)[0]:

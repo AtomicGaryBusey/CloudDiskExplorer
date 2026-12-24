@@ -28,6 +28,7 @@ import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+from ..account import NOT_READ
 from ..unread import unanswered
 from .stream import ArchiveError, Decompressed
 
@@ -183,8 +184,9 @@ class ArchiveFS:
                     close = getattr(stream, "close", None)      # an external tool's output is a temporary file:
                     if close is not None:                       # left open, one stayed for each such link read
                         close()
-            except Exception:
-                pass
+            except Exception as exc:
+                if unanswered(exc):
+                    m.info.setdefault("note", f"symlink target {NOT_READ}; opening the member reads it")
 
     # -- the listing -------------------------------------------------------------------------------------
 
