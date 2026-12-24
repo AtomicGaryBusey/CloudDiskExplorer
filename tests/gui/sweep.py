@@ -1155,7 +1155,7 @@ class Sweep:
             self.record("accessibility", f"a {scheme} contrast theme shows how far a job is", n >= 2 * w,
                         f"{n} pixels of {w:.0f} wide")
             self.shot(page, f"accessibility-contrast-job-{scheme}")
-        page.unroute(re.compile(r"/api/jobs$"))
+        page.unroute_all(behavior="wait")       # an answer on its way when its route goes is an error
 
         page.set_viewport_size({"width": 700, "height": 700})           # one pane at a time, with buttons for them
         page.wait_for_timeout(400)
