@@ -1671,6 +1671,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
+| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
 A directory whose listing fails on a remote read (after the reader's own five tries) is listed again after 5 s and
@@ -1714,7 +1715,7 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 | 2 | Size |
 | 3 | Modified time (`mtime`) |
 | 4 | Created time (`btime`) |
-| 5 | Name; ` -> TARGET` for symbolic links; `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
+| 5 | Name; ` -> TARGET` for symbolic links (` -> (its target could not be read)` on ext and XFS where it lies in a damaged part of the disk; `stat` says why); `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
 
 Names that read like something else are printed in single quotes, as a shell would need them: a
 leading space, or a trailing dot or space (`'...'`, `'. '`, `'b '`, `'file. .'`). Windows strips
@@ -6789,6 +6790,7 @@ says why. Each region gets a name:
 | Boot sector of a file system the partition table does not list | A FAT12/16/32, exFAT or NTFS boot sector (55 AA and a plausible parameter block): an earlier format of the disk, or a hidden volume. It names the `-v at:OFFSET:SIZE` label that opens it and the partitions it overlaps, and a note repeats it. For each partition it overlaps it says which came first: `earlier than partition N` when the partition starts inside one of its structures (its FATs, say) and the partition's first sector does not read as that structure, so the partition was written over it; otherwise `likely earlier`, since only the partition table speaks for the partition, and an edit of the table can change that. The JSON's `file systems not listed` rows carry it as `later`: `{"partition", "earlier": true or null, "evidence"}`. What its fields place is named after it: a FAT32's FSInfo, boot code and backup boot sectors, the FATs (FAT12/16: and the root directory), exFAT's boot and backup boot regions and FAT, NTFS's backup boot sector. A backup whose main boot sector is gone is told by its hidden-sectors field (its volume's place on the disk); one of a listed volume, past its end, means the partition is smaller than its file system. On CFReDS's Data Leakage rm#2, a FAT32 over the whole stick at 16384, under the partition made later at 64 KiB (`earlier than partition 0`: the partition starts inside its FATs): its root directory was in that partition, so little of it remains |
 | Fill (still unexplained) | Sectors each holding one short byte pattern repeated (1 to 16 bytes), as fill and wipe tools write: `unexplained: each sector one short byte pattern repeated`, or `unexplained: FF bytes repeated` (erased flash, or a wipe). Different patterns are named alike, so a run filled in turn is one region (rm#2's 1 MiB at 2002255872 alternates `cc 33` and `c3` sectors). They stay findings, flagged and extracted with the rest: up to 16 bytes a sector can still carry data, and which tool wrote one is not known. `fill_pattern` gives the first sector's repeated unit (`cc 33`) and, where it is one, the single-byte pass of Gutmann's method that writes the same bytes (`same_bytes_as`): the same bytes, not an attribution, since one byte repeated is a common fill. A pattern on no such pass is said to match none. It also gives every sector's: `by_sector` (each repeated unit, how many sectors, the first one's offset), `other_units_sectors` (of units past the first 16), `runs` (the first 16 runs of one unit, in order) and `runs_total`; the text output says the same in a line under the region |
 | Written, all zeros | Written but empty |
+| `not readable: REASON` | A part of the image that cannot be read (see [Parts of the image that cannot be read](#parts-of-the-image-that-cannot-be-read)), marked `!`: what it holds is not known. It is counted neither as written nor as zeros, and is not extracted |
 | **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
 
 A region that lies in a FAT or exFAT file system found outside the partition table (a reformatted disk's earlier
@@ -6796,6 +6798,13 @@ one) has `placed`: that file system's offset, the region's bytes within its `-v 
 (reserved sectors, FATs, root directory, clusters N to M, or past its last cluster). It is by that boot sector's
 fields, so it assumes they describe what was there, and does not show whether the bytes are that file system's or
 were written over it since.
+
+Where part of the space cannot be read, the rest is checked, and the report says how many bytes were not read (`not
+readable`, and `not readable in a volume` for a volume's first sector or sector 0, by which a backup boot sector or the
+partition table is known). Data next to such a row may be `unexplained` only because the start of its structure was
+lost. Past the first MiB of one damaged area, three sectors of each further MiB are tried; when none can be read, the
+whole MiB counts as not readable. Of a split set read only to its missing part, `incomplete` says which part is missing:
+the disk goes on past what was checked.
 
 A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
 runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures

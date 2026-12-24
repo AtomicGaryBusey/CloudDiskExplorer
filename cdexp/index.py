@@ -123,7 +123,9 @@ EROFS_READER = "1"
 FOLDER_READER = "1"
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
-RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf", *FOLDER_READ)   # readers whose entries' notes are indexed (`recovery_note`)
+# readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
+RECOVERY_NOTE_FS = ("jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
+LINK_UNREAD = "its link target could not be read"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
 DIR_RETRY_WAITS = (5, 20)          # seconds before listing a directory again after a remote read failed
@@ -719,15 +721,10 @@ def _mft_prefetch_ranges(volume: Volume, fs, mft) -> list[tuple[int, int]]:
 
 
 def _remote_failure(exc: BaseException) -> bool:
-    """Whether a failure came from reading a remote source (a RemoteError, here or as a cause): worth another try."""
-    from .blob import RemoteError
+    """Whether a failure came from a source that did not answer, here or as a cause: worth another try."""
+    from .unread import unanswered
 
-    seen = 0
-    while exc is not None and seen < 16:
-        if isinstance(exc, (RemoteError, TimeoutError)):
-            return True
-        exc, seen = exc.__cause__ or exc.__context__, seen + 1
-    return False
+    return unanswered(exc) is not None
 
 
 def retry_remote(read, on_retry=None):
@@ -1740,6 +1737,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
     count, errors, loops = 0, 0, 0
     inodes_unread, first_unread = 0, None
+    links_unread = bounded.Capped(MAX_UNREADABLE_KEPT)
     clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
@@ -1765,12 +1763,18 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             name = clean(escape_lone_surrogates(name))
             child_path, parent_path = clean.place(path, name)
             kind = unreadable.kind(child_path, lambda: kind_of(child))
-            link = None
+            link = link_unread = None
             if kind == "symlink":
                 try:
-                    link = _bytes_shown(child.link) if by_inode else child.link    # as the name it leads to is
-                except Exception:
-                    pass
+                    link = retry_remote(lambda: child.link, lambda exc, wait: log(
+                        f"  reading {child_path}'s target failed on a remote read ({exc}); trying again in {wait} s"))
+                    if by_inode:                    # as the name it leads to is
+                        link = _bytes_shown(link)
+                except Exception as exc:            # damage: the entry stays, and says what it lacks
+                    if _remote_failure(exc):
+                        raise
+                    link_unread = f"{LINK_UNREAD} ({str(exc)[:200] or type(exc).__name__})"
+                    links_unread.add(f"{child_path}: {link_unread}")
             deleted = getattr(child, "cdexp_deleted", False)     # FAT entries fatdeleted.py found
             extra = child.extra() if deleted else None
             if deleted:
@@ -1793,7 +1797,10 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                 _time(child, "ctime") if not _is_fat(child) else None, _time(child, "atime"),
                 None, None, link,
                 *((None, None, None, json.dumps(extra)) if deleted else
-                  (None, unix[0], None, json.dumps({"uid": unix[1], "gid": unix[2]})) if unix else ()),
+                  (None, unix[0] if unix else None, None,
+                   json.dumps({**({"uid": unix[1], "gid": unix[2]} if unix else {}),
+                               **({"recovery_note": link_unread} if link_unread else {})}))
+                  if unix or link_unread else ()),
             ))
             count += 1
             if kind == "dir":
@@ -1827,8 +1834,13 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     if inodes_unread:
         log(f"warning: the inodes of {inodes_unread} entries could not be read (damage, or changes that are only in the "
             f"file system's log): they are listed by name, with no size, times or contents (e.g. {first_unread})")
-    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops,
-                                                "unreadable_inodes": inodes_unread}))
+    info = {"names": count, "directory_loops": loops, "unreadable_inodes": inodes_unread}
+    if len(links_unread):
+        log(f"warning: the targets of {len(links_unread) + links_unread.dropped} symbolic links could not be read; "
+            f"each is listed, with a note (e.g. {links_unread.items[0]})")
+        info["problems"] = json.dumps(links_unread.items + ([f"and {links_unread.dropped} more links, their "
+                                                             "targets not read"] if links_unread.dropped else []))
+    return unreadable.report(clean.report(log, info))
 
 
 def _bytes_shown(text: str) -> str:

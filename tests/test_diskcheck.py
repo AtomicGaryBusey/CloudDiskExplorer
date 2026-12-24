@@ -373,3 +373,21 @@ def test_a_last_sector_of_one_byte_is_no_fill(env, tmp_path, capsys):
             fh.write(b"\xff" * 512)
         regions = {r["offset"]: r for r in _report(["check-disk", str(disk)])["regions"]}
     assert regions[64 * 512]["fill_pattern"]["by_sector"][0]["unit"] == "ff"
+
+
+def test_every_field_of_a_row_is_a_column(env, tmp_path):
+    """`fill_pattern` was in the rows of a job's result and not in its columns: the GUI's table left it out, and a
+    client that goes by the columns never saw it."""
+    from types import SimpleNamespace
+
+    from cdexp import disk as disk_mod, ops
+
+    path = _copy("luks-detached.img.gz", tmp_path)
+    with open(path, "r+b") as fh:
+        fh.seek(64 * 512)
+        fh.write(b"\xcc\x33" * 256)
+    with disk_mod.open_source(str(path)) as source:
+        result = ops.run_check_disk(source, SimpleNamespace(extract=None, extract_all=False), lambda _: None)
+        rows = list(result.rows)
+    assert any(row["fill_pattern"] for row in rows)
+    assert {key for row in rows for key in row} == {key for key, _ in result.columns}
