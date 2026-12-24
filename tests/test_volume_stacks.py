@@ -1,8 +1,8 @@
 """Volumes inside volumes, and what the volume layers meet of the rest of cdexp: a journal replayed in memory
 (LABEL@replayed) inside LVM, md RAID and LUKS, and an archive left over the start of a member.
 
-The file systems are the kernel's own (kernel-ext4-cut and kernel-xfs-cut, cut off while mounted). The containers are made here, by
-their formats; the volume layers themselves are compared with Linux's in tests/linuxvm/volumes.py."""
+The file systems are the kernel's own (kernel-ext4-cut and kernel-xfs-cut, cut off while mounted). The containers are
+made here, by their formats; the volume layers themselves are compared with Linux's in tests/linuxvm/volumes.py."""
 
 import gzip
 import hashlib
@@ -75,9 +75,6 @@ def raid1(content: bytes, start: int = 1 << 20) -> bytes:
     return bytes(4096) + bytes(sb) + bytes(start - 8192) + content
 
 
-
-
-
 def seen_in(volume) -> dict:
     """Everything the file system shows: path, size, SHA-256 of each file."""
     out = {}
@@ -108,7 +105,7 @@ def plain(request):
     detect_into(base)
     view = view_of(base)
     listed = seen_in(view)
-    assert listed != seen_in(base) and len(listed) > 5
+    assert listed != seen_in(base) and len(listed) >= 5      # the kernel lists as many
     return data, digest(view.fh), listed, view.description.removeprefix("volume 0, ")
 
 

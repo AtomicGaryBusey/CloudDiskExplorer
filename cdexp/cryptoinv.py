@@ -660,7 +660,8 @@ def disk_encryption(inv: Inventory, disk_obj) -> None:
         where = f"volume {vol.label}"
         raw = diskmod.SubFile(disk_obj, vol.place, vol.size) if vol.place is not None else vol.fh
         try:
-            encryption = vol.encryption or diskmod.encryption_left(raw) if not vol.fs_type else vol.encryption   # volumes() leaves it to the unlock
+            # volumes() leaves it to the unlock
+            encryption = vol.encryption or (None if vol.fs_type else diskmod.encryption_left(raw))
             if encryption == "luks":
                 _luks(inv, where, raw)
             elif encryption == "bitlocker":

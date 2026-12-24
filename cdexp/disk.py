@@ -1636,9 +1636,11 @@ def check_luks_header(fh) -> None:
     from dissect.fve.luks.luks import find_luks_headers
 
     from .luksfix import good_header
+    from .unread import soft
 
-    fh.seek(0)
-    if fh.read(8) == b"LUKS\xba\xbe\0\1":      # LUKS1: whatever lies where a second LUKS2 header would
+    start = soft(fh)                # the first header can lie in a damaged part: then the second one is used
+    start.seek(0)
+    if start.read(8) == b"LUKS\xba\xbe\0\1":      # LUKS1: whatever lies where a second LUKS2 header would
         fh.seek(0)
         return
     if good_header(fh) is not None:     # the copy that is used, its size among what was checked
