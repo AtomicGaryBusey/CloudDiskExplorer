@@ -205,12 +205,21 @@ def test_a_crafted_luks_header_is_refused_before_its_sizes_are_used(luks_image, 
     from cdexp.disk import check_luks_header, open_source
 
     data = bytearray(luks_image.read_bytes())
-    data[8:16] = data[16384 + 8:16384 + 16] = bytes(8)      # both headers' sizes
     image = tmp_path / "size-0.img"
-    image.write_bytes(data)
-    inv = cryptoinv.Inventory(None)
-    cryptoinv.disk_encryption(inv, open_source(str(image)))
-    assert [row["note"] for row in inv.rows] == ["its encryption header not read: UnlockError"]
+
+    def rows():
+        image.write_bytes(data)
+        inv = cryptoinv.Inventory(None)
+        cryptoinv.disk_encryption(inv, open_source(str(image)))
+        return inv.rows
+
+    whole = rows()
+    data[8:16] = bytes(8)                       # the first header's size
+    by_second, *more = rows()                      # the second one is whole, and is used, as cryptsetup does
+    assert "read by the second" in by_second.pop("note")
+    assert [by_second, *more] == [{key: value for key, value in whole[0].items() if key != "note"}, *whole[1:]]
+    data[16384 + 8:16384 + 16] = bytes(8)       # and the second's
+    assert [row["note"] for row in rows()] == ["its encryption header not read: UnlockError"]
 
     def decoy(data):                            # one that is not whole, before the one that is
         data[32768:49152] = data[16384:32768]

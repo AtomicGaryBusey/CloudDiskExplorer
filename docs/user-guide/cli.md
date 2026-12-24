@@ -340,7 +340,8 @@ one.
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. |
 | `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |
 | `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
-| `LABEL:md` | The Linux MD RAID1 array partition `LABEL` is a member of, read from that member alone. |
+| `LABEL:md` | The Linux MD RAID1 array partition `LABEL` is a member of, read from that member alone. The description says when this member was last written: one that dropped out of the mirror holds old data, and only the others tell. |
+| `LABEL:md:N`, `LABEL:md:lvm:VG/LV` | A partition or an LVM volume inside that array. |
 | `LABEL:ldmN` | A Windows dynamic volume readable from the dynamic disk alone (simple; spanned or striped wholly on it; one side of a mirror). `N` is its place among the disk group's volumes by name; the description gives its name. The dynamic disk's own partition (`LABEL`, MBR type 0x42 or GPT's LDM data partition) is still probed: a file system found where it begins is listed, flagged as possibly only the first part of a spanned, striped or RAID-5 volume. Volumes that need other disks are named in `info`: open them with `ldm:DISK1+DISK2[#VOLUME]`; for a mirror with both disks given, `#VOLUME:N` reads side N (by default the first, and the description says which side was read). |
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
 | `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
@@ -540,18 +541,46 @@ treated as LUKS if a volume of at most 2 GiB on the same disk (ext or FAT) conta
 `/luks/osluksheader`. `info` shows such a volume as `luks, header LABEL:/luks/osluksheader`. ADE
 **data disks** use ordinary LUKS volumes with the header in place.
 
-A LUKS2 volume has two copies of its header. Where the first is written over or cleared, and there is no file system on the
-volume, Cloud Disk Explorer looks for the second (16 KiB to 4 MiB from the volume's start), whose place, size and checksum have to
-be right. The volume is then `luks`, its description says by which header it is known, and `unlock` opens it as usual, if the
-key slots after the headers are still there. A volume formatted since is listed as the file system it holds now.
+A logical volume in one piece gets an absolute disk offset, so the metadata prefetch described in
+[The index](#the-index) works for it. The others are read without the prefetch: striped ones, those in several
+segments, thin volumes and their snapshots, classic snapshots, mirrors, RAID volumes (every type `lvcreate` makes), and
+volumes behind a cache or a write cache, whose newer blocks are read from it. Each is read as Linux would read it; what
+that needs saying of (an image of a RAID that is stale and left out, a volume caught in a `pvmove`) is in its
+description. So is what Linux itself would not use: a thin pool that is not at the group's transaction, metadata that
+contradicts itself, a disk that the group has as missing. A volume that cannot be read (VDO, a snapshot whose store ran
+out, a RAID stopped halfway through a reshape, a physical volume that is not on this disk) is listed with the reason. In
+one with an `error` segment (what `vgreduce --removemissing` leaves of a lost disk) only the reads of that part fail.
+
+A volume group on several disks or partitions is opened by naming them, in any order: `vg:DISK1+DISK2#VG/LV`. The
+newest metadata on any of them counts, as in Linux: a disk that was away while the group was changed holds an old copy.
+Where two disks have different metadata with the same number, each was changed without the other: `vg:` refuses to choose,
+and says which disks disagree.
+Two different groups can have the same name (two installations, a system made anew on another disk): then the name is
+refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`. Without `#VG/LV` the only volume that
+opens is taken, and those that did not are named.
+
+A LUKS2 volume has two copies of its header. Where the first is written over, cleared or cannot be read, and there is no
+file system on the volume, Cloud Disk Explorer looks for the second (16 KiB to 4 MiB from the volume's start), whose place,
+size and checksum have to be right. The volume is then `luks`, its description says by which header it is known, and
+`unlock` opens it as usual, if the key slots after the headers are still there. A volume formatted since is listed as the
+file system it holds now. Where something else cdexp knows is there (a swap area, a physical volume of LVM, a RAID member,
+the mark of a file system too damaged to open), the volume is not taken for LUKS, as `cryptsetup` does not either, and its
+description says that a second header is there.
 
 Where both headers are there and one is damaged, `unlock` goes by the one that is whole and says so. Where both are whole, it goes by
 the newer, as Linux's `cryptsetup` does. `crypto-inventory` reads by the same header and has the same note.
 
-LVM support covers volume groups on a single physical volume. A linear logical volume in one
-segment gets an absolute disk offset, so the metadata prefetch described in
-[The index](#the-index) works for it. Other layouts (striped, several segments, several physical
-volumes) are read through `dissect.volume` without the prefetch.
+LVM inside LUKS, which the installers of Debian, Ubuntu and Fedora make of an encrypted disk, is opened the same way once
+the LUKS volume's key is saved: `cdexp unlock DISK -v 2 ...`, then `vg:DISK#VG/LV`. `unlock`, and `info` from then on,
+name each volume of the group as it is opened.
+
+LVM on a RAID array is opened through a saved name of the array: `cdexp add arr md:DISK1+DISK2`, then `vg:arr#VG/LV`.
+`cdexp info md:DISK1+DISK2` lists the group's volumes too, each opened with `-v lvm:VG/LV`.
+
+A whole disk that is a member of a Linux RAID (metadata 0.90 or 1.0, which is at the disk's end) can begin with the
+array's partition table, which looks like the disk's own. `info` then says on the first partition that the disk is a
+member and what the partitions are worth: in a mirror they hold what this disk last held, in the other levels only a
+part of their data, and the array is opened with `md:DISK1+DISK2+...`.
 
 #### Volume Shadow Copies
 
@@ -1397,12 +1426,12 @@ cdexp doctor [--format text|json]
 | Area | What it checks |
 |---|---|
 | `python` | The version (3.12.12 or later, or 3.13.6 or later, is better: their `tarfile` ends a damaged header's listing), the OpenSSL it was built with, and how fast it hashes (SHA-256 over 32 MiB). Under 250 MB/s is a warning: every hash, unlock and export check takes longer. On Windows ARM64 it says to use python.org's ARM64 build (uv's hashes 3.4 to 3.8 times slower there) |
-| `libraries` | Every library cdexp requires, from its installed metadata: one line when all are there |
+| `libraries` | Every library cdexp requires, from its installed metadata, and that it is no older than the release cdexp needs: one line when all are there. With `dissect.volume` before 3.18, `md:`, `vg:` and LVM's RAID volumes are refused, and with `dissect.fve` before 4.6 LUKS is: they would be read wrong. pip keeps to these limits; `--no-deps`, a later downgrade or a distribution's package can go below them |
 | `extras` | Each optional extra, and what is lost without it (`aws`, its `aws login` part, `apple`, its LZFSE part, `yara`, `mail`, `zstd`, `gzip`, `postgres`). On Python 3.14 or later `zstd` is the standard library's own decoder, never missing. On Windows ARM64 the four with no build there say "not on this platform" |
 | `programs` | bsdtar, 7-Zip (`7zz` or `7z`, NanaZip on Windows), unrar, PhotoRec, git, the cloud CLIs (`az`, `aws`, `gcloud`) and OpenZFS's dRAID maps (or `CDEXP_ZFS_DRAID_MAPS`): where each is, the version it reports, what cdexp uses it for, and the versions the test runs used ("tested with": not a minimum, as no older version is known to fail) |
 | `folders` | The cache and configuration folders, the space free under the cache (a warning under 30 GiB), and on Windows whether their volume keeps access lists (FAT and exFAT do not: nothing private is saved there) |
 
-Exit status 1 when a required library is missing (cdexp cannot work as installed); a missing extra or program is not
+Exit status 1 when a required library is missing or too old (cdexp cannot work as installed); a missing extra or program is not
 an error. `--format json` gives every finding (`area`, `item`, `status`: `ok`, `missing`, `warning` or `not on this
 platform`, `found`, `means`) and `cannot_work`.
 

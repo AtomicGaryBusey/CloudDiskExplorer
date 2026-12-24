@@ -665,7 +665,8 @@ def disk_encryption(inv: Inventory, disk_obj) -> None:
         raw = diskmod.SubFile(disk_obj, vol.place, vol.size) if vol.place is not None else vol.fh
         try:
             with answered():
-                encryption = vol.encryption or diskmod.encryption_left(raw) if not vol.fs_type else vol.encryption   # volumes() leaves it to the unlock
+                # volumes() leaves it to the unlock
+                encryption = vol.encryption or (None if vol.fs_type else diskmod.encryption_left(raw))
                 if encryption == "luks":
                     _luks(inv, where, raw)
                 elif encryption == "bitlocker":
@@ -688,6 +689,12 @@ def _aes_note(bits: int | None) -> str | None:
 def _luks(inv: Inventory, where: str, raw) -> None:
     from .disk import open_luks
 
+    from . import needs
+
+    problem = needs.too_old("dissect.fve")
+    if problem:
+        inv.add(where, "volume-encryption", "LUKS", cls="unknown", note=f"its encryption header not read: {problem}")
+        return
     luks = open_luks(raw)           # its sizes checked: they are read lengths, and a crafted one reads the whole volume
     if luks.cipher_name:                                # LUKS1: the header's cipher, mode and key size
         cipher = f"{luks.cipher_name}-{luks.cipher_mode}"

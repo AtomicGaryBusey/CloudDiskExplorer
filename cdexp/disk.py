@@ -569,61 +569,65 @@ def _lvm_volumes(pv_fh, pv_offset: int):
     every LV is surfaced, and `note` explains what it is: a user volume carries None; a thin/cache pool's own
     backing LV is labelled (identified ONLY by a thin-pool/cache-pool segment naming it — never a stray `pool`/
     `data` field on an ordinary segment, which an attacker could add to point at a victim LV); any other non-visible
-    LV is labelled "hidden LV"; an LV dissect cannot open (a thin-pool container) is listed with fh None and why.
+    LV is labelled "hidden LV"; an LV that cannot be read (a thin-pool container, a type cdexp does not read) is
+    listed with fh None and why. So is a physical volume whose metadata cannot be read, or that has none.
 
-    A linear LV in one segment on this PV is contiguous on disk, so it gets an absolute offset and the prefetch
-    planners can work on it. Anything else (striped, multi-segment, multi-PV, thin) is read through dissect's stream.
+    An LV in one piece on this PV gets an absolute offset, and the prefetch planners can work on it. Anything else
+    (striped, multi-segment, multi-PV, thin, RAID, a snapshot) is read through `lvmread`'s streams.
     """
-    from dissect.volume.lvm import LVM2
+    from .lvmread import LvmError, Pv, _kind, groups_of
 
-    pv_fh.seek(0)
-    vg = LVM2([pv_fh]).volume_group
-    sector = 512
-    pvs = vg.physical_volumes
+    try:
+        pv = Pv(pv_fh)
+    except LvmError:
+        return                              # no LVM label
+    groups, alone = groups_of([pv])
+    if alone:
+        yield f"lvm:{pv.id}", None, 0, None, pv.alone
+        return
+    vg, = groups
     # Pool-backing claims, taken ONLY from a thin-pool/cache-pool segment that names an LV (never a stray
     # `pool`/`data` field on an ordinary segment). Each is (role, pool_lv_name) so _lvm_lv_note can check the LV is
     # named exactly as that pool names its backing, and can see a double claim. Used to LABEL LVs, never to hide
     # them — a forged reference can only mislabel.
     claims = {}
-    for pool_name, lv in vg.logical_volumes.items():
-        for segment in lv.segments:
-            kind = getattr(segment, "type", None)
+    for pool_name in vg.lvs:
+        for segment in vg.segments(pool_name, quiet=True):
+            kind = _kind(segment)
             if kind == "thin-pool":
                 pairs = (("metadata", "thin-pool metadata backing"), ("pool", "thin-pool data backing"))
             elif kind == "cache-pool":
                 pairs = (("metadata", "cache-pool metadata backing"), ("data", "cache-pool data backing"))
             else:
                 continue
-            for attr, role in pairs:
-                ref = getattr(segment, attr, None)
+            for key, role in pairs:
+                ref = segment.get(key)
                 if isinstance(ref, str):
                     claims.setdefault(ref, []).append((role, pool_name))
-    for name, lv in vg.logical_volumes.items():
-        visible = getattr(lv, "is_visible", True)
-        note = _lvm_lv_note(name, visible, claims.get(name, []))
+    for name in vg.lvs:
+        note = _lvm_lv_note(name, vg.visible(name), claims.get(name, []))
+        label = f"lvm:{vg.name}/{name}"
         try:
-            fh = lv.open()
-        except Exception as exc:
-            # An LV dissect cannot open for reading: the thin-pool container (its thin volumes and backing LVs are
-            # listed in their own right), or an LV whose extents are on a PV not fed here. List it anyway, so
-            # nothing is silently dropped, with the reason and no readable file.
-            reason = (str(exc).split(",", 1)[0] or type(exc).__name__)[:80]
+            fh, said = vg.open(name)
+            offset = vg.place(name)
+            missing = vg.cut_short()
+            if missing:
+                said.append(missing)
+        except LvmError as exc:
+            # The thin-pool container (its thin volumes and backing LVs are listed in their own right), an LV whose
+            # extents are on a PV not fed here, or one that cannot be read as Linux would. Listed anyway, so nothing
+            # is silently dropped, with the reason and no readable file.
+            reason = str(exc)
+            if "Physical volume not found" in reason:
+                reason = reason.split(",", 1)[0]
             detail = f"not independently readable ({reason})"
-            if "Physical volume not found" in str(exc):
+            if "Physical volume not found" in reason:
                 # the LV spans PVs on disks not fed here; point at the multi-PV source that gathers them
                 detail += f"; part of a multi-PV volume group — open with vg:DISK1+DISK2#{vg.name}/{name}"
-            yield f"lvm:{vg.name}/{name}", None, 0, None, f"{note}; {detail}" if note else detail
+            yield label, None, 0, None, f"{note}; {detail}" if note else detail
             continue
-        size = getattr(fh, "size", 0) or 0
-        offset = None
-        if len(lv.segments) == 1 and len(pvs) == 1:
-            segment = lv.segments[0]
-            if segment.type == "striped" and segment.stripe_count == 1 and len(segment.stripes) == 1:
-                pv_name, pv_extent = segment.stripes[0]
-                pv = pvs.get(pv_name)
-                if pv is not None:
-                    offset = pv_offset + (pv.pe_start + pv_extent * vg.extent_size) * sector
-        yield f"lvm:{vg.name}/{name}", offset, size, fh, note
+        note = "; ".join([*([note] if note else []), *said, *vg.said]) or None
+        yield label, None if offset is None else pv_offset + offset[1], fh.size, fh, note
 
 
 @answered()
@@ -1131,6 +1135,8 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             elif copies and copies.sector0 is None and copies.primary is not None:
                 result[0].description += (f" (a GPT header at byte {copies.primary.offset} fails its checks: "
                                           f"{copies.reason}; no backup GPT passes them either, so neither is used)")
+            if result:
+                result.extend(_whole_disk_lvm(result[0]))
     if table and (archive or found_trees) and (copies.backup or _leads_to_its_backup(seen, table)):
         listed = _from_gpt(seen, table)     # an archive or a disc's image written over the start of a partitioned disk
         if listed:
@@ -1183,8 +1189,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         try:
             for label, offset, size, fh, note in _lvm_volumes(vol.fh, part.offset):
                 description = "LVM logical volume" + (f" ({note})" if note else "")
-                if fh is None:   # an LV dissect cannot open (a thin-pool container): listed for transparency, empty
+                if fh is None:   # an LV that cannot be opened (a thin-pool container): listed for transparency, empty
                     fh = SubFile(vol.fh, part.offset, 0)
+                    vol.trouble = vol.trouble if "/" in label else note     # the physical volume's own line
                 first = next((v for v in result if v.label == label), None)
                 if first is not None:
                     # The same VG/LV name on two partitions (a cloned disk, two copies of one system image): each
@@ -1194,17 +1201,18 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                 lvm = Volume(label, offset, size, description, fh)
                 lvm.lvm_partition = i
                 result.append(lvm)
-        except Exception as exc:        # what most partitions give, as they are no LVM physical volume
-            if not soft(vol.fh).note(exc) and _is_lvm_pv(vol.fh):
-                said = re.sub(r" at 0x[0-9a-f]+", "", str(exc))[:200]       # an object's address: another each run
-                vol.trouble = f"LVM physical volume, its volumes not all listed: {type(exc).__name__}: {said}"
-                vol.description += f" ({vol.trouble})"
+        except Exception as exc:
+            _lvm_not_listed(vol, exc)
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
         result.extend(_apfs_volumes(vol))
         result.extend(_zfs_volumes(vol))
         result.extend(_md_volumes(vol, SubFile(disk, part.offset, part.size)))
         result.extend(_ldm_volumes(vol, _type_text(part.type), SubFile(disk, 0, disk.size)))
 
+    if listed:
+        from .mdraid import table_note
+
+        result[0].description += table_note(SubFile(disk, 0, disk.size), [vol.fh for vol in result])
     if result:
         result[0].description += said_first
     result += beside
@@ -1243,15 +1251,18 @@ def _detect_listed(vol: Volume) -> None:
         vol.description += f" ({note})"
     if vol.fs is None and not vol.tree:
         with answered():
-            second = luks_by_second_header(vol.fh)
-        if second:
+            second, known = luks_by_second_header(vol.fh), luks_left(vol.fh)
+        if known:
             vol.description += (f" (LUKS2, known by its second header at byte {second}: the first is not there, written "
-                                f"over or cleared)")
+                                f"over or cleared, or cannot be read)")
+        elif second:
+            vol.description += (f" (a LUKS2 volume's second header is whole at byte {second}: left from an earlier use, or "
+                                "this was written over the start of that volume)")
     if getattr(vol.fh, "cdexp_also_udf", False) and "optical image" not in vol.description:
         from .archive.start import CANNOT_TELL
 
         vol.description += f" (UDF's structures are here too, and are not listed: {CANNOT_TELL})"
-    if vol.trouble and vol.trouble != note and vol.fs is not None:
+    if vol.trouble and vol.trouble != note and vol.fs is not None and f"({vol.trouble})" not in vol.description:
         vol.description += f" ({vol.trouble})"
 
 
@@ -1292,26 +1303,70 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
 
 
 @answered()
+def _whole_disk_lvm(whole: "Volume") -> list:
+    """The LVM volumes of a physical volume with no partition table: a whole disk, an opened array or volume."""
+    out = []
+    try:
+        for label, offset, size, fh, note in _lvm_volumes(whole.fh, 0):
+            if fh is None and "/" not in label:         # the physical volume's own line
+                whole.trouble = note
+            out.append(Volume(label, offset, size, "LVM logical volume" + (f" ({note})" if note else ""),
+                              fh or SubFile(whole.fh, 0, 0)))
+    except Exception as exc:
+        _lvm_not_listed(whole, exc)
+    finally:
+        whole.fh.seek(0)
+    return out
+
+
+def _lvm_not_listed(vol: "Volume", exc: Exception) -> None:
+    """Keeps why the LVM volumes of a physical volume are not all listed: a damaged place as every other one, anything
+    else on the volume itself. A source that did not answer is raised."""
+    if soft(vol.fh).note(exc):
+        return
+    said = re.sub(r" at 0x[0-9a-f]+", "", str(exc))[:200]               # an object's address: another each run
+    vol.trouble = ("LVM physical volume, its volumes not all listed" if _is_lvm_pv(vol.fh) else
+                   "whether it holds LVM volumes is not known") + f": {type(exc).__name__}: {said}"
+    vol.description += f" ({vol.trouble})"
+
+
+@answered()
 def _md_volumes(member: "Volume", fresh) -> list:
     """The RAID1 array a volume is a member of, read from it alone ("LABEL:md"), through a handle of its own
-    (`fresh`), so reading the array never moves the member's. Other RAID levels need their other members: the member
-    is described with how to name them (md:DISK1+DISK2...)."""
+    (`fresh`), so reading the array never moves the member's, and what lies inside the array: its partitions
+    ("LABEL:md:0") and LVM volumes ("LABEL:md:lvm:VG/LV"). Other RAID levels need their other members: the member
+    is described with how to name them (md:DISK1+DISK2...). An array inside an array is not looked for: forged
+    superblocks could name each other without end."""
     from .mdraid import is_md, raid1_view
 
     try:
-        if not is_md(member.fh):
+        if getattr(fresh.parent, "cdexp_in_array", False) or not is_md(member.fh):
             return []
         view = raid1_view(fresh)
     except Exception as exc:
+        member.description += f" (a Linux MD RAID1 member, its array not read: {exc})"
         soft(member.fh).note(exc)
         return []
     finally:
         member.fh.seek(0)
     if view is None:
         return []
-    stream, size, name = view
-    return [Volume(f"{member.label}:md", None, size,
-                   f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads it)", stream)]
+    stream, size, name, said = view
+    label = f"{member.label}:md"
+    out = [Volume(label, None, size, f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads "
+                                     f"it){''.join(f'; {what}' for what in said)}", stream)]
+    whole = SubFile(stream, 0, size)
+    whole.cdexp_in_array = True
+    try:
+        for vol in volumes(whole, detect=False):
+            if vol.offset == 0 and vol.size == size:
+                continue                    # the array as a whole, which is listed above
+            vol.label, vol.offset = f"{label}:{vol.label}", None
+            vol.description += f" (inside the array {label})"
+            out.append(vol)
+    except Exception as exc:
+        out[0].description += f" (what is inside it not listed: {exc})"
+    return out
 
 
 @answered()
@@ -1505,75 +1560,43 @@ def detect_encryption(fh) -> str | None:
     return None
 
 
-def _luks2_header(fh, at: int, magic: bytes) -> bytes | None:
-    """The LUKS2 header (its binary part and JSON) at byte `at`, when it is whole: its magic number, version, own
-    offset, size and SHA-256 (the one hash cryptsetup writes) are right. None otherwise."""
-    import hashlib
-
-    fh.seek(at)
-    head = fh.read(512)
-    if len(head) < 512 or head[:8] != magic + b"\0\2" or struct.unpack_from(">Q", head, 256)[0] != at \
-            or head[72:104].rstrip(b"\0") != b"sha256":
-        return None
-    size, = struct.unpack_from(">Q", head, 8)
-    if size not in LUKS2_HEADER_SIZES or at not in (0, size):
-        return None
-    fh.seek(at)
-    raw = fh.read(size)
-    said = raw[448:480]
-    whole = len(raw) == size and hashlib.sha256(raw[:448] + bytes(64) + raw[512:]).digest() == said
-    return raw if whole else None
-
-
-LUKS_FIRST, LUKS_SECOND = b"LUKS\xba\xbe", b"SKUL\xba\xbe"
-
-
-def luks_by_second_header(fh) -> int | None:
-    """The byte of a LUKS2 volume's second header, where its first is not there: written over, or cleared. cryptsetup
-    keeps the two alike and opens the volume by either. Asked only where no file system is found: a volume formatted
-    since can keep the old header."""
-    fh = soft(fh)
-    fh.seek(0)
-    if fh.read(6) == LUKS_FIRST:
-        return None
-    return next((size for size in sorted(LUKS2_HEADER_SIZES) if _luks2_header(fh, size, LUKS_SECOND)), None)
-
-
 def open_luks(fh):
-    """dissect's LUKS over `fh`, its header's sizes checked first. For LUKS2, by the header cryptsetup would take: of the
-    two that are whole the newer, or the one that is. `cdexp_note` on it says when the other is not whole. dissect
-    takes the first place with the second's magic number, whole or not, so it is given that one header alone."""
+    """dissect's LUKS over `fh`, its header's sizes checked first. For LUKS2, by the header cryptsetup would take
+    (luksfix.choose). `cdexp_note` on it says when the other is not whole, or neither is."""
     from dissect.fve.luks import LUKS
 
-    seen, note = soft(fh), None
-    first = _luks2_header(seen, 0, LUKS_FIRST)
-    if first:
-        chosen, second = first, _luks2_header(seen, len(first), LUKS_SECOND)
-        if second is None:
-            note = f"the second LUKS2 header, at byte {len(first)}, is not whole: read by the first"
-        elif struct.unpack_from(">Q", second, 16) > struct.unpack_from(">Q", first, 16):
-            chosen, note = second, "the first LUKS2 header is older than the second: read by the second, as cryptsetup does"
-    else:
-        chosen = next((raw for size in sorted(LUKS2_HEADER_SIZES) if (raw := _luks2_header(seen, size, LUKS_SECOND))), None)
-        if chosen:
-            seen.seek(0)
-            if seen.read(8) == LUKS_FIRST + b"\0\1":     # LUKS1 now: the header is an earlier use's
-                chosen = None
-            else:
-                note = f"the first LUKS2 header is not whole: read by the second, at byte {len(chosen)}"
-    if chosen is None:
-        check_luks_header(fh)
-        luks = LUKS(fh)
-    else:
-        luks = LUKS(io.BytesIO(bytes(len(chosen)) + LUKS_SECOND + chosen[6:]))
-        luks.fh = fh                    # the key slots and the data are read from the volume
+    from . import luksfix
+
+    luksfix.patch()
+    note = luksfix.choose(fh)[1]
+    check_luks_header(fh)
+    luks = LUKS(fh)
     luks.cdexp_note = note
     return luks
 
 
+def luks_by_second_header(fh) -> int | None:
+    """The byte of a LUKS2 volume's second header, where its first is not there: written over, cleared or not readable.
+    cryptsetup keeps the two alike and opens the volume by either. Its own place, size and checksum have to be right
+    (luksfix.py). Asked only where no file system is found: a volume formatted since can keep the old header."""
+    from .luksfix import second_copy
+
+    return second_copy(fh)
+
+
+def luks_left(fh) -> int | None:
+    """luks_by_second_header, for a volume on which no file system was found: None as well when something else is known
+    there (swap, LVM, a RAID member, a file system's mark). The header is then an earlier use's, or the volume's own under
+    what was written over its start: cryptsetup does not recover by it either ("ambiguous signatures")."""
+    from .luksfix import other_there
+
+    at = luks_by_second_header(fh)
+    return None if at is None or other_there(fh) else at
+
+
 def encryption_left(fh) -> str | None:
     """detect_encryption, for a volume on which no file system was found: by what is left of its header too."""
-    return detect_encryption(fh) or ("luks" if luks_by_second_header(fh) else None)
+    return detect_encryption(fh) or ("luks" if luks_left(fh) else None)
 
 
 class UnlockError(Exception):
@@ -1626,6 +1649,17 @@ def check_luks_header(fh) -> None:
     rest of the volume into memory, a huge one reads that much."""
     from dissect.fve.luks.luks import find_luks_headers
 
+    from .luksfix import good_header
+    from .unread import soft
+
+    start = soft(fh)                # the first header can lie in a damaged part: then the second one is used
+    start.seek(0)
+    if start.read(8) == b"LUKS\xba\xbe\0\1":      # LUKS1: whatever lies where a second LUKS2 header would
+        fh.seek(0)
+        return
+    if good_header(fh) is not None:     # the copy that is used, its size among what was checked
+        fh.seek(0)
+        return
     first, second, version = find_luks_headers(fh)
     if version != 2:
         return
@@ -1645,11 +1679,7 @@ def check_luks_header(fh) -> None:
         if sizes[0] in LUKS2_HEADER_SIZES:
             sizes.append(size_at(sizes[0]))
     elif second is not None:
-        whole = luks_by_second_header(fh)
-        if whole != second:         # dissect takes the first place with the magic number, whole or not
-            raise UnlockError(f"the second LUKS2 header at byte {second} is not whole"
-                              + (f", and the one at byte {whole} is not read while it is there" if whole else ""))
-        sizes.append(size_at(second))
+        raise UnlockError(f"the second LUKS2 header at byte {second} is not whole")     # and none after it is
     fh.seek(0)
     for size in sizes:
         if size not in LUKS2_HEADER_SIZES:
@@ -1718,8 +1748,10 @@ def unlock(vol: Volume, key: dict) -> None:
     BitLocker maps sectors one to one, so prefetch ranges computed on the plaintext still apply.
     """
     vol.fh.seek(0)
-    from . import fastcrypto
+    from . import fastcrypto, needs
 
+    if vol.encryption == "luks":
+        needs.check("dissect.fve", UnlockError)
     fastcrypto.patch()  # native AES-XTS instead of dissect's per-block Python loop
     try:
         if vol.encryption == "bitlocker":
@@ -1763,6 +1795,8 @@ def unlock(vol: Volume, key: dict) -> None:
             else:
                 stream = luks.open()
             vol.fh = stream
+            if vol.header_note:
+                vol.description += f" ({vol.header_note})"
             # LUKS maps sectors linearly after its header: plaintext offset X is ciphertext at
             # header offset + X. Shift the absolute offset so prefetch planners keep working.
             data_offset = getattr(stream, "offset", None)
@@ -1770,7 +1804,7 @@ def unlock(vol: Volume, key: dict) -> None:
             vol.offset = vol.offset + data_offset if vol.offset is not None and data_offset is not None else None
         else:
             raise UnlockError(f"volume {vol.label} is not encrypted")
-    except UnlockError:
+    except (UnlockError, RemoteError):      # a source that did not answer says nothing of the key
         raise
     except Exception as exc:
         gone = unanswered(exc)
@@ -1833,7 +1867,7 @@ def encryption_of(vol: Volume, all_vols: list[Volume], saved_key: dict | None = 
         return encryption, {}
     if saved_key and "detached_header" in saved_key:
         return "luks", {}
-    if not vol.fs_type and not vol.tree and luks_by_second_header(vol.fh) and detect_filesystem(vol.fh)[0] is None:
+    if not vol.fs_type and not vol.tree and luks_left(vol.fh) and detect_filesystem(vol.fh)[0] is None:
         return "luks", {}
     if vol.size > 2 << 30 and detect_filesystem(vol.fh)[0] is None:
         ref = find_detached_header([v for v in all_vols if v.label != vol.label])
@@ -2001,7 +2035,7 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
                 vol.encryption = "luks"
         if not vol.encryption:
             detect_into(vol)
-            if vol.fs is None and not vol.tree and luks_by_second_header(vol.fh):
+            if vol.fs is None and not vol.tree and luks_left(vol.fh):
                 vol.encryption = "luks"
         if vol.encryption and not vol.unlocked:
             if vol.label in keys:

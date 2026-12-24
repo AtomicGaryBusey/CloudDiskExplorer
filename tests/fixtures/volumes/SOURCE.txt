@@ -1,0 +1,8 @@
+Volume-layer images (*.xz, linux.json)
+======================================
+
+Made 2026-12-23 for cdexp in a throwaway VM (Linux 6.8.0, Ubuntu's kernel; LVM2, mdadm and cryptsetup of the build host) by
+tests/linuxvm/volumes.py; the case of each file's name in tests/linuxvm/volcases.py says how. Kept by
+tests/linuxvm/volfixtures.py. CASE.xz holds the member disks one after another, at the sizes in linux.json, which also
+has the size and SHA-256 of each assembled device as Linux read it. The contents are a pattern whose sectors name
+themselves and their writer. No outside data. The passphrases are invented and stand in volcases.py.
