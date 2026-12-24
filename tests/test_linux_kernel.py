@@ -774,3 +774,29 @@ def test_reiserfs_journal_is_followed_only_while_its_transactions_go_on():
 def test_erofs_times_before_1970(differences):
     """Seconds were read as unsigned: a time before 1970 came out in the year 584 billion."""
     assert of(differences("erofs"), "mtime", "ctime", "btime", "no mtime") == []
+
+
+@pytest.mark.parametrize("name", ["erofs-512-deflate", "erofs-1k-lz4", "erofs-2k-lz4"])
+def test_erofs_compressed_files_on_blocks_below_4_kib(differences, name):
+    """Logical clusters are counted in blocks, not in 4 KiB: every such file was refused."""
+    assert of(differences(name), "contents", "contents not read", "size") == []
+
+
+def test_erofs_damaged_cluster_sizes_are_refused_or_read_never_more():
+    """The map header's cluster bits changed: another size, or an error of this reader's."""
+    from cdexp.erofs import COMPRESSED_FULL, ErofsError, ErofsFS
+
+    data = bytearray(lzma.decompress((FIXTURES / "kernel-erofs-1k-lz4.img.xz").read_bytes()))
+    fs = ErofsFS(io.BytesIO(data))
+    entry = next(e for e in fs.entries() if e.name == "a")
+    ino = fs.inode(entry.ref)
+    assert ino["layout"] == COMPRESSED_FULL
+    header = -(-ino["tail_at"] // 8) * 8
+    assert fs.read_all(ino) == b"".join(b"line %07d\n" % n for n in range(180_000 // 13 + 1))[:180_000]
+    for bits in range(1, 8):
+        data[header + 7] = data[header + 7] & 0xF8 | bits
+        try:
+            got = fs.read_all(ino)
+        except ErofsError:
+            continue
+        assert len(got) == 180_000
