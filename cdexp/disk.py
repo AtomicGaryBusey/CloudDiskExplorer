@@ -1539,7 +1539,6 @@ def luks_by_second_header(fh) -> int | None:
     return next((size for size in sorted(LUKS2_HEADER_SIZES) if _luks2_header(fh, size, LUKS_SECOND)), None)
 
 
-@answered()
 def open_luks(fh):
     """dissect's LUKS over `fh`, its header's sizes checked first. For LUKS2, by the header cryptsetup would take: of the
     two that are whole the newer, or the one that is. `cdexp_note` on it says when the other is not whole. dissect
