@@ -536,6 +536,23 @@ def test_the_view_of_a_volume_at_an_offset(tmp_path, server, capsys):
     server.json("POST", "/api/disks", {"name": "at", "url": str(path)}, expect=201)
     job = server.json("POST", vol_url("at", label, "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
+    # its metadata too (it was a TypeError: the view has no offset of its own)
+    assert "ext" in _run(capsys, "volinfo", path, "-v", label).out
+    assert server.json("GET", vol_url("at", label, "metadata"))["fs_type"] == "ext"
+
+
+def test_a_view_at_an_offset_says_which_partitions_lie_over_it():
+    from types import SimpleNamespace
+
+    from cdexp import disk, volmeta
+
+    listed = [disk.Volume("1", (1 << 20) + 4096, 8192, "", None)]
+    for label in (f"at:{1 << 20}@replayed", f"at:{1 << 20}:65536@vss1", f"at:{1 << 20}"):
+        result = {"fields": {}, "notes": []}
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(disk, "volumes", lambda d, detect: listed)
+            volmeta._covered_by_partitions(SimpleNamespace(label=label, offset=None, size=65536), None, result)
+        assert result["fields"]["listed_partitions_over_it"] == [{"partition": "1", "from": 4096, "bytes": 8192}]
 
 
 def test_the_gui_says_why_there_is_no_view(tools, tmp_path, server):

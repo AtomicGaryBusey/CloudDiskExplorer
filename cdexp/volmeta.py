@@ -77,9 +77,11 @@ def _covered_by_partitions(volume, disk, result: dict) -> None:
     server's round r1221: an old FAT at:16384 gave its old free count, and how much of it the current partition had
     written over was worked out from check-disk). Written over or not is not known from this: a partition's
     place is where it may have written, not what it did."""
-    from .disk import volumes
+    from .disk import AT_LABEL, at_place, volumes
 
-    start, end = volume.offset, volume.offset + volume.size
+    # by its label: a replayed view and a shadow copy have no offset, and an unlocked LUKS volume's is past its header
+    start = int(AT_LABEL.fullmatch(at_place(volume.label))[1])
+    end = start + volume.size
     over = []
     try:
         listed = [v for v in volumes(disk, detect=False) if v.offset is not None and v.size]
