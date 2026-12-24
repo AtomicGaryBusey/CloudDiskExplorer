@@ -5,6 +5,21 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### What the disk's source did not give is said by every analysis (2026-12-24)
+
+- **Added, exit status 3:** a command that finished, but could not read something because the disk's source did not answer (a server
+  error, a lost connection, a share that went away) after every retry, ends with status 3, where it ended with 0. Its first note
+  and its last line begin with `INCOMPLETE:` and name the files. `cp` and `collect` end with 3, not 1, when that is the only reason
+  that files were not copied.
+- **Added:** `source_failures` in a GUI job, in a result's summary and in `FILE.provenance.json` (feature `source-failures`).
+- **Changed:** a run whose source is gone ends at once and keeps the rows it found, where every read after that waited out its
+  retries. It also ends after 25 files in a row that could not be read. What it would have counted is left out, never given as 0.
+- **Fixed:** an analysis that could not read what its answer rests on said that there is none. It ends with the source's error now,
+  and a column or note that could not be looked up says `not read: the disk's source did not answer`. When something else ended the
+  analysis after that, such as damage of the disk, the command's last line and `later_error` say that too.
+- **Added:** a volume whose index misses folders that the source did not give when it was built says so in every run that rests on
+  them, with the command that builds the index again. Damage of the disk itself is said as before, and changes no status.
+
 ### CSV output that ended with an error (2026-12-24)
 
 - **Fixed:** `pcap --format csv` ended with an error at the first name or HTTP row, and `persistence --format csv` at the first
