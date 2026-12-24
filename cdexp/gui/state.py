@@ -30,7 +30,7 @@ from ..ewf import EwfDisk
 from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, detect_filesystem, encryption_of, holds_note,
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
-from ..index import SCHEMA, Index, other_kind, row_factory
+from ..index import SCHEMA, Index, meta_problems, other_kind, row_factory
 from .. import seeking
 from ..winpath import sqlite_path, sqlite_uri
 
@@ -371,6 +371,12 @@ def _entry_json(row, fs_type: str | None = None) -> dict:
         "attributes": _attributes(row, fs_type),
         "reparse": _reparse(row),
     }
+    if fs_type == "archive":        # a member the archive ends inside: how much of it is there
+        from ..files import cut_short
+
+        cut = cut_short(row)
+        if cut:
+            out["cut_short"] = cut
     if fs_type in ("ext", "xfs") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
         from ..cli import _ntfs_extra
 
@@ -544,6 +550,22 @@ def index_is_complete(path: Path, label: str, offset: int | None = None, listed:
         return False
 
 
+def index_problems(path: Path) -> tuple[list[str], dict]:
+    """The problems recorded in a finished index (Index.problems), and {"journal_not_replayed": true, false or null} of
+    a volume that has that recorded, read from its file."""
+    try:
+        db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
+        try:
+            meta = dict(db.execute("SELECT key, value FROM meta WHERE key IN ('problems', 'journal_not_replayed')"))
+            journal = {"true": True, "false": False, "null": None}
+            said = meta.get("journal_not_replayed")
+            return meta_problems(meta), {"journal_not_replayed": journal[said]} if said in journal else {}
+        finally:
+            db.close()
+    except sqlite3.Error:
+        return [], {}
+
+
 def resolve_entry(index: Index, path: str, ref=None, volume=None, deleted: bool = False):
     """The entry at `path`; with `ref`, the one with that MFT segment / inode number.
 
@@ -599,7 +621,7 @@ class VolumeState:
     def open_volume(self):
         """The parsed volume (call with fs_lock held)."""
         if self.volume is None and ("@vss" in self.label or "@snap" in self.label or "@txg" in self.label
-                                    or self.label.startswith("at:")):
+                                    or self.label.endswith("@replayed") or self.label.startswith("at:")):
             from .. import cli
             from ..disk import get_volume
 
@@ -610,12 +632,12 @@ class VolumeState:
                 raise ApiError(423, f"volume {self.label} is {exc.encryption}-encrypted; unlock it with Unlock… in the "
                                     f"GUI or `cdexp unlock {self.disk_state.name} -v {exc.label} ...`", "locked") from None
             except (KeyError, UnlockError) as exc:
-                if "@vss" in self.label:
+                if "@vss" in self.label and not self.label.endswith("@replayed"):
                     raise ApiError(404, f"no shadow copy {self.label!r}", "no_volume") from None
                 if isinstance(exc, UnlockError):    # never the underlying error: it could quote key material
                     raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; unlock it again",
                                    "locked") from None
-                if self.label.startswith("at:"):   # the message says why (no such volume there, past the end)
+                if self.label.startswith("at:") or self.label.endswith("@replayed"):   # the message says why (no such volume there, past the end)
                     raise ApiError(404, str(exc).strip(chr(39)), "no_volume") from None
                 raise ApiError(404, f"cannot open {self.label!r}: {str(exc).strip(chr(39))}", "no_volume") from None
             return self.volume
@@ -646,8 +668,9 @@ class VolumeState:
                             # Never echo the underlying error: it could quote key material.
                             raise ApiError(423, f"the saved key no longer unlocks volume {self.label}; "
                                                 "unlock it again", "locked") from None
-                    vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
-                    from ..disk import apply_saved_password
+                    from ..disk import apply_saved_password, detect_into
+
+                    detect_into(vol)
 
                     apply_saved_password(vol, saved)
                     inside = getattr(vol.fh, "cdexp_encrypted", None)
@@ -684,6 +707,14 @@ class VolumeState:
 
     def is_indexed(self) -> bool:
         return self.index is not None or self._complete(self.index_path)
+
+    def index_said(self, indexed: bool | None = None) -> dict:
+        """`indexed`, and of a volume whose index has problems how many (`problem_count`) and the first of them
+        (`problems`), for the volume list; on ext and XFS also `journal_not_replayed`."""
+        indexed = self.is_indexed() if indexed is None else indexed
+        found, journal = index_problems(self.index_path) if indexed else ([], {})
+        return {"indexed": indexed} | journal | ({"problem_count": len(found), "problems": [
+            scrub(problem) for problem in found[:cli.MAX_PROBLEMS_SHOWN]]} if found else {})
 
     def require_index(self) -> SharedIndex:
         index = self.get_index()
@@ -1193,12 +1224,13 @@ class DiskState:
                 state = states[v["label"]]
                 offset = v.get("offset") if isinstance(v.get("offset"), int) else None
                 try:
-                    v["indexed"] = state.index is not None or index_is_complete(state.index_path, v["label"], offset, v)
+                    v |= state.index_said(state.index is not None
+                                          or index_is_complete(state.index_path, v["label"], offset, v))
                 except Exception:
                     pass                # unknown: left out, as the MCP server takes it
             return layout
         layout = self._detected()
-        layout["volumes"] = [dict(v, indexed=self.volume(v["label"]).is_indexed())
+        layout["volumes"] = [dict(v, **self.volume(v["label"]).index_said())
                              for v in layout["volumes"]]
         return layout
 
@@ -1263,7 +1295,8 @@ class DiskState:
                          "description": description, "offset": vol.offset,
                          "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
                          "locked": locked})
-        vols += self._shadow_volumes(view, vols, keys)
+        replayed = self._replayed_volumes(view, vols, keys)
+        vols += self._shadow_volumes(view, vols, keys) + replayed
         vols += self._apfs_snapshots(listed, vols)
         return vols
 
@@ -1287,6 +1320,35 @@ class DiskState:
                 for oldest in list(self._at)[:-MAX_PLACES_KEPT]:        # each is a client's to name
                     del self._at[oldest]
             return self._at[place]
+
+    def _replayed_volumes(self, view, vols: list, keys: dict) -> list:
+        """The volumes whose journal holds what is not in place, as extra volumes LABEL@replayed; where Linux would not
+        replay it, or cdexp does not, the volume's own row says why (`not_replayed`). A source that does not answer
+        fails the layout: a list without the view would say that there is none."""
+        from .. import replayed
+        from ..disk import get_volume
+
+        extra = []
+        for info in vols:
+            if info["fs_type"] not in replayed.MADE_OF or info.get("locked"):
+                continue
+            try:
+                volume, why = replayed.offered(get_volume(view, info["label"], keys=keys))
+            except (KeyError, UnlockError):
+                continue
+            if why:
+                info["not_replayed"] = scrub(why)
+            if volume is not None:
+                replay = volume.replay
+                extra.append({"label": volume.label, "size": info["size"], "fs_type": volume.fs_type,
+                              "description": scrub(volume.description), "offset": None, "encryption": None,
+                              "key_saved": False, "locked": False,
+                              "replayed": {"of": info["label"], "note": scrub(replay.note),
+                                           "transactions": replay.transactions, "blocks": replay.blocks,
+                                           "different_in_place": replay.differs,
+                                           "fast_commits_left_out": replay.fast_commits,
+                                           "orphans_not_finished": len(replay.orphans)}})
+        return extra
 
     def _shadow_volumes(self, view, vols: list, keys: dict) -> list:
         """Volume Shadow Copies of readable NTFS volumes, as extra volumes LABEL@vssN."""

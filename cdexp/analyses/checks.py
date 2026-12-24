@@ -6,7 +6,7 @@ from .. import cli
 from pathlib import Path
 import json
 import time
-from ..ops import (APFS_ADDED_SLACK_NS, ARCHIVE_COLUMNS, CHECK_BATCH, FINDING_COLUMNS, MAX_FOLDER_ARCHIVES, MAX_FOLDER_FILES, MAX_IMAGE_HASHES, PROGRESS_SECONDS, Result, _cell, _csv_line, _directories_under, _require_ntfs, place_findings, split_also)
+from ..ops import (APFS_ADDED_SLACK_NS, ARCHIVE_COLUMNS, CHECK_BATCH, CHECK_DISK_COLUMNS, FINDING_COLUMNS, MAX_FOLDER_ARCHIVES, MAX_FOLDER_FILES, MAX_IMAGE_HASHES, PROGRESS_SECONDS, Result, _cell, _csv_line, _directories_under, _require_ntfs, place_findings, split_also)
 
 
 def run_check_archive(session, opts, log) -> Result:
@@ -243,6 +243,8 @@ def run_check_volume(session, opts, log) -> Result:
                          "detail": f"the backup boot sector ({boot['where']}, byte {boot['offset']}) differs from "
                                    f"the boot sector in: {', '.join(boot['regions'])}. One of them was changed "
                                    f"after formatting (bootkits and wipers change the boot sector)"})
+    elif "said" in boot:
+        findings.append({"check": "boot", "severity": "inconsistent", "detail": boot["said"]})
     elif boot["status"] == "no size":
         findings.append({"check": "boot", "severity": "inconsistent",
                          "detail": f"the boot sector gives {boot['total']} sectors of {boot['sector']} bytes: its "
@@ -278,8 +280,10 @@ def run_check_volume(session, opts, log) -> Result:
         findings.append({"check": "unowned", "severity": "inconsistent",
                          "detail": f"$Bitmap marks {sum(c for _, c in unowned)} cluster(s) in use that no file owns, in "
                                    f"{len(unowned)} run(s) (LCN " + ", ".join(f"{a}+{c}" for a, c in unowned[:10])
-                                   + "). NTFS never leaves clusters like that (0 on four Windows volumes): data may "
-                                     "be hidden there. Export them with --extract-unowned"})
+                                   + (f"). {alloc.damaged} MFT record(s) are damaged: the files they were of may own "
+                                      f"these" if alloc.damaged else
+                                      "). NTFS never leaves clusters like that (0 on four Windows volumes): data may "
+                                      "be hidden there") + ". Export them with --extract-unowned"})
     for segment, stream, real, allocated in alloc.over:
         extra = (allocated - (real + volume.fs.cluster_size - 1) // volume.fs.cluster_size * volume.fs.cluster_size)
         findings.append({"check": "overalloc", "severity": "note", "path": paths.get(segment, f"@{segment}")
@@ -325,7 +329,9 @@ def run_check_volume(session, opts, log) -> Result:
                 "boot": boot["status"] + (f" ({boot['where']})" if "where" in boot else ""),
                 "badclus": f"{sum(c for _, c in bad)} bad cluster(s)",
                 "dirdata": f"{len(hidden_dirs)} directories with an unnamed $DATA attribute",
-                "allocation": f"{alloc.records} records; {sum(c for _, c in unowned)} used cluster(s) no file owns; "
+                "allocation": f"{alloc.records} records; " + (f"{alloc.damaged} damaged; " if alloc.damaged else "") +
+                              ("too many reads of $MFT failed, and some of these were not looked at; " if alloc.given_up else "") +
+                              f"{sum(c for _, c in unowned)} used cluster(s) no file owns; "
                               f"{len(alloc.over)} stream(s) allocated whole clusters beyond their size; $Boot "
                               f"{alloc.boot_allocated} bytes; cluster size {volume.fs.cluster_size} "
                               f"({'default' if volume.fs.cluster_size == expected else 'not the default'})",
@@ -1067,8 +1073,10 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
 
     log("surveying the space outside the partitions")
     report = diskcheck.survey(disk)
-    rows = [{"offset": r.start, "length": r.end - r.start, "nonzero": r.nonzero, "what": r.kind,
-             "first_bytes": r.head[:16].hex(), "finding": diskcheck.unexplained_kind(r.kind) and r.nonzero > 0,
+    rows = [{"offset": r.start, "length": r.end - r.start,
+             "nonzero": None if diskcheck.unreadable_kind(r.kind) else r.nonzero, "what": r.kind,
+             "first_bytes": r.head[:16].hex(),
+             "finding": diskcheck.unreadable_kind(r.kind) or diskcheck.unexplained_kind(r.kind) and r.nonzero > 0,
              "fill_pattern": {**(diskcheck.fill_pattern(r.head) or {}), **r.fill.said()} if r.fill else None}
             for r in report["regions"]]
     for row in rows:
@@ -1110,16 +1118,26 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
                # the regions' rows only: the mirror and parity rows after them are ranges inside the space's volumes,
                # and were counted as written outside partitions too (the engineering review's D-722)
                "written outside partitions": sum(r["length"] for r in rows[:len(report["regions"])]
-                                                 if r["what"] != "written, all zeros"),
+                                                 if r["what"] != "written, all zeros"
+                                                 and not diskcheck.unreadable_kind(r["what"])),
                "unexplained": f"{len(report['unexplained'])} region(s), "
                               f"{sum(r.end - r.start for r in report['unexplained'])} bytes",
                "file systems not listed": report["file_systems"], "extracted": extracted}
+    unread = sum(r.end - r.start for r in report["unreadable"])
     # the rest of the space outside partitions, said, not left to be inferred (the MCP server's round r1218: on rm#2
     # the ~2.9 GB beside the 1 MiB found was taken to be zeros by a search of its own)
     if isinstance(report["unpartitioned"], int):
-        rest = max(0, report["unpartitioned"] - summary["written outside partitions"])
+        rest = max(0, report["unpartitioned"] - summary["written outside partitions"] - unread)
         summary["outside partitions, the rest"] = (f"{rest} bytes read as zeros (or were never written)" if rest
                                                    else "none: every byte outside partitions is in a region above")
+    incomplete = getattr(disk, "cdexp_incomplete", None)
+    if incomplete:                      # a split set read to its missing part: the disk is longer than was looked at
+        summary["incomplete"] = incomplete
+    if unread:
+        summary["not readable"] = (f"{len(report['unreadable'])} region(s), {unread} bytes outside partitions: what "
+                                   f"they hold is not known")
+    if report["inside"]:
+        summary["not readable in a volume"] = report["inside"]
     if mirror is not None:
         summary["mirror copies"] = (f"{len(mirror)} range(s) differ, {sum(n for _, n in mirror)} bytes" if mirror
                                     else f"all {disk.copies} copies agree")
@@ -1162,7 +1180,7 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     def as_text(rows, summary):
         rows = list(rows)
         for key in ("partitions", "gpt", "written ranges from", "unpartitioned bytes", "written outside partitions",
-                    "unexplained", "mirror copies", "parity", "read without"):
+                    "unexplained", "incomplete", "not readable", "not readable in a volume", "mirror copies", "parity", "read without"):
             if key in summary:
                 yield f"{key}: {summary[key]}\n"
         for r in rows:
@@ -1182,14 +1200,20 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     def as_json(rows, summary):
         yield json.dumps({**summary, "regions": list(rows)}, indent=2) + "\n"
 
-    result = Result("check-disk", [("offset", "offset"), ("length", "length"), ("nonzero", "non-zero"),
-                                   ("what", "what"), ("first_bytes", "first bytes"), ("finding", "finding")]
+    result = Result("check-disk", CHECK_DISK_COLUMNS
                     + ([("files", "files")] if any("files" in r for r in rows) else [])
                     + ([("placed", "placed")] if any("placed" in r for r in rows) else []),
                     rows, {"txt": as_text, "json": as_json}, summary)
     if report["unexplained"]:
         result.notes.append(f"{len(report['unexplained'])} unexplained region(s) with data outside the partitions "
                             f"(marked !); export them with --extract")
+    if unread:
+        result.notes.append(f"{unread} bytes outside the partitions could not be read (the rows `not readable`, marked "
+                            f"!): what they hold is not known, and they are counted neither as written nor as zeros")
+    if report["inside"]:
+        result.notes.append(f"what was asked of the volumes themselves could not all be read: {report['inside']}. Where "
+                            f"a volume's first sector is not read, its backup boot sector is not known by it; where "
+                            f"sector 0 is not, neither is a partition table")
     if any("placed" in r for r in rows):
         result.notes.append("`placed` says where a region lies in a file system the partition table does not list, by "
                             "that file system's boot sector: it assumes the sector describes what was on the disk "

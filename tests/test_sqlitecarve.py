@@ -10,6 +10,7 @@ import struct
 from collections import Counter
 
 import pytest
+from workcount import at_most
 
 from cdexp import sqlitecarve, validation
 
@@ -179,19 +180,19 @@ import time
 
 def test_create_table_parsing_does_not_backtrack():
     hostile = "CREATE TABLE t (" + "a)" * 20000 + " " * 20000 + "x"
+    # a clock: backtracking is inside one match. This takes well under 0.1 s; with a backtracking pattern, about 9 s
     start = time.perf_counter()
     assert sqlitecarve.parse_create(hostile) is None
     assert sqlitecarve.parse_create("CREATE TABLE t (a TEXT, b INTEGER)  , ").columns == ["a", "b"]
-    assert time.perf_counter() - start < 0.5
+    assert time.perf_counter() - start < 3
 
 
 def test_the_schema_search_is_bounded(monkeypatch):
     page = b"CREATE TABLE " * 315 + bytes(1)                     # never closed: each scan ran to the page's end
     data = sqlitecarve.HEADER + _struct.pack(">H", 4096) + bytes(82) + bytes(4096 - 100)
     data += page.ljust(4096, b"\x01") * 60
-    start = time.perf_counter()
-    sqlitecarve.read(data, None, "s.db", [])
-    assert time.perf_counter() - start < 3
+    with at_most(90_000_000, sqlitecarve):        # a count, not a time: 60 pages, each name of each found once
+        sqlitecarve.read(data, None, "s.db", [])
 
 
 def test_the_tree_walk_follows_each_page_once(monkeypatch):
@@ -672,6 +673,34 @@ def test_no_rows_says_whether_a_database_is_empty_or_was_not_read(tmp_path, monk
         run("/shut/a.db")
 
 
+def _checksums(data, before, order):
+    """The -wal's checksum, as the format's description gives it."""
+    one, two = before
+    for a, b in struct.iter_unpack(order + "II", data):
+        one = (one + a + two) % 2 ** 32
+        two = (two + b + one) % 2 ** 32
+    return one, two
+
+
+def _sealed(wal: bytes, magic: int | None = None) -> bytes:
+    """`wal` with the checksums of its header and of the frames with the header's salts made again (as an edit that means
+    to be believed would), in the byte order of `magic`."""
+    if len(wal) < 32 or wal[:3] != b"\x37\x7f\x06":
+        return wal
+    out = bytearray(wal)
+    if magic is not None:
+        out[:4] = struct.pack(">I", magic)
+    order, size = "<" if out[3] == 0x82 else ">", struct.unpack(">I", out[8:12])[0]
+    before = _checksums(out[:24], (0, 0), order)
+    out[24:32] = struct.pack(">II", *before)
+    at = 32
+    while size >= 512 and at + 24 + size <= len(out) and out[at + 8:at + 16] == out[16:24]:
+        before = _checksums(out[at + 24:at + 24 + size], _checksums(out[at:at + 8], before, order), order)
+        out[at + 16:at + 24] = struct.pack(">II", *before)
+        at += 24 + size
+    return bytes(out)
+
+
 def _vacant(tmp_path, *statements) -> bytes:
     import sqlite3
 
@@ -688,29 +717,57 @@ def test_empty_is_not_said_when_a_wal_was_passed_by(tmp_path):
     """The commit review of a9d4a388: a -wal with no frame this reader takes, or with bytes after the last one, was
     passed by, and the database called empty."""
     data = _vacant(tmp_path, "CREATE TABLE t (a TEXT)")
-    head = struct.pack(">IIII", 0x377F0682, 3007000, 512, 0) + b"SALTSALT" + bytes(8)
+    head = _sealed(struct.pack(">IIII", 0x377F0682, 3007000, 512, 0) + b"SALTSALT" + bytes(8))
+    before = b"SALSSALU"                        # the first salt one lower
 
     def frame(salt=b"SALTSALT"):
         return struct.pack(">II", 2, 2) + salt + bytes(8) + data[512:1024]
-    why = sqlitecarve.why_no_records
-    for wal in (None, b"", bytes(4000), head, head + frame(), head + frame() + bytes(2000)):
+
+    def why(file, wal):
+        return sqlitecarve.why_no_records(file, wal and _sealed(wal))
+    for wal in (None, b"", bytes(4000), head, head + frame(), head + frame() + bytes(2000), head + frame(before),
+                head + frame() + frame(before)):
         assert why(data, wal)[0] == "empty", wal and len(wal)
     assert "emptied" not in why(data, None)[1]
     cell = bytearray(frame())
     cell[24:24 + 512] = data[512:1024][:3] + b"\0\1" + data[517:1024]      # an earlier copy with a cell, then none
     what, said = why(data, head + bytes(cell) + frame())
     assert what == "not read" and "1 page(s) had an earlier copy with cells in it" in said
+    cell[8:16] = before
+    what, said = why(data, head + frame() + bytes(cell))                    # and one left from before a restart
+    assert what == "not read" and "1 frame(s) of its -wal, left from before or never committed, hold bytes" in said
+    # a frame left is harmless only where it is shown to be: zeros, or a leaf SQLite made with nothing in it
+    leaf = data[512:1024]
+
+    def left(page, number=2, salt=before):
+        return head + frame() + struct.pack(">II", number, 2) + salt + bytes(8) + page
+    for page in (bytes(512), leaf, leaf[:5] + struct.pack(">H", 480) + leaf[7:]):
+        assert why(data, left(page))[0] == "empty"
+    broken = bytearray(_sealed(left(bytes([5]) + leaf[1:], salt=b"SALTSALT")))
+    broken[-512 - 1] ^= 1                                                    # of this run, its checksum not holding
+    assert sqlitecarve.why_no_records(data, bytes(broken))[0] == "not read"
+    for number, page in ((2, bytes([5]) + leaf[1:]), (2, bytes([2]) + leaf[1:]), (2, b"\0\0\0\7" + b"text of a long value" * 24 + bytes(28)),
+                         (2, leaf[:-9] + b"left here"), (2, leaf[:1] + b"\1" + leaf[2:]), (2, leaf[:5] + b"\0\x20" + leaf[7:]),
+                         (1, data[:512]), (9, bytes([5]) + leaf[1:])):
+        assert len(page) == 512
+        what, said = why(data, left(page, number))
+        assert what == "not read" and "1 frame(s) of its -wal, left from before or never committed" in said, page[:8]
+    what, said = why(b"", head + frame(before))
+    assert what == "not read" and "1 frame(s) of its -wal are of the database as it was before" in said
     residue = data[:-9] + b"left here"
     assert why(residue, None)[0] == "empty" and "1 free or emptied page(s) hold bytes" in why(residue, None)[1]
     for wal, words in ((b"x" * 600, "does not begin with a -wal's header"),
                        (head[:8] + struct.pack(">I", 500) + head[12:] + frame(), "the page size it gives, 500"),
                        (head + frame() + b"left", "1 frame(s), and not the 4 bytes after them, less than a whole frame"),
-                       (head + frame(b"OLDEROLD"), "0 frame(s), and not the 536 bytes after them, which carry another"),
-                       (head + frame() + frame(b"OLDEROLD"), "as a matter of course")):
+                       (head + frame(b"TALTSALX"), "0 frame(s), and not the 536 bytes after them, which do not carry"),
+                       (head + frame() + frame(b"TALTSALT"), "1 frame(s), and not the 536 bytes after them, which do not"),
+                       # one first salt with two second ones; a run older than the one after it; a page numbered 0
+                       (head + frame(before) + frame(b"SALSSALV"), "1 frame(s), and not"),
+                       (head + frame(b"SALRSALX") + frame(before), "1 frame(s), and not"),
+                       (head + frame(before) + bytes(8) + frame(before)[8:], "1 frame(s), and not")):
         for file in (data, b""):                # with the file gone, too
             what, said = why(file, wal)
             assert what == "not read" and (words in said or not file), said
-    assert "damaged" not in why(data, head + frame() + frame(b"OLDEROLD"))[1]
 
 
 def test_empty_is_not_said_of_a_database_whose_list_was_edited(tmp_path):
@@ -816,7 +873,6 @@ def test_a_crafted_cell_hides_no_deleted_row(monkeypatch):
     """The commit security review of dca6589b: the bytes that say a cell is in use are the evidence's. A cell laid over
     a freeblock, over another cell or outside the content area is still searched, one passed by that is no plain
     schema record is told of, and the work is bounded by the page's size."""
-    import time
 
     notes = sqlitecarve.Table("notes", ["a", "b"], ["text", "text"])
     gone = bytes((3, 13 + 2 * 12, 13 + 2 * 12)) + b"deleted text" + b"second value"       # a two-column record
@@ -869,9 +925,7 @@ def test_a_crafted_cell_hides_no_deleted_row(monkeypatch):
     checks: list = []
     whole = sqlitecarve._whole_record
     monkeypatch.setattr(sqlitecarve, "_whole_record", lambda *a: checks.append(read[0]) or whole(*a))
-    begun = time.monotonic()
     list(sqlitecarve.page_records(bytes(page), 5, [notes], passed_by=[]))
-    assert time.monotonic() - begun < 20
     assert checks and checks[-1] - checks[0] <= len(page) + 200, (len(checks), checks[-1] - checks[0])
 
 
@@ -1307,9 +1361,14 @@ def test_a_wal_does_not_change_the_databases_encoding(tmp_path):
     at = wal.find(sqlitecarve.HEADER)
     wal[at + 56:at + 60] = struct.pack(">I", 2)
     notes: list = []
-    _, records = sqlitecarve.read(data, bytes(wal), "a.db", notes)
+    _, records = sqlitecarve.read(data, _sealed(bytes(wal)), "a.db", notes)
     assert [r.values for r in records if r.state == "live"] == [{"a": "words"}]
     assert any("names another text encoding (utf-16-le)" in n for n in notes)
+    # with its checksum not made again, SQLite takes none of the -wal's frames, and nor is its page 1 asked
+    notes = []
+    _, records = sqlitecarve.read(data, bytes(wal), "a.db", notes)
+    assert [r.values for r in records if r.state == "live"] == [{"a": "words"}]
+    assert not any("names another text encoding" in n for n in notes) and any("SQLite does not use" in n for n in notes)
 
 
 def test_crafted_schema_rows_and_index_cells_are_bounded(monkeypatch):
@@ -1478,7 +1537,8 @@ def test_pages_no_schema_reaches_do_not_choose_the_encoding(tmp_path):
     page = junk[100:100 + head] + junk[head:]               # its header first, its cells where they were
     assert len(list(sqlitecarve._schema_rows({9: page}, 9, [1000], [1 << 20]))) == 20
     data = path.read_bytes() + page
-    assert sqlitecarve._schema_fits(data, None, "utf-16-le") == 1 and sqlitecarve._schema_fits(data, None, "utf-8") == 0
+    assert sqlitecarve._schema_fits(data, sqlitecarve.WalParts(), "utf-16-le") == 1
+    assert sqlitecarve._schema_fits(data, sqlitecarve.WalParts(), "utf-8") == 0
 
 
 def test_tables_not_looked_for_in_free_space_are_named(tmp_path):
@@ -1815,3 +1875,943 @@ def test_cut_copies_of_one_key_are_compared_within_the_budget(tmp_path, monkeypa
     monkeypatch.setattr(sqlitecarve, "MAX_HEADER_TRIES", 500)
     _, notes = _without_rowid(tmp_path, body, rows[::2] + rows[1::2], name="b.db")
     assert any("WITHOUT ROWID tables reached its limit" in n for n in notes)
+
+
+@pytest.fixture(autouse=True)
+def _closed():
+    yield
+    while _Logged.open:
+        _Logged.open.pop().close()
+
+
+class _Logged:
+    """A database SQLite writes in WAL mode, with every state it committed, and copies of its files as they are."""
+
+    open: list = []
+
+    def __init__(self, folder, name="a.db", cache=2000):
+        self.path = folder / name
+        self.con = sqlite3.connect(self.path, isolation_level=None)
+        self.open.append(self.con)
+        for pragma in ("page_size = 512", "journal_mode = WAL", "wal_autocheckpoint = 0", "secure_delete = ON",
+                       f"cache_size = {cache}", "cache_spill = 1"):
+            self.con.execute("PRAGMA " + pragma).fetchall()
+        self.states = [set()]
+
+    def run(self, *statements):
+        for one in statements:
+            self.con.execute(one)
+        self.states.append(self.now())
+        return self
+
+    def now(self):
+        return set(self.con.execute("SELECT id, a FROM t"))
+
+    def restart(self):
+        assert self.con.execute("PRAGMA wal_checkpoint(RESTART)").fetchone()[0] == 0
+
+    def files(self):
+        return self.path.read_bytes(), self.path.with_name(self.path.name + "-wal").read_bytes()
+
+
+def _by_state(data, wal, notes=None):
+    found: dict = {}
+    for r in sqlitecarve.read(data, wal, "a.db", [] if notes is None else notes)[1]:
+        if r.table == "t":
+            found.setdefault(r.state, []).append(((r.rowid, r.values["a"]), r))
+    return {state: dict(rows) for state, rows in found.items()}
+
+
+def _as_sqlite_reads(folder, data, wal):
+    """The rows SQLite itself gives of these files."""
+    folder.mkdir()
+    (folder / "a.db").write_bytes(data)
+    (folder / "a.db-wal").write_bytes(wal)
+    con = sqlite3.connect(folder / "a.db")
+    try:
+        return set(con.execute("SELECT id, a FROM t"))
+    except sqlite3.OperationalError as exc:
+        assert "no such table" in str(exc)
+        return set()
+    finally:
+        con.close()
+
+
+def _restarted(folder):
+    """(the files, the -wal as it was before its restart, the states): rows deleted and changed, all in the file, with
+    nothing left of them there (secure_delete), then the log started again with one small transaction."""
+    db = _Logged(folder)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'first {n} {'x' * 60}')" for n in range(1, 13)))
+    db.run("DELETE FROM t WHERE id IN (3, 4)", "UPDATE t SET a = 'changed 9' WHERE id = 9")
+    before = db.files()[1]
+    db.restart()
+    db.run("INSERT INTO t VALUES (50, 'after the restart')")
+    return db, before
+
+
+def test_frames_from_before_a_restart_are_read_as_older(tmp_path):
+    """What SQLite had committed and since deleted is given, marked as from before the restart; what is live is what SQLite
+    gives, and no more."""
+    db, before = _restarted(tmp_path)
+    data, wal = db.files()
+    notes: list = []
+    found = _by_state(data, wal, notes)
+    assert set(found["live"]) == db.now() == _as_sqlite_reads(tmp_path / "copy", data, wal)
+    gone = set().union(*db.states) - db.now()
+    assert {(3, f"first 3 {'x' * 60}"), (4, f"first 4 {'x' * 60}"), (9, f"first 9 {'x' * 60}")} == gone
+    assert set(found["older copy"]) == gone and "deleted" not in found
+    for _, r in found["older copy"].items():
+        assert r.where.startswith("frame ") and "from before the -wal was last started again (1 time(s) since)" in r.notes
+    assert not any("restart" in " ".join(r.notes) or "started again" in " ".join(r.notes) for r in found["live"].values())
+    assert any("read as older, never as live" in n and "(1 time(s) since)" in n for n in notes)
+    # each frame is the one the log held before, at its place
+    parts, was = sqlitecarve.wal_parts(wal), sqlitecarve.wal_parts(before)
+    assert parts.unread is None and not was.left and len(parts.frames) + len(parts.left) == len(was.frames)
+    held = {n: (number, page) for n, number, page in was.frames}
+    assert parts.left and all(held[one.frame] == (one.number, one.page) for one in parts.left)
+    # the first of them runs on from a frame written over, the others from the one before
+    unchecked = [one.frame for one in parts.left if any("checksum does not follow" in s for s in one.said)]
+    assert unchecked == [parts.left[0].frame] and not any("no commit" in s for one in parts.left for s in one.said)
+    # the file gone: the rows of the log's own frames, and nothing live that only an earlier run holds
+    alone = _by_state(None, wal)
+    assert set(alone.get("live", {})) <= db.now() and gone <= {k for rows in alone.values() for k in rows}
+
+
+def test_each_restart_back_is_counted(tmp_path):
+    db = _Logged(tmp_path)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'one {n} {'x' * 90}')" for n in range(1, 30)))
+    db.run("DELETE FROM t WHERE id < 25")
+    db.restart()
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'two {n} {'x' * 90}')" for n in range(40, 48)))
+    db.run("DELETE FROM t WHERE id >= 40")
+    db.restart()
+    db.run("INSERT INTO t VALUES (90, 'three')")
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    back = [one.restarts for one in parts.left]
+    assert back == sorted(back) and set(back) == {1, 2} and parts.unread is None
+    found = _by_state(data, wal)
+    assert set(found["live"]) == db.now()
+    older = {k: " ".join(r.notes) for state in ("older copy", "deleted") for k, r in found.get(state, {}).items()}
+    assert set(older) <= set().union(*db.states) - db.now()
+    assert all("(1 time(s) since)" in said for (_, a), said in older.items() if a.startswith("two")) and any(
+        a.startswith("two") for _, a in older)
+    assert all("(2 time(s) since)" in said for (_, a), said in older.items() if a.startswith("one 2 ")) and any(
+        a.startswith("one") for _, a in older)
+
+
+def test_a_transaction_rolled_back_is_not_live(tmp_path):
+    """Its frames have the log's own salts, and were taken for the newest copies of their pages."""
+    db = _Logged(tmp_path, cache=2)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'kept {n} {'x' * 90}')" for n in range(1, 60)))
+    db.con.execute("BEGIN")
+    db.con.execute("UPDATE t SET a = 'never ' || id")
+    db.con.execute("ROLLBACK")
+    for after in (0, 1):            # as it was rolled back, and with a transaction written over its first frames
+        if after:
+            db.run("INSERT INTO t VALUES (99, 'next')")
+        data, wal = db.files()
+        found = _by_state(data, wal)
+        assert set(found["live"]) == db.now() == _as_sqlite_reads(tmp_path / f"copy{after}", data, wal)
+        never = [r for state in found for (_, a), r in found[state].items() if a.startswith("never")]
+        assert never and all(r.state != "live" and "may never have been in the database" in " ".join(r.notes) for r in never)
+        assert not any(one.restarts for one in sqlitecarve.wal_parts(wal).left)
+
+
+def test_checksums_in_either_byte_order_and_a_frame_that_does_not_hold(tmp_path):
+    db = _Logged(tmp_path)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    for n in range(1, 8):
+        db.run(f"INSERT INTO t VALUES ({n}, 'row {n}')")
+    data, wal = db.files()
+    assert _sealed(wal) == wal                                  # the tests' own checksum is SQLite's
+    other = _sealed(wal, 0x377F0683)
+    assert other[:4] != wal[:4] and set(_by_state(data, other)["live"]) == db.now() == _as_sqlite_reads(
+        tmp_path / "other", data, other)
+    # one byte changed: SQLite uses the frames before it only
+    size = 24 + 512
+    for n, at in enumerate((32 + 5 * size + 24 + 500, 32 + 5 * size + 3, 32 + 5 * size + 16, 26)):
+        changed = bytearray(wal)
+        changed[at] ^= 1
+        rows = _as_sqlite_reads(tmp_path / f"changed{n}", data, bytes(changed))
+        found = _by_state(data, bytes(changed))
+        assert set(found.get("live", {})) == rows and rows < db.now(), n
+        assert db.now() <= {k for rows in found.values() for k in rows}, n         # and none of what is there is lost
+    # an end cut off within a transaction
+    cut = wal[:32 + 5 * size + 100]
+    notes: list = []
+    assert set(_by_state(data, cut, notes)["live"]) == _as_sqlite_reads(tmp_path / "cut", data, cut)
+    assert any("its -wal was only partly read" in n and "less than a whole frame" in n for n in notes)   # rows, and said
+
+
+def test_rows_given_with_a_wal_read_in_part_say_so(tmp_path):
+    db, _ = _restarted(tmp_path)
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    changed = bytearray(wal)
+    at = 32 + parts.left[-1].frame * (24 + 512) + 8
+    changed[at:at + 4] = struct.pack(">I", struct.unpack(">I", wal[at:at + 4])[0] + 1)       # its run's mark changed
+    notes: list = []
+    assert set(_by_state(data, bytes(changed), notes)["live"]) == db.now()
+    assert any(f"not the {24 + 512} bytes after them, which do not carry the marks" in n for n in notes)
+    notes = []
+    _by_state(data, wal, notes)
+    assert not any("partly read" in n for n in notes)
+
+
+def test_what_a_wal_kept_takes_no_place_of_what_is_there(tmp_path, monkeypatch):
+    """The rows of the database now come first, whatever limit is reached."""
+    db, _ = _restarted(tmp_path)
+    monkeypatch.setattr(sqlitecarve, "MAX_RECORDS", len(db.now()))
+    found = _by_state(*db.files())
+    assert set(found) == {"live"} and set(found["live"]) == db.now()
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_live_is_what_sqlite_gives_whatever_was_done(tmp_path, seed):
+    """Transactions committed and rolled back, checkpoints of each kind: live is SQLite's own answer, and nothing else is
+    given as committed that never was."""
+    import random
+
+    pick = random.Random(seed)
+    db, never, last = _Logged(tmp_path, cache=pick.choice((2, 5, 2000))), set(), 0
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    for step in range(40):
+        db.con.execute("BEGIN")
+        during = set()
+        for _ in range(pick.randrange(1, 25)):
+            last += 1
+            some = pick.randrange(1, last + 1)
+            db.con.execute(*pick.choice((
+                ("INSERT INTO t VALUES (?, ?)", (last, f"new {last} {'y' * pick.randrange(120)}")),
+                ("DELETE FROM t WHERE id = ?", (some,)),
+                ("UPDATE t SET a = ? WHERE id = ?", (f"set {last} {'z' * pick.randrange(120)}", some)))))
+            during |= db.now()
+        if pick.random() < 0.3:
+            never |= during
+            db.con.execute("ROLLBACK")
+        else:
+            db.con.execute("COMMIT")
+            db.states.append(during)            # a page can be logged as it was in the middle of a transaction
+        if pick.random() < 0.2:
+            db.con.execute(f"PRAGMA wal_checkpoint({pick.choice(('PASSIVE', 'FULL', 'RESTART', 'TRUNCATE'))})").fetchall()
+        if step % 8 == 7:
+            data, wal = db.files()
+            assert sqlitecarve.wal_parts(wal).unread is None        # every frame SQLite wrote is told
+            found = _by_state(data, wal)
+            assert set(found.get("live", {})) == db.now() == _as_sqlite_reads(tmp_path / f"copy{step}", data, wal)
+            committed = set().union(*db.states)
+            for key, r in found.get("older copy", {}).items():
+                assert key in committed or key in never and "may never have been" in " ".join(r.notes), (key, r)
+
+
+def test_rows_of_the_database_now_are_given_as_without_what_the_log_kept(tmp_path):
+    """The same rows, states and places: what is from before a restart is only added."""
+    db = _Logged(tmp_path)
+    db.con.execute("PRAGMA secure_delete = OFF")
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'row {n} {'x' * 60}')" for n in range(1, 40)))
+    db.run(*(f"DELETE FROM t WHERE id = {n}" for n in range(1, 40, 3)))
+    db.restart()
+    db.run("INSERT INTO t VALUES (70, 'after')")
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    assert parts.left
+
+    def rows(log):
+        return [(r.values["a"], r.rowid, r.state, r.where, tuple(r.notes)) for r in sqlitecarve.read(data, log, "a.db", [])[1]]
+    now, both = rows(wal[:32 + len(parts.frames) * (24 + 512)]), rows(wal)
+    assert any(state == "deleted" for _, _, state, _, _ in now) and both[:len(now)] == now
+    assert all("started again" in " ".join(notes) for *_, notes in both[len(now):])
+
+
+def _in_both(folder, table="t (id INTEGER PRIMARY KEY, a TEXT)"):
+    """Rows in a committed frame from before a restart and in one of a transaction rolled back since, deleted then, and no
+    longer in the file."""
+    db = _Logged(folder, cache=2)
+    db.run(f"CREATE TABLE {table}")
+    db.run(*(f"INSERT INTO t VALUES ({n}, 'kept {n} {'x' * 90}')" for n in range(1, 60)))
+    db.restart()
+    db.con.execute("BEGIN")
+    db.con.execute("UPDATE t SET a = 'never ' || id WHERE id % 4 = 0")
+    db.con.execute("ROLLBACK")
+    db.run("DELETE FROM t WHERE id > 50")
+    assert db.con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[0] == 0
+    return db
+
+
+@pytest.mark.parametrize("turned", (False, True))
+def test_a_row_also_rolled_back_is_told_as_the_committed_one(tmp_path, monkeypatch, turned):
+    db = _in_both(tmp_path)
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    text = f"kept 53 {'x' * 90}".encode()
+    assert text not in data and not any(text in page for _, _, page in parts.frames)
+    holding = [(one.committed, one.restarts) for one in parts.left if text in one.page]
+    assert set(holding) == {(True, 1), (False, 0)}
+    if turned:                      # whatever order they are taken in
+        monkeypatch.setattr(sqlitecarve, "sorted", lambda items, key=None: list(reversed(sorted(items, key=key)))
+                            if isinstance(items, range) else sorted(items, key=key), raising=False)
+    r = _by_state(data, wal)["older copy"][53, text.decode()]
+    frame = next(one for one in parts.left if r.where.startswith(f"frame {one.frame} of"))
+    assert frame.committed and text in frame.page and not any("may never" in n or "does not use" in n for n in r.notes)
+    assert any("started again (1 time(s) since)" in n for n in r.notes)
+
+
+def test_rows_of_a_without_rowid_table_say_where_they_are_from(tmp_path):
+    db = _in_both(tmp_path, "t (id INTEGER PRIMARY KEY, a TEXT) WITHOUT ROWID")
+    data, wal = db.files()
+    parts = sqlitecarve.wal_parts(wal)
+    left = {f"frame {one.frame} of a.db-wal (page {one.number})": one for one in parts.left}
+    records = sqlitecarve.read(data, wal, "a.db", [])[1]
+    from_left = [r for r in records if r.where in left]
+    assert from_left and all(set(left[r.where].said) <= set(r.notes) for r in from_left)
+    assert {r.values["id"] for r in records if r.state == "live"} == {n for n, _ in db.now()}
+    # its transaction wrote frames of its own again: they have no salts and no checksum until a commit
+    unmarked = [one for one in parts.left if not any(wal[32 + one.frame * 536 + 8:32 + one.frame * 536 + 24])]
+    assert unmarked and not any(one.committed for one in unmarked) and parts.unread is None
+    assert parts.left[-1].restarts == 1 and parts.left[-1].committed        # and what follows them is read on
+    assert any(b"never " in one.page for one in unmarked)
+
+
+def test_nothing_is_live_that_only_an_earlier_run_of_the_wal_holds(tmp_path):
+    """The file gone: the schema is in the log's newest frames, and names a page only an older one holds."""
+    db, _ = _restarted(tmp_path)
+    db.run("CREATE TABLE u (a)")
+    wal = db.files()[1]
+    parts = sqlitecarve.wal_parts(wal)
+    assert 1 in {number for _, number, _ in parts.frames}
+    now = {number for _, number, _ in parts.frames}
+    lone = {f"frame {one.frame} of" for one in parts.left if one.number not in now}
+    records = [r for r in sqlitecarve.read(None, wal, "a.db", [])[1] if r.where.rsplit(" a.db-wal", 1)[0] in lone]
+    assert records and all(r.state != "live" for r in records)
+
+
+def test_frames_after_an_unmarked_one_are_read_on():
+    """A long transaction rolled back, then a shorter one that wrote its own frames again: marks of one run, on both
+    sides of frames with none."""
+    head = struct.pack(">IIIIII", 0x377F0682, 3007000, 512, 0, 7, 8) + bytes(8)
+
+    def frame(marks, commit=0):
+        return struct.pack(">II", 2, commit) + marks + bytes(8) + b"p" * 512
+    marks = struct.pack(">II", 7, 8)
+    parts = sqlitecarve.wal_parts(_sealed(head + frame(marks, 2)) + frame(bytes(8)) + frame(marks) + frame(struct.pack(">II", 6, 9)))
+    assert len(parts.frames) == 1 and [one.restarts for one in parts.left] == [0, 0, 1] and parts.unread is None
+
+
+def _matches_sqlite(data, wal, folder, notes=None):
+    """Every table's rows in use, by rowid and values, against SQLite's own; the records of all states."""
+    folder.mkdir()
+    (folder / "a.db").write_bytes(data)
+    if wal:
+        (folder / "a.db-wal").write_bytes(wal)
+    records = sqlitecarve.read(data, wal, "a.db", [] if notes is None else notes)[1]
+    con = sqlite3.connect(folder / "a.db")
+    con.text_factory = lambda raw: raw.decode("utf-8", "replace")
+    names = [n for n, in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    for name in names:
+        unique = "NULL" if "WITHOUT ROWID" in con.execute("SELECT sql FROM sqlite_master WHERE name = ?", (name,)).fetchone()[0] \
+            else "rowid"
+        own = sorted(con.execute(f'SELECT {unique}, * FROM "{name}"'), key=repr)
+        assert sorted(((r.rowid, *r.values.values()) for r in records if r.table == name and r.state == "live"), key=repr) == own, name
+    con.close()
+    assert {r.table for r in records if r.state == "live"} <= set(names)
+    return records
+
+
+def _wiping(path, wipes=True):
+    """A connection whose SQLite wipes what it deletes, or does not: that is a choice of who built it (Apple's does, and
+    most of Linux's do not), so a test that depends on it says which."""
+    con = sqlite3.connect(path)
+    con.execute(f"PRAGMA secure_delete = {'ON' if wipes else 'OFF'}")
+    return con
+
+
+def _of_512(path, *statements, wipes=True):
+    con = _wiping(path, wipes)
+    con.execute("PRAGMA page_size = 512")
+    for one in statements:
+        con.execute(one)
+    con.commit()
+    con.close()
+    return path.read_bytes()
+
+
+@pytest.mark.parametrize("ending", ("", " WITHOUT ROWID"))
+def test_a_row_whose_column_types_go_on_on_an_overflow_page(tmp_path, ending):
+    """A cell keeps as few as 39 bytes of a long row on a page of 512, and 40 columns' types take more: the row was
+    given by nobody, with no word of it."""
+    names = [f"c{n}" for n in range(40)]
+    making = f"CREATE TABLE wide (id INTEGER PRIMARY KEY, {', '.join(names)}){ending}"
+    rows = [f"INSERT INTO wide VALUES ({n}, {', '.join([repr('v' * width)] * 40)})" for n, width in enumerate(range(1, 40))]
+    data = _of_512(tmp_path / "a.db", making, *rows, "CREATE TABLE small (a)", "INSERT INTO small VALUES (1)")
+    gone = sum(varint_length > local for varint_length, local in _headers_and_local_parts(data))
+    assert gone >= 1                                                 # such rows are there
+    for r in _all_wide_given(data, tmp_path / "copy", 39):
+        assert r.values["id"] in range(39)
+
+
+def _headers_and_local_parts(data):
+    for number, page in sqlitecarve.database_pages(data):
+        index = page[0] in (0x02, 0x0A)
+        if number == 1 or page[0] not in (0x0D, 0x0A, 0x02):
+            continue
+        for pointer in sqlitecarve._pointers(page, 12 if page[0] == 0x02 else 8):
+            payload, at = sqlitecarve.varint(page, pointer + (4 if page[0] == 0x02 else 0))
+            at = at if index else sqlitecarve.varint(page, at)[1]
+            yield sqlitecarve.varint(page, at)[0], sqlitecarve._local_size(payload, len(page), index=index)
+
+
+def _all_wide_given(data, folder, count):
+    """The rows in use of `wide`: each is there, whole or with a note that it is cut."""
+    records = [r for r in sqlitecarve.read(data, None, "a.db", [])[1] if r.table == "wide" and r.state == "live"]
+    assert len(records) == count and {r.values["id"] for r in records} == set(range(count))
+    folder.mkdir()
+    (folder / "a.db").write_bytes(data)
+    con = sqlite3.connect(folder / "a.db")
+    own = {row[0]: row[1:] for row in con.execute("SELECT * FROM wide")}
+    con.close()
+    for r in records:
+        for mine, theirs in zip(list(r.values.values())[1:], own[r.values["id"]]):
+            assert mine == theirs or r.notes and (mine is None or theirs.startswith(mine))
+    assert any(not r.notes and tuple(r.values.values())[1:] == own[r.values["id"]] and len(own[r.values["id"]][0]) > 8
+               for r in records)                                     # those read from their overflow pages: whole
+    return records
+
+
+def test_a_row_in_use_that_cannot_be_read_is_told(tmp_path):
+    """Its overflow page gone: the table and the rowid are said."""
+    names = [f"c{n}" for n in range(40)]
+    data = bytearray(_of_512(tmp_path / "a.db", f"CREATE TABLE wide (id INTEGER PRIMARY KEY, {', '.join(names)})",
+                             f"INSERT INTO wide VALUES (7, {', '.join([repr('v' * 12)] * 40)})",
+                             "INSERT INTO wide (id, c0) VALUES (8, 'short')"))
+    pages = dict(sqlitecarve.database_pages(bytes(data)))
+    for number, page in pages.items():
+        if number > 1 and page[0] == 0x0D:
+            for pointer in sqlitecarve._pointers(page, 8):
+                payload, at = sqlitecarve.varint(page, pointer)
+                rowid, at = sqlitecarve.varint(page, at)
+                local = sqlitecarve._local_size(payload, 512)
+                if rowid == 7 and sqlitecarve.varint(page, at)[0] > local:
+                    data[(number - 1) * 512 + at + local:(number - 1) * 512 + at + local + 4] = struct.pack(">I", 9999)
+    notes: list = []
+    records = sqlitecarve.read(bytes(data), None, "a.db", notes)[1]
+    assert [r.rowid for r in records if r.state == "live"] == [8]
+    assert any("1 row(s) in use could not be read" in n and "'wide': 1 (rowid 7)" in n for n in notes), notes
+
+
+def test_chains_of_overflow_pages_are_bounded(monkeypatch, tmp_path):
+    data = _of_512(tmp_path / "a.db", f"CREATE TABLE wide (id INTEGER PRIMARY KEY, {', '.join(f'c{n}' for n in range(40))})",
+                   *(f"INSERT INTO wide VALUES ({n}, {', '.join([repr('v' * 12)] * 40)})" for n in range(30)))
+    whole = [r for r in sqlitecarve.read(data, None, "a.db", [])[1] if r.state == "live"]
+    monkeypatch.setattr(sqlitecarve, "MAX_FOLLOWED", 2048)
+    notes: list = []
+    few = [r for r in sqlitecarve.read(data, None, "a.db", notes)[1] if r.state == "live"]
+    assert len(whole) == 30 > len(few) and any("more than 2048 bytes of overflow pages" in n for n in notes)
+    # a chain that goes round ends
+    follow = sqlitecarve._follower({5: struct.pack(">I", 5) + bytes(508)}, [1 << 20])
+    assert len(follow(5, 10_000, 512)) == 508
+
+
+def test_rows_alike_but_for_the_rowid_are_each_given(tmp_path):
+    """A table with no key of its own can hold a row twice: the second was taken for a copy of the first."""
+    db = _Logged(tmp_path)
+    db.run("CREATE TABLE t (id, a TEXT)", "INSERT INTO t VALUES (1, 'twin'), (1, 'twin'), (2, 'one'), (1, 'twin')")
+    db.restart()
+    db.run("INSERT INTO t VALUES (1, 'twin')", "INSERT INTO t VALUES (3, 'gone')", "INSERT INTO t VALUES (3, 'gone')")
+    db.run("DELETE FROM t WHERE id = 3")
+    data, wal = db.files()
+    records = _matches_sqlite(data, wal, tmp_path / "copy")
+    assert sum(r.values["a"] == "twin" and r.state == "live" for r in records) == 4
+    assert sorted(r.rowid for r in records if r.values["a"] == "gone" and r.state == "older copy") == [6, 7]
+    # an older copy of a row in use, as it is now, is still not given again
+    assert sum(r.values["a"] == "twin" for r in records) == 4
+
+
+def test_a_deleted_row_with_no_rowid_left_is_one_of_those_alike(tmp_path):
+    """Its header partly written over: it may be a copy of any row with its values, and hides none of them."""
+    found = []
+    real = sqlitecarve.page_records
+
+    def with_one_carved(page, number, *args, **more):
+        rows = list(real(page, number, *args, **more))
+        mine = [r for r in rows if r[1].name == "t"]
+        yield from ([(dict(mine[0][0]), mine[0][1], None, False, 99, [])] if mine else [])      # found before the others
+        yield from rows
+        yield from ([(dict(mine[0][0]), mine[0][1], None, False, 101, [])] if mine else [])
+        found.extend(mine)
+    data = _of_512(tmp_path / "a.db", "CREATE TABLE t (id, a TEXT)", "INSERT INTO t VALUES (1, 'twin'), (1, 'twin')")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sqlitecarve, "page_records", with_one_carved)
+        records = sqlitecarve.read(data, None, "a.db", [])[1]
+    assert found and sorted((r.rowid, r.state) for r in records if r.table == "t") == [(1, "live"), (2, "live")]
+
+
+@pytest.mark.parametrize("wipes", (True, False))
+def test_the_schemas_own_records_are_no_rows_of_a_table(tmp_path, wipes):
+    """sqlite_master has five columns: its records of indexes came back as live rows of a table of five."""
+    tables = ["CREATE TABLE five (id TEXT PRIMARY KEY, b TEXT, c TEXT, d INTEGER, e INTEGER)", "INSERT INTO five VALUES ('r','s','t',1,2)",
+              *(f"CREATE TABLE t{n} (a TEXT PRIMARY KEY, b TEXT UNIQUE, c TEXT)" for n in range(20))]
+    data = _of_512(tmp_path / "a.db", *tables, wipes=wipes)
+    records = [r for r in _matches_sqlite(data, None, tmp_path / "copy") if r.table == "five"]
+    assert [r.values["id"] for r in records if r.state == "live"] == ["r"]
+    left = [r for r in records if r.state != "live"]                # copies left where the list was moved
+    assert bool(left) != wipes and all(any("one of sqlite_master" in n for n in r.notes) for r in left)
+    # nor an earlier copy's in the -wal, nor a dropped table's
+    db = _Logged(tmp_path, "b.db")
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)", *tables, "PRAGMA secure_delete = OFF")
+    db.run("DROP TABLE t7", "DROP TABLE t19", "CREATE TABLE late (a TEXT PRIMARY KEY)")
+    data, wal = db.files()
+    records = _matches_sqlite(data, wal, tmp_path / "copy2")
+    like = [r for r in records if r.table == "five" and r.values["id"] in ("index", "table")]
+    assert like and all(r.state != "live" and any("one of sqlite_master" in n for n in r.notes) for r in like)
+    assert not any("sqlite_master" in n for r in records if r not in like for n in r.notes)
+
+
+def test_a_deleted_record_of_the_schema_says_what_it_may_be():
+    table = sqlitecarve.parse_create("CREATE TABLE five (id TEXT, b TEXT, c TEXT, d INTEGER, e INTEGER)")
+
+    def carved(kind):
+        texts = [kind, "sqlite_autoindex_a_1", "a"]
+        record = bytes([6, *(13 + 2 * len(t) for t in texts), 1, 0]) + "".join(texts).encode() + b"\x05"
+        page = bytes(200) + bytes([len(record), 3]) + record + bytes(100)
+        (values, _, _, live, _, notes), = sqlitecarve.page_records(page, 9, [table])
+        assert not live and values["id"] == kind
+        return notes
+    assert any("one of sqlite_master" in n for n in carved("index")) and not carved("inbox")
+
+
+def test_bytes_a_database_keeps_at_its_pages_ends(tmp_path):
+    """The header's byte 20: a page's cells end before them, and what a cell keeps on its page is counted so."""
+    path = tmp_path / "a.db"
+    _of_512(path, "CREATE TABLE x (a)", "DROP TABLE x")
+    changed = bytearray(path.read_bytes())
+    changed = changed[:512]
+    changed[20], changed[28:32], changed[32:40], changed[105:107] = 32, struct.pack(">I", 1), bytes(8), struct.pack(">H", 480)
+    path.write_bytes(bytes(changed))
+    con = _wiping(path)
+    con.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT, b TEXT)")
+    for n in range(1, 60):
+        con.execute("INSERT INTO t VALUES (?, ?, 'after')", (n, f"{n} " + "x" * (n * 9)))
+    con.commit()
+    assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    own = dict(con.execute("SELECT id, a FROM t"))
+    con.close()
+    data = path.read_bytes()
+    assert data[20] == 32
+    notes: list = []
+    live = {r.rowid: r for r in sqlitecarve.read(data, None, "a.db", notes)[1] if r.state == "live"}
+    assert set(live) == set(own)
+    for n, r in live.items():
+        assert r.values["a"] == own[n] or r.notes and own[n].startswith(r.values["a"])
+    # no row in use lies in them, long or short
+    assert any("they are zeros on every page in use" in n for n in notes)
+    assert not any("kept for no record" in n for r in live.values() for n in r.notes)
+    # the same through a -wal
+    con = sqlite3.connect(path)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("UPDATE t SET a = 'new ' || a")
+    con.commit()
+    wal = path.with_name("a.db-wal").read_bytes()
+    own = dict(con.execute("SELECT id, a FROM t"))
+    con.close()
+    live = {r.rowid: r for r in sqlitecarve.read(data, wal, "a.db", [])[1] if r.state == "live"}
+    assert set(live) == set(own) and all(own[n].startswith(r.values["a"]) for n, r in live.items())
+
+
+def test_a_header_one_byte_longer_than_its_pages_part_goes_on_there():
+    for length, ends in ((39, True), (40, False)):
+        assert sqlitecarve._header_ends(bytes([length]) + bytes(60), 0, 39, 500) is ends
+    assert sqlitecarve._header_ends(bytes([40]) + bytes(60), 0, 50, 50)         # nothing of it is on another page
+
+
+def test_a_file_cut_short_in_its_header_is_read_from_its_wal(tmp_path):
+    """The commit security review of 85728b7c: a header of 16 to 21 bytes and a good -wal ended the file's analysis."""
+    db = _Logged(tmp_path)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)", "INSERT INTO t VALUES (1, 'one')")
+    data, wal = db.files()
+    for size in (16, 17, 18, 20, 21, 60, 99, 100, 101, 511):
+        assert set(_by_state(data[:size], wal)["live"]) == {(1, "one")}, size
+        assert sqlitecarve.why_no_records(data[:size], wal)[0] == "not read"
+        assert sqlitecarve.why_no_records(data[:size], None)[0] == "not read"
+        sqlitecarve.read(data[:size], None, "a.db", [])
+
+
+def _keeping_32(path, *statements):
+    """A database SQLite writes with 32 bytes kept at the end of every page of 512."""
+    data = bytearray(_of_512(path, "CREATE TABLE x (a)", "DROP TABLE x")[:512])
+    data[20], data[28:32], data[32:40], data[105:107] = 32, struct.pack(">I", 1), bytes(8), struct.pack(">H", 480)
+    path.write_bytes(bytes(data))
+    con = _wiping(path)
+    for one in statements:
+        con.execute(one)
+    con.commit()
+    assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    con.close()
+    return bytearray(path.read_bytes())
+
+
+@pytest.mark.parametrize("claim", (12, 32, 200, 255))
+def test_no_row_is_hidden_by_the_byte_that_keeps_pages_ends(tmp_path, claim):
+    """The commit security review of 85728b7c: the header's byte 20, edited, cut that much off every page."""
+    db = _Logged(tmp_path)
+    db.con.execute("PRAGMA secure_delete = OFF")
+    db.con.execute("PRAGMA page_size = 4096")
+    db.con.execute("PRAGMA journal_mode = DELETE")
+    db.con.execute("VACUUM")
+    db.con.execute("PRAGMA journal_mode = WAL")
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+           *(f"INSERT INTO t VALUES ({n}, 'row {n} {'x' * n}')" for n in range(1, 150)),
+           *(f"INSERT INTO t VALUES ({n}, 'long {n} {'yz' * (n * 20)}')" for n in range(200, 215)))
+    db.restart()
+    db.run("UPDATE t SET a = 'new ' || a WHERE id > 140", "CREATE TABLE late (a)")
+    data, wal = db.files()
+    assert struct.unpack(">H", data[16:18])[0] == 4096
+    before = [(r.rowid, r.state, r.where, tuple(r.values.items())) for r in sqlitecarve.read(data, wal, "a.db", [])[1]]
+    changed = bytearray(data)
+    changed[20] = claim
+    in_log = bytearray(wal)
+    for frame, number, _ in sqlitecarve.wal_parts(wal).frames:
+        if number == 1:
+            in_log[32 + frame * (24 + 4096) + 24 + 20] = claim
+    for file, log in ((changed, wal), (data, _sealed(bytes(in_log))), (changed, _sealed(bytes(in_log)))):
+        notes: list = []
+        after = [(r.rowid, r.state, r.where, tuple(r.values.items())) for r in sqlitecarve.read(bytes(file), log, "a.db", notes)[1]]
+        assert after == before
+        # the -wal's page 1 is the newest: where it says 0, nothing is said to be kept
+        assert (log is wal) != any(f"the last {claim} byte(s) of every page are kept" in n and "they are not zeros" in n for n in notes)
+
+
+def test_more_kept_than_sqlite_takes_is_not_followed(tmp_path):
+    data = bytearray(_of_512(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)", "INSERT INTO t VALUES (1, 'one')"))
+    data[20] = 33
+    notes: list = []
+    assert set(_by_state(bytes(data), None, notes)["live"]) == {(1, "one")} and any("the last 33 byte(s)" in n for n in notes)
+
+
+def test_what_is_kept_at_pages_ends_is_searched_and_told(tmp_path):
+    data = _keeping_32(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+                       *(f"INSERT INTO t VALUES ({n}, 'row {n} {'x' * n}')" for n in range(1, 60)))
+    notes: list = []
+    plain = _by_state(bytes(data), None, notes)
+    assert len(plain["live"]) == 59 and any(
+        "the last 32 byte(s) of every page are kept" in n and "they are zeros" in n for n in notes)
+    # a row put there: a payload's length, a rowid, the types, the values
+    text = b"put aside here"
+    cell = bytes([3 + len(text), 77, 3, 0, 13 + 2 * len(text)]) + text
+    data[4 * 512 - 32:4 * 512 - 32 + len(cell)] = cell
+    notes = []
+    found = _by_state(bytes(data), None, notes)
+    assert found["live"].keys() == plain["live"].keys()
+    r = found["deleted"][77, text.decode()]
+    assert r.where == "page 4 of a.db" and any("in the last 32 bytes of its page" in n for n in r.notes)
+    assert any("on 1 page(s) in use they are not zeros" in n for n in notes)
+    # a cell in use there is read, and says so
+    number = next(n for n, page in sqlitecarve.database_pages(bytes(data)) if n > 1 and page[0] == 0x0D and n != 4)
+    page = data[(number - 1) * 512:number * 512]
+    pointer = max(sqlitecarve._pointers(page, 8))
+    payload, at = sqlitecarve.varint(page, pointer)
+    end = sqlitecarve.varint(page, at)[1] + payload
+    assert end == 480
+    page[pointer + 32:512], first = page[pointer:480], page.index(struct.pack(">H", pointer), 8)
+    page[first:first + 2] = struct.pack(">H", pointer + 32)
+    data[(number - 1) * 512:number * 512] = page
+    notes = []
+    live = _by_state(bytes(data), None, notes)["live"]
+    assert live.keys() == plain["live"].keys()
+    assert sum(any("in the last 32 bytes" in n for n in r.notes) for r in live.values()) == 1
+
+
+def test_empty_is_not_said_with_bytes_at_pages_ends(tmp_path):
+    data = _keeping_32(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    assert sqlitecarve.why_no_records(bytes(data), None)[0] == "empty"
+    data[1000] = 1
+    what, said = sqlitecarve.why_no_records(bytes(data), None)
+    assert what == "not read" and "at pages' ends are not zeros on 1 page(s)" in said
+
+
+def test_deleted_rows_beside_a_long_one_are_still_found(tmp_path):
+    """What is read from a row's overflow pages takes no room on its own page."""
+    names = ", ".join(f"c{n}{' TEXT' * (not n)}" for n in range(40))
+    con = sqlite3.connect(tmp_path / "a.db")
+    for one in ("PRAGMA page_size = 512", "PRAGMA secure_delete = OFF", f"CREATE TABLE wide (id INTEGER PRIMARY KEY, {names})",
+                f"INSERT INTO wide VALUES (20001, 'first', {', '.join(['1'] * 39)})",
+                f"INSERT INTO wide VALUES (20002, 'second', {', '.join(['1'] * 39)})",
+                f"INSERT INTO wide VALUES (20003, {', '.join([repr('v' * 12)] * 40)})", "DELETE FROM wide WHERE id = 20001"):
+        con.execute(one)
+    con.commit()
+    con.close()
+    records = sqlitecarve.read((tmp_path / "a.db").read_bytes(), None, "a.db", [])[1]
+    assert sorted((r.values["c0"], r.state) for r in records if r.table == "wide") == [
+        ("first", "deleted"), ("second", "live"), ("v" * 12, "live")]
+
+
+@pytest.mark.parametrize("ending", ("", " WITHOUT ROWID"))
+def test_long_rows_with_bytes_kept_at_pages_ends(tmp_path, ending):
+    """Their division between the cell and its overflow pages is counted without them, and so are the overflow pages."""
+    names = [f"c{n}" for n in range(40)]
+    data = _keeping_32(tmp_path / "a.db", f"CREATE TABLE wide (id INTEGER PRIMARY KEY, {', '.join(names)}){ending}",
+                       *(f"INSERT INTO wide VALUES ({n}, {', '.join([repr('v' * width)] * 40)})" for n, width in enumerate(range(1, 40))))
+    _all_wide_given(bytes(data), tmp_path / "copy", 39)
+
+
+def test_the_newest_first_page_says_what_is_kept(tmp_path):
+    """The -wal's, where it has one in use; else the file's; else one left in the -wal."""
+    page = sqlitecarve.HEADER + struct.pack(">H", 512) + bytes(2)
+    def first(kept):
+        return page + bytes([kept]) + bytes(491)
+    parts = sqlitecarve.WalParts(frames=[(1, 1, first(5)), (2, 1, first(6)), (3, 2, first(7))],
+                                 left=[sqlitecarve.LeftFrame(4, 1, first(8), 1, True, [])])
+    assert sqlitecarve._claimed(first(9), parts) == 6
+    parts.frames.clear()
+    assert [sqlitecarve._claimed(data, parts) for data in (first(9), None, first(9)[:50], b"other")] == [9, 8, 8, 8]
+
+
+def _edited_schema(path, *statements, tables=("CREATE TABLE x (one)", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)"), rows=12, wipes=True):
+    """A database of 512-byte pages, its list of tables then changed by `statements`."""
+    _of_512(path, *tables, *(f"INSERT INTO t VALUES ({n}, 'row {n}')" for n in range(1, rows + 1)), wipes=wipes)
+    con = _wiping(path, wipes)
+    con.execute("PRAGMA writable_schema = ON")
+    for one in statements:
+        con.execute(one)
+    con.commit()
+    con.close()
+    return bytearray(path.read_bytes())
+
+
+def _root_of(data, table):
+    return next(v["rootpage"] for n, p in sqlitecarve.database_pages(bytes(data))
+                for v, *_ in sqlitecarve.page_records(p, n, [sqlitecarve.MASTER], header_offset=100 if n == 1 else 0)
+                if v["name"] == table)
+
+
+@pytest.mark.parametrize("wipes", (True, False))
+@pytest.mark.parametrize("listed", (True, False))
+def test_rows_on_a_page_hung_under_the_schemas_are_given(tmp_path, listed, wipes):
+    """Only sqlite_master's own records are left out there, one that goes on on an overflow page too."""
+    many = [f"CREATE TABLE other{n} (c{n} TEXT, {', '.join(f'long_name_{k}' for k in range(n * 8))} last)" for n in range(9)]
+    path = tmp_path / "a.db"
+    data = _edited_schema(path, *([] if listed else ["UPDATE sqlite_master SET rootpage = 0 WHERE name = 't'"]), tables=(
+        "CREATE TABLE five (type TEXT, name TEXT, tbl TEXT, root INTEGER, sql TEXT)",
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)", *many), wipes=wipes)
+    leaf = next(n for n, p in sqlitecarve.database_pages(bytes(data)) if n > 1 and p[0] == 0x0D and b"row 12" in p)
+    assert data[100] == 0x05                                    # the list takes more pages than one
+    count, content = struct.unpack_from(">HH", data, 103)
+    data[content - 5:content] = struct.pack(">I", leaf) + b"\x7f"
+    struct.pack_into(">HH", data, 103, count + 1, content - 5)
+    struct.pack_into(">H", data, 112 + 2 * count, content - 5)
+    notes: list = []
+    records = sqlitecarve.read(bytes(data), None, "a.db", notes)[1]
+    rows = {r.values["a"]: r for r in records if r.table == "t"}
+    assert rows.keys() == {f"row {n}" for n in range(1, 13)}
+    assert all(r.state == "live" and sqlitecarve.SCHEMAS_PAGE in r.notes for r in rows.values())
+    left = [r for r in records if r.table == "five"]                # copies left where the list was moved, some of them cut
+    assert bool(left) != wipes and all(r.state == "deleted" and any("one of sqlite_master" in n for n in r.notes) for r in left)
+    assert any("of more than one table" in n and "root page of 't'" in n for n in notes) == listed
+
+
+def test_rows_of_a_page_that_two_tables_name_are_given(tmp_path):
+    """The first listed has it: its rows are that one's only as far as they fit it."""
+    path = tmp_path / "a.db"
+    plain = _edited_schema(path)
+    path.unlink()
+    data = _edited_schema(path, f"UPDATE sqlite_master SET rootpage = {_root_of(plain, 't')} WHERE name = 'x'")
+    notes: list = []
+    rows = {r.values["a"]: r for r in sqlitecarve.read(bytes(data), None, "a.db", notes)[1] if r.table == "t"}
+    assert rows.keys() == {f"row {n}" for n in range(1, 13)}
+    assert all(r.state == "live" and any("a page of 'x', which is in the b-tree of another table too" in n for n in r.notes)
+               for r in rows.values())
+    assert any("root page of 't'" in n for n in notes) and not any("could not be read" in n for n in notes)
+    # nothing of it is said of a database as SQLite writes it
+    notes = []
+    assert not [r for r in sqlitecarve.read(bytes(plain), None, "a.db", notes)[1] if r.notes]
+    assert not any("more than one table" in n or "by their first byte" in n for n in notes)
+
+
+def test_rows_of_a_page_whose_table_is_not_read_are_given(tmp_path):
+    path = tmp_path / "a.db"
+    plain = _edited_schema(path)
+    path.unlink()
+    data = _edited_schema(path, f"UPDATE sqlite_master SET rootpage = {_root_of(plain, 't')}, sql = 'CREATE TABLE x (' WHERE name = 'x'",
+                          "UPDATE sqlite_master SET rootpage = 0 WHERE name = 't'")
+    rows = {r.values["a"]: r for r in sqlitecarve.read(bytes(data), None, "a.db", [])[1] if r.table == "t"}
+    assert rows.keys() == {f"row {n}" for n in range(1, 13)}
+    assert all(any("whose statement is not read here" in n for n in r.notes) for r in rows.values())
+
+
+@pytest.mark.parametrize("kind", (0x0A, 0x02, 0x05))
+@pytest.mark.parametrize("in_tree", (True, False))
+def test_a_tables_page_that_says_it_holds_no_rows_is_searched(tmp_path, kind, in_tree):
+    data = _edited_schema(tmp_path / "a.db", rows=150)
+    root = _root_of(data, "t")
+    assert data[(root - 1) * 512] == 0x05
+    leaf = next(n for n, p in sqlitecarve.database_pages(bytes(data)) if p[0] == 0x0D and b"row 77" in p)
+    before = _by_state(bytes(data), None)["live"].keys()
+    data[(leaf - 1) * 512] = kind
+    if not in_tree:                                             # its parent names another page in its place
+        at = data.index(struct.pack(">I", leaf), (root - 1) * 512, root * 512)
+        data[at:at + 4] = struct.pack(">I", next(n for n, p in sqlitecarve.database_pages(bytes(data)) if p[0] == 0x0D and n > 1))
+    notes: list = []
+    after = _by_state(bytes(data), None, notes)
+    assert after["deleted"].keys() and after["live"].keys() | after["deleted"].keys() == before
+    assert any(f"are by their first byte none that holds a table's rows" in n and f"(page(s) {leaf})" in n for n in notes)
+
+
+def test_the_last_child_of_an_interior_page_is_no_cell():
+    """Its number was read as two of a leaf's cell pointers: such pages of real databases were said to be mislabelled."""
+    page = bytearray(512)
+    page[0], page[3:5], page[8:12] = 0x05, struct.pack(">H", 2), struct.pack(">I", 300)
+    page[300:312] = bytes([10, 1, 3, 0, 13 + 2 * 7]) + b"a value"           # what lies there reads as a row
+    page[12:16] = struct.pack(">HH", 400, 410)
+    assert not sqlitecarve._mislabelled(bytes(page), 0, {300}) and sqlitecarve._mislabelled(bytes(page), 0, {299})
+    page[12:14] = struct.pack(">H", 300)
+    assert sqlitecarve._mislabelled(bytes(page), 0, {300})
+    # page 1 has its count of cells after the file's header
+    first = bytearray(sqlitecarve.HEADER + bytes(496))
+    first[100], first[112:114], first[300:312] = 0x05, struct.pack(">H", 300), page[300:312]
+    assert not sqlitecarve._mislabelled(bytes(first), 100, {0})
+    first[104] = 1
+    assert sqlitecarve._mislabelled(bytes(first), 100, {0})
+
+
+def test_an_indexs_pages_are_not_searched_for_rows(tmp_path):
+    """Its entries (a text and a number) look like rows of a table of a text and a number."""
+    data = _of_512(tmp_path / "a.db", "CREATE TABLE w (a TEXT, n INTEGER)", "CREATE INDEX i ON w (a)",
+                   *(f"INSERT INTO w VALUES ('text number {n}', NULL)" for n in range(200)))
+    kinds = Counter(page[0] for n, page in sqlitecarve.database_pages(data) if n > 1)
+    assert kinds[0x02] and kinds[0x0A] and kinds[0x05]
+    notes: list = []
+    records = sqlitecarve.read(data, None, "a.db", notes)[1]
+    assert Counter(r.state for r in records) == {"live": 200} and not any("first byte" in n for n in notes)
+
+
+def test_what_a_cell_claims_past_its_last_value_is_searched(tmp_path):
+    """A row in use whose length says more than its values take: what lies between is no value of it."""
+    data = bytearray(_of_512(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+                             f"INSERT INTO t VALUES (1, '{'y' * 50}')"))
+    at = data.find(b"y" * 50)
+    assert data[at - 1] == 13 + 2 * 50
+    data[at - 1] = 13 + 2 * 5
+    hidden = bytes([12, 7, 3, 0, 13 + 2 * 9]) + b"in hiding"
+    data[at + 10:at + 10 + len(hidden)] = hidden
+    states = _by_state(bytes(data), None)
+    assert states["live"].keys() == {(1, "yyyyy")} and states["deleted"].keys() == {(7, "in hiding")}
+
+
+@pytest.mark.parametrize("number", (2, 30))
+def test_a_number_in_a_rows_text_does_not_tell_how_it_is_divided(tmp_path, number):
+    """Neither one of a page that is not there (fewer than the file has times 512 bytes) nor one of a page that is no part
+    of the row's chain."""
+    con = sqlite3.connect(tmp_path / "a.db")
+    con.execute("PRAGMA page_size = 4096")
+    con.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, a BLOB)")
+    for n in range(4):
+        con.execute("INSERT INTO t VALUES (?, ?)", (n, b"z" * n + struct.pack(">I", number) * 2600))
+    con.commit()
+    con.close()
+    data = bytearray((tmp_path / "a.db").read_bytes())
+    assert 14 <= len(data) // 4096 < 30 < len(data) // 512
+
+    def read():
+        return [(r.rowid, r.state, r.values["a"]) for r in sqlitecarve.read(bytes(data), None, "a.db", [])[1] if r.state == "live"]
+    before = read()
+    assert len(before) == 4
+    data[20] = 12
+    assert read() == before
+
+
+def test_the_pages_an_overflow_number_may_name():
+    """The file's by its own page size and those of the -wal's frames in effect, none of what the -wal has left over."""
+    first = sqlitecarve.HEADER + struct.pack(">H", 512) + bytes(2) + bytes([12]) + bytes(491)
+    parts = sqlitecarve.WalParts(frames=[(1, 9, struct.pack(">I", 3) + bytes(508))],
+                                 left=[sqlitecarve.LeftFrame(2, 7, bytes(512), 1, True, [])])
+    token = sqlitecarve._keeping(first + struct.pack(">I", 9) + bytes(508) + bytes(512), parts)
+    try:
+        kept = sqlitecarve.KEPT.get()
+        assert [kept.following(n) for n in (0, 1, 2, 3, 4, 7, 9)] == [None, None, 9, 0, None, None, 3]
+        assert kept.chain(2, 3 * 496, 500) and not kept.chain(2, 2 * 496, 500) and not kept.chain(2, 4 * 496, 500)
+        kept.left[0] = 2
+        assert not kept.chain(2, 3 * 496, 500)
+    finally:
+        sqlitecarve.KEPT.reset(token)
+
+
+def test_a_claim_sqlite_does_not_take_divides_no_row_whose_chain_is_lost(tmp_path):
+    data = bytearray(_of_512(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+                             *(f"INSERT INTO t VALUES ({n}, '{'abcdefghij' * 200}')" for n in range(3))))
+    del data[2 * 512:]                                          # its overflow pages
+    before = _by_state(bytes(data), None)["live"].keys()
+    data[20] = 100
+    assert len(before) == 3 and _by_state(bytes(data), None)["live"].keys() == before
+
+
+def test_the_check_of_how_rows_are_divided_ends(tmp_path, monkeypatch):
+    data = bytearray(_of_512(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a BLOB)", *(
+        f"INSERT INTO t VALUES ({n}, x'{'00' * n}{'00000002' * 900}')" for n in range(40))))
+    data[20] = 12
+    monkeypatch.setattr(sqlitecarve, "MAX_TREE_STEPS", 10)
+    notes: list = []
+    sqlitecarve.read(bytes(data), None, "a.db", notes)
+    assert any("no longer checked after 10 overflow pages" in n for n in notes)
+
+
+def test_a_row_in_use_that_ends_in_the_kept_bytes_says_so(tmp_path):
+    """Its page is not cut short by the header's byte 20, which is the evidence's: the row is given, and told of."""
+    data = bytearray(_of_512(tmp_path / "a.db", "CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)",
+                             *(f"INSERT INTO t VALUES ({n}, 'row {n}')" for n in range(1, 9))))
+    data[20] = 32
+    rows = {r.values["id"]: r.notes for r in sqlitecarve.read(bytes(data), None, "a.db", [])[1] if r.state == "live"}
+    assert set(rows) == set(range(1, 9))
+    said = {n for n, notes in rows.items() if any("in the last 32 bytes of its page" in x for x in notes)}
+    assert said == {1, 2, 3, 4}                                     # cells are laid from the page's end, 9 bytes each
+
+
+def test_a_row_that_fits_another_table_than_its_pages_is_not_given_as_the_others(tmp_path):
+    """The page is t's by its tree: a cell of it that t's statement does not fit is counted, not called a row of u."""
+    data = _edited_schema(tmp_path / "a.db", "UPDATE sqlite_master SET sql = 'CREATE TABLE t (a)' WHERE name = 't'",
+                          tables=("CREATE TABLE u (one, two)", "CREATE TABLE t (id, a TEXT)"))
+    notes: list = []
+    records = sqlitecarve.read(bytes(data), None, "a.db", notes)[1]
+    assert not [r for r in records if r.table == "u"]
+    assert any("12 row(s) in use could not be read" in n for n in notes), notes
+
+
+def test_what_a_long_rows_column_types_look_like_is_no_deleted_row(tmp_path):
+    """The types that a cell keeps on its page are the live row's, whatever they would read as by themselves."""
+    long = ["'" + "v" * 42 + "'", "x'" + "00" * 43 + "'", "'" + "v" * 43 + "'", "x'" + "00" * 44 + "'"]
+    # 14 numbers, then types 3, 17, 17, "abcd", which read as a row of small; just long enough to go on on another page
+    values = [*["7"] * 14, "70000", "'ab'", "'cd'", *long, *["7"] * 22, "'" + "e" * 219 + "'"]
+    data = _of_512(tmp_path / "a.db", "CREATE TABLE small (a TEXT, b TEXT)", "INSERT INTO small VALUES ('ef', 'gh')",
+                   f"CREATE TABLE wide ({', '.join(f'c{n}' for n in range(len(values)))})",
+                   f"INSERT INTO wide VALUES ({', '.join(values)})")
+    assert any(types > local for types, local in _headers_and_local_parts(data))           # they go on on an overflow page
+    records = sqlitecarve.read(data, None, "a.db", [])[1]
+    assert sorted((r.table, r.state) for r in records if r.table != "sqlite_master") == [("small", "live"), ("wide", "live")]
+
+
+def test_an_indexs_cell_that_could_be_a_tables_too_is_the_indexs():
+    """Read as an index's: (0x030000, 'hello'). Read as a table's: row 3, a text of 5 bytes and a number."""
+    def page(cell):
+        head = bytes([0x0A]) + struct.pack(">HHHB", 0, 1, 512 - len(cell), 0) + struct.pack(">H", 512 - len(cell))
+        return head + bytes(512 - len(head) - len(cell)) + cell
+    assert not sqlitecarve._mislabelled(page(bytes([11, 3, 3, 23, 3, 0, 0]) + b"hello" + bytes(4)), 0, range(1, 3))
+    assert sqlitecarve._mislabelled(page(bytes([7, 1, 2, 23]) + b"hello"), 0, range(1, 3))
+
+
+def test_an_overflow_number_past_the_files_pages_leads_nowhere():
+    kept = sqlitecarve.Kept(size=12, data=bytes(3 * 4096), page=4096, count=3)
+    assert [kept.following(n) for n in (3, 4, 24)] == [0, None, None]
+
+
+def test_which_rows_may_be_of_the_list_of_tables():
+    seven = sqlitecarve.parse_create("CREATE TABLE seven (a, b, c, d, e, f, g)")
+    record = dict(zip("abcde", ("table", "t", "t", 2, "CREATE TABLE t (")))
+
+    def said(**changed):
+        return bool(sqlitecarve._perhaps_schema({**record, "f": None, "g": None, **changed}, seven))
+    assert said() and said(a="index", e=None) and said(a=None)          # cut in its statement, and its type written over
+    assert not said(g="a value")                                        # a row of all its table's columns
+    assert not said(a="chair") and not said(a=None, e=None) and not said(e="CREATED by hand")

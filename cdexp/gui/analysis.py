@@ -75,8 +75,8 @@ KINDS = {
     "evtx": (None, {"path": None, "ids": None, "providers": None, "events": None, "after": None, "before": None, "sort": "record",
                     "free": False, "ranges": False, "clock_corrected": False, "format": "csv", "output": None}),
     "browser-history": (None, {"path": None, "kinds": None, "after": None, "before": None, "search_once": False,
-                               "visits_once": False, "no_ad_hosts": False, "clock_corrected": False, "format": "csv",
-                               "output": None}),
+                               "search_urls": False, "visits_once": False, "no_ad_hosts": False, "clock_corrected": False,
+                               "format": "csv", "output": None}),
     "mail": (None, {"path": None, "bodies": False, "message": None, "format": "csv", "output": None}),
     "lnk": (None, {"path": None, "all": False, "clock_corrected": False, "format": "csv", "output": None}),
     "jumplists": (None, {"path": None, "clock_corrected": False, "format": "csv", "output": None}),
@@ -164,7 +164,13 @@ def _carve(session, opts, log, job=None):
 
     opts.stop = job.cancel_requested if job is not None else None    # PhotoRec polled, and stopped on a cancel
     try:
-        return carve.run(session, opts, log, Path(opts.out))
+        result = carve.run(session, opts, log, Path(opts.out))
+        if job is not None:         # for the examination record (case.record_gui_job_end)
+            from ..case import manifest_summary
+
+            carved = result.summary.get("carved")
+            job.exports = [manifest_summary(Path(opts.out) / "cdexp-manifest.csv", carved)] if carved else []
+        return result
     except carve.CarveError as exc:
         if "the output folder changed" in str(exc):
             raise ApiError(409, scrub(str(exc)), "output_changed") from None
@@ -197,6 +203,8 @@ class GuiSession(cli.Session):
         self._state = state
         self._index = None
         self.notes: list[str] = []  # what the CLI logs about the entry used (several share a path, ...)
+        if getattr(self.volume, "replay", None) is not None:
+            self.notes.append(f"volume {self.volume.label} is {self.volume.replay.short}")
 
     def note(self, message: str) -> None:
         self.notes.append(message)
@@ -651,12 +659,16 @@ class Analyses:
                     cli._when(text(key))
                 except SystemExit as exc:
                     raise ApiError(400, f"{key}: {exc}", "bad_request")
-            for key in ("search_once", "visits_once", "no_ad_hosts", "clock_corrected"):
+            for key in ("search_once", "search_urls", "visits_once", "no_ad_hosts", "clock_corrected"):
                 if not isinstance(body.get(key, False), bool):
                     raise ApiError(400, f"{key} must be true or false", "bad_request")
+            if body.get("search_once") and body.get("search_urls"):
+                raise ApiError(400, "search_once and search_urls cannot both be given", "bad_request")
             opts.update(path=strings("path"), kinds=strings("kinds", {"visit", "search", "download", "host"}),
                         after=text("after"), before=text("before"), search_once=body.get("search_once") is True,
-                        visits_once=body.get("visits_once") is True, no_ad_hosts=body.get("no_ad_hosts") is True, clock_corrected=body.get("clock_corrected") is True)
+                        search_urls=body.get("search_urls") is True,
+                        visits_once=body.get("visits_once") is True, no_ad_hosts=body.get("no_ad_hosts") is True,
+                        clock_corrected=body.get("clock_corrected") is True)
         elif kind in ("lnk", "jumplists", "ps-history", "shellbags", "recycle-bin", "mail", "mail-diff", "doc-meta", "explorer", "sticky-notes",
                       "google-drive"):
             path = body.get("path")
@@ -1285,9 +1297,20 @@ class Analyses:
                     job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
                 raise
             except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
-                raise ApiError(400, str(exc.code), "analysis_failed") from None
+                said = str(exc.code)
+                if failures["count"]:       # "there is none" of what could not be looked for is no answer
+                    said += (f" ({failures['count']} read(s) from the disk's source failed while it was looked for, so this "
+                             f"may be for want of them, not what the disk holds: run it again)")
+                raise ApiError(400, said, "analysis_failed") from None
             finally:
                 job.meta.pop("source_waiting", None)
+                # however the job ends: one that says "there is none" because it could not look, or was cancelled, had
+                # no sign of its failed reads in the API (the cdexp MCP server, 2026-12-23)
+                if failures["count"]:
+                    job.meta["read_failures"] = failures["count"]
+                    job.meta["failed_reads"] = failures["requests"]
+                if waits is not None and round(waits.waited(), 1):
+                    job.meta["outage_waited_seconds"] = round(waits.waited(), 1)
                 for session in getattr(job, "sessions", []):
                     session.close()
             result.notes[:0] = [n for session in getattr(job, "sessions", []) for n in session.notes]
@@ -1300,7 +1323,6 @@ class Analyses:
                 # the job's time includes its waits, so a pace taken from it would be too slow (asked by the MCP
                 # server, 2026-11-12): the seconds in which a read of this job was waiting out an outage
                 result.summary["outage_waited_seconds"] = waited
-                job.meta["outage_waited_seconds"] = waited
             if failures.get("recovered"):
                 result.summary["reads_recovered"] = failures["recovered"]
                 job.meta["reads_recovered"] = failures["recovered"]
@@ -1318,8 +1340,6 @@ class Analyses:
                                           if len(failures["requests"]) < failed else "")
                                        + "; a note below names a file left out only where the analysis saw one. "
                                          "Run it again")
-                job.meta["read_failures"] = failed
-                job.meta["failed_reads"] = failures["requests"]
             # event-log chunks with a record that could not be decoded (evtx.py says so per chunk, in every analysis
             # that reads a log): counted as a field, not left to a client to count the notes' words (the MCP server's
             # list of notes it matched by their words, 2026-12-19, item 7)
@@ -1330,7 +1350,7 @@ class Analyses:
                 job.meta["missing_readers"] = result.summary["missing_readers"]
             job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
             notes = "; ".join(result.notes)
-            return f"{len(stored.offsets)} row(s)" + (f". {notes}" if notes else "")
+            return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
 
         job = self.app.jobs.start("analysis", title, work, disk=name, volume=label, analysis=kind)
         return {"job": job.to_json()}

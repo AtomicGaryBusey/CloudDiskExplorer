@@ -24,6 +24,8 @@ from __future__ import annotations
 import struct
 from datetime import datetime, timedelta, timezone
 
+from .unread import unanswered
+
 MAX_CHAIN = 256
 LABEL_WRITTEN_BASIS = ("when the root directory's label entry was last written, by the writer's own clock with no "
                        "zone (not UTC); formatting writes it, so it is often the format's time, but relabelling the "
@@ -64,6 +66,8 @@ def read(volume, disk=None) -> dict:
     try:
         reader(volume, result["fields"], result["notes"])
     except Exception as exc:     # a crafted or damaged structure: what was read so far, and why it stopped
+        if unanswered(exc) is not None:         # the source did not answer: that says nothing of the volume
+            raise
         result["notes"].append(f"stopped reading: {type(exc).__name__}: {exc}")
     return result
 
@@ -451,11 +455,36 @@ def _ext(volume, fields: dict, notes: list) -> None:
         if error_count:
             fields.update(error_count=error_count, first_error=_unix(first_error), last_error=_unix(last_error))
             notes.append(f"the kernel recorded {error_count} file system errors")
-    if incompat & 0x4:
-        notes.append("the journal needs recovery: the volume was not unmounted cleanly (or was in use when imaged); "
-                     "files changed in the last transactions may be read as they were before them")
+    _not_replayed(volume, fields, notes)
     if not state & 1:
         notes.append("the superblock does not record a clean unmount")
+
+
+def _not_replayed(volume, fields: dict, notes: list) -> None:
+    """What the journal holds that is not in place (notreplayed.py), in figures and a note; fields for ext and XFS
+    alike, None where not known, and none at all on a volume without a journal."""
+    from . import notreplayed, replayed
+
+    if replayed.is_view(volume):
+        replay = volume.replay
+        fields.update(journal_replayed_in_memory=True, journal_transactions_replayed=replay.transactions,
+                      journal_blocks_read_from_it=replay.blocks, journal_blocks_different_in_place=replay.differs,
+                      fast_commits_left_out=replay.fast_commits, orphans_not_finished=len(replay.orphans))
+        notes.append(replay.note)
+        return
+    found = notreplayed.read(volume)
+    if found is None:
+        return
+    known = found.state != "unknown"
+    fields["journal_clean"] = found.state == "clean" if known else None
+    if found.state != "clean":
+        fields["journal_transactions_to_replay"] = found.transactions if known else None
+        fields["journal_blocks_not_in_place"] = found.blocks if known else None
+        if volume.fs_type == "xfs":
+            fields["journal_inodes_not_in_place"] = found.inodes if known else None
+    note, problem = notreplayed.describe(volume, found)
+    if note:
+        notes.append(replayed.said_with(volume, note) if problem else note)
 
 
 # -- XFS -----------------------------------------------------------------------------------------
@@ -470,6 +499,7 @@ def _xfs(volume, fields: dict, notes: list) -> None:
     _c_text(fields, "label", sb[108:120])
     fields["uuid"] = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:]}"
     fields.update(version=version & 0xF, block_size=block, blocks=blocks)
+    _not_replayed(volume, fields, notes)
 
 
 # -- UDF -----------------------------------------------------------------------------------------
@@ -816,6 +846,8 @@ def _btrfs(volume, fields: dict, notes: list) -> None:
         try:
             fields[f"subvolume_{oid}"] = reader.subvolume_path(oid) if oid != 5 else "/"
         except Exception as exc:              # a crafted or damaged back-reference: said, and the rest still listed
+            if unanswered(exc) is not None:
+                raise
             fields[f"subvolume_{oid}"] = None
             notes.append(str(exc))
         said = ["top level"] if oid == 5 else []

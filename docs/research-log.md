@@ -1839,6 +1839,67 @@ with a note naming the others; `reg` opens the one named exactly, for the examin
 the first. Not checked: a list where the duplicate sorts first, `lh` lists (Windows 10 and later's other kind),
 and whether Windows' own load check removed the hidden key or only left it out of the listing.
 
+### The registry reader against the registry API (2026-12-23)
+
+On Windows 11 (build 28000, ARM64), hives of random keys and values were written through the registry API into private
+hive files (`RegLoadAppKeyW`, which needs no elevation), and the closed file was read by cdexp and, loaded again, by the
+API: every key's name, class, last-write time and subkeys in order, and every value's name, type and bytes. They hold
+each value type and unknown ones, sizes around 4 and 16,344 bytes and up to 100,001, every kind of subkey list, names
+of control characters, NULs and half surrogate pairs, and 1.3, 1.5 and 1.6 hives. Over eight seeds (31,300 keys, 20,920
+values) every raw byte and time agreed from the start; what cdexp showed of them did not (1,525 differences in the
+first four seeds, none after the fixes):
+
+- **Strings.** dissect.regf takes a string whose second byte is not 0 as 8-bit text, so `日本` was shown as `åe,g`.
+  It also dropped half surrogate pairs and what follows a NUL, and ended a `REG_MULTI_SZ` at its first empty string.
+- **Names.** An 8-bit name was tried as UTF-8 first (`Ã©` became `é`); one with half a surrogate pair became a Python
+  bytes literal, and a class name with one ended its parent's whole listing.
+- **Numbers.** An empty `REG_DWORD` was 0, and a longer one its first four bytes.
+- **Upper case.** Python's table treats 244 characters differently from Windows'. For each of 1,190 pairs that either
+  table joins, the kernel kept one key or two, and one value or two, exactly as `RtlUpcaseUnicodeChar` says.
+
+**Transaction logs.** Windows loaded a hive's older primary with its newer logs, in 23 arrangements. cdexp gave the same
+keys for a whole log in either file, one split over both, a damaged or missing later entry, a cut log, a primary partly
+written, and a wrong base block checksum. Windows differs, and cdexp now says so, for a clean hive (it does not look at
+the logs, even when they follow on) and for a dirty one whose logs start later (it applies them). It takes a zeroed base
+block from the log; cdexp now does too. With no usable log it refuses a dirty hive (error 1009).
+
+**Damage.** 2,700 copies, each damaged in one place (cut, a page zeroed, a cell's size, a pointer, a loop, a count, a
+signature, a bit), were read by both. cdexp raised nothing, and refused two whose root key was gone. Where it showed
+something else than the undamaged hive with no note, Windows showed the very same in all but three cases, in which a
+changed offset named another record's cell as a value's data or a key's value list: Windows drops the value, cdexp shows
+it. Windows also drops a key that is out of its list's order. That answers the question above: of two names equal but
+for case the second is out of order, and is removed from the file as the hive is loaded (`lf` and `lh` lists alike).
+
+A second reader's check added seven arrangements of logs beside a hive with no base block (three seeds). Windows takes
+the older of two logs that follow on, whichever file holds it, and the newer one where entries between are missing;
+cdexp took the first file's, and lost the older entries. It now gives the same keys in all 21. None of 63,096 keys, some
+emptied through the API, had a count of 0 beside a list.
+
+**8-bit text in string values.** Programs write it, and Windows then shows other characters. Text of 16 or more bytes
+that are all printable ASCII is read as 8-bit; from 8 bytes if its length is odd. The value is then that text, with
+Windows' reading in a note; of any other string value that may be 8-bit text the note gives that text, from 4 bytes.
+
+The rule was measured twice. 77 real hives of Windows XP and 7, with 1,063,362 text values, held no 8-bit text at all,
+which spoke for reading every value with a UTF-16 NUL as UTF-16. All 282 hives of four Windows images (2,740,552 values)
+showed that to be wrong: Windows 10 itself stores 8-bit text, in its `PushNotifications` values, with an even length and
+a UTF-16 NUL (21, 185 and 187 bytes of text and three NULs). So the end of a value does not tell, and only the length of
+the text does. UTF-16 can be printable ASCII bytes by chance: of the 3,755 characters of GB 2312's first level 954 (25.4%)
+are, of the 2,965 kanji of JIS level 1, 793 (26.7%), and of the 83 hiragana, 62; `用户`, `公用` and `打印机` are throughout.
+Of 420,330 real Chinese and Japanese strings the rule misreads 20 when they have no NUL and 17 when they have one; the
+note then has the right text. Tabs and line ends do not count as printable: they are the high bytes of Hindi, Punjabi and
+Malayalam.
+
+The hives also gave the shapes the tests hold: 1,876 `REG_SZ` with no terminator in the first 77; 94 with data after it;
+`大正_大_Taisho_T`, whose first five bytes are ASCII and the sixth zero, so that "ASCII up to the first zero byte" is no
+test; `InitialEraYear`, `元年`, whose bytes are `CQt^`; Winlogon's `ParseAutoexec`, `1`, its NUL and one stray byte; a text that
+starts with U+200E; WBEM's list of Autorecover MOFs, whose first string is empty, so that its 26,672 bytes were shown as
+an empty list; a list of a UTF-16 string and an 8-bit one, which has a note; and the default values under the SAM's
+`Aliases\Members`, whose type is the count of the group numbers they hold, so that one number says `REG_SZ`.
+
+A list of several 8-bit strings, and 8-bit text with a line break, stay as Windows shows them, with the text in the note.
+
+Not compared: old-format (`DIRT`) logs, which this Windows does not write.
+
 ## 90. Zips over 4 GiB from real tools (2026-11-09)
 
 The Zip64 reader had been checked on zips cdexp's tests write and on Python's `zipfile`; this checks it on what the

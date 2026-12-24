@@ -1,0 +1,24 @@
+Invoking retrim on trim-refs (C:\Users\USER\cdx64-runs\ntfs-vs-win\mnt\trim-refs)...
+
+Retrim:  0% complete...
+Retrim:  100% complete.  
+
+Post Defragmentation Report:
+
+
+	Volume Information:
+		Volume size                 = 49.93 GB
+		Cluster size                = 4 KB
+		Used space                  = 1.47 GB
+		Free space                  = 48.46 GB
+
+	Allocation Units:
+		Slab count                  = 1598
+		Slab size                   = 32 MB
+		Slab alignment              = 16.00 MB
+		In-use slabs                = 180
+
+	Retrim:
+		Backed allocations          = 26
+		Allocations trimmed         = 8
+		Total space trimmed         = 256.00 MB

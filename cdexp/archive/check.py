@@ -93,7 +93,11 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             stream.seek(0)
             _, total = _crc_of(stream, stream.size)
             bare = _without_checks(stream, wrapper)
-            if bare:
+            if stream.cut:
+                yield {"path": f"({wrapper} stream)", "status": "bad", "method": wrapper, "size": total,
+                       "stored_crc": "", "read_crc": "",
+                       "detail": f"cut short after {total} bytes of the tar: its last check could not be run"}
+            elif bare:
                 yield {"path": f"({wrapper} stream)", "status": "unchecked", "method": wrapper, "size": total,
                        "stored_crc": "", "read_crc": "",
                        "detail": f"{stream.members} stream(s); {bare} carry no check of their data "
@@ -138,8 +142,10 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
         stored = member.info.get("crc32")
         if stored is not None:
             row["stored_crc"] = f"{stored:08x}"
+        cut = member.info.get("cut")
         if member.info.get("encrypted") and not (fs.password is not None and getattr(fs, "decrypts", False)):
-            yield {**row, "status": "unchecked", "detail": f"encrypted ({member.info['encrypted']})"}
+            yield {**row, "status": "bad" if cut else "unchecked",
+                   "detail": f"encrypted ({member.info['encrypted']})" + (f"; cut short: {cut}" if cut else "")}
             continue
         if member.info.get("split"):
             yield {**row, "status": "unchecked", "detail": member.info["split"]}
@@ -148,7 +154,9 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             with fs.open(member) as stream:      # a RAR member's temporary file: closed once checked
                 crc, total = _crc_of(stream, member.size)
         except ArchiveError as exc:
-            if "wrong password" in str(exc) or UNDER_ENCRYPTION in str(exc):     # nothing found wrong with the data
+            if cut:
+                yield {**row, "status": "bad", "detail": f"cut short: {cut}; unreadable: {exc}"}
+            elif "wrong password" in str(exc) or UNDER_ENCRYPTION in str(exc):     # nothing found wrong with the data
                 yield {**row, "status": "unchecked", "detail": str(exc)}
             else:
                 hint = " (a wrong password, or damaged data)" if member.info.get("encrypted") else ""
@@ -156,17 +164,22 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             continue
         row["read_crc"] = f"{crc:08x}"
         notes = []
+        if cut:                     # whatever its checksum: what is here is not the member
+            row["status"] = "bad"
+            notes.append(f"cut short: {cut}" + (f"; {total} of {member.size} bytes read" if total != member.size else ""))
         if member.kind == "other":
             notes.append(f"recorded as {_kind_of_mode(member.mode)}, not a regular file")
-        if total != member.size:
+        if total != member.size and not cut:
             row["status"] = "bad"
             notes.append(f"{total} of {member.size} bytes")
-        if stored is not None and crc != stored:
+        if cut:
+            pass                    # nothing recorded is of the part that is here
+        elif stored is not None and crc != stored:
             row["status"] = "bad"
             notes.append("the CRC-32 does not match" + (" (or the password is wrong)" if member.info.get("encrypted") else ""))
         elif member.info.get("encrypted") and stored is not None:
             notes.append("decrypted with the saved password")
-        elif stored is None and member.size == 0 and total == 0:
+        elif stored is None and member.size == 0 and total == 0 and not member.info.get("caution"):
             notes.append("empty")
         elif stored is None:
             verdict = fs.verify(member) if hasattr(fs, "verify") else None
@@ -191,6 +204,8 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
             else:
                 row["status"] = "ok"
                 notes = [n for n in notes if n] + [f"the {fs.kind} stream's own checks passed"]
+        if member.info.get("caution"):
+            notes.append(member.info["caution"])
         local = member.info.get("local_mismatch")
         if local:
             if row["status"] == "ok":

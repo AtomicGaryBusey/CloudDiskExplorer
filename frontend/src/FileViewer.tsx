@@ -98,7 +98,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
   const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes) : null), [bytes, mode]);
   const imageUrl = useMemo(() => {
     // an image only where the whole file was read: a cut one would draw as broken
-    if (!viewed || mode !== "image" || viewed.cut || !IMAGES[ext]) return null;
+    if (!viewed || mode !== "image" || viewed.cut || viewed.cutShort || !IMAGES[ext]) return null;
     return URL.createObjectURL(new Blob([viewed.bytes], { type: IMAGES[ext] }));
   }, [viewed, mode, ext]);
   useEffect(() => () => {
@@ -137,6 +137,11 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                   {decoded ? ` Read as ${decoded.encoding}.` : ""}
                   {mode === "hex" && viewed.bytes.byteLength > HEX_SHOWN ? ` Hex shows the first ${sizeText(HEX_SHOWN)}.` : ""}
                 </span>
+                {viewed.cutShort && (
+                  <span data-testid="viewer-cut-short" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    {`Cut short, not the whole file: ${viewed.cutShort}.`}
+                  </span>
+                )}
                 {viewed.recovery && (viewed.recovery === "unknown" || viewed.recovery.inUse > 0) && (
                   <span data-testid="viewer-recovery" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
                     <Warning16Regular className="warn-icon" aria-label="Warning" />

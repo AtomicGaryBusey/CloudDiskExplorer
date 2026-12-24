@@ -68,6 +68,7 @@ HTTP request:
 | `notes` | What an examiner should know about the bytes written, empty otherwise: EFS ciphertext, data past the valid data length read as zeros, a WOF-compressed file decompressed, and similar. A manifest written by an older version without this column keeps its 16 columns when appended to |
 | `tool_version` | The exact build that wrote the row: version, commit, and `.dirty` if the code had changes on top of it. A manifest written before this column keeps its 17 columns when appended to |
 | `sha384` | SHA-384 computed in the same pass: a second modern hash beside SHA-256, never in place of it. A manifest written before this column keeps its 18 columns when appended to, and records none |
+| `not_whole` | Why the copy is not the whole file it was copied from (its archive is cut short inside it; a deleted file's clusters are in use again; bytes the flash no longer holds). Its hashes are then not the original file's. Empty when nothing says so |
 
 Output files are opened with exclusive creation, so a file is never overwritten.
 
@@ -111,8 +112,8 @@ that it does:
 - **Output paths.** Each path component is sanitized (`..`, `/`, `\`, NUL and control characters
   are replaced), and the result must stay inside the output directory. The name on disk can then
   differ from the evidence name; the manifest's `path` column keeps the original.
-- **Parser faults.** A malformed MFT record is skipped and counted (`corrupt_records` in the index
-  metadata) instead of aborting the index. Planner failures fall back to plain walks.
+- **Parser faults.** A damaged MFT record, or a part of `$MFT` that cannot be read, costs the records it lies in
+  and is counted (`corrupt_records`, `lost_records` in the index metadata) instead of aborting the index. Planner failures fall back to plain walks.
 - **Odd names.** Names that are not valid Unicode are kept visible, not dropped: lone UTF-16 surrogates
   as `\uD83D`, non-UTF-8 bytes as `\xff`. Invisible characters are escaped, except a zero-width joiner
   between two emoji, which is part of an emoji sequence.
@@ -145,10 +146,12 @@ window, a name or a table, so treat them as leads to check, not as findings. Eac
 | `clock-changes` | `large`, `wrong_since`, `logged_again`, `already_past_old`, `slow_since`, `stamped_early`, `past_old_by`, `events_in_window` | the order of boots, changes and other records in the logs |
 | `timeline --clock-corrected` | the corrected times (`clock-corrected` in the name); a time with only an estimate stays as recorded, the estimate in the name | `wrong_since`, on the inference that each change set the clock right |
 | `pcap` | `source`, `local_side`, `local_from` | the first packet of a conversation; addresses recorded for this machine |
-| `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms` | copies of a visit within a second; search URLs parsed |
+| `browser-history` | `same_as`, `times_seen`, `last_time`, `search_terms`, `search_url_count`, `search_copies` | copies of a visit within a second; search URLs parsed; visits of the same terms, engine and profile within 30 minutes of each other taken as one search |
 | `mail` | `from_owner` | the most frequent sender in Sent, or the store's file name |
 | `journal` lifecycles | `took_name_of`, `name_taken_by`, `deleted_as`, `file_now`, `wipe_renames` | a name reused in the same folder within 60 seconds; the name's suffix; quick renames to names of one length |
+| `journal` | `recycled` | the journal's renames into the bin; else the bin's own record of the item; else a bin record of the same path within 60 seconds of the delete (said as perhaps) |
 | `recycle-bin` | `purged`, `removed`, `removed_how`, `user` | the change journal matched on the bin's names; the bin folder's SID |
+| `recycle-bin` | `folder_was_empty` | contents now or in a shadow copy, the `$I` size, the change journal's records of its files after the move, `$LogFile`'s index entries; `yes` from the journal only |
 | `ext-deleted` | `likely_name`, `likely_from`, `likely_basis`, `likely_seen` | names in journal copies, by the rule `likely_basis` names |
 | `xfs-deleted` | `deleted` | the inode's change time: XFS records no deletion time |
 | `owner` | `mft_record`, `mft_record_is` | the offset in `$MFT` divided by the record size |
@@ -219,7 +222,7 @@ fingerprints can check the file later, with no key and no network (`cdexp seal v
 
 - What can be sealed: an export manifest (`cp`, `collect`), a custody record (`azure`, `aws` or `gcp preserve`), and
   the examination record at `case close`. Pass `--seal` to those commands, or run `cdexp seal file PATH` later.
-- What a seal says: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's rows and rows NOT EXPORTED;
+- What a seal says: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's rows, rows NOT EXPORTED and copies that are not whole files;
   the record's lines and last hash), the build that sealed it, and this computer's time, marked as not attested.
   It states what was observed, never a conclusion.
 - How it is signed: ML-DSA-87 (FIPS 204, post-quantum) and Ed25519, over the same statement. Both must hold: a

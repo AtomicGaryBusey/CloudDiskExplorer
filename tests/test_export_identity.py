@@ -159,6 +159,7 @@ def test_the_job_never_makes_the_output_path_again(tmp_path):
     (tmp_path / "root").rename(tmp_path / "root.moved")
     state = types.SimpleNamespace(
         disk_state=types.SimpleNamespace(source="/images/t.img", disk=None), label="0", fs_lock=threading.Lock(),
+        index_lock=threading.Lock(), get_index=lambda: None,
         open_volume=lambda: types.SimpleNamespace(fs_type="fat"), zone=lambda: None)
     job = types.SimpleNamespace(meta={}, update=lambda *a, **k: None, check_cancelled=lambda: None)
     summary = gui_export.export(job, state, [], out, False, anchor=anchor)

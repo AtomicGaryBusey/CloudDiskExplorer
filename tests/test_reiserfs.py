@@ -44,6 +44,17 @@ def test_the_tree_its_folders_and_files(two_levels):
     assert fs.problems == []
 
 
+def test_a_file_of_more_items_than_are_kept_says_so(monkeypatch):
+    """big.bin has an indirect and a direct item. The second was left out and read as zeros, unsaid."""
+    from cdexp import reiserfs
+
+    monkeypatch.setattr(reiserfs, "MAX_FILE_RUNS", 1)
+    fs = ReiserFS(io.BytesIO(rw.sample(True)[0]))
+    fs.entries()
+    assert [p.split(" has ")[1] for p in fs.problems] == [
+        "more than 1 data items: 1 not used, so its contents there read as zeros"]
+
+
 def test_through_the_index_and_the_commands(env, tmp_path, capsys):
     data, facts = rw.sample(two_levels=True)
     path = tmp_path / "reiser.img"
@@ -165,7 +176,6 @@ def test_journal_blocks_claimed_by_many_transactions_are_read_once():
     """The commit security review: a journal whose every block is both a descriptor and a matching commit, each
     claiming 2036 blocks, was 8193 x 2036 block reads; each journal block is read once now."""
     import struct
-    import time
 
     data = bytearray(_linux_image())
     fs = ReiserFS(io.BytesIO(bytes(data)))
@@ -177,8 +187,7 @@ def test_journal_blocks_claimed_by_many_transactions_are_read_once():
         data[(start + n) * bs:(start + n + 1) * bs] = block
     fs = ReiserFS(io.BytesIO(bytes(data)))
     assert sum(1 for _ in fs.journal_copies()) <= size            # not 8193 x 2036 (16.7 million) reads
-    began = time.perf_counter()
-    assert fs.history() == [] and time.perf_counter() - began < 20
+    assert fs.history() == []                   # no clock: the count of the copies above is what holds the bound
 
 
 def test_a_hole_is_read_in_chunks():
@@ -252,7 +261,7 @@ def test_two_alike_direct_items_keep_their_own_places():
     from cdexp import reiserfs
 
     fs = reiserfs.ReiserFS.__new__(reiserfs.ReiserFS)
-    fs.block_size, fs.problems = 4096, []
+    fs.block_size, fs.problems, fs.pending, fs.tree_nodes = 4096, [], {}, set()
     fs.entries, fs.root_entry = (lambda: []), types.SimpleNamespace(ref=0)
     fs._gather = lambda: ({}, None, None)
     fs._stat = lambda v2, body: {}
@@ -332,3 +341,106 @@ def test_a_reiserfs_folder_under_two_names_is_walked_once_at_its_own():
     paths = [e.path for e in fs.entries()]
     assert "/docs/big.bin" in paths and "/\\x2E\\x2E/big.bin" not in paths
     assert any(p.startswith("/\\x2E\\x2E: the same folder as /docs") for p in fs.problems)
+
+
+def test_an_item_outside_its_leafs_keys_is_used_only_where_nothing_else_is_of_its_object():
+    """Linux finds an item by the keys of the nodes above. In a tree half written (tests/linuxvm, reiserfs:9: a volume
+    taken while in use) an older copy of a file's items was in the next leaf too, and which of the two was given was
+    their order in the tree."""
+    names, count = rw.directory([(b".", 1, 2), (b"..", 0, 1), (b"a", 2, 4), (b"b", 2, 5)])
+
+    def stat(objectid, size):
+        return rw.key(2, objectid, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, size, 1_600_000_000), 0xFFFF
+    root = [(rw.key(1, 2, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 0, 1_600_000_000), 0xFFFF),
+            (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, names, count)]
+    old = [stat(4, 3), (rw.key(2, 4, 1, rw.DIRECT), 1, b"old", 0xFFFF)]
+    new = [stat(4, 5), (rw.key(2, 4, 1, rw.DIRECT), 1, b"newer", 0xFFFF)]
+    last = [stat(5, 1), (rw.key(2, 5, 1, rw.DIRECT), 1, b"b", 0xFFFF)]
+    nodes = {100: rw.internal(3, [rw.key(2, 9, 0, rw.STAT)], [101, 105]),
+             101: rw.internal(2, [rw.key(2, 4, 0, rw.STAT), rw.key(2, 5, 0, rw.STAT)], [102, 103, 104]),
+             102: rw.leaf(root + old), 103: rw.leaf(new),
+             104: rw.leaf([(rw.key(2, 8, 0, rw.STAT), 1, bytes(44), 0xFFFF)]),
+             105: rw.leaf(last)}                # below (2, 9): only the node above the last leaf's says so
+    fs = ReiserFS(io.BytesIO(rw.image(nodes, 100, 4)))
+    got = {e.path: fs.open(e).read() for e in fs.entries()}
+    assert got == {"/a": b"newer", "/b": b"b"}
+    said, = fs.problems
+    assert said.startswith("4 item(s) lie in leaves where") and "2 used" in said
+
+
+def test_an_internal_nodes_keys_of_both_forms():
+    from cdexp.reiserfs import _node_key
+
+    for kind in (rw.STAT, rw.INDIRECT, rw.DIRECT, rw.DIRECTORY):
+        for v2 in (True, False):
+            assert _node_key(b"head" + rw.key(2, 9, 4097, kind, v2), 4) == (2, 9, 4097, kind), (kind, v2)
+
+
+@pytest.mark.parametrize("blocks", [(300, 301), (301, 300)])
+def test_of_copies_in_free_space_the_newest_is_given(blocks):
+    """The first found was, so an older state where its leaf lay lower."""
+    data = bytearray(rw.sample()[0])
+    for block, body, when in zip(blocks, (b"older one", b"newer"), (1_600_000_000, 1_600_009_999)):
+        data[block * rw.BS:(block + 1) * rw.BS] = rw.leaf([
+            (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, *rw.directory([(b"name" + body[:1], 2, 9)])),
+            (rw.key(2, 9, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, len(body), when), 0xFFFF),
+            (rw.key(2, 9, 1, rw.DIRECT), 1, body, 0xFFFF)])
+    fs = ReiserFS(io.BytesIO(data))
+    found, = fs.history()
+    assert (found["name"], _content(fs, found), found["leaf"]) == ("namen", b"newer", blocks[1])
+
+
+def _with_generation(stat: bytes, generation: int) -> bytes:
+    return stat[:40] + struct.pack("<I", generation) + stat[44:]
+
+
+def _free_space_rows(leaves, live_generation=7):
+    """reiserfs-deleted's rows by name: `leaves` in free space, and a live folder /new with the key 2/7."""
+    from types import SimpleNamespace
+
+    from cdexp.analyses import linuxfs
+
+    entry = rw.key(1, 2, 1, rw.DIRECTORY, v2=False)
+    folder = rw.stat_v2(rw.S_IFDIR | 0o755, 48, 1_600_000_000)
+    if live_generation is not None:
+        folder = _with_generation(folder, live_generation)
+    live = rw.leaf([(rw.key(1, 2, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 48, 1_600_000_000), 0xFFFF),
+                    (entry, 0, *rw.directory([(b".", 1, 2), (b"..", 0, 1), (b"new", 2, 7)])),
+                    (rw.key(2, 7, 0, rw.STAT) if live_generation is not None else rw.key(2, 7, 0, rw.STAT, v2=False),
+                     1 if live_generation is not None else 0, folder if live_generation is not None else
+                     struct.pack("<HHHHIIIIII", rw.S_IFDIR | 0o755, 2, 0, 0, 48, 1, 1, 1, 0, 0), 0xFFFF)])
+    data = bytearray(rw.image({100: live}, 100, 2))
+    for block, raw in leaves.items():
+        data[block * rw.BS:(block + 1) * rw.BS] = raw
+    fs = ReiserFS(io.BytesIO(data))
+    assert "/new" in {e.path for e in fs.entries()}
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="reiserfs", fs=fs, offset=0), disk=None)
+    return {r["name"]: r for r in linuxfs.run_reiserfs_deleted(session, SimpleNamespace(no_hash=True), print).rows}
+
+
+def _gone(objectid, dir_id=2):
+    return rw.key(dir_id, objectid, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, 0, 1_600_000_100), 0xFFFF
+
+
+def test_a_name_from_another_leaf_of_free_space_may_be_another_files():
+    root = rw.key(1, 2, 1, rw.DIRECTORY, v2=False)
+    rows = _free_space_rows({
+        300: rw.leaf([(root, 0, *rw.directory([(b"together", 2, 9), (b"apart", 2, 10)])), _gone(9)]),
+        301: rw.leaf([_gone(10)])})
+    assert rows["together"]["name_note"] is None and rows["together"]["path"] == "/together"
+    assert rows["apart"]["name_note"].startswith("the name may be an earlier or later file's with this key")
+
+
+@pytest.mark.parametrize("then, now, path, note", [
+    (7, 7, "/new/x", None),
+    (6, 7, "(folder 2/7)/x", "its folder is deleted"),
+    (None, 7, "/new/x", "the folder may be a later one"),            # its stat data is not in the leaf
+    (6, None, "/new/x", "the folder may be a later one")])           # 3.5's stat data has no generation
+def test_a_folder_is_told_from_a_later_one_with_its_key_by_its_generation(then, now, path, note):
+    items = [(rw.key(2, 7, 1, rw.DIRECTORY, v2=False), 0, *rw.directory([(b"x", 7, 9)])), _gone(9, 7)]
+    if then is not None:
+        folder = _with_generation(rw.stat_v2(rw.S_IFDIR | 0o755, 48, 1_600_000_000), then)
+        items.insert(0, (rw.key(2, 7, 0, rw.STAT), 1, folder, 0xFFFF))
+    row = _free_space_rows({300: rw.leaf(items)}, now)["x"]
+    assert row["path"] == path
+    assert row["name_note"] is None if note is None else row["name_note"].startswith(note)

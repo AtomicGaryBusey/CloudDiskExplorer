@@ -52,6 +52,8 @@ export interface Entry {
   /** JFFS2, deleted entries only: what it was read from (the inode whose nodes are still on the flash, the deleting
    * entry's version and time), or that only its name is left. */
   recovery_note?: string;
+  /** A member of an archive that is cut short inside it: how much of the file is there. */
+  cut_short?: string;
   /** A live entry's own note: a name "." or "..", a second entry of one name, a folder that could not be reached. */
   entry_note?: string;
   attribute_history?: { name: string | null; value: string | null; state: string }[];
@@ -73,6 +75,50 @@ export interface Entry {
     /** That entry has the same first cluster and time created: it may be this file under an earlier name. */
     shared_same_time?: boolean;
   };
+  /** exFAT: a deleted entry's first cluster and what can be said of its contents; `now_at`, a live directory that
+   * starts at that cluster now; `shared_with` and `shared_same_time` as in fat_recovery. */
+  exfat_recovery?: {
+    cluster: number | null;
+    contents: string;
+    now_at?: string;
+    shared_with?: string;
+    shared_same_time?: boolean;
+  };
+  /** An entry read where it is, not from the index: what it was read from and how far to trust it. */
+  carved?: string;
+  /** ext: a deleted inode read where it is, or a deleted name from a folder's directory blocks. */
+  ext_recovery?: {
+    inode: number | null;
+    uid: number | null;
+    gid: number | null;
+    /** Octal digits. */
+    mode: string | null;
+    links: number | null;
+    /** Seconds since 1970. */
+    dtime: number | null;
+    block: number | null;
+    offset_in_block: number | null;
+    inode_names: number | null;
+    live_namesake: number | null;
+  };
+  /** XFS: a deleted name from a folder's directory blocks. */
+  xfs_recovery?: { inode: number | null; inode_low32: number | null; offset_in_directory: number | null; live_namesake: number | null };
+  /** UDF: a File Entry read by its byte. */
+  udf_recovery?: { entry_offset: number | null; unique_id: number | string | null; contents: string | null };
+  /** ext and XFS, a live entry in a listing: the ids its inode records. */
+  unix_owner?: { uid: number; gid: number };
+  /** ext, single entry: the owner and mode its inode records, with the names the volume's passwd and group give. */
+  owner?: {
+    uid: number;
+    gid: number;
+    user: string | null;
+    group: string | null;
+    mode: string;
+    permissions: string;
+    file_type: string;
+    links: number;
+    dtime: string | null;
+  } | null;
   /** NTFS, a deleted file: how many of its clusters are in use again now, and what that says of its contents. */
   ntfs_recovery?: { clusters: number; in_use_now: number; contents: string } | null;
   /** NTFS reparse point type, e.g. "symlink (0xa000000c)". */
@@ -174,6 +220,13 @@ export interface VolumeInfo {
   description: string;
   offset: number | null;
   indexed: boolean;
+  /** How many problems the build of the index noted, and the first of them; absent when none. */
+  problem_count?: number;
+  problems?: string[];
+  /** Why there is no LABEL@replayed view of this volume, though its journal holds what is not in place. */
+  not_replayed?: string;
+  /** Of LABEL@replayed: the volume it was made of, and what it is (also its index's first problem). */
+  replayed?: { of: string; note: string };
   /** "bitlocker" or "luks" for an encrypted volume, "archive" for a password-protected archive, "apfs" for an encrypted
    *  APFS volume (FileVault), "zfs" for a ZFS dataset with native encryption, else null. */
   encryption: "bitlocker" | "luks" | "archive" | "apfs" | "zfs" | null;
@@ -555,6 +608,8 @@ export interface CaseNoteLine {
     size: number;
     deleted: boolean;
     sha256?: string;
+    /** Why the hash may not be the file's own: a deleted file whose clusters are in use again, or not known. */
+    sha256_note?: string;
   };
 }
 
@@ -637,7 +692,7 @@ export const api = {
   caseVerify: async (dir?: string) =>
     (await call<CaseCheck>("GET", "/api/case/verify" + (dir ? `?dir=${encodeURIComponent(dir)}` : ""))).data,
   caseReport: async (format: "md" | "json", dir?: string) =>
-    (await call<{ format: string; verifies: boolean; body: string; name: string }>(
+    (await call<{ format: string; verifies: boolean; body: string; name: string; warnings?: string[] }>(
       "GET", `/api/case/report?format=${format}` + (dir ? `&dir=${encodeURIComponent(dir)}` : ""))).data,
   folders: async (path?: string, hidden = false) => {
     const query = [path ? `path=${encodeURIComponent(path)}` : "", hidden ? "hidden=1" : ""].filter(Boolean).join("&");
@@ -909,6 +964,8 @@ export interface Viewed {
   /** Of a deleted file: how many clusters it was read from and how many are in use again now (a later file's), or
    *  "unknown". Null for a live file, and for one kept in no cluster. */
   recovery: { clusters: number; inUse: number } | "unknown" | null;
+  /** Of a member of an archive that is cut short inside it: how much of the file is there. "" for any other. */
+  cutShort: string;
 }
 
 /** X-Cdexp-Recovery: "2 1", or "unknown". Any other form reads as unknown, never as nothing to say. */
@@ -948,6 +1005,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       cut: response.headers.get("X-Cdexp-View-Cut") === "1",
       openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
       recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
+      cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
     };
   };
   try {

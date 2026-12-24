@@ -47,6 +47,14 @@ def test_every_kind_of_indexed_text():
         winsearch.text(value(8, b"x"))
 
 
+@pytest.mark.parametrize("text", ["\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440", "\u5317\u4eac\u6d4b\u8bd5", "ok \U0001f600 done"])
+def test_text_kept_as_runs_reads_in_every_script(text):
+    """A character past U+FFFF is two UTF-16 units, given one by one: they came out as two halves, which are no text
+    (writing them as UTF-8 fails)."""
+    units = "".join(map(chr, struct.unpack(f"<{len(text.encode('utf-16-le')) // 2}H", text.encode("utf-16-le"))))
+    assert winsearch.text(value(0, runs(units))) == text
+
+
 def test_dates_and_sizes_in_either_byte_order():
     assert winsearch.filetime(struct.pack(">Q", FT)) == NS
     assert winsearch.filetime(struct.pack("<Q", FT), "<") == NS

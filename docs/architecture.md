@@ -94,6 +94,7 @@ flowchart TD
 | `cdexp/disk.py` | VHD footer, partitions, LVM logical volumes, encryption detection (including detached LUKS headers) and unlock, filesystem detection, volume selection | `open_source`, `read_footer`, `volumes`, `get_volume`, `detect_filesystem`, `detect_encryption`, `encryption_of`, `find_detached_header`, `read_detached_header`, `resolve_key`, `unlock`, `Volume`, `SubFile`, `UnlockError`, `ADE_LUKS_HEADER` |
 | `cdexp/fvefix.py` | Runtime patch for two `dissect.fve` bugs with BitLocker Encrypt-On-Write volumes | `patch`, `_iter_run_state`, `bitmap_runs` |
 | `cdexp/index.py` | SQLite index schema, builders and prefetch planners per filesystem, queries | `Index`, `build_index`, `open_index`, `_build_ntfs`, `_build_ext`, `_ext_prefetch`, `_build_xfs`, `_xfs_prefetch`, `_build_walk`, `_walk`, `SCHEMA`, `SCHEMA_VERSION` |
+| `cdexp/damaged.py` | Reads a table around the sectors of it that cannot be read, and says which | `around`, `exact`, `Exactly` |
 | `cdexp/mftfast.py` | Minimal NTFS MFT record parser for the index | `parse_mft`, `parse_record`, `apply_fixups`, `Record`, `FileName` |
 | `cdexp/files.py` | Open an index entry's data, stream it with windowed prefetch, hash it, choose safe output paths | `open_entry`, `node_runs`, `stream`, `extract`, `prefetch_entries`, `safe_destination` |
 | `cdexp/targets.py` | Built-in `collect` artifact sets and pattern matching | `TARGETS`, `DEFAULTS`, `compile_pattern`, `select` |
@@ -113,6 +114,7 @@ flowchart TD
 | `cdexp/archive/l01fs.py` | An L01 as an archive volume (`archive:l01`, set by `disk.volumes` for an `EwfDisk` with `l01`): its entries below the root as members, a folder's own data as `[folder data]` | `L01FS` |
 | `cdexp/apple.py` | HFS+ (libfshfs) and APFS (dissect.apfs, one volume per APFS volume in a container) | `HfsFS`, `ApfsFS`, `apfs_volumes`, `is_hfs`, `is_apfs_container` |
 | `cdexp/names.py` | Names that are not valid Unicode: lone UTF-16 surrogates shown and stored as `\uD83D`; `/` and NUL in a name shown as `\x2f` and `\x00` on every file system; dissect.cstruct's UTF-16 decoding patched to `surrogatepass` | `escape_lone_surrogates`, `unescape_lone_surrogates`, `escape_component`, `decode_utf16`, `patch_wchar` |
+| `cdexp/registry.py`, `cdexp/hivecells.py` | Registry hives: transaction log replay in memory, keys and values found by name as Windows finds them (its own upper-case table); the hive's cells on dissect.regf's structures, decoded as the registry API gives them, with what a damaged hive has lost counted | `open_hive`, `key_json`, `values`, `fold`, `lookup_notes`; `Hive`, `KeyNode`, `KeyValue`, `decode` |
 | `cdexp/seeking.py` | The new position of a seek, refusing a negative one with `OSError(EINVAL)` as a real file does; every seekable stream in cdexp uses it (a test checks) | `position` |
 | `cdexp/placement.py` | Where each saved disk lives, for the Explorer tree (Azure, AWS, Google Cloud, local, unplaced) | `of`, `record`, `from_aws`, `from_gcp`, `locate`, `place` |
 | `cdexp/about.py` | The independence and trademark statement shown by `cdexp about` and the GUI's About box | `text`, `as_json` |
@@ -135,7 +137,7 @@ module's docstring says more):
 | Group | Modules |
 |---|---|
 | Sources and containers | `inner.py` (a file inside another source, as a disk), `parts.py` (split sets read as one disk), `floppy.py` (ImageDisk and Teledisk containers; DOS 1.x and Atari ST FAT floppies), `spaces.py` (Storage Spaces virtual disks), `planners.py` (batched prefetch for the optical and Apple file systems) |
-| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `partsaid.py` (what a partition table names beyond that, and what is odd in it), `disklabel.py` (BSD and Sun disk labels), `unread.py` (what a detector could not read, and why), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
+| NTFS and other file system helpers | `exfat.py` (exFAT reader), `mftmirror.py` (`$MFTMirr` comparison and fallback), `ntfsfix.py`, `xfsfix.py`, `extfix.py`, `fatfix.py`, `vssfix.py`, `partfix.py` (runtime patches for dissect bugs, and bounds where dissect trusts the image), `bothways.py` (a sector 0 that reads as a boot sector and as a table), `partsaid.py` (what a partition table names beyond that, and what is odd in it), `disklabel.py` (BSD and Sun disk labels), `unread.py` (what a detector could not read, and why), `ntfsmeta.py` (native-API metadata), `wof.py`, `lzx.py`, `xpress.py` (WOF-compressed files), `fastcrypto.py` (native AES-XTS for dissect.fve) |
 | Analyses | `ops.py` (shared by the CLI and the GUI), `allocation.py`, `extendcheck.py`, `volcheck.py` (`check-volume`), `diskcheck.py` (`check-disk`; `check-image` is `ops.run_check_image`), `logfile.py` (the `$LogFile`, for `logfile` and `check-times`), `timecheck.py`, `timestamps.py`, `history.py` (`check-times`), `indexslack.py` (`$I30` slack), `dedup.py` (Data Deduplication), `journal.py` (the change journal; rules in `rules/`) |
 | Cloud evidence | `preserve.py` (`azure preserve`: a server-side copy into a container the investigator names; the checks and the custody record that `aws preserve` and `gcp preserve` reuse) |
 | Archives (`cdexp/archive/`) | `__init__.py` (recognition, `open_archive`), `zip.py`, `tar.py`, `sevenzip.py`, `cab.py`, `rar.py` and `rardec.py`, `retro.py` (Amiga ADF and RDB, Commodore disks), `stream.py` (seekable decompression), `crypto.py` (password decryption), `external.py` (bsdtar or 7-Zip for methods not decompressed here), `check.py` (`check-archive`) |
@@ -291,6 +293,9 @@ the usable size is the footer's current size; otherwise the whole file.
   on the disk (`disklabel.shift` tells whether the label counts from the slice or the disk), and says what is odd about
   each. A volume with `aside` set (unused by its type, or a slice around its partitions) is not taken by `check-disk` for
   a partition in use, nor by `auto` while another holds a file system.
+- `bothways.py` decides whether the entries of a sector 0 that carries a file system's name are partitions: by what
+  starts where they point, whether they all fit the disk, and whether the file system it describes is there. Volume `0`
+  stays the whole disk, and the partitions follow it.
 - If there is no partition table, one volume `0` covers the whole disk.
 - Inside each partition, or the whole disk when it has no partition table, `_lvm_volumes` reads LVM's metadata with
   `lvmread.py`. Each logical volume is labeled `lvm:VG/LV`. A linear LV in one segment on a single
@@ -369,8 +374,9 @@ Decryption is local. Only ciphertext is downloaded and cached. Keys are loaded f
 dissect.xfs read unwritten extents as zeros, checks its B+tree walks for level, record count and repeated
 blocks, and reads directories in whole directory blocks (`sb_blocksize << sb_dirblklog`); `extfix.patch`, which
 checks ext4 extent trees and builds ext2/3 block maps as merged runs; and `fatfix.patch`, which stops a looping FAT
-cluster chain and shows lower-case 8.3 names as Windows does), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
-falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount),
+cluster chain, shows lower-case 8.3 names as Windows does and reads the second FAT where the first is damaged), then tries, in order, NTFS (`mftmirror.open_ntfs`: dissect.ntfs,
+falling back to `$MFTMirr`'s copy of a broken `$MFT` record 0-3, as Windows does at mount; last of all, when nothing else
+is recognised, `bootcopy.py` by the copy of its boot sector that a FAT32, exFAT or NTFS volume keeps),
 `dissect.extfs.ExtFS`, `dissect.xfs.XFS`, `dissect.fat.fat.FATFS` and Cloud Disk Explorer's own `exfat.ExFAT`,
 then FAT readers for floppies `FATFS` refuses (`floppy.bpbless_fat`: a DOS 1.x disk with no BIOS parameter
 block; `floppy.atari_fat`: an Atari ST disk), then HFS+ (`H+`, `HX` or `BD` at byte 1024, through
@@ -769,7 +775,7 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | `schema` | all | `9` (`SCHEMA_VERSION`) |
 | `built_at` | all | Unix time |
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
-| `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | Counts from the MFT parse |
+| `records`, `names`, `deleted_records`, `orphans`, `corrupt_records`, `unread_records`, `lost_records`, `lost_folders` | NTFS | Counts from the MFT parse; the last four of damaged records (see `docs/user-guide/cli.md`) |
 | `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked |
 | `escaped_names`, `too_deep` | all | Names with `/` or NUL shown as `\x2f`/`\x00`; entries whose path was over 32,767 characters |
 

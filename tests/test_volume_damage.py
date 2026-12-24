@@ -509,11 +509,12 @@ def test_what_ends_the_listing_of_a_physical_volume_is_said_on_it(env, monkeypat
 
     path, = members(env, "lvm-small-thin")
     monkeypatch.setattr("cdexp.disk._lvm_volumes", broken)
-    assert "not all its volumes are listed: \"a fault of cdexp's own\"" in listed_as(path)["0"].description
+    said = "LVM physical volume, its volumes not all listed: KeyError: \"a fault of cdexp's own\""
+    assert listed_as(path)["0"].description.count(said) == 1
     from cdexp.disk import SubFile, Volume, _whole_disk_lvm
 
     whole = Volume("whole", 0, 4096, "x", SubFile(io.BytesIO(bytes(4096)), 0, 4096))
-    assert _whole_disk_lvm(whole) == [] and "not all its volumes are listed" in whole.description
+    assert _whole_disk_lvm(whole) == [] and "whether it holds LVM volumes is not known: KeyError" in whole.description
 
 
 @pytest.mark.parametrize("error", [RemoteError("the disk's source did not answer"), OSError(errno.ESTALE, "Stale")])

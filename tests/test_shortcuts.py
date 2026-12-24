@@ -12,6 +12,7 @@ import types
 import uuid
 
 import pytest
+from workcount import at_most
 
 import hivewriter as hw
 from cdexp import files, names, ops, registry, shellitems, shortcuts
@@ -350,6 +351,69 @@ def test_a_shortcut_cut_in_its_strings_keeps_what_it_has_and_says_so():
     assert link.problems == ["the file ends before its arguments"]
     ansi = _lnk_with(struct.pack("<H", 4) + b"caf\xe9", 0x4)
     assert shortcuts.parse_lnk(ansi).description == "café"
+
+
+LIMITED_STRINGS = [(0x04, "description", "description"), (0x08, "relative_path", "relative path"),
+                   (0x10, "working_dir", "working dir"), (0x40, "icon", "icon")]
+
+
+def _over_limit(name: str, chars: int) -> str:
+    return (f"{name} is {chars} characters long; the format allows 260, so other programs may show this shortcut "
+            f"differently")
+
+
+@pytest.mark.parametrize("wide", [True, False], ids=["utf16", "codepage"])
+@pytest.mark.parametrize("flag, attr, name", LIMITED_STRINGS, ids=[a for _, a, _ in LIMITED_STRINGS])
+def test_a_string_over_the_formats_limit_is_said_and_kept_whole(flag, attr, name, wide):
+    """MS-SHLLINK 2.4: each of these strings has at most 260 characters."""
+    for chars, notes in ((260, []), (261, [_over_limit(name, 261)])):
+        text = "a" * (chars - 1) + "z"
+        stored = _wstring(text) if wide else struct.pack("<H", chars) + text.encode("cp1252")
+        link = shortcuts.parse_lnk(_lnk_with(stored, flag | (0x80 if wide else 0)))
+        assert (getattr(link, attr), link.problems) == (text, notes)
+
+
+@pytest.mark.parametrize("wide", [True, False], ids=["utf16", "codepage"])
+def test_long_arguments_are_not_said(wide):
+    """MS-SHLLINK 2.4 puts no limit on COMMAND_LINE_ARGUMENTS."""
+    for chars in (261, 5000):
+        stored = _wstring("a" * chars) if wide else struct.pack("<H", chars) + b"a" * chars
+        link = shortcuts.parse_lnk(_lnk_with(stored, 0x20 | (0x80 if wide else 0)))
+        assert (link.arguments, link.problems) == ("a" * chars, [])
+
+
+def test_the_length_said_is_the_count_the_file_gives():
+    """UTF-16 units, as the file counts them: 130 characters outside the BMP and one more are 261."""
+    text = "\U0001F600" * 130 + "a"
+    link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", 261) + text.encode("utf-16-le"), 0x84))
+    assert (link.description, link.problems) == (text, [_over_limit("description", 261)])
+
+
+def test_each_string_over_the_limit_has_its_own_note():
+    strings = b"".join(_wstring("a" * n) for n in (261, 262, 263, 264, 265))
+    link = shortcuts.parse_lnk(_lnk_with(strings, 0x7C | 0x80))
+    assert link.problems == [_over_limit(name, chars) for name, chars in
+                             (("description", 261), ("relative path", 262), ("working dir", 263), ("icon", 265))]
+
+
+def test_the_analyses_rows_carry_the_note_of_a_string_over_the_limit(tmp_path, monkeypatch):
+    """lnk, and jumplists of both kinds: in the rows, and so in the CSV and JSON made of them."""
+    recent = "/Users/x/AppData/Roaming/Microsoft/Windows/Recent"
+    long = _lnk_with(_wstring("d" * 300), 0x84)
+    custom = struct.pack("<4i", 2, 1, 0, 2) + struct.pack("<i", 1) + shortcuts.LINK_CLSID + long \
+        + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
+    session = _session(tmp_path, monkeypatch, {
+        f"{recent}/long.lnk": long,
+        f"{recent}/AutomaticDestinations/5d696d521de238c3.automaticDestinations-ms":
+            make_cfb({"1": long, "DestList": destlist(3, [(1, "C:\\a.txt", FT_CREATED)])}),
+        f"{recent}/CustomDestinations/0123456789abcdef.customDestinations-ms": custom})
+    for run, count in ((ops.run_lnk, 1), (ops.run_jumplists, 2)):
+        rows = list(run(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+        assert [(r["description"], r["note"]) for r in rows] == \
+            [("d" * 300, _over_limit("description", 300))] * count
+        for kind in ("csv", "json"):
+            made = "".join(run(session, types.SimpleNamespace(path=None), lambda m: None).render(kind))
+            assert made.count(_over_limit("description", 300)) == count
 
 
 def _environment(named: str) -> bytes:
@@ -929,14 +993,12 @@ def test_gui_kinds_and_features():
 def test_custom_destinations_count_every_marker(monkeypatch):
     """Every shortcut marker counts against the cap, parsed or not, and is checked in place before any copy (security
     review: a file of bare CLSIDs made one parse attempt, and one copy of up to 1 MiB, per 16 bytes)."""
-    import time
 
     monkeypatch.setattr(shortcuts, "MAX_SHORTCUTS", 1000)
     data = struct.pack("<4i", 2, 0, 0, 0) + shortcuts.LINK_CLSID * 200_000 + struct.pack("<I", shortcuts.CUSTOM_FOOTER)
     problems: list[str] = []
-    began = time.monotonic()
-    assert shortcuts.read_custom(data, problems) == []
-    assert time.monotonic() - began < 5
+    with at_most(30_000, shortcuts):   # a count: 1,000 markers looked at of 200,000
+        assert shortcuts.read_custom(data, problems) == []
     assert any("more than 1000 shortcut markers" in p for p in problems)
 
 
@@ -1119,6 +1181,20 @@ def test_a_phone_in_explorer_is_named_and_tied_to_its_usb_device():
     assert isinstance(item, shellitems.DELEGATE) and item.name == "LG Q7"
     assert str(item.shell_identifier) == "35786d3c-b075-49b9-88dd-029876e11c01"
     assert item.device == "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"          # usb's row: serial LMQ725K2C1B72A
+
+
+@pytest.mark.parametrize("name", ["\u0422\u0435\u043b\u0435\u0444\u043e\u043d", "\u624b\u673a", "Galaxy \u0410\u043d\u043d\u044b", "LG \U0001f4f1"])
+def test_a_phone_named_in_another_script_keeps_its_name(name):
+    """The name was looked for as a run of ASCII text: one in another script was left out, a mixed one cut short."""
+    old, new = "LG Q7\0".encode("utf-16-le"), (name + "\0").encode("utf-16-le")
+    at = PHONE_ITEM.index(old)
+    body = bytearray(PHONE_ITEM[:at] + new + PHONE_ITEM[at + len(old):-2])      # -2: the list's end
+    struct.pack_into("<H", body, 0, len(body))
+    struct.pack_into("<H", body, 4, struct.unpack_from("<H", PHONE_ITEM, 4)[0] + len(new) - len(old))
+    struct.pack_into("<I", body, 0x1E, len(new) // 2)
+    (item,) = list(shellitems.parse_shell_item_list(bytes(body) + b"\0\0"))
+    assert isinstance(item, shellitems.DELEGATE) and item.name == name
+    assert item.device == "USB\\VID_1004&PID_633E\\LMQ725K2C1B72A"
 
 
 def test_the_device_reaches_every_folder_below_it():

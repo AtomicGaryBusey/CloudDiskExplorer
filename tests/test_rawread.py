@@ -186,6 +186,7 @@ def test_a_volumes_lock_is_held_for_a_piece_not_a_download_and_a_waiting_holder_
     thread = threading.Thread(target=waiter, daemon=True)
     thread.start()
     assert holding.wait(5)
+    # a clock: a route queued behind the held lock would not answer at all until it is let go
     began = time.monotonic()
     response, raw = server.request("GET", f"/api/disks/k/bytes?volume={label}&offset=0&length=16")
     refused = json.loads(raw)

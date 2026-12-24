@@ -111,12 +111,12 @@ class Report:
         self.differences.append((what, path, str(detail)[:400]))
 
 
-def open_session(image):
+def open_session(image, label="0"):
     from cdexp import cli
 
     logged: list = []
     cli.log = logged.append
-    session = cli.Session(SimpleNamespace(disk=str(image), volume="0", rebuild=True))
+    session = cli.Session(SimpleNamespace(disk=str(image), volume=label, rebuild=True))
     session.index
     return session, logged
 
@@ -208,6 +208,12 @@ def compare_entry(session, report, entry, row, path, strict=True):
             report.add("SILENT contents", path, f"{size} bytes read of {entry['size']}: another SHA-256")
         elif strict:
             compare_runs(session, report, entry, row, path)
+    elif kind == "file" and "read_error" in entry and entry["size"]:
+        size, error = content(session, row)[1:]
+        if error:
+            report.live["files neither Linux nor cdexp reads"] += 1
+        else:
+            report.add("SILENT contents of a file Linux cannot read", path, f"{size} bytes, Linux errno {entry['read_error']}")
     streams = json.loads(row["streams"] or "{}")
     if entry.get("xattrs") and not streams:
         report.live["entries whose extended attributes cdexp does not list"] += 1
@@ -356,7 +362,7 @@ def judge_name(report, gone, said, flagged, path):
     names = {p.rsplit("/", 1)[1] for p in gone["paths"]}
     name = said.rsplit("/", 1)[1]
     if said == true:
-        report.deleted[f"{report.tool}: name right"] += 1
+        report.deleted[f"{report.tool}: name right" + (", though flagged" if flagged else "")] += 1
     elif said in gone["paths"]:
         same = name == true.rsplit("/", 1)[1]
         report.deleted[f"{report.tool}: name right, its folder by another of its paths" if same else f"{report.tool}: name a former one"] += 1
@@ -386,9 +392,17 @@ def judge_time(report, path, name, said, true, note="", older=False):
 
 
 def prepared(result):
-    """The record of the deleted files, each with every path it had."""
+    """The record of the deleted files, each with every path it had, those of its other hard links too."""
+    links = collections.defaultdict(list)
+    for name in result["names_gone"]:
+        links[name["dev"], name["ino"]].append(name)
+    since: dict = {}                    # when the inode's file before this one was deleted
     for gone in result["deleted"]:
-        gone["paths"] = paths_over_time(gone["path"], gone["when"], result["renames"])
+        key, renames = (gone["dev"], gone["ino"]), result["renames"]
+        gone["paths"] = paths_over_time(gone["path"], gone["when"], renames).union(*(
+            paths_over_time(n["path"], n["when"], renames) for n in links[key]
+            if since.get(key, n["when"]) <= n["when"] <= gone["when"]))
+        since[key] = gone["when"]
     return result["deleted"]
 
 
@@ -531,11 +545,14 @@ def xfs_deleted(session, report, result):
         right = False
         report.tool = "xfs-deleted"
         for row in [r for r in rows if r["inode"] == gone["ino"] and r["extents"]]:
-            if v5 and ns_of(row["created"]) != gone["btime"] or not v5 and last[gone["ino"]] is not gone:
+            if gone.get("generation") is not None:
+                if row["generation"] != gone["generation"]:
+                    continue
+            elif v5 and ns_of(row["created"]) != gone["btime"] or not v5 and last[gone["ino"]] is not gone:
                 continue
             for said in (row["names"] or "").split(" | "):
                 if said:
-                    judge_name(report, gone, said, "names for this inode" in (row["note"] or ""), path)
+                    judge_name(report, gone, said.split(" (a freed entry")[0], " (a freed entry" in said, path)
             for name, key in (("modified", "mtime"), ("accessed", "atime")):
                 judge_time(report, path, name, row[name], gone.get(key))
             # without bigtime Linux keeps the last second there is, once the clock is past 2038
@@ -545,26 +562,31 @@ def xfs_deleted(session, report, result):
             if kind != "file":
                 continue
             size = gone["size"]
-            if row["size_up_to"] < size and state != "holes only" and row["blocks_state"] == "free" \
+            if row["size_up_to"] < size and state != "holes only" and row["blocks_state"].startswith("free now (") \
                     and not row["note"]:
                 report.add("SILENT xfs-deleted: extents end before the size", path, f"{row['size_up_to']} of {size}")
             if size:
                 right |= judge_content(report, gone, _xfs_bytes(fh, block, row["extents"], size),
-                                       row["blocks_state"] == "free" and not row["note"],
+                                       row["blocks_state"].startswith("free now (") and not row["note"],
                                        path, "xfs-deleted: " + row["blocks_state"] + " " + row["extents"], state)
         report.tool = "xfs-log"
-        mine = [r for r in copies[gone["ino"]] if not v5 or ns_of(r["created"]) == gone["btime"]]
-        if mine and (v5 or last[gone["ino"]] is gone):
+        known = gone.get("generation") is not None      # else (not a file or folder) by what was there last by then
+        mine = [r for r in copies[gone["ino"]] if (r["generation"] == gone["generation"] if known else
+                                                   (not v5 or ns_of(r["created"]) == gone["btime"]) and
+                                                   r["kind"] not in ("file", "dir") and
+                                                   ("bigtime=1" in result["mkfs"][0] or gone["when"] < ((1 << 31) - 1) * SECOND) and  # else alike
+                                                   ns_of(r["changed"]) <= gone["when"] + SECOND)]
+        if mine and (known or v5 or last[gone["ino"]] is gone):
             row = mine[-1]
             for said in (row["names"] or "").split(" | "):
                 if said:
-                    judge_name(report, gone, said.split(" (a freed entry of a ")[0], " (a freed entry of a " in said, path)
-            if kind == "file" and row["sha256"] and row["size"] and "not committed" not in row["state"]:
+                    judge_name(report, gone, said.split(" (a freed entry")[0], " (a freed entry" in said, path)
+            if kind == "file" and row["extents"] and row["size"] and "not committed" not in row["state"]:
                 data = _xfs_bytes(fh, block, row["extents"], row["size"])
-                if hashlib.sha256(data).hexdigest() != row["sha256"]:
+                if row["sha256"] and hashlib.sha256(data).hexdigest() != row["sha256"]:
                     report.add("SILENT xfs-log: SHA-256 is not that of the extents", path)
-                right |= judge_content(report, gone, data, True, path,
-                                       f"xfs-log {row['lsn']}: size {row['size']} {row['extents']}", state)
+                right |= judge_content(report, gone, data, (row["blocks_state"] or "").startswith("free now ("),
+                                       path, f"xfs-log {row['lsn']}: size {row['size']} {row['extents']} {row['blocks_state']}", state)
         if kind == "file" and gone["size"] and not right and state == "intact":
             report.deleted["not found though its blocks are intact"] += 1
 
@@ -642,11 +664,45 @@ def compare(result, image) -> dict:
             report.live["cut off, and the log holds newer files"] += 1
             if not any("journal" in line or "log" in line for line in said):
                 report.add("NOTE a log to replay changes what Linux shows, and indexing does not say so", "/")
+        if result["ending"] == "cut" and result["fs"].startswith("ext"):
+            compare_replayed(session, report, result, image)
+        if result["fs"] == "ext-journal":           # made on the host: no file was deleted by the guest
+            return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
         DELETED.get(fs.analysis or fs.name, indexed_deleted)(session, report, result)
     finally:
         if session is not None:
             session.close()
     return {"differences": report.differences, "live": dict(report.live), "deleted": dict(report.deleted)}
+
+
+def compare_replayed(session, report, result, image) -> None:
+    """0@replayed (cdexp/replayed.py) against Linux after its replay; and none where Linux refuses to replay."""
+    from cdexp import replayed
+
+    try:
+        view, why = replayed.view_of(session.volume), None
+    except replayed.NoReplay as exc:
+        view, why = None, exc
+    if "replayed" not in result:
+        report.live["no replay by Linux"] += 1
+        if view is not None and "error" not in str(result.get("replayed_error")):
+            report.add("NOTE Linux gave no view after the replay, cdexp does", "/", result.get("replayed_error"))
+        return
+    if view is None:
+        report.live["no replayed view"] += 1
+        if not why.nothing:
+            report.add("NOTE no replayed view, though Linux mounts it", "/", why)
+        return
+    if view.replay.fast_commits:
+        report.live["replayed views without their fast commits"] += 1
+        return
+    other, _ = open_session(image, "0@replayed")
+    found = Report()
+    compare_live(other, found, result["replayed"], strict=False)
+    other.close()
+    report.live["replayed views compared"] += 1
+    for what, path, detail in found.differences:
+        report.add(what.replace(" ", " replayed: ", 1), path, detail)
 
 
 def _views_differ(a, b) -> bool:

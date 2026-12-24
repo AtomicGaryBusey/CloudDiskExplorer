@@ -13,8 +13,9 @@ import struct
 from pathlib import Path
 
 import pytest
+from workcount import at_most
 
-from cdexp import cli
+from cdexp import cli, f2fs
 from cdexp.disk import volumes
 from cdexp.f2fs import F2fsError, F2fsFS
 
@@ -133,14 +134,11 @@ def _large_bin_tree_named_by_itself() -> bytes:
 
 
 def test_a_node_named_again_in_a_files_tree_is_read_once():
-    import time
-
-    start = time.perf_counter()
-    fs = F2fsFS(io.BytesIO(_large_bin_tree_named_by_itself()))
-    large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
+    with at_most(2_000_000, f2fs):             # read again each time it is named, it is 1018 ** 3 addresses
+        fs = F2fsFS(io.BytesIO(_large_bin_tree_named_by_itself()))
+        large = next(e for e in fs.entries() if e.path == "/docs/large.bin")
     assert any("named twice in its tree" in p for p in fs.problems)
     assert fs.open(large).read(4096)
-    assert time.perf_counter() - start < 10
 
 
 def test_a_segment_size_other_than_512_blocks_is_refused():
@@ -285,6 +283,22 @@ def test_a_damaged_cluster_is_an_error_not_wrong_bytes():
     fs = F2fsFS(io.BytesIO(bytes(data)))
     fs.entries()
     with pytest.raises(F2fsError, match="999999 compressed bytes, more than its 1 block"):
+        fs.open(fs.entry(entry.ref)).read()
+
+
+@pytest.mark.parametrize("damage, said", [
+    (bytes(4096), "its blocks hold only zeros"),
+    (struct.pack("<I", 0), "it gives 0 bytes of the cluster's 16384"),
+    (struct.pack("<I", 9), "it gives 8 bytes of the cluster's 16384")])
+def test_a_cluster_that_ends_early_is_an_error_not_zeros(damage, said):
+    """Linux 6.8 gives an I/O error for each (tests/linuxvm: f2fs-cluster); LZ4 data that ended early read as zeros."""
+    data, entry, at = _compressed_copy()
+    if len(damage) == 4 and damage[0]:
+        data[at + 24] = 0x80                                  # a token of 8 literals, and its match's cut off
+    data[at:at + len(damage)] = damage
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    fs.entries()
+    with pytest.raises(F2fsError, match=said):
         fs.open(fs.entry(entry.ref)).read()
 
 

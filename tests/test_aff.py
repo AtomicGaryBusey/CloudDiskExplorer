@@ -9,6 +9,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from workcount import at_most
 
 from cdexp import aff, cli, ops
 
@@ -155,13 +156,11 @@ def test_digital_corpora_ntfs1_gen0(tmp_path, monkeypatch):
 def test_a_huge_declared_size_is_held_to_ranges(tmp_path):
     """The commit security review: a 1 KiB file declaring 2 ** 49 bytes in 512-byte pages listed 2 ** 40 missing
     pages one by one. They are ranges now; past 1 PiB the size is refused, and pages are 512 bytes at least."""
-    import time
-
-    start = time.perf_counter()
     data = aff.MAGIC + _segment("pagesize", arg=512) + _segment("imagesize", _quad(1 << 49), 2) + \
         _segment("page0", b"x" * 512)
-    disk, _ = _open(tmp_path, data)
-    assert disk.missing == [(1, (1 << 40) - 1)] and time.perf_counter() - start < 5
+    with at_most(2_000, aff):              # a count, not a time: one step a missing page would be 2 ** 40 of them
+        disk, _ = _open(tmp_path, data)
+    assert disk.missing == [(1, (1 << 40) - 1)]
     for size, page in ((1 << 51, 512), (4096, 16)):
         bad = aff.MAGIC + _segment("pagesize", arg=page) + _segment("imagesize", _quad(size), 2)
         with pytest.raises(aff.AffError):

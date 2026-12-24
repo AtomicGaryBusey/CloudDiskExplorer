@@ -194,6 +194,7 @@ export function NotesDialog({
                         <>
                           {" "}· bookmark <b>{printable(line.item.path)}</b> on {printable(line.item.disk)} / {printable(line.item.volume)}
                           {line.item.sha256 && <> · SHA-256 {printable(line.item.sha256)}</>}
+                          {line.item.sha256_note && <> ({printable(line.item.sha256_note)})</>}
                         </>
                       )}
                     </div>

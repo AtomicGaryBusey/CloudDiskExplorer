@@ -22,8 +22,11 @@ import struct
 from dataclasses import dataclass, field
 
 from . import private
-from .winpath import io_path
+from .damaged import MAX_TABLE, Budget, around
 from .mftfast import apply_fixups
+from .mftmirror import boot_sector
+from .unread import damage
+from .winpath import io_path
 
 DATA = 0x80
 END = 0xFFFFFFFF
@@ -80,32 +83,42 @@ class Survey:
     boot_allocated: int | None = None
     records: int = 0
     unreadable: int = 0                            # in-use records whose attributes could not be decoded
+    damaged: int = 0                               # records torn, or that cannot be read: what they owned is not known
+    given_up: bool = False                         # some of them were not looked at, as too many reads of $MFT failed
 
 
 def survey(volume, want_tails: bool = False) -> Survey:
     fs = volume.fs
     cs = fs.cluster_size
-    fh = volume.fh
-    fh.seek(0)
-    boot = fh.read(512)
+    boot = boot_sector(volume.fh)
     clusters = struct.unpack_from("<Q", boot, 0x28)[0] * struct.unpack_from("<H", boot, 0x0B)[0] // cs
     if getattr(volume, "size", None):
         # The boot sector's sector count is the image's word; the volume cannot hold more clusters than it has.
         clusters = min(clusters, volume.size // cs)
     result = Survey(cs, clusters, bytearray((clusters + 7) // 8))
     owned = result.owned
-    size = fs._record_size
+    size, budget = fs._record_size, Budget(MAX_TABLE)
     mft = fs.mft.get(0).open()
     segment = 0
     while True:
-        chunk = mft.read(size * 4096)
+        bad = []
+        try:
+            chunk = mft.read(size * 4096)
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            chunk, bad = around(mft, segment * size, size * 4096, budget)
+            mft.seek(segment * size + len(chunk))
         if not chunk:
             break
+        result.given_up = budget.spent
+        lost = {n for start, end in bad for n in range(start // size, -(-end // size))}
         for k in range(0, len(chunk) - size + 1, size):
             raw = bytearray(chunk[k:k + size])
             this = segment
             segment += 1
-            if raw[:4] != b"FILE" or not apply_fixups(raw):
+            if this in lost or raw[:4] != b"FILE" or not apply_fixups(raw):
+                result.damaged += this in lost or raw[:4] == b"FILE"
                 continue
             flags = struct.unpack_from("<H", raw, 0x16)[0]
             if not flags & 1:

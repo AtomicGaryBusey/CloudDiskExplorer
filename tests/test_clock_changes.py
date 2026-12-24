@@ -7,8 +7,10 @@ import time
 import types
 
 import pytest
+from workcount import at_most
 
 from cdexp import cli, evtx, ops
+from cdexp.analyses import winruns
 
 UTC = datetime.timezone.utc
 
@@ -107,7 +109,6 @@ def test_a_logon_with_two_records_is_one_event_in_a_jumps_window(monkeypatch):
 def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):
     """The commit security review: each jump scanned every event (changes x events), and events past the cap were
     dropped silently. 3,000 jumps over 50,000 events finish at once now, and a cap reached is a note."""
-    import time
 
     base = datetime.datetime(2015, 3, 23, tzinfo=UTC)
     jumps = [_rec(i, "Microsoft-Windows-Kernel-General", 1,
@@ -121,10 +122,10 @@ def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     monkeypatch.setattr(ops, "MAX_WINDOW_EVENTS", 40_000)
-    began = time.perf_counter()
-    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
-    rows = [r for r in result.rows if r["logged"]]                     # the logged changes; steps are rows too
-    assert time.perf_counter() - began < 10 and len(rows) == 3000
+    with at_most(10_000_000, winruns):          # a count, not a time: every change over every event is 240 million
+        result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+        rows = [r for r in result.rows if r["logged"]]                 # the logged changes; steps are rows too
+    assert len(rows) == 3000
     assert any("only the first 40000 read are checked" in n for n in result.notes)
     assert result.summary["events_in_windows"] <= 40_000
 
@@ -255,7 +256,6 @@ def test_slow_clock_claims_only_what_the_log_shows(monkeypatch):
     forward jump's old time: they are before that logged change, and say nothing of a slow clock. A boot that came
     before the past-old records is not when the clock went slow. A record with no record number aborted the
     analysis. And each change looked at every record of its log."""
-    import time
 
     def at(day, hour, minute=0):
         return datetime.datetime(2021, 4, day, hour, minute, tzinfo=UTC)
@@ -290,20 +290,127 @@ def test_slow_clock_claims_only_what_the_log_shows(monkeypatch):
                 event(None, "Service Control Manager", 7036, at(29, 12)),
                 _rec(2, change, 1, {"OldTime": at(29, 11), "NewTime": at(29, 13)})]
     assert run(nameless)[2]["large"]                                # no TypeError: the nameless records are passed by
-    # linear in the jumps: 4 times as many take about 4 times as long. A bound on the time alone could pass on the
-    # quadratic code on a fast machine (the review of the repairs, 2026-11-12): the growth is what is tested, each
-    # size its best of three runs, and the quadratic code grows about 16 times
-    def took(count):
+    # linear in the jumps: 4 times as many take 4 times the work, and quadratic code 16 times. The lines run are
+    # counted, not the time: the growth in seconds passed one quadratic run in three on Windows ARM64
+    def work(count):
         many = [_rec(n, change, 1, {"OldTime": at(1, 1), "NewTime": at(1, 3)}) for n in range(1, count + 1)]
-        best = None
-        for _ in range(3):
-            began = time.perf_counter()
+        with at_most(10_000_000, winruns) as done:
             assert len(run(many)) == count
-            spent = time.perf_counter() - began
-            best = spent if best is None else min(best, spent)
-        return best
-    small, large = took(5_000), took(20_000)
-    assert large < 9 * small and large < 20, (small, large)
+        return done[0]
+    small, large = work(2_000), work(8_000)
+    assert large < 5 * small, (small, large)
+
+
+def _hour(n):
+    return datetime.datetime(2021, 4, 1, tzinfo=UTC) + datetime.timedelta(hours=n)
+
+
+def _changes(monkeypatch, **named):
+    """clock-changes over made logs, each a list of (record, kind, hour, hour set to): the logged changes' rows."""
+    logs = {f"/Windows/System32/winevt/Logs/{name}.evtx": [
+        dataclasses.replace(_rec(n, "Microsoft-Windows-Kernel-General" if kind == "set" else "EventLog",
+                                 {"boot": 6005, "set": 1}.get(kind, 7036),
+                                 {"OldTime": at if at is None else _hour(at), "NewTime": to if to is None else _hour(to)}
+                                 if kind == "set" else {}), time_created=None if at is None else _hour(at))
+        for n, kind, at, to in records] for name, records in named.items()}
+    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
+    monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
+    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+    return [r for r in result.rows if r["source"].startswith(("System log", "Security log"))]
+
+
+def test_wrong_since_and_slow_since_are_what_the_guide_says_on_any_log(monkeypatch):
+    """Both are looked up, not searched for, since many changes over many boots were quadratic. Here each is worked out
+    as docs/user-guide/cli.md words it, on small random logs: the same times again and again, records with no number,
+    no time or a number used twice, changes that lack a time, boots stamped after the time a clock was set back from."""
+    import random
+
+    rnd, wrong, slow = random.Random(20261223), 0, 0
+    for _ in range(400):
+        made = {}
+        for name in ("System", "Security")[:rnd.choice((1, 1, 2))]:
+            made[name], n = [], 0
+            kinds = rnd.choice((("boot", "set", "set", "other"), ("set", "other")))         # some logs have no boots
+            for _ in range(rnd.randrange(2, 14)):
+                n += rnd.choice((0, 1, 1, 1, 1, 3))
+                made[name].append((None if rnd.random() < 0.05 else n, rnd.choice(kinds),
+                                   None if rnd.random() < 0.05 else rnd.randrange(8),
+                                   None if rnd.random() < 0.05 else rnd.randrange(8)))
+            for _ in range(rnd.randrange(3)):       # a slow session: a boot after later times, a boot or so more, set right
+                late, slow_at = rnd.randrange(4, 8), rnd.randrange(4)
+                for kind, at in (("other", late), ("boot", slow_at), (rnd.choice(("boot", "other")), rnd.randrange(8)),
+                                 ("set", rnd.randrange(8))):
+                    n += rnd.choice((0, 1, 1, 1, 1, 2))
+                    made[name].append((n, kind, at, rnd.randrange(8) if kind == "set" else None))
+        boots = [at for records in made.values() for _, kind, at, _ in records if kind == "boot" and at is not None]
+        expected = []
+        for name, records in made.items():
+            numbered = [r for r in records if r[0] is not None]
+            sets = [(n, at, to) for n, kind, at, to in numbered if kind == "set" and None not in (at, to) and at != to]
+            own = [(n, at) for n, kind, at, _ in numbered if kind == "boot" and at is not None]
+            for n, kind, old, new in records:
+                if kind != "set":
+                    continue
+                since = began = None
+                if None not in (n, old, new) and new < old:
+                    since = max([at for r, at in own if r < n and at <= old] if own else [b for b in boots if b <= old],
+                                default=None)
+                    since = max([since, *(to for r, _, to in sets if r < n and to <= old and to != new)],
+                                key=lambda v: -1 if v is None else v)
+                elif None not in (n, old, new) and new > old:
+                    last = max((r for r, _, _ in sets if r < n), default=-1)
+                    past = [r for r, _, at, _ in numbered if last < r < n and at is not None and at > old]
+                    began = min(((r, at) for r, at in own if past and max(past) < r < n and at <= old),
+                                default=(None, None))[1]
+                expected.append((n, old, new, since, began))
+        rows = _changes(monkeypatch, **made)
+        got = [(r["record"], r["old_time"], r["new_time"], r["wrong_since"], r["slow_since"]) for r in rows]
+
+        def text(hour):
+            return None if hour is None else ops._ns_text(int(_hour(hour).timestamp()) * 10**9)
+        # where the other log's change explains the records past old_time, nothing is inferred (past_old_by)
+        explained = {(r["log"], r["record"], r["old_time"], r["new_time"]) for r in rows if r["past_old_by"]}
+        wanted = [(n, text(old), text(new), text(since), None if any(e[1:] == (n, text(old), text(new)) for e in explained)
+                   else text(began)) for n, old, new, since, began in expected]
+        if len(made) == 1:                          # two logs' records of one change are made one row
+            assert got == wanted, made
+        else:
+            assert set(got) <= set(wanted), made
+        wrong += sum(w[3] is not None for w in wanted)
+        slow += sum(w[4] is not None for w in wanted)
+    assert wrong > 200 and slow > 20, (wrong, slow)             # the logs held what is asked about
+
+
+@pytest.mark.parametrize("shape", ["set back", "set forward"])
+def test_many_changes_over_many_boots_are_linear(monkeypatch, shape):
+    """Each set-back read through all of its log's boots, and each forward jump over records already past its old time:
+    4 times as many of both took 16 times the work. Counted, not timed; and with the boots' times in falling order,
+    where a sorted list with each inserted moves every one after it (C's work, which no count of lines sees)."""
+    def work(count):
+        if shape == "set back":
+            records = [(n, "boot", count - n, None) for n in range(count)]
+            records += [(count + n, "set", count + 2, count + 1) for n in range(count)]
+        else:       # a record past the jump's old time, a boot, the jump: each jump's stretch is its own
+            records = [r for n in range(0, 3 * count, 3) for r in ((n, "other", 5, None), (n + 1, "boot", 1, None),
+                                                                    (n + 2, "set", 2, 4))]
+        with at_most(20_000_000, winruns) as done:
+            rows = _changes(monkeypatch, System=records)
+        assert len(rows) == count and all(r["wrong_since" if shape == "set back" else "slow_since"] for r in rows)
+        return done[0]
+    small, large = work(500), work(2_000)
+    assert large < 6 * small, (small, large)
+
+
+def test_the_latest_time_before_a_record_inserts_nothing_into_a_long_list():
+    """400,000 times in falling order: a sorted list with each put at its front moves 640 GB, about half a minute. A clock,
+    as the moving is inside one call; well under 2 s now."""
+    count = 400_000
+    found = [(n, count - n) for n in range(count)]
+    began = time.process_time()
+    assert winruns._latest_before(found, [(count, count, None), (count, count, count), (1, count, None), (0, count, None),
+                                          (count, 0, None)]) == [count, count - 1, count, None, None]
+    assert time.process_time() - began < 8
 
 
 def test_logged_again_is_counted_exactly_for_every_set_back(monkeypatch):
@@ -525,7 +632,6 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
 def test_many_set_backs_to_one_time_are_not_looked_through_again_for_every_step(monkeypatch):
     """The commit security review of ace078ff: a crafted log of many set-backs to one time made each step look through
     all of them again. The used ones are skipped and at most MAX_STEP_CANDIDATES are looked at for a step, said."""
-    import time
 
     def at(minute):
         return datetime.datetime(2021, 7, 3, 10, 0, tzinfo=UTC) + datetime.timedelta(minutes=minute)
@@ -547,10 +653,11 @@ def test_many_set_backs_to_one_time_are_not_looked_through_again_for_every_step(
     index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
-    began = time.perf_counter()
-    result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
-    list(result.rows)
-    assert time.perf_counter() - began < 30
+    # A count, not a time: 64 candidates a step is under two million lines; all 3,000 of them are tens of millions.
+    # (The 30 seconds this was passed with the cap's break removed: the note below was still given.)
+    with at_most(15_000_000, winruns):
+        result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
+        list(result.rows)
     assert result.summary["unlogged_steps"] == 3000           # none of an hour explains a step of two
     assert any(f"more than {ops.MAX_STEP_CANDIDATES} logged set-backs" in n for n in result.notes)
 
@@ -1262,10 +1369,16 @@ def test_a_clock_change_with_no_place_in_the_last_session_refuses_it(monkeypatch
     assert elsewhere((security, 7, "alone", None)) == "alone" and elsewhere((security, 4, "before", None)) is None
     assert elsewhere((security, 7, "both", (system, 15))) is None
     assert elsewhere((security, 7, "earlier twin", (system, 3))) == "earlier twin"
-    many = [(n, n) for n in range(20_000)]
-    began = time.process_time()
+    looks = [0]                                     # times the log's starts are read through, not how long it takes
+
+    class Starts(list):
+        def __iter__(self):
+            looks[0] += 1
+            assert looks[0] <= 2, "the last start is looked for again for each change"
+            return super().__iter__()
+    many = Starts((n, n) for n in range(20_000))
     winruns._last_session({system: [(1, 1)], security: many}, {}, {}, [(security, 5, "x", None)] * 20_000)
-    assert time.process_time() - began < 2
+    assert looks[0] == 1
 
 
 def test_a_log_not_read_whole_refuses_the_measured_session(monkeypatch, tmp_path):
@@ -1449,9 +1562,10 @@ def test_every_record_of_one_change_goes_to_the_step_it_is_at(monkeypatch, tmp_p
     assert steps("few", System=[*twice[:2], set_back(3)]) == [False]
     # many candidates, none at any step: looked through once a step, up to the cap
     many = [set_back(n) for n in range(1, 3000)] + [plain(3000 + n, at(16 if n % 2 else 13)) for n in range(1, 3000)]
-    began = time.process_time()
-    assert all(steps("many", System=many, Security=[set_back(n, "s") for n in range(1, 3000)]))
-    assert time.process_time() - began < 5
+    # A count, not a time: the 6,000 records are one change, grouped once; searched again at every step they are
+    # millions of lines. (The 5 seconds this was passed with the candidates' cap removed.)
+    with at_most(6_000_000, winruns):
+        assert all(steps("many", System=many, Security=[set_back(n, "s") for n in range(1, 3000)]))
 
 
 def test_a_slow_start_flags_its_own_stretch_not_the_session_before(monkeypatch, tmp_path):

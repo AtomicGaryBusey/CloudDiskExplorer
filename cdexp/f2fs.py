@@ -9,9 +9,10 @@ node block, found by its node ID (nid) through the node address table (NAT): two
 checkpoint's NAT version bitmap saying which is current, and the newest entries kept in the checkpoint's own NAT
 journal (in its first data summary block), which win over the table. An inode holds its first data block addresses
 (923, fewer with extra attributes and inline extended attributes), then two direct nodes (1018 addresses each), two
-indirect nodes and one double-indirect node. A small file's data, and a small folder's entries, can be held in the
-inode itself (inline). A folder's data blocks are dentry blocks: a bitmap of 214 slots, then 11-byte entries (hash,
-ino, name length, type), then 8-byte name slots; a long name takes several slots.
+indirect nodes and one double-indirect node; a compressed file's nodes keep whole clusters
+of addresses only. A small file's data, and a small folder's entries, can be held in the inode itself (inline). A
+folder's data blocks are dentry blocks: a bitmap of 214 slots, then 11-byte entries (hash, ino, name length, type),
+then 8-byte name slots; a long name takes several slots.
 
 A compressed file (F2FS_COMPR_FL, on a volume with the compression feature) is kept in clusters of 2^n blocks (n from
 its extra attributes, with the algorithm and a checksum flag). A cluster that compressed starts with COMPRESS_ADDR in
@@ -25,6 +26,9 @@ the no-key name, base64url (no padding) of the dentry's hash, a zero minor hash 
 name's first 149 bytes and a SHA-256 of the rest when it is longer (fs/crypto/fname.c's fscrypt_nokey_name, as
 reference only); an encrypted symlink's target the same way, with no hash. Contents are not decrypted (no key is
 asked for): they are listed as stored, with a note. Older copies of node blocks left in the log are read by f2fs-deleted.
+
+What an fsync wrote after the last checkpoint is not in the tables: Linux finds it in the warm node log, from where the
+checkpoint left it on, when it mounts the volume. It is not put in place here, but said, and f2fs-deleted lists it.
 """
 
 from __future__ import annotations
@@ -58,7 +62,11 @@ MAX_LOG_CLUSTER = 8                         # Linux's MAX_COMPRESS_LOG_SIZE: 256
 INLINE_XATTR, INLINE_DATA, INLINE_DENTRY, EXTRA_ATTR = 0x01, 0x02, 0x04, 0x20
 FEATURE_ENCRYPT, FEATURE_EXTRA_ATTR, FEATURE_FLEXIBLE_INLINE_XATTR = 0x1, 0x8, 0x40
 FEATURE_CASEFOLD, FEATURE_COMPRESSION = 0x1000, 0x2000
-CP_COMPACT_SUM, CP_LARGE_NAT_BITMAP = 0x4, 0x400
+CP_COMPACT_SUM, CP_CRC_RECOVERY, CP_LARGE_NAT_BITMAP = 0x4, 0x40, 0x400
+FSYNC_NODE = 0x2                            # a node footer's flag: written by an fsync
+SUM_SIZE, SUM_FOOTER, SUM_JOURNAL = 7, 5, 507      # a segment summary's entry, its footer and its journal
+MAX_LOG_WAY = 1024                          # segments the log is followed through from one copy of an inode
+SUM_KEPT = 64                               # segment summaries kept in memory
 FADVISE_ENCRYPT = 0x04
 DENTRY_SLOTS, SLOT_LEN, DENTRY_SIZE = 214, 8, 11
 NOKEY_BYTES = 149                           # fscrypt_nokey_name: the encrypted name's bytes kept whole, up to this
@@ -92,9 +100,19 @@ class Entry:
     note: str | None = None        # what is damaged or odd in it
 
 
-def _crc(data: bytes) -> int:
-    """f2fs_crc32: CRC-32 (little-endian) seeded with the magic, without the final inversion."""
-    return ~zlib.crc32(data, ~MAGIC & 0xFFFFFFFF) & 0xFFFFFFFF
+def _crc(data: bytes, before: int = MAGIC) -> int:
+    """f2fs_crc32: CRC-32 (little-endian) seeded with the magic (or the CRC of what came `before`), without the final
+    inversion."""
+    return ~zlib.crc32(data, ~before & 0xFFFFFFFF) & 0xFFFFFFFF
+
+
+def _checkpoint_sound(raw: bytes) -> bool:
+    """Whether a checkpoint block's checksum holds. Where it is not the block's last four bytes (a large NAT bitmap
+    follows it), it is of the bytes before and after itself."""
+    at, = struct.unpack_from("<I", raw, 164)
+    if not 192 <= at <= BLOCK - 4:
+        return False
+    return struct.unpack_from("<I", raw, at)[0] == _crc(raw[at + 4:], _crc(raw[:at]))
 
 
 def superblock(fh) -> dict | None:
@@ -128,7 +146,8 @@ def _test_bit(bitmap: bytes, nr: int) -> bool:
 
 
 def _ns(seconds: int, nsec: int = 0) -> int | None:
-    return seconds * 1_000_000_000 + nsec if seconds else None
+    """`seconds` are signed (before 1970: below 0) and `nsec` counts up from them; both 0 is no time."""
+    return seconds * 1_000_000_000 + nsec if seconds or nsec else None
 
 
 class F2fsFS:
@@ -151,8 +170,17 @@ class F2fsFS:
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self._nodes_read = 0
+        self._places: list | None = None        # while a deleted file is mapped: (node ID, its addresses) of each node used
+        self._summaries: dict[int, bytes] = {}
         self._checkpoint()
         self.root_entry = Entry("/", "", "dir", 0, sb["root_ino"])
+        self.synced_after = self._synced_after()
+        if self.synced_after:
+            names = [name or f"inode {ino}" for ino, (name, _) in self.synced_after.items()]
+            self.problems.append(
+                f"{len(names)} file(s) were synced after the last checkpoint, in the log only: Linux puts them in place "
+                f"when it mounts the volume. Listed here as the checkpoint has them, or not at all; f2fs-deleted gives "
+                f"them from the log ({', '.join(names[:5])}{', ...' if len(names) > 5 else ''})")
         features = sb["feature"]
         for bit, what in ((FEATURE_ENCRYPT, "encryption (fscrypt: encrypted folders' names are shown as Linux "
                                             "shows them without the key; contents are listed as stored)"),
@@ -183,8 +211,7 @@ class F2fsFS:
             raw = self.block(start)
         except F2fsError:
             return None
-        cksum_at = struct.unpack_from("<I", raw, 164)[0]
-        if not 192 <= cksum_at <= BLOCK - 4 or _crc(raw[:cksum_at]) != struct.unpack_from("<I", raw, cksum_at)[0]:
+        if not _checkpoint_sound(raw):
             return None
         version, = struct.unpack_from("<Q", raw, 0)
         flags, total, start_sum = struct.unpack_from("<3I", raw, 132)
@@ -203,7 +230,8 @@ class F2fsFS:
             nat_bitmap = raw[192:192 + nat_bytes]
         else:
             nat_bitmap = raw[192 + sit_bytes:192 + sit_bytes + nat_bytes]
-        return {"start": start, "version": version, "flags": flags, "start_sum": start_sum,
+        crc, = struct.unpack_from("<I", raw, struct.unpack_from("<I", raw, 164)[0])
+        return {"start": start, "version": version, "crc": crc if flags & CP_CRC_RECOVERY else 0, "flags": flags, "start_sum": start_sum,
                 "nat_bitmap": nat_bitmap}
 
     def _checkpoint(self):
@@ -220,6 +248,86 @@ class F2fsFS:
         for i in range(min(count, (507 - 2) // 13)):
             nid, _version, _ino, address = struct.unpack_from("<IBII", summary, at + 2 + 13 * i)
             self.nat_journal[nid] = address
+        # The current segments: where each is written up to, and the data ones' summaries, which the pack holds (the
+        # summary area has a segment's from the last time it was full)
+        raw = self.block(self.cp["start"])
+        segments = struct.unpack_from("<3I", raw, 36) + struct.unpack_from("<3I", raw, 84)
+        ends = struct.unpack_from("<3H", raw, 68) + struct.unpack_from("<3H", raw, 116)
+        reused = [raw[176 + i] == 1 for i in (0, 1, 2, 8, 9, 10)]       # SSR: written in the holes of a full segment
+        self.current_segments = {segment: self.blocks_per_seg if ssr else min(end, self.blocks_per_seg)
+                                 for segment, end, ssr in zip(segments, ends, reused)}
+        self.current_nodes = set(segments[:3])
+        self.current_summaries: dict[int, bytes] = {}
+        block, at = self.cp["start"] + self.cp["start_sum"], 2 * SUM_JOURNAL
+        try:
+            for i, segment in enumerate(segments[3:]):
+                if not self.cp["flags"] & CP_COMPACT_SUM:
+                    self.current_summaries[segment] = self.block(block + i)[:SUM_SIZE * self.blocks_per_seg]
+                    continue
+                out = bytearray()
+                for _ in range(self.current_segments[segment]):
+                    if at + SUM_SIZE > BLOCK - SUM_FOOTER:
+                        block, at = block + 1, 0
+                        summary = self.block(block)
+                    out += summary[at:at + SUM_SIZE]
+                    at += SUM_SIZE
+                self.current_summaries[segment] = bytes(out)
+        except F2fsError as exc:
+            self.problems.append(f"the checkpoint's segment summaries not read ({exc})")
+
+    def _synced_after(self) -> dict[int, tuple[str, int | None]]:
+        """{inode number: (its name or "", its generation)} of the files an fsync wrote after the checkpoint: Linux
+        follows the warm node log from where the checkpoint left it, block to block, and puts them in place when it
+        mounts the volume."""
+        start, = struct.unpack_from("<I", self.block(self.cp["start"]), 40)
+        at = self.sb["main_blkaddr"] + start * self.blocks_per_seg + self.current_segments.get(start, 0)
+        inodes: dict[int, tuple[str, int | None]] = {}
+        synced: list[int] = []
+        seen: set[int] = set()
+        for _ in range(MAX_NODES):
+            if at in seen:
+                break
+            seen.add(at)
+            try:
+                raw = self.block(at)
+            except F2fsError:
+                break
+            nid, ino, flag, version, crc, at = struct.unpack_from("<6I", raw, BLOCK - 24)
+            if version != self.cp["version"] & 0xFFFFFFFF or crc != (self.cp["crc"] or self.cp["version"] >> 32):
+                break
+            if nid == ino:
+                length = min(struct.unpack_from("<I", raw, 88)[0], 255)
+                inodes[ino] = (escape_component(raw[92:92 + length].decode("utf-8", "backslashreplace")),
+                               struct.unpack_from("<I", raw, 68)[0])
+            if flag & FSYNC_NODE:
+                synced.append(ino)
+        return {ino: inodes.get(ino, ("", None)) for ino in synced}
+
+    def block_owner(self, number: int) -> tuple[int, int] | str | None:
+        """What a main-area block was last written as, by its segment's summary: (node ID, index of the address in that
+        node) of data, "node" for a node block, None where the summary does not say."""
+        segment, index = divmod(number - self.sb["main_blkaddr"], self.blocks_per_seg)
+        if not 0 <= segment < self.sb["segment_count_main"]:
+            return None
+        if index < self.current_segments.get(segment, 0):
+            if segment in self.current_nodes:
+                return "node"
+            raw = self.current_summaries.get(segment, b"")
+        else:
+            if segment not in self._summaries:
+                if len(self._summaries) >= SUM_KEPT:
+                    del self._summaries[next(iter(self._summaries))]
+                try:
+                    self._summaries[segment] = self.block(self.sb["ssa_blkaddr"] + segment)
+                except F2fsError:
+                    self._summaries[segment] = b""
+            raw = self._summaries[segment]
+            if raw and raw[BLOCK - SUM_FOOTER] == 1:            # SUM_TYPE_NODE
+                return "node"
+        if len(raw) < SUM_SIZE * (index + 1):
+            return None
+        nid, _version, offset = struct.unpack_from("<IBH", raw, SUM_SIZE * index)
+        return (nid, offset) if nid else None
 
     def node_address(self, nid: int) -> int:
         if nid in self.nat_journal:
@@ -256,7 +364,7 @@ class F2fsFS:
 
     def parse_inode(self, nid: int, raw: bytes) -> dict:
         (mode, advise, inline, uid, gid, links, size, _blocks, atime, ctime, mtime, atime_ns, ctime_ns,
-         mtime_ns) = struct.unpack_from("<HBBIIIQQQQQIII", raw, 0)
+         mtime_ns) = struct.unpack_from("<HBBIIIQQqqqIII", raw, 0)
         generation, = struct.unpack_from("<I", raw, 68)
         flags, parent, name_length = struct.unpack_from("<3I", raw, 80)
         extra = btime = compression = None
@@ -265,7 +373,7 @@ class F2fsFS:
             extra, xattr_size = struct.unpack_from("<HH", raw, I_ADDR)
             extra_words = extra // 4
             if extra >= 24:
-                seconds, nsec = struct.unpack_from("<QI", raw, I_ADDR + 12)
+                seconds, nsec = struct.unpack_from("<qI", raw, I_ADDR + 12)
                 btime = _ns(seconds, nsec)
             if extra >= 36 and flags & COMPR_FL and self.sb["feature"] & FEATURE_COMPRESSION:
                 algorithm, log_cluster, compress_flag = struct.unpack_from("<BBH", raw, I_ADDR + 32)
@@ -281,12 +389,18 @@ class F2fsFS:
         if not 0 < addrs <= DEF_ADDRS_PER_INODE:
             raise F2fsError(f"inode {nid}: {addrs} data addresses (extra attributes {extra}, inline xattrs "
                             f"{xattr_words} words)")
+        inline_size, per_block = 4 * (addrs - 1), ADDRS_PER_BLOCK
+        if compression is not None and 2 <= compression["log_cluster"] <= MAX_LOG_CLUSTER:
+            # a node keeps whole clusters only: the addresses left over at its end are not used
+            addrs -= addrs % (1 << compression["log_cluster"])
+            per_block -= per_block % (1 << compression["log_cluster"])
         return {"nid": nid, "raw": raw, "mode": mode, "uid": uid, "gid": gid, "links": links, "size": size,
                 "atime": _ns(atime, atime_ns), "ctime": _ns(ctime, ctime_ns), "mtime": _ns(mtime, mtime_ns),
                 "btime": btime, "inline": inline, "flags": flags, "encrypted": bool(advise & FADVISE_ENCRYPT),
-                "first": I_ADDR + 4 * extra_words, "addrs": addrs, "generation": generation, "parent": parent,
+                "first": I_ADDR + 4 * extra_words, "addrs": addrs, "addrs_per_block": per_block,
+                "generation": generation, "parent": parent,
                 "name": raw[92:92 + min(name_length, 255)],
-                "inline_size": 4 * (addrs - 1), "compression": compression}
+                "inline_size": inline_size, "compression": compression}
 
     def _inline(self, ino: dict) -> bytes:
         start = ino["first"] + 4                # the first address slot is reserved
@@ -295,20 +409,23 @@ class F2fsFS:
     def _addresses(self, ino: dict, count: int):
         """(block address, block count) for the first `count` blocks of the inode's data, in order: a count above 1
         only for a hole (address 0), so a missing node is one step however much of the file it would have held."""
-        raw = ino["raw"]
+        raw, per_block = ino["raw"], ino["addrs_per_block"]
         here = min(count, ino["addrs"])
-        yield from ((a, 1) for a in struct.unpack_from(f"<{here}I", raw, ino["first"]))
+        own = struct.unpack_from(f"<{here}I", raw, ino["first"])
+        if self._places is not None:
+            self._places.append((ino["nid"], own))
+        yield from ((a, 1) for a in own)
         left = count - here
         nids = struct.unpack_from("<5I", raw, I_NID)
         seen: set[int] = set()      # each node once in a file's tree: so the work is the nodes there are, at most
         for i, depth in enumerate((0, 0, 1, 1, 2)):
             if left <= 0:
                 return
-            take = min(left, ADDRS_PER_BLOCK ** (depth + 1))
-            yield from self._node_addresses(nids[i], depth, take, ino["nid"], seen)
+            take = min(left, per_block * ADDRS_PER_BLOCK ** depth)
+            yield from self._node_addresses(nids[i], depth, take, ino["nid"], seen, per_block)
             left -= take
 
-    def _node_addresses(self, nid: int, depth: int, count: int, owner: int, seen: set):
+    def _node_addresses(self, nid: int, depth: int, count: int, owner: int, seen: set, per_block: int):
         if nid == 0:
             yield 0, count
             return
@@ -325,14 +442,16 @@ class F2fsFS:
             return
         entries = struct.unpack_from(f"<{ADDRS_PER_BLOCK}I", raw, 0)
         if depth == 0:
+            if self._places is not None:
+                self._places.append((nid, entries[:count]))
             yield from ((a, 1) for a in entries[:count])
             return
-        span = ADDRS_PER_BLOCK ** depth
+        span = per_block * ADDRS_PER_BLOCK ** (depth - 1)
         for child in entries:
             if count <= 0:
                 return
             take = min(count, span)
-            yield from self._node_addresses(child, depth - 1, take, owner, seen)
+            yield from self._node_addresses(child, depth - 1, take, owner, seen, per_block)
             count -= take
 
     def _pieces(self, nid: int, size: int, ino: dict | None = None):
@@ -576,7 +695,7 @@ class F2fsFS:
                                     length = struct.unpack_from("<H", stored)[0] if len(stored) >= 2 else 0
                                     link = nokey_name(stored[2:2 + length], 0)
                                 elif kind == "symlink":
-                                    link = self._read(child, entry.size, 4096).decode("utf-8", "replace")
+                                    link = self._read(child, entry.size, 4096).decode("utf-8", "backslashreplace")
                             except F2fsError as exc:
                                 self.problems.append(f"{child_path}: its data not mapped ({exc})")
                             shared[child] = runs, link
@@ -623,7 +742,8 @@ class F2fsFS:
     def history(self, log=lambda m: None, earlier: bool = False) -> list[dict]:
         """Inodes whose older copies are left in node segments: deleted files (the copy's node ID is free now, or
         another file's), and with `earlier`, earlier versions of live ones. One record per file (node ID and
-        generation), from its newest copy (the footer's checkpoint version)."""
+        generation), from its newest copy: the one of the latest checkpoint version (the low 32 bits of the footer's: the
+        high ones are the checkpoint's CRC), and of those the last written (_last_written)."""
         live = {e.ref: e for e in self.entries()}
         live[self.root_entry.ref] = self.root_entry
         segments = self.node_segments()
@@ -631,6 +751,8 @@ class F2fsFS:
         current: dict[int, tuple[int | None, int | None]] = {}
         best: dict[tuple[int, int], dict] = {}
         copies: dict[tuple[int, int], int] = {}
+        alike: dict[tuple[int, int], dict[int, int]] = {}   # segment -> its last copy of the version in `best`
+        onward: dict[tuple[int, int], int] = {}             # (checkpoint version, segment) -> the segment written next
         for n, segno in enumerate(segments):
             if n and n % 100 == 0:
                 log(f"{n} of {len(segments)} node segments read")
@@ -639,7 +761,11 @@ class F2fsFS:
             area = self.fh.read(self.blocks_per_seg * BLOCK)
             for i in range(len(area) // BLOCK):
                 raw = area[i * BLOCK:(i + 1) * BLOCK]
-                nid, ino, flag, cp_version = struct.unpack_from("<IIIQ", raw, BLOCK - 24)
+                nid, ino, flag, cp_version, _crc, following = struct.unpack_from("<IIIIII", raw, BLOCK - 24)
+                if nid:
+                    after = (following - self.sb["main_blkaddr"]) // self.blocks_per_seg
+                    if after != segno:
+                        onward[cp_version, segno] = after
                 if not nid or nid != ino or flag >> 3 or not statmod.S_IFMT(struct.unpack_from("<H", raw, 0)[0]):
                     continue                                    # not an inode's own node (offset 0)
                 address = first + i
@@ -665,15 +791,25 @@ class F2fsFS:
                     state = "deleted: its node ID is free"
                 elif generation is not None and generation != ino_info["generation"]:
                     state = "deleted: its node ID is another file's now"
-                elif not earlier:
+                elif not earlier and self.synced_after.get(nid, ("", None))[1] != ino_info["generation"]:
                     continue
                 else:
                     state = "earlier version of a live file"
                 key = (nid, ino_info["generation"])
                 copies[key] = copies.get(key, 0) + 1
-                if key not in best or cp_version > best[key]["cp_version"]:
+                if key in best and cp_version == best[key]["cp_version"]:
+                    before = best[key]["block"]
+                    alike.setdefault(key, {(before - self.sb["main_blkaddr"]) // self.blocks_per_seg: before})[segno] = address
+                elif key not in best or cp_version > best[key]["cp_version"]:
+                    alike.pop(key, None)
                     best[key] = {"nid": nid, "state": state, "block": address, "cp_version": cp_version,
                                  "inode": ino_info}
+        for key, held in alike.items():
+            address = self._last_written(held, best[key]["cp_version"], onward)
+            best[key].update(block=address, inode=self.parse_inode(key[0], self.block(address)))
+        for (nid, generation), found in best.items():
+            if self.synced_after.get(nid, ("", None))[1] == generation:
+                found["state"] = "not deleted: synced after the last checkpoint"
         out = []
         for key, found in best.items():
             ino_info = found["inode"]
@@ -689,11 +825,30 @@ class F2fsFS:
         out.sort(key=lambda f: (f["parent_path"] or "~", f["name"], -f["cp_version"]))
         return out
 
+    @staticmethod
+    def _last_written(held: dict[int, int], version: int, onward: dict[tuple[int, int], int]) -> int:
+        """Of one node's copies of one checkpoint version, {segment: its last one there}, the one written last: a segment
+        is written upwards, and its last node names the block the log goes on in (`onward`). The copy no other is
+        reached from; where the log's way is lost, the last in address order of those."""
+        ends = set(held)
+        for start in held:
+            segment, seen = start, {start}
+            while len(ends) > 1 and len(seen) <= MAX_LOG_WAY and (segment := onward.get((version, segment))) is not None \
+                    and segment not in seen:
+                seen.add(segment)
+                if segment in ends:
+                    ends.discard(start)
+                    break
+        return held[max(ends)]
+
     def history_pieces(self, found: dict) -> tuple[list, list[str]]:
         """A found copy's data: its inline bytes, or the blocks its own addresses name, with the nodes that still
-        belong to it (a deleted file's nodes are usually freed: their part of the data is unknown)."""
+        belong to it (a deleted file's nodes are usually freed: their part of the data is unknown). found["others"] is
+        then what block_owner gives of the first of those blocks that was written again as something else, or None."""
         ino_info = found["inode"]
         kept, self.problems = self.problems, []
+        self._places = []
+        found["others"] = None
         try:
             size = ino_info["size"] if statmod.S_ISREG(ino_info["mode"]) or statmod.S_ISLNK(ino_info["mode"]) else 0
             return self._pieces(found["nid"], size, ino_info), self.problems
@@ -701,6 +856,31 @@ class F2fsFS:
             return [], self.problems + [str(exc)]
         finally:
             self.problems = kept
+            places, self._places = self._places, None
+            found["others"] = next((owner for nid, addresses in places for i, address in enumerate(addresses)
+                                    if address not in (NULL_ADDR, NEW_ADDR, COMPRESS_ADDR)
+                                    and (owner := self.block_owner(address)) not in (None, (nid, i))), None)
+
+    def later_with_its_number(self, found: list[dict]) -> dict[tuple[int, int], dict]:
+        """(node ID, generation) of each found file whose own blocks (those its inode names) a later found file with the
+        same node ID names too -> that file: the segment summaries, which know node IDs only, cannot tell the two apart."""
+        by_nid: dict[int, list[dict]] = {}
+        for item in found:
+            by_nid.setdefault(item["nid"], []).append(item)
+        out = {}
+        for items in by_nid.values():
+            taken: dict[int, dict] = {}
+            for item in sorted(items, key=lambda f: -(f["cp_version"] & 0xFFFFFFFF)) if len(items) > 1 else ():
+                ino_info = item["inode"]
+                if ino_info["inline"] & INLINE_DATA or not statmod.S_ISREG(ino_info["mode"]):
+                    continue
+                held = struct.unpack_from(f"<{ino_info['addrs']}I", ino_info["raw"], ino_info["first"])
+                for address in held:
+                    if address in (NULL_ADDR, NEW_ADDR, COMPRESS_ADDR):
+                        continue
+                    if taken.setdefault(address, item)["inode"]["generation"] != ino_info["generation"]:
+                        out[item["nid"], ino_info["generation"]] = taken[address]
+        return out
 
     def read_pieces(self, pieces, size: int, chunk: int = 1 << 20):
         """The bytes of `pieces` (from _pieces or history_pieces), holes as zeros, in chunks."""
@@ -801,6 +981,9 @@ class _Cluster:
             raw += self.fs.fh.read(BLOCK).ljust(BLOCK, b"\0")
         if len(raw) < COMPRESS_HEADER:
             raise F2fsError(f"{where}: no blocks hold it")
+        if raw.count(0) == len(raw):
+            raise F2fsError(f"{where}: its blocks hold only zeros, which is no "
+                            f"compressed data")
         clen, chksum = struct.unpack_from("<II", raw, 0)
         if clen > len(raw) - COMPRESS_HEADER:
             raise F2fsError(f"{where}: {clen} compressed bytes, more than its {len(self.blocks)} block(s) hold")
@@ -828,9 +1011,11 @@ class _Cluster:
                     raise F2fsError(f"{where}: {exc}") from None
             else:
                 raise F2fsError(f"{where}: compression algorithm {algorithm} is not one F2FS has")
+            if len(out) < self.size:            # Linux gives an I/O error (LZ4's end early was read as zeros here)
+                raise ValueError(f"it gives {len(out)} bytes of the cluster's {self.size}")
         except (ValueError, IndexError) as exc:
             raise F2fsError(f"{where}: {ALGORITHMS.get(algorithm)} data not decompressed ({exc})") from None
-        return out.ljust(self.size, b"\0")
+        return out
 
 
 def lzo1x(src: bytes, size: int) -> bytes:

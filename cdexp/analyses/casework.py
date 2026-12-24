@@ -400,11 +400,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             digests[id(row)] = digest(session, row)
         return digests[id(row)]
 
-    def digest(session, row) -> str | None:
-        """SHA-256 of a file's contents (--hash), or None when they cannot be read."""
-        import hashlib
+    from .. import files
 
-        from .. import files
+    cut_rows: set = set()       # id() of each row whose contents end where its archive is cut short (digest)
+    archives = "archive" in (a.volume.fs_type, b.volume.fs_type)
+
+    def digest(session, row) -> str | None:
+        """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there."""
+        import hashlib
 
         found = hashlib.sha256()
         try:
@@ -412,9 +415,31 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 found.update(data)
                 progress["hashed"] += len(data)
                 tell()          # inside a large file too: a cancel need not wait for its end
+        except files.CutShort:
+            cut_rows.add(id(row))
+            return None
         except Exception:       # a cancel (jobs.Cancelled, a BaseException) goes through
             return None
         return found.hexdigest()
+
+    def not_read(before, first, after, second) -> str:
+        """Why two files' contents were not compared: `first` and `second` are their digests, None for what could
+        not be read, or is cut short: what there is of a file is never compared as if it were the whole."""
+        why = [None if mine is not None else "cut short" if id(row) in cut_rows else "unreadable"
+               for row, mine in ((before, first), (after, second))]
+        if why[0] == why[1]:
+            return f"{why[0]} on both sides"
+        return "; ".join(f"{said} on side {side}" for said, side in zip(why, "AB") if said)
+
+    def cut_apart(before, after) -> str | None:
+        """What the index alone says of a pair of files whose archives are cut short inside them, not alike. A tar's
+        cut member has the size and time the tar records for the whole, so nothing else would tell it from that."""
+        if not archives or before["kind"] != "file" or after["kind"] != "file":
+            return None
+        cut = files.cut_short(before), files.cut_short(after)
+        if cut[0] == cut[1]:
+            return None
+        return "cut short on " + ("both sides, not at the same place" if all(cut) else "side A" if cut[0] else "side B")
 
     old, new = entries(a, roots[0]), entries(b, roots[1])
     # A directory either index could not read (a remote read that kept failing, damage) holds entries one side does
@@ -519,7 +544,10 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 if before["size"] != after["size"]:
                     what.append(f"size {before['size']} -> {after['size']}")
                 if not same_time(before["mtime"], after["mtime"]):
-                    what.append(f"modified {cli._time(before['mtime'])} -> {cli._time(after['mtime'])}")
+                    times = [cli._time(x["mtime"]) for x in (before, after)]
+                    if times[0] == times[1]:        # apart by less than a second
+                        times = [cli._time_full(x["mtime"]) for x in (before, after)]
+                    what.append(f"modified {times[0]} -> {times[1]}")
                     if before["mtime"] is not None and after["mtime"] is not None:
                         offsets[round((after["mtime"] - before["mtime"]) / 60e9)] += 1
                 if before["ref"] != after["ref"] and compare_refs:
@@ -539,14 +567,17 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     # The same size and times can hide new contents (a forged timestamp): compare them.
                     first, second = digest(a, before), digest(b, after)
                     if first is None or second is None:
-                        side = "both sides" if first == second else "side A" if first is None else "side B"
-                        what.append("contents not readable on " + side)
-                        hashed[id(after)] = "unreadable on " + side
+                        hashed[id(after)] = said = not_read(before, first, after, second)
+                        what.append(f"contents not compared: {said}" if "cut short" in said else
+                                    f"contents not readable{said.removeprefix('unreadable')}")
                     elif first != second:
                         what.append("contents differ (SHA-256)")
                         hashed[id(after)] = "differs"
                     else:
                         hashed[id(after)] = "same"
+                cut = cut_apart(before, after)
+                if cut and "cut short" not in hashed.get(id(after), ""):
+                    what.append(cut)
                 if not what and before["atime"] is not None and after["atime"] is not None \
                         and not same_time(before["atime"], after["atime"]):
                     # its accessed time alone (the MCP server's round r1220: $I8FAFWF.doc read 07-03 -> 07-05,
@@ -591,17 +622,28 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     used = set()
     settled = set()         # --hash-estimate: the changes whose reads are certain, by id()
     by_contents = set()     # --hash-estimate: the sizes at which a file's contents would decide what matches it
+    # by record first, for every file that left its path: a deleted file made in the same tick as a renamed one took
+    # that one's new name by "same created time and size" (0 against 0@replayed of an ext4 volume; ext4's clock ticks
+    # every few milliseconds)
+    by_record: dict = {}            # id() of a removed change -> the added ones with its record
+    alike: Counter = Counter()      # (size, created) of the removed files their record did not settle
+    for gone in removed:
+        row = gone[1]
+        same = [c for c in added_by_size.get(row["size"], ()) if id(c) not in used and c[1]["ref"] == row["ref"]] \
+            if stable and row["ref"] is not None else []
+        by_record[id(gone)] = found = [c for c in same if born_alike(row, c[1]) is not False]
+        reused.extend((row["path"], c[1]["path"]) for c in same if born_alike(row, c[1]) is False)
+        if len(found) == 1:
+            used.add(id(found[0]))
+        elif not found:
+            alike[row["size"], row["btime"]] += 1
     for gone in removed:
         row = gone[1]
         candidates = [c for c in added_by_size.get(row["size"], ()) if id(c) not in used]
-        how, found = None, []
-        if stable and row["ref"] is not None:
-            same = [c for c in candidates if c[1]["ref"] == row["ref"]]
-            found = [c for c in same if born_alike(row, c[1]) is not False]
-            reused.extend((row["path"], c[1]["path"]) for c in same if born_alike(row, c[1]) is False)
-            how = "same record" + (" and created time" if found and born_alike(row, found[0][1]) else
-                                   " (no created time on both sides to check it by)" if found else "")
-        if not found and row["btime"] is not None:
+        found = by_record[id(gone)]
+        how = "same record" + (" and created time" if found and born_alike(row, found[0][1]) else
+                               " (no created time on both sides to check it by)" if found else "")
+        if not found and row["btime"] is not None and alike[row["size"], row["btime"]] == 1:
             found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
         if not found and hashing and candidates and len(candidates) <= 16 and not too_big(row):
             if plan is not None:
@@ -680,12 +722,13 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             elif source is None:
                 hashed[id(arrived[1])] = "not on side A: made after A"
             elif first is None or second is None:
-                hashed[id(arrived[1])] = "unreadable on " + (
-                    "both sides" if first == second else "side A" if first is None else "side B")
+                hashed[id(arrived[1])] = not_read(source, first, arrived[1], second)
             else:
                 hashed[id(arrived[1])] = "same" if first == second else "differs"
                 if first != second:
                     how += "; contents differ (SHA-256)"
+        cut = cut_apart(in_a.get(id(gone[1]), gone[1]), arrived[1])
+        how += f"; {cut}" if cut else ""
         moved_ids.update((id(gone), id(arrived)))         # taken out once, below (each remove() was O(n))
         if gone[0] == "deleted":
             how += "; the old one is a deleted entry in B" + (
@@ -1058,6 +1101,30 @@ def _hashset_row(row: dict, item: dict) -> tuple[str, str]:
     return ("md5-only", "md5") if equal else ("none", "")
 
 
+MAX_CUT_NAMED = 10       # files cut short named in hashset's note
+
+
+def _hashset_deleted_note(recovery, zeros) -> str:
+    """What a deleted file's hash is worth, from files.deleted_clusters' answer and what onlyzeros.Zeros saw."""
+    from .. import onlyzeros
+
+    blank, only = onlyzeros.said_of(zeros, recovery), onlyzeros.all_zeros(zeros, recovery)
+    if recovery is None:
+        return "deleted: its contents are in no cluster, so not a later file's"
+    if isinstance(recovery, str):
+        said = "deleted: its clusters may have been reused, so this may not be the file's hash"
+    elif recovery[1]:
+        said = (f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most likely not the "
+                f"file's hash")
+    elif only:
+        said = "deleted: its clusters are free now"
+    else:
+        said = "deleted: its clusters are free now, so this is most likely the file's hash"
+    if only:
+        blank += ", so this is the hash of zeros, which may not be the file's: not matched with a set"
+    return f"{said}; {blank}" if blank else said
+
+
 def run_hashset(session, opts, log) -> Result:
     """The volume's files (or those under opts.path) hashed (MD5, SHA-1, SHA-256, SHA-384) and looked up in hash sets
     (hashset.py): registered sets by name (opts.sets), and on the CLI set files given directly (opts.set_files, as
@@ -1067,7 +1134,7 @@ def run_hashset(session, opts, log) -> Result:
     import hashlib
     import re as _re
 
-    from .. import cli as _cli, files, hashset
+    from .. import cli as _cli, files, hashset, onlyzeros
 
     show = getattr(opts, "show", None) or "matches"
     if show not in HASHSET_SHOW:
@@ -1092,6 +1159,8 @@ def run_hashset(session, opts, log) -> Result:
     total = sum(row["size"] or 0 for row in entries if max_size is None or (row["size"] or 0) <= max_size)
     log(f"hashing {len(entries)} file(s), {total} bytes, against {len(sets)} hash set(s)")
     hashed: list[dict] = []
+    unproven: set[int] = set()           # rows (by place in `hashed`) whose hash is of zeros read for a deleted file
+    cut: list[str] = []             # files not hashed because their archive is cut short inside them
     done = 0
     for n, row in enumerate(entries, 1):
         item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
@@ -1102,7 +1171,8 @@ def run_hashset(session, opts, log) -> Result:
         else:
             digests = (hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384())
             try:
-                for chunk in files.stream(session.volume, session.disk, row):
+                zeros = onlyzeros.of_entry(session.volume, row)
+                for chunk in onlyzeros.passing(files.stream(session.volume, session.disk, row), zeros):
                     for digest in digests:
                         digest.update(chunk)
                     done += len(chunk)
@@ -1111,13 +1181,12 @@ def run_hashset(session, opts, log) -> Result:
                     recovery = files.deleted_clusters(session.volume, row)
                     if isinstance(recovery, tuple):
                         item["clusters"], item["clusters_in_use"] = recovery
-                    item["note"] = (
-                        "deleted: its contents are in no cluster, so not a later file's" if recovery is None else
-                        "deleted: its clusters may have been reused, so this may not be the file's hash"
-                        if isinstance(recovery, str) else
-                        f"deleted: {recovery[1]} of its {recovery[0]} cluster(s) are in use again, so this is most "
-                        f"likely not the file's hash" if recovery[1] else
-                        "deleted: its clusters are free now, so this is most likely the file's hash")
+                    item["note"] = _hashset_deleted_note(recovery, zeros)
+                    if onlyzeros.all_zeros(zeros, recovery):
+                        unproven.add(n - 1)
+            except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
+                item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
+                cut.append(row["path"])
             except Exception as exc:
                 item["note"] = f"not read: {_cli._printable(str(exc))[:200]}"
         hashed.append(item)
@@ -1134,11 +1203,11 @@ def run_hashset(session, opts, log) -> Result:
             raise SystemExit(str(exc))
         notes += hash_set.notes
     counts = {"files": len(hashed), "hashed": sum(1 for h in hashed if h["md5"]), "known_good": 0, "known_bad": 0,
-              "conflicts": 0, "md5_only": 0, "unmatched": 0}
+              "conflicts": 0, "md5_only": 0, "unmatched": 0, "only_zeros": 0}
     result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
 
     def rows():
-        for item in hashed:
+        for place, item in enumerate(hashed):
             hits = {}                    # set name -> (set, how, algorithm, name): the set's best row for this file
             for algorithm in ("sha384", "sha256", "sha1", "md5"):
                 for hash_set, held in matched.get((algorithm, item[algorithm]), ()) if item[algorithm] else ():
@@ -1146,6 +1215,12 @@ def run_hashset(session, opts, log) -> Result:
                         how, by = _hashset_row(row, item)
                         if HASHSET_RANK[how] > HASHSET_RANK[hits.get(hash_set.name, (None, "none"))[1]]:
                             hits[hash_set.name] = (hash_set, how, by, name)
+            held_zeros = place in unproven and [s for s, how, _, _ in hits.values() if how != "conflict"]
+            if place in unproven:       # the hash of so many zeros names no file: listed where it would have matched
+                hits = {}
+                counts["only_zeros"] += 1
+            if held_zeros:
+                item["note"] += f" (the hash of these zeros is in {', '.join(s.name for s in held_zeros)})"
             bad = any(s.kind == "known-bad" and how in ("match", "md5-only") for s, how, _, _ in hits.values())
             good = any(s.kind == "known-good" and how == "match" for s, how, _, _ in hits.values())
             conflict = any(how == "conflict" for _, how, _, _ in hits.values())
@@ -1154,7 +1229,9 @@ def run_hashset(session, opts, log) -> Result:
                 "md5-only" if weak else None
             counts[{"known-bad": "known_bad", "known-good": "known_good", "conflict": "conflicts",
                     "md5-only": "md5_only"}.get(verdict, "unmatched")] += 1
-            if show == "matches" and not hits or show == "known-bad" and not bad or \
+            if held_zeros and (show == "matches" or show == "known-bad" and any(s.kind == show for s in held_zeros)):
+                pass
+            elif show == "matches" and not hits or show == "known-bad" and not bad or \
                     show == "not-known-good" and good and not bad:
                 continue
             said = "; ".join(f"{s.name} ({s.kind}, {HASHSET_SAID[how].format(by=by)}"
@@ -1169,9 +1246,17 @@ def run_hashset(session, opts, log) -> Result:
                             f"another of its hashes does not is another file's: a conflict, shown (a planted "
                             f"collision looks like this). A row with an MD5 alone is a lead, never set aside. A file "
                             f"a known-bad set holds is known-bad even if a known-good set holds it too")
+        if counts["only_zeros"]:
+            result.notes.append(f"{counts['only_zeros']} deleted file(s) read as only zeros: each one's note says what can have "
+                                f"caused it. Such a hash is of zeros and is matched "
+                                f"with no set; a row is shown where a set holds that hash, its verdict empty")
         if counts["conflicts"]:
             result.notes.append(f"{counts['conflicts']} file(s) share a weak hash (MD5 or SHA-1) with a set's row whose "
                                 f"other hashes differ: not the file the set names; look at them (verdict conflict)")
+        if cut:             # said whatever `show` lists: these can match nothing, so no row need name them
+            result.notes.append(f"{len(cut)} file(s) not hashed, so in no set: cut short, not the whole file, as their "
+                                f"archive ends inside them: " + ", ".join(_cli._printable(p) for p in cut[:MAX_CUT_NAMED])
+                                + (f", and {len(cut) - MAX_CUT_NAMED} more" if len(cut) > MAX_CUT_NAMED else ""))
         result.notes.extend(notes)
 
     result.rows = rows()

@@ -168,7 +168,7 @@ def accounts(hive) -> dict:
     names_key = _open(hive, "SAM\\Domains\\Account\\Users\\Names", notes)
     for sub in names_key.subkeys() if names_key is not None else ():
         for value in sub.values():
-            if value.name in ("", "(Default)"):        # the default value's TYPE is the account's RID
+            if value.name == "":        # the default value's TYPE is the account's RID
                 names.setdefault(value.type, {"name": sub.name, "written": registry.key_written_ns(sub)})
                 break
     groups = []

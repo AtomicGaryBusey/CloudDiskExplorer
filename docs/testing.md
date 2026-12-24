@@ -90,8 +90,9 @@ and `dpkg-query` on files it makes from fixed seeds; each of its four parts is s
 of them off Linux). `CDEXP_LINUX_TOOLS_SEEDS=2000` runs 2,000 seeds of each part, in under a minute.
 
 `test_archive_tools.py` compares the archive readers with the files that `tar`, `bsdtar`, `cpio`, `zip`, `7z`, `gzip`,
-`bzip2`, `xz` and `zstd` made the archives from; each part is skipped where its tool is missing (all of them off Linux).
-`CDEXP_ARCHIVE_TOOLS_SEEDS=100` runs 100 seeds of each part, in about six minutes.
+`bzip2`, `xz` and `zstd` made the archives from, and what it reads of archives cut short at generated places with what
+`bsdtar`, `7z`, `gzip`, `bzip2` (and `bzip2recover`), `xz` and `zstd` give of them; each part is skipped where its tool is missing (all of them off Linux).
+`CDEXP_ARCHIVE_TOOLS_SEEDS=100` runs 100 seeds of each part, in about eight minutes.
 
 On Windows 11 (x64, 2026-12-03: 34 skips in a whole run, ARM64 alike), every skip is one of these, and none is a
 check that could be written to run there:
@@ -541,7 +542,7 @@ Tests for bugs found in a documentation review.
 | `test_head_without_size_is_a_clean_error` | A `HEAD` response with no size raises `RemoteError` (`did not report a size`) |
 | `test_windows_safe_export_names[...]` | Export names Windows would refuse (`CON`, `nul.txt`, `COM1.log`, trailing dot or space, `:`, `\|`) get a `_`; ordinary names are unchanged |
 | `test_undecodable_names_are_indexed` | A name that is not valid UTF-8 is indexed, shown as `\xNN` text |
-| `test_manifest_keeps_an_older_header` | Appending to a manifest written before the `notes` column keeps its 16 columns, before `tool_version` its 17, before `sha384` its 18; a new one has 19, the last two the exact build and SHA-384 |
+| `test_manifest_keeps_an_older_header` | Appending to a manifest written before the `notes` column keeps its 16 columns, before `tool_version` its 17, before `sha384` its 18; before `clusters` its 19, before `not_whole` its 21; a new one has 22 |
 | `test_efs_files_are_flagged` | An EFS-encrypted file's export gets a note in `notes`; its other streams and plain files do not |
 | `test_efs_tail_keeps_the_whole_last_block` | `files.efs_tail` returns the bytes after the file's end up to the next 512-byte boundary |
 
@@ -551,6 +552,7 @@ One fix has no test here: `cp` and `collect` exiting 1 on failures.
 
 | File | Covers |
 |---|---|
+| `test_not_whole.py` | Copies that are not whole files: the manifest's column for each reason, older manifests by their words, whole copies never marked (every file and stream of an NTFS volume, sparse files), the case report's top, rows and statement, seals old and new, GUI exports, downloads and bookmarks |
 | `test_ebs.py` | `ebs://` sources against a stub EBS client serving `multi-fs.img.gz` block by block (paged listing, tokens and their renewal, a block failing its SHA-256, unlisted blocks read as zeros, the page cache on a second open, no token in the audit log); `aws open`/`close` rules (a volume needs `--snapshot`; only snapshots Cloud Disk Explorer made are deleted); what the listing says of an encrypted snapshot, and a KMS key refused (through botocore's own error parser); the GUI's `/api/aws` endpoints and `ebs://` disks; `test_every_file_from_aws` against a real snapshot when `CDEXP_AWS_SNAPSHOT` is set |
 | `test_gcp_reader.py` | The reader VM's block server run locally: every fixture file read through `RemoteDisk`, requests and answers authenticated with HMACs made with the token (the token itself never sent), only `evidence`/`evidence-N` devices served, ranges, nothing but reads |
 | `test_gcp.py` | `gcp://` sources end to end against a local reader and a fake tunnel; the stable cache key; `gcp open`/`close` with gcloud replaced: `--snapshot`, sharing a running reader (`evidence-2`), `--hours` bounds, Spot, cleanup of leftover disks, refusing to delete what is not labelled; customer-supplied and Cloud KMS keys in the listing and at `gcp open`; the GUI's `/api/gcp` endpoints, options and cleanup |
@@ -602,6 +604,9 @@ through the reader `gcp open` started for it.
 | `test_dedup.py` | Deduplicated files rebuilt from the chunk store, every file against Windows' hash on Server 2012 R2, 2016, 2019, 2022 and 2025; reparse formats 0x0201, 0x0102 and 0x0103 (0x0201 layouts not seen refused); the partly recalled file (inline bitmap from 2019 on, the COW bitmap file on 2012 R2, in 512-byte units, and 2016) and the chunk store's earlier version of it; an index without the reparse tag; a damaged chunk, stream map entry or stream map header reported, not returned; writes past a recall bitmap's first page (512-byte and 4 KiB units), a file over three streams (2016) and over a three-segment stream map (2012 R2), a segment that does not point back at the one before refused, a chain bounded in total; `dedup`: deleted and rewritten files rebuilt from streams no file names (against Windows' hashes from before), the delete log (an entry failing its CRC-32 is not taken), only streams in use after garbage collection, and the GUI's analysis saving the CLI's CSV |
 | `test_journal.py` | `cdexp journal`: the change journal listed with reasons, reconstructed paths, filters and rules (on `history.vhd.gz`, whose journal has wrapped) |
 | `test_logfile.py` | The `$LogFile` of a volume Windows made: all its records read (pages that begin with the end of the record before them too), and the eleven steps found in order with the times Windows wrote between each step and the one before; `cdexp logfile` with `--record`; the decoder on random records; LFS 2.0 on `vhdx-windows.tar.xz`'s copy taken while attached, whose newest records are only in the fast pages |
+| `test_ntfs_damage.py` | A sector of `$MFT` that cannot be read, holds zeros or other bytes: only its records are lost, a lost folder's files stay together, the first records come from `$MFTMirr`, and a source that does not answer is raised (on copies of `ntfs-traps.img.gz` and `ntfs-meta.img.gz`). `tools/damage_sweep.py` slides such a range over every file system's tables |
+| `test_fat_damage.py` | FAT32 and exFAT volumes with a sector unreadable, zeros or random: the boot sector's copy, the second FAT, a folder's sectors, a broken cluster chain, the allocation bitmap, and a request that fails at each place of a listing (on changed copies of `fat32-names.img.gz`, `exfat.img.gz` and `exfat-deleted-dirs.img.gz`) |
+| `test_ntfs_boot_copy.py` | An NTFS volume with a damaged boot sector opens by the copy at its end, and not when another file system, encryption, LVM or swap is there now; `check-volume` and `check-times` on an `$MFT` with a sector that cannot be read (on copies of `ntfs-meta.img.gz` and `ntfs-traps.img.gz`) |
 | `test_mftmirror.py` | `$MFTMirr` compared with `$MFT`, and a broken `$MFT` record 0 read from the mirror (on damaged copies of `ntfs-tricks.img.gz`) |
 | `test_placement.py` | Where each saved disk lives (the GUI's Explorer tree, `cdexp sources --tree`), with `az` stubbed out |
 | `test_preserve.py` | `cdexp azure preserve` without Azure: a fake Blob service that "copies" by serving a file, with the source and copy as real HTTP range servers; the sampled comparison's picks differ from run to run and are repeated exactly from the recorded seed |
@@ -858,6 +863,12 @@ Record results, timings and any differences in the [research log](research-log.m
   `tests/test_bounded.py` holds the raw forms (`len(x) < MAX_...` caps, bare `fromtimestamp`) at their counts of
   2026-12-19, so a new one fails there; lower the counts as old code moves over. These patterns were 15 of 78
   commits on 2026-12-19, each a commit security review's follow-up.
+- **Count work, not seconds.** A test that hostile input costs little gives the most it may take with
+  `tests/workcount.py`: `at_most(N, module)` counts the Python run in a module and stops it past N, and `Bytes` counts
+  what is searched and copied of a file. A bound on the time fails on a busy machine, passes a lost guard on a fast one,
+  and is looked at only after a call that may never return. Give N as two to six times what the code takes now, and see
+  the test fail with the guard taken out. Neither count sees inside other C calls: a regular expression's backtracking,
+  a real timeout or a child process keeps a clock, several times wider than it needs, and says why.
 - **Put tests next to the matching file**: `test_blob.py` for `blob.py`, and so on. Add a new
   `tests/test_<module>.py` for a new module.
 - **Never touch real configuration.** Use the `env` fixture pattern (`monkeypatch.setattr(cli,

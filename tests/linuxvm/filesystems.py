@@ -455,6 +455,15 @@ class Given(FileSystem):
         return getattr(given, cls.name.replace("-", "_"))(seed)
 
 
+class ExtJournal(Given):
+    """ext4 not unmounted, its journal written on the host: sound, and damaged in every way a checksum can tell."""
+    name = "ext-journal"
+    kernel_type = "ext4"
+    raw_view = "ro,noload"
+    replays = True
+    size_mb = (8, 8)
+
+
 class CramfsDirect(Given):
     name = "cramfs-direct"
     kernel_type = module = "cramfs"
@@ -467,6 +476,12 @@ class Ufs(Given):
         return "ro,ufstype=" + ("44bsd", "ufs2")[seed % 2]
 
 
+class F2fsCluster(Given):
+    name = "f2fs-cluster"
+    kernel_type = module = "f2fs"
+    size_mb = (64, 64)
+
+
 class Qnx4(Given):
     name = kernel_type = module = "qnx4"
 
@@ -476,4 +491,4 @@ class Qnx6(Given):
 
 
 FILESYSTEMS = {c.name: c for c in (Ext2, Ext3, Ext4, Xfs, Btrfs, Squashfs, F2fs, Erofs, Reiserfs, Jffs2, Jffs2Nand, Jffs2Image,
-                                   Cramfs, CramfsDirect, Ufs, Qnx4, Qnx6)}
+                                   Cramfs, ExtJournal, CramfsDirect, Ufs, F2fsCluster, Qnx4, Qnx6)}

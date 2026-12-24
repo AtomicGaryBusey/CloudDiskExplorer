@@ -187,6 +187,7 @@ def test_reallocated_blocks_are_said_to_be_in_use(monkeypatch):
     data[fs._read_group_desc(0).bg_block_bitmap_lo * facts["bs"] + bit // 8] |= 1 << bit % 8
     row = _run(data, "ext-deleted")[0][0]
     assert row["recovery"].startswith("reallocated") or row["recovery"].startswith("partly reallocated")
+    assert row["sha256"] is None and row["data_runs"]       # another file's bytes get no hash; where they are, is said
     # whose the first block in use is now, by owner's extent table (the MCP server's round r1219: in use, but whose
     # not said); a deleted holder is not named, and none at all is said so
     from cdexp import owner
@@ -782,6 +783,7 @@ def test_names_left_in_the_live_directories_slack(tmp_path):
     result = ops.run_ext_deleted(session, types.SimpleNamespace(no_hash=True), lambda *_: None)
     row = next(r for r in list(result.rows) if r["inode"] == facts["inode"])
     assert json.loads(row["names_now"]) == ["/home/alice/notes.txt"]
+    assert row["names_now_basis"] == "by the inode number only: a name can be an earlier file's with this number"
     assert (row["likely_name"], row["likely_basis"], row["parent_dir"]) == (
         "notes.txt", "only-name-in-slack-now", "/home/alice")
     assert "keeps no time" in row["likely_from"]
@@ -1522,3 +1524,73 @@ def test_an_inodes_dtime_is_read_as_a_time_or_an_orphan_link():
     assert cli._dtime_fields(13, 0) == {"deleted": None, "orphan_next_inode": 13}
     assert cli._dtime_fields(13, 1)["deleted"].startswith("1970-01-01")      # linked: a time, however early
     assert cli._dtime_fields(0, 0) == {"deleted": None} and cli._dtime_fields(None, 0) == {"deleted": None}
+
+
+def _copy(order, generation=7, crtime=100, mode=0o100644, links=1, dtime=None, intact=True):
+    return (types.SimpleNamespace(order=order, intact=intact),
+            {"generation": generation, "crtime": crtime, "mode": mode, "links": links, "dtime": dtime})
+
+
+def _files(copies, now, count=1000):
+    files, own = extdeleted.files_of_number(copies, now, count)
+    return [[tx.order for tx, _ in group] for group in files], own
+
+
+def test_the_journals_copies_are_split_into_the_files_they_are_of():
+    """The journal holds many copies of one inode, and a number is used again: another generation, creation time or
+    type is another file, and so is a live copy after a deleted one, whatever generation 0 says."""
+    now = _copy(0, links=0, dtime=5000)[1]
+    # one file, three copies of it (a deleted one among them), and a damaged and a never-used one left out
+    copies = [_copy(2), _copy(1), _copy(3, links=0, dtime=5000), _copy(4, intact=False), _copy(5, mode=0)]
+    assert _files(copies, now) == ([[1, 2, 3]], 0)
+    for other in ({"generation": 8}, {"crtime": 99}, {"mode": 0o040755}):
+        assert _files([_copy(1, **other), _copy(2)], now) == ([[1], [2]], 1), other
+        # none of this file's: it is its own, with no copy, never joined to the other
+        assert _files([_copy(1, **other)], now) == ([[1], []], 1), other
+    # generation 0 on ext3: no creation time either, so only the deletion between them tells the two apart
+    plain = {"generation": 0, "crtime": None}
+    now = _copy(0, links=0, dtime=9000, **plain)[1]
+    assert _files([_copy(1, **plain), _copy(2, links=0, dtime=5000, **plain), _copy(3, **plain)], now) == \
+        ([[1, 2], [3]], 1)
+    # the orphan list's link in i_dtime is not a deletion, nor is no links with no time (O_TMPFILE, linked later)
+    for pending in (999, None):
+        assert _files([_copy(1, links=0, dtime=pending, **plain), _copy(2, **plain)], now) == ([[1, 2]], 0), pending
+    # a journal not yet replayed can hold a newer file of the number than the volume does: now is its own file's
+    newer = _copy(3, generation=8)
+    assert _files([_copy(1), newer], _copy(0, links=0, dtime=5000)[1]) == ([[1], [3]], 0)
+
+
+def test_the_key_says_when_the_generation_cannot_name_the_file():
+    assert extdeleted.file_keys(12, [5, 6], True) == [("12-5", None), ("12-6", None)]
+    (one, first), (two, _), (three, third) = extdeleted.file_keys(12, [5, 5, 6], True)
+    assert (one, two, three, third) == ("12-5-1", "12-5-2", "12-6", None) and "2 different files" in first
+    (key, note), = extdeleted.file_keys(12, [0], True)
+    assert key == "12-0-1" and "does not tell" in note
+    assert "no creation time" in extdeleted.file_keys(12, [0], False)[0][1]
+
+
+def test_generation_0_copies_of_another_file_are_not_merged():
+    """Both inodes at generation 0, the journal's copy made at another time: another file, whose blocks are not the
+    deleted one's (they were taken for them: same generation and type)."""
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    size = fs.sb.s_inode_size
+    table = fs._read_group_desc(0).bg_inode_table_lo * facts["bs"]
+    slot = table + (facts["inode"] - 1) * size
+    struct.pack_into("<I", data, slot + 0x64, 0)
+    logged = _jmap(fs)[2] * facts["bs"] + (slot - facts["table_block"] * facts["bs"])
+    struct.pack_into("<I", data, logged + 0x64, 0)
+    rows, result = _run(data, "ext-deleted")
+    # the same file: one row, its copy counted as its own, and the key says generation 0 cannot name it
+    assert len(rows) == 1 and rows[0]["file_copies"] == 1 and rows[0]["file_key"] == f"{facts['inode']}-0-1"
+    assert "generation 0" in rows[0]["file_key_note"] and rows[0]["earlier_size"] == len(facts["content"])
+    struct.pack_into("<I", data, logged + 0x90, COMMIT_SEC - 7200)
+    rows, result = _run(data, "ext-deleted")
+    main, other = rows
+    assert main["earlier_size"] is None and main["recovery"].startswith("not recoverable from the journal")
+    assert (main["file_copies"], main["journal_copies"], other["file_copies"]) == (0, 1, 1)
+    assert [main["file_key"], other["file_key"]] == [f"{facts['inode']}-0-2", f"{facts['inode']}-0-1"]
+    assert result.summary["rows"] == result.summary["files"] == 2 and result.summary["inode_numbers"] == 1
+    assert result.summary["with_journal_copy"] == 0
+    changes = [json.loads(r["changes_json"]) for r in _run(data, "ext-journal")[0] if r["changes_json"]]
+    assert [c["generation"] for c in changes[0] if c["inode"] == facts["inode"]] == [0]

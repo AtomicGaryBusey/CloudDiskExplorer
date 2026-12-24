@@ -32,6 +32,22 @@ class ShortRead(ContentsUnavailable):
     Raised at the end of stream(), so a partial copy is never reported (or hashed) as the whole file."""
 
 
+class CutShort(ShortRead):
+    """The file is in an archive that is cut short inside it: what there is of it was read, and is all there is.
+
+    The handle says so (`cut`, in words): extract() keeps such a copy, with that note; every other reader of stream()
+    gets the exception, as for any short read."""
+
+
+def cut_short(entry) -> str | None:
+    """What the index says of an entry whose archive is cut short inside it (its extra column's `cut_short`)."""
+    try:
+        said = json.loads(entry["ntfs"] or "{}").get("cut_short")
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return None
+    return said if isinstance(said, str) else None
+
+
 _DEDUP, _CLOUD_MASK = 0x80000013, 0x9000001A
 DEDUP_TAG = _DEDUP
 
@@ -144,6 +160,10 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     fs = volume.fs
     # A name only in the metadata log: the one kind of ReFS file the index has with no file ID (the commit security
     # review: a path prefix alone would also refuse a real folder of that name)
+    if (volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir" and "deleted" in entry.keys()
+            and entry["deleted"]):
+        raise ContentsUnavailable("deleted, and known only from ReFS's metadata log: the log holds its name, times and "
+                                  "size, not its data")
     if volume.fs_type == "refs" and entry["ref"] is None and entry["kind"] != "dir":
         raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
                                   "Windows would replay it at its next mount): the log holds its name, times and size, "
@@ -439,7 +459,7 @@ def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:
         else:
             runs.append([cluster - 2, 1])
         if i + 1 < needed:
-            cluster = fs.fat.get(cluster)
+            cluster = fs.fat.link(cluster)
     return [(start, count) for start, count in runs]
 
 
@@ -625,8 +645,21 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
     return RECOVERY_UNKNOWN
 
 
-def recovery_said(recovery, what: str = "copy") -> str:
-    """deleted_clusters' answer in words, where what was read may be a later file's; "" where it need not be said."""
+def overwritten(recovery, what: str = "copy") -> str:
+    """deleted_clusters' answer where some of the clusters are known to be in use again, in words; "" for any other."""
+    return _reuse_said(recovery, what) if isinstance(recovery, tuple) else ""
+
+
+def recovery_said(recovery, what: str = "copy", zeros=None) -> str:
+    """deleted_clusters' answer in words, where what was read may be a later file's, and what `zeros` (onlyzeros.Zeros)
+    saw of the bytes; "" where there is nothing to say."""
+    from .onlyzeros import said_of
+
+    said, blank = _reuse_said(recovery, what), said_of(zeros, recovery)
+    return f"{said}; {blank}" if said and blank else said or blank and f"deleted: {blank}"
+
+
+def _reuse_said(recovery, what: str) -> str:
     if recovery is None or not isinstance(recovery, str) and not recovery[1]:
         return ""
     if isinstance(recovery, str):       # not worked out, or another deleted entry claims the same clusters
@@ -818,8 +851,9 @@ def _exfat_by_path(fs, entry):
 
 
 def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
-    """Absolute disk ranges backing file bytes [start, end)."""
-    if not volume.is_contiguous:
+    """Absolute disk ranges backing file bytes [start, end), to fetch ahead."""
+    at = getattr(volume, "fetch_at", volume.offset)
+    if at is None:
         return
     position = 0
     for lcn, count in runs:
@@ -829,7 +863,7 @@ def _disk_ranges(volume: Volume, runs, unit: int, start: int, end: int):
         if lcn is None or run_end <= start or run_start >= end:
             continue
         lo, hi = max(start, run_start), min(end, run_end)
-        yield volume.offset + lcn * unit + (lo - run_start), hi - lo
+        yield at + lcn * unit + (lo - run_start), hi - lo
 
 
 def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
@@ -871,6 +905,9 @@ def _stream_open(volume, disk, entry, fh, runs, unit, size, attr_type, start, le
             break
         offset += len(data)
         yield data
+    cut = getattr(fh, "cut", None)
+    if cut:
+        raise CutShort(f"cut short after {offset} bytes: {cut}")
     if offset < size:
         raise ShortRead(f"short read: only {offset} of {size} bytes could be read (the image ends inside this "
                         f"file's data, or its runs point past the end); the copy is incomplete")
@@ -906,6 +943,10 @@ def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: i
             prefetched_to = window_end
         data = fh.read(READ if stop is None else min(READ, stop - offset))
         if not data:
+            cut = getattr(fh, "cut", None)
+            if cut:         # past what is there, also where that is all the size recorded (a cut .gz tells no other);
+                #             a range that ends in what is there is whole, and does not come here
+                raise CutShort(f"cut short after {offset - start} bytes of the range: {cut}")
             if offset < need:
                 raise ShortRead(f"short read: only {offset - start} of {need - start} bytes could be read (the "
                                 f"image ends inside this file's data, or its runs point past the end)")
@@ -953,7 +994,7 @@ def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, prog
     Without this, each small file costs at least one sequential round trip. Files larger than
     `batch` are left to stream()'s own windowed prefetch.
     """
-    if not volume.is_contiguous:
+    if getattr(volume, "fetch_at", volume.offset) is None:
         return
     pending, pending_bytes, done = [], 0, 0
     entries = list(entries)
@@ -1156,6 +1197,19 @@ def _free_space(out) -> int | None:
         return None
 
 
+def _lost_nodes(volume, entry) -> str:
+    """What is lost of a deleted JFFS2 file's nodes: which bytes of a deleted JFFS2 file are in no node the flash still holds, so are zeros in a copy; "" for none
+    and for any other file (a hole of the file's own has a node, so it is not one of these). Versions that are lost are
+    said too, which Linux's cleaning up leaves of whole files as well: those alone do not make a copy a part of one."""
+    if getattr(volume, "fs_type", None) != "jffs2" or not entry["deleted"] or entry["kind"] != "file":
+        return ""
+    try:
+        found = volume.fs.entry(entry["ref"])
+        return volume.fs._missing(found, found.ino).strip("; ") if found.ino else ""
+    except Exception:           # its contents were read: what is known of them stays, and `clusters` says "unknown"
+        return ""
+
+
 def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None, ads: str = "") -> dict:
     """Copy one file (or NTFS alternate data stream, or EA_TARGET) to `out`, returning its size and hashes.
 
@@ -1239,8 +1293,17 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                                                        f"names read from the first {MAX_EA} bytes only"]))
         return result(f"extended attributes (raw FILE_FULL_EA_INFORMATION list): {names or 'none'}"
                       + (f"; {problem}" if problem else ""))
-    copy(stream(volume, disk, entry, size=size, ads=ads))
-    notes = []
+    from . import onlyzeros
+
+    notes, cut, zeros = [], False, onlyzeros.of_entry(volume, entry, ads)
+    missing: list = []                      # why the copy is not the whole file
+    try:
+        copy(onlyzeros.passing(stream(volume, disk, entry, size=size, ads=ads), zeros))
+    except CutShort as exc:
+        cut = True
+        missing.append(str(exc))
+        notes.append(f"CUT SHORT, not the whole file: the size and the hashes are of the {total} bytes that are there "
+                     f"({exc})")
     attributes = entry["attributes"] if "attributes" in entry.keys() else None
     if attributes and attributes & 0x4000 and not ads and getattr(volume, "fs_type", "ntfs") in ("ntfs", "refs"):
         # EFS encrypts in 512-byte blocks: the last block's ciphertext runs past the file size.
@@ -1263,6 +1326,10 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         if valid is not None and logical and valid < logical:
             notes.append(f"bytes {valid}-{logical} are past the valid data length and read as zeros, as on "
                          f"Windows (the clusters there may hold older data)")
+    lost = _lost_nodes(volume, entry) if not ads else ""
+    if lost:
+        notes.append(lost)
+        missing += [note for note in lost.split("; ") if LOST_BYTES.fullmatch(note)]
     tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
     if tag == 0x80000017 and not ads:
         notes.append("WOF-compressed: decompressed")
@@ -1275,8 +1342,14 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         link = entry["link"] if "link" in entry.keys() else None
         notes.append(f"Interix symlink (to {link!r}): its stored bytes, not the target" if link
                      else "Interix symlink: its stored bytes, not the target")
+    from .replayed import rests_on
+
+    said = rests_on(volume, entry) if volume is not None else ""
+    if said:
+        notes.append(said)
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
-            "sha384": sha384.hexdigest(), "notes": "; ".join(notes)}
+            "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,
+            "not_whole": "; ".join(missing), "zeros": zeros}
 
 
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f/\\]")
@@ -1493,6 +1566,7 @@ def _directory_parts(root: Path, parts: list[str], anchor=None, windows: bool = 
 
 
 EXPORTED: dict[str, int] = {}     # manifest path -> rows written by this process since main() cleared it
+NOT_WHOLE: dict[str, int] = {}    # and of those, the copies that are not whole files
 
 # In a manifest row's notes when its `output` is the file's place in an output folder that was held open (an export
 # with output_identity): the names below that folder, with "/", never a path of the examiner's machine. A reader of
@@ -1501,21 +1575,62 @@ HELD_OUTPUT = "output is relative to the output folder held open"
 
 MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted",
                     "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes",
-                    "tool_version", "sha384", "clusters", "clusters_in_use"]
+                    "tool_version", "sha384", "clusters", "clusters_in_use", "not_whole"]
 # The columns a caller's row gives, in order (write_row fills tool_version itself, and sha384 from its keyword): new
 # columns go last, so a manifest an older build began keeps its own header and every row in it the same width.
 # SHA-384 beside SHA-256 (the post-quantum evidence review, 2026-12-11; the owner's go-ahead): never in place of it.
 # clusters and clusters_in_use: of a deleted file (deleted_clusters, 2026-12-23), from write_row's `recovery`.
+# not_whole: why the copy is not the whole file it was copied from, empty for every other (not_whole(), below).
+MAX_PROBLEM_NOTES = 20                  # an index's problems given in a manifest's notes, at most
 ROW_COLUMNS = MANIFEST_COLUMNS[:MANIFEST_COLUMNS.index("tool_version")]
 
+LOST_BYTES = re.compile(r"\d+ of its \d+ bytes are in no node left \(.*", re.DOTALL)      # jffs2.py's, of a deleted file
+# What the notes of a manifest without the not_whole column say of a copy that is not the whole file: how each such
+# note begins, or the whole of it. The one list of them, for not_whole(). A new kind of note needs a line here
+# too: a manifest an older build began has no such column, whichever build adds the row.
+NOT_WHOLE_NOTES = (re.compile(r"CUT SHORT, not the whole file\b.*", re.DOTALL),
+                   re.compile(r"deleted: \d+ of its \d+ cluster\(s\) are in use again, so the copy most likely holds a "
+                              r"later file's bytes"),
+                   LOST_BYTES)
+# recovery_said of RECOVERY_UNKNOWN: as it begins now, and in the rows of builds before 2026-12-23's evening
+UNKNOWN_NOTE = "deleted: whether its clusters still hold its own bytes is not known"
+UNKNOWN_NOTES = (UNKNOWN_NOTE, "deleted: whether its clusters are in use again is not known")
 
-def open_manifest(path, anchor=None, sources=None):
+
+def not_whole(row: dict) -> str:
+    """Why a manifest row's copy is not the whole file it was copied from, or "" when nothing is known against it.
+    `row` is the row by column names. The not_whole column decides where the row has one, whatever its notes say: they
+    can quote names from the evidence. A row without one (an older build's manifest, or a row an older build added to a
+    newer one) is told by its notes (NOT_WHOLE_NOTES)."""
+    said = row.get("not_whole")
+    if said is not None:
+        return said.strip()
+    return "; ".join(note for note in (row.get("notes") or "").split("; ")
+                     if any(known.fullmatch(note) for known in NOT_WHOLE_NOTES))
+
+
+def not_known_whole(row: dict) -> str:
+    """Why it cannot be told whether a deleted file's copy holds that file's own bytes, or "": its clusters could not
+    be compared with those in use now, or the build that copied it did not compare them. Never of a copy known not to be
+    whole (not_whole), nor of one whose row has no copy."""
+    if (row.get("deleted") or "").strip().lower() not in ("1", "true") or not row.get("output") or not_whole(row):
+        return ""
+    if row.get("clusters") is not None:
+        return UNKNOWN_NOTE if row["clusters"] == RECOVERY_UNKNOWN else ""
+    if any(note in (row.get("notes") or "") for note in UNKNOWN_NOTES):
+        return UNKNOWN_NOTE
+    return "deleted: this manifest does not say whether its clusters were in use again"
+
+
+def open_manifest(path, anchor=None, sources=None, problems=()):
     """Open cdexp-manifest.csv for appending. Returns (file, write_row). With `anchor` (outdir.OutputDir, the output
     folder held open) it is read and appended relative to that folder, never by its path.
 
     A new file gets the current header. An existing file keeps its own column set: a manifest
     written by an older version without the `notes` column gets rows without it, so one file never
-    mixes column counts. `tool_version` (the exact build, cdexp/build.py) is filled here, not by the callers. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
+    mixes column counts. `problems` (Index.problems) of the volume copied from are in the notes: the first
+    MAX_PROBLEM_NOTES of them in the first row written, how many in every row (a manifest is read long after, without
+    cdexp, and a note can be long). `tool_version` (the exact build, cdexp/build.py) is filled here, not by the callers. Text cells a spreadsheet would run as a formula get one ' in front, as in the other CSV
     outputs (ops._cell): a file name like '=HYPERLINK(...)' reaches the notes and output columns.
     """
     import csv
@@ -1555,8 +1670,11 @@ def open_manifest(path, anchor=None, sources=None):
     from . import build
 
     key = str(Path(shown).resolve())
+    told: list = []                     # the problems given in full already
 
-    def write_row(row, sha384=None, recovery=None):
+    def write_row(row, sha384=None, recovery=None, zeros=None, not_whole=""):
+        """Write a row; the reason its copy is not the whole file it was copied from is returned ("" for any other):
+        `not_whole` (extract's), and what `recovery` says of a deleted file."""
         EXPORTED[key] = EXPORTED.get(key, 0) + 1     # for the examination record (case.py)
         values = list(row)[:len(ROW_COLUMNS)]
         values += [""] * (len(ROW_COLUMNS) - len(values))
@@ -1565,7 +1683,11 @@ def open_manifest(path, anchor=None, sources=None):
         if recovery is not None:                # a deleted file's copy, which may hold a later file's bytes
             count, used = (recovery, recovery) if isinstance(recovery, str) else recovery
             cells.update(clusters=count, clusters_in_use=used)
-            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery)]))
+            cells["notes"] = "; ".join(filter(None, [str(cells["notes"]), recovery_said(recovery, zeros=zeros)]))
+            not_whole = "; ".join(filter(None, [not_whole, overwritten(recovery)]))
+        cells["not_whole"] = not_whole
+        if not_whole:
+            NOT_WHOLE[key] = NOT_WHOLE.get(key, 0) + 1
         if "notes" in columns:
             from .blob import not_pinned_lines
 
@@ -1574,9 +1696,16 @@ def open_manifest(path, anchor=None, sources=None):
             # disk's; the commit review of F2 noted every opened source in every manifest), else of what this
             # process opened (a command opens the disks it names)
             said = "; ".join("source " + line for line in (sources() if sources is not None else not_pinned_lines()))
+            if problems:
+                count = f"{len(problems)} problem{'s' if len(problems) > 1 else ''} noted when the volume was indexed"
+                text = f"{count}, given in the first row of this export" if told else \
+                    f"{count}: " + " | ".join(problems[:MAX_PROBLEM_NOTES])
+                told.append(True)
+                said = "; ".join(filter(None, [said, text]))
             if said:
                 cells["notes"] = f"{cells['notes']}; {said}" if cells["notes"] else said
         writer.writerow([_cell(cells.get(column, "")) for column in columns])
+        return not_whole
     return handle, write_row
 
 
@@ -1626,6 +1755,71 @@ def allocated_bytes(volume, entry) -> int | None:
     if not runs and not loose:
         return None
     return sum(length for start, length in runs if start is not None) * unit + loose
+
+
+MAX_TYPE_READS = 100_000     # files find --type reads the start of, at most
+
+
+def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> tuple[dict, dict]:
+    """Of `rows` (index entries), the files whose contents are one of the `wanted` types (filetype.wanted_types):
+    ({position in rows: {"file_type", "type_mismatch"}}, counts). The start of each file is read, so the caller gives
+    only what its other filters left; at most MAX_TYPE_READS files, and no further once more than `stop_after` match.
+    counts: read, matched, unread (could not be opened or read), empty, unrecognized (read, of no type known here),
+    not_reached (files past a bound, not read), deleted (matches that are deleted entries)."""
+    from . import filetype
+    from .unread import unanswered
+
+    counts = dict.fromkeys(("read", "matched", "unread", "empty", "unrecognized", "not_reached", "deleted"), 0)
+    kept: dict = {}
+    for at, row in enumerate(rows):
+        if row["kind"] != "file":
+            continue
+        if not row["size"]:
+            counts["empty"] += 1
+            continue
+        if counts["read"] + counts["unread"] >= MAX_TYPE_READS or (stop_after is not None and len(kept) > stop_after):
+            counts["not_reached"] += 1
+            continue
+        try:
+            fh, _, _ = open_entry(volume, row)
+
+            def read(offset: int, length: int) -> bytes:
+                fh.seek(offset)
+                return fh.read(length)
+
+            if not read(0, 1):
+                raise OSError("no bytes")
+            found = filetype.identify(read, row["size"])
+        except Exception as exc:    # noqa: BLE001 - one unreadable file is counted and said, never an end to the search
+            if unanswered(exc) is not None:         # but the source is gone: every other file would fail like it
+                raise
+            counts["unread"] += 1
+            continue
+        counts["read"] += 1
+        if found is None:
+            counts["unrecognized"] += 1
+        elif found["type"] in wanted:
+            kept[at] = {"file_type": found["type"], "type_mismatch": filetype.mismatch(row["name"], found)}
+            counts["matched"] += 1
+            counts["deleted"] += bool(row["deleted"])
+    return kept, counts
+
+
+def by_type_note(counts: dict) -> str:
+    """What a find by type read and did not, in words."""
+    note = (f"by type: the start of {counts['read']} file(s) read, {counts['matched']} of the type(s) asked for, "
+            f"{counts['unrecognized']} of no type known here")
+    if counts["unread"]:
+        note += f"; {counts['unread']} file(s) could not be read, so their type is not known"
+    if counts["empty"]:
+        note += f"; {counts['empty']} empty"
+    if counts["not_reached"]:
+        note += (f"; {counts['not_reached']} more NOT read (at most {MAX_TYPE_READS} a search, and no more once the "
+                 f"result list is full): narrow with the name pattern, --under or the other filters")
+    if counts["deleted"]:
+        note += (f"; {counts['deleted']} of the matches are deleted: what is read where they were may be another "
+                 f"file's")
+    return note
 
 
 def file_type(volume, entry) -> dict:

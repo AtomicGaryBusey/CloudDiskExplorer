@@ -27,6 +27,7 @@ class Job:
         self.finished: float | None = None
         self.cancel_requested = threading.Event()
         self.waits = None                   # an analysis's Waits (state.py): its reads waiting out an outage
+        self.exports: list | None = None    # an export's manifest (none: no rows), for its end line (case.manifest_summary)
         self.record = None                  # the "gui started" line of the request that started it (case.py)
         self._ended_hook = None             # JobManager's on_end, once both the job and its record are known
         self._end_lock = threading.Lock()

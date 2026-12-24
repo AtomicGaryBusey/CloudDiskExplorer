@@ -108,8 +108,10 @@ def test_hostile_setupapi_and_letters():
     that is not a drive letter gives none, and printed text is escaped (security review)."""
     import time
 
-    hostile = (">>>  [Device Install " + "x" * 2_000_000 + "\n" + ">>> " * 200_000 + "\n"
-               + ">>>  [Device Install " + "- USBSTOR\\" * 200_000 + "\n")
+    hostile = (">>>  [Device Install " + "x" * 200_000 + "\n" + ">>> " * 20_000 + "\n"
+               + ">>>  [Device Install " + "- USBSTOR\\" * 20_000 + "\n")
+    # a clock: backtracking is inside one search. Read a line at a time this takes well under 0.1 s; the pattern once
+    # searched over the whole text takes about 25 s (over ten times as much, as this had, hours)
     began = time.monotonic()
     assert usb.setupapi_first(hostile) == {}
     assert time.monotonic() - began < 5

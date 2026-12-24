@@ -7,6 +7,7 @@ import struct
 import types
 
 import pytest
+from workcount import at_most
 
 from cdexp import files, ops, spotlight as SP
 
@@ -160,11 +161,10 @@ def test_damage_and_loops():
     cut = SP.item(_item(7, 2, [(4, struct.pack("<d", 1.0))])[4:-3], t)
     assert cut["note"].startswith("the item stops early")
     assert SP.paths({5: (6, "a"), 6: (5, "b")}) == {2: "/"}           # parents in a loop: no path
-    import time
 
-    start = time.monotonic()
     long_chain = {n: (n + 1, "x") for n in range(10, 30_010)}           # 30,000 deep, never reaching the root
-    assert SP.paths(long_chain) == {2: "/"} and time.monotonic() - start < 5
+    with at_most(1_500_000, SP):    # a count, not a time: walked to its end from every item, 450 million steps
+        assert SP.paths(long_chain) == {2: "/"}
     deep = {n: (n - 1 if n > 10 else 2, "n" * 200) for n in range(10, 2_010)}   # reaches the root, 400,000 long
     built = SP.paths(deep)
     assert max(map(len, built.values())) <= SP.MAX_PATH and 10 in built and 2_009 not in built

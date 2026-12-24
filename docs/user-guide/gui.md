@@ -72,7 +72,7 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 | Address bar | A breadcrumb: `DISK / Volume LABEL (FS, SIZE)` and the folders down to the current one |
 | File grid | The folder's contents, or search results |
 | Status bar | Item count, deleted count, and the number and total size of selected items |
-| Properties | Everything the index knows about the selected item, or about the disk on a disk tab. Its **Zone** line names the zone of record the times' local clock uses; **Set zone…** sets the examiner's (a tz database name such as `America/Chicago`, an offset such as `UTC-05:00`, or `UTC`) for this volume or every volume of the disk, remembered or for this session only, as `cdexp zone` does, and **Clear the examiner's zone** goes back to what the evidence says. A FAT time, or an exFAT one recorded without an offset, has no UTC until a zone is set |
+| Properties | Everything the index knows about the selected item, or about the disk on a disk tab. For a deleted FAT or exFAT file it says the first cluster, whether the contents are read and why, and any other deleted entry that claims the same clusters; for ext, the owner and permissions; for a name or inode read where it lies, what it was read from. Its **Zone** line names the zone of record the times' local clock uses; **Set zone…** sets the examiner's (a tz database name such as `America/Chicago`, an offset such as `UTC-05:00`, or `UTC`) for this volume or every volume of the disk, remembered or for this session only, as `cdexp zone` does, and **Clear the examiner's zone** goes back to what the evidence says. A FAT time, or an exFAT one recorded without an offset, has no UTC until a zone is set |
 | Activities | Index builds, exports, analyses and Azure, AWS and Google Cloud jobs, with progress |
 
 The panes can be resized by dragging the splitters. The theme follows your operating system's light
@@ -160,7 +160,9 @@ and below each disk, as before: volumes → the filesystem root → folders.
   SAS token), size, format (VHD type or raw image; for an EnCase image also what it records about the
   acquisition, see [EnCase images](#encase-images)), written size, and a table of volumes with their
   filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
-  buttons.
+  buttons. Under the index state, **N problems noted** opens what was noted when the volume was indexed, such as a
+  part that could not be read or a [journal that was not replayed](cli.md#a-journal-that-was-not-replayed). An
+  export's manifest has the same notes.
 - Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, `lvm:VG/LV`, or for optical
   and Apple images labels such as `0:joliet` or `0:apfs0`, see
   [Optical and Apple disk images](#optical-and-apple-disk-images)), the filesystem, the size, and
@@ -176,6 +178,9 @@ and below each disk, as before: volumes → the filesystem root → folders.
   you expand them. The tree shows live folders only; deleted ones appear in the grid. A folder with
   many subfolders shows them all, up to 50,000; past that, a last line says so and opens the folder,
   whose view lists any number.
+- An ext3 or ext4 volume whose journal was not replayed has a second volume beside it, `LABEL@replayed`: the volume as
+  Linux would show it after its replay, computed in memory. It is indexed, browsed and exported like any other, and
+  is not what lies on the disk: see [the command-line guide](cli.md#a-volume-with-its-journal-replayed).
 - A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see
   [Encrypted volumes](#encrypted-volumes)).
 - The `...` menu on each item has more actions: **Open overview**, **Refresh**, **Check disk…**,
@@ -645,7 +650,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Prefetch… | `prefetch`: paths, `--name`, `--files` | CSV, JSON |
 | Windows artifacts ▸ Execution evidence… | `execution`: `--source` | CSV, JSON |
 | Windows artifacts ▸ Shortcuts…, Jump lists…, Shellbags… | `lnk`, `jumplists`, `shellbags`: paths | CSV, JSON |
-| Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before` | CSV, JSON |
+| Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before`, `--search-urls` | CSV, JSON |
 | Windows artifacts ▸ Scheduled tasks… | `tasks` | CSV, JSON |
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
 | macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `fast`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |
@@ -840,7 +845,8 @@ and the other way round.
   - **Check the record…**: each line against the one before it, as `cdexp case verify` does, with the record's
     last hash;
   - **Draft report (Markdown)** / **(JSON)**: `cdexp case report`'s draft sections, saved by the browser where you
-    choose. It is a draft for you to complete, and says so;
+    choose. It is a draft for you to complete, and says so. Your exports here are listed and checked in it. When some
+    copies are not the whole files they were copied from, the message says how many, as the top of the draft does;
   - **Close the case…**: after it nothing is recorded until a case is open again. It shows the record's line count
     and **last hash**: put that in your notes, since a later rewrite of the record cannot match it. A job still
     running ends in that case's record all the same.

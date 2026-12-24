@@ -22,7 +22,8 @@ import struct
 from dataclasses import dataclass, field
 
 from . import timecheck
-from .mftfast import parse_mft
+from .mftfast import Corrupt, parse_mft
+from .mftmirror import boot_sector
 
 USN_PAGE = 4096
 
@@ -49,8 +50,7 @@ class Journal:
 def volume_serial(volume) -> int | None:
     """The NTFS volume serial number (boot sector 0x48), the same in every copy of one volume."""
     try:
-        volume.fh.seek(0)
-        boot = volume.fh.read(512)
+        boot = boot_sector(volume.fh)
     except Exception:
         return None
     return struct.unpack_from("<Q", boot, 0x48)[0] if boot[3:11] == b"NTFS    " else None
@@ -204,13 +204,14 @@ def check_history(copies: list[Copy], wanted: set[int] | None, paths: dict[int, 
     """Compare each file's $SI created time in every older copy with the live volume's."""
     report = timecheck.Report()
     live = next(c for c in copies if c.live)
-    now = _created_times(live)
+    damaged: dict[str, int] = {}
+    now = _created_times(live, damaged)
     compared = 0
     for copy in copies:
         if copy.live:
             continue
         log(f"comparing the MFT of {copy.label}")
-        then = _created_times(copy)
+        then = _created_times(copy, damaged)
         covered = continuous_since is not None and copy.time is not None and continuous_since <= copy.time
         for key, created in then.items():
             segment = key[0]
@@ -233,16 +234,22 @@ def check_history(copies: list[Copy], wanted: set[int] | None, paths: dict[int, 
                     f"{copy.label} ({when}). The change journal doesn't reach back that far, so it can't say "
                     f"whether this was an API change or a direct MFT write", "note"))
     report.coverage = {"older copies": len(copies) - 1, "files compared with an older copy": compared}
+    if damaged:
+        report.coverage["MFT records damaged, not all compared"] = damaged
     return report
 
 
-def _created_times(copy: Copy) -> dict[tuple[int, int], int]:
-    """(segment, sequence) -> $SI created (ns) for every in-use MFT record of a copy."""
+def _created_times(copy: Copy, damaged: dict[str, int]) -> dict[tuple[int, int], int]:
+    """(segment, sequence) -> $SI created (ns) for every in-use MFT record of a copy; how many of its records are
+    damaged goes in `damaged`, under its label."""
     fs = copy.volume.fs
     mft = fs.mft.get(0)
     if copy.volume.is_contiguous:
         copy.disk.prefetch_ranges([(copy.volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
                                    for lcn, count in mft.dataruns() if lcn is not None])
-    records = parse_mft(mft.open(), fs._record_size)
+    corrupt = Corrupt()
+    records = parse_mft(mft.open(), fs._record_size, corrupt=corrupt)
+    if corrupt:
+        damaged[copy.label] = len(corrupt)
     return {(segment, record.sequence): record.si[0] for segment, record in records.items()
             if record.in_use and record.si and record.si[0] is not None}

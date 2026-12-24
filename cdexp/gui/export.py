@@ -92,14 +92,23 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     """`anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
     file is then made relative to it, and no part of the output path is created or followed (the security review's
     H2/H3). It is closed when the export ends."""
+    written = {"rows": 0, "not_whole": 0}
     try:
-        return _export(job, state, targets, output, deleted, command, anchor)
+        return _export(job, state, targets, output, deleted, command, anchor, written)
     finally:
+        # for the examination record, also of an export cancelled or stopped by an error: its rows are in the manifest
+        if not written["rows"]:
+            job.exports = []
+        elif anchor is None or anchor.names_it():       # else that path is another folder's by now: none is named,
+            from ..case import manifest_summary         # and the draft says this export is not checked
+
+            job.exports = [manifest_summary(output / "cdexp-manifest.csv", **written)]
         if anchor is not None:
             anchor.close()
 
 
-def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str, anchor) -> str:
+def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str, anchor,
+            written: dict) -> str:
     disk_state = state.disk_state
     if anchor is None:
         private.make_dirs(output)
@@ -141,11 +150,23 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     total_bytes = sum(size_of(entry) for entry in wanted) or 1
     done_bytes = copied = 0
     errors: list[str] = []
+    cut: list[str] = []         # copies of files whose archive is cut short inside them: kept, but not whole files
+    partial: list[str] = []     # those, and every other copy that is not the whole file (write_row's answer)
     from .state import _not_pinned
 
+    with state.index_lock:
+        index = state.get_index()
+        problems = [scrub(problem) for problem in index.problems()] if index is not None else []
     # how THIS disk's sources read, not every source the GUI has opened (the review of F2's note, 2026-12-04)
-    manifest, write_row = files.open_manifest(manifest_path, anchor,
-                                              sources=lambda: _not_pinned(disk_state.source, disk_state.disk))
+    manifest, write = files.open_manifest(manifest_path, anchor,
+                                          sources=lambda: _not_pinned(disk_state.source, disk_state.disk),
+                                          problems=problems)
+
+    def write_row(*row, **more) -> str:
+        why = write(*row, **more)
+        written["rows"] += 1
+        written["not_whole"] += bool(why)
+        return why
     with state.fs_lock:
         fs_type = state.open_volume().fs_type
     zone = state.zone()         # FAT's times are its writer's wall clock (manifest_times)
@@ -207,13 +228,18 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                 continue
             done_bytes += size_of(entry)
             copied += 1
+            if result.get("cut_short"):
+                cut.append(scrub(f"{shown}: {result['notes']}"))
             times = manifest_times(entry, fs_type, zone)
-            write_row([source, state.label, shown, result["size"], result["md5"], result["sha1"],
+            why = write_row([source, state.label, shown, result["size"], result["md5"], result["sha1"],
                              result["sha256"], entry["deleted"], *times,
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(destination),
                              entry["ref"], command,
                              "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))],
-                      sha384=result.get("sha384"), recovery=recovery)
+                      sha384=result.get("sha384"), recovery=recovery, zeros=result.get("zeros"),
+                        not_whole=result.get("not_whole", ""))
+            if why:
+                partial.append(scrub(f"{shown}: {why}"))
             if stream:
                 manifest.flush()
                 continue
@@ -233,6 +259,10 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                           sha384=hashes["sha384"])
             manifest.flush()
     job.meta["errors"] = errors[:100]
+    if cut:
+        job.meta["cut_short"] = cut[:100]
+    if partial:
+        job.meta["not_whole"] = partial[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"
     if anchor is not None:
         # Where the files are is the folder that was checked and held, whatever its path names by now.
@@ -247,6 +277,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     if private.keeps_access_lists(files.io_path(output)) is False:
         summary += ("; the folder is on a volume without access lists (FAT or exFAT?), so the files are readable by "
                     "every user of this computer")
+    if partial:
+        summary += f"; {len(partial)} not the whole file(s) copied from (first: {partial[0]})"
     if errors:
         summary += f"; {len(errors)} failed (first: {errors[0]})"
     return summary

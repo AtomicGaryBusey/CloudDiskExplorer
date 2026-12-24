@@ -114,59 +114,96 @@ export function DiskOverview({ name, state, jobs, onOpenVolume, onBuildIndex, on
             );
             const locked = isLocked(v);
             const openable = !!v.fs_type && !locked;
+            // A replayed view's index says first what the view is, which its description here says already.
+            const own = v.replayed && v.problems?.[0] === v.replayed.note ? 1 : 0;
+            const problems = (v.problems ?? []).slice(own);
+            const problemCount = (v.problem_count ?? 0) - own;
             return (
-              <tr key={v.label} style={{ borderTop: "1px solid var(--colorNeutralStroke2)" }}>
-                <td style={{ padding: "6px 12px 6px 0" }} className="mono">
-                  {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />}{" "}
-                  {/* A snapshot's label (0:apfs0@snap1) may break before its "@" in a narrow pane. */}
-                  {printable(v.label).split("@").map((part, i) => (
-                    <span key={i}>{i > 0 && <><wbr />@</>}{part}</span>
-                  ))}
-                </td>
-                <td style={{ padding: "6px 12px 6px 0" }}>
-                  {locked ? `${encryptionName(v.encryption)}, locked` : fsLabel(v.fs_type)}
-                </td>
-                <td style={{ padding: "6px 12px 6px 0", textAlign: "right" }}>{formatBytes(v.size)}</td>
-                <td className="col-desc" style={{ padding: "6px 12px 6px 0" }}>{printable(v.description)}</td>
-                <td style={{ padding: "6px 12px 6px 0" }}>
-                  {job ? <Spinner size="extra-tiny" label="Indexing…" /> : v.indexed ? "Ready" : openable ? "Not built" : "—"}
-                </td>
-                <td style={{ padding: "6px 0" }}>
-                  {/* A flex box inside the cell, not on it: a cell made flex leaves the table's layout and is
-                      squeezed, cutting off its last button. */}
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, whiteSpace: "nowrap" }}>
-                    {locked ? (
-                      <Button size="small" appearance="primary" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}
-                              aria-label="Unlock…" title="Unlock…">
-                        <span className="vol-label">Unlock…</span>
-                      </Button>
-                    ) : (
-                      <Button size="small" icon={<Open16Regular />} disabled={!openable} onClick={() => onOpenVolume(v.label)}
-                              aria-label="Open" title="Open">
-                        <span className="vol-label">Open</span>
-                      </Button>
-                    )}
-                    {!locked && v.encryption === "archive" && !v.key_saved && (
-                      <Button size="small" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}
-                              aria-label="Password…" title="Password…">
-                        <span className="vol-label">Password…</span>
-                      </Button>
-                    )}
-                    {openable && !v.indexed && !job && (
-                      <Button
-                        size="small"
-                        appearance="primary"
-                        icon={<DatabaseSearch20Regular />}
-                        onClick={() => onBuildIndex(v.label)}
-                        aria-label="Build index"
-                        title="Build index"
-                      >
-                        <span className="vol-label">Build index</span>
-                      </Button>
-                    )}
-                  </div>
-                </td>
-              </tr>
+              <Fragment key={v.label}>
+                <tr style={{ borderTop: "1px solid var(--colorNeutralStroke2)" }}>
+                  <td style={{ padding: "6px 12px 6px 0" }} className="mono">
+                    {locked && <LockClosed16Regular className="icon-locked" aria-label="Locked" />}{" "}
+                    {/* A snapshot's label (0:apfs0@snap1) may break before its "@" in a narrow pane. */}
+                    {printable(v.label).split("@").map((part, i) => (
+                      <span key={i}>{i > 0 && <><wbr />@</>}{part}</span>
+                    ))}
+                  </td>
+                  <td style={{ padding: "6px 12px 6px 0" }}>
+                    {locked ? `${encryptionName(v.encryption)}, locked` : fsLabel(v.fs_type)}
+                  </td>
+                  <td style={{ padding: "6px 12px 6px 0", textAlign: "right" }}>{formatBytes(v.size)}</td>
+                  <td className="col-desc" style={{ padding: "6px 12px 6px 0" }}>{printable(v.description)}</td>
+                  <td style={{ padding: "6px 12px 6px 0" }}>
+                    {job ? <Spinner size="extra-tiny" label="Indexing…" /> : v.indexed ? "Ready" : openable ? "Not built" : "—"}
+                  </td>
+                  <td style={{ padding: "6px 0" }}>
+                    {/* A flex box inside the cell, not on it: a cell made flex leaves the table's layout and is
+                        squeezed, cutting off its last button. */}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, whiteSpace: "nowrap" }}>
+                      {locked ? (
+                        <Button size="small" appearance="primary" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}
+                                aria-label="Unlock…" title="Unlock…">
+                          <span className="vol-label">Unlock…</span>
+                        </Button>
+                      ) : (
+                        <Button size="small" icon={<Open16Regular />} disabled={!openable} onClick={() => onOpenVolume(v.label)}
+                                aria-label="Open" title="Open">
+                          <span className="vol-label">Open</span>
+                        </Button>
+                      )}
+                      {!locked && v.encryption === "archive" && !v.key_saved && (
+                        <Button size="small" icon={<LockOpen16Regular />} onClick={() => onUnlock(v)}
+                                aria-label="Password…" title="Password…">
+                          <span className="vol-label">Password…</span>
+                        </Button>
+                      )}
+                      {openable && !v.indexed && !job && (
+                        <Button
+                          size="small"
+                          appearance="primary"
+                          icon={<DatabaseSearch20Regular />}
+                          onClick={() => onBuildIndex(v.label)}
+                          aria-label="Build index"
+                          title="Build index"
+                        >
+                          <span className="vol-label">Build index</span>
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+                {v.not_replayed && !v.indexed && (       // (an index has it among its problems, below)
+                  <tr>
+                    <td colSpan={6} style={{ padding: "0 0 8px" }} className="volume-not-replayed">
+                      The volume was not unmounted cleanly, or was in use when imaged: files can be missing or older here.
+                      There is no {printable(v.label)}@replayed view of it: {printable(v.not_replayed)}.
+                    </td>
+                  </tr>
+                )}
+                {/* A row of its own, as wide as the table: in the Index column it was a few words wide. */}
+                {!job && problemCount > 0 && (
+                  <tr>
+                    <td colSpan={6} style={{ padding: "0 0 8px" }}>
+                      <details className="volume-problems" open={problemCount <= 3}>
+                        <summary>
+                          {problemCount} problem{problemCount === 1 ? "" : "s"} noted when volume {printable(v.label)} was
+                          indexed
+                        </summary>
+                        <ul style={{ margin: "4px 0 0", paddingLeft: 16 }}>
+                          {problems.map((problem, i) => (
+                            <li key={i}>{printable(problem)}</li>
+                          ))}
+                        </ul>
+                        {problemCount > problems.length && (
+                          <div>
+                            and {problemCount - problems.length} more: `cdexp index` prints them all
+                          </div>
+                        )}
+                      </details>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             );
           })}
         </tbody>

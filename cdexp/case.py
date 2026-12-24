@@ -458,10 +458,12 @@ def _closed_case(directory: Path) -> dict:
 
 
 def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: str, status: str, message: str,
-                       started: float, finished: float, log) -> None:
+                       started: float, finished: float, log, exports: list[dict] | None = None) -> None:
     """A GUI job's end (done, error or cancelled), naming the "gui started" line of the request that started it, in
     the record of the case that was open when it started. A job still running when that case was closed (from a
-    terminal) ends there all the same, its line marked `after_case_closed`: it did end, and the record says when."""
+    terminal) ends there all the same, its line marked `after_case_closed`: it did end, and the record says when.
+    `exports`: the manifests it wrote, as a command's line names them (manifest_summary); [] for an export that added
+    no row, None for a job that is no export (or stopped before it could say)."""
     state = current(config)
     late = state is None or state["dir"] != start[0]
     if late:
@@ -472,15 +474,16 @@ def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: 
              **({"after_case_closed": True} if late else {}),
              "status": status, "message": scrub(message)[:500],
              "started": datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="milliseconds")
-             .replace("+00:00", "Z"), "ended": None}
+             .replace("+00:00", "Z"), "ended": None, **({"exports": exports} if exports is not None else {})}
     try:
         append(Path(state["dir"]), entry, stamp="ended")
     except (OSError, ValueError) as exc:
         log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
 
 
-def manifest_summary(path: Path, rows: int) -> dict:
-    """An export as the record names it: the manifest, the rows this command added, and the manifest's SHA-256 after."""
+def manifest_summary(path: Path, rows: int, not_whole: int = 0) -> dict:
+    """An export as the record names it: the manifest, the rows this command added (and how many of them are of copies
+    that are not whole files, where there are any), and the manifest's SHA-256 after."""
     digest = hashlib.sha256()
     try:
         with open(path, "rb") as fh:
@@ -489,7 +492,8 @@ def manifest_summary(path: Path, rows: int) -> dict:
         sha = digest.hexdigest()
     except OSError:
         sha = None
-    return {"manifest": str(path), "rows_added": rows, "manifest_sha256": sha}
+    return {"manifest": str(path), "rows_added": rows, "manifest_sha256": sha,
+            **({"not_whole": not_whole} if not_whole else {})}
 
 
 # -- `cdexp case` -------------------------------------------------------------------------------------------------
@@ -568,8 +572,10 @@ def add_note(config: Path, text: str, written_by: str | None = None) -> dict:
                                        "text": _note_text(text)}, stamp="at")
 
 
-def bookmark_item(disk: str, volume: str, fs_type: str | None, row, sha256: str | None = None) -> dict:
-    """What a bookmark records of one index row: where it is and what it was (the CLI's and the GUI's alike)."""
+def bookmark_item(disk: str, volume: str, fs_type: str | None, row, sha256: str | None = None,
+                  sha256_note: str = "") -> dict:
+    """What a bookmark records of one index row: where it is and what it was (the CLI's and the GUI's alike).
+    `sha256_note`: why the hash may not be the file's, for a deleted one."""
     keys = row.keys()
     item = {"disk": disk, "volume": volume, "fs": fs_type, "path": row["path"], "ref": row["ref"],
             "kind": row["kind"], "size": row["size"], "deleted": bool(row["deleted"]),
@@ -579,6 +585,8 @@ def bookmark_item(disk: str, volume: str, fs_type: str | None, row, sha256: str 
         item["times_local"] = True      # FAT keeps the writer's local clock, with no zone
     if sha256 is not None:
         item["sha256"] = sha256
+        if sha256_note:
+            item["sha256_note"] = sha256_note
     return item
 
 
@@ -586,6 +594,11 @@ def sha256_of(fh) -> str:
     digest = hashlib.sha256()
     for chunk in iter(lambda: fh.read(1 << 20), b""):
         digest.update(chunk)
+    cut = getattr(fh, "cut", None)      # an archive member the archive ends inside: this would not be the file's hash
+    if cut:
+        from .files import CutShort
+
+        raise CutShort(f"not hashed: {cut}")
     return digest.hexdigest()
 
 
