@@ -7012,7 +7012,9 @@ many in `/tmp/update-extraction-2fab6b0a/...`, unpacked and removed); a part it 
 `(deleted directory, inode N)`. The
 latest copy from an intact transaction that is the same file (the same `i_generation` and type) and still has
 extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
-(sequence and commit time). `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
+(sequence and commit time): the file as of that copy. A change made after it and written in one transaction with the
+deletion leaves no copy, and nothing on the volume shows it: on 572 random ext3 and ext4 volumes that Linux wrote,
+48 of the rows gave a size the file had had shortly before. `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
 in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
 file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were. Where it shows them as
 metadata only since, `recovery` says `free now, but used again later in the journal (as metadata: ...)`.

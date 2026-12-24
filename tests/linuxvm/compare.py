@@ -460,9 +460,11 @@ def ext_deleted(session, report, result):
                 off = abs(ns_of(row["deleted"]) - gone["when"])
                 if off > 2 * SECOND:
                     report.add(f"SILENT {report.tool}: deletion time", path, f"off by {off / SECOND} s")
-            if kind == "symlink" and row["link_target"] is not None and \
-                    row["link_target"] != printable(bytes.fromhex(gone["link"])):
-                report.add(f"SILENT {report.tool}: link target", path, row["link_target"][:100])
+            if kind == "symlink" and row["link_target"] is not None:
+                if row["link_target"] == printable(bytes.fromhex(gone["link"])):
+                    report.deleted[f"{report.tool}: link target right"] += 1
+                else:
+                    report.add(f"SILENT {report.tool}: link target", path, row["link_target"][:100])
             if kind != "file":
                 continue
             size = row["earlier_size"] if row["earlier_size"] is not None and row["extents_zeroed"] else row["size"]

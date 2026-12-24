@@ -276,6 +276,20 @@ def test_inline_data_in_the_journals_copy_says_where_it_is(monkeypatch, on_volum
     assert b"".join(bytes(data[o:o + n]) for o, n in runs) == text
 
 
+def test_a_deletion_past_2038_on_a_small_inode_does_not_give_its_clamped_time_as_the_files():
+    """An inode of 128 bytes gets 2^31 - 1 as its mtime and ctime once the clock is past it, and i_dtime (unsigned) the
+    second itself: they differ, and the clamped one was given as the file's own (tests/linuxvm, ext2:102)."""
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * facts["bs"] + (facts["inode"] - 1) * fs.sb.s_inode_size
+    struct.pack_into("<I", data, slot + 0x14, (1 << 31) + 80_000)           # i_dtime
+    for field in (0x0C, 0x10):                                              # i_ctime, i_mtime
+        struct.pack_into("<I", data, slot + field, (1 << 31) - 1)
+    data[slot + 0x84:slot + 0x8C] = bytes(8)                                # and no more of either
+    row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == facts["inode"])
+    assert row["modified"] is None and row["modified_from"].startswith("not known: the inode's is the deletion's")
+
+
 def test_a_deleted_fast_symlink_names_its_target():
     """The cdexp MCP server's round 31: a fast symlink's target (in i_block, no blocks of its own) given as one."""
     data, facts = _deleted_image(journal=False)
@@ -297,7 +311,14 @@ def test_a_deleted_slow_symlink_names_its_target_from_its_block():
     rows, result = _run(data, "ext-deleted")
     row = rows[0]
     assert row["kind"] == "symlink" and row["recovery"].startswith("recoverable")
+    assert any("as of the copy earlier_from names" in n for n in result.notes)      # a later change can be unseen
     assert row["link_target"] == extdeleted.name_text(facts["content"])           # control characters escaped
+    # another file's bytes there since: the target is followed by zeros in its block, so this is none
+    at, length = map(int, row["data_runs"].split("+"))
+    other = bytearray(data)
+    other[at + length] = 0x41
+    row = _run(other, "ext-deleted")[0][0]
+    assert row["link_target"] is None and "no target left: its block does not hold a path and zeros after it" in row["recovery"]
     alone, _ = _deleted_image(journal=False, mode=0o120777)
     row = _run(alone, "ext-deleted")[0][0]
     assert row["link_target"] is None and row["recovery"].startswith("no target left")
