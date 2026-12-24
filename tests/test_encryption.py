@@ -142,3 +142,58 @@ def test_password_files_and_stdin_as_windows_shells_write_them(tmp_path, monkeyp
         cli._read_password(types.SimpleNamespace(password_file=str(path), password_stdin=False))
     monkeypatch.setattr("sys.stdin", types.SimpleNamespace(buffer=io.BytesIO((secret + "\r\n").encode("utf-8"))))
     assert cli._read_password(types.SimpleNamespace(password_file=None, password_stdin=True)) == [secret]
+
+
+def _without_first_header(luks_image, tmp_path, change=None):
+    """The volume with its first LUKS2 header (16 KiB: the binary part and the JSON) written over with zeros."""
+    data = bytearray(luks_image.read_bytes())
+    data[:16384] = bytes(16384)
+    if change:
+        change(data)
+    image = tmp_path / "no-first-header.img"
+    image.write_bytes(data)
+    return image
+
+
+def test_a_luks2_volume_is_known_and_opened_by_its_second_header(luks_image, tmp_path, capsys):
+    """Its first header written over: it was listed as an empty disk. cryptsetup opens it by the second."""
+    from cdexp import cli
+    from cdexp.disk import encryption_of
+    from cdexp.disk import open_source as open_image
+
+    image = _without_first_header(luks_image, tmp_path)
+    vol, = volumes(open_image(str(image)))
+    assert "known by its second header at byte 16384" in vol.description
+    assert encryption_of(vol, [vol]) == ("luks", {})
+    locked = get_volume(open_image(str(image)), "0")
+    assert locked.encryption == "luks" and not locked.unlocked and locked.fs is None
+    opened = get_volume(open_image(str(image)), "0", keys={"0": {"passphrase": PASSPHRASE}})
+    assert opened.unlocked and opened.fs_type == "ext"
+    assert opened.fs.get("/luks-known.txt").open().read() == b"azvhd luks known content\n"
+    cli.main(["info", str(image)])
+    assert "luks (locked)" in capsys.readouterr().out
+
+
+def test_a_second_luks_header_that_is_not_whole_or_is_an_older_volumes_is_not_taken(luks_image, tmp_path):
+    from cdexp.disk import luks_by_second_header
+    from cdexp.disk import open_source as open_image
+
+    def broken(data):
+        data[16384 + 5000] ^= 1                 # in its JSON: the checksum no longer fits
+
+    vol, = volumes(open_image(str(_without_first_header(luks_image, tmp_path, broken))))
+    assert "second header" not in vol.description
+    # with the first header there, the second is not asked about
+    assert luks_by_second_header(io.BytesIO(luks_image.read_bytes())) is None
+    # formatted since: the file system there now is what is listed and opened
+    old = luks_image.read_bytes()
+
+    def formatted(data):
+        plain = get_volume(open_image(str(luks_image)), "0", keys={"0": {"passphrase": PASSPHRASE}}).fh
+        plain.seek(0)
+        now = bytearray(plain.read(2 << 20))
+        data[:len(now)] = now
+        data[16384:32768] = old[16384:32768]
+
+    vol = get_volume(open_image(str(_without_first_header(luks_image, tmp_path, formatted))), "0")
+    assert vol.fs_type == "ext" and vol.encryption is None and luks_by_second_header(vol.fh) == 16384

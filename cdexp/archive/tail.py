@@ -127,7 +127,7 @@ def volume_at_start(fh) -> tuple[bool, str | None]:
     over a remote disk each probe can be a request."""
     from .. import lvmvg, mdraid, spaces
     from ..apple import is_apfs_container
-    from ..disk import describe_swap, detect_encryption, detect_filesystem
+    from ..disk import describe_swap, detect_encryption, detect_filesystem, luks_by_second_header
     from ..zfs.volume import looks_like_zfs
 
     if detect_encryption(fh) or _raw_cd(fh):
@@ -135,7 +135,7 @@ def volume_at_start(fh) -> tuple[bool, str | None]:
     if detect_filesystem(fh)[0] or getattr(fh, "cdexp_unreadable", None):
         return True, None
     if is_apfs_container(fh) or looks_like_zfs(fh) or spaces.is_member(fh) or mdraid.is_md(fh) \
-            or mdraid.is_ddf(fh) or lvmvg.is_pv(fh) or describe_swap(fh):
+            or mdraid.is_ddf(fh) or lvmvg.is_pv(fh) or describe_swap(fh) or luks_by_second_header(fh):
         return True, None
     damaged = _signature(fh)
     return damaged is not None, damaged

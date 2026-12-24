@@ -496,7 +496,7 @@ def _holds_other(seen: Soft, name: str) -> bool:
     from .zfs.volume import looks_like_zfs
 
     left = _signature(seen)
-    return bool(detect_encryption(seen) or is_apfs_container(seen) or looks_like_zfs(seen) or spaces.is_member(seen)
+    return bool(encryption_left(seen) or is_apfs_container(seen) or looks_like_zfs(seen) or spaces.is_member(seen)
                 or mdraid.is_md(seen) or mdraid.is_ddf(seen) or _is_lvm_pv(seen) or lvmvg.is_pv(seen)
                 or describe_swap(seen) or trees(seen) or left and not left.startswith(f"{name}, "))
 
@@ -835,7 +835,7 @@ def _whole_disk_use(found: list) -> str | None:
     kind = detect_filesystem(whole.fh)[0]
     if getattr(whole.fh, "cdexp_boot", None) is not None:
         kind = None         # a volume by its boot sector's copy alone: older than a GPT that is still whole
-    kind = kind or detect_encryption(whole.fh) or describe_swap(whole.fh)
+    kind = kind or encryption_left(whole.fh) or describe_swap(whole.fh)
     if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):
         return f"{kind or 'a file system'} on the whole disk"
     from .mdraid import is_md
@@ -1240,6 +1240,12 @@ def _detect_listed(vol: Volume) -> None:
     note = getattr(vol.fh, "cdexp_note", None)
     if note:
         vol.description += f" ({note})"
+    if vol.fs is None and not vol.tree:
+        with answered():
+            second = luks_by_second_header(vol.fh)
+        if second:
+            vol.description += (f" (LUKS2, known by its second header at byte {second}: the first is not there, written "
+                                f"over or cleared)")
     if getattr(vol.fh, "cdexp_also_udf", False) and "optical image" not in vol.description:
         from .archive.start import CANNOT_TELL
 
@@ -1498,6 +1504,37 @@ def detect_encryption(fh) -> str | None:
     return None
 
 
+def luks_by_second_header(fh) -> int | None:
+    """The byte of a LUKS2 volume's second header, where its first is not there: written over, or cleared. cryptsetup
+    keeps the two alike and opens the volume by either. Its own offset, size and checksum (SHA-256) have to be right.
+    Asked only where no file system is found: a volume formatted since can keep the old header."""
+    import hashlib
+
+    fh = soft(fh)
+    fh.seek(0)
+    if fh.read(6) == b"LUKS\xba\xbe":
+        return None
+    for size in sorted(LUKS2_HEADER_SIZES):
+        fh.seek(size)
+        head = fh.read(512)
+        if len(head) < 512:
+            return None
+        if head[:8] != b"SKUL\xba\xbe\0\2" or struct.unpack_from(">Q", head, 8)[0] != size \
+                or struct.unpack_from(">Q", head, 256)[0] != size or head[72:104].rstrip(b"\0") != b"sha256":
+            continue
+        fh.seek(size)
+        raw = bytearray(fh.read(size))
+        said, raw[448:512] = bytes(raw[448:480]), bytes(64)
+        if len(raw) == size and hashlib.sha256(raw).digest() == said:
+            return size
+    return None
+
+
+def encryption_left(fh) -> str | None:
+    """detect_encryption, for a volume on which no file system was found: by what is left of its header too."""
+    return detect_encryption(fh) or ("luks" if luks_by_second_header(fh) else None)
+
+
 class UnlockError(Exception):
     pass
 
@@ -1741,6 +1778,8 @@ def encryption_of(vol: Volume, all_vols: list[Volume], saved_key: dict | None = 
         return encryption, {}
     if saved_key and "detached_header" in saved_key:
         return "luks", {}
+    if not vol.fs_type and not vol.tree and luks_by_second_header(vol.fh) and detect_filesystem(vol.fh)[0] is None:
+        return "luks", {}
     if vol.size > 2 << 30 and detect_filesystem(vol.fh)[0] is None:
         ref = find_detached_header([v for v in all_vols if v.label != vol.label])
         if ref:
@@ -1905,12 +1944,17 @@ def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
             vol.encryption = detect_encryption(vol.fh)
             if not vol.encryption and "detached_header" in keys.get(vol.label, {}):
                 vol.encryption = "luks"
+        if not vol.encryption:
+            detect_into(vol)
+            if vol.fs is None and not vol.tree and luks_by_second_header(vol.fh):
+                vol.encryption = "luks"
         if vol.encryption and not vol.unlocked:
             if vol.label in keys:
                 unlock(vol, resolve_key(vols, keys[vol.label]))
             else:
                 return f"{vol.encryption}:locked"
-        detect_into(vol)
+        if vol.encryption:
+            detect_into(vol)
         apply_saved_password(vol, keys.get(vol.label) or keys.get(merged_data_label(vol.label) or ""))
         inside = getattr(vol.fh, "cdexp_encrypted", None)
         if inside in ("apfs", "zfs"):   # encrypted inside the file system: its password opens it

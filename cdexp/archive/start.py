@@ -52,7 +52,7 @@ def _volume_under(window, fh, udf: bool) -> Under | None:
     """volume_under's answer: `fh` is `window` for what only asks what is there."""
     from .. import lvmvg, spaces
     from ..apple import apfs_volumes, is_apfs_container
-    from ..disk import describe_swap, detect_encryption, detect_filesystem
+    from ..disk import describe_swap, detect_encryption, detect_filesystem, luks_by_second_header
     from ..zfs.volume import looks_like_zfs
     from .retro import is_adf, is_d64
     from .tail import _signature
@@ -72,7 +72,8 @@ def _volume_under(window, fh, udf: bool) -> Under | None:
                         (lambda: spaces.is_member(fh), "Storage Spaces member"),
                         (lambda: _md_at_start(fh), "Linux MD RAID member"),
                         (lambda: lvmvg.is_pv(fh), "LVM physical volume"),
-                        (lambda: describe_swap(fh), "Linux swap area")):
+                        (lambda: describe_swap(fh), "Linux swap area"),
+                        (lambda: luks_by_second_header(fh), "LUKS2 volume, by its second header")):
         try:
             if found():
                 return Under(what, None, True)

@@ -540,6 +540,11 @@ treated as LUKS if a volume of at most 2 GiB on the same disk (ext or FAT) conta
 `/luks/osluksheader`. `info` shows such a volume as `luks, header LABEL:/luks/osluksheader`. ADE
 **data disks** use ordinary LUKS volumes with the header in place.
 
+A LUKS2 volume has two copies of its header. Where the first is written over or cleared, and there is no file system on the
+volume, Cloud Disk Explorer looks for the second (16 KiB to 4 MiB from the volume's start), whose place, size and checksum have to
+be right. The volume is then `luks`, its description says by which header it is known, and `unlock` opens it as usual, if the
+key slots after the headers are still there. A volume formatted since is listed as the file system it holds now.
+
 LVM support covers volume groups on a single physical volume. A linear logical volume in one
 segment gets an absolute disk offset, so the metadata prefetch described in
 [The index](#the-index) works for it. Other layouts (striped, several segments, several physical

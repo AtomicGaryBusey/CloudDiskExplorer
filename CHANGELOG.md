@@ -5,6 +5,18 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted names' inodes, and LUKS2's second header (2026-12-24)
+
+- **Fixed, can hide evidence:** a LUKS2 volume whose first header is written over or cleared was listed as empty. It is known and
+  opened by its second header now, where no file system is found on the volume, and its description says so.
+- **Fixed, can affect results:** `ls` on ext and XFS: a deleted name found in a folder's blocks no longer shows its inode's size,
+  link target or times as its own. They are in `inode_fields`, as the last file to hold that inode number left them, which can be
+  another file (6 of 133 names on test XFS volumes).
+- **Fixed, can affect results:** `ext-deleted`: a long symlink's target is given only where its block still holds nothing else; a
+  modification time that is only the 2038 limit is "not known"; the notes say that a size from the journal is as of the copy named.
+- **Changed:** a volume opened by the copy of its boot sector keeps that note in its index, so `ls`, `find`, `cp`, `collect`,
+  `info` and exports mention it. An index built before gets it when it is built again.
+
 ### An XFS volume with its log replayed (2026-12-24)
 
 - **Added:** `LABEL@replayed` for XFS version 5: the volume as Linux would show it after its replay of the log, computed in memory.

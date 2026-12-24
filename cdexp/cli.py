@@ -23,8 +23,8 @@ from pathlib import Path
 from . import bounded
 from . import desktopini, fatdeleted, files, private, winpath
 from .blob import RemoteError, redact, scrub
-from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem, encryption_of,
-                   find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
+from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
+                   encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import build_index, open_index, other_kind, recorded_problems
 
@@ -320,7 +320,7 @@ def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
             why = "would be all there is of so small an image"
         else:
             listed = volumes(inner)
-            known = len(listed) > 1 or listed[0].fs_type or listed[0].tree or detect_encryption(listed[0].fh)
+            known = len(listed) > 1 or listed[0].fs_type or listed[0].tree or encryption_left(listed[0].fh)
             why = "open as a disk that holds nothing cdexp knows"
             if under.kind and listed[0].fs_type == under.kind:      # tables of zeros lead back to the disk itself
                 known, why = False, "lead back to the volume here"
@@ -2705,7 +2705,7 @@ def cmd_info(args):
     for vol in all_vols:
         where = f"@{vol.offset}" if vol.offset is not None else ""
         kind = vol.fs_type or "-"
-        encryption = detect_encryption(vol.fh) if not vol.fs_type else None
+        encryption = (detect_encryption if vol.tree else encryption_left)(vol.fh) if not vol.fs_type else None
         if not vol.fs_type and getattr(vol.fh, "cdexp_encrypted", None) in ("apfs", "zfs"):
             encryption = vol.fh.cdexp_encrypted   # encrypted inside the file system (FileVault, ZFS native)
         if not vol.fs_type and not encryption and vol.size > 2 << 30:
