@@ -1,0 +1,91 @@
+"""Read errors on Windows: the Windows error behind a failed read of a local image (blob.LocalDisk), which the C runtime
+maps to an errno and does not keep, so a damaged sector (ERROR_CRC, 23) read as access denied (EACCES)."""
+import errno
+import os
+
+import pytest
+
+from cdexp import blob
+
+
+def test_an_error_with_no_windows_number_is_left_as_it_was():
+    exc = OSError(errno.EIO, "I/O error")
+    assert blob._with_windows_error(exc, 0) is exc
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the C runtime's Windows error is Windows'")
+def test_a_failed_read_keeps_its_windows_number(tmp_path):
+    """A range locked by another handle fails to read with ERROR_LOCK_VIOLATION (33), which the C runtime maps to
+    EACCES, as it maps 19-36, ERROR_CRC (23) and ERROR_SECTOR_NOT_FOUND (27) among them: LocalDisk's error has 33 as
+    winerror, and the C runtime's own error is not chained to it."""
+    import ctypes
+    import ctypes.wintypes as wintypes
+    import msvcrt
+
+    path = tmp_path / "locked.bin"
+    path.write_bytes(b"x" * 8192)
+    with open(path, "rb") as holder:
+        overlapped = (ctypes.c_byte * 32)()
+        assert ctypes.WinDLL("kernel32").LockFileEx(wintypes.HANDLE(msvcrt.get_osfhandle(holder.fileno())), 3, 0,
+                                                      4096, 0, ctypes.byref(overlapped))
+        disk = blob.LocalDisk(str(path))
+        try:
+            for read in (lambda: disk.read(512), lambda: disk.readinto(bytearray(512)), disk.readall):
+                disk.seek(0)
+                with pytest.raises(PermissionError) as raised:
+                    read()
+                assert raised.value.winerror == 33 and raised.value.__context__ is None
+        finally:
+            disk.close()
+
+
+class _Windows(OSError):
+    """An OSError with a Windows number, on any system (OSError takes winerror only on Windows)."""
+
+    def __init__(self, winerror, number):
+        super().__init__(number, os.strerror(number) if number else "error")
+        self._winerror = winerror
+
+    @property
+    def winerror(self):
+        return self._winerror
+
+
+@pytest.mark.parametrize("winerror, number", [(23, errno.EACCES), (27, errno.EACCES), (483, errno.EINVAL),
+                                              (1117, errno.EINVAL)])
+def test_a_damaged_sector_is_damage_whatever_its_errno(winerror, number):
+    """ERROR_CRC, ERROR_SECTOR_NOT_FOUND, ERROR_DEVICE_HARDWARE_ERROR, ERROR_IO_DEVICE: damage, though Windows maps the
+    first two to EACCES, which alone means a source gone (a share's access lost)."""
+    from cdexp import unread
+
+    exc = _Windows(winerror, number)
+    assert unread.damage(exc) is exc and unread.unanswered(exc) is None
+    try:
+        raise ValueError("a parser's error") from exc
+    except ValueError as parsed:
+        assert unread.damage(parsed) is exc
+
+
+@pytest.mark.parametrize("winerror", [21, 55, 59, 64, 1167])
+def test_a_device_or_share_gone_is_a_source_gone(winerror):
+    from cdexp import unread
+
+    exc = _Windows(winerror, errno.EINVAL)
+    assert unread.unanswered(exc) is exc and unread.damage(exc) is None
+
+
+@pytest.mark.parametrize("winerror", [5, 33])
+def test_a_refused_read_is_neither_damage_nor_a_source_gone(winerror):
+    """Access denied, or a range locked by another process: the read was refused, and the user is to see that, not
+    have it passed over as damage or as a source that did not answer."""
+    from cdexp import unread
+
+    exc = _Windows(winerror, errno.EACCES)
+    assert unread.damage(exc) is None and unread.unanswered(exc) is None
+
+
+def test_eacces_with_no_windows_number_is_a_source_gone_as_before():
+    from cdexp import unread
+
+    exc = OSError(errno.EACCES, "Permission denied")
+    assert unread.unanswered(exc) is exc and unread.damage(exc) is None
