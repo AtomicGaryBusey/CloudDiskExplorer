@@ -31,6 +31,7 @@ ATTR_DIRECTORY = 0x10
 
 
 SECTOR = 512
+MAX_BAD_PLACES = 4096   # of one folder: a failing disk takes seconds over each
 PASSED_OVER = b"\x01" + bytes(31)       # an entry readers pass over: of an unused type, not in use
 KNOWN = {0x81, 0x82, 0x83, 0x85, 0xA0, 0xA1, 0xA2}     # primary entries in use: the specification's, TexFAT's, Windows CE's
 
@@ -46,6 +47,13 @@ def _names_file(deleted: bool, secondaries: list[bytes]) -> bool:
         return False
     kinds = [s[0] for s in secondaries[1:] if s[0] & 0x7F == NAME]
     return bool(kinds) and (deleted or all(kind == 0xC1 for kind in kinds))
+
+
+def gaps_said(gaps: list[tuple[int, int]]) -> str:
+    """What is said of a folder's places [(first byte, end)] that would end it, with entries after them."""
+    more = f" (and {len(gaps) - 1} more places)" if len(gaps) > 1 else ""
+    return (f"bytes {gaps[0][0]} to {gaps[0][1]} of it{more} are zeros or hold an end mark, and entries follow: what is "
+            f"after them is listed, though Windows stops there")
 
 
 class ExfatError(ValueError):
@@ -214,10 +222,15 @@ class ExFAT:
         clusters, why = self._folder_clusters(entry)
         if why:
             damage.append(why)
-        data, bad = bytearray(), []
+        data, bad, room = bytearray(), [], MAX_BAD_PLACES
         for cluster in clusters:
+            if room <= 0:
+                damage.append(f"it is read no further than byte {len(data)}: too many places of it cannot be read")
+                clusters = clusters[:len(data) // self.cluster_size]
+                break
             at = self.cluster_offset(cluster)
             piece, lost = around(self.fh, at, self.cluster_size)
+            room -= len(lost)
             bad += [(start - at + len(data), end - at + len(data)) for start, end in lost]
             data += piece
         for start, end in bad:
@@ -225,20 +238,22 @@ class ExFAT:
         if bad:
             damage.append(f"{sum(end - start for start, end in bad)} bytes at byte {bad[0][0]} of it cannot be read"
                           + (f" (and {len(bad) - 1} more places)" if len(bad) > 1 else ""))
-        at = 0
+        at, gaps = 0, []
         while at < len(data):
             if data[at]:
                 at += ENTRY
                 continue
             start = at - at % SECTOR
-            rest = bytes(data[start + SECTOR:])
-            after = start + SECTOR + (len(rest) - len(rest.lstrip(b"\0"))) // SECTOR * SECTOR
+            after = start + SECTOR
+            while after < len(data) and not any(data[after:after + SECTOR]):
+                after += SECTOR
             if any(data[start:start + SECTOR]) and not _broken(data[start:start + SECTOR]) or after >= len(data):
                 break
-            damage.append(f"bytes {at} to {after} of it are zeros or hold an end mark, and entries follow: what is "
-                          f"after them is listed, though Windows stops there")
+            gaps.append((at, after))
             data[at:after] = PASSED_OVER * ((after - at) // ENTRY)
             at = after
+        if gaps:
+            damage.append(gaps_said(gaps))
         return clusters, bytes(data)
 
     def has_bitmap(self) -> bool:

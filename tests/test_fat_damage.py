@@ -2,11 +2,13 @@
 file systems keep are read, a folder loses only what lies in the damage, and what was lost is said."""
 
 import gzip
+import io
 import struct
+from types import SimpleNamespace
 
 import pytest
 
-from cdexp import exfatcheck, fatcheck, files, index as indexmod
+from cdexp import exfat, exfatcheck, fatcheck, fatdeleted, files, index as indexmod
 from cdexp.blob import RemoteError
 from cdexp.disk import SubFile, volumes
 from cdexp.index import build_index
@@ -71,6 +73,12 @@ def _built(disk, folder):
 
 def _same(rows) -> list:
     return [tuple(row) for row in rows.values()]
+
+
+class Plain(io.BytesIO):
+    def __init__(self, data):
+        super().__init__(data)
+        self.size = len(data)
 
 
 HOW = ["unreadable", "zeros", "random"]
@@ -163,6 +171,36 @@ def test_a_damaged_sector_of_a_fat_folder_costs_what_lies_in_it(tmp_path, how):
         assert whole - set(rows) == gone
         assert "in part" in idx.unreadable()["/BIG"] and "/BIG" in said
         assert not idx.unreadable().keys() - {"/BIG"} or how == "random"
+
+
+def test_a_sector_of_the_fat_that_cannot_be_read_is_asked_for_once():
+    disk = _damaged(_fat32(), FAT1, "unreadable")
+    fs = next(v for v in volumes(disk) if v.fs_type).fs
+    list(fs.fat.chain(BIG[0]))
+    asked, raised = [], disk.error
+    disk.error = lambda at: asked.append(at) or raised(at)
+    assert list(fs.fat.chain(BIG[0])) == BIG and [fs.fat.get(n) for n in range(90, 100)] == [0] * 10
+    assert not asked
+
+
+@pytest.mark.parametrize("kind", ["fat", "exfat"])
+def test_a_folder_of_many_holes_is_read_in_one_pass(kind):
+    """Crafted: every other sector of zeros. Each hole had the rest of the folder copied, and a line said of it."""
+    sectors = 32768                                         # 16 MiB
+    entry = _entry(b"F", 0x20, 0) if kind == "fat" else exfat.PASSED_OVER
+    data = (entry * 16 + bytes(512)) * (sectors // 2) + entry * 16
+    if kind == "fat":
+        found, said = fatdeleted.folder_bytes(Plain(data), True)
+    else:
+        said, boot = [], _image("exfat")
+        fs = exfat.ExFAT(Plain(bytes(boot)))
+        size = -(-len(data) // fs.cluster_size)
+        fs.fh = Plain(bytes(fs.heap) + data.ljust(size * fs.cluster_size, b"\0"))
+        folder = SimpleNamespace(first_cluster=2, contiguous=True, allocated=True, size=size * fs.cluster_size)
+        fs.clusters = lambda entry: list(range(2, 2 + size))
+        found = fs._folder_bytes(folder, said)[1]
+    assert found[512] and found[len(data) - 1024 + 512 - 32] and len(said) == 1
+    assert f"(and {sectors // 2 - 1} more places)" in said[0]
 
 
 def test_a_folder_that_ends_is_not_called_damaged(tmp_path):

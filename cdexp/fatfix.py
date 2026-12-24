@@ -28,7 +28,7 @@ from dissect.util.stream import RangeStream
 
 from . import seeking
 from .damaged import around, exact
-from .unread import damage
+from .unread import SECTOR, damage
 
 _patched = False
 
@@ -57,6 +57,8 @@ class FatTable:
 
     def __init__(self, first, second, used: set):
         self.first, self.second, self.used, self.pos, self.size = first, second, used, 0, first.size
+        self.bad: set[int] = set()      # sectors known not to be readable: entries are read one by one, and a failing
+                                        # disk takes seconds to say so
 
     def tell(self) -> int:
         return self.pos
@@ -68,13 +70,17 @@ class FatTable:
     def read(self, n: int = -1) -> bytes:
         at = self.pos
         n = max(0, self.size - at) if n is None or n < 0 else n
-        try:
-            self.first.seek(at)
-            data = self.first.read(n)
-        except OSError as exc:
-            if damage(exc) is None:
-                raise
-            data = self._around(at, n)
+        if self.bad and at // SECTOR in self.bad and (at + n - 1) // SECTOR == at // SECTOR:
+            data = exact(self.second, at, n)
+            self.used.add(("byte", at))
+        else:
+            try:
+                self.first.seek(at)
+                data = self.first.read(n)
+            except OSError as exc:
+                if damage(exc) is None:
+                    raise
+                data = self._around(at, n)
         self.pos = at + len(data)
         return data
 
@@ -85,6 +91,7 @@ class FatTable:
             if self.second is None:
                 exact(self.first, start, end - start)       # the error, for the caller
                 raise OSError(errno.EIO, "a sector of the FAT cannot be read")
+            self.bad.update(range(start // SECTOR, (end - 1) // SECTOR + 1))
             out[start - at:end - at] = exact(self.second, start, end - start)
             self.used.add(("byte", start))
         return bytes(out)

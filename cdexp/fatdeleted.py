@@ -30,6 +30,7 @@ from datetime import datetime
 
 from . import bounded
 from .damaged import around
+from .exfat import gaps_said
 from .unread import damage
 
 DELETED = 0xE5
@@ -117,17 +118,18 @@ def folder_bytes(stream, is_root: bool) -> tuple[bytes, list[str]]:
                     + (f" (and {len(bad) - 1} more places)" if len(bad) > 1 else ""))
     if len(data) >= 64 and not is_root and not (bad and bad[0][0] == 0) and data[:11] != b".          ":
         said.append('it does not begin with the "." entry every folder has')
-    at = broken = 0
+    at, broken, gaps = 0, 0, []
     while at < len(data) and (data[at] or _resumes(data, at, bool(broken))):
         if not data[at]:
             after = _resumes(data, at, bool(broken))
-            said.append(f"bytes {at} to {after} of it are zeros or hold an end mark, and entries follow: what is after "
-                        f"them is listed, though Windows stops there")
+            gaps.append((at, after))
             data[at:after] = NO_ENTRY * ((after - at) // 32)
             at = after
             continue
         broken += _broken(data[at:at + 32])
         at += 32
+    if gaps:
+        said.append(gaps_said(gaps))
     if broken:
         said.append(f"{broken} of its 32-byte entries hold what no entry does: what was there is lost, and names listed "
                     f"from them are not to be trusted")
