@@ -104,6 +104,20 @@ for kind in ("original", "alternate"):
     md_case(f"small-raid0-{kind}", 0, 4, f"--chunk=16 --layout={kind}", sizes=[3.1, 3.4, 3.4, 4.2])
 
 
+@case("md-ddf-two-arrays")
+def _(g):
+    """Two arrays in one DDF container: the second begins where the first ends on every disk. Without mdmon in the VM
+    they stay read-only, so what they hold was on the disks before."""
+    disks = g.disks(48, 48, 56)
+    for disk, tag in zip(disks, "ABC", strict=True):
+        g.fill(disk, tag)
+    g.md(disks, "container", "", dev="/dev/md/ddf", meta="ddf")
+    for name, level, extra in (("first", 5, "--chunk=64 --size=4096"), ("second", 0, "--chunk=64")):
+        g.sh(f"yes | mdadm --create /dev/md/{name} --run --level={level} --raid-devices=3 {extra} /dev/md/ddf")
+        g.volume(name, f"/dev/md/{name}", layer="md")
+    g.info["may_miss"] = 0
+
+
 def md_stale(name, level, n, extra, victims, come_back=False, meta="1.2"):
     """Members failed one after another, with writes after each: their superblocks and data are old."""
     def run(g):

@@ -3,8 +3,11 @@ What Linux 6.8 does with each was asked in a VM (tests/linuxvm/voldamage.py). Th
 changed here."""
 
 import errno
+import gzip
 import io
 import struct
+import zlib
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -201,3 +204,70 @@ def test_a_share_that_does_not_respond_is_not_read_as_no_member(asked):
 
     with pytest.raises(OSError, match="Stale"):
         asked(Gone(bytes(1 << 20)))
+
+
+# ---------------------------------------------------------------- DDF
+
+def ddf_members(folder, change=None) -> list[str]:
+    """test_mdraid.py's RAID5 in a DDF container, each disk's bytes given to `change` first."""
+    paths = []
+    for n in range(3):
+        with gzip.open(Path(__file__).parent / "fixtures" / "md" / f"ddf-raid5-{n}.img.gz") as f:
+            data = bytearray(f.read())
+        if change:
+            change(n, data)
+        paths.append(str(folder / f"ddf-{n}.img"))
+        Path(paths[-1]).write_bytes(data)
+    return paths
+
+
+def ddf_configurations(data: bytearray):
+    """(place, length, how many disks a record has room for) of each configuration record of a DDF member."""
+    from dissect.volume.ddf.ddf import DDFPhysicalDisk
+
+    disk = DDFPhysicalDisk(io.BytesIO(data))
+    anchor, at = disk.anchor, disk.primary_header_offset
+    each = anchor.Configuration_Record_Length * 512
+    for n in range(anchor.Configuration_Records_Section_Length // anchor.Configuration_Record_Length):
+        place = at + anchor.Configuration_Records_Section * 512 + n * each
+        if data[place:place + 4] == b"\xee" * 4:
+            yield place, each, anchor.Max_Primary_Element_Entries
+
+
+def test_an_array_that_does_not_begin_at_a_ddf_disks_start_is_read_from_its_place(env):
+    """The second array of a container begins where the first ends. dissect takes the block it begins at for a byte:
+    all of a RAID0 behind a RAID5 was wrong (the VM's md-ddf-two-arrays)."""
+    plain = opened(md(ddf_members(env)))
+    assert "checksum" not in plain[1]
+
+    def moved(n, data):
+        size = 65536 * 512
+        data[8192:8192 + size] = data[:size]
+        data[:8192] = b"\xaa" * 8192
+        for place, each, room in list(ddf_configurations(data)):
+            for k in range(3):
+                struct.pack_into(">Q", data, place + 512 + 4 * room + 8 * k, 16)
+            data[place + 4:place + 8] = b"\xff" * 4
+            struct.pack_into(">I", data, place + 4, zlib.crc32(data[place:place + each], 0xFFFFFFFF) ^ 0xFFFFFFFF)
+    paths = ddf_members(env, moved)
+    assert opened(md(paths)) == plain
+    assert opened(md(paths[1:]))[0] == plain[0]
+
+
+def test_ddf_metadata_that_does_not_match_its_checksum_is_said(env):
+    def forged(n, data):
+        if n == 1:
+            place, *_ = next(ddf_configurations(data))
+            data[place + 40] ^= 1                                   # of the timestamp
+    assert "disk 2: its DDF metadata does not match its checksum (configuration)" in opened(md(ddf_members(env, forged)))[1]
+
+
+def test_a_ddf_array_whose_parity_was_never_made_says_so_when_a_disk_is_missing(env):
+    vd = SimpleNamespace(level=5, num_disks=3,
+                         vdcr=SimpleNamespace(header=SimpleNamespace(Block_Count=8)),
+                         vdr=SimpleNamespace(init_state=0, state=0))
+    for state, step, wanted in ((0, 0, True), (2, 0, False), (2, 8, True)):
+        vd.vdr.init_state, vd.vdr.state, said = state, step, []
+        vd.disk_map = {0: (0, SimpleNamespace(fh=None, block_size=512))}
+        mdraid._ddf_places(vd, said)
+        assert bool(said) == wanted

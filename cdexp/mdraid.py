@@ -849,6 +849,49 @@ def assemble(disks: list):
     return vd, said
 
 
+def _ddf_sums(pd) -> str | None:
+    """The parts of a DDF member's metadata that do not match their CRC-32 (each at its byte 4, counted as if it
+    were all ones), or None. mdadm starts from 0 and does not invert; the usual CRC-32 is taken for right too, as
+    controllers' own were not at hand. The array is read all the same, and this said."""
+    unit, anchor, start = pd.sector_size, pd.anchor, pd.primary_header_offset
+    size = pd.fh.seek(0, io.SEEK_END)
+    parts = [("anchor header", size - unit, unit), ("primary header", start, unit)]
+    for name, field in (("controller data", "Controller_Data"), ("list of physical disks", "Physical_Disk_Records"),
+                        ("list of virtual disks", "Virtual_Disk_Records"), ("disk data", "Physical_Disk_Data")):
+        at, length = getattr(anchor, f"{field}_Section"), getattr(anchor, f"{field}_Section_Length")
+        if at != 0xFFFFFFFF:
+            parts.append((name, start + at * unit, min(length * unit, 1 << 20)))
+    each = anchor.Configuration_Record_Length * unit
+    records = anchor.Configuration_Records_Section_Length // max(1, anchor.Configuration_Record_Length)
+    for n in range(min(records, 1024, (16 << 20) // max(1, each))):
+        parts.append(("configuration", start + anchor.Configuration_Records_Section * unit + n * each, each))
+    wrong = []
+    for name, at, length in parts:
+        pd.fh.seek(at)
+        data = pd.fh.read(length)
+        if len(data) < 8 or name == "configuration" and data[:4] != b"\xee\xee\xee\xee":   # an unused place
+            continue
+        whole = data[:4] + b"\xff" * 4 + data[8:]
+        if struct.unpack_from(">I", data, 4)[0] not in (zlib.crc32(whole, 0xFFFFFFFF) ^ 0xFFFFFFFF, zlib.crc32(whole)):
+            wrong.append(name)
+    return f"its DDF metadata does not match its checksum ({', '.join(dict.fromkeys(wrong))}): what it says may be " \
+           "wrong" if wrong else None
+
+
+def _ddf_places(vd, said: list[str]) -> None:
+    """Makes the disk map say where on each disk the array's data is: from the block its configuration names, as many
+    as it uses of each. dissect takes that block's number for a byte, so every array of a container but the one that
+    begins at 0 was read from the wrong place (found 2026-12-23 by comparing with Linux)."""
+    from dissect.volume.raid.raid import PhysicalDisk
+
+    used = vd.vdcr.header.Block_Count
+    if vd.level in (4, 5, 6) and len(vd.disk_map) < vd.num_disks and (vd.vdr.init_state & 3 != 2 or vd.vdr.state & 8):
+        said.append("its parity had not been made, or was not in step, for the whole array (DDF's own state of it) and "
+                    "a member is missing: what is rebuilt from parity can be wrong")
+    vd.disk_map = {role: (0, PhysicalDisk(pd.fh, start * pd.block_size, used * pd.block_size))
+                   for role, (start, pd) in vd.disk_map.items()}
+
+
 def _possible(vd) -> None:
     """Raises for a geometry md itself would not run, before anything divides by it."""
     if vd.level in (0, 4, 5, 6, 10) and (vd.stripe_size <= 0 or vd.stripe_size % 512):
@@ -1000,7 +1043,9 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         if ddf:
             from dissect.volume.ddf.ddf import DDF
 
-            md = DDF([fh for _, fh, _ in member_fhs])
+            md = DDF([WholeReads(fh, f"the image of disk {given}") for _, fh, given in member_fhs])
+            said += [f"{pd.fh.what.removeprefix('the image of ')}: {what}" for cfg in md.configurations
+                     for pd in cfg.physical_disks if (what := _ddf_sums(pd))]
             arrays = [(len(cfg.physical_disks), vd) for cfg in md.configurations for vd in cfg.virtual_disks]
         else:
             sets: dict = {}
@@ -1035,7 +1080,9 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         raise MdError(f"the members hold {len(arrays)} arrays ({names}); choose one with md:...#NAME")
     present, vd = arrays[0]
     try:
-        if not ddf:
+        if ddf:
+            _ddf_places(vd, said)
+        else:
             vd, more = assemble(present)
             said += [*(alone(present[0]) if vd.level == 1 and len(present) == 1 else ()), *more]
             present = len(vd.disk_map)
