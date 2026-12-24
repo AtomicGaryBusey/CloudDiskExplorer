@@ -3881,7 +3881,23 @@ cdexp sqlite [-v LABEL] [--table NAME]... [--state live|older copy|deleted]... [
 One row per record: `file`, `table`, `rowid`, `state` (`live`: in the newest copy of a page a table reaches;
 `older copy`: an earlier version of its page, in the `-wal`; `deleted`: carved from a page's free space, or in a page
 no table reaches any more), `where` (the page or the `-wal` frame), `values` (a JSON object, blobs in hex) and
-`note` (a value cut where its page ends: overflow pages are not followed).
+`note` (a value cut where its page ends: overflow pages are not followed, but for a row whose list of column types goes on
+there, which is read whole). Every row in use is given, also one that is like another in all but its `rowid`; of a row's
+copies with the same rowid and values one is given, the one in use first. A row in use that cannot be read is
+counted in a note, with its table and rowid. An older or deleted record of five columns that reads as one of
+SQLite's own list of tables says so in its note.
+
+A database's header can say that some bytes at the end of every page are kept for an extension (Apple's SQLite keeps 12).
+They are not left out, as the header is easily edited: they are searched with the rest of the page, and a row that lies in
+them, live or deleted, says so in its note. The number only tells how a long row is divided between its page and its
+overflow pages, as it does for SQLite; where that leads to no page and the whole page's size does, the latter is used. A
+note gives the number, and on how many pages in use those bytes are not zeros.
+
+Nor does the list of tables, or a page's first byte, keep a row from you. A note says where a page is in the b-trees of
+more than one table, or by its first byte holds no rows though it does. Rows there, and rows on a page of the list of
+tables itself, are given to the table whose columns they fit, and their `note` says that the table is a guess. On a page whose
+first byte is wrong they are given as `deleted`. Rows are not looked for in the free space of an index's pages, or of
+those that only lead to others.
 
 The rows of a `WITHOUT ROWID` table are read from its index: those in use, and older copies in the `-wal`, each noted as
 perhaps another table's. They have no `rowid`. Its deleted rows are looked for in the free space of its own pages, and
