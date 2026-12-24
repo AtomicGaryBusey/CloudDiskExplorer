@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import bulkhash
 from .. import ops as _ops
 
 from .. import cli
@@ -1206,9 +1207,7 @@ def _pieces_reader(fs, pieces, size: int):
 
 def _hash_deleted(chunks, data: str, in_blocks: bool) -> tuple[str, str]:
     """(SHA-256 of a deleted file's bytes, `data` with ONLY_ZEROS before it where blocks were read and all is zeros)."""
-    import hashlib
-
-    sha, zeros = hashlib.sha256(), Zeros()
+    sha, zeros = bulkhash.sha256(), Zeros()
     for chunk in chunks:
         sha.update(chunk)
         zeros.take(chunk)
@@ -2406,7 +2405,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                     else:
                         target = extdeleted.name_text(held)
                 if hashing and not taken:       # else the bytes there are another file's now, or partly
-                    sha = hashlib.sha256()
+                    sha = bulkhash.sha256()
                     zeros = True
                     for chunk in pieces():
                         sha.update(chunk)

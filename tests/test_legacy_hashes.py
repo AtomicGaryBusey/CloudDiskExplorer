@@ -7,14 +7,15 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent / "cdexp"
-CALL = re.compile(r"hashlib\.(?:md5|sha1)\(|hashlib\.new\(")
+CALL = re.compile(r"(?:hashlib|bulkhash)\.(?:md5|sha1|new)\(")
 # a format's key derivation or its key check: the format chose the algorithm (WinZip and PKWARE archives, Apple
 # disk images' key check, AD1's password hash), and a FIPS host refuses it, as it should
 # (LUKS: the header's checksum, SHA-256 or SHA-512 alone, and the digest size of the hash a key slot names)
 FORMAT_CRYPTO = {("archive/crypto.py", 4), ("applecrypt.py", 1), ("ad1.py", 1), ("luksfix.py", 2)}
 # hashlib.new("sha512_256") (ZFS), and a timestamp token's digest, whose name only tsp.DIGESTS gives (SHA-2 alone):
 # not MD5 or SHA-1
-OTHER = {("zfs/blkptr.py", 1), ("tsp.py", 2)}     # tsp.py: the token's digest and its ESS v2 hash, SHA-2 both
+# bulkhash.new() hands its caller's usedforsecurity on, and its callers are looked at here
+OTHER = {("zfs/blkptr.py", 1), ("bulkhash.py", 1), ("tsp.py", 2)}     # tsp.py: the token's digest and its ESS v2 hash, SHA-2 both
 
 
 def test_every_md5_and_sha1_that_identifies_data_says_it_is_not_for_security():

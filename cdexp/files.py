@@ -13,6 +13,7 @@ import struct
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
+from . import bulkhash
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
 from .winpath import LONG_PATH, _extended, io_path, sqlite_path, sqlite_uri  # noqa: F401 (re-exported)
@@ -1216,7 +1217,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     The free space where `out` is written is checked every SPACE_CHECK bytes written: a copy that would leave less than
     FREE_RESERVE stops with ENOSPC (callers delete the partial copy). A file that expands to far more than it seemed
     (a decompression bomb inside an archive) cannot fill the disk this way; sparse runs written as holes don't count."""
-    md5, sha1, sha256, sha384 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False), hashlib.sha256(), hashlib.sha384()
+    md5, sha1, sha256, sha384 = bulkhash.md5(usedforsecurity=False), bulkhash.sha1(usedforsecurity=False), bulkhash.sha256(), bulkhash.sha384()
     total = 0
     holes = _seekable(out)
     marked = False        # the output is marked sparse at its first hole only: a file with none stays ordinary

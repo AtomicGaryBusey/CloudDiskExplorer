@@ -1355,8 +1355,10 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   Installer takes it and that signing keeps it so, and add a test that the account's name is not in the package.
 - [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** Try install, upgrade and removal on a throwaway
   machine (the owner's choice of which); build the x64 one; the licence texts of uv's launchers and yara-x.
-- [ ] **How the Windows ARM64 package hashes and derives keys (the owner's decision).** SHA-256 with its Python does 122 MB/s,
-  against 413 with python.org's and 1,838 with Windows' own CNG; PBKDF2 is slow too. Options: docs/strategy/packaged-builds.md.
+- [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.
+- [ ] **PBKDF2 through Windows' CNG on ARM64.** Tried 2026-12-24 and left out, for the little it saves: 300,000 rounds of SHA-256 in 0.42 s
+  with uv's Python and 0.06 s through CNG (python.org's 0.11 s); with SHA-1 and SHA-512 1.7 times as fast. Worth it if a volume with
+  many millions of rounds, or many passwords to try, turns up.
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Done 2026-12-21: the unsigned macOS `.pkg` (tools/package.py, arm64; Intel Macs decided against, platforms.md), the

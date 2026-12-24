@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .. import bulkhash
 from .. import ops as _ops
 from .. import bounded
 from .. import cli
@@ -955,7 +956,6 @@ def run_dedup(session, opts, log) -> Result:
     runs ("deleted" when Windows' delete log lists it, "unused" otherwise): it is rebuilt from its chunks (each
     checked against its digest), and with --extract written out."""
     import contextlib
-    import hashlib
     from collections import defaultdict
 
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
@@ -1000,7 +1000,7 @@ def run_dedup(session, opts, log) -> Result:
         if opts.max_size and stored.size > opts.max_size:
             # A stream map can name one chunk over and over: a few MB of evidence could describe terabytes.
             return None, f"{stored.size} bytes, over the --max-size limit of {opts.max_size}"
-        sha = hashlib.sha256()
+        sha = bulkhash.sha256()
         try:
             with private.create(target) if target is not None else contextlib.nullcontext() as out:
                 fh = store.open_stream(stored)
@@ -1073,7 +1073,6 @@ def _refs_index_slack(session, opts, log) -> Result:
     """index-slack on ReFS: deleted, renamed and moved entries from node slack, and with --old-pages from old copies
     of directory tables anywhere on the volume (cdexp/refs/history.py). --extract writes recovered deleted files."""
     import contextlib
-    import hashlib
     import struct
 
     from ..refs import RefsVolume
@@ -1104,7 +1103,7 @@ def _refs_index_slack(session, opts, log) -> Result:
     def recover(hit, target):
         """Hash the recovered data in chunks, writing it to target if given ("xb": never over an existing file or
         through a symlink). (sha256, size), or (None, None) if its clusters cannot be read."""
-        sha, size = hashlib.sha256(), 0
+        sha, size = bulkhash.sha256(), 0
         try:
             with private.create(target) if target is not None else contextlib.nullcontext() as out:
                 for chunk in chunks(fs, hit):

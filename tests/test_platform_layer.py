@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent / "cdexp"
 ALLOWED = {
     "winpath.py": "long paths: Windows' extended-length form",
     "private.py": "private files: access lists on Windows, file modes elsewhere",
+    "bulkhash.py": "the hashes of much data: Windows' own (CNG) on Windows ARM64, where Python's OpenSSL is slower",
     "sparse.py": "holes in written files: FSCTL_SET_SPARSE on NTFS, F_PUNCHHOLE on APFS",
     "case.py": "the examination record's lock: msvcrt on Windows, flock elsewhere",
     "proclock.py": "a lock held for a process's life (a session cache's): msvcrt on Windows, flock elsewhere",

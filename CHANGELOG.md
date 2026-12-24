@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Windows ARM64: the hashes of disks and files are Windows' own where that is faster (2026-12-24)
+
+- **Changed, no digest changes:** on Windows ARM64 the hashes of whole disks, files, exports and manifests are computed by
+  Windows (CNG) where that is at least 1.5 times as fast as the Python cdexp runs on: SHA-256 with python.org's Python (1,891 MB/s
+  against 426), all five with uv's, which the package carries. `cp` of a 300 MiB file, which takes four hashes of it: 9.3 s
+  before and 3.4 s now with uv's Python, 3.9 s and 3.4 s with python.org's.
+- **If Windows gives an error:** before a hash begins, Python's is used, and `cdexp doctor` says so. In the middle of one, the
+  command says it, and no hash is given.
+- **New:** `CDEXP_HASHLIB=1` uses Python's own for all of them, to repeat a result both ways. `cdexp doctor` says which is used.
+- Every other platform hashes as before.
+
 ### VHDX: a crafted log cannot keep a reader busy (2026-12-24)
 
 - **Fixed:** opening a VHDX with a crafted log to replay could take hours: each of its entries could claim the whole log, and each
