@@ -804,7 +804,7 @@ def test_remote_and_inner_disks_refuse_negative_positions():
     from cdexp.blob import RemoteDisk
     from cdexp.inner import InnerDisk
 
-    remote = object.__new__(RemoteDisk)          # the file-object half only: no network
+    remote = RemoteDisk.__new__(RemoteDisk)      # the file-object half only: no network (3.11 refuses object.__new__)
     remote._pos, remote.size, remote.store, remote.audit = 0, 4096, None, None
     inner = InnerDisk(io.BytesIO(b"x" * 4096), 4096, None, None, [], 1, "/a.vhd", "a.vhd")
     for stream in (remote, inner):
