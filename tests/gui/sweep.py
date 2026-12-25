@@ -2758,7 +2758,11 @@ class Sweep:
                               ("**/api/gcp/projects", {"projects": [{"id": "test-project", "name": None, "number": None}],
                                                        "default": "test-project"}),
                               ("**/api/gcp/resources?*", {"project": "test-project", "resources": gcp}),
-                              ("**/api/gcp/leftovers?*", [])):
+                              ("**/api/gcp/leftovers?*", [
+                                  {"name": "cdexp-made-here", "zone": "us-central1-a", "sizeGb": 10, "created": None,
+                                   "made_here": True, "why": None},
+                                  {"name": "labelled-by-others", "zone": "us-central1-a", "sizeGb": 20, "created": None,
+                                   "made_here": False, "why": "this computer has no record of making it"}])):
             page.route(pattern, answer(body))
         # what a listing says about a key: the kind named, and the warning shown in its row and described on Open
         aws[0].update(encrypted=True, warning="encrypted at rest with KMS key test-key: EBS decrypts it as it is read")
@@ -2783,6 +2787,11 @@ class Sweep:
                 shown = row.locator(".warn").all_inner_texts()
                 self.record("cloud_search", f"{panel}: {r['name']}'s warning is in its row and described on Open",
                             said == want and shown == ([want] if want else []), f"{said!r} {shown}")
+            if panel == "Google Cloud":     # a disk only labelled as cdexp's is named, and said not to be deleted
+                said = nav.inner_text()
+                self.record("cloud_search", "Google Cloud: a leftover disk this computer did not make says it is not deleted",
+                            "labelled-by-others · us-central1-a · 20 GB · not deleted here: this computer has no record "
+                            "of making it" in said and "cdexp-made-here · us-central1-a · 10 GB\n" in said, said[:600])
             self.shot(page, f"cloud-keys-{panel.lower().replace(' ', '-')}")
         for panel, typed, left, total in (("AWS", "SERVER", ["web-server-backup (snap-0aaa1111)"], 3),
                                           ("AWS", "0bbb", ["db-data (vol-0bbb2222)"], 3),

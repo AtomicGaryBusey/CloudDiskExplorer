@@ -374,7 +374,7 @@ def warnings(data: dict) -> list[str]:
                    f"no case open): their copies were not checked and are not certified")
     if c["unaccounted"]:
         out.append(f"{c['unaccounted']} more manifest row(s) are listed than the exports in this record added (made before "
-                   f"the case was opened, or by something else): which ones is not known, so this record does not show "
+                   f"the case was opened, by an older cdexp, or by something else): which ones is not known, so this record does not show "
                    f"where those copies come from")
     if c["not_read"]:
         out.append(f"{c['not_read']} manifest(s) could not be read in full, so their copies may include others that are "
@@ -424,9 +424,12 @@ def draft(directory: Path) -> dict:
                for e, x in listed]
     # Rows put in before a recorded export are in what it hashed: told by how many rows the exports here say they added
     added = Counter()
-    for _, x in listed:
-        rows = x.get("rows_added")
-        added[str(_manifest_path(x, directory))] += rows if isinstance(rows, int) and not isinstance(rows, bool) else 0
+    for (_, x), checked in zip(listed, exports):
+        # only of an export shown to be in the manifest there now: one of a manifest since replaced, or one recorded
+        # with no size and changed since, accounts for no row of it (the commit security review)
+        rows, shown = x.get("rows_added"), checked["manifest_unchanged"] or _hashed(x) and not checked.get("untied")
+        if shown and isinstance(rows, int) and not isinstance(rows, bool) and rows > 0:
+            added[checked["manifest"]] += rows
     for x in exports:
         tied = not x.get("untied") and Path(x["manifest"]) in hashed
         x["rows_unaccounted"] = max(0, x["rows_total"] - added[x["manifest"]]) if tied else 0

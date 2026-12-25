@@ -225,6 +225,26 @@ def test_rows_put_in_before_a_recorded_export_are_said(server, env, disk):  # no
     assert "**2 more than the exports in this record added" in casereport.markdown(data)
 
 
+def test_an_export_whose_manifest_was_replaced_accounts_for_no_row_of_the_new_one(server, env, disk):  # noqa: F811
+    label, rows = disk
+    out = env / "out"
+    out.mkdir()
+    case.open_case(cli.CONFIG, env / "case", "n", "auth")
+    _export(server, label, rows, out)
+    _ended(env / "case", "export")
+    manifest = out / "cdexp-manifest.csv"
+    head, *lines = manifest.read_bytes().splitlines(keepends=True)
+    manifest.write_bytes(head + b"".join(reversed(lines)))          # as many rows as were recorded, and not those
+    _export(server, label, rows, out)
+    for _ in range(600):
+        data = casereport.draft(env / "case")
+        if len(data["exports"]) == 2:
+            break
+        time.sleep(0.05)
+    assert [bool(x.get("untied")) for x in data["exports"]] == [True, False]
+    assert data["copies"]["unaccounted"] == 2
+
+
 def test_a_manifest_that_could_not_be_hashed_ties_no_file_to_its_export(server, env, disk, monkeypatch):  # noqa: F811
     label, rows = disk
     out = env / "out"
