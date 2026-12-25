@@ -400,7 +400,8 @@ def test_the_disks_encryption_is_not_none_when_its_volumes_were_not_given(reads,
 def test_a_deleted_xfs_files_blocks_are_not_reused_because_the_free_space_was_not_given(reads, image, capsys, command, name):
     """Nor is the inode another file's now, or a folder's number another folder's: both are compared with the volume."""
     seen = set()
-    for rows, _, err in differing(reads, capsys, command, image(name), most=100):
+    # of xfs-deleted's 1,018 reads only 8, one after another, are of the free space: one in ten, tried, could miss them all
+    for rows, _, err in differing(reads, capsys, command, image(name), most=200):
         for row in rows:
             unread_ones = {key for key, value in row.items() if UNREAD in (value or "")}
             assert unread_ones or "its blocks not read ([" in err or f"{UNREAD}, so the deleted names" in err or \
