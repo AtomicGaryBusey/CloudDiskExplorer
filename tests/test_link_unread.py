@@ -4,6 +4,7 @@ then its error comes out; damage leaves the entry with a note, in the index's `p
 
 import json
 import lzma
+import re
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,37 @@ def test_a_damaged_target_is_said(build, image, link):
     assert state.entry_json(row, fs_type)["entry_note"] == note
     assert "entry_note" not in state.entry_json(short, fs_type)
     ix.db.close()
+
+
+@pytest.mark.parametrize("image, link", IMAGES)
+def test_a_target_of_only_zeros_is_none(build, monkeypatch, image, link):
+    """A volume cut off before Linux wrote the target's block: the index gave as many NULs as the link is long."""
+    zeroed = []
+
+    class Zeros(_Disk):
+        def read(self, n=-1):
+            data = super(_Disk, self).read(n)
+            if b"target " * 5 in data:              # XFS: a target in several blocks, begun anywhere in the word
+                zeroed.append(1)
+                data = re.sub(rb"[targe ]{35,}", lambda m: bytes(len(m[0])), data)
+            return data
+    monkeypatch.setitem(globals(), "_Disk", Zeros)
+    ix = build(image)
+    row = ix.lookup(link)
+    assert zeroed and row["kind"] == "symlink" and row["size"] == int(link.rsplit("/", 1)[1])
+    assert row["link"] is None
+    assert json.loads(row["ntfs"])["recovery_note"] == "its link target could not be read (its block holds only zeros)"
+    ix.db.close()
+
+
+def test_a_short_target_of_only_zeros_is_none():
+    class Link:
+        size, link, inum = 5, "\0" * 5, 12
+
+    facts = index._Facts(Link(), lambda child: "symlink", None, False)
+    assert facts.link is None and str(facts.link_error) == "its inode holds only zeros"
+    Link.link = "\0a\0"                                         # not only zeros: as it is
+    assert index._Facts(Link(), lambda child: "symlink", None, False).link == "\0a\0"
 
 
 @pytest.mark.parametrize("image, link", IMAGES)

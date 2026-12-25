@@ -200,7 +200,9 @@ def compare_entry(session, report, entry, row, path, strict=True):
             report.add(f"SILENT {name}", path, f"{ours}, Linux {theirs} (off by {(ours - theirs) / SECOND:.9f} s)")
     if kind == "symlink":
         want = bytes.fromhex(entry["link"])
-        if row["link"] is None:
+        if row["link"] is None and not want and "holds only zeros" in (row["ntfs"] or ""):
+            report.live["links whose target is only zeros, said"] += 1
+        elif row["link"] is None:
             report.add("SILENT no link target", path, f"Linux {want[:80]!r}")
         elif row["link"] not in (shown(want, session.volume.fs_type), want.decode("utf-8", "surrogateescape"),
                                  shown(want, "")):      # "": as the index spells bytes that are not UTF-8 itself
@@ -272,6 +274,9 @@ def compare_live(session, report, entries, top="", strict=True):
         if not top or row["path"] == top or row["path"].startswith(top + "/"):
             rows[row["path"][len(top):] or "/"].append(row)
     unread = {p[len(top):] or "/" for p in session.index.unreadable()}
+    # a folder under two names: said, its files are listed under one of them
+    said = " ".join(json.loads(session.index.meta().get("problems") or "[]"))
+    unread |= {p[len(top):] for p in re.findall(r"[(;] ?(/.*?) is also /", said)}
     for entry in entries:
         path = shown_path(entry["path"], fs_type)
         found = rows.get(path)
@@ -281,7 +286,7 @@ def compare_live(session, report, entries, top="", strict=True):
         if not found:
             above = any(path == u or path.startswith(u.rstrip("/") + "/") for u in unread)
             if "error" not in entry:
-                report.add("LOUD not listed (its folder is said not to be read)" if above else "SILENT not listed",
+                report.add("LOUD not listed (its folder is said not to be read, or to have two names)" if above else "SILENT not listed",
                            path, entry.get("mode") and oct(entry["mode"]))
             continue
         row = found[0]
