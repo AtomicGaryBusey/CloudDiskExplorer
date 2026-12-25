@@ -203,6 +203,34 @@ def test_a_physical_volume_on_a_mirror_with_its_superblock_at_the_end(tmp_path):
         disk.close()
 
 
+@pytest.mark.parametrize("level", [1, 5])
+@pytest.mark.parametrize("behind", [True, False])
+def test_whose_the_partition_table_of_a_member_is(tmp_path, level, behind):
+    """Metadata 1.2 puts the array behind the disk's first sectors: the table there was called the array's (the
+    Daybreak review, 2026-12-25)."""
+    table = bytearray(512)
+    table[446:462] = struct.pack("<B3sB3sII", 0, b"\0\2\0", 0x83, b"\0\0\0", 4096, 2048)
+    table[510:] = b"\x55\xaa"
+    data = bytearray(raid1(bytes(4 << 20)))
+    sb = bytearray(data[4096:8192])
+    struct.pack_into("<I", sb, 72, level)
+    if not behind:                      # 1.0: the array from the disk's first byte, its superblock at the end
+        data = bytearray(4 << 20) + bytes(8192)
+        struct.pack_into("<QQQ", sb, 128, 0, 8192, 8192)
+    struct.pack_into("<I", sb, 216, 0)
+    struct.pack_into("<I", sb, 216, _sum(bytes(sb[:256 + 16]), 1))
+    at = 4096 if behind else 4 << 20
+    data[at:at + 4096] = sb
+    data[:512] = table
+    path = tmp_path / "member"
+    path.write_bytes(data)
+    disk = cli.open_any(str(path))
+    said = volumes(disk)[0].description
+    disk.close()
+    assert ("the array begins at byte 1048576 of the disk, so the table is not the array's" in said) is behind
+    assert ("the table is most likely the array's" in said) is not behind
+
+
 def test_the_only_volume_that_opens_is_chosen_and_the_others_named(tmp_path):
     path = tmp_path / "disk"
     path.write_bytes(retyped(pv({"root": b"r" * 65536, "home": b"h" * 65536}), "home"))

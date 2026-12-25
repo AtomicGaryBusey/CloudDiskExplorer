@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### What a volume is, when an older mark is left on it (2026-12-25)
+
+- **Fixed:** the partition table of a disk that is a member of an array with metadata 1.1 or 1.2 was called the array's. The array begins
+  further on there: the table is the disk's own, and the listing gives the byte.
+
 ### Deleted XFS files: a block's header no longer takes the hash away (2026-12-25)
 
 - **Security:** `xfs-deleted` and `xfs-log` gave no file type and no hash for a deleted file when one of its blocks began with a header of

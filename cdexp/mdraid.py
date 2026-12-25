@@ -170,9 +170,18 @@ def describe_member(fh: BinaryIO) -> str:
             f"md:DISK1+...+DISK{disks}{doubt})")
 
 
+def array_start(fh: BinaryIO) -> int | None:
+    """The byte of a member where its array's data begin, by its superblock; None where that cannot be read."""
+    try:
+        return Member(fh).offset
+    except (MdError, OSError, ValueError, struct.error, EOFError):
+        return None
+
+
 def table_note(disk: BinaryIO, volumes: list) -> str:
     """What to say of a disk's partitions (`volumes`) when the disk as a whole is a member of an array, "" otherwise.
-    With metadata 0.90 and 1.0, at the member's end, the array's own partition table is where a disk has one."""
+    With metadata 0.90 and 1.0, at the member's end, the array's own partition table is where a disk has one; with 1.1
+    and 1.2 the array begins further on, and the table is of the disk itself (the Daybreak review, 2026-12-25)."""
     if not is_md(disk):
         return ""
     if any(is_md(fh) for fh in volumes):    # 0.90 does not say where it belongs: a last partition's, at the disk's end
@@ -181,7 +190,11 @@ def table_note(disk: BinaryIO, volumes: list) -> str:
     if info is None:
         return " (the disk has the mark of a Linux MD RAID member, which could not be read)"
     name, level, disks = info
-    if level == 1:
+    if start := array_start(disk):
+        how = "md:DISK1+DISK2" if level == 1 else f"md:DISK1+...+DISK{disks}"
+        means = (f"the array begins at byte {start} of the disk, so the table is not the array's: it is the disk's own, "
+                 f"written before the array was made or since; open the array with {how}")
+    elif level == 1:
         means = ("the table is most likely the array's, and these partitions its own as this disk last held them: the "
                  "array went on without it if another member is newer; open it with md:DISK1+DISK2")
     else:
