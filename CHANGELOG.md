@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Google Cloud: only what this computer made is deleted (2026-12-25)
+
+- **Security:** `gcp cleanup --yes` (and the GUI) deleted any unattached disk with the reader's labels, and `gcp close` and the clean-up
+  of the firewall rule went by labels and a description. Anyone who may edit the project can write those. cdexp now keeps Google's own number
+  of each resource it makes (`gcp-made.json`) and compares it just before a deletion. Without a match nothing is deleted, and it says why.
+- **Changed:** disks, readers and rules made by an earlier version or another computer have no such record: `gcp cleanup` lists them apart, and
+  `gcp close` refuses with the `gcloud` command to delete them by hand. Close open readers before you update.
+
 ### An export's manifest is hashed through the held folder (2026-12-25)
 
 - **Security:** a carve or an export into a folder held open (`output_identity`) wrote its files there safely, but hashed its manifest by the

@@ -220,13 +220,13 @@ export function GcpPanel({
             </MessageBar>
             {leftovers.map((d) => (
               <span key={d.name} className="tree-hint mono">
-                {d.name} · {d.zone} · {d.sizeGb} GB
+                {d.name} · {d.zone} · {d.sizeGb} GB{d.made_here ? "" : ` · not deleted here: ${d.why}`}
               </span>
             ))}
             <Button
               size="small"
               icon={cleaning ? <Spinner size="tiny" /> : <Delete16Regular />}
-              disabled={cleaning}
+              disabled={cleaning || !leftovers.some((d) => d.made_here)}
               onClick={async () => {
                 setCleaning(true);
                 try {

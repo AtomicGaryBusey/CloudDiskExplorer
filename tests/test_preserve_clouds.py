@@ -182,13 +182,13 @@ class FakeGcloud:
             snap = self.snapshots[(source.split("/")[1], source.rsplit("/", 1)[1])]
             self.disks[(project, name)] = {"id": "222", "sourceSnapshotId": snap["id"], "sizeGb": snap["diskSizeGb"],
                                            "sourceSnapshot": source}
+            self.disks[(project, name)].update(name=name, zone=args[args.index("--zone") + 1])
             return [self.disks[(project, name)]]
         if (kind, verb) == ("disks", "describe"):
             return self.disks[(project, name)]
-        if (kind, verb) == ("disks", "list"):   # _ours: the label check before a deletion
+        if (kind, verb) == ("disks", "list"):   # its number is compared before a deletion
             wanted = args[args.index("--filter") + 1].split("=", 1)[1]
-            return [{"name": n, "labels": {"created-by": "clouddiskexplorer"}} for (p, n) in self.disks
-                    if p == project and n == wanted]
+            return [d for (p, n), d in self.disks.items() if p == project and n == wanted]
         if (kind, verb) == ("disks", "delete"):
             del self.disks[(project, name)]
             return ""

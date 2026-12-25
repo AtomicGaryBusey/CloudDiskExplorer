@@ -363,13 +363,19 @@ def test_a_foreign_firewall_rule_of_the_same_name_is_not_reused_or_deleted(monke
     assert not any("delete" in call for call in calls)
 
 
-def test_our_firewall_rule_is_reused_and_deleted(monkeypatch):
-    ours = {"name": gcp.FIREWALL, "direction": "INGRESS", "sourceRanges": [gcp.IAP_RANGE],
+def test_our_firewall_rule_is_reused_and_deleted(monkeypatch, tmp_path):
+    from cdexp import cli, gcpmade
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    ours = {"name": gcp.FIREWALL, "id": "55", "direction": "INGRESS", "sourceRanges": [gcp.IAP_RANGE],
             "targetTags": [gcp.NETWORK_TAG], "allowed": [{"IPProtocol": "tcp", "ports": [str(gcp.PORT)]}],
             "description": gcp.FIREWALL_DESCRIPTION}
     calls = _fake_gcloud(monkeypatch, ours)
     gcp._ensure_firewall("p", lambda *_: None)
     assert not any("create" in call for call in calls)
+    gcp.drop_firewall_if_unused("p")            # its description is ours, and anyone can write that
+    assert not any("delete" in call for call in calls)
+    gcpmade.made("firewall-rules", gcp.FIREWALL, "p", None, ours)
     gcp.drop_firewall_if_unused("p")
     assert ("compute", "firewall-rules", "delete", gcp.FIREWALL) in calls
     widened = {**ours, "sourceRanges": [gcp.IAP_RANGE, "10.0.0.0/8"]}

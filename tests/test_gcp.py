@@ -184,13 +184,13 @@ def test_startup_script_serves_read_only():
     assert "ProtectSystem=strict" in script and "NoNewPrivileges=yes" in script
 
 
-def test_stop_reader_refuses_what_it_did_not_make(monkeypatch):
+def test_stop_reader_refuses_what_it_did_not_make(monkeypatch, env):
     calls = []
 
     def fake(*args, project=None, json_out=True):
         calls.append(args)
         if args[:3] == ("compute", "instances", "list"):
-            return [{"name": "web-1", "labels": {}}]
+            return [{"name": "web-1", "id": "7", "zone": ZONE, "labels": {"created-by": "clouddiskexplorer"}}]
         return []
 
     monkeypatch.setattr(gcp, "gcloud", fake)
@@ -272,7 +272,8 @@ def test_gui_passes_options_and_cleans_up(gui, fake_cloud, monkeypatch):
     gui.json("POST", "/api/gcp/open", {"target": "nightly", "name": "t", "hours": "8"}, expect=400)
     vm, disk = (gui.json("GET", "/api/gcp/opened")["s"][k] for k in ("vm", "disk"))
     # Google deleted the reader at its time limit: its disk is left over.
-    left = [{"name": disk, "zone": ZONE, "sizeGb": 1, "created": "2026-10-12T20:00:00Z"}]
+    left = [{"name": disk, "zone": ZONE, "sizeGb": 1, "created": "2026-10-12T20:00:00Z", "made_here": True,
+             "why": None}]
     deleted = []
     monkeypatch.setattr(gcp, "leftover_disks", lambda project: left)
     monkeypatch.setattr(gcp, "delete_leftovers", lambda project, log: deleted.extend(d["name"] for d in left) or

@@ -6,9 +6,10 @@ cdexp/gcp_reader.py: it serves the raw disk by HTTP range reads to clients that 
 (the token itself never travels, and every answer is authenticated with it too). Cloud Disk Explorer
 reaches it through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`) and reads it with RemoteDisk.
 
-Everything Cloud Disk Explorer creates carries the label created-by=clouddiskexplorer, and `close` deletes
-only that: the reader VM, the disk made from the snapshot, the snapshot when Cloud Disk Explorer took it,
-and the IAP firewall rule when no reader is left. Credentials stay with gcloud.
+Everything Cloud Disk Explorer creates carries the label created-by=clouddiskexplorer, for people and listings. What
+may be deleted is told by Google's own number of each resource, kept on this computer when it was made (gcpmade.py):
+the reader VM, the disk made from the snapshot, the snapshot when Cloud Disk Explorer took it, and the IAP firewall
+rule when no reader is left. Credentials stay with gcloud.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import gcpmade
 from .winpath import remove_tree
 
 LABEL = "created-by=clouddiskexplorer"
@@ -193,22 +195,77 @@ def _safe(name: str) -> str:
 def create_snapshot(disk: str, zone: str, project: str, log=lambda *_: None) -> str:
     name = f"cdexp-{_safe(disk)[:30]}-{time.strftime('%Y%m%d%H%M%S', time.gmtime())}"
     log(f"creating snapshot {name} of {disk}")
-    gcloud("compute", "disks", "snapshot", disk, "--zone", zone, "--snapshot-names", name, "--labels", LABEL,
-           project=project)
+    gcpmade.asked("snapshots", name, project)
+    _keep_number("snapshots", name, project, None, gcloud(
+        "compute", "disks", "snapshot", disk, "--zone", zone, "--snapshot-names", name, "--labels", LABEL,
+        project=project), log)
     return name
 
 
-def snapshot_created_by_us(snapshot: str, project: str) -> bool:
-    found = gcloud("compute", "snapshots", "describe", snapshot, project=project)
-    return (found.get("labels") or {}).get(LABEL_KEY) == LABEL_VALUE
+# -- what was made here, by Google's numbers (gcpmade.py) ---------------------------------------------------------
+
+def _keep_number(kind: str, name: str, project: str, zone: str | None, answer, log) -> None:
+    """The receipt of a resource just made, from gcloud's answer to its making, or else from asking for it."""
+    items = [i for i in (answer if isinstance(answer, list) else [answer]) if isinstance(i, dict)]
+    item = next((i for i in items if i.get("name") == name and i.get("id")), None)
+    try:
+        if gcpmade.made(kind, name, project, zone, item or describe(kind, name, project, zone)):
+            return
+        reason = "Google did not give its number"
+    except GcpError as exc:
+        reason = str(exc)
+    log(f"warning: {_one(kind)} {name} was made, but which one it is could not be kept ({reason}): Cloud Disk Explorer "
+        f"will not delete it. Afterwards: {_by_hand(kind, name, project, zone)}")
+
+
+def _one(kind: str) -> str:
+    return {"firewall-rules": "firewall rule"}.get(kind, kind[:-1])
+
+
+def _by_hand(kind: str, name: str, project: str, zone: str | None) -> str:
+    return f"gcloud compute {kind} delete {name}" + (f" --zone {zone}" if zone else "") + f" --project {project}"
+
+
+def _why_not_ours(kind: str, name: str, project: str, zone: str | None, found: dict) -> str | None:
+    try:
+        return gcpmade.why_not(kind, name, project, zone, found)
+    except gcpmade.Damaged as exc:
+        return str(exc)
+
+
+def _there(kind: str, name: str, project: str, zone: str | None) -> dict | None:
+    """The resource of that name (and zone) as Google lists it now, or None."""
+    found = gcloud("compute", kind, "list", "--filter", f"name={name}", project=project) or []
+    return next((f for f in found if f.get("name") == name and (zone is None or _short(f.get("zone")) == zone)), None)
+
+
+def _owned(kind: str, name: str, project: str, zone: str | None) -> dict | None:
+    """The resource, None when it is not there, GcpError when it is not shown to be the one made here."""
+    found = _there(kind, name, project, zone)
+    why = found and _why_not_ours(kind, name, project, zone, found)
+    if why:
+        raise GcpError(f"refusing to delete {_one(kind)} {name} in {project}: {why}. If it is yours to delete: "
+                       f"{_by_hand(kind, name, project, zone)}")
+    return found
+
+
+def _delete(kind: str, name: str, project: str, zone: str | None = None, log=lambda *_: None) -> bool:
+    """Delete a resource this computer made, its number compared just before; False when it is not there. Every
+    deletion here goes through this."""
+    if _owned(kind, name, project, zone) is None:
+        return False
+    log(f"deleting {_one(kind)} {name}")
+    gcloud("compute", kind, "delete", name, *(["--zone", zone] if zone else []), project=project, json_out=False)
+    gcpmade.forget(kind, name, project, zone)
+    return True
 
 
 FIREWALL_DESCRIPTION = "Cloud Disk Explorer: IAP TCP forwarding to its reader VMs (deleted with the last reader)"
 
 
 def _firewall_ours(rule: dict) -> bool:
-    """Whether a rule named FIREWALL was made by Cloud Disk Explorer (firewall rules take no labels: the description
-    says so)."""
+    """Whether a rule named FIREWALL says that Cloud Disk Explorer made it (firewall rules take no labels: its
+    description does). Enough to use a rule that allows only what ours would, never to delete one."""
     return (rule.get("description") or "") == FIREWALL_DESCRIPTION
 
 
@@ -231,9 +288,11 @@ def _ensure_firewall(project: str, log) -> None:
                            f"delete it to let Cloud Disk Explorer make its own")
         return
     log(f"creating firewall rule {FIREWALL}: IAP ({IAP_RANGE}) to tcp:{PORT} on VMs tagged {NETWORK_TAG} only")
-    gcloud("compute", "firewall-rules", "create", FIREWALL, "--network", "default", "--direction", "INGRESS",
-           "--action", "allow", "--rules", f"tcp:{PORT}", "--source-ranges", IAP_RANGE,
-           "--target-tags", NETWORK_TAG, "--description", FIREWALL_DESCRIPTION, project=project)
+    gcpmade.asked("firewall-rules", FIREWALL, project)
+    _keep_number("firewall-rules", FIREWALL, project, None, gcloud(
+        "compute", "firewall-rules", "create", FIREWALL, "--network", "default", "--direction", "INGRESS",
+        "--action", "allow", "--rules", f"tcp:{PORT}", "--source-ranges", IAP_RANGE,
+        "--target-tags", NETWORK_TAG, "--description", FIREWALL_DESCRIPTION, project=project), log)
 
 
 STARTUP = """#!/bin/bash
@@ -287,7 +346,10 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
         token_file.chmod(0o600)
         log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account) with "
             f"disk {disk} from snapshot {snapshot}, read-only; Google deletes the VM after {minutes // 60}h{minutes % 60:02d}m")
-        gcloud("compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
+        gcpmade.asked("instances", vm, project, zone)
+        gcpmade.asked("disks", disk, project, zone)
+        made = gcloud(
+               "compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
                "--image-project", IMAGE[0], "--image-family", IMAGE[1], "--no-address",
                "--no-service-account", "--no-scopes", "--shielded-secure-boot", "--shielded-vtpm",
                "--tags", NETWORK_TAG, "--labels", f"{LABEL},cdexp-role=reader",
@@ -300,6 +362,8 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
                project=project)
     finally:
         remove_tree(meta)
+    _keep_number("instances", vm, project, zone, made, log)
+    _keep_number("disks", disk, project, zone, None, log)
     try:
         _label_reader_disk(disk, zone, project)
     except GcpError:
@@ -310,21 +374,26 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
 
 def reader_running(vm: str, zone: str, project: str) -> bool:
     found = gcloud("compute", "instances", "list", "--filter", f"name={vm} AND zone:{zone}", project=project) or []
-    return bool(found) and found[0].get("status") == "RUNNING" and \
-        (found[0].get("labels") or {}).get(LABEL_KEY) == LABEL_VALUE
+    # the one made here, by its number: evidence is not attached to another VM that has its name by now
+    return any(f.get("status") == "RUNNING" and _why_not_ours("instances", vm, project, zone, f) is None for f in found)
 
 
 def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: str, log=lambda *_: None) -> str:
     """Add a disk made from `snapshot` to a running reader VM, read-only, as `device`."""
     disk = f"cdexp-{_safe(snapshot)[:28]}-{time.strftime('%H%M%S', time.gmtime())}-disk"
     log(f"creating disk {disk} from snapshot {snapshot} and attaching it read-only to the running reader {vm}")
-    gcloud("compute", "disks", "create", disk, "--zone", zone, "--source-snapshot", snapshot, "--type", "pd-balanced",
-           "--labels", f"{LABEL},cdexp-role=reader", project=project)
+    gcpmade.asked("disks", disk, project, zone)
+    _keep_number("disks", disk, project, zone, gcloud(
+        "compute", "disks", "create", disk, "--zone", zone, "--source-snapshot", snapshot, "--type", "pd-balanced",
+        "--labels", f"{LABEL},cdexp-role=reader", project=project), log)
     try:
         gcloud("compute", "instances", "attach-disk", vm, "--zone", zone, "--disk", disk, "--mode", "ro",
                "--device-name", device, project=project, json_out=False)
     except GcpError:
-        _delete_quietly("disks", disk, zone, project)
+        try:
+            _delete("disks", disk, project, zone, log)
+        except GcpError as exc:
+            log(f"disk {disk} is left: {exc}")
         raise
     return disk
 
@@ -335,27 +404,11 @@ def _scratch() -> str:
     return tempfile.mkdtemp(prefix="cdexp-gcp-")
 
 
-def _delete_quietly(kind: str, name: str, zone: str | None, project: str) -> None:
-    try:
-        gcloud("compute", kind, "delete", name, *(["--zone", zone] if zone else []), project=project, json_out=False)
-    except GcpError:
-        pass
-
-
-def _ours(kind: str, name: str, project: str) -> dict | None:
-    found = gcloud("compute", kind, "list", "--filter", f"name={name}", project=project) or []
-    if not found:
-        return None
-    if (found[0].get("labels") or {}).get(LABEL_KEY) != LABEL_VALUE:
-        raise GcpError(f"refusing to delete {name}: it is not labelled {LABEL}")
-    return found[0]
-
-
 def release_disk(vm: str, disk: str, zone: str, project: str, log=lambda *_: None) -> None:
     """Detach one disk from a reader that keeps serving others, and delete it."""
-    if _ours("disks", disk, project) is None:
+    if _owned("disks", disk, project, zone) is None:
         return
-    if _ours("instances", vm, project) is not None:
+    if _owned("instances", vm, project, zone) is not None:
         log(f"detaching disk {disk} from {vm}")
         try:
             gcloud("compute", "instances", "detach-disk", vm, "--zone", zone, "--disk", disk, project=project,
@@ -363,26 +416,33 @@ def release_disk(vm: str, disk: str, zone: str, project: str, log=lambda *_: Non
         except GcpError as exc:
             if "not attached" not in str(exc).lower() and "not found" not in str(exc).lower():
                 raise
-    log(f"deleting disk {disk}")
-    gcloud("compute", "disks", "delete", disk, "--zone", zone, project=project, json_out=False)
+    _delete("disks", disk, project, zone, log)
 
 
 def leftover_disks(project: str) -> list[dict]:
-    """Reader disks that no VM uses: left when Google deleted their reader at its time limit (or reclaimed a
-    Spot reader)."""
-    found = gcloud("compute", "disks", "list", "--filter", "labels.cdexp-role=reader AND -users:*",
-                   project=project) or []
-    return [{"name": d["name"], "zone": _short(d.get("zone")), "sizeGb": int(d.get("sizeGb", 0)),
-             "created": d.get("creationTimestamp")}
-            for d in found if (d.get("labels") or {}).get(LABEL_KEY) == LABEL_VALUE and not d.get("users")]
+    """Reader disks that no VM uses: left when Google deleted their reader at its time limit (or reclaimed a Spot
+    reader). `made_here`: by its number this computer made it, whatever its labels say now, and only such a one is
+    deleted; else `why` says what is not shown, of a disk with the reader's labels or of a name asked for here."""
+    left = []
+    for d in gcloud("compute", "disks", "list", project=project) or []:
+        if d.get("users"):
+            continue
+        labels, zone = d.get("labels") or {}, _short(d.get("zone"))
+        why = _why_not_ours("disks", d["name"], project, zone, d)
+        labelled = labels.get("cdexp-role") == "reader" and labels.get(LABEL_KEY) == LABEL_VALUE
+        if why is None or labelled or why in (gcpmade.NOT_SEEN, gcpmade.OTHER):
+            left.append({"name": d["name"], "zone": zone, "sizeGb": int(d.get("sizeGb", 0)),
+                         "created": d.get("creationTimestamp"), "made_here": why is None, "why": why})
+    return left
 
 
 def delete_leftovers(project: str, log=lambda *_: None) -> list[str]:
     deleted = []
     for d in leftover_disks(project):
-        log(f"deleting leftover reader disk {d['name']} ({d['sizeGb']} GB, {d['zone']})")
-        gcloud("compute", "disks", "delete", d["name"], "--zone", d["zone"], project=project, json_out=False)
-        deleted.append(d["name"])
+        if not d["made_here"]:
+            log(f"not deleting disk {d['name']} ({d['zone']}): {d['why']}")
+        elif _delete("disks", d["name"], project, d["zone"], log):
+            deleted.append(d["name"])
     drop_firewall_if_unused(project, log)
     return deleted
 
@@ -390,10 +450,7 @@ def delete_leftovers(project: str, log=lambda *_: None) -> list[str]:
 def stop_reader(vm: str, disk: str, zone: str, project: str, log=lambda *_: None) -> None:
     """Delete a reader VM and its disk (the VM is already gone if Google deleted it at the time limit)."""
     for kind, name in (("instances", vm), ("disks", disk)):
-        if _ours(kind, name, project) is None:
-            continue
-        log(f"deleting {kind[:-1]} {name}")
-        gcloud("compute", kind, "delete", name, "--zone", zone, project=project, json_out=False)
+        _delete(kind, name, project, zone, log)
     drop_firewall_if_unused(project, log)
 
 
@@ -402,18 +459,18 @@ def drop_firewall_if_unused(project: str, log=lambda *_: None) -> None:
     readers = gcloud("compute", "instances", "list", "--filter", "labels.cdexp-role=reader", project=project) or []
     if readers:
         return
-    rules = gcloud("compute", "firewall-rules", "list", "--filter", f"name={FIREWALL}", project=project) or []
-    if rules and not _firewall_ours(rules[0]):
-        log(f"not deleting firewall rule {FIREWALL}: its description does not say Cloud Disk Explorer made it")
-    elif rules:
-        log(f"deleting firewall rule {FIREWALL} (no reader VMs left)")
-        gcloud("compute", "firewall-rules", "delete", FIREWALL, project=project, json_out=False)
+    rule = _there("firewall-rules", FIREWALL, project, None)
+    why = rule and _why_not_ours("firewall-rules", FIREWALL, project, None, rule)
+    if why:
+        log(f"not deleting firewall rule {FIREWALL}, though no reader VM is left: {why}. If no one needs it: "
+            f"{_by_hand('firewall-rules', FIREWALL, project, None)}")
+    elif rule:
+        _delete("firewall-rules", FIREWALL, project, None, log)
 
 
 def delete_snapshot(snapshot: str, project: str) -> None:
-    if not snapshot_created_by_us(snapshot, project):
-        raise GcpError(f"refusing to delete snapshot {snapshot}: it is not labelled {LABEL}")
-    gcloud("compute", "snapshots", "delete", snapshot, project=project, json_out=False)
+    if not _delete("snapshots", snapshot, project):
+        raise GcpError(f"there is no snapshot {snapshot} in {project} to delete")
 
 
 # -- gcp preserve -------------------------------------------------------------------------------------------------
@@ -438,8 +495,10 @@ def copy_snapshot(source_project: str, snapshot: str, project: str, zone: str, n
     temp = f"cdexp-preserve-{_safe(snapshot)[:24]}-{time.strftime('%H%M%S', time.gmtime())}"
     source = f"projects/{source_project}/global/snapshots/{snapshot}"
     log(f"creating temporary disk {temp} in {project} ({zone}) from {source}")
-    gcloud("compute", "disks", "create", temp, "--zone", zone, "--source-snapshot", source, "--type", "pd-balanced",
-           "--labels", f"{LABEL},cdexp-role=preserve-temp", project=project)
+    gcpmade.asked("disks", temp, project, zone)
+    _keep_number("disks", temp, project, zone, gcloud(
+        "compute", "disks", "create", temp, "--zone", zone, "--source-snapshot", source, "--type", "pd-balanced",
+        "--labels", f"{LABEL},cdexp-role=preserve-temp", project=project), log)
     try:
         disk = describe("disks", temp, project, zone)
         log(f"snapshotting it as {name}")
@@ -448,10 +507,8 @@ def copy_snapshot(source_project: str, snapshot: str, project: str, zone: str, n
                "--description", f"Cloud Disk Explorer preserved copy of {source}",
                *(["--storage-location", storage_location] if storage_location else []), project=project)
     finally:
-        log(f"deleting temporary disk {temp}")
         try:
-            if _ours("disks", temp, project) is not None:   # checks the label, as every deletion here does
-                gcloud("compute", "disks", "delete", temp, "--zone", zone, project=project, json_out=False)
+            _delete("disks", temp, project, zone, log)
         except GcpError as exc:
             log(f"could not delete temporary disk {temp} in {project} ({zone}): {exc}; delete it yourself")
     copy = describe("snapshots", name, project)

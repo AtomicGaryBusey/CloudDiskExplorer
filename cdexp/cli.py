@@ -7683,8 +7683,10 @@ def _warn_leftovers(project: str, log) -> None:
     except gcp.GcpError:
         return
     if left:
+        others = sum(1 for d in left if not d["made_here"])
         log(f"note: {len(left)} reader disk(s) in {project} are no longer attached to a reader "
-            f"({sum(d['sizeGb'] for d in left)} GB, still billed): `cdexp gcp cleanup --project {project}`")
+            f"({sum(d['sizeGb'] for d in left)} GB, still billed): `cdexp gcp cleanup --project {project}`"
+            + (f" ({others} of them not shown to be made by this computer: never deleted by it)" if others else ""))
 
 
 @_gcp
@@ -7699,12 +7701,19 @@ def cmd_gcp_cleanup(args):
             with gcp.readers_held(project, log):
                 gcp.drop_firewall_if_unused(project, log)
         return
-    for d in left:
-        _out(f"{d['name']:<52} {d['zone']:<16} {d['sizeGb']:>5}G  created {d['created']}")
-    if not args.yes:
-        _out("re-run with --yes to delete these disks (they are copies made from snapshots; the snapshots stay)")
-        return
-    gcp_cleanup(project, log)
+    ours, others = [d for d in left if d["made_here"]], [d for d in left if not d["made_here"]]
+    for title, some in ((None, ours), ("not deleted by `gcp cleanup`: not shown to be made by this computer", others)):
+        if some and title:
+            _out(f"# {title}")
+        for d in some:
+            _out(f"{d['name']:<52} {d['zone'] or '-':<16} {d['sizeGb']:>5}G  created {d['created']}")
+            if d["why"]:
+                _out(f"         ! {d['why']}")
+    if args.yes:
+        gcp_cleanup(project, log)
+    elif ours:
+        _out(f"re-run with --yes to delete {'the first ' + str(len(ours)) if others else 'these disks'} (they are "
+             f"copies made from snapshots; the snapshots stay)")
 
 
 def gcp_cleanup(project: str, log, wait: float | None = None) -> list[str]:

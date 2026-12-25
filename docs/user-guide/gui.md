@@ -830,8 +830,9 @@ sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot
 - Leftover disks: when Google has deleted a reader VM at its time limit, the disk made from the
   snapshot stays (Google refuses auto-delete on a disk attached read-only) and is still billed. The view
   then shows a warning listing the disks with their zone and size, and **Delete leftover disks
-  (gcp cleanup --yes)**, which deletes them, forgets the names that read them, and removes the firewall
-  rule when no reader is left. The snapshots stay.
+  (gcp cleanup --yes)**, which deletes those this computer made, forgets the names that read them, and removes the
+  firewall rule it made when no reader is left. The snapshots stay. A disk that is not shown to be made by this
+  computer says so and is not deleted ([`gcp cleanup`](cli.md#gcp-cleanup)).
 - Opening, closing and cleaning up readers take turns in a project, with `cdexp gcp` in a terminal too. An
   activity that waits for another says so; **Delete leftover disks** waits 20 seconds, then asks you to try again.
 

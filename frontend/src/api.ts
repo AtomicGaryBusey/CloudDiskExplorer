@@ -528,9 +528,12 @@ export interface GcpOpened {
 
 export interface GcpLeftover {
   name: string;
-  zone: string;
+  zone: string | null;
   sizeGb: number;
   created: string;
+  /** Google's number of it is the one kept when this computer made it: only such a disk is deleted. */
+  made_here: boolean;
+  why: string | null;
 }
 
 export interface AwsOpened {

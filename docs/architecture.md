@@ -101,7 +101,8 @@ flowchart TD
 | `cdexp/azure.py` | Azure operations through the `az` CLI | `az`, `list_resources`, `find`, `create_snapshot`, `grant_read`, `revoke`, `delete_snapshot`, `readability_warning`, `write_secret` |
 | `cdexp/ebs.py` | EBS snapshots as a disk: `ListSnapshotBlocks` (written 512 KiB blocks and tokens), `GetSnapshotBlock` (SHA-256 checked), on RemoteDisk's page cache and audit log | `EbsSnapshotDisk`, `parse`, `make_source`, `client` |
 | `cdexp/aws.py` | EC2 and STS through boto3 and the AWS CLI's credential chain; snapshots tagged `CreatedBy=CloudDiskExplorer` | `identity`, `resources`, `find`, `create_snapshot`, `delete_snapshot`, `wait_readable`, `readability_warning`, `AwsError` |
-| `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule (reused and deleted only if it is Cloud Disk Explorer's) and tunnel, the reader's mutual authentication, `gcp://` sources | `gcloud`, `resources`, `customer_key`, `readability_warning`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `ReaderAuth`, `wait_until_serving`, `open_reader`, `GcpError` |
+| `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule (reused only if it allows just what ours does, deleted only if made here) and tunnel, the reader's mutual authentication, `gcp://` sources | `gcloud`, `resources`, `customer_key`, `readability_warning`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `ReaderAuth`, `wait_until_serving`, `open_reader`, `GcpError` |
+| `cdexp/gcpmade.py` | Which Google Cloud resources this computer made, by Google's own numbers (`gcp-made.json`): the only proof a deletion takes | `asked`, `made`, `why_not`, `forget` |
 | `cdexp/gcp_reader.py` | The block server a reader VM runs (standard library only): `HEAD`/`GET` with one `Range` on `/disk/NAME` (devices named `evidence`, `evidence-N`), each request authenticated with an HMAC made with the token (`X-Cdexp-Auth`, a nonce used once) and each answer with the reader's HMAC (`X-Cdexp-Proof`); connections from outside IAP's range dropped; nothing parsed | `make_server`, `request_mac`, `response_mac`, `main` |
 | `cdexp/optical.py` | ISO 9660, Joliet and Rock Ridge trees through pycdlib (data read from each file's extents); recognizing an image's trees from its descriptors | `recognize`, `trees`, `OpticalFS`, `RunStream`, `TREES` |
 | `cdexp/udf.py` | UDF 1.02-2.60, our own reader (ECMA-167 / OSTA UDF): file entries, all allocation descriptor types, metadata and virtual (VAT) partitions, deleted identifiers | `UdfFS`, `UdfError` |
@@ -667,7 +668,7 @@ once, and each answer must carry the reader's HMAC over the nonce, status, lengt
 SHA-256 (`X-Cdexp-Proof`) before `RemoteDisk` uses it. So a program that holds the tunnel's local port
 instead of `gcloud` learns no token and cannot pass off its own bytes. `gcp.Tunnel` runs `gcloud compute start-iap-tunnel` on a free local port, retrying while
 the VM boots. Everything created is labelled `created-by=clouddiskexplorer`; `gcp close` and
-`gcp cleanup` delete only that (the disk is attached read-only, which Google does not allow to
+`gcp cleanup` delete only what Google's own number shows this computer made (`gcpmade.py`; the disk is attached read-only, which Google does not allow to
 auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_disks`).
 
 ## On-disk layout

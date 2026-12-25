@@ -147,9 +147,27 @@ and `cleanup --yes` now hold one lock (`gcp.readers_held`, `gcp/project-ID.lock`
 - **A close cut short:** Google may still delete the reader after an open saw it running. The close marks the entry
   `closing` before it asks, and no open shares a reader so marked.
 - **Not covered:** two computers, or two `CDEXP_CONFIG` folders, in one project. They never share a reader, but
-  they do share the firewall rule and see each other's leftover disks.
+  they do share the firewall rule and see each other's leftover disks (each deletes only its own, below).
 
 Tested with real processes and a stand-in for gcloud, not with Google Cloud.
+
+## What may be deleted (2026-12-25)
+
+Until this day a label (`created-by`, `cdexp-role=reader`), or the firewall rule's description, said what was ours to
+delete. Anyone who may edit the project can write those, so a disk of evidence that was given them was deleted by
+`gcp cleanup --yes`. Google gives each resource a number (`id`) that nobody can set and that is not used again.
+`gcpmade.py` keeps it in `gcp-made.json` when the resource is made, under its kind, project, zone and name, and
+`gcp._delete`, the one way to a deletion, lists the resource again and compares.
+
+- **Before Google is asked**, the name is written with no number, so a resource whose making was cut short is told
+  (`NOT_SEEN`), not deleted. If the file cannot be written, nothing is made.
+- **No match, no file, or a damaged file:** nothing is deleted. This also stops an upgrade from deleting what an
+  earlier version made; the message gives the `gcloud` command.
+- **A reader is shared only if it is the VM made here**, by its number: a VM that took its name gets no evidence disk.
+- **What is left:** the comparison and the deletion are two calls, and the deletion is by name. Google's API takes the
+  number in the name's place, which would close that gap; whether `gcloud` passes it on has not been tried.
+
+Tested with a stand-in for gcloud, not with Google Cloud.
 
 ## Preserving a snapshot (2026-10-16)
 

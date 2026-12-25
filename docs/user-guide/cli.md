@@ -8693,8 +8693,8 @@ connection's own speed.
 Writes to the project: the snapshot (only with `--snapshot`), the reader disk, the VM, and the firewall
 rule `cdexp-allow-iap-to-reader` (deleted with the last reader). A rule of that name that Cloud Disk Explorer
 did not make, or that allows more than IAP's range to tcp:8443 on VMs tagged `cdexp-reader`, stops `gcp open`
-with a message; check it, and delete it to let Cloud Disk Explorer make its own. A rule whose description does
-not say Cloud Disk Explorer made it is never deleted.
+with a message; check it, and delete it to let Cloud Disk Explorer make its own. A rule this computer did not make
+(see [`gcp cleanup`](#gcp-cleanup)) is never deleted.
 
 ### gcp preserve
 
@@ -8793,9 +8793,16 @@ a Spot reader.
 cdexp gcp cleanup [--project PROJECT] [--yes]
 ```
 
-Without `--yes` it only lists them. With `--yes` it deletes them (they are copies made from snapshots;
-the snapshots stay), forgets the names that read them, and deletes the firewall rule when no reader is
-left.
+Without `--yes` it only lists them. With `--yes` it deletes those this computer made (they are copies made from
+snapshots; the snapshots stay), forgets the names that read them, and deletes the firewall rule it made when no reader
+is left.
+
+Labels do not decide this, since anyone who may edit the project can write them. When Cloud Disk Explorer makes a
+resource it keeps Google's own number of it in `gcp-made.json`, and every deletion (here, in `gcp close` and in
+`gcp preserve`) first compares that number with the one of the resource there now. A disk with the reader's labels and
+no matching record is listed apart, with the reason, and never deleted: another computer or an earlier version made it,
+or somebody else did. If it is yours to delete, use `gcloud compute disks delete`. The same holds when `gcp-made.json`
+is lost or damaged.
 
 ### gui
 
@@ -9146,6 +9153,7 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 | `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_cdexp": bool, "expires": UNIX_TIME}}` |
 | `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
 | `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}`; `"closing": true` from when `gcp close` begins to delete the reader |
+| `gcp-made.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | `{"KIND/PROJECT/ZONE/NAME": {"kind", "project", "zone", "name", "id", "at"}}`: Google's number (`id`) of each resource made here, `null` for one asked for and not seen made. The only proof a deletion takes: do not delete this file while a reader is open |
 | `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
 | `gcp/project-ID.lock` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | Empty: the lock by which these take turns in a project. Stays; it holds nothing up when no command runs |
 | `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |

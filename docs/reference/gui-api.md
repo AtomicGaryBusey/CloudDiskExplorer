@@ -1720,9 +1720,10 @@ digits or `-`; `400 bad_request`).
   `400 bad_name`, `409 name_taken` as for AWS. `opened` entries add `expires` (Unix time when Google
   deletes the reader VM), `device` (`evidence`, `evidence-2`, ...) and `spot`, and `closing` (`true`) once a close
   has begun to delete the reader: still there, that close is running, failed or was stopped (close it again).
-- `GET /api/gcp/leftovers?project=ID`: `[{"name", "zone", "sizeGb", "created"}]`, reader disks (labelled
-  `cdexp-role=reader`) that no VM uses: left when Google deleted their reader at its time limit.
-- `POST /api/gcp/cleanup` `{"project"}`: deletes them, forgets the names that read them, and deletes the
+- `GET /api/gcp/leftovers?project=ID`: `[{"name", "zone", "sizeGb", "created", "made_here", "why"}]`, reader disks that
+  no VM uses: left when Google deleted their reader at its time limit. `made_here`: Google's number of it is the one
+  kept when this computer made it; else `why` says what is not shown (labels alone prove nothing).
+- `POST /api/gcp/cleanup` `{"project"}`: deletes those with `made_here`, forgets the names that read them, and deletes the
   IAP firewall rule when no reader is left (`gcp cleanup --yes`); `200 {"deleted": [disk names]}`.
   `409 gcp_busy` when another open, close or cleanup in the project, in this GUI or another cdexp process, is
   still running after 20 seconds: nothing was deleted; ask again.

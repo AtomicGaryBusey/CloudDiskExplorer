@@ -46,6 +46,8 @@ def gcloud(*args, project=None, json_out=True):
         (root / "stopped").touch()
         while not (root / "go").exists():
             time.sleep(0.01)
+    if verb == "describe":
+        return next(i for i in listed(kind) if i["name"] == rest[0])
     if verb == "list":
         found, wanted = listed(kind), option(args, "--filter")
         if wanted.startswith("name="):
@@ -57,14 +59,14 @@ def gcloud(*args, project=None, json_out=True):
     name = rest[0]
     path = root / kind / (name + ".json")
     if verb == "create":
-        item = {"name": name, "labels": labels(args), "zone": option(args, "--zone"), "status": "RUNNING",
+        item = {"name": name, "id": str(time.time_ns()), "labels": labels(args), "zone": option(args, "--zone"), "status": "RUNNING",
                 "description": option(args, "--description"), "sourceRanges": [option(args, "--source-ranges")],
                 "targetTags": [option(args, "--target-tags")],
                 "allowed": [{"IPProtocol": "tcp", "ports": [str(gcp.PORT)]}]}
         save(kind, item)
         if kind == "instances":
             disk = option(args, "--create-disk").split(",")[0].split("=")[1]
-            save("disks", {"name": disk, "labels": labels(args), "zone": item["zone"], "users": [name], "sizeGb": 1})
+            save("disks", {"name": disk, "id": str(time.time_ns()), "labels": labels(args), "zone": item["zone"], "users": [name], "sizeGb": 1})
         return [item]
     if not path.exists():
         raise gcp.GcpError(f"{name} was not found")
@@ -205,7 +207,7 @@ def test_a_cleanup_with_no_leftovers_leaves_an_opening_reader_its_rule(world):
     for kind in ("instances", "disks"):         # gone at Google, and forgotten here: only the rule is left
         for path in (world.root / kind).iterdir():
             path.unlink()
-    cli._gcp_state_file().unlink()
+    cli._gcp_state_file().unlink()              # and not the receipts (gcp-made.json): they prove the rule is ours
     cleanup = world.start("cleanup", "--yes", "--project", PROJECT, stop_at="firewall-rules delete")
     world.stopped(cleanup)
     second = world.start(*opening("snap-b", "two"))
