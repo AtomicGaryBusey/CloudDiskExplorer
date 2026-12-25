@@ -73,6 +73,27 @@ def filetime_ns(value: int) -> int | None:
     return (value - FILETIME_EPOCH) * 100
 
 
+def decode_runs(raw: bytes, offset: int, end: int):
+    """Yield (lcn, count) from NTFS mapping pairs; lcn None for a sparse run."""
+    lcn = 0
+    while offset < end:
+        header = raw[offset]
+        if header == 0:
+            return
+        length_size, offset_size = header & 0x0F, header >> 4
+        offset += 1
+        if not length_size or offset + length_size + offset_size > end:
+            return
+        count = int.from_bytes(raw[offset:offset + length_size], "little")
+        offset += length_size
+        if offset_size:
+            lcn += int.from_bytes(raw[offset:offset + offset_size], "little", signed=True)
+            offset += offset_size
+            yield lcn, count
+        else:
+            yield None, count
+
+
 def split_ref(ref: int) -> tuple[int, int]:
     """(segment number, sequence number) of a 64-bit file reference."""
     return ref & 0xFFFFFFFFFFFF, ref >> 48
@@ -119,6 +140,8 @@ class Record:
     ea_count: int | None = None       # EAs with FILE_NEED_EA set, from $EA_INFORMATION
     ea_names: list[str] | None = None  # names, when $EA is resident (it nearly always is)
     txf: bool = False                 # a $TXF_DATA logged utility stream (Transactional NTFS)
+    # not in use: (stream, None for an attribute that is no $DATA; its mapping pairs) of what lay in clusters
+    claims: list[tuple[str | None, bytes]] = field(default_factory=list)
     damaged: str | None = None        # why its attributes stop short of their end marker; what came before is kept
 
     def ntfs_extra(self) -> dict:
@@ -258,6 +281,11 @@ def parse_record(segment: int, raw: bytes, readable: int | None = None) -> Recor
             record.damaged = (f"the attribute at byte {offset} has length {length}, shorter than a "
                               f"{'non-resident' if non_resident else 'resident'} attribute's header")
             break
+        if non_resident and not record.in_use:      # the clusters a deleted file says were its own (index._mark_claims)
+            pairs = bytes(buf[offset + struct.unpack_from("<H", buf, offset + 32)[0] : offset + length])
+            stream = bytes(buf[offset + name_offset : offset + name_offset + name_length * 2])
+            record.claims.append((escape_lone_surrogates(stream.decode("utf-16-le", "surrogatepass"))
+                                  if attr_type == DATA else None, pairs))
         if attr_type == DATA and name_length:
             start = offset + name_offset
             # Lone surrogates are escaped like file names, so the name can be stored, shown and used in
@@ -429,6 +457,9 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
         if ext.damaged and base is not None and base.damaged is None and _belongs_to(ext, base):
             base.damaged = f"its extension record {ext.segment}: {ext.damaged}"
         if not ext.in_use:
+            # deleting a file adds one to its record's sequence number, not to those its extension records name
+            if base is not None and not base.in_use and not ext.names and base.sequence - ext.base_seq in (0, 1):
+                base.claims.extend(ext.claims)
             if ext.names:       # a deleted record's names, kept as deleted ones are, flagged as an extension's
                 ext.unmerged = (f"a deleted extension record of base record {ext.base} (sequence {ext.base_seq}): "
                                 f"listed by itself")

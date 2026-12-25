@@ -3758,6 +3758,13 @@ file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`), `note`, 
 `clusters_in_use`: how many clusters its contents were read from and how many are in use again now, by a later file
 (empty where that cannot be told, or where its contents are in no cluster: `note` says which).
 
+On NTFS a deleted file's clusters can all be free and still hold another file's bytes: that file was written over it and
+then deleted too. The index compares the clusters that the records of deleted files name. Where two files name the same
+ones, `stat` says `clusters also claimed by` with the other's path, and `cat`, `cp` and `hashset` say that the bytes may
+be another file's. In the public Data Leakage image (Windows 7), that is so for 236 of its 887 deleted files that have a
+size, and for 207 of them every cluster is free. A file whose record was used again leaves nothing to compare, so a
+deleted file with no such line can still hold another file's bytes.
+
 #### Deleted files that read as zeros
 
 Where all that was read of a deleted file's clusters is
@@ -4394,7 +4401,7 @@ templates.
 `recovery` says how far a deleted document's bytes can be taken for its own: they are read from the clusters it had,
 which another file may have used since. On FAT and exFAT it is `stat`'s words: `contiguous and free` (an assumption: the
 FAT chain is gone), and `clusters also claimed by PATH` where another deleted file names the same clusters, so that the
-contents may be that one's. Elsewhere it says how many of its clusters are in use again, or that this is not known, and
+contents may be that one's (on NTFS too). Elsewhere it says how many of its clusters are in use again, or that this is not known, and
 is empty where none is. A recovered document (below) has the words of the analysis that recovered it. A note counts the
 documents that have a `recovery`; a live one never has.
 

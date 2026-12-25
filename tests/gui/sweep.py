@@ -173,6 +173,10 @@ class Sweep:
 
         (img / "claims").mkdir()
         test_fat_claims._written_over(img / "claims")
+        import test_ntfs_shared_clusters
+
+        shutil.copyfile(img / "ntfs-meta.img", img / "ntfs-claims.img")
+        test_ntfs_shared_clusters.two_deleted(img / "ntfs-claims.img")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -207,7 +211,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "fat-damaged": str(img / "fat-damaged.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
@@ -265,7 +269,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("xfs-cut", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -2296,6 +2300,14 @@ class Sweep:
         show("?EFORE.TXT")
         self.record("recovery_props", "and says when the two may be one file under two names",
                     "/?FTER.TXT" in said(claimed) and "an earlier name of this file" in said(claimed), said(claimed))
+        self.open_volume(page, "ntfs-claims")
+        show("slack.bin")
+        if value(claimed).count():
+            value(claimed).first.scroll_into_view_if_needed()
+        self.shot(page, "ntfs-shared-clusters")
+        self.record("recovery_props", "a deleted NTFS file names the other deleted file that names its clusters",
+                    "/ea.txt" in said(claimed) and "one was written over the other" in said(claimed)
+                    and "another deleted file" in said("Contents"), f"{said(claimed)!r} {said('Contents')!r}")
         self.open_volume(page, "ext-xjournal")
         show("a.txt")
         self.record("recovery_props", "an ext file shows its owner and permissions",

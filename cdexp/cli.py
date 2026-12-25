@@ -3094,7 +3094,8 @@ def reused_note(session, row) -> str | None:
 
 
 def _shared_said(state: dict) -> list[tuple[str, str]]:
-    """stat's line for a deleted FAT or exFAT file whose clusters another deleted entry claims too (fatdeleted.Claims)."""
+    """stat's line for a deleted file whose clusters another deleted entry claims too (FAT and exFAT: fatdeleted.Claims;
+    NTFS: index._mark_claims)."""
     other = state.get("shared_with")
     if not other:
         return []
@@ -3239,6 +3240,19 @@ def cmd_stat(args):
             fields.append(("type mismatch", kind["type_mismatch"]))
         fields.extend(("shows its folder as", desktopini.said(r)) for r in desktopini.of_entry(session.volume, row))
         fields.extend(_exif_fields(session, row, kind["file_type"]))
+    if session.volume.fs_type == "ntfs" and row["deleted"] and row["ref"] is not None:
+        shared = files.ntfs_shared_with(row)
+        if row["kind"] == "file" and row["size"]:       # whether its clusters are its own still
+            try:
+                state = files.ntfs_clusters_in_use(session.volume.fs, session.volume.fs.mft.get(row["ref"]), "" in shared)
+            except Exception as exc:
+                state = {"contents": f"whether its clusters are in use again: {account.NOT_READ}"} \
+                    if unanswered(exc) else None
+            if state:
+                fields.append(("contents", state["contents"]))
+        for stream, other in shared.items():
+            for what, who in _shared_said({"shared_with": other}):
+                fields.append((f"{_printable(stream)}: {what}" if stream else what, who))
     exfat_state = _ntfs_extra(row).get("exfat_deleted") if session.volume.fs_type == "exfat" else None
     if exfat_state:   # a deleted exFAT entry: what can be said of its contents (index._exfat_deleted_state)
         fields.append(("first cluster", exfat_state.get("cluster")))

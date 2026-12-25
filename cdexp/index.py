@@ -141,9 +141,10 @@ REFS_READER = "2"
 MAX_LOG_DELETED = 100_000            # files deleted within the metadata log listed in the index (a crafted log is long)
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 # NTFS volumes with damaged MFT records: 1: what is left around one is listed, with its note, and the entries of a lost
-# folder are kept together. 2: the build's warnings are among the index's problems. Indexes that counted no such record
-# stay as they are
-NTFS_READER = "2"
+# folder are kept together. 2: the build's warnings are among the index's problems. 3: a deleted file says when another
+# deleted one claims its clusters. Indexes that counted no deleted and no damaged record stay as they are
+NTFS_READER = "3"
+MAX_CLAIMED_RUNS = 2_000_000         # runs of deleted NTFS files compared with each other
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
 RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
@@ -324,7 +325,7 @@ class Index:
         # every reader's version, by the end of its name: one left out of a list here was never found equal, and its
         # volumes were indexed again at each opening
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'fs_type', 'corrupt_records') OR substr(key, -7) = '_reader'"))
+                                    "'fs_type', 'corrupt_records', 'deleted_records') OR substr(key, -7) = '_reader'"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -337,9 +338,10 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
-        if meta.get("fs_type") == "ntfs" and meta.get("corrupt_records", "0") != "0" and \
-                meta.get("ntfs_reader") != NTFS_READER:
-            return False   # what lies beside a damaged MFT record was left out: built again (such volumes only)
+        if meta.get("fs_type") == "ntfs" and meta.get("ntfs_reader") != NTFS_READER and \
+                (meta.get("corrupt_records", "0") != "0" or meta.get("deleted_records") != "0"):
+            return False   # what lies beside a damaged MFT record was left out, or no word of the clusters two deleted
+            #                files claim: built again (such volumes only)
         if meta.get("fs_type") in ("hfs", "apfs") and meta.get("apple_reader") != APPLE_READER:
             return False   # no Finder information, or 1969 read as 2554: built again (HFS+ and APFS volumes only)
         if meta.get("fs_type") == "iso9660" and meta.get("optical_reader") != OPTICAL_READER:
@@ -1297,6 +1299,49 @@ def _missing_parts(parsed: dict, lost: set[int]) -> set[int]:
     return unnamed
 
 
+def _mark_claims(index: Index, parsed: dict, log) -> None:
+    """Each deleted NTFS file with a stream whose clusters another deleted record names too, marked `shared_with`
+    {stream: that one's path}. $Bitmap has such clusters as free, and only one of the two can be right: the later file
+    was written over the earlier, then deleted too (fatdeleted.Claims, for FAT and exFAT). A deleted folder's index, or
+    any other attribute, claims clusters as well."""
+    from .fatdeleted import _overlaps
+    from .mftfast import decode_runs
+
+    rows, left_out = [], False
+    for segment, record in parsed.items():
+        for stream, pairs in record.claims:
+            for lcn, count in decode_runs(pairs, 0, len(pairs)):
+                if lcn is None or lcn < 0 or not count:
+                    continue
+                if len(rows) >= MAX_CLAIMED_RUNS:
+                    left_out = True
+                    break
+                rows.append((lcn, lcn + count, segment, (segment, stream), segment))
+    if left_out:
+        log(f"warning: the deleted files name more than {MAX_CLAIMED_RUNS} runs of clusters: the rest are not compared, "
+            f"so not every deleted file whose clusters another deleted one names too is marked")
+    rows.sort(key=lambda row: row[:2])
+    shared: dict[int, dict[str, int]] = {}
+    for (segment, stream), other in _overlaps(rows, 2):
+        if stream is not None:
+            shared.setdefault(segment, {}).setdefault(stream, other)
+    marked = 0
+    for segment, streams in shared.items():
+        found = {}
+        for stream, other in streams.items():
+            row = index.db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 1 ORDER BY id LIMIT 1",
+                                   (other,)).fetchone()
+            found[stream] = row[0] if row else f"(MFT record {other})"
+        for row, extra in index.db.execute("SELECT id, ntfs FROM entries WHERE ref = ? AND deleted = 1",
+                                           (segment,)).fetchall():
+            index.db.execute("UPDATE entries SET ntfs = ? WHERE id = ?",
+                             (json.dumps({**json.loads(extra or "{}"), "shared_with": found}), row))
+            marked += 1
+    if marked:
+        log(f"note: {marked} deleted files name clusters that other deleted files name too (one was written over the "
+            f"other), so what is read of them may be another file's; stat says which")
+
+
 @answered()             # a request that fails is no damage: never a listing that is short
 def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     from .mftfast import FILE_NAME_DOS, Corrupt, parse_mft
@@ -1423,6 +1468,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         rows.append((path, ORPHAN_DIR, path.rsplit("/", 1)[1], "dir", 0, None, 0, None, None, None, None, None, None,
                      None, None, None, None, json.dumps({"recovery_note": note})))
     index._insert(rows)
+    _mark_claims(index, parsed, log)
     deleted = sum(1 for _, in_use, _ in records.values() if not in_use)
     log(f"indexed {len(names)} names from {len(records)} MFT records ({deleted} not in use, {orphans} orphaned)")
     if corrupt:

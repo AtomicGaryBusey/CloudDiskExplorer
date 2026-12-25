@@ -120,6 +120,8 @@ export interface Entry {
     dtime: string | null;
   } | null;
   /** NTFS, a deleted file: how many of its clusters are in use again now, and what that says of its contents. */
+  /** NTFS: another deleted file that names some of this deleted one's clusters too, by stream ("": its contents). */
+  clusters_shared_with?: Record<string, string>;
   ntfs_recovery?: { clusters: number; in_use_now: number; contents: string } | null;
   /** NTFS reparse point type, e.g. "symlink (0xa000000c)". */
   reparse?: string | null;

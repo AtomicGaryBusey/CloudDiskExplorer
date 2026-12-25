@@ -417,7 +417,10 @@ def run_doc_meta(session, opts, log) -> Result:
         if state:
             return "; ".join(filter(None, [state.get("contents"),
                                            *(f"{what} {who}" for what, who in cli._shared_said(state))])) or None
-        return files.recovery_said(files.deleted_clusters(session.volume, row), "document") or None
+        said = files.recovery_said(files.deleted_clusters(session.volume, row), "document")
+        other = files.ntfs_shared_with(row).get("") if session.volume.fs_type == "ntfs" else None
+        return "; ".join(filter(None, [said, *(f"{what} {who}" for what, who in cli._shared_said(
+            {"shared_with": other}))])) or None
 
     def rows(result):
         read = zips = doubted = 0

@@ -5,6 +5,15 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted NTFS files that name the same clusters (2026-12-24)
+
+- **Added:** a deleted NTFS file says when another deleted file's MFT record names some of its clusters too. One was written over
+  the other, so its contents may be that one's. `stat`, the GUI's properties and `doc-meta` give the other's path
+  (`clusters_shared_with`, feature `ntfs-clusters-shared`). `cat`, `cp`, `hashset` and downloads say that the bytes may be another
+  file's: they gave 207 of the 887 deleted files of a public Windows 7 image with no such word.
+- **Added:** `stat` says of a deleted NTFS file whether its clusters are in use again, as the GUI does.
+- **Changed:** the index of an NTFS volume that has deleted files is built again at its next use.
+
 ### An index build whose source does not answer, and indexes that are in use (2026-12-24)
 
 - **Changed:** an index build whose source is gone (a block it gave earlier is not given again) stops at that read and makes no index,
