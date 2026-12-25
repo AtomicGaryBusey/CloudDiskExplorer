@@ -899,7 +899,11 @@ reads it, and `info` says whether its boot sector is executable (its words sum t
 boot-sector viruses, lived).
 
 `info` gives the container's geometry and what imaging recorded about the original disk: sectors not in the
-image (read as zeros), sectors marked deleted, sectors read with data errors, duplicates. A DOS 1.x floppy
+image (read as zeros), sectors marked deleted, sectors read with data errors, duplicates. A file on sectors that an ImageDisk
+or Teledisk image holds as read with a data error says so, with how many bytes and where: in `stat`, `cat`, an export's
+`notes`, `hashset`'s `note`, a bookmark's hash and the GUI. The sector's checksum was wrong, so its bytes may not be what was
+written, but they are what the drive gave, and the file is hashed. A hash that matches nothing can come from that. A file inside
+an archive or an image on such a floppy does not say it. A DOS 1.x floppy
 (160 KB or 320 KB, also 180 KB and 360 KB) has no BIOS parameter block in its boot sector; its geometry follows
 from its size and the media byte that starts the FAT, and `info` says so.
 

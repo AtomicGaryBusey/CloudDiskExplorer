@@ -560,9 +560,37 @@ def second_fat(volume, entry) -> tuple[int, int] | None:
     return (used, links) if used else None
 
 
+def data_errors_said(volume, entry) -> str:
+    """How much of a file lies on sectors that the disk's image holds as read with a data error (a floppy's, whose checksum
+    was wrong), and where, in words with no "; " in them. Its bytes are what the drive gave and may be right, so it is
+    hashed, unlike one on sectors nobody read (neverread.py). "" for none, and for an image that keeps no such record."""
+    from .neverread import MAX_SPOTS, _own
+
+    below = _own(getattr(volume.fh, "parent", volume.fh))
+    record = getattr(below, "cdexp_data_errors", None)
+    if not record or entry["kind"] != "file":
+        return ""
+    found = placed(volume, entry)
+    if found is None:
+        return ("this image has sectors recorded with a data error (their checksum was wrong): whether this file lies on one is "
+                "not known")
+    spots = [spot for _, at, count in found[0] for spot in record.within(at, count)]
+    if not spots:
+        return ""
+    what = f"its {found[2]} bytes" if found[1] else "the bytes it is stored in"
+    more = f", and {len(spots) - MAX_SPOTS} more places" if len(spots) > MAX_SPOTS else ""
+    return (f"{sum(n for _, n in spots)} of {what} lie on sectors recorded with a data error (their checksum was wrong), so may "
+            "not be what was written: " + ", ".join(f"disk bytes {at}-{at + n - 1}" for at, n in spots[:MAX_SPOTS]) + more)
+
+
 def damage_passed_said(volume, entry) -> str:
     """What damage a file was read past, in words, for an export's notes, a hash's, stat and cat's line on stderr: its FAT
-    chain's (second_fat), or its MFT record's (ntfs_record). "" where there is nothing to say."""
+    chain's (second_fat), its MFT record's (ntfs_record), or its sectors' (data_errors_said). "" for nothing to say."""
+    return "; ".join(filter(None, (_place_damage_said(volume, entry), data_errors_said(volume, entry))))
+
+
+def _place_damage_said(volume, entry) -> str:
+    """Of damage_passed_said, what is of the file's place on the volume."""
     from dissect.fat.exceptions import Error
 
     if volume.fs_type == "ntfs" and entry["ref"] is not None:

@@ -976,6 +976,8 @@ export interface Viewed {
   cutShort: string;
   /** How much of what was read lies on sectors the image's acquisition could not read, and where. "" for none. */
   neverRead: string;
+  /** How much of the file lies on sectors that the image holds as read with a data error, and where. "" for none. */
+  dataErrors: string;
 }
 
 /** X-Cdexp-Recovery: "2 1", or "unknown". Any other form reads as unknown, never as nothing to say. */
@@ -1024,6 +1026,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       secondFat: secondFatOf(response.headers.get("X-Cdexp-Second-Fat")),
       cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
       neverRead: decodeURIComponent(response.headers.get("X-Cdexp-Never-Read") ?? ""),
+      dataErrors: decodeURIComponent(response.headers.get("X-Cdexp-Data-Errors") ?? ""),
     };
   };
   try {

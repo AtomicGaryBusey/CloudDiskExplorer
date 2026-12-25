@@ -17,8 +17,8 @@
 
 Sectors are laid out as a raw dump has them: tracks in cylinder then head order, sectors by their sector number.
 Sectors the image does not hold (unreadable on the original disk, or left out by Teledisk as DOS called them free)
-read as zeros. A file on them says so (neverread.py). `describe()` counts them, and those marked deleted or with data
-errors, since they matter to an examiner.
+read as zeros. A file on them says so (neverread.py), and so does one on sectors recorded with a data error, whose bytes are
+there but may be wrong (files.data_errors_said). `describe()` counts both, and those marked deleted.
 
 DOS 1.x floppies (160 KB and 320 KB; also the 180 KB and 360 KB sizes) have no BIOS parameter block, so FAT
 readers refuse them. Their geometry follows from the size and the media byte that starts the FAT; `bpbless_fat`
@@ -49,13 +49,15 @@ def _visible(text: str) -> str:
 class FloppyDisk(io.RawIOBase):
     """The sectors of a floppy container, as one raw image in memory (floppies are at most a few MiB)."""
 
-    def __init__(self, image: bytes, what: str, fh=None, lost=()):
-        """`lost`: the (offset, length) of each part of it that the container does not hold."""
+    def __init__(self, image: bytes, what: str, fh=None, lost=(), errors=()):
+        """`lost`: the (offset, length) of each part of it that the container does not hold. `errors`: of each it holds as
+        read with a data error (the sector's checksum was wrong)."""
         self.image, self.size, self.what, self.pos = image, len(image), what, 0
         self.fh = fh
         self.cache_path = getattr(fh, "cache_path", None)
         self.allocated = None
         self.cdexp_never_read = neverread.Record(lost, self.size)
+        self.cdexp_data_errors = neverread.Record(errors, self.size)
 
     def unread_sectors(self, offset: int, length: int) -> list[tuple[int, int]]:
         """The (first sector, count) ranges in [offset, offset + length) that hold what the container lacks, by 512 bytes
@@ -110,6 +112,8 @@ class _Tracks:
         self.sizes: dict[tuple[int, int], int] = {}
         self.laid_out = 0      # bytes image() will build: every sector of a track is padded to its largest
         self.lost: list[tuple[int, int]] = []       # (offset, length) in image() of each it had no data for
+        self.wrong: list[tuple[int, int]] = []      # and of each read with a data error
+        self.marked: set[tuple[int, int, int]] = set()      # (cylinder, head, sector) of those
         self.missing = self.deleted = self.errors = self.duplicates = 0
 
     def add(self, cylinder: int, head: int, sector: int, size: int, data: bytes | None, deleted=False, error=False):
@@ -123,6 +127,8 @@ class _Tracks:
                 return
         before = len(track) * self.sizes.get((cylinder, head), 0)
         track[sector] = data
+        if error and data is not None:
+            self.marked.add((cylinder, head, sector))
         self.sizes[(cylinder, head)] = max(self.sizes.get((cylinder, head), 0), size)
         self.laid_out += len(track) * self.sizes[(cylinder, head)] - before
         if self.laid_out > MAX_IMAGE:
@@ -140,6 +146,8 @@ class _Tracks:
                     self.missing += 1
                     self.lost.append((len(out), size))
                     data = b""
+                elif (*key, sector) in self.marked:
+                    self.wrong.append((len(out), size))
                 out += data[:size].ljust(size, b"\0")
         return bytes(out)
 
@@ -171,8 +179,9 @@ def is_imd(head: bytes) -> bool:
     return head.startswith(b"IMD ") and b"\x1a" in head[:4096]
 
 
-def read_imd(data: bytes, lost: list | None = None) -> tuple[bytes, str]:
-    """(its sectors, what it is); what of them it does not hold is added to `lost`, as by the other readers here."""
+def read_imd(data: bytes, lost: list | None = None, errors: list | None = None) -> tuple[bytes, str]:
+    """(its sectors, what it is); what of them it does not hold is added to `lost`, and what was read with a data error to
+    `errors`, as by the other readers here."""
     end = data.find(b"\x1a")
     if not data.startswith(b"IMD ") or end < 0:
         raise FloppyError("not an ImageDisk image")
@@ -224,6 +233,8 @@ def read_imd(data: bytes, lost: list | None = None) -> tuple[bytes, str]:
     image = tracks.image()
     if lost is not None:
         lost += tracks.lost
+    if errors is not None:
+        errors += tracks.wrong
     what = f"ImageDisk image ({_visible(first.strip())}; {tracks.geometry()}"
     notes = tracks.notes()
     comment = comment.strip()
@@ -268,7 +279,7 @@ def _expand(method: int, block: bytes, size: int) -> bytes:
     raise FloppyError(f"Teledisk sector encoding {method}")
 
 
-def read_td0(data: bytes, lost: list | None = None) -> tuple[bytes, str]:
+def read_td0(data: bytes, lost: list | None = None, errors: list | None = None) -> tuple[bytes, str]:
     if not is_td0(data[:12]):
         raise FloppyError("not a Teledisk image (or its header fails its CRC)")
     signature, version, stepping, sides = data[:2], data[4], data[7], data[9]
@@ -305,6 +316,8 @@ def read_td0(data: bytes, lost: list | None = None) -> tuple[bytes, str]:
     image = tracks.image()
     if lost is not None:
         lost += tracks.lost
+    if errors is not None:
+        errors += tracks.wrong
     what = (f"Teledisk image (format {version // 10}.{version % 10}"   # Teledisk 1.05 writes 1.1, 2.15 writes 2.1
             + (", advanced compression" if signature == b"td" else "") + f"; {tracks.geometry()}")
     notes = tracks.notes()
@@ -531,8 +544,9 @@ def open_container(disk):
     disk.seek(0)
     data = disk.read(disk.size)
     lost: list[tuple[int, int]] = []
-    image, what = {"imd": read_imd, "td0": read_td0, "msa": read_msa}[kind](data, lost)
-    return FloppyDisk(image, what, disk, lost)
+    errors: list[tuple[int, int]] = []
+    image, what = {"imd": read_imd, "td0": read_td0, "msa": read_msa}[kind](data, lost, errors)
+    return FloppyDisk(image, what, disk, lost, errors)
 
 
 # -- Magic Shadow Archiver (.msa, Atari ST) ---------------------------------------------------------------------
@@ -548,7 +562,8 @@ def is_msa(head: bytes) -> bool:
     return 1 <= spt <= 21 and sides in (0, 1) and first <= last <= 85
 
 
-def read_msa(data: bytes, lost: list | None = None) -> tuple[bytes, str]:
+def read_msa(data: bytes, lost: list | None = None, errors: list | None = None) -> tuple[bytes, str]:
+    del errors          # the format has no place for them
     if not is_msa(data[:10]):   # its own check too: the sizes below come from this header
         raise FloppyError("not an MSA image (or its header names an impossible geometry)")
     spt, sides, first, last = struct.unpack_from(">HHHH", data, 2)

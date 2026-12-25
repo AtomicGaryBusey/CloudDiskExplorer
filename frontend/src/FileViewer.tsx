@@ -147,6 +147,12 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                     {`${viewed.neverRead}.`}
                   </span>
                 )}
+                {viewed.dataErrors && (
+                  <span data-testid="viewer-data-errors" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    <Warning16Regular className="warn-icon" aria-label="Warning" />
+                    {`${viewed.dataErrors}.`}
+                  </span>
+                )}
                 {viewed.recovery && (viewed.recovery === "unknown" || viewed.recovery.inUse > 0) && (
                   <span data-testid="viewer-recovery" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
                     <Warning16Regular className="warn-icon" aria-label="Warning" />

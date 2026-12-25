@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Files on a floppy's sectors that were read with an error (2026-12-25)
+
+- **Added, can affect results:** a file on sectors that an ImageDisk or Teledisk image holds as read with a data error says so, with how
+  many bytes and where, in `stat`, `cat`, exports, hash sets, bookmarks and the GUI. Its bytes may be right, so it is still hashed. Only the
+  disk's description counted such sectors.
+
 ### What a deleted file's blocks hold now (2026-12-25)
 
 - **Fixed:** `xfs-log` and `xfs-deleted` gave a SHA-256 of blocks that say themselves that they are another inode's: an extended

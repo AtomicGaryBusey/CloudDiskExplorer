@@ -442,8 +442,8 @@ text) had these already. Left:
 - [x] (done 2026-12-24) An NTFS file whose MFT record has a bad second sector was refused, as its update sequence does not match. (So a small
   file in its record was never zeros with no word.) It is read where the first sector holds it or tells where it lies.
 - [x] (done 2026-12-24) Never read: the sectors that a floppy image (ImageDisk, Teledisk, MSA) does not hold.
-- [ ] A floppy image's sectors recorded with a data error (their data is there, its checksum was wrong) are counted in the disk's
-  description only: say it of a file on them, in words of its own, as the bytes may be right.
+- [x] (done 2026-12-25) A floppy image's sectors recorded with a data error (their data is there, its checksum was wrong) are said of a
+  file on them, in words of their own, as the bytes may be right.
 - [ ] Never read: a file's own record (inode, FAT chain), a small file kept in an inode, and a volume's map that is read once are not
   told. Nor for sure is a file that an archive's decoder reads on from where it is (a solid 7z, a cab), or one found through nodes that
   APFS's reader has kept.

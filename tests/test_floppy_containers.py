@@ -11,6 +11,7 @@ import io
 import json
 import struct
 from pathlib import Path
+from urllib.parse import unquote
 
 import pytest
 
@@ -87,6 +88,62 @@ def test_a_file_on_a_sector_the_container_lacks_says_so(tmp_path, lost):
         assert look.gap.watched and look.gap.bytes == 100
     finally:
         session.close()
+
+
+def with_a_data_error(path) -> int:
+    """Write f720.imd there with README.TXT's sector recorded as read with a data error (tests/gui/sweep.py uses it too).
+    Where the file begins on the disk is returned."""
+    data = (HERE / "f720.imd").read_bytes()
+    at = read_imd(data)[0].index(b"hello from a floppy")
+    cylinder, side, number = at // 9216, at // 4608 % 2, at // 512 % 9 + 1
+    where = next(p for c, h, s, p, _ in _sectors(data) if (c, h, s) == (cylinder, side, number))
+    worn = bytearray(data)
+    worn[where] += 4                    # 1 or 2, normal or one byte repeated; 5 or 6, the same read with an error
+    path.write_bytes(worn)
+    return at
+
+
+@pytest.mark.parametrize("file", ["/README.TXT", "/DOCS"])
+def test_a_file_on_a_sector_read_with_a_data_error_says_so(tmp_path, file, capsys, env, server):  # noqa: F811
+    """Only the disk's description counted them. The bytes may be right: it is hashed, and nothing else is said to be so."""
+    path = tmp_path / "worn.imd"
+    at = with_a_data_error(path)
+    said = (f"21 of its 21 bytes lie on sectors recorded with a data error (their checksum was wrong), so may not be what was "
+            f"written: disk bytes {at}-{at + 20}")
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="auto"))
+    try:
+        assert session.disk.image == read_imd((HERE / "f720.imd").read_bytes())[0] and neverread.recorded(session.disk) is not None
+        row, = session.index.lookup_all(file)
+        if file != "/README.TXT":
+            assert files.data_errors_said(session.volume, row) == ""
+            others = [r for r in session.index.db.execute("SELECT * FROM entries WHERE kind = 'file'") if r["path"] != "/README.TXT"]
+            assert others and not any(files.data_errors_said(session.volume, r) for r in others)
+            return
+        assert files.data_errors_said(session.volume, row) == files.damage_passed_said(session.volume, row) == said
+        assert neverread.hash_of(session.volume, session.disk, row) == hashlib.sha256(b"hello from a floppy\r\n").hexdigest()
+        assert said in files.extract(session.volume, session.disk, row, io.BytesIO())["notes"]
+    finally:
+        session.close()
+    cli.main(["cat", str(path), file])
+    out = capsys.readouterr()
+    assert out.out == "hello from a floppy\r\n" and said in out.err
+    cli.main(["stat", str(path), file])
+    assert said in " ".join(capsys.readouterr().out.split())
+    server.json("POST", "/api/disks", {"name": "worn", "url": str(path)}, expect=201)
+    assert server.json("GET", vol_url("worn", "0", "entry", path=file))["entry_note"] == said     # (cat built its index)
+    answer, body = server.request("GET", vol_url("worn", "0", "view", path=file))
+    assert answer.status == 200 and body == b"hello from a floppy\r\n"
+    assert unquote(answer.getheader("X-Cdexp-Data-Errors")) == said
+
+
+def test_which_sectors_teledisk_read_with_a_data_error_is_known():
+    head = b"TD\0\0" + bytes([21, 0, 0, 0, 0, 1])
+    body = bytes([2, 0, 0, 0])
+    for number, flags in ((1, 0), (2, 2)):
+        body += bytes([0, 0, number, 2, flags, 0]) + struct.pack("<HB", 513, 0) + b"x" * 512
+    lost, errors = [], []
+    read_td0(head + struct.pack("<H", _td_crc(head)) + body + b"\xff", lost, errors)
+    assert (lost, errors) == ([], [(512, 512)])
 
 
 def test_what_teledisk_and_msa_images_lack_is_known():

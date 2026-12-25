@@ -180,9 +180,11 @@ class Sweep:
         test_ntfs_shared_clusters.two_deleted(img / "ntfs-claims.img")
         test_never_read.with_errors(img / "encase6-best.E01", img / "lost.E01",    # NOTES.TXT's second sector
                                     [(test_never_read.FLOPPY.index(b"line 00000 of the notes") // 512 + 1, 1)])
+        import test_floppy_containers
         import test_mftsearch
 
         (img / "mft-lost.img").write_bytes(test_mftsearch._wiped(test_mftsearch._fixture("ntfs-traps.img.gz")))
+        test_floppy_containers.with_a_data_error(img / "worn.imd")
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -217,7 +219,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "mft-lost": str(img / "mft-lost.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "worn": str(img / "worn.imd"), "mft-lost": str(img / "mft-lost.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "fat-damaged": str(img / "fat-damaged.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
@@ -275,7 +277,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("xfs-cut", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -2361,6 +2363,21 @@ class Sweep:
         told.wait_for(timeout=8000)
         self.shot(page, "never-read-viewer")
         self.record("recovery_props", "and the viewer says it of what it shows", "file bytes 512-1023" in told.inner_text(),
+                    told.inner_text())
+        page.keyboard.press("Escape")
+        self.open_volume(page, "worn")
+        show("README.TXT")
+        if value("Note").count():
+            value("Note").first.scroll_into_view_if_needed()
+        self.shot(page, "floppy-data-error")
+        self.record("recovery_props", "a file on a floppy's sector read with a data error says so",
+                    "21 of its 21 bytes" in said("Note") and "data error" in said("Note"), said("Note"))
+        page.get_by_text("README.TXT", exact=True).first.click(button="right")
+        page.get_by_role("menuitem", name="View").first.click()
+        told = page.get_by_test_id("viewer-data-errors")
+        told.wait_for(timeout=8000)
+        self.shot(page, "floppy-data-error-viewer")
+        self.record("recovery_props", "and the viewer says so beside what it shows", "data error" in told.inner_text(),
                     told.inner_text())
         page.keyboard.press("Escape")
         self.open_volume(page, "ext-xjournal")
