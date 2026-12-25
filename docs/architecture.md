@@ -126,7 +126,7 @@ flowchart TD
 | `cdexp/gui/server.py` | HTTP server: routing, authentication, tickets, unlock requests, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
 | `cdexp/gui/state.py` | Open disks, volumes and indexes shared across request threads; unlock verification and rate limiting; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry`, `UNLOCK_FAILURES`, `UNLOCK_WINDOW` |
 | `cdexp/gui/jobs.py` | Background jobs for index builds and exports | `JobManager`, `Job`, `Cancelled` |
-| `cdexp/neverread.py` | Which bytes of a file lie on sectors the image's acquisition could not read | `recorded`, `of_file` |
+| `cdexp/neverread.py` | Which bytes of a file lie on sectors the image's acquisition could not read. An image reader that keeps unpacked data or tables in memory puts `making` around the reads that make them and calls `again` where it gives them from memory: without these, files read from there go unmarked | `recorded`, `of_file`, `Look`, `making`, `again` |
 | `cdexp/gui/export.py` | GUI export with the same manifest as `cp` | `collect_targets`, `export`, `MANIFEST_COLUMNS` |
 | `cdexp/gui/static/` | The built frontend (committed) | |
 | `cdexp/gui/analysis.py` | The CLI's analyses (`ops.py`) run as GUI background jobs, their rows kept on disk for paging and saving in the CLI's formats | |

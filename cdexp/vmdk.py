@@ -31,6 +31,7 @@ from array import array
 from collections import OrderedDict
 
 from .blob import RemoteError
+from . import neverread
 from .unread import answered
 
 SECTOR = 512
@@ -243,10 +244,12 @@ class VmdkDisk(io.RawIOBase):
         table = self._tables.get(sector)
         if table is not None:
             self._tables.move_to_end(sector)
+            neverread.again(self, ("table", sector))
             return table
         if sector * SECTOR + self.gtes * 4 > self.file_size:
             raise VmdkReadError(f"grain table {index} (sector {sector}) runs past the end of the file")
-        table = array("I", self._read(sector * SECTOR, self.gtes * 4))
+        with neverread.making(self, ("table", sector)):
+            table = array("I", self._read(sector * SECTOR, self.gtes * 4))
         if struct.pack("=I", 1) != struct.pack("<I", 1):
             table.byteswap()
         self._tables[sector] = table
@@ -264,17 +267,21 @@ class VmdkDisk(io.RawIOBase):
         data = self._decoded.get(number)
         if data is not None:
             self._decoded.move_to_end(number)
+            neverread.again(self, number)
             return data
         sector = self.grain_sector(number)
-        marker = self._read(sector * SECTOR, 12)
+        with neverread.making(self, number):
+            marker = self._read(sector * SECTOR, 12)
         lba, size = struct.unpack("<QI", marker)
         if lba != number * (self.grain // SECTOR):
             raise VmdkReadError(f"grain {number}: its marker names sector {lba}, not {number * (self.grain // SECTOR)}")
         if size > self.grain + 1024 or sector * SECTOR + 12 + size > self.file_size:
             raise VmdkReadError(f"grain {number}: a compressed size of {size} bytes is impossible")
+        with neverread.making(self, number):
+            stored = self._read(sector * SECTOR + 12, size)
         inflater = zlib.decompressobj()
         try:
-            data = inflater.decompress(self._read(sector * SECTOR + 12, size), self.grain)
+            data = inflater.decompress(stored, self.grain)
         except zlib.error as exc:
             raise VmdkReadError(f"grain {number} cannot be decompressed: {exc}") from None
         if not inflater.eof:   # the zlib truncation audit (2026-10-24): its stream must end, its Adler-32 checked
@@ -556,10 +563,12 @@ class SeSparseDisk(VmdkDisk):
         table = self._tables.get(sector)
         if table is not None:
             self._tables.move_to_end(sector)
+            neverread.again(self, ("table", sector))
             return table
         if sector * SECTOR + self.gtes * 8 > self.file_size:
             raise VmdkReadError(f"SEsparse grain table {index} (sector {sector}) runs past the end of the file")
-        table = array("Q", self._read(sector * SECTOR, self.gtes * 8))
+        with neverread.making(self, ("table", sector)):
+            table = array("Q", self._read(sector * SECTOR, self.gtes * 8))
         if struct.pack("=Q", 1) != struct.pack("<Q", 1):
             table.byteswap()
         self._tables[sector] = table

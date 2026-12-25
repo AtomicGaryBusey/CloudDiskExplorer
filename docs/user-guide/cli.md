@@ -6024,9 +6024,10 @@ say when some of a file's bytes are on such sectors, so are not the evidence's:
 This is not a failed read. A disk's source that did not answer (`not read: the disk's source did not answer`,
 `source_failures`) may answer when the command is run again; what the acquisition could not read is lost to this image.
 
-Not said: that a file's own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. In
-the GUI, a file whose place is not known can go unmarked when another volume over the same RAID (a shadow copy beside its live
-volume, for one) is read at the same moment, as its block can then come from memory. The command line reads one volume at a time. A
+Not said: that a file's own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. Where
+the file's place is not known, two readers go on from what they have in memory: that of an archive whose files are
+packed together (a solid 7z, a cab), when files are read one after another, and APFS's, for the nodes of its trees. There,
+that nothing is said is no proof that all of the file was read. A
 floppy image's missing sectors read as zeros and are only counted ([info](#info)). The parts an Apple disk image (UDIF)
 skips read as zeros as well, and no file is marked for them: hdiutil skips the volume's free space that way, so skipped
 is not unread.

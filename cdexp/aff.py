@@ -206,6 +206,7 @@ class AffDisk(io.RawIOBase):
             data = self._cache.get(n)
             if data is not None:
                 self._cache.move_to_end(n)
+                neverread.again(self, n)
                 return data
         want = min(self.page_size, self.size - n * self.page_size)
         found = self.pages.get(n)
@@ -216,7 +217,7 @@ class AffDisk(io.RawIOBase):
             index, data_at, length, arg = found
             if length > self.page_size + (1 << 20):
                 raise AffReadError(f"{where}: {length} stored bytes for a {self.page_size}-byte page")
-            with self._io_lock:
+            with self._io_lock, neverread.making(self, n):
                 self.files[index].seek(data_at)
                 raw = self.files[index].read(length)
             if len(raw) < length:

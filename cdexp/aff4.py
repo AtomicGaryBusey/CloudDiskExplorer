@@ -453,7 +453,8 @@ class _ImageStream:
                 raise Aff4ReadError(f"stream {self.urn}: bevy {bevy}'s index is {declared} bytes, more than "
                                     f"{self.per_bevy} chunks need")
             data_at, data_len = self.container.where(name)
-            raw = self.container.read(index_name, self.per_bevy * entry)
+            with neverread.making(self.disk, ("index", (self.urn, bevy))):
+                raw = self.container.read(index_name, self.per_bevy * entry)
             if prestd:
                 raw = _prestd_index(raw, data_len)
             found = (data_at, data_len, raw)
@@ -504,8 +505,9 @@ class _ImageStream:
         cached = self.disk._cache_get(key)
         if cached is not None:
             return cached
-        at, length = self.stored(number)
-        with self.disk._io_lock:
+        with neverread.making(self.disk, key):
+            at, length = self.stored(number)
+        with self.disk._io_lock, neverread.making(self.disk, key):
             self.container.fh.seek(at)
             raw = self.container.fh.read(length)
         if len(raw) < length:
@@ -656,11 +658,12 @@ class _EncryptedStream(_ImageStream):
         cached = self.disk._cache_get(key)
         if cached is not None:
             return cached
-        at, length = self.stored(number)
+        with neverread.making(self.disk, key):
+            at, length = self.stored(number)
         if length != ENCRYPTED_CHUNK:
             raise Aff4ReadError(f"encrypted stream {self.urn}: chunk {number} is {length} bytes, not "
                                 f"{ENCRYPTED_CHUNK}")
-        with self.disk._io_lock:
+        with self.disk._io_lock, neverread.making(self.disk, key):
             self.container.fh.seek(at)
             raw = self.container.fh.read(length)
         if len(raw) < length:
@@ -724,7 +727,7 @@ class _Segment:
             key = (self.urn, "segment")
             data = self.streams._cache_get(key)
             if data is None:
-                with self.streams._io_lock:
+                with self.streams._io_lock, neverread.making(self.streams, key):
                     data = self.container.read(self.member, self.size)
                 if len(data) != self.size:
                     raise Aff4ReadError(f"file {self.urn}: its zip member holds {len(data)} bytes, not {self.size}")
@@ -858,6 +861,7 @@ class _Streams:
             found = self._indexes.get(key)
             if found is not None:
                 self._indexes.move_to_end(key)
+                neverread.again(self, ("index", key))
             return found
 
     def _index_put(self, key, found):
@@ -874,6 +878,7 @@ class _Streams:
             data = self._cache.get(key)
             if data is not None:
                 self._cache.move_to_end(key)
+                neverread.again(self, key)
             return data
 
     def _cache_put(self, key, data: bytes):

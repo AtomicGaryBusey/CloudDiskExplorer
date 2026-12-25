@@ -430,12 +430,11 @@ text) had these already. Left:
 - [ ] ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
 - [x] (done 2026-12-23) The GUI shows `exfat_recovery` and its `shared_with` in the properties pane.
 - [x] (done 2026-12-24) NTFS says when two deleted files claim the same clusters, as FAT and exFAT do.
-- [ ] Never read (cdexp/neverread.py): in the GUI, two volumes over one RAID read at once: a block one of them keeps can answer the
-  other's watched read, and the file goes unmarked. Each volume needs its own kept block, or the kept block its record. (ZGX)
-- [ ] The same: an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. Say on the disk's info whether the
+- [ ] Never read (cdexp/neverread.py): an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. Say on the disk's info whether the
   image records its unread sectors (asked by the MCP server's session).
 - [ ] The same: a file's own record (MFT record, inode, FAT chain), a small file kept in it, a volume's map that is read once, and a
-  floppy image's missing sectors are not told.
+  floppy image's missing sectors are not told. Nor for sure is a file that an archive's decoder reads on from where it is (a solid 7z, a
+  cab), or one found through nodes that APFS's reader has kept.
 - [x] From the MCP server's evaluation of 2026-12-24: `clock-changes`' `check_times` places two times in a session that the session
   list ends earlier or gives to another. (done 2026-12-24: the list was by time, and is now in the logs' record order.)
 - [ ] From the same: `affected_windows` gives a figure for days that `sessions` calls unknown. (Its note now says that the figure is
