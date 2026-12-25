@@ -145,6 +145,61 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261225b: e9a1adac (named 2026-12-25)
+
+The thirty-second named build, named on my own judgment under the owner's standing word of 2026-12-19: what Btrfs' own checksums say of its
+tree blocks and of the files' contents. 30 commits after `stable-20261225`. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** each sector of a Btrfs file is checked against the volume's checksums as it is read, and read from another
+  copy where the first is wrong and that one is sound. Where none is, the bytes are given and the file's notes say so.
+- **Fixed, can affect results:** Btrfs' tree blocks (folders, names, times, the places of files) are checked too, and read from their other copy
+  where the first is damaged. Folders read through a block that is damaged in every copy are listed as unreadable in part.
+- **Fixed, can affect results:** `ext-deleted` gives no hash of a deleted file whose blocks another deleted file had later, or that are in use
+  now, but for a file deleted while open of whose blocks no live file has any.
+- **Fixed, can affect results:** a file on sectors that a floppy image recorded with a data error says so.
+- **Added:** `check-volume` on XFS version 5 checks the checksum of every block of the volume's own structures.
+- **Added:** the GUI's viewer and the API's `download` and `view` say when a file was read past damage (`X-Cdexp-Damage-Passed`).
+- **Fixed:** folders read in part are not counted with those that could not be read, and what they hold is not called missing.
+- **Fixed:** on an ext volume that was cut off, a folder that a move left under two names is said so and not called a loop, and a link whose
+  block was never written is said to have no target.
+- A Btrfs volume's index is built again once.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them: 90 of 4,342 on made volumes.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- **Can affect results:** on ext2 as older Linux wrote it, `ext-deleted` compares a deleted file's blocks only with those that other deleted inodes
+  name themselves, not with those they name through indirect blocks, and does not check that a file's own indirect blocks are still its own*.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so. With xxhash64, reading is about 10 MB/s.
+- Of a Btrfs file over 16 MiB, the header tells only of damage in what was read before the headers were sent. The entry, read again after the
+  download, has the rest.
+- The note on one damaged Btrfs sector says "1 of the sectors ... are damaged"*.
+- A cancel can still wait while a disk is being opened, or while another read holds the same source.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `e9a1adac836657f92f5dfb03399f0c8fff4324b6`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,414 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 936 of 936 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 68 min |
+| Windows 11 x64, Azure VM (25H2, build 26200.10251, a standard user) | 1 | `tools/ci.py run`, 5 jobs | 8,459 passed, 136 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 936 of 936 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 127 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 8,468 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 935 of 936 | 3.11 to 3.14: 192 passed each; locked and unpinned installs passed | 67 min |
+
+The sweep's failed check on Linux (`mac-snapshots`: "snapshot 1 shows the files of its moment") looked at a folder still being listed, after a
+fixed wait of 1.5 s. The step alone passed there five times of five, and the check fails in the same way on macOS with the listing made slow. It
+waits for the listing since 1f691c1c.
+
+On Linux ARM64 the Btrfs checks were also tried on volumes that `mkfs.btrfs` 6.6.3 made with two copies and each of its four kinds of checksum:
+a changed first copy, a changed second copy and both changed were each read and said as they should be.
+
+Not verified: the cloud commands were not run against live accounts for this build. The six cases of `mft-search` on a volume that `mkntfs`
+formatted again were skipped on macOS and Windows, which have no `mkntfs`.
+
+The MCP server's build for it is `e2b04265`, whose suite passed against it on macOS (10,721 passed, 75 skipped, 0 failed) and Windows x64
+(10,699 passed, 97 skipped, 0 failed).
+
 ### stable-20261225: de977f96 (named 2026-12-25, tag object `17321780`)
 
 The thirty-first named build, named on my own judgment under the owner's standing word of 2026-12-19: the file records of a lost or formatted
