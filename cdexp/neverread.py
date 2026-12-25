@@ -313,7 +313,7 @@ def _forget(volume) -> None:
     kept = getattr(volume, "cdexp_streams", None)
     if kept is None:
         kept = volume.cdexp_streams = (
-            [at for at in _reached(volume.fh) if isinstance(at, AlignedStream)],
+            [at for first in (volume.fh, fs) for at in _reached(first) if isinstance(at, AlignedStream)],
             [value for at in _reached(fs) for value in list(getattr(at, "__dict__", {}).values())
              if isinstance(value, _CACHE)])
     for stream in kept[0]:

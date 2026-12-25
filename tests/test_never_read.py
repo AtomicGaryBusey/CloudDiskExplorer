@@ -491,6 +491,11 @@ def test_a_block_kept_from_the_read_before_does_not_hide_a_lost_sector(raid, rec
             assert look.pending
             assert len(b"".join(look.over(files.stream(session.volume, session.disk, row, start=start, length=length)))) == 1
             assert look.gap and look.gap.watched and not look.pending, start
+        (_, at, _), *_ = files.placed(session.volume, row)[0]
+        for _ in range(2):          # nothing is read between the two, so the RAID's block of it is still held
+            look = neverread.Look(session.volume, session.disk, row)
+            look.during(lambda: (session.volume.fh.seek(at - session.volume.offset), session.volume.fh.read(1)))
+            assert look.gap
         assert neverread._reading.get() is None
         files_read = b"".join(files.stream(session.volume, session.disk, row))
         assert files_read       # and no one hears of a read that is for no file
@@ -498,26 +503,36 @@ def test_a_block_kept_from_the_read_before_does_not_hide_a_lost_sector(raid, rec
         session.close()
 
 
-@pytest.mark.parametrize("name", ["f2fs-default", "erofs-newer-fragments", "btrfs-zlib", "ufs2", "ext4-metabg"])
+@pytest.mark.parametrize("name", ["f2fs-default", "erofs-newer-fragments", "btrfs-zlib", "ufs2", "ext4-metabg", "history"])
 def test_a_second_look_asks_the_image_for_all_the_first_asked_for(env, recorded, name):  # noqa: F811
-    """A reader keeps nodes, or the map of the file others are packed in: a file whose own were on a lost sector was
-    said to be the first time, and not again. UFS's superblock holds pointers that raise when asked for any name."""
+    """A reader keeps records, tree nodes, or the map of the file others are packed in: a file whose own were on a lost
+    sector was said to be the first time, and not again. UFS's superblock holds pointers that raise when asked for any name."""
     image = env / f"{name}.img"
-    fixturecopy.gunzip(f"{name}.img.gz", image)
+    fixturecopy.gunzip("history.vhd.gz" if name == "history" else f"{name}.img.gz", image)
     recorded.lost[f"{name}.img"] = range(image.stat().st_size // 512)       # so whatever is asked for is in the gap
-    session = cli.Session(argparse.Namespace(disk=str(image), volume="0" if name == "ufs2" else "auto"))
+    opened = argparse.Namespace(disk=str(image), volume={"ufs2": "0", "history": "0@vss1"}.get(name, "auto"))
+
+    def asked(session, row, **how):
+        look = neverread.Look(session.volume, session.disk, row, **how)
+        for _ in look.over(files.stream(session.volume, session.disk, row)):
+            pass
+        return look.gap and (look.gap.bytes, look.gap.spots)
+
+    session = cli.Session(opened)
     try:
         rows = session.index.db.execute("select * from entries where kind='file' and size>0 and deleted=0 "
                                         "order by path").fetchall()
-        gaps = [[], [], []]
-        for told in gaps:
-            for row in rows[:12] + rows[-12:]:
-                look = neverread.Look(session.volume, session.disk, row)
-                for _ in look.over(files.stream(session.volume, session.disk, row)):
-                    pass
-                told.append(look.gap and (look.gap.bytes, look.gap.spots))
-        assert any(gaps[1]) and gaps[1] == gaps[2]
-        assert all(second and second[0] == first[0] for first, second in zip(gaps[0], gaps[1]) if first)
+        rows = rows[:12] + rows[-12:]
+        told = [[asked(session, row) for row in rows] for _ in range(2)]
+        assert any(told[0]) and told[0] == told[1]
+        for row, gap in zip(rows, told[1]):
+            fresh = cli.Session(opened)     # one other file looked at, for what a volume reads once; of this one nothing is kept
+            try:
+                asked(fresh, rows[0] if row is not rows[0] else rows[1])
+                alone = asked(fresh, row)
+            finally:
+                fresh.close()
+            assert gap == alone or name == "history", row["path"]   # (a shadow copy's own map is read once, not here)
     finally:
         session.close()
 
