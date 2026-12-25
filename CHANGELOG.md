@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Two deleted files with the same blocks on ext2 (2026-12-25)
+
+- **Fixed, can affect results:** where deleted inodes keep their block lists (ext2 volumes written by older Linux), two of them can name
+  the same blocks. `ext-deleted` called both files recoverable, with a hash each. The one deleted first is now said to be overwritten, by
+  which inode, and has no hash. Where the times do not tell which was last, both rows say so.
+- **Fixed:** nor is a hash given of such a file whose blocks a live file has now.
+
 ### Damaged tree blocks on Btrfs (2026-12-25)
 
 - **Fixed, can affect results:** Btrfs' tree blocks (its folders, names, times and the places of its files) were read from their first

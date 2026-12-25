@@ -7293,7 +7293,10 @@ unless the journal holds that block's data. Data held in an inode gets `data_run
 in use now, `held_now_by` names the live file or folder that holds the first of them: what is read there is that
 file's data. It is empty when the volume is not indexed, or no indexed file holds the block (feature
 `ext-deleted-holder`). Nothing is extracted. An inode whose extents were not zeroed (debugfs
-`rm` leaves them) is checked the same way from the inode itself.
+`rm` leaves them, and so did older Linux on ext2) is checked the same way from the inode itself. Two such inodes can name
+the same blocks: the file deleted first is then `overwritten`, with the other inode's number and deletion time, and where the
+times do not tell which file had the blocks last, both rows say so. Only blocks named in the inode itself are compared,
+not those named through an indirect block or a node of an extent tree.
 
 The limits are real ones. The journal is a ring of a few thousand blocks (128 MiB on most volumes), and holds only
 the last transactions: on a busy system the deletion is often all that is left, and the copy before it was

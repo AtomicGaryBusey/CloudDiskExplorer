@@ -324,6 +324,77 @@ def test_a_deleted_slow_symlink_names_its_target_from_its_block():
     assert row["link_target"] is None and row["recovery"].startswith("no target left")
 
 
+def _two_deleted_with_their_blocks(second_deleted, second_from=0, blocks=3):
+    """Two deleted inodes that still have their block maps, as ext2 left them before the ext4 driver wrote it: the first
+    of `blocks` blocks, the second of as many from the first's `second_from`th on. (bytes, their numbers, the first block)."""
+    data, facts = _deleted_image(journal=False)
+    fs = _fs(data)
+    layout, size, bs = extdeleted.Layout(fs), fs.sb.s_inode_size, facts["bs"]
+    table = fs._read_group_desc(0).bg_inode_table_lo * bs
+    # an inode number that was never used, and the group's table said to be used to its end
+    other = next(n for n in range(12, fs.sb.s_inodes_per_group) if not any(data[table + (n - 1) * size:table + n * size]))
+    struct.pack_into("<H", data, (fs.sb.s_first_data_block + 1) * bs + 0x1C, 0)         # bg_itable_unused
+    free = next(b for b in range(1, layout.block_count) if all(layout.block_in_use(b + i) is False for i in range(8)))
+    for i in range(8):
+        data[(free + i) * bs:(free + i + 1) * bs] = bytes([65 + i]) * bs
+    mine = data[table + (facts["inode"] - 1) * size:table + facts["inode"] * size]
+    for number, start, gone in ((facts["inode"], free, DTIME), (other, free + second_from, second_deleted)):
+        raw = bytearray(mine)
+        flags, = struct.unpack_from("<I", raw, 0x20)
+        struct.pack_into("<I", raw, 0x20, flags & ~(extdeleted.EXTENTS_FL | extdeleted.INLINE_DATA_FL))
+        struct.pack_into("<I", raw, 0x04, blocks * bs)
+        struct.pack_into("<I", raw, 0x14, gone)
+        struct.pack_into("<15I", raw, 0x28, *[start + i for i in range(blocks)], *[0] * (15 - blocks))
+        data[table + (number - 1) * size:table + number * size] = raw
+    return data, facts["inode"], other, free
+
+
+def test_blocks_that_two_deleted_inodes_name():
+    """Each was called recoverable, with a hash, though one had the blocks after the other."""
+    data, first, second, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=2)
+    rows = {r["inode"]: r for r in _run(data, "ext-deleted")[0]}
+    assert rows[first]["recovery"].startswith("overwritten: 1 of 3 blocks held other data since, though none is in use now "
+                                              f"(inode {second}'s, which was deleted later, ")
+    assert rows[first]["sha256"] is None and rows[first]["data_runs"]
+    assert rows[second]["recovery"].startswith("recoverable: its inode still gives its blocks") and rows[second]["sha256"]
+    assert "named by" not in rows[second]["recovery"]
+    # side by side: nothing to say
+    data, first, second, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    rows = _run(data, "ext-deleted")[0]
+    assert len(rows) == 2 and all(r["recovery"].startswith("recoverable") and r["sha256"] for r in rows)
+
+
+def test_no_hash_of_a_deleted_files_blocks_that_a_live_file_has(tmp_path, capsys):
+    """The inode still names them; what is read there is the live file's data."""
+    data, first, second, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    fs = _fs(data)
+    path, node = "/etc/passwd", fs.get("/etc/passwd")
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (first - 1) * fs.sb.s_inode_size
+    struct.pack_into("<15I", data, slot + 0x28, node.dataruns()[0][0], *[0] * 14)
+    struct.pack_into("<I", data, slot + 0x04, 100)
+    image = tmp_path / "ext.img"
+    image.write_bytes(data)
+    cli.main(["ext-deleted", "--format", "json", str(image)])
+    row = next(r for r in map(json.loads, capsys.readouterr().out.splitlines()) if r["inode"] == first)
+    assert row["held_now_by"] == path and row["recovery"].startswith("reallocated") and row["sha256"] is None
+
+
+def test_two_deleted_in_one_second_name_the_same_blocks():
+    data, first, second, _ = _two_deleted_with_their_blocks(DTIME, second_from=1)
+    rows = {r["inode"]: r["recovery"] for r in _run(data, "ext-deleted")[0]}
+    for number, other in ((first, second), (second, first)):
+        assert f"; 2 of its blocks are named by another deleted inode too ({other}), and nothing here tells which file " \
+               "had them last" in rows[number]
+
+
+def test_the_ranges_of_deleted_inodes_are_bounded(monkeypatch):
+    data, *_ = _two_deleted_with_their_blocks(DTIME + 60)
+    monkeypatch.setattr(ops, "MAX_BLOCK_CLAIMS", 1)
+    rows, result = _run(data, "ext-deleted")
+    assert any("more than 1 block ranges in deleted inodes" in n for n in result.notes)
+    assert all(r["recovery"].startswith("recoverable") for r in rows)
+
+
 def test_inline_data_continues_in_the_system_data_attribute():
     raw = bytearray(256)
     struct.pack_into("<HHI", raw, 0, 0o100644, 0, 70)

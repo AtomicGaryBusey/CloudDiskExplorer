@@ -470,7 +470,8 @@ text) had these already. Left:
   other analyses that go on past one.
 - [ ] A source that does not answer: a cancel is not heard while a job waits for another's hold on the volume, while a disk is opened, inside
   Amazon's own tries (EBS), on a network share that is gone, or while an answer trickles in. The GUI has the new state in `message` only.
-- [ ] ext does not say that two deleted files claim the same blocks (`ext-deleted`, and `@N` of a deleted inode).
+- [x] (done 2026-12-25) `ext-deleted` says that two deleted inodes name the same blocks.
+- [ ] The same for `@N` of a deleted ext inode, and for blocks named through an indirect block or an extent tree's node.
 - [ ] Two versions of cdexp on one computer each rebuild the other's index (a different schema is taken for out of date).
 - [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.
