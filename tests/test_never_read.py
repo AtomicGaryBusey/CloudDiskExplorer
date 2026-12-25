@@ -185,6 +185,12 @@ def test_places_past_the_first_eight_are_counted():
     gap.add(1024 * 11 + 512, 5000 + 1024 * 11 + 512, 512)
     assert gap.said().endswith(", and 5 more places") and gap.said().count("file bytes") == 8 and "; " not in gap.said()
     assert files.not_whole({"notes": f"renamed; {gap.said()}"}) == gap.said()
+    # touching places are one, only where they touch in the file, on the disk and in one image
+    gap = neverread.Gap(of=100_000)
+    for place in ((0, 4096, 512), (512, 4608, 512), (1024, 8192, 512), (9000, 8704, 512), (9512, 9216, 512, "m1.img")):
+        gap.add(*place)
+    assert list(gap.spots) == [(0, 4096, 1024), (1024, 8192, 512), (9000, 8704, 512), (9512, 9216, 512)]
+    assert gap.bytes == 2560
     gap = neverread.Gap(of=9, stored=True)
     gap.add(None, 1024, 512)
     assert gap.said() == f"512 of the bytes it is stored in {SAID}: disk bytes 1024-1535"
