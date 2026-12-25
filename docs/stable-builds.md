@@ -179,8 +179,10 @@ Commit `c7f5d05ec665f2c255e6ff49adcbd43472cb4f47`.
 Not verified: the whole run on Linux ARM64 was two commits earlier, as the table says. The cloud commands were not run against live accounts
 for this build.
 
-The MCP server's build for it is `c0a401af`, whose suite passed against it on macOS (10,345 passed, 75 skipped, 0 failed), Windows x64
+The MCP server's build for it is `c0a401af` (`mcp-stable-20261224c`, tag object `51b9837d`), whose suite passed against it on macOS (10,345 passed, 75 skipped, 0 failed), Windows x64
 (10,323 passed, 97 skipped, 0 failed) and Linux ARM64 (10,337 passed, 83 skipped, 0 failed).
+
+Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
 
 ### stable-20261224b: 2108a855 (named 2026-12-24, tag object `c9a112df`)
 
