@@ -95,15 +95,15 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
     except re.error:
         return "not read"
     fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
-    # One character of each kind stands for the rest: Latin-1, and of those that the parsed pattern names their neighbours, their
-    # other cases, and the next one in each class and out of it. What two ranges share begins where one of them does, so what
-    # they share with a class has its first character here.
+    # Latin-1 as it is, and for the rest of Unicode enough to answer whether two parts share a character. Of either case: every
+    # letter that has one. Else what a range shares with a class, or with what is in none, begins at an end of a range
+    # that the pattern names, beside one, or where the next run of a kind begins.
     named = set() if as_bytes else _named(parsed)
     if named:
-        named |= _odd_cases() if fold else set()
-        named |= {n for c in map(chr, named) for v in (c.lower(), c.upper(), c.upper().lower()) for n in map(ord, v)}
-        named |= {n + d for n in named for d in (-1, 1)} | {
-            edges[at] for n in named for edges in _class_edges() if (at := bisect.bisect_left(edges, n)) < len(edges)}
+        if fold:
+            named |= _cased(odd=max(named) < 256)
+        named |= {n + d for n in named for d in (-1, 1)}
+        named |= {edges[at] for n in named for edges in _kind_edges() if (at := bisect.bisect_right(edges, n)) < len(edges)}
     every = frozenset(chr(n) for n in {*range(256), *named} if 0 <= n < 0x110000)
     unit = -(-len(every) // 256)
     # What a pattern takes may be put too large here, never too small. So in what a negation leaves out a letter stands for its
@@ -123,11 +123,12 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
             return every & frozenset(chars)
         found = set()
         for c in chars:
-            found.add(c)
-            if c.isascii() or not (as_bytes or narrow and least):
-                # \u0130 and \u0131 are both i to the engine: by way of the capital, and of the first of what one becomes
-                cases = {c.lower(), c.upper()} if least else {c.lower()[0], c.upper(), c.lower()[0].upper(), c.upper().lower()}
-                found |= {v for v in cases if not least or v.lower() == c.lower()}
+            if not c.isascii() and (as_bytes or narrow and least):
+                found.add(c)
+            elif least:
+                found |= {c, *(v for v in (c.lower(), c.upper()) if v.lower() == c.lower())}
+            else:
+                found |= _cases().get(c, {c})
         return every & frozenset(found)
 
     def category(name: str, least: bool) -> frozenset:
@@ -316,17 +317,44 @@ class _Slow(Exception):
 
 
 @functools.cache
-def _class_edges() -> list[list[int]]:
-    """For each class, where in Unicode it begins and ends, over and over."""
+def _kind_edges() -> list[list[int]]:
+    """Where the runs of each kind of character begin and end: digits, other letters, white space and the rest. Each class of
+    the engine's, and what is in none of them, is one of these or some together."""
     text = "".join(map(chr, range(0x110000)))
-    return [[place for run in re.finditer(f"{found}+", text) for place in run.span()] for found in CLASSES.values()]
+    return [[place for run in re.finditer(f"{kind}+", text) for place in run.span()]
+            for kind in (r"\d", r"[^\W\d]", r"\s", r"[^\w\s]")]
 
 
 @functools.cache
-def _odd_cases() -> frozenset[int]:
-    """The characters that are not simply the other case of their other case: \u212a (Kelvin) is a k, and k is a K."""
-    return frozenset(n for n in range(0x20000) for c in (chr(n),) if c.upper() != c and c.upper().lower() != c or
-                     c.lower() != c and c.lower().upper() != c)
+def _cases() -> dict[str, set[str]]:
+    """Each character that has another case, with all that are a case of it by any number of steps: more than the engine
+    takes for one letter here and there, never less."""
+    from re._casefix import _EXTRA_CASES
+
+    found: dict[str, set[str]] = {}
+    for one_of, others in _EXTRA_CASES.items():         # the engine's own list of letters with more than one
+        together = set().union(*(found.get(chr(n), {chr(n)}) for n in (one_of, *others)))
+        for v in together:
+            found[v] = together
+    for c in map(chr, range(0x110000)):
+        if c.lower() != c or c.upper() != c:
+            together = found.get(c, set()) | {c}
+            for form in (c.lower(), c.upper()):
+                if len(form) == 1 or c.lower() != c:        # (\u0130's lower case is an i and a dot)
+                    together |= found.get(form[0], {form[0]})
+            for v in tuple(together):
+                together |= found.get(v, {v})
+            for v in together:
+                found[v] = together
+    return found
+
+
+@functools.cache
+def _cased(odd: bool) -> frozenset[int]:
+    """The characters that have another case; odd: only those that have more than one (\u212a, Kelvin, is a k as K is), or whose
+    other case is not in Latin-1 as they are (\u00ff)."""
+    return frozenset(ord(c) for c, together in _cases().items()
+                     if not odd or len(together) > 2 or min(together) < "\u0100" <= max(together))
 
 
 def _named(items: object) -> set[int]:

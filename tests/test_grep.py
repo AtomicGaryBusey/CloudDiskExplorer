@@ -164,13 +164,16 @@ def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
         assert analysis.Analyses._options("grep", {"regex": [good]}).regex == [good]
 
 
+TEXT = "".join(map(chr, range(0xd100)))
 SLOW = ["a*a*a*a*b", r"\w+\s*\w+\s*\w+$", "a*aa*b", "a?a?a?a?a?", ".*a.*b.*c.*d", "x*(?:a|x*)b", "(?:x*)?(?:x*)?(?:x*)?y",
         "(?:x*y?){0,4}z", "x*(?=x*(?=x*y))", "x*(?!x*y)",
         "(?:a|aa)" * 30 + "z", "(?:ab|[ab]b)" * 30 + "z", "(?:(?:a|aa){1,4}){4}z", "((((((((\\b){5}){5}){5}){5}){5}){5}){5}){5}x",
-        r"(?:((((\b){99}){99}){99}){99})?x", r"(?:((((\b){99}){99}){99}){99}){0,9}x", r"(?:\b)?" * 30 + "x", "(?=a)?" * 30 + "x",
+        r"(?:((((\b){99}){99}){99}){99})?x", r"(?:((((\b){99}){99}){99}){99}){0,9}x",
+        r"(?:a((((\b){99}){99}){99}){99})?x", r"(?:\b)?" * 30 + "x", "(?=a)?" * 30 + "x",
         r"(?:\b){1,2}" * 30 + "x", r"\u4e00*[\u4e00-\u4e05]*z",
         r"[\u2010-\u9fff]*\w*z", r"[\u4e00-\ua48d]*\W*z", r"[\u2010-\u2fff]*\s*z", r"(?i)k*[\u2100-\u214f]*z",
-        r"(?i)[\u0400-\u0450]*[\u0a7c-\u1e04]*z", r"(?:\U0001f600|[\U0001f600x]\U0001f600)" * 30 + "z",
+        r"(?i)[\u0400-\u0450]*[\u0a7c-\u1e04]*z",
+        r"[\u4e00-\ua4d5]*\W*z", r"(?i)[\u1050-\u10cf]*[\u2ce5-\u2d2f]*z", r"[\u2010-\u2030]*[^\w\s]*z", r"[^\W\d]*[\u0660-\u0680]*z", r"(?:\U0001f600|[\U0001f600x]\U0001f600)" * 30 + "z",
         "[ab]{0,4}ab" * 12, "(?:(?:b?ab){0,4}){0,4}" * 5, "(?:ab|ab)" * 30, "[ab]*a{1,3}ba" * 12, r"(?a)\W*\u00e9*z"]
 QUICK = [".*foo.*bar", r"\S+@\S+\.\S+", "[^,]*,[^,]*,[^,]*,[^,]*,[^,]*", r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}",
          r"https?://[^\s]+", "password|passwd", "(?:GET|POST|PUT) /(?:api|app)/",
@@ -217,6 +220,50 @@ def test_the_check_has_the_classes_and_the_cases_of_the_engine():
     assert not grep.refused(r"[^\xe0]*\xc0*z", any_case=True) and not grep.refused("[^a]*A*z", any_case=True)
     assert grep.refused("\u0130*i*z", any_case=True) and grep.refused("(?a)\u00c9*[^\u00e9]*z", any_case=True)
     assert grep.refused("(?i:b)[^a]*A*z") and grep.refused("(?-i:[^a]*)A*z", any_case=True)
+
+
+def test_the_check_has_every_case_that_the_engine_has():
+    """Of all of Unicode, by the engine's own tables: Python's lower() and upper() missed twelve letters."""
+    import _sre
+    from re._casefix import _EXTRA_CASES
+
+    by_lower = {}
+    for n in range(0x110000):
+        by_lower.setdefault(_sre.unicode_tolower(n), set()).add(n)
+    cases, compared = grep._cases(), 0
+    for lower, group in by_lower.items():
+        group = group.union({lower}, *(by_lower.get(other, {other}) for other in _EXTRA_CASES.get(lower, ())))
+        if len(group) > 1:
+            compared += 1
+            assert all(set(map(chr, group)) <= cases.get(chr(n), set()) for n in group), group
+    assert compared > 1000
+    assert grep.refused("(?i)\u0390*\u1fd3*z") and not grep.refused("\u0390*\u1fd3*z")
+
+
+def test_each_letter_of_latin_1_is_compared_in_every_case():
+    """The other case of some is far from it: \u00df and \u00ff were taken to share nothing with what is not them."""
+    for c in map(chr, range(0xaa, 0x100)):
+        both = set(re.findall(c, TEXT, re.I)) & set(re.findall(f"(?-i:[^{c}])", TEXT, re.I))
+        assert bool(both) == bool(grep.refused(f"{c}*(?-i:[^{c}]*)z", any_case=True)), (c, both)
+
+
+def test_a_range_is_compared_by_all_that_it_holds():
+    """With each class, by the engine's own word: ranges that begin or end at, or beside, the end of a run of a kind."""
+    import random
+
+    ends = [n for edges in grep._kind_edges() for n in edges if 0x100 < n < 0xd000]
+    some = random.Random(1225)
+    held = 0
+    for _ in range(300):
+        first = some.choice(ends) + some.choice((-1, 0, 1))
+        one = f"[\\u{first:04x}-\\u{min(0xd0ff, some.choice([first + 3, first + 90, max(first, some.choice(ends))])):04x}]"
+        other = some.choice([r"\w", r"\W", r"\s", r"\d", r"[^\w\s]", r"[^\W\d]"])
+        if set(re.findall(one, TEXT)) & set(re.findall(other, TEXT)):
+            held += 1
+            assert grep.refused(f"{one}*{other}*z"), (one, other)
+        else:
+            assert not grep.refused(f"{one}*{other}*z"), (one, other)
+    assert 50 < held < 300
 
 
 def test_the_check_of_a_pattern_ends():
