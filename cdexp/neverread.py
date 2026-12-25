@@ -317,7 +317,8 @@ def _forget(volume) -> None:
             [value for at in _reached(fs) for value in list(getattr(at, "__dict__", {}).values())
              if isinstance(value, _CACHE)])
     for stream in kept[0]:
-        stream._buf = None
+        with stream._lock:                  # a RAID's stream is under every volume on it, and another may be reading
+            stream._buf = None
     for cache in kept[1]:
         cache.cache_clear()
     if getattr(fs, "_packed_ino", None) is not None:

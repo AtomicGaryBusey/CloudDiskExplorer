@@ -13,6 +13,7 @@ import io
 import json
 import shutil
 import struct
+import threading
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -776,3 +777,20 @@ def test_the_recovery_commands_count_from_the_same_record():
     assert ops.unread_ranges(disk, 0, 10_000) == [(1024, 1536), (9728, 272)]
     assert ops.unread_in_runs(session, [(0, 100), (None, 5), (1000, 1000)]) == 76 + 560
     assert ops.unread_in_runs(SimpleNamespace(disk=object(), volume=session.volume), [(0, 1)]) is None
+
+
+def test_a_kept_block_is_not_dropped_from_under_another_volumes_read():
+    """Volumes on one RAID share its stream, and the GUI reads each under a lock of its own."""
+    from dissect.util.stream import RangeStream     # after cdexp, which sets how much its streams read at once
+
+    stream = RangeStream(io.BytesIO(bytes(range(256)) * 64), 0, 16384, align=4096)
+    volume = SimpleNamespace(fh=stream, fs=None)
+    stream.seek(10)
+    assert stream.read(4) == bytes(range(10, 14)) and stream._buf
+    with stream._lock:                      # as a read of the other volume's holds it
+        other = threading.Thread(target=neverread._forget, args=(volume,), daemon=True)
+        other.start()
+        other.join(0.3)
+        assert other.is_alive() and stream._buf
+    other.join(10)
+    assert not other.is_alive() and stream._buf is None
