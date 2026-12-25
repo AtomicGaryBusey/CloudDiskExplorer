@@ -7,6 +7,7 @@ transaction logs /home/alice's inode-table block and directory block as they wer
 dtime, zeroes its links, size and extents, frees its blocks and inode, and drops its directory entry (the previous
 entry's rec_len grows over it, so the name stays in the slack)."""
 
+import argparse
 import datetime
 import gzip
 import hashlib
@@ -411,7 +412,7 @@ def test_a_file_deleted_while_open_has_a_hash_where_no_live_file_has_its_blocks(
     assert row["sha256"] is None and "; not hashed: the file was deleted while open" in row["recovery"]
     # nor where the table lacks a file's location
     from cdexp import owner
-    monkeypatch.setattr(owner, "not_covered", lambda path: 1)
+    monkeypatch.setattr(owner, "not_covered", lambda index, path: 1)
     assert _by_cli(data, first, tmp_path, capsys)["sha256"] is None
     monkeypatch.undo()
     # one with a deletion time is on no such list: its number is in use again
@@ -427,6 +428,53 @@ def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_a_later_blo
     struct.pack_into("<I", data, slot + 0x28 + 8, fs.get("/etc/passwd").dataruns()[0][0])      # its third block
     row = _by_cli(_with_block_and_inode_in_use(data, first, 0), first, tmp_path, capsys)
     assert row["held_now_by"] is None and row["sha256"] is None
+
+
+def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_a_block_of_its_indirect_block(tmp_path, capsys):
+    """The commit security review: only the blocks named in the inode itself were looked up."""
+    for live in (False, True):
+        data, first, _, free = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+        fs = _fs(data)
+        bs = fs.block_size
+        slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (first - 1) * fs.sb.s_inode_size
+        layout = extdeleted.Layout(fs)
+        spare = [b for b in range(free + 8, layout.block_count) if layout.block_in_use(b) is False][:11]
+        blocks = [*range(free, free + 3), *spare[:9]]
+        last = fs.get("/etc/passwd").dataruns()[0][0] if live else spare[9]
+        struct.pack_into("<15I", data, slot + 0x28, *blocks, spare[10], 0, 0)
+        struct.pack_into("<I", data, slot + 0x04, 13 * bs)
+        data[spare[10] * bs:(spare[10] + 1) * bs] = struct.pack("<I", last).ljust(bs, b"\0")
+        row = _by_cli(_with_block_and_inode_in_use(data, first, 0, 12), first, tmp_path, capsys)
+        assert row["held_now_by"] is None and row["data_runs"]
+        assert bool(row["sha256"]) == (not live), row["recovery"]
+
+
+def test_what_of_the_live_entries_the_owner_table_does_not_tell(tmp_path, monkeypatch):
+    """A folder whose blocks cannot be read counts, and one the index could not list; a deleted file does not."""
+    from cdexp import owner
+
+    data, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    image = tmp_path / "ext.img"
+    image.write_bytes(data)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    try:
+        index, volume = session.index, session.volume
+        assert owner.not_covered(index, owner.build(volume, index)) == 0
+        real = volume.fs.get_inode
+
+        def failing(inum, *args, **kwargs):
+            if inum == etc:
+                raise ValueError("damaged")
+            return real(inum, *args, **kwargs)
+        etc = index.db.execute("SELECT ref FROM entries WHERE path = '/etc'").fetchone()["ref"]
+        monkeypatch.setattr(volume.fs, "get_inode", failing)
+        owner.table_path(index).unlink()
+        table = owner.build(volume, index)
+        assert owner.not_covered(index, table) == 1
+        index.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_dirs', '2')")
+        assert owner.not_covered(index, table) == 3
+    finally:
+        session.close()
 
 
 def test_a_file_deleted_while_open_has_no_hash_where_another_deleted_inode_names_its_blocks(tmp_path, capsys):

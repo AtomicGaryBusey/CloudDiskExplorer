@@ -21,10 +21,12 @@ from pathlib import Path
 from . import bounded, proclock, unread
 from .winpath import io_path, sqlite_path
 from .account import NOT_READ
+from .extdeleted import INLINE_DATA_FL
 
-TABLE_VERSION = "8"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
+TABLE_VERSION = "9"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
                             # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared);
                             # 8: none from a source that stopped answering (NotBuilt): an older one may lack files
+                            # 9: how many live entries of an ext volume have no place in it (not_covered)
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 SHARED_NAMES = 5             # live entries named in a note about a byte they share
 BATCH = 5000
@@ -228,6 +230,19 @@ def _other_runs(volume, row, seen: set):
     yield "", runs, unit
 
 
+def _place_not_known(volume, row, found: list) -> bool:
+    """Whether a live entry of an ext volume has blocks, or can have, that `found` does not tell: all of its places that
+    could be read. False for one that is known to have none (an empty file, holes only, data held in its inode)."""
+    if row["deleted"] or (row["kind"] == "file" and not row["size"]):
+        return False
+    if any(runs for _, runs, _ in found):       # a hole is a run too
+        return False
+    try:
+        return not volume.fs.get_inode(row["ref"] if row["ref"] is not None else 2).inode.i_flags & INLINE_DATA_FL
+    except Exception:       # noqa: BLE001 - an inode that cannot be read: its blocks are not known
+        return True
+
+
 def _fill(db, volume, index, key: str, log) -> None:
     """The extent table of a new owner table, written into `db` (build's .partial file) and committed."""
     db.executescript(SCHEMA)
@@ -237,7 +252,7 @@ def _fill(db, volume, index, key: str, log) -> None:
     query = ("SELECT rowid AS entry_rowid, * FROM entries WHERE (ref IS NOT NULL OR path = '/') "
              "AND (kind = 'file' OR kind = 'dir')")
     total = index.db.execute(f"SELECT count(*) FROM ({query})").fetchone()[0]
-    rows, unknown = [], 0
+    rows, unknown, live_unknown = [], 0, 0
     # each row as the cursor gives it, not all of them in memory first (fetchall held every file and folder of a
     # large volume at once: D-601)
     for done, row in enumerate(index.db.execute(query), 1):
@@ -251,6 +266,8 @@ def _fill(db, volume, index, key: str, log) -> None:
                                f"{done - 1} of {total} entries' locations were read ({exc}). Nothing is kept of them: "
                                f"run it again") from exc
             found = []          # a damaged record: its location unknown, and counted so
+        if volume.fs_type == "ext" and _place_not_known(volume, row, found):
+            live_unknown += 1
         for stream, runs, unit in found:
             position = 0
             for lcn, count in runs or []:
@@ -277,7 +294,8 @@ def _fill(db, volume, index, key: str, log) -> None:
     db.execute("CREATE INDEX extents_start ON extents (start)")
     db.execute("CREATE INDEX extents_entry ON extents (entry)")
     db.executemany("INSERT OR REPLACE INTO meta VALUES (?, ?)",
-                   [("source", key), ("unknown", str(unknown)), ("fs_type", volume.fs_type or ""), ("complete", "1")])
+                   [("source", key), ("unknown", str(unknown)), ("live_unknown", str(live_unknown)),
+                    ("fs_type", volume.fs_type or ""), ("complete", "1")])
     db.commit()
 
 
@@ -551,11 +569,13 @@ def live_spans(index, path: Path, lo: int, hi: int) -> list[tuple[int, int]]:
     return [(start, end) for start, end in joined]
 
 
-def not_covered(path: Path) -> int:
-    """How many files' locations the table does not have, because they could not be read."""
+def not_covered(index, path: Path) -> int:
+    """How many live files and folders of an ext volume have blocks that the table does not tell, because their place, or
+    the folder they are in, could not be read. Above 0, a byte in no entry's extent can still be a live file's."""
     db = sqlite3.connect(sqlite_path(path))
     try:
-        return int(dict(db.execute("SELECT key, value FROM meta")).get("unknown") or 0)
+        return int(dict(db.execute("SELECT key, value FROM meta"))["live_unknown"]) + int(
+            index.meta().get("unreadable_dirs") or 0)
     finally:
         db.close()
 

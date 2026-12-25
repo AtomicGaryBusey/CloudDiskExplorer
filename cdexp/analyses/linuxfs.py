@@ -2175,7 +2175,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 if holders["table"] is None:
                     holders["table"] = owner.build(session.volume, index, lambda m: None)
                 if holders["not_covered"] is None:
-                    holders["not_covered"] = owner.not_covered(holders["table"])
+                    holders["not_covered"] = owner.not_covered(index, holders["table"])
                 if holders["not_covered"] or owner.live_bytes(index, holders["table"], block * bs, (block + count) * bs):
                     return False
         except owner.NotBuilt:
@@ -2517,12 +2517,13 @@ def run_ext_deleted(session, opts, log) -> Result:
                 order = max((t.order for t in txs if t.commit_ns is not None and t.commit_ns <= deleted_ns),
                             default=min(by_order, default=0) - 1) if deleted_ns is not None else None
                 gone = now["dtime"] if deleted_ns is not None else None
-                recovery, runs, _, holder, _, later_use, used = recover(now, [], order, number, gone)
+                held_notes: list = []
+                recovery, runs, held, holder, _, later_use, used = recover(now, held_notes, order, number, gone)
                 # No hash of what can be another file's: blocks free now that one had since, and blocks in use now, but
                 # of a file deleted while open (on the orphan list, its inode in use too: they are its own still) where
                 # no live file has any of them. Its inode alone proves nothing: the number can be in use again
                 still_open = (deleted_ns is None and not now["links"] and layout.inode_in_use(number) is True)
-                own_still = used and still_open and no_live_file_holds(current)
+                own_still = used and still_open and not held_notes and no_live_file_holds(held)
                 taken = later_use + (0 if own_still else used)
                 if used and still_open and not own_still and holder is None:
                     recovery += ("; not hashed: the file was deleted while open, and it was not shown that no live file "
