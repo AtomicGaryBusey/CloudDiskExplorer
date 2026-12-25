@@ -432,6 +432,8 @@ text) had these already. Left:
 - [x] (done 2026-12-24) NTFS says when two deleted files claim the same clusters, as FAT and exFAT do.
 - [ ] Never read (cdexp/neverread.py): in the GUI, two volumes over one RAID read at once: a block one of them keeps can answer the
   other's watched read, and the file goes unmarked. Each volume needs its own kept block, or the kept block its record. (ZGX)
+- [ ] The same: an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. Say on the disk's info whether the
+  image records its unread sectors (asked by the MCP server's session).
 - [ ] The same: a file's own record (MFT record, inode, FAT chain), a small file kept in it, a volume's map that is read once, and a
   floppy image's missing sectors are not told.
 - [x] From the MCP server's evaluation of 2026-12-24: `clock-changes`' `check_times` places two times in a session that the session
