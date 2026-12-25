@@ -89,6 +89,7 @@ def _same_but_for_the_zip(plain: Path, zipped: Path, at: int) -> list[tuple]:
     """The volumes are those of the image without the ZIP, but for the ZIP named on the first and listed last."""
     before, after = _rows(plain), _rows(zipped)
     inside = [r for r in after if r[0] == "0:md:0:zip"]         # a RAID1 lists what is in its array too
+    assert len(inside) == sum(r[0] == "0:md" for r in after)     # or the line below would hold for none at all
     assert all(r[3:5] == after[-1][3:5] and r[-1].endswith("(inside the array 0:md)") for r in inside)
     after = [r for r in after if r not in inside]
     end = at + len(_zip())
