@@ -525,6 +525,7 @@ def test_a_second_look_asks_the_image_for_all_the_first_asked_for(env, recorded,
         rows = rows[:12] + rows[-12:]
         told = [[asked(session, row) for row in rows] for _ in range(2)]
         assert any(told[0]) and told[0] == told[1]
+        assert asked(session, rows[0], before_recall=True)      # as if its place were not known (on a RAID, say)
         for row, gap in zip(rows, told[1]):
             fresh = cli.Session(opened)     # one other file looked at, for what a volume reads once; of this one nothing is kept
             try:

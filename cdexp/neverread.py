@@ -119,8 +119,8 @@ class Gap:
                             f"disk bytes {disk_at}-{disk_at + n - 1}")
                            for (at, disk_at, n), name in zip(self.spots, self.names))
         if self.watched:
-            return (f"up to {self.bytes} of the bytes read for it lie on sectors the acquisition could not read, so are "
-                    f"not the evidence's: {places}" + (f", and {self.more} more places" if self.more else ""))
+            return (f"up to {self.bytes} of the bytes read for it lie on sectors the acquisition could not read, so "
+                    f"are not the evidence's: {places}" + (f", and {self.more} more places" if self.more else ""))
         what = "the bytes it is stored in" if self.stored else f"the {self.of} bytes read" if self.part else \
             f"its {self.of} bytes"
         return (f"{self.bytes} of {what} lie on sectors the acquisition could not read, so are not the evidence's: "
