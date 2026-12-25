@@ -164,21 +164,29 @@ def _carve(session, opts, log, job=None):
     from .. import carve
 
     opts.stop = job.cancel_requested if job is not None else None    # PhotoRec polled, and stopped on a cancel
+    opts.rows_written = 0
     try:
-        result = carve.run(session, opts, log, Path(opts.out))
-        if job is not None:         # for the examination record (case.record_gui_job_end)
-            from ..case import manifest_summary
-
-            carved = result.summary.get("carved")
-            job.exports = [manifest_summary(Path(opts.out) / "cdexp-manifest.csv", carved)] if carved else []
-        return result
+        return carve.run(session, opts, log, Path(opts.out))
     except carve.CarveError as exc:
         if "the output folder changed" in str(exc):
             raise ApiError(409, scrub(str(exc)), "output_changed") from None
         raise ApiError(400, f"carve: {scrub(str(exc))}", "bad_request") from None
     finally:
-        if getattr(opts, "anchor", None) is not None:
-            opts.anchor.close()
+        # for the examination record (case.record_gui_job_end), also of a carve cancelled or stopped by an error: the
+        # rows it wrote are in the manifest. Before the held folder is closed: the manifest is read through it
+        anchor = getattr(opts, "anchor", None)
+        try:
+            if job is not None:
+                from ..case import manifest_summary
+
+                job.exports = [manifest_summary(Path(opts.out) / "cdexp-manifest.csv", opts.rows_written,
+                                                anchor=anchor)] if opts.rows_written else []
+                if anchor is not None:
+                    job.meta["output_identity"] = {"device": str(anchor.identity[0]), "inode": str(anchor.identity[1])}
+                    job.meta["output_path_names_it"] = anchor.names_it()
+        finally:
+            if anchor is not None:
+                anchor.close()
 
 
 # analyses whose times are the registry's or a jump list's: --clock-corrected is a plain switch (ops.with_clock)

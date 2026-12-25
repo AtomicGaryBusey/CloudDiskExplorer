@@ -485,19 +485,33 @@ def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: 
         log(f"warning: the examination record of case {state.get('name')!r} was not written: {exc}")
 
 
-def manifest_summary(path: Path, rows: int, not_whole: int = 0) -> dict:
+def manifest_summary(path: Path, rows: int, not_whole: int = 0, anchor=None) -> dict:
     """An export as the record names it: the manifest, the rows this command added (and how many of them are of copies
-    that are not whole files, where there are any), and the manifest's SHA-256 after."""
-    digest = bulkhash.sha256()
+    that are not whole files, where there are any), and the manifest's SHA-256 and size after (a later export only adds
+    to it, so its first `manifest_size` bytes stay those hashed: casereport checks that).
+
+    `anchor` (outdir.OutputDir): the output folder held open, which must still be open. The manifest is then read
+    through it, never by its path: a folder put at the path as the export ended had ITS manifest recorded as this
+    export's (the Daybreak review, 2026-12-25). The folder's identity is recorded, and whether the path named it."""
+    from .files import io_path
+
+    digest, size = bulkhash.sha256(), 0
     try:
-        with open(path, "rb") as fh:
+        fh = open(io_path(path), "rb") if anchor is None else anchor.open_read([Path(path).name])
+        if fh is None:
+            raise FileNotFoundError(path)
+        with fh:
             for block in iter(lambda: fh.read(1 << 20), b""):
                 digest.update(block)
+                size += len(block)
         sha = digest.hexdigest()
     except OSError:
-        sha = None
-    return {"manifest": str(path), "rows_added": rows, "manifest_sha256": sha,
-            **({"not_whole": not_whole} if not_whole else {})}
+        sha = size = None
+    held = {} if anchor is None else {
+        "folder": {"device": str(anchor.identity[0]), "inode": str(anchor.identity[1])},
+        "path_names_it": anchor.names_it()}
+    return {"manifest": str(path), "rows_added": rows, "manifest_sha256": sha, "manifest_size": size,
+            **({"not_whole": not_whole} if not_whole else {}), **held}
 
 
 # -- `cdexp case` -------------------------------------------------------------------------------------------------

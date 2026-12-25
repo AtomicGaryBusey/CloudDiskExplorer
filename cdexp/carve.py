@@ -292,8 +292,16 @@ def run(session, opts, log, out_dir: Path):
         log(f"{sum(n for _, n in keep) >> 20} MiB of free space in {len(keep)} runs, of {size >> 20} MiB")
     # With `anchor` (outdir.OutputDir: the folder a caller checked, held open; feature carve-output-identity) the
     # folder must be there already, the carved files are created and the manifest appended through it, and its path
-    # must still name it before and after the copying out
+    # must still name it before the copying out; should it not after, the files are in the held folder and that is said
     anchor = getattr(opts, "anchor", None)
+
+    def recorded(target: Path) -> str:
+        """What a row gives as `output`, as an export's does (gui/export.py): in a held folder the names below it, as
+        the path may name something else by the time it is read."""
+        return str(target) if anchor is None else target.relative_to(out_dir).as_posix()
+
+    held = "" if anchor is None else (f"; {files.HELD_OUTPUT}, device {anchor.identity[0]} inode "
+                                      f"{anchor.identity[1]}")
 
     def still_there():
         if anchor is None:
@@ -422,8 +430,9 @@ def run(session, opts, log, out_dir: Path):
                     writing = True
                     write_row([source, volume.label if volume is not None else "", f"carved:{c.name}", size_on_disk,
                                c.hashes["md5"], c.hashes["sha1"], c.hashes["sha256"], "", "", "", "", "",
-                               dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), str(target), "",
-                               "carve", note], sha384=c.hashes["sha384"])
+                               dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(target), "",
+                               "carve", note + held], sha384=c.hashes["sha384"])
+                    opts.rows_written = getattr(opts, "rows_written", 0) + 1     # for the examination record
                     writing = False
                 except BaseException as exc:
                     # the copy made, and not to be left in the output folder without its manifest row: removed
@@ -441,7 +450,7 @@ def run(session, opts, log, out_dir: Path):
                 rows.append({"file": c.name, "type": c.name.rsplit(".", 1)[-1].lower(), "size": size_on_disk,
                              "sha256": c.hashes["sha256"], "md5": c.hashes["md5"], "sha1": c.hashes["sha1"],
                              "disk_runs": disk_runs, "volume_runs": volume_runs, "thumbnail": thumbnail,
-                             "output": str(target)})
+                             "output": recorded(target)})
         finally:
             manifest.close()
     except Exception as exc:
@@ -492,6 +501,13 @@ def run(session, opts, log, out_dir: Path):
                             f"offsets: a carved file's runs are the volume's; one that ran on into allocated space "
                             f"has zeros there, not the allocated file's bytes")
         result.notes.extend(free_notes)
+    if anchor is not None:
+        result.notes.append(f"the output names are below the output folder held open (device {anchor.identity[0]}, "
+                            f"inode {anchor.identity[1]})")
+        if not anchor.names_it():
+            result.notes.insert(0, f"THE PATH {out_dir} NO LONGER NAMES THE OUTPUT FOLDER: the carved files are in the "
+                                   f"folder that was checked (device {anchor.identity[0]}, inode {anchor.identity[1]}), "
+                                   f"and where it is now is not known to cdexp")
     if leftovers:
         result.notes.append(f"the staging folder {staging} was not wholly removed: {len(leftovers)} path(s) left "
                             f"(among them {leftovers[0]}), which may hold a copy of the input: delete it by hand")

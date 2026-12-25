@@ -222,8 +222,9 @@ class OutputDir:
             return False
         return stat.S_ISDIR(found.st_mode) and (found.st_dev, found.st_ino) == self.identity
 
-    def head(self, parts, limit: int = 1 << 16) -> bytes | None:
-        """The first `limit` bytes of a file, or None when nothing of that name is there; a link is refused."""
+    def open_read(self, parts):
+        """A file of the held folder open for reading in binary, or None when nothing of that name is there; a link is
+        refused. For hashing what this export wrote: by its path, another folder's file could be the one hashed."""
         parts = tuple(parts)
         try:
             folder = self._folder(parts[:-1], make=False)
@@ -236,7 +237,14 @@ class OutputDir:
             if exc.errno != errno.ELOOP:
                 raise
             raise Changed(f"{'/'.join(parts)} is a link or not a regular file ({exc})") from None
-        with os.fdopen(fd, "rb") as handle:
+        return os.fdopen(fd, "rb")
+
+    def head(self, parts, limit: int = 1 << 16) -> bytes | None:
+        """The first `limit` bytes of a file, or None when nothing of that name is there; a link is refused."""
+        handle = self.open_read(parts)
+        if handle is None:
+            return None
+        with handle:
             return handle.read(limit)
 
     def size(self, parts) -> int | None:

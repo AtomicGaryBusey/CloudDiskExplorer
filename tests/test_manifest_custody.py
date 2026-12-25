@@ -1,0 +1,206 @@
+"""The manifest a case's record names is the one the export wrote (the Daybreak review, 2026-12-25): its hash was taken
+by the output folder's path as the job ended, so a folder put there in between had its own manifest recorded."""
+
+import csv
+import hashlib
+import json
+import shutil
+import sys
+import time
+
+import pytest
+
+from cdexp import carve, case, casereport, cli, files, outdir
+from test_export_identity import disk  # noqa: F401 (fixture)
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+from test_not_whole import _ended
+
+swaps = pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses to rename a folder held open: test_winat.py")
+CARVED = {"f0000001.jpg": b"first carved", "f0000002.png": b"second carved file"}
+
+
+@pytest.fixture
+def photorec(monkeypatch):
+    """A stand-in for PhotoRec, which writes two files and its report as PhotoRec does."""
+    def ran(argv, cwd, stop, log, watch=None):
+        folder = cwd / "carved.1"
+        folder.mkdir()
+        listed = ""
+        for n, (name, data) in enumerate(CARVED.items()):
+            (folder / name).write_bytes(data)
+            listed += (f"<fileobject><filename>{name}</filename><filesize>{len(data)}</filesize><byte_runs>"
+                       f"<byte_run offset='0' img_offset='{n * 512}' len='512'/></byte_runs></fileobject>")
+        (folder / "report.xml").write_text(f"<dfxml>{listed}</dfxml>", encoding="utf-8")
+        return 0, ""
+
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    monkeypatch.setattr(carve, "run_photorec", ran)
+
+
+def _swap_before_the_summary(monkeypatch, out, moved) -> list:
+    """As the export ends, after its last look at the folder and before its manifest is hashed: the folder is renamed,
+    and one put at its path with files of its own and a manifest that is true of them."""
+    real, decoy = case.manifest_summary, []
+
+    def summary(path, *args, **kwargs):
+        out.rename(moved)
+        shutil.copytree(moved, out)
+        with open(out / "cdexp-manifest.csv", encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+        for row in rows:
+            data = b"planted " + row["output"].encode()
+            (out / row["output"]).write_bytes(data)
+            row.update(size=len(data), sha256=hashlib.sha256(data).hexdigest(), sha384=hashlib.sha384(data).hexdigest())
+        with open(out / "cdexp-manifest.csv", "w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        decoy.append(_sha(out / "cdexp-manifest.csv"))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(case, "manifest_summary", summary)
+    return decoy
+
+
+def _sha(path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _carve(server, out) -> dict:  # noqa: F811
+    body = {"out": str(out), "types": "jpg,png", "output_identity": outdir.identity_of(out)}
+    return server.wait_job(server.json("POST", "/api/disks/t/analysis/carve", body, expect=202)["job"]["id"])
+
+
+def _export(server, label, rows, out) -> dict:  # noqa: F811
+    body = {"paths": [r["path"] for r in rows[:2]], "output": str(out), "output_identity": outdir.identity_of(out)}
+    return server.wait_job(server.json("POST", vol_url("t", label, "export"), body, expect=202)["job"]["id"])
+
+
+@swaps
+@pytest.mark.parametrize("kind", ["export", "carve"])
+def test_a_folder_put_at_the_path_as_the_export_ends_is_not_recorded(server, env, disk, photorec, monkeypatch, kind):  # noqa: F811
+    label, rows = disk
+    out, moved = env / "out", env / "moved"
+    out.mkdir()
+    identity = outdir.identity_of(out)
+    case.open_case(cli.CONFIG, env / "case", "n", "auth")
+    decoy = _swap_before_the_summary(monkeypatch, out, moved)
+    done = _carve(server, out) if kind == "carve" else _export(server, label, rows, out)
+    assert done["status"] == "done" and decoy, done
+    recorded, = _ended(env / "case", "analysis" if kind == "carve" else "export")["exports"]
+    assert recorded["manifest_sha256"] == _sha(moved / "cdexp-manifest.csv") != decoy[0]
+    assert recorded["manifest_size"] == (moved / "cdexp-manifest.csv").stat().st_size and recorded["rows_added"] == 2
+    assert recorded["folder"] == identity and recorded["path_names_it"] is False
+    # the draft: the decoy's files do match the decoy's rows, and that certifies nothing
+    data = casereport.draft(env / "case")
+    checked, = data["exports"]
+    assert checked["untied"] and not checked["complete"] and checked["copies_checked"] == 0, checked
+    text = casereport.markdown(data)
+    assert "not shown to be the manifest recorded" in text and "files are in the folder that was checked" in text
+    # put back, the recorded folder is checked in full
+    shutil.rmtree(out)
+    moved.rename(out)
+    checked, = casereport.draft(env / "case")["exports"]
+    assert checked["complete"] and checked["copies_matching"] == checked["copies_checked"] == 2
+
+
+def test_a_carve_into_a_held_folder_names_its_files_below_it(server, env, disk, photorec):  # noqa: F811
+    out = env / "out"
+    out.mkdir()
+    done = _carve(server, out)
+    assert done["status"] == "done", done
+    identity = outdir.identity_of(out)
+    assert done["output_identity"] == identity and done["output_path_names_it"] is True
+    with open(out / "cdexp-manifest.csv", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert [r["output"] for r in rows] == [f"carved.1/{name}" for name in CARVED]
+    for row, data in zip(rows, CARVED.values()):
+        assert (out / row["output"]).read_bytes() == data
+        assert row["notes"].endswith(f"{files.HELD_OUTPUT}, device {identity['device']} inode {identity['inode']}")
+
+
+def test_a_carve_stopped_part_way_records_the_rows_it_wrote(server, env, disk, photorec, monkeypatch):  # noqa: F811
+    case.open_case(cli.CONFIG, env / "case", "n", "auth")
+    real = carve.hash_file
+
+    def hashed(path):
+        if path.name == "f0000002.png":
+            raise carve.CarveError("the second file could not be read")
+        return real(path)
+
+    monkeypatch.setattr(carve, "hash_file", hashed)
+    out = env / "out"
+    out.mkdir()
+    assert _carve(server, out)["status"] == "error"
+    recorded, = _ended(env / "case", "analysis")["exports"]
+    assert recorded["rows_added"] == 1 and recorded["manifest_sha256"] == _sha(out / "cdexp-manifest.csv")
+    checked, = casereport.draft(env / "case")["exports"]
+    assert checked["copies_matching"] == checked["copies_checked"] == 1
+
+
+@swaps
+def test_a_carve_whose_path_names_another_folder_by_its_end_says_so(server, env, disk, photorec, monkeypatch):  # noqa: F811
+    out, moved = env / "out", env / "moved"
+    out.mkdir()
+    real, swapped = carve.hash_file, []
+
+    def hashed(path):
+        if not swapped:
+            out.rename(moved)
+            out.mkdir()
+            swapped.append(True)
+        return real(path)
+
+    monkeypatch.setattr(carve, "hash_file", hashed)
+    done = _carve(server, out)
+    assert done["status"] == "done" and done["output_path_names_it"] is False
+    assert "NO LONGER NAMES THE OUTPUT FOLDER" in json.dumps(done)
+    assert list(out.iterdir()) == [] and (moved / "carved.1" / "f0000002.png").exists()
+
+
+def test_a_draft_tells_added_rows_from_another_manifest(server, env, disk):  # noqa: F811
+    label, rows = disk
+    out = env / "out"
+    out.mkdir()
+    case.open_case(cli.CONFIG, env / "case", "n", "auth")
+    _export(server, label, rows, out)
+    _ended(env / "case", "export")
+    manifest = out / "cdexp-manifest.csv"
+    whole = manifest.read_bytes()
+    manifest.write_bytes(whole + whole.splitlines(keepends=True)[1])            # as a later export adds
+    checked, = casereport.draft(env / "case")["exports"]
+    assert checked["manifest_unchanged"] is False and checked["complete"] and checked["copies_checked"] == 3
+    for changed in (whole.replace(b"hello.txt", b"jello.txt", 1), whole[:-20]):    # edited; cut short
+        assert changed != whole
+        manifest.write_bytes(changed)
+        checked, = casereport.draft(env / "case")["exports"]
+        assert checked["untied"] and not checked["complete"] and checked["copies_checked"] == 0
+    # a later export to the same path, sound itself, does not hide the one before it
+    manifest.unlink()
+    _export(server, label, rows, out)
+    for _ in range(600):
+        data = casereport.draft(env / "case")
+        if len(data["exports"]) == 2:
+            break
+        time.sleep(0.05)
+    assert [x["complete"] for x in data["exports"]] == [False, True] and data["copies"]["untied"] == 1
+    assert "the manifest of 1 export(s) is not shown to be the one recorded" in casereport.warnings(data)[0]
+
+
+def test_a_manifest_that_could_not_be_hashed_ties_no_file_to_its_export(server, env, disk, monkeypatch):  # noqa: F811
+    label, rows = disk
+    out = env / "out"
+    out.mkdir()
+    case.open_case(cli.CONFIG, env / "case", "n", "auth")
+
+    def unread(self, parts):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(outdir.OutputDir, "open_read", unread)
+    monkeypatch.setattr(outdir.OutputDir, "head", lambda self, parts, limit=0: None)     # its header is read for appending
+    _export(server, label, rows, out)
+    recorded, = _ended(env / "case", "export")["exports"]
+    assert recorded["manifest_sha256"] is None and recorded["manifest_size"] is None and recorded["rows_added"] == 2
+    data = casereport.draft(env / "case")
+    assert data["exports"][0]["untied"] and data["exports"][0]["copies_checked"] == 0 and data["copies"]["untied"] == 1

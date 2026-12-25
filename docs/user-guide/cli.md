@@ -5627,7 +5627,7 @@ SHA-1 and SHA-256, and in its notes the PhotoRec version and the disk bytes it c
 as an export. One row per carved file on stdout: `file`, `type`, `size`, `sha256`, `md5`, `sha1`, `disk_runs` and
 `volume_runs` (`OFFSET+LENGTH;...`: the file's own bytes on the disk and in the volume, read from PhotoRec's
 `report.xml`), `thumbnail` (a JPEG's embedded thumbnail PhotoRec wrote beside it: it has no runs of its own) and
-`output`.
+`output` (in a folder held open, which only the GUI's API can ask for: the names below that folder).
 
 What PhotoRec finds is its own work, and its limits are its own (`cdexp limits`): a file that does not start on a
 512-byte sector boundary is not found, fragments out of order or braided with another file's are joined wrongly or
@@ -8899,7 +8899,9 @@ the draft could not check. `case report` prints the same on stderr.
   the first 200 too, and statement 4 counts them. The GUI's exports are checked like `cp`'s; one recorded before
   2026-12-23 is named as not checked, since the record did not name its manifest then. The draft says each copy was
   hashed again only when every manifest was read in full; an export that could not be is named, and its copies are
-  not certified by the draft. SHA-256 is justified by second-preimage resistance of the hash the manifest keeps.
+  not certified by the draft. A manifest that no longer begins with what was recorded (another file at its path, or
+  one edited) is said to be that, and none of its copies is checked; one that only gained rows is checked as usual.
+  SHA-256 is justified by second-preimage resistance of the hash the manifest keeps.
   The rule's notice requirement
   is stated. What only the certifier can say (who they are, their qualification, how they know, the declaration) is
   left as a `[bracketed]` placeholder. The GUI's downloads (a file, a byte range, a saved result) are listed after

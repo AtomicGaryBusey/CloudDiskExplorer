@@ -5,6 +5,16 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### An export's manifest is hashed through the held folder (2026-12-25)
+
+- **Security:** a carve or an export into a folder held open (`output_identity`) wrote its files there safely, but hashed its manifest by the
+  folder's path as it ended. A folder put at that path in the moment between had its own manifest recorded in the case as this export's. The
+  manifest is read through the held folder now, and the record keeps the folder's identity and whether the path still named it.
+- **Security:** `case report` said of any manifest that had changed that a later export may have added rows, and then checked the copies
+  against it. It checks now that the manifest still begins with what was recorded, and certifies nothing from one that does not.
+- **Fixed:** a carve into a held folder names its files below that folder, as an export does; one that stopped part way is in the case record
+  with the rows it wrote.
+
 ### `sqlite`: a write-ahead log whose header is damaged is read (2026-12-25)
 
 - **Fixed:** nothing of a `-wal` was read when its 32-byte header was damaged, with a note. Its frames are found by their checksums now, and

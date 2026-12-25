@@ -43,17 +43,19 @@ _IMAGE_KINDS = ((".e01", "ewf"), (".vhdx", "vhdx"), (".vhd", "vhdx"), (".avhdx",
 MAX_ROWS_LISTED = 100_000       # manifest rows listed one by one in a draft's data (every row is checked and counted)
 
 
-def _sha256(path: Path) -> str | None:
-    digest = bulkhash.sha256()
+def _sha256(path: Path, first: int | None = None) -> str | None:
+    """A file's SHA-256, or of its `first` bytes; None if it cannot be read or is shorter."""
+    digest, left = bulkhash.sha256(), first
     try:
         from .files import io_path
 
         with open(io_path(path), "rb") as fh:          # a long path on Windows (files.io_path)
-            for block in iter(lambda: fh.read(1 << 20), b""):
+            while block := fh.read(1 << 20 if left is None else min(left, 1 << 20)):
                 digest.update(block)
+                left = left if left is None else left - len(block)
     except OSError:
         return None
-    return digest.hexdigest()
+    return None if left else digest.hexdigest()
 
 
 def _digests(path: Path) -> tuple[str, str] | None:
@@ -160,6 +162,22 @@ def _check_export(export: dict, record_dir: Path) -> dict:
     # A manifest gains rows with each later export into the same folder, so it matching the recorded hash says no
     # change since this command; a later command's export can change it legitimately (its own line records that).
     out["manifest_unchanged"] = current == export.get("manifest_sha256")
+    # Rows are only ever added, so what was hashed then is still its first bytes. If it is not, this is another file, or
+    # one edited since: its rows are not this export's, and copies that match them prove nothing (a folder put in the
+    # output folder's place had its own files checked against its own manifest; the Daybreak review, 2026-12-25).
+    # A record from before the size was kept (2026-12-25) is read as it was; one that has the field and no hash or no
+    # size, whose manifest could not be read as the export ended, ties no file to it.
+    size, recorded = export.get("manifest_size"), export.get("manifest_sha256")
+    if "manifest_size" in export and (not recorded or isinstance(size, bool) or not isinstance(size, int) or size < 0):
+        out["untied"] = True
+        out["problem"] = "the manifest could not be hashed when the export ended, so nothing shows it is the one there now"
+        return out
+    if not out["manifest_unchanged"] and "manifest_size" in export and _sha256(manifest, size) != recorded:
+        out["untied"] = True
+        out["problem"] = ("the manifest there now does not begin with the one recorded: it is another file, or was edited"
+                          + (". The folder's path had already come to name another folder when the export ended: the "
+                             "files are in the folder that was checked" if export.get("path_names_it") is False else ""))
+        return out
     # Every row is checked and counted, however many (the post-quantum evidence review, 2026-12-11: the first 100,000
     # were, the rest silently not, while the draft said every copy was hashed again); past MAX_ROWS_LISTED rows are
     # counted, not listed one by one. A manifest that stops reading part way leaves the export incomplete, and says.
@@ -259,11 +277,13 @@ def _shown_rows(rows: list[dict], limit: int = 200) -> list[dict]:
 
 def _copies(exports: list[dict]) -> dict:
     """The copies of all exports, those not whole files and those not known to be: each manifest counted once, as it
-    is now (several exports into one folder share one, and each lists all its rows)."""
-    each = {x["manifest"]: x for x in exports}.values()
+    is now (several exports into one folder share one, and each lists all its rows). `untied`: the exports whose
+    manifest is not shown to be the one there now, each counted, whatever a later export into that folder says."""
+    each = {x["manifest"]: x for x in exports if not x.get("untied")}.values()
     return {"copies": sum(x["copies_checked"] for x in each), "not_whole": sum(x["not_whole"] for x in each),
             "not_known_whole": sum(x["not_known_whole"] for x in each),
-            "not_read": sum(1 for x in each if not x.get("complete"))}
+            "not_read": sum(1 for x in each if not x.get("complete")),
+            "untied": sum(1 for x in exports if x.get("untied"))}
 
 
 def warnings(data: dict) -> list[str]:
@@ -279,6 +299,9 @@ def warnings(data: dict) -> list[str]:
     if c["not_known_whole"]:
         out.append(f"{c['not_known_whole']} of the {c['copies']} copies listed are of deleted files, and whether they hold "
                    f"those files' own bytes is not known")
+    if c["untied"]:
+        out.append(f"the manifest of {c['untied']} export(s) is not shown to be the one recorded (another file is there "
+                   f"now, or it was edited), so their copies were not checked and are not certified")
     if c["not_read"]:
         out.append(f"{c['not_read']} manifest(s) could not be read in full, so their copies may include others that are "
                    f"not whole")
@@ -383,9 +406,8 @@ _GUI_EXPORTS = {"POST export", "POST analysis collect", "POST analysis carve"}
 
 def _exports_not_listed(entries: list[dict]) -> list[dict]:
     """The GUI's exports whose job's end line does not say what manifest it wrote ([] is said of one that copied
-    nothing): those recorded before 2026-12-23, when it began to, one the GUI stopped during, and one whose folder was
-    moved meanwhile. Their copies are in
-    no table of the draft."""
+    nothing): those recorded before 2026-12-23, when it began to, and one the GUI stopped during. Their copies are in no
+    table of the draft."""
     ended = {e.get("start_seq"): e for e in entries if e.get("event") == "gui job ended"}
     out = []
     for e in entries:
@@ -634,6 +656,7 @@ def markdown(data: dict) -> str:
         lines.append("")
     for x in data["exports"]:
         state = ("unchanged since it was recorded" if x["manifest_unchanged"] else
+                 "**not shown to be the manifest recorded**" if x.get("untied") else
                  "**changed since it was recorded** (a later export into the same folder adds rows; check the "
                  "record's later lines)" if x["manifest_unchanged"] is False else "**not found now**")
         lines += [f"Export by {_md(x['command'])} at {_md(x['at'])} ({_md(x['build'])}): manifest {_md(x['manifest'])}, "

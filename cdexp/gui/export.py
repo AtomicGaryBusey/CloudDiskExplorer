@@ -107,10 +107,10 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
         # for the examination record, also of an export cancelled or stopped by an error: its rows are in the manifest
         if not written["rows"]:
             job.exports = []
-        elif anchor is None or anchor.names_it():       # else that path is another folder's by now: none is named,
-            from ..case import manifest_summary         # and the draft says this export is not checked
+        else:           # through the held folder where there is one: its path may name another by now
+            from ..case import manifest_summary
 
-            job.exports = [manifest_summary(output / "cdexp-manifest.csv", **written)]
+            job.exports = [manifest_summary(output / "cdexp-manifest.csv", **written, anchor=anchor)]
         if anchor is not None:
             anchor.close()
 
