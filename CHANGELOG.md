@@ -5,6 +5,16 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### What a deleted file's blocks hold now (2026-12-25)
+
+- **Fixed:** `xfs-log` and `xfs-deleted` gave a SHA-256 of blocks that say themselves that they are another inode's: an extended
+  attribute's value, a link's target, a folder's or a list of extents. `blocks_state` now says how many of the blocks are, and whose,
+  and the row has no hash.
+- **Changed:** `blocks_state` in `xfs-log` and `xfs-deleted`, and `recovery` in `ext-deleted`, say that the file may have been changed
+  after the copy they are from: `free now (they may still have been overwritten while free, and the file may have been changed after
+  this copy)`. Where the freed inode has a later time than the copy, the row says that it was modified again, and when.
+- **Added:** a note in the three analyses on what a hash of a deleted file's blocks shows, and what it does not.
+
 ### Digits taken out of the GUI's answers (2026-12-24)
 
 - **Fixed, can affect results:** where a saved disk's URL had a short query (`disk.tar?2`), the GUI's server took that text out of all

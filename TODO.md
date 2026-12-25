@@ -400,11 +400,13 @@ text) had these already. Left:
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
   cache is said to have been read earlier. It costs no extra request.
-- [ ] `xfs-log`: 180 contents on 51 of the random volumes (tests/linuxvm) were not the file's last state, with no flag. Looked into 2026-12-24 on
-  volumes made again (114 of 4,355): 98 are another file's bytes, written while the blocks were free, and 16 an earlier state. To do (ZGX): a block
-  whose header names another inode is said, with no hash; the words of the rest carry both doubts.
-- [x] (closed 2026-12-24) One ext2 deletion time off by 419,874 s (ext2:124): not reproduced on seeds 0-199, and the image was not kept.
-- [ ] tests/linuxvm: Linux could not mount 64 of the 200 ext2 volumes, so they were not compared. Find out why (ZGX, after xfs-log).
+- [x] (done 2026-12-25) `xfs-log`: 180 contents on 51 of the random volumes were not the file's last state, with no flag. On volumes made again,
+  98 of 114 were another file's bytes, written while the blocks were free, and 16 an earlier state. A block that names another inode is
+  said now, with no hash; 90 of 4,342 are left with only the standing words, as nothing on the disk tells of them.
+- [x] (done 2026-12-25) tests/linuxvm: no ext2 volume that was cut off was compared, as Linux refuses `noload` for ext2. The deletion time
+  that was off by 419,874 s (ext2:124) was the comparison's own fault.
+- [ ] ext, volumes cut off (ZGX): a folder that a move left under two names is called a loop, and which names is not said (ext2:106); a link
+  whose block was never written gets 1,000 NULs as its target (ext2:175).
 - [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
   may have been overwritten: those looked at were overwritten by files the journal never showed.
 - [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without

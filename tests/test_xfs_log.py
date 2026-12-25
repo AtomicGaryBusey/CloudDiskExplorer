@@ -22,7 +22,7 @@ import fixturecopy
 FIX = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIX / "xfs-log.json").read_text(encoding="utf-8"))
 BLOCK = 4096
-FREE_NOW = "free now (they may still have been overwritten while free)"
+FREE_NOW = "free now (they may still have been overwritten while free, and the file may have been changed after this copy)"
 
 
 @pytest.fixture(scope="module")
@@ -889,3 +889,93 @@ def test_a_record_past_the_end_of_what_is_read_does_not_stop_the_log():
     log = L.Log(lambda offset, length: raw[offset:min(offset + length, 8 * 512)], len(raw), UUID, notes)
     rec = next(log.records())
     assert log.load(rec) == b"" and rec.state == "cut short" and "not all there" in notes[0]
+
+
+def _named(kind, uuid, place, owner):
+    """The start of a version 5 block that names its inode: xfs_attr3_rmt_hdr and xfs_dsymlink_hdr (the same places),
+    xfs_btree_block_lhdr, xfs_dir3_blk_hdr, xfs_da3_blkinfo."""
+    out = bytearray(64)
+    uuid_at, place_at, owner_at = {b"XARM": (16, 40, 32), b"XSLM": (16, 40, 32), b"BMA3": (40, 24, 56),
+                                   b"XDD3": (24, 8, 40), b"\x3b\xee": (32, 16, 48)}[kind]
+    at = 8 if len(kind) == 2 else 0
+    out[at:at + len(kind)] = kind
+    out[uuid_at:uuid_at + 16] = uuid
+    struct.pack_into(">Q", out, place_at, place // 512)
+    struct.pack_into(">Q", out, owner_at, owner)
+    return bytes(out)
+
+
+@pytest.mark.parametrize("kind, what", [(b"XARM", "an extended attribute's value"), (b"XSLM", "a symbolic link's target"),
+                                        (b"BMA3", "a list of extents"), (b"XDD3", "a folder's entries"),
+                                        (b"\x3b\xee", "extended attributes")])
+def test_a_block_that_names_its_inode_is_not_the_deleted_files(images, tmp_path, monkeypatch, kind, what):
+    """A freed block can hold an attribute's value since, which XFS writes past its log: the row gave that block's
+    SHA-256 with no word of it (tests/linuxvm: 20 of 114 contents that were not the files')."""
+    before = MANIFEST["/block/gone.txt"][0]
+    with open(images["clean"], "rb") as fh:
+        uuid = fh.read(48)[32:]
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    row = next(r for r in rows if r["sha256"] == before["sha256"])
+    place = int(row["extents"].split("@")[1].split(";")[0])
+    blocks = -(-row["size"] // BLOCK)
+    changed = tmp_path / "changed.img"
+
+    def states(head):
+        with open(images["clean"], "rb") as src, open(changed, "wb") as dst:
+            fixturecopy.copyfileobj(src, dst)
+            dst.seek(place)
+            dst.write(head)
+        new, _ = _rows(changed, tmp_path, monkeypatch)
+        return {(r["blocks_state"], r["sha256"] is None) for r in new
+                if r["inode"] == row["inode"] and r["generation"] == row["generation"] and r["kind"] == "file" and r["extents"]}
+
+    good = _named(kind, uuid, place, 9999)
+    assert states(good) == {(f"free now, but used again since: 1 of {blocks} blocks is {what} of inode 9999", True)}
+    # one of another volume, or copied from elsewhere on this one, is a file's data
+    assert states(_named(kind, bytes(16), place, 9999)) == {(FREE_NOW, False)}
+    assert states(_named(kind, uuid, place + BLOCK, 9999)) == {(FREE_NOW, False)}
+
+
+def test_every_block_that_names_its_inode_is_counted():
+    from types import SimpleNamespace
+
+    uuid = bytes(range(1, 17))
+    geo = SimpleNamespace(uuids={uuid}, block_size=512, fsb_to_byte=lambda fsb: fsb * 512)
+    disk = bytearray(512 * 10)
+    for block in (2, 3, 7):
+        disk[block * 512:block * 512 + 64] = _named(b"XARM", uuid, block * 512, 131)
+    fh = io.BytesIO(disk)
+
+    def said(extents, size):
+        return X.named_by_itself(fh, geo, extents, size, ops.xfs_file_bytes(fh, geo, extents, 0, size))
+    assert said([(0, 1, 3, 0)], 1536) == "2 of 3 blocks are an extended attribute's value of inode 131 (the first)"
+    assert said([(0, 1, 3, 0)], 512) is None                    # past the file's end: not its bytes
+    assert said([(0, 1, 2, 0)], 515) == "1 of 2 blocks is an extended attribute's value of inode 131"    # 3 bytes of it
+    assert said([(0, 7, 1, 1), (4, 1, 1, 0)], 2560) is None     # never written: reads as zeros, whatever is there
+    assert said([(0, 1, 1, 0), (4, 7, 1, 0)], 2560) == "1 of 2 blocks is an extended attribute's value of inode 131"
+    assert said([(0, 7, 1, 1), (4, 2, 1, 0)], 2560) == "1 of 1 blocks is an extended attribute's value of inode 131"
+    geo.uuids = set()                                           # version 4: no such headers
+    assert said([(0, 1, 3, 0)], 1536) is None
+
+
+def test_a_file_modified_after_its_last_copy(images, tmp_path, monkeypatch):
+    """The freed inode in the log keeps the time the file was last modified: where that is later than a copy's, the copy
+    is not the file as it was deleted."""
+    gone = MANIFEST["/block/gone.txt"][0]["inode"]
+    rows, result = _rows(images["clean"], tmp_path, monkeypatch)
+    assert not any("modified again" in (r["blocks_state"] or "") for r in rows)
+    assert sum("does not show that the deleted file was unknown" in n for n in result.notes) == 1
+    _, hashless = _rows(images["clean"], tmp_path, monkeypatch, no_hash=True)
+    assert not any("does not show that the deleted file" in n for n in hashless.notes)
+    real = L.inode_item
+
+    def later(regions, order, geo):
+        found = real(regions, order, geo)
+        if found and found["inode"] == gone and not found["mode"]:
+            found["modified"] += 5_000_000_000
+        return found
+
+    monkeypatch.setattr(L, "inode_item", later)
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    said = {r["blocks_state"] for r in _copies(rows, gone) if r["sha256"]}
+    assert len(said) == 1 and said.pop().startswith(FREE_NOW + "; modified again after this copy: 20")

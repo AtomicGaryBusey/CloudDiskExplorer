@@ -1651,3 +1651,24 @@ def test_generation_0_copies_of_another_file_are_not_merged():
     assert result.summary["with_journal_copy"] == 0
     changes = [json.loads(r["changes_json"]) for r in _run(data, "ext-journal")[0] if r["changes_json"]]
     assert [c["generation"] for c in changes[0] if c["inode"] == facts["inode"]] == [0]
+
+
+def test_what_is_not_known_of_blocks_free_now():
+    """The journal's copy of a file may be older than its end (a change in one transaction with the deletion leaves no
+    copy); an inode that still has its blocks (debugfs rm leaves them) is the file's last state."""
+    data, facts = _deleted_image()
+    rows, result = _run(data, "ext-deleted")
+    said = "does not show that the deleted file was unknown"
+    assert rows[0]["recovery"] == ("recoverable: the journal gives its blocks and none is in use now (they may still have been "
+                                   "overwritten while free, and the file may have been changed after this copy)")
+    assert sum(said in n for n in result.notes) == 1
+    fs, bs = _fs(data), facts["bs"]
+    slot = facts["table_block"] * bs + (facts["inode"] - 1) * fs.sb.s_inode_size % bs
+    old = _jmap(fs)[2] * bs + slot % bs
+    data[slot + 4:slot + 8] = data[old + 4:old + 8]                     # i_size_lo
+    data[slot + 0x28:slot + 0x28 + 60] = data[old + 0x28:old + 0x28 + 60]
+    rows, _ = _run(data, "ext-deleted")
+    assert rows[0]["sha256"] and rows[0]["recovery"] == \
+        "recoverable: its inode still gives its blocks and none is in use now (they may still have been overwritten while free)"
+    data, _ = _deleted_image(journal=False)
+    assert not any(said in n for n in _run(data, "ext-deleted")[1].notes)

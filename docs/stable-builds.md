@@ -171,7 +171,9 @@ The index of an NTFS volume that has deleted files is built again at its first u
   is fixed after it).
 - An image that a file was looked at on can stay open until Python's garbage collection, where nothing closes it*.
 - **Can affect results:** `xfs-log` can give contents, and a hash, that are not the file's last ones. On made volumes 114 of 4,355 were so: 98 were
-  another file's, written while the blocks were free (the row says only that this may be), and 16 an earlier state of the file.
+  another file's, written while the blocks were free (the row says only that this may be), and 16 an earlier state of the file*.
+- **Can affect results:** while a disk whose URL has a query of a few characters (`disk.tar?2`) is open in the GUI, that text is taken out of
+  all the server's answers, numbers too, as if it were a secret*. SAS and presigned links are long, and are not touched. Earlier builds have it too.
 - A cancelled job whose source does not answer can take minutes to end*.
 - For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
 

@@ -55,6 +55,9 @@ class Geometry:
         self.v5 = sb.sb_versionnum & 0xF == 5
         self.ftype = self.v5 or bool(getattr(sb, "sb_features2", 0) & 0x200)
         self.dblocks = sb.sb_dblocks
+        # the volume's UUIDs, either of which its metadata has (a UUID changed since leaves the old one in it)
+        self.uuids = {bytes(u) for u in (getattr(sb, "sb_uuid", None), getattr(sb, "sb_meta_uuid", None)) if u and any(u)} \
+            if self.v5 else set()
 
     def fsb_to_byte(self, fsb: int) -> int:
         """A file system block number (AG in the high bits) as a byte offset in the volume."""
@@ -257,6 +260,50 @@ def block_state(extents, geo: Geometry, free: "FreeMap | None") -> str:
     if free_count == total:
         return "free"
     return "reused" if free_count == 0 else "partly free"
+
+
+# a version 5 volume's blocks whose header names the inode they are of: (what, UUID at, place at, inode at)
+_DIR_BLOCK, _DA_BLOCK = (24, 8, 40), (32, 16, 48)
+OWNED = {b"XARM": ("an extended attribute's value", 16, 40, 32), b"XSLM": ("a symbolic link's target", 16, 40, 32),
+         b"BMA3": ("a list of extents", 40, 24, 56),
+         **dict.fromkeys((b"XDB3", b"XDD3", b"XDF3"), ("a folder's entries", *_DIR_BLOCK))}
+OWNED_DA = {0x3DF1: ("a folder's index", *_DA_BLOCK), 0x3DFF: ("a folder's index", *_DA_BLOCK),       # magic at byte 8
+            0x3EBE: ("a folder's index or extended attributes", *_DA_BLOCK),
+            0x3BEE: ("extended attributes", *_DA_BLOCK)}
+_OWNED_AT_8 = {struct.pack(">H", magic) for magic in OWNED_DA}
+
+
+def named_by_itself(fh, geo: Geometry, extents, size: int, data: bytes) -> str | None:
+    """What a deleted file's blocks say themselves that they are now, where that is no file's data: "2 of its 3 blocks
+    are an extended attribute's value of inode N". On a version 5 volume a block of an attribute's value, a link's
+    target, a folder or a list of extents has a header with the volume's UUID, its own place and its inode. The first
+    two do not go through the log, so the log cannot tell of them; the others may be older than what it still holds.
+    `data`: the file's first `size` bytes, as already read."""
+    if not geo.uuids:
+        return None
+    first, found, total = None, 0, 0
+    for file_block, fsb, count, unwritten in extents:
+        if unwritten:
+            continue
+        for i in range(min(count, max(0, -(-size // geo.block_size) - file_block))):
+            total += 1
+            at = (file_block + i) * geo.block_size
+            head = data[at:at + 10]
+            if len(head) == 10 and head[:4] not in OWNED and head[8:] not in _OWNED_AT_8:
+                continue
+            place = geo.fsb_to_byte(fsb + i)
+            fh.seek(place)
+            raw = fh.read(64)
+            kind = OWNED.get(raw[:4]) or (OWNED_DA.get(struct.unpack_from(">H", raw, 8)[0]) if len(raw) == 64 else None)
+            if len(raw) < 64 or kind is None:
+                continue
+            what, uuid_at, place_at, inode_at = kind
+            if raw[uuid_at:uuid_at + 16] in geo.uuids and struct.unpack_from(">Q", raw, place_at)[0] * 512 == place:
+                found += 1
+                first = first or f"{what} of inode {struct.unpack_from('>Q', raw, inode_at)[0]}"
+    if not found:
+        return None
+    return f"{found} of {total} blocks {'is' if found == 1 else 'are'} {first}" + (" (the first)" if found > 1 else "")
 
 
 def freed_names(block: bytes, geo: Geometry) -> list[dict]:

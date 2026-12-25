@@ -3,6 +3,7 @@ Linux (in a container) deleted known files from a short-form, a block and a leaf
 remount; xfs-deleted.json has each one's inode, size, extents (xfs_bmap) and SHA-256 from before the deletion, and
 xfs-deleted-fresh.txt the inode of a file made and deleted within one mount."""
 
+import argparse
 import hashlib
 import json
 import lzma
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, xfsdeleted as X
+from cdexp import cli, ops, xfsdeleted as X
 import fixturecopy
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
@@ -45,7 +46,8 @@ def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys, 
         # the extents, as volume bytes: xfs_bmap's 512-byte units / 8 are volume blocks
         want = "; ".join(f"{fb}+{count}@{block * BLOCK}" for fb, block, count in before["extents"])
         assert row["extents"] == want, path
-        assert row["blocks_state"] == "free now (they may still have been overwritten while free)"
+        assert row["blocks_state"] == "free now (they may still have been overwritten while free, " \
+            "and the file may have been changed after this copy)"
         assert row["size_up_to"] >= before["size"]
         data = b"".join(raw[block * BLOCK:(block + count) * BLOCK] for _, block, count in before["extents"])
         assert hashlib.sha256(data[:before["size"]]).hexdigest() == before["sha256"], path
@@ -57,6 +59,11 @@ def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys, 
     # made and deleted within one mount: XFS never wrote its inode with its extents in place, so nothing is left
     fresh = int((FIX / "xfs-deleted-fresh.txt").read_text())
     assert fresh not in rows and fresh not in MANIFEST.values()
+    said = "does not show that the deleted file was unknown"
+    assert said in capsys.readouterr().err
+    cli.main(["xfs-deleted", str(image), "--no-hash", "--format", "json", "-o", str(tmp_path / "none.json")])
+    assert said not in capsys.readouterr().err
+    assert not any("modified again" in (row["note"] or "") for row in rows.values())
     big = rows[MANIFEST["/big.txt"]["inode"]]
     assert big["file_type"] == "text" and len(big["blocks_sha256"]) == 64
 
@@ -228,3 +235,26 @@ def test_a_sparse_deleted_files_bytes_keep_their_offsets():
     whole = ops.xfs_file_bytes(volume, geo, extents, 0, 6 * 4)
     assert whole == b"AAAA" + bytes(8) + b"BBBB" + bytes(4) + bytes(4)
     assert ops.xfs_file_bytes(volume, geo, extents, 13, 3) == b"BBB"         # a read from inside an extent
+
+
+def test_xfs_deleted_says_a_file_was_modified_after_the_logs_last_copy(image, tmp_path, monkeypatch):
+    from cdexp.analyses import linuxfs
+
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    real = linuxfs._xfs_last_logged
+
+    def notes(change):
+        def logged(*args):
+            out, *rest = real(*args)
+            for seen in out.values():
+                seen["modified"] = change(seen["modified"])
+            return (out, *rest)
+
+        monkeypatch.setattr(linuxfs, "_xfs_last_logged", logged)
+        session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+        rows = list(ops.run_xfs_deleted(session, argparse.Namespace(), lambda m: None).rows)
+        session.close()
+        return [r["note"] for r in rows if r["extents"] and "modified again after the log's last copy of it" in (r["note"] or "")]
+    assert notes(lambda t: t) == []
+    assert notes(lambda t: "2001" + t[4:]) and all("(2001-" in n for n in notes(lambda t: "2001" + t[4:]))

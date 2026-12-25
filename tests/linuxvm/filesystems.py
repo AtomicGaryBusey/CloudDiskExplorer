@@ -117,6 +117,7 @@ class Ext(FileSystem):
 class Ext2(Ext):
     name = kernel_type = "ext2"
     replays = False
+    raw_view = "ro"             # it has no journal, and Linux refuses noload for it
     caps = ALL - {"falloc", "punch", "collapse"}
     # ext2 and ext3 are mounted by the ext4 driver, as every current distribution does
 
