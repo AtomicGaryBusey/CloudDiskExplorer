@@ -162,6 +162,7 @@ class Look:
         self._room: dict[int, int] = {}
         self._lock = threading.Lock()
         self._volume = volume
+        self.top, self.caches = self, {}    # its own of each _Apart
         if found is not None:
             self.gap = _placed_gap(recorded(disk), found, start, length)
 
@@ -171,7 +172,7 @@ class Look:
             yield from chunks
             return
         chunks, end = iter(chunks), object()
-        _forget(self._volume)
+        _ready(self._volume)
         try:
             while (chunk := self._watching(lambda: next(chunks, end))) is not end:
                 yield chunk
@@ -182,7 +183,7 @@ class Look:
         """What `read` returns, called with the images watched, and the gap told."""
         if not self.pending:
             return read()
-        _forget(self._volume)
+        _ready(self._volume)
         try:
             return self._watching(read)
         finally:
@@ -199,6 +200,7 @@ class Look:
 
     def _told(self) -> None:
         self.pending = False
+        self.caches = {}
         if self.gap is not None or not self._seen:
             return
         self.gap = Gap(watched=True)
@@ -225,15 +227,88 @@ class Look:
 
 
 KEPT = 4096                 # places kept of one file before they are joined
-_reading: ContextVar = ContextVar("cdexp_never_read_look", default=None)
+_reading: ContextVar = ContextVar("cdexp_never_read_look", default=None)    # who hears of reads here: a Look or a making
 
 
 def note(disk, offset: int, length: int) -> None:
     """Called by an image that keeps a record of what was not read, for each read it answered: the file being looked at
-    hears of it."""
-    look = _reading.get()
-    if look is not None:
-        look.asked(disk, offset, length)
+    hears of it, and so does what is made of it to be kept."""
+    asker = _reading.get()
+    if asker is not None:
+        asker.asked(disk, offset, length)
+
+
+# What readers keep in memory. A file read from there asks nothing of the image, so what is kept says itself which reads
+# with lost sectors it was made from: whoever is given it hears of them as if they were made again. Nothing is dropped
+# for a file being looked at: volumes on one disk share these, and another could put a block back at any moment.
+
+MADE_FROM = 16              # reads remembered of one kept thing; more are joined to one that spans them
+KEPT_THINGS = 4096          # of one reader, with lost sectors; past them, all the others are said to be made from all
+
+
+class _MadeFrom:
+    """Of what a reader keeps, by key: the reads with lost sectors it was made from, (image, offset, length)."""
+
+    def __init__(self):
+        self.reads: dict = {}
+        self.rest: list = []        # of the keys past KEPT_THINGS
+        self.lock = threading.Lock()
+
+    def add(self, key, disk, offset: int, length: int) -> None:
+        with self.lock:
+            reads = self.reads.get(key)
+            if reads is None:
+                reads = self.rest if len(self.reads) >= KEPT_THINGS else self.reads.setdefault(key, [])
+            if (disk, offset, length) in reads:
+                return
+            if len(reads) >= MADE_FROM:
+                for i, (other, at, n) in enumerate(reads):
+                    if other is disk:
+                        start = min(at, offset)
+                        reads[i] = (disk, start, max(at + n, offset + length) - start)
+                        return
+            reads.append((disk, offset, length))
+
+    def of(self, key) -> list:
+        with self.lock:
+            return [*self.reads.get(key, ()), *self.rest]
+
+
+class making:
+    """`with making(reader, key):` around the reads that make what `reader` keeps under `key`."""
+
+    __slots__ = ("reader", "key", "asker", "top", "caches", "token")
+
+    def __init__(self, reader, key):
+        self.reader, self.key = reader, key
+
+    def __enter__(self):
+        self.asker = _reading.get()
+        self.top = self if self.asker is None else self.asker.top
+        self.caches: dict = {}
+        self.token = _reading.set(self)
+
+    def __exit__(self, *_):
+        _reading.reset(self.token)
+
+    def asked(self, disk, offset: int, length: int) -> None:
+        # before it is kept, so whoever finds it there finds this too
+        record = recorded(disk)
+        if record and next(record.within(offset, length), None):
+            vars(self.reader).setdefault("cdexp_made_from", _MadeFrom()).add(self.key, disk, offset, length)
+        if self.asker is not None:
+            self.asker.asked(disk, offset, length)
+
+
+def again(reader, key) -> None:
+    """Called where a reader gives what it kept under `key`: the reads it was made from are told again."""
+    made = reader.__dict__.get("cdexp_made_from")
+    if made is None:
+        return
+    asker = _reading.get()
+    if asker is not None:
+        for read in made.of(key):
+            asker.asked(*read)
 
 
 def _placed_gap(record: Record, found, start: int, length: int | None) -> Gap | None:
@@ -303,29 +378,76 @@ def _beneath(disk) -> list:
     return found
 
 
-def _forget(volume) -> None:
-    """Drop what the volume's readers keep of data read before: a file read from there would ask nothing of the image.
-    That is a block of a RAID's, a logical volume's or a shadow copy's stream (dissect's), EROFS's packed file, the
-    chunks of a deduplicated volume's stores, and the records and nodes a file system's reader keeps (functools'
-    caches): with those kept, a file whose record is on such a sector was said to be the first time it was read, and
-    not again."""
+class _Apart:
+    """A cache (functools') of a file system's records or nodes, of which each file looked at has one of its own. What is
+    in them can read more of the disk later, so it cannot say what it was made from: with one cache for all, a file whose
+    record is on a lost sector was said to be the first time it was read, and not again."""
+
+    def __init__(self, cache):
+        self.cache = cache
+
+    def __call__(self, *args, **kwargs):
+        asker = _reading.get()
+        if asker is None:
+            return self.cache(*args, **kwargs)
+        caches = asker.top.caches
+        own = caches.get(id(self))
+        if own is None:
+            own = caches.setdefault(id(self), lru_cache(self.cache.cache_parameters()["maxsize"])(self.cache.__wrapped__))
+        return own(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self.cache, name)
+
+
+def _telling(stream) -> None:
+    """Have a stream (dissect's) say of the block it keeps what that was made from. A RAID's is under every volume on
+    it, so all is done with its lock held, as its reads are."""
+    with stream._lock:
+        if "_fill_buf" in vars(stream):
+            return
+        stream._buf, fill = None, stream._fill_buf
+
+        def telling():
+            if stream._buf:
+                again(stream, 0)
+            else:
+                vars(stream).pop("cdexp_made_from", None)       # it keeps one block
+                with making(stream, 0):
+                    fill()
+
+        stream._fill_buf = telling
+
+
+_readying = threading.Lock()
+
+
+def _ready(volume) -> None:
+    """Have what the volume's readers keep tell of its reads, before a file is looked at: the block of a RAID's, a logical
+    volume's or a shadow copy's stream, and the caches of its file system (_Apart). Images do so by themselves (making,
+    again). What only this volume's reader has, and only one thread at a time uses, is dropped: EROFS's packed file, and
+    the chunks of a deduplicated volume's stores."""
     fs = getattr(volume, "fs", None)
-    kept = getattr(volume, "cdexp_streams", None)
-    if kept is None:
-        kept = volume.cdexp_streams = (
-            [at for first in (volume.fh, fs) for at in _reached(first) if isinstance(at, AlignedStream)],
-            [value for at in _reached(fs) for value in list(getattr(at, "__dict__", {}).values())
-             if isinstance(value, _CACHE)])
-    for stream in kept[0]:
-        with stream._lock:                  # a RAID's stream is under every volume on it, and another may be reading
+    with _readying:
+        endless = getattr(volume, "cdexp_streams", None)
+        if endless is None:
+            streams = [at for first in (volume.fh, fs) for at in _reached(first) if isinstance(at, AlignedStream)]
+            for stream in streams:
+                _telling(stream)
+            for at in _reached(fs):
+                held = getattr(at, "__dict__", {})
+                for name, value in list(held.items()):
+                    if isinstance(value, _CACHE):       # not emptied: a read under way may still fill the old one
+                        held[name] = _Apart(lru_cache(value.cache_parameters()["maxsize"])(value.__wrapped__))
+            endless = volume.cdexp_streams = [stream for stream in streams if stream.size is None]
+    for stream in endless:                  # read to their end, these give their block without asking for it
+        with stream._lock:
             stream._buf = None
-    for cache in kept[1]:
-        cache.cache_clear()
     if getattr(fs, "_packed_ino", None) is not None:
         fs._packed_ino = None               # with it go the packed file's map and the block of it last unpacked
-    for cache in (*(store._chunks for store in (getattr(fs, "_cdexp_dedup_stores", None) or {}).values()),):
-        if cache:
-            cache.clear()
+    for store in (getattr(fs, "_cdexp_dedup_stores", None) or {}).values():
+        if store:
+            store._chunks.clear()
 
 
 def _name(image) -> str:

@@ -15,13 +15,17 @@ import shutil
 import struct
 import threading
 import zlib
+from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from cdexp import account, aff4, blob, casereport, cli, ewf, files, neverread, ops, seal, unread
+from cdexp import account, aff4, blob, casereport, cli, ewf, files, neverread, ops, qcow, seal, unread
 from cdexp.gui.state import DiskView
+
+from dissect.util.stream import AlignedStream, RangeStream     # after cdexp, which sets how much they read at once
 
 import fixturecopy
 import test_fat_damage
@@ -785,18 +789,230 @@ def test_the_recovery_commands_count_from_the_same_record():
     assert ops.unread_in_runs(SimpleNamespace(disk=object(), volume=session.volume), [(0, 1)]) is None
 
 
-def test_a_kept_block_is_not_dropped_from_under_another_volumes_read():
-    """Volumes on one RAID share its stream, and the GUI reads each under a lock of its own."""
-    from dissect.util.stream import RangeStream     # after cdexp, which sets how much its streams read at once
+class _Members(AlignedStream):
+    """A RAID's stream, over an image with a record."""
 
-    stream = RangeStream(io.BytesIO(bytes(range(256)) * 64), 0, 16384, align=4096)
+    def __init__(self, image):
+        super().__init__(image.size, 4096)
+        self.image = image
+
+    def _read(self, offset, length):
+        self.image.seek(offset)
+        return self.image.read(length)
+
+
+@pytest.fixture
+def lossy(tmp_path, recorded):
+    path = tmp_path / "member.img"
+    path.write_bytes(bytes(range(256)) * 256)
+    recorded.lost["member.img"] = [9]           # bytes 4608 to 5119
+    return Recorded(str(path))
+
+
+def _looked(disk, volume, read, meanwhile=lambda: None):
+    look = neverread.Look(volume, disk, None, before_recall=True)       # (whose place is never asked for)
+    neverread._ready(volume)
+    meanwhile()
+    look.during(read)
+    return look.gap
+
+
+def _aside(work):
+    """`work`, done by another thread, which looks at no file."""
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive()
+
+
+def test_a_block_another_volume_kept_tells_of_its_lost_sectors_too(lossy):
+    """Volumes on one RAID share its stream, and the GUI reads each under a lock of its own: another can have read the
+    block at any moment before this file is."""
+    stream = _Members(lossy)
+    one, two = (SimpleNamespace(fh=RangeStream(stream, at, 16384, align=512), fs=None) for at in (0, 4096))
+
+    def other():
+        two.fh.seek(1024)
+        assert len(two.fh.read(100)) == 100
+
+    def mine():
+        one.fh.seek(4096 + 2048)                # of the same block of 4096, not of its lost sector
+        assert len(one.fh.read(100)) == 100
+
+    for meanwhile in (lambda: None, lambda: _aside(other), lambda: _aside(other)):
+        gap = _looked(stream, one, mine, meanwhile)
+        assert gap is not None and gap.bytes == 512 and list(gap.spots) == [(None, 4608, 512)]
+    one.fh.seek(8192)
+    assert _looked(stream, one, lambda: one.fh.read(100)) is None      # another block, and nothing of the one before
+
+
+def test_a_block_kept_before_any_file_was_looked_at_is_read_again(lossy):
+    stream = _Members(lossy)
+    stream.seek(4096 + 10)
+    assert stream.read(10) and stream._buf
     volume = SimpleNamespace(fh=stream, fs=None)
-    stream.seek(10)
-    assert stream.read(4) == bytes(range(10, 14)) and stream._buf
-    with stream._lock:                      # as a read of the other volume's holds it
-        other = threading.Thread(target=neverread._forget, args=(volume,), daemon=True)
-        other.start()
-        other.join(0.3)
-        assert other.is_alive() and stream._buf
-    other.join(10)
-    assert not other.is_alive() and stream._buf is None
+    stream.seek(4096 + 10)
+    assert _looked(stream, volume, lambda: stream.read(10)).bytes == 512
+
+
+def test_a_file_systems_cache_is_each_looked_at_files_own(lossy):
+    """What is in it may read more later, so it is not shared between files; nor is it emptied under another's read."""
+    class Reader:
+        def __init__(self):
+            self.node = lru_cache(8)(self.node)
+            self.made = 0
+
+        def node(self, at):
+            self.made += 1
+            lossy.seek(at)
+            return lossy.read(16)
+
+    fs = Reader()
+    old = fs.node
+    volume = SimpleNamespace(fh=lossy, fs=fs)
+    old(4608)
+    for _ in range(2):
+        assert _looked(lossy, volume, lambda: (fs.node(4608), fs.node(4608))).bytes == 16
+    assert fs.made == 3                         # once for each file, twice asked for or not
+    old(4608 + 16)                              # as a read under way does, that had the old one
+    fs.node(4608), fs.node(4608)
+    assert fs.made == 5 and fs.node is not old and fs.node.cache_info().hits == 1
+    assert _looked(lossy, volume, lambda: fs.node(4608 + 16)).bytes == 16
+
+
+def test_what_is_made_from_kept_blocks_tells_what_they_were_made_from(lossy):
+    keeper, inner = SimpleNamespace(), SimpleNamespace()
+    volume = SimpleNamespace(fh=lossy, fs=None)
+    with neverread.making(inner, 1):
+        lossy.seek(4608)
+        lossy.read(512)
+    with neverread.making(keeper, "x"):         # as one image inside another, neither read for a file yet
+        neverread.again(inner, 1)
+    assert _looked(lossy, volume, lambda: neverread.again(keeper, "x")).bytes == 512
+    assert _looked(lossy, volume, lambda: neverread.again(keeper, "y")) is None
+
+
+def test_what_is_remembered_of_kept_things_is_bounded_and_never_less(lossy, monkeypatch):
+    monkeypatch.setattr(neverread, "KEPT_THINGS", 3)
+    made = neverread._MadeFrom()
+    for i in range(100):
+        made.add("many", lossy, i * 1000, 10)
+    assert len(made.of("many")) == neverread.MADE_FROM
+    held = made.of("many")
+    assert all(any(at <= i * 1000 and i * 1000 + 10 <= at + n for _, at, n in held) for i in range(100))
+    for key in range(50):
+        made.add(key, lossy, key, 1)
+        made.add(key, lossy, key, 1)
+    assert len(made.reads) == 3 and len(made.rest) <= neverread.MADE_FROM
+    assert all(any(at <= key < at + n for _, at, n in made.of(key)) for key in range(50))
+
+
+def _qcow2() -> bytes:
+    """FLOPPY as a qcow2 of compressed clusters."""
+    cluster = 65536
+    table, data, first = [], bytearray(), 4 * cluster
+    for i in range(0, len(FLOPPY), cluster):
+        engine = zlib.compressobj(9, zlib.DEFLATED, -12)
+        packed = engine.compress(FLOPPY[i:i + cluster].ljust(cluster, b"\0")) + engine.flush()
+        where = first + len(data)
+        table.append(1 << 62 | (where % 512 + len(packed) - 1) // 512 << 54 | where)
+        data += packed
+    data += bytes(-len(data) % cluster)
+    head = struct.pack(">4sIQIIQIIQQIIQ", b"QFI\xfb", 2, 0, 0, 16, len(FLOPPY), 0, 1, cluster, 0, 0, 0, 0)
+    return (head.ljust(cluster, b"\0") + struct.pack(">Q", 1 << 63 | 2 * cluster).ljust(cluster, b"\0")
+            + struct.pack(f">{len(table)}Q", *table).ljust(2 * cluster, b"\0") + data)
+
+
+def _kept_by(kind, folder):
+    """(the bytes of an image whose reader keeps what it unpacks or looks up, how to open it)."""
+    import tarfile
+
+    import test_aff
+    import test_vmdk
+    import test_vmdk_esxi
+    import vmdkwriter
+    from cdexp import aff, ewf2, udif, vmdk
+
+    def of(tar, name):
+        with tarfile.open(FIX / tar) as sets:
+            return next(sets.extractfile(m).read() for m in sets if m.name.endswith(name))
+
+    def unchecked(fh):              # as EnCase writes a chunk with neither compression nor checksum: none of ours is one
+        disk = ewf2.Ewf2Disk([fh], ["in"])
+        disk.chunks = [replace(c, checksummed=c.compressed) for c in disk.chunks]
+        return disk
+
+    if kind == "sesparse":
+        test_vmdk_esxi._sesparse(folder, bytes(8 << 20), {n: bytes([n + 1]) * 4096 for n in range(20)})
+    return {
+        "e01": lambda: ((EWF / "encase6-best.E01").read_bytes(), lambda fh: ewf.EwfDisk([fh], ["in"])),
+        "ex01": lambda: (of("ex01-sets.tar.gz", "stored.Ex01"), lambda fh: ewf2.Ewf2Disk([fh], ["in"])),
+        "ex01-unchecked": lambda: (of("ex01-sets.tar.gz", "stored.Ex01"), unchecked),
+        "aff": lambda: (test_aff._image()[0], lambda fh: aff.AffDisk(fh, "in")),
+        "aff4": lambda: (of("aff4-sets.tar.gz", "zlib.aff4"), lambda fh: aff4.Aff4Disk(fh, "in")),
+        "dmg": lambda: ((FIX / "dmg-hfs-zlib.dmg").read_bytes(), udif.UdifDisk),
+        "qcow2": lambda: (_qcow2(), qcow.QcowDisk),
+        "vmdk": lambda: (vmdkwriter.monolithic_sparse(test_vmdk._disk()), vmdk.VmdkDisk),
+        "vmdk-compressed": lambda: (vmdkwriter.stream_optimized(test_vmdk._disk()), vmdk.VmdkDisk),
+        "sesparse": lambda: ((folder / "snap-sesparse.vmdk").read_bytes(), vmdk.SeSparseDisk),
+    }[kind]()
+
+
+@pytest.mark.parametrize("kind", ["e01", "ex01", "ex01-unchecked", "aff", "aff4", "dmg", "qcow2", "vmdk", "vmdk-compressed", "sesparse"])
+def test_a_second_file_in_a_kept_block_of_an_inner_image_has_the_same_said(tmp_path, recorded, kind):
+    """An image inside another keeps what it unpacks and its tables: only the first of two files in one block asked the
+    outer image for it, and the second was hashed as if nothing were lost."""
+    data, opened = _kept_by(kind, tmp_path)
+    path = tmp_path / "outer.img"
+    path.write_bytes(data)
+    recorded.lost["outer.img"] = range(len(data) // 512 + 1)         # every sector
+    disk, said = opened(Recorded(str(path))), 0
+
+    def looked(disk, at):
+        found = []
+
+        def read():
+            disk.seek(at)
+            found.append(disk.read(10))
+
+        gap = _looked(disk, SimpleNamespace(fh=disk, fs=None), read)
+        return found, gap and gap.said()
+
+    for at in range(0, min(disk.size, 8 << 20), 32768):
+        fresh = opened(Recorded(str(path)))         # which has kept nothing but what opening it did
+        first, second, alone = looked(disk, at), looked(disk, at), looked(fresh, at)
+        fresh.close()
+        assert first == second == alone
+        said += first[1] is not None
+    assert said
+    disk.close()
+
+
+def test_an_aff4s_kept_index_tells_of_its_lost_sectors(tmp_path, recorded):
+    data, opened = _kept_by("aff4", tmp_path)
+    (tmp_path / "outer.img").write_bytes(data)
+    recorded.lost["outer.img"] = range(len(data) // 512 + 1)
+    disk = opened(Recorded(str(tmp_path / "outer.img")))
+    volume = SimpleNamespace(fh=disk, fs=None)
+    disk.read(1 << 20)
+    (key, reads), *_ = ((k, r) for k, r in vars(disk)["cdexp_made_from"].reads.items() if k[0] == "index")
+    assert disk._index_get(key[1]) is not None and reads
+    gap = _looked(disk, volume, lambda: disk._index_get(key[1]))
+    assert gap.bytes >= sum(n for _, _, n in reads)
+    disk.close()
+
+
+def test_a_vhdxs_kept_bitmap_tells_of_its_lost_sectors_again(lossy):
+    from cdexp import vhdx
+
+    def read_at(at, n):
+        lossy.seek(4096)
+        return lossy.read(4096)
+
+    disk = SimpleNamespace(chunk_ratio=1, bat=[0, 1 << 20 | vhdx.SB_PRESENT], lock=threading.Lock(), _bitmaps={},
+                           overlay=SimpleNamespace(read_at=read_at))
+    volume = SimpleNamespace(fh=lossy, fs=None)
+    for _ in range(2):
+        assert _looked(lossy, volume, lambda: vhdx.VhdxDisk._bitmap(disk, 0)).bytes == 512
+    disk.overlay = None                         # (the second came from memory)
+    assert vhdx.VhdxDisk._bitmap(disk, 0)

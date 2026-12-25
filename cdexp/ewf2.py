@@ -38,7 +38,7 @@ import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 
-from . import bounded
+from . import bounded, neverread
 from .ewf import (CACHE_BYTES, MAX_CHUNK, MAX_HEADER, MAX_SECTIONS, MAX_SEGMENTS, Chunk, EwfDisk, EwfError,
                   EwfReadError, Evidence, Media, _adler, _read, _short)
 
@@ -380,11 +380,13 @@ class Ewf2Disk(EwfDisk):
         with self._lock:
             data = self._cache.get(i)
             if data is not None:
+                neverread.again(self, i)
                 return data
         where = f"chunk {i} (segment {c.segment + 1}, offset {c.offset})"
         if c.end - c.offset < want:
             raise EwfReadError(f"{where}: {c.end - c.offset} bytes stored for {want}")
-        data = self._segment_read(c.segment, c.offset, want, where)
+        with neverread.making(self, i):
+            data = self._segment_read(c.segment, c.offset, want, where)
         with self._lock:
             if i not in self._cache:
                 self._cache[i] = data
