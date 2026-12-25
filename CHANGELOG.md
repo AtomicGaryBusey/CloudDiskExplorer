@@ -11,6 +11,7 @@
   says that it has two names, which, and under which its files are listed (`folders_twice`).
 - **Fixed:** a symbolic link on ext or XFS whose target is only zeros had a row of NULs as its target. It now has none, and its note
   says that its block holds only zeros.
+- An index built before this keeps the old words and the old target until it is built again (`cdexp index`).
 
 ### What a deleted file's blocks hold now (2026-12-25)
 
