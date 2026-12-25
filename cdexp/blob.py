@@ -1469,34 +1469,35 @@ class RemoteDisk(io.RawIOBase):
                     claimed.append(page)
         runs = self._runs(claimed)
 
-        failures: list = []         # why the runs made ahead failed, since one was answered
-        fetched, out, settled = [0], [0], threading.Condition()
+        vain, why = 0, ""           # the runs made ahead that failed since one was answered, and why the last did
+        fetched, out, settled = 0, 0, threading.Condition()
 
         def ahead(first: int, count: int) -> None:
             """fetch, of many. One that fails is left to the read that needs it, and the others go on, until
             MAX_AHEAD_FAILED failed with none answered in between. After one that failed none begins while others are out: they
             show whether the source is there, and one begun for each that ran out of time would double that time."""
+            nonlocal vain, why, fetched, out
             with settled:
-                while 0 < len(failures) < MAX_AHEAD_FAILED and out[0]:
+                while 0 < vain < MAX_AHEAD_FAILED and out:
                     settled.wait(account.LOOK)
                     account.check_cancelled()
-                if len(failures) >= MAX_AHEAD_FAILED:
+                if vain >= MAX_AHEAD_FAILED:
                     return
-                out[0] += 1
-            why = None
+                out += 1
+            error = None
             try:
                 fetch(first, count)
             except (RemoteError, requests.RequestException) as exc:
-                why = scrub(str(exc))
+                error = scrub(str(exc))
             finally:
                 with settled:
-                    out[0] -= 1
+                    out -= 1
                     settled.notify_all()
-                    if why is not None:
-                        failures.append(why)
+                    if error is not None:
+                        vain, why = vain + 1, error
                     else:                       # (or cancelled: no more begin)
-                        failures.clear()
-                        fetched[0] += count
+                        vain = 0
+                        fetched += count
 
         def fetch(first: int, count: int) -> None:
             account.check_cancelled()
@@ -1519,10 +1520,10 @@ class RemoteDisk(io.RawIOBase):
                         done += 1
                         if progress:
                             progress(done, len(runs))     # where a GUI job's cancel can take effect
-                        if len(failures) >= MAX_AHEAD_FAILED:
+                        if vain >= MAX_AHEAD_FAILED:
                             break
-                if failures and (len(failures) >= MAX_AHEAD_FAILED or not fetched[0]):
-                    raise RemoteError(failures[0])
+                if vain >= MAX_AHEAD_FAILED or vain and not fetched:
+                    raise RemoteError(why)
             else:
                 for run in runs:
                     fetch(*run)
@@ -1530,7 +1531,7 @@ class RemoteDisk(io.RawIOBase):
             self._release(claimed, mine)
         for event in waiting:
             account.wait_for(event)
-        return fetched[0] if parallel and len(runs) > 1 else len(claimed)
+        return fetched if parallel and len(runs) > 1 else len(claimed)
 
     def get_page(self, page: int) -> bytes:
         """Return one page, from memory, the disk cache, the page map, or the network."""
