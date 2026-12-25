@@ -25,6 +25,7 @@
   could not be cancelled there. It says that it waits, for up to 60 seconds, and then ends with an error and keeps the earlier index.
 - **Fixed:** two builds of one volume at the same time shared one unfinished file, so rows of both could end in one index. The second
   waits for the first now, says so, can be cancelled, and uses the index that the first made.
+- **Fixed:** on Windows, a file system or share without file locks was taken for one where another cdexp holds the lock.
 - **Fixed:** an array (`md:`) with a member that is a differencing disk (a qcow2 snapshot, a VHDX with a parent) could not be opened.
 
 ### What the disk's source did not give is said by every analysis (2026-12-24)

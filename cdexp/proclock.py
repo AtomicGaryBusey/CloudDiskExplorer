@@ -8,6 +8,7 @@ safe way to be wrong: nothing removed). cdexp has no fork-based workers today; s
 
 from __future__ import annotations
 
+import errno
 import sys
 import time
 
@@ -16,17 +17,19 @@ LOCK_AT = (1 << 31) - 1     # Windows: a byte no reader reads (a byte-range lock
 
 def try_hold(fh) -> bool:
     """Take the lock on the open file `fh` if nobody holds it: True when taken (and held until released, or until
-    this process ends), False when another holder has it. Never waits."""
+    this process ends), False when another holder has it. Never waits. Any other error is raised: a file system or share
+    without such locks is not one where another process holds it, which a caller would wait for without end."""
     if sys.platform == "win32":
         import msvcrt
 
         fh.seek(LOCK_AT)
         try:
             msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EDEADLK):      # _locking's "already locked", and its "after 10 tries"
+                return False
+            raise
         return True
-    import errno
     import fcntl
 
     try:

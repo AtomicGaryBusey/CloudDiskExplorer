@@ -27,6 +27,9 @@ and an order.
 - [ ] From the same comparison: a disk of 4096-byte sectors with only an MBR is read in 512-byte sectors; a qcow version 1
   image over a raw backing file is refused with a misleading message; qcow2 extended L2 entries, external data files and
   internal snapshots are not read.
+- [ ] An index that waited 60 seconds for a program reading the earlier one is lost. Keeping it (`NAME.new`) and putting it in
+  place at the next `cdexp index` was not built: it needs rules for when such a file is still the right one (the source's
+  version, cdexp's, the volume, and whether a newer index was made since) (2026-12-24).
 - [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
 - [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
   first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
