@@ -28,7 +28,7 @@ from .blob import RemoteError, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, open_index, other_kind, other_source, recorded_problems
+from .index import build_index, meta_try_again, open_index, other_kind, other_source, recorded_problems
 from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
@@ -1467,7 +1467,7 @@ class Session:
                     if meta.get("unreadable_dirs") not in (None, "0"):
                         log(f"warning: {meta['unreadable_dirs']} directories could not be read when this index was "
                             f"built, so what they hold is missing from it (cdexp index lists them in "
-                            f"unreadable_paths); index the volume again to try them again")
+                            f"unreadable_paths); {meta_try_again(meta)}")
                     return index
                 index.db.close()
             if not self.volume.fs_type:
@@ -2944,12 +2944,14 @@ def unread_note(index, path: str, unnamed: bool = True) -> str | None:
             return None
         return (f"{more} directories the index build could not read are not named in the index (it keeps the first "
                 f"{len(index.unreadable())}): this path may be one of them or under one, so what is missing here may "
-                f"be missing from the index, not absent from the volume; index the volume again to try them again")
+                f"be missing from the index, not absent from the volume; {meta_try_again(index.meta())}")
     directory, why = found
     here = "/" + path.strip("/") if path.strip("/") else "/"
     return (f"{'this directory' if directory.casefold() == here.casefold() else directory[:300]} "
             f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
-            f"absent from the volume; index the volume again to try it again")
+            f"absent from the volume; " + ("index the volume again to try it again"
+                                           if index.meta().get("unanswered_dirs") is None or index.unanswered(directory, below=False)
+                                           else "indexing again would not bring it back: it is damaged on the disk"))
 
 
 def empty_listing_note(entry, rows, fs_type) -> str | None:

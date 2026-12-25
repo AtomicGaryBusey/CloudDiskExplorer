@@ -14,6 +14,7 @@ import json
 import time
 from ..account import NOT_READ
 from ..bounded import Capped
+from .. import index
 from ..unread import unanswered, unread_because
 from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_judged, diff_order, seconds_with_fraction, select_collect)
 
@@ -887,10 +888,11 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     if unread:
         result.summary["not_compared"] = not_compared
         result.summary["unread_directories"] = {p: sides for p, sides in sorted(unread.items())}
+        unread_again = index.meta_try_again(a.index.meta(), b.index.meta())
         gaps = "; ".join(f"{cli._printable(p)} (not read in {' and '.join(sides)})" for p, sides in sorted(unread.items())[:10])
         result.notes.append(f"warning: {len(unread)} directories could not be read when an index was built ({gaps}"
                             f"{'; ...' if len(unread) > 10 else ''}): the {not_compared} entries under them are not "
-                            f"compared, as one side does not list them; index that volume again to try them again")
+                            f"compared, as one side does not list them; " + unread_again)
     # Where each side was compared from, and whether diff chose it (a Time Machine side's backup folder, with no
     # root given): paths in the rows, and under and exclude, are relative to these (asked by the MCP server,
     # 2026-11-11: an absolute-path exclude does not match a side compared from inside a folder)

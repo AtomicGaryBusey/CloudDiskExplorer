@@ -49,7 +49,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import __version__, account, applesparse, bulkhash, cli, desktopini, files, optional, parallels, private, zoneofrecord
-from ..index import build_index
+from ..index import build_index, meta_try_again
 from .export import collect_targets, export
 from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
@@ -985,10 +985,8 @@ class App:
                         lost = meta.get("unanswered_dirs")      # None: the file system's reader does not tell the two apart
                         if lost is not None:
                             job.meta["unanswered_dirs"] = int(lost)
-                        again = ("; they are damaged on the disk, and indexing again would not bring them back"
-                                 if lost is not None and not int(lost) else "; index again to try them again")
                         gaps = (f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
-                                f"what they hold is missing{again}")
+                                f"what they hold is missing; {meta_try_again(meta)}")
                     if index.kept_before:
                         job.meta.update(kept_before=True)
                         return f"Not replaced: {index.kept_before}" + (f". It has gaps of its own: {gaps}" if gaps else "")
@@ -1857,7 +1855,7 @@ class App:
                     (f"; {unnamed} more on the volume are not named and may be under it" if unnamed and root != "/"
                      else "") +
                     ": what they hold is missing from the index, so a match there is not found and no match is not "
-                    "an absence; index the volume again to try them again")
+                    "an absence; " + meta_try_again(index.meta()))
 
     # -- time zone and registry -----------------------------------------------------------------
 

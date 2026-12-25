@@ -13,6 +13,8 @@
   file's: they gave 207 of the 887 deleted files of a public Windows 7 image with no such word.
 - **Added:** `stat` says of a deleted NTFS file whether its clusters are in use again, as the GUI does.
 - **Changed:** the index of an NTFS volume that has deleted files is built again at its next use.
+- **Fixed:** the volume list, `ls`, `find`, `diff` and `index` said to index a volume again for folders that are damaged on the disk, where
+  the index job said not to. All now say it only of folders that the disk's source did not give.
 
 ### An index build whose source does not answer, and indexes that are in use (2026-12-24)
 

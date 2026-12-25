@@ -624,12 +624,38 @@ def open_index(path: Path) -> Index:
     return index
 
 
+TRY_AGAIN = "index the volume again to try them again"
+
+
+def try_again(count: int, unanswered: int | None) -> str:
+    """What to do about `count` directories an index build could not read, `unanswered` of them because the disk's source
+    did not answer (None: not known). A new index brings back only those: the others are damaged on the disk, and one
+    message said to index again where another said not to (the MCP server's evaluation, 2026-12-24)."""
+    if unanswered is None or unanswered >= count:
+        return TRY_AGAIN
+    if not unanswered:
+        return "indexing again would not bring them back: they are damaged on the disk"
+    return (f"index the volume again to try again the {unanswered} the disk's source did not give (the rest are damaged on "
+            f"the disk)")
+
+
+def meta_try_again(*metas: dict) -> str:
+    """try_again of an index, or of several, by their meta."""
+    try:
+        gaps = [(int(m["unreadable_dirs"]), m.get("unanswered_dirs")) for m in metas if int(m.get("unreadable_dirs") or 0)]
+        return try_again(sum(count for count, _ in gaps),
+                         None if not gaps or any(lost is None for _, lost in gaps) else sum(int(lost) for _, lost in gaps))
+    except ValueError:
+        return TRY_AGAIN
+
+
 def meta_problems(meta: dict) -> list[str]:
     try:
         found = json.loads(meta.get("problems") or "[]")
     except ValueError:
         return []
-    return [str(problem) for problem in found] if isinstance(found, list) else []
+    # (an index made before 2026-12-24 holds the old words)
+    return [str(problem).replace(TRY_AGAIN, meta_try_again(meta)) for problem in found] if isinstance(found, list) else []
 
 
 def recorded_problems(path: Path, volume) -> list[str]:
@@ -1249,7 +1275,8 @@ class _Unreadable:
             info["unanswered_paths"] = json.dumps(self.unanswered[:MAX_UNREADABLE_KEPT])
         if self.count:
             self.log(f"warning: {self.count} directories could not be read, so what they hold is missing from the "
-                     f"index (e.g. {next(iter(self.paths))}); index the volume again to try them again")
+                     f"index (e.g. {next(iter(self.paths))}); "
+                     + try_again(self.count, None if self.unanswered is None else len(self.unanswered)))
         return info
 
 
