@@ -7,6 +7,8 @@
 
 ### Answers that were empty with no reason (2026-12-24)
 
+- **Added:** `diff --format csv` and `-o FILE`; the GUI's Save as has CSV for it too (feature `diff-csv`).
+- **Changed:** `browser-history` says "in daylight saving time" beside an offset that is not the named zone's standard one.
 - **Changed:** `journal --lifecycles` always says whether renames of a wiping tool were looked for: `summary.wipe_renames` is 0 where
   none was found, and null, with a note, where the records listed have no renames.
 - **Changed:** the warning for MFT records that could not be parsed says how many are among 12 to 23, which hold no files.

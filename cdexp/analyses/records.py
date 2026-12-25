@@ -816,7 +816,10 @@ def _local_to_utc(local_ns: int, zone, history) -> tuple[int | None, str]:
         _, run, utc = best
         minutes = round((local_ns - utc) / 60e9)
         offset = f"{'+' if minutes >= 0 else '-'}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
-        return utc, (f"the zone the System log names for then, {run['zone']} (UTC{offset}; its uptime events from "
+        # Windows names a zone by its standard time, and "Pacific Standard Time (UTC-07:00" read as a mistake (the MCP
+        # server's evaluation, 2026-12-24)
+        summer = " in daylight saving time" if minutes != run["offset"] else ""
+        return utc, (f"the zone the System log names for then, {run['zone']} (UTC{offset}{summer}; its uptime events from "
                      f"{browsers.iso_ns(run['first'])} to {browsers.iso_ns(run['last'])})")
     if zone is None:
         return None, ""

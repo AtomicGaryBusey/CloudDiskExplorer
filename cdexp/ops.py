@@ -744,6 +744,18 @@ def _read_capped(session, row, limit) -> bytes:
     return b"".join(files.stream(session.volume, session.disk, row))[:limit]
 
 
+def _table_csv(result) -> None:
+    """Let a result that has other formats be written as CSV too: its columns, a row of names first. Last of its
+    formats, as the first is what the GUI offers first. None is an empty cell."""
+    def as_csv(rows, _summary):
+        keys = [key for key, _ in result.columns]
+        yield _csv_line(keys)
+        for row in rows:
+            yield _csv_line(["" if row.get(key) is None else row[key] for key in keys])
+
+    result.renderers["csv"] = as_csv
+
+
 def _simple_result(kind, columns, rows) -> Result:
     def as_csv(rows, _summary):
         yield _csv_line(columns)

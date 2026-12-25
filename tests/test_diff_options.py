@@ -1,5 +1,8 @@
 """diff's moves, deleted entries, content hashes, path filters and labels (ops.run_diff), on two indexes built here."""
 
+import csv
+import io
+import json
 import tarfile
 import types
 from pathlib import Path
@@ -153,6 +156,22 @@ def test_moves_windows_made(tmp_path, monkeypatch, capsys):
         "R /copyme.bin -> /elsewhere/copyme.bin   (same contents (SHA-256) and size; the old one is a deleted entry "
         "in B)   [hash: same]",
         "R /old name.txt -> /new name.txt   (same record and created time)   [hash: same]"]     # its contents compared too
+    # As a table: the same rows as the JSON has, to a file or to stdout
+    cli.main(base + ["--json"])
+    rows = json.loads(capsys.readouterr().out)
+    cli.main(base + ["--format", "csv"])
+    table = list(csv.DictReader(io.StringIO(capsys.readouterr().out)))
+    assert list(table[0]) == ["change", "path", "kind", "size", "created", "modified", "modified_a", "detail", "from",
+                              "noise", "category"]
+    assert table == [{key: "" if row.get(key) is None else str(row[key]) for key in table[0]} for row in rows] and len(rows) == 6
+    assert [row["from"] for row in table if row["change"] == "moved"] == ["/docs", "/old name.txt"]
+    cli.main(base + ["--format", "csv", "-o", str(tmp_path / "changes.csv")])
+    assert capsys.readouterr().out == ""
+    with open(tmp_path / "changes.csv", encoding="utf-8-sig", newline="") as saved:
+        assert list(csv.DictReader(saved)) == table
+    assert (tmp_path / "changes.csv.provenance.json").is_file()
+    cli.main(base + ["--hash-estimate", "--format", "csv"])
+    assert capsys.readouterr().out.startswith("where,max_size,")
 
 
 def test_a_moved_directory_keeps_its_case(tmp_path):

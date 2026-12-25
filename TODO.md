@@ -453,8 +453,14 @@ text) had these already. Left:
 - [ ] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows, with no word on the last, and
   does not say which geometries were tried.
 - [ ] From the same: on UDF, `ls` and `find` list a folder renamed and then deleted under each name; only `udf-history` says they are one.
-- [ ] From the same: `browser-history` gives "Pacific Standard Time (UTC-07:00)", the standard name with the daylight offset.
-- [ ] From the same: `diff` has no CSV, so its whole list cannot be saved as a table.
+- [x] (done 2026-12-24) From the same: `browser-history` gives "Pacific Standard Time (UTC-07:00)", the standard name with the daylight offset.
+- [x] (done 2026-12-24) From the same: `diff` has no CSV, so its whole list cannot be saved as a table.
+- [ ] From the MCP server's evaluation of stable-20261224d (no fault found; wishes):
+  - [ ] `diff`: clock-corrected times, and the size limit for hashes, for rows inside images.
+  - [ ] `fat-orphans`: an option to try a given geometry (cluster size, data offset) on a directory with no place.
+  - [ ] `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.
+  - [ ] A file system that a newer format wrote over is said to be "damaged on the disk" when indexed: say overwritten, where that is known.
+  - [ ] `clock-changes`: its sessions are in the order of the records, so `until` can come before `boot`.
 - [ ] ext does not say that two deleted files claim the same blocks (`ext-deleted`, and `@N` of a deleted inode).
 - [ ] Two versions of cdexp on one computer each rebuild the other's index (a different schema is taken for out of date).
 - [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged

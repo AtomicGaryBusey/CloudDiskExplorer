@@ -1254,7 +1254,7 @@ def test_a_webcache_local_time_takes_the_zone_the_system_log_names_for_then():
     ops._state_in_utc(seen, utc_zone, [pacific])
     assert seen.modified_ns == local + 7 * 3600 * 10**9
     assert "= 2021-04-25T14:59:00.000000Z in UTC, by the zone the System log names for then, Pacific Standard " \
-           "Time (UTC-07:00" in seen.state
+           "Time (UTC-07:00; its uptime" in seen.state
     # outside every run the log names: the zone of record, said as possibly not the one in force
     later = dict(pacific, first=pacific["first"] + 400 * day, last=pacific["last"] + 400 * day)
     other = event()
@@ -1267,7 +1267,8 @@ def test_a_webcache_local_time_takes_the_zone_the_system_log_names_for_then():
     standard_only = dict(pacific, offset=-480, rules=zoneofrecord.parse("America/Los_Angeles", "a test"))
     summer = event()
     ops._state_in_utc(summer, utc_zone, [standard_only])
-    assert summer.modified_ns == local + 7 * 3600 * 10**9 and "(UTC-07:00;" in summer.state
+    assert summer.modified_ns == local + 7 * 3600 * 10**9 
+    assert "Pacific Standard Time (UTC-07:00 in daylight saving time; its uptime events" in summer.state
     # a run stamped by a clock set back since is not used
     jumped = event()
     ops._state_in_utc(jumped, utc_zone, [dict(pacific, out_of_order=5)])

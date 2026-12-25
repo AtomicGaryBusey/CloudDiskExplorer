@@ -6431,7 +6431,7 @@ def cmd_diff(args):
 
     a = Session(_argparse.Namespace(disk=args.disk_a, volume=args.volume_a, rebuild=False))
     b = Session(_argparse.Namespace(disk=args.disk_b, volume=args.volume_b, rebuild=False))
-    _emit(ops.run_diff(a, b, args), "json" if args.json else "txt")
+    _emit(ops.run_diff(a, b, args), "json" if args.json else args.format, args.output)
     a.close()
     b.close()
 
@@ -8373,7 +8373,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "(sides_order's likely_older: an inference, said so in the output)")
     p.add_argument("--label-a", metavar="NAME", help="what to call A in the output (e.g. 'shadow copy 2026-10-01')")
     p.add_argument("--label-b", metavar="NAME", help="what to call B in the output")
-    p.add_argument("--json", action="store_true")
+    p.add_argument("--format", choices=["txt", "csv", "json"], default="txt")
+    p.add_argument("--json", action="store_true", help="as --format json")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p.set_defaults(func=cmd_diff)
 
     p = disk_command("reiserfs-deleted", cmd_reiserfs_deleted, "ReiserFS: deleted files and folders the journal's "

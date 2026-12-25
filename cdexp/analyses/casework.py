@@ -17,7 +17,7 @@ from ..bounded import Capped
 from .. import index
 from ..unread import unanswered, unread_because
 from .. import neverread
-from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, clock_judged, diff_order, seconds_with_fraction, select_collect)
+from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, _table_csv, clock_judged, diff_order, seconds_with_fraction, select_collect)
 
 MAX_ACCESSED_NAMED = 20     # files whose accessed time alone changed that diff's summary names, the first by path
 MAX_ESTIMATE_NAMED = 5      # disk images --hash-estimate names that only their contents could tell apart
@@ -182,6 +182,7 @@ def _estimate(plan, labels, opts, if_changed, inside: dict, unread, not_compared
                      "possible_bytes": whole["possible_bytes"], "fetch_bytes": whole["fetch_both"],
                      "fetch_unknown_files": whole["fetch_unknown_files"],
                      "fetch_unknown_bytes": whole["fetch_unknown_bytes"]})
+    _table_csv(result)
     note = result.notes.append
     note(f"an estimate, no file's contents read: --hash with "
          + ("no --hash-max-size" if plan.cap is None else f"--hash-max-size {plan.cap}")
@@ -837,6 +838,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                      "added_then_moved": added_then_moved[0],
                      "noise": {c: noise_counts.get(c, 0) for c in DIFF_CHANGES}, "by_folder": by_folder["folders"],
                      "categories": dict(category_counts.most_common())})
+    _table_csv(result)
     if accessed_only[0] and not list_atime:
         said = "; ".join(f"{cli._printable(f['path'])} ({f['accessed_a']} -> {f['accessed']})"
                           for f in accessed_files[:MAX_ACCESSED_SAID])

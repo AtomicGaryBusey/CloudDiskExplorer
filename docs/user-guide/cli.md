@@ -7756,8 +7756,11 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
            [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES]
            [--hash-estimate] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
-           [--json] DISK_A DISK_B
+           [--format txt|csv|json] [-o FILE] DISK_A DISK_B
 ```
+
+`--format csv` gives the rows as a table, and `--format json` (or `--json`) as a list. `-o` writes them to a file, with
+`FILE.provenance.json` beside it.
 
 A file whose only change is its accessed time is counted in the summary's `accessed_only`, with a note, and not
 listed: reading a file sets it, so they are many. `--atime` (API `atime: true`) lists each as `modified`, its detail
