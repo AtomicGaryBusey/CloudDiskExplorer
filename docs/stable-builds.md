@@ -166,8 +166,8 @@ The index of an NTFS volume that has deleted files is built again at its first u
 **Known in it.** Those marked * are fixed after it, on the development branch.
 
 - A remote disk image split into many parts keeps up to 256 MiB in memory for each part: 2.7 GB for a scan of one in 8 parts*.
-- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record (a
-  small file's contents are in it) is on such a sector, one read through APFS nodes kept in memory, nor one on a floppy's missing sectors.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, one read through APFS nodes kept in memory, nor one on a floppy's missing sectors.
 - An image that a file was looked at on can stay open until Python's garbage collection, where nothing closes it*.
 - **Can affect results:** `xfs-log` gives contents that can be an earlier state of the file, with no word of it.
 - A cancelled job whose source does not answer can take minutes to end.

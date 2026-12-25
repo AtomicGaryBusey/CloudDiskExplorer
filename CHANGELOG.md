@@ -5,6 +5,10 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### An NTFS file whose own record is damaged (2026-12-24)
+
+- **Changed:** `cat`, `cp` and the GUI say that the file's MFT record is damaged, and which one. They said "Fixup mismatch" only.
+
 ### Memory for remote disks (2026-12-24)
 
 - **Fixed:** all the remote files open in one cdexp share 256 MiB of memory for the pages they read. Before, each had 256 MiB of its

@@ -182,6 +182,34 @@ def test_part_of_a_file_a_neighbour_and_slack_are_told_apart(env):  # noqa: F811
     assert many.spots.dropped == 0 and len(many.spots) == 5
 
 
+def test_a_small_file_whose_record_lost_a_sector_is_refused_by_name(env, capsysbinary):  # noqa: F811
+    """Its record holds it, and is not used where a sector of the record is not what was written: no zeros are given
+    for the file, and the message names the record."""
+    image, out = env / "ntfs.img", env / "out"
+    with gzip.open(FIX / "ntfs-meta.img.gz") as src:
+        raw = bytearray(src.read())
+    first = 4 * 4096 + 64 * 1024                # record 64, /ea.txt, in this volume's one piece of $MFT
+    assert raw[first:first + 4] == b"FILE" and "ea.txt".encode("utf-16-le") in raw[first:first + 512]
+    raw[first + 512:first + 1024] = bytes(512)
+    image.write_bytes(raw)
+
+    def ran(*argv):
+        capsysbinary.readouterr()
+        try:
+            code = cli.main([str(arg) for arg in argv]) or 0
+        except SystemExit as exc:
+            code = exc.code
+        output, said = capsysbinary.readouterr()
+        return code, output, said.decode() + (code if isinstance(code, str) else "")
+
+    code, output, said = ran("cat", image, "/ea.txt")
+    assert code and not output and "MFT record 64 is damaged" in said and "never read" in said
+    code, _, said = ran("cp", image, "/ea.txt", "-o", out)
+    assert code and "MFT record 64 is damaged" in said and not list(out.rglob("ea.txt"))
+    code, output, _ = ran("cat", image, "/objid.txt")
+    assert not code and len(output) == 7
+
+
 def test_places_past_the_first_eight_are_counted():
     gap = neverread.Gap(of=100_000)
     for n in range(12):
