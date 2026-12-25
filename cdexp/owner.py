@@ -23,10 +23,11 @@ from .winpath import io_path, sqlite_path
 from .account import NOT_READ
 from .extdeleted import INLINE_DATA_FL
 
-TABLE_VERSION = "9"         # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
+TABLE_VERSION = "10"        # 3: an ext folder's own blocks; 4: an XFS folder's; 5: APFS files' extents;
                             # 6: FAT and exFAT folders' clusters; 7: an index by entry (shared);
                             # 8: none from a source that stopped answering (NotBuilt): an older one may lack files
                             # 9: how many live entries of an ext volume have no place in it (not_covered)
+                            # 10: a long ext symlink's block
 MAX_OWNERS = 32            # extents listed for one offset (a hostile volume can point many files at one cluster)
 SHARED_NAMES = 5             # live entries named in a note about a byte they share
 BATCH = 5000
