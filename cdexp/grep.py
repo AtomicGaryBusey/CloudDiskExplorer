@@ -92,9 +92,10 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
         parsed = parser.parse(given)
     except re.error:
         return "not read"
-    # One character of each kind stands for the rest: those the pattern names, their neighbours, and Latin-1.
-    named = set() if as_bytes else {ord(c) + d for c in pattern for d in (-1, 0, 1)} | {
-        n for c in pattern for v in (c.lower(), c.upper()) for n in map(ord, v)}
+    # One character of each kind stands for the rest: those the parsed pattern names, their neighbours, and
+    # Latin-1.
+    named = set() if as_bytes else {n + d for n in _named(parsed) for d in (-1, 0, 1)} | {
+        n for c in map(chr, _named(parsed)) for v in (c.lower(), c.upper(), c.upper().lower()) for n in map(ord, v)}
     every = frozenset(chr(n) for n in {*range(256), *named} if 0 <= n < 0x110000)
     unit = -(-len(every) // 256)
     fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
@@ -262,7 +263,8 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
                 paths = ends | repeat({p for p in paths if not p[2]}, 1, chars, True) if chars else ends
             elif name in REPEATS:
                 low, high, body = av
-                if low > 1 and body.getwidth()[0] == 0:     # each turn can take nothing, and one in another multiplies them
+                # each turn can take nothing, and one in another multiplies them; or it takes nothing and is there or not
+                if low > 1 and body.getwidth()[0] == 0 or low != high and body.getwidth()[1] == 0:
                     raise _Slow("turns that can take nothing")
                 if high <= REPEAT_SMALL and varies(body):
                     # a few times over, a body that has repeats of its own: each time is followed
@@ -272,7 +274,8 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
                         ends |= here if n >= low else set()
                     paths = ends
                 elif low != high:
-                    paths = repeat(paths, low, taken(body), high <= REPEAT_SMALL)     # (its body has no way to vary)
+                    paths = repeat(paths, low, taken(body), high <= REPEAT_SMALL)
+                    walk(body, set())
                 else:  # so many times exactly: twice shows what stands beside itself
                     for _ in range(min(low, 2 if high > REPEAT_SMALL else high)):
                         paths = walk(body, paths)
@@ -303,6 +306,24 @@ NO_WIDTH = ("AT", "ASSERT", "ASSERT_NOT")
 
 class _Slow(Exception):
     """A pattern that _regex_slow refuses, and why."""
+
+
+def _named(items: object) -> set[int]:
+    """The characters that a parsed pattern names: each literal, and both ends of each range."""
+    found: set[int] = set()
+    for op, av in items:
+        name = str(op)
+        if name in ("LITERAL", "NOT_LITERAL"):
+            found.add(av)
+        elif name == "RANGE":
+            found.update(av)
+        elif name in ("IN", "ATOMIC_GROUP"):
+            found |= _named(av)
+        elif name == "BRANCH":
+            found = found.union(*map(_named, av[1]))
+        elif name in REPEATS or name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT"):
+            found |= _named(av[-1])
+    return found
 
 
 def refused(pattern: str, any_case: bool = False, as_bytes: bool = False, work: list | None = None) -> str:
