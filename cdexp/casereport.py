@@ -416,7 +416,8 @@ def _downloads(work: list[dict]) -> list[dict]:
         out.append({"action": e["action"], "at": e.get("at"), "build": e.get("build"), "disk": e.get("disk"),
                     "volume": e.get("volume") or q.get("volume"), "what": what, "stream": q.get("stream") or None,
                     "status": e.get("status"), "sha256": sent.get("sha256"), "size": sent.get("size"),
-                    "complete": sent.get("complete"), "not_whole": sent.get("not_whole")})
+                    "complete": sent.get("complete"), "not_whole": sent.get("not_whole"),
+                    "damage_passed": sent.get("damage_passed")})
     return out
 
 
@@ -617,6 +618,8 @@ def markdown(data: dict) -> str:
                      "not recorded")
             if d.get("not_whole"):
                 ended += f", **not the whole file: {_md(d['not_whole'])}**"
+            if d.get("damage_passed"):
+                ended += f", **{_md(d['damage_passed'])}**"
             if d["status"] not in (0, "0", 200, "200", "ok", None):
                 ended = f"**failed** ({_md(d['status'])})"
             lines.append(f"| {_md(d['at'])} | {_md(d['action'])} | {_md(d['disk'])} | {_md(d['volume'])} | "

@@ -190,7 +190,8 @@ def test_a_superblock_changed_or_of_an_unknown_checksum():
     data = bytearray(_image())
     data[0x100C4] = 9
     fs = BtrfsFS(io.BytesIO(bytes(data)))
-    assert fs.problems == ["checksum type 9 is not known here: the volume's tree blocks were not checked"]
+    assert fs.problems == ["checksum type 9 is not known here: the volume's tree blocks and the "
+                           "files' contents were not checked"]
     assert len(fs.entries()) == len(BtrfsFS(io.BytesIO(_image())).entries())
 
 

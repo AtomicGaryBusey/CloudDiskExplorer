@@ -194,6 +194,8 @@ The MCP server's build for it is `9f15b3e4` (`mcp-stable-20261225`, tag object `
 0 failed) and Windows x64 (10,569 passed, 97 skipped, 0 failed).
 
 Deployed on macOS and Windows x64 (2026-12-25): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both builds, clean.
+Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok; the MCP suite there 10,583 passed, 83 skipped, 0 failed): both
+tags verified, and an export check's two files verified.
 
 ### stable-20261224d: 46a4f212 (named 2026-12-24, tag object `911b47f4`)
 

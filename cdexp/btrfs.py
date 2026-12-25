@@ -149,6 +149,13 @@ MAX_LEVEL = 7                       # BTRFS_MAX_LEVEL - 1: the highest level a t
 # (btrfs_validate_extent_buffer, verify_parent_transid).
 MAX_BLOCKS_KEPT = 1 << 16           # damaged tree blocks told apart, for their number
 MAX_BLOCKS_SHOWN = 3
+MAX_SECTORS_KEPT = 1 << 14          # damaged sectors of one file told apart, for their number
+FILES_KEPT = 32                     # files read last whose damaged sectors are remembered: they are asked for at once
+CSUM_TREE = 7                       # BTRFS_CSUM_TREE_OBJECTID
+CSUM_OBJECT, CSUM_KEY = (1 << 64) - 10, 128     # BTRFS_EXTENT_CSUM_OBJECTID, BTRFS_EXTENT_CSUM_KEY
+SECTOR_SIZES = (2048, 4096, 8192, 16384, 32768, 65536)      # that Linux takes
+CSUM_SIZES = {0: 4, 1: 8, 2: 32, 3: 32}
+NODATASUM = 1                       # BTRFS_INODE_NODATASUM: the file was written without checksums (chattr +C)
 METADATA_UUID = 1 << 10             # BTRFS_FEATURE_INCOMPAT_METADATA_UUID: btrfstune -m gave the volume another ID
 _XXH = (0x9E3779B185EBCA87, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9, 0x85EBCA77C2B2AE63, 0x27D4EB2F165667C5)
 # the tree blocks with no sound copy a piece of work was led through: a set, where someone wants to know
@@ -248,6 +255,163 @@ class _Blocks:
         return out
 
 
+class _Sectors:
+    """The damage met in one file's contents, by the logical address of the sector."""
+
+    def __init__(self):
+        self.mended = Table(MAX_SECTORS_KEPT)       # read from another copy
+        self.unsound = Table(MAX_SECTORS_KEPT)      # wrong in every copy there is
+        self.unchecked = Table(MAX_SECTORS_KEPT)    # no checksum found, though the file should have them
+
+    def said(self) -> str:
+        out = []
+        for where, what in (
+                (self.unsound, "fail their checksum in every copy there is: the bytes there are damaged or were changed "
+                               "outside the file system"),
+                (self.mended, "are damaged in the first copy and were read from another, which is sound"),
+                (self.unchecked, "have no checksum that could be read, so they were not checked")):
+            if where:
+                shown = ", ".join(hex(address) for address in list(where)[:MAX_BLOCKS_SHOWN])
+                more = f" and {len(where) - MAX_BLOCKS_SHOWN} more" if len(where) > MAX_BLOCKS_SHOWN else ""
+                out.append(f"{'at least ' if where.full else ''}{len(where)} of the sectors read of this file {what} "
+                           f"(logical address {shown}{more})")
+        return "; ".join(out)
+
+
+class _CheckedData:
+    """The volume's logical addresses as a file's extents are read from them (ExtentStream seeks and reads, no more),
+    each whole sector held against the checksum tree. Linux does the same (btrfs_data_csum_ok) and gives an I/O error
+    where no copy is right; here the first copy's bytes are given and `sectors` says so."""
+
+    def __init__(self, btrfs, sectors: _Sectors):
+        self.btrfs, self.sectors, self.pos = btrfs, sectors, 0
+        self.kind, self.sector = btrfs.sb.csum_type, btrfs.sector_size
+        self.size = CSUM_SIZES[self.kind]
+        self.item = (0, b"")            # the checksums read last: the address of the first, and they
+
+    def seek(self, offset: int) -> int:
+        self.pos = offset
+        return offset
+
+    def read(self, length: int) -> bytes:
+        start = self.pos - self.pos % self.sector
+        skip, count = self.pos - start, -(-(self.pos + length) // self.sector) - start // self.sector
+        data = self._checked(start, count * self.sector)[skip:skip + length]
+        self.pos += len(data)
+        return data
+
+    def _checked(self, start: int, length: int) -> bytes:
+        fh = self.btrfs._logical_fh
+        try:
+            fh.seek(start)
+            data = fh.read(length)
+        except OSError as exc:          # a bad sector; a source that does not answer says nothing of the file
+            if unanswered(exc) is not None or not any(self._others(at) for at in (start, start + length - self.sector)):
+                raise
+            data = b"".join(self._mended(at, exc) for at in range(start, start + length, self.sector))
+        out = None
+        for at, want in self._wanted(start, len(data) - len(data) % self.sector):
+            place = at - start
+            raw = data[place:place + self.sector]
+            if want is None:
+                self.sectors.unchecked.put(at, True)
+                self.sectors.mended.pop(at, None)       # (read from another copy, and not known to be sound)
+            elif _checksum(self.kind, raw) != want:
+                sound = next((copy for copy in self._copies(at) if _checksum(self.kind, copy) == want), None)
+                (self.sectors.unsound if sound is None else self.sectors.mended).put(at, True)
+                if sound is None:
+                    self.sectors.mended.pop(at, None)
+                if sound is not None:
+                    out = out or bytearray(data)
+                    out[place:place + self.sector] = sound
+        return data if out is None else bytes(out)
+
+    def _mended(self, at: int, failed: OSError) -> bytes:
+        """A sector by itself, after a read that met a bad one: from another copy where the first does not give it."""
+        fh = self.btrfs._logical_fh
+        try:
+            fh.seek(at)
+            return fh.read(self.sector)
+        except OSError as exc:
+            if unanswered(exc) is not None:
+                raise
+        copy = next(self._copies(at), None)
+        if copy is None:
+            raise failed
+        self.sectors.mended.put(at, True)
+        return copy
+
+    def _others(self, at: int) -> list:
+        chunks = self.btrfs._logical_fh
+        k = bisect.bisect_right(chunks._chunk_offsets, at) - 1
+        return [] if k < 0 or at >= chunks.chunks[k].offset + chunks.chunks[k].length else _other_places(chunks.chunks[k], at)
+
+    def _copies(self, at: int):
+        for fh, place in self._others(at):
+            try:
+                fh.seek(place)
+                raw = fh.read(self.sector)
+            except OSError as exc:
+                if unanswered(exc) is not None:
+                    raise
+                continue
+            if len(raw) == self.sector:
+                yield raw
+
+    def _wanted(self, start: int, length: int):
+        """(address, its checksum or None) of each sector of a range."""
+        at, end = start, start + length
+        items = None
+        while at < end:
+            first, sums = self.item
+            n = (at - first) // self.sector
+            if first <= at and (n + 1) * self.size <= len(sums):
+                yield at, sums[n * self.size:(n + 1) * self.size]
+                at += self.sector
+                continue
+            if items is None:
+                items = self._items(at)
+            found = next(items, None)
+            stop = end if found is None else min(end, max(at, found[0]))
+            while at < stop:                    # between two items, or past the last: no checksum
+                yield at, None
+                at += self.sector
+            if found is not None:
+                self.item = found
+
+    def _items(self, start: int):
+        """The checksum tree's items from the one that holds an address, or the first after it: (address, checksums)."""
+        try:
+            cursor = self.btrfs._open_tree(CSUM_TREE).cursor()
+            if not cursor.search_before(CSUM_OBJECT, CSUM_KEY, start):
+                return
+            blocks = _blocks(self.btrfs)
+            while True:
+                item, data = cursor.get()
+                key = _key(item.key)
+                if key[:2] > (CSUM_OBJECT, CSUM_KEY):
+                    return
+                # (a checksum from a block that is damaged in every copy says nothing of the file)
+                if key[:2] == (CSUM_OBJECT, CSUM_KEY) and cursor._address not in blocks.unsound:
+                    yield key[2], bytes(data)
+                try:
+                    cursor.next()
+                except ValueError:              # the end of the tree
+                    return
+        except _READ_ERRORS as exc:
+            _damage(exc)                        # what is under it stays unchecked, and is said
+
+
+def _other_places(chunk, address: int) -> list:
+    """(device, place) of each copy of what is at a logical address but the one dissect.btrfs reads."""
+    from dissect.btrfs.c_btrfs import BTRFS_BLOCK_GROUP_RAID1_MASK, c_btrfs
+
+    if not chunk.type & (c_btrfs.BTRFS_BLOCK_GROUP.DUP | BTRFS_BLOCK_GROUP_RAID1_MASK):
+        return []
+    here = [s for s in chunk.stripes if s.fh is not None]
+    return [(s.fh, s.offset + address - chunk.offset) for s in here[1:]]
+
+
 def _blocks(btrfs) -> _Blocks | None:
     """The volume's _Blocks; None for one without a superblock (tests' trees)."""
     if getattr(btrfs, "cdexp_blocks", None) is None and getattr(btrfs, "sb", None) is not None:
@@ -264,7 +428,7 @@ def _key(key) -> tuple[int, int, int]:
 
 
 def _tree_classes():
-    from dissect.btrfs.c_btrfs import BTRFS_BLOCK_GROUP_RAID1_MASK, c_btrfs
+    from dissect.btrfs.c_btrfs import c_btrfs
     from dissect.btrfs.stream import ChunkStream
     from dissect.btrfs.tree import BTree, Cursor
 
@@ -342,6 +506,24 @@ def _tree_classes():
                 return False
             return super().search(objectid, type, offset)
 
+        def search_before(self, *key) -> bool:
+            """Go to the last item whose key is not past this one, or to the first there is; False in an empty tree."""
+            self.reset()
+            while self._header.nritems:
+                low, high = 0, self._header.nritems - 1
+                while low < high:
+                    middle = (low + high + 1) // 2
+                    if _key(self._read_key(middle)) <= key:
+                        low = middle
+                    else:
+                        high = middle - 1
+                self._index = low
+                if not self._header.level:
+                    return True
+                self.push(self._read_item(low).blockptr)
+            self._index = None
+            return False
+
         def walk(self, objectid=None, type=None, offset=None):
             self.reset()
             if self._header.nritems:
@@ -397,11 +579,7 @@ def _tree_classes():
         def _other_copies(self, address: int):
             """(device, place) of each copy of a tree block but the one dissect.btrfs reads."""
             chunks = self.btrfs._logical_fh
-            chunk = chunks.chunks[bisect.bisect_right(chunks._chunk_offsets, address) - 1]
-            if not chunk.type & (c_btrfs.BTRFS_BLOCK_GROUP.DUP | BTRFS_BLOCK_GROUP_RAID1_MASK):
-                return []
-            here = [s for s in chunk.stripes if s.fh is not None]
-            return [(s.fh, s.offset + address - chunk.offset) for s in here[1:]]
+            return _other_places(chunks.chunks[bisect.bisect_right(chunks._chunk_offsets, address) - 1], address)
 
     class CheckedChunks(ChunkStream):
         def add(self, offset: int, chunk) -> None:
@@ -573,9 +751,13 @@ class BtrfsFS:
         self._by_ref: dict[int, Entry] = {0: self.root_entry}
         self._inodes: dict[int, INode] = {0: root}
         self._entries: list[Entry] | None = None
+        self._sectors: dict[int, _Sectors] = {}     # of the files read last, for what is said beside them
 
     def _check_superblock(self):
         kind = self.fs.sb.csum_type
+        if self.fs.sector_size not in SECTOR_SIZES:
+            self.problems.append(f"the superblock gives a sector size of {self.fs.sector_size}, which Btrfs does not have: "
+                                 "the files' contents were not checked")
         try:
             self._fh.seek(SB_OFFSET)
             raw = self._fh.read(4096)
@@ -584,7 +766,8 @@ class BtrfsFS:
             return
         want = _checksum(kind, raw[32:])
         if want is None:
-            self.problems.append(f"checksum type {kind} is not known here: the volume's tree blocks were not checked")
+            self.problems.append(f"checksum type {kind} is not known here: the volume's tree blocks "
+                                 "and the files' contents were not checked")
         elif raw[:len(want)] != want:
             self.problems.append("the superblock's checksum is wrong: something in it was changed or is damaged")
 
@@ -594,7 +777,12 @@ class BtrfsFS:
         return blocks.said() if blocks is not None else []
 
     def damage_said(self, ref: int) -> str:
-        """What to say beside a file's contents where a tree block with no sound copy led to them, or \"\"."""
+        """What to say beside a file's contents where a tree block with no sound copy led to them, and where sectors
+        read of them so far fail their checksum, or \"\"."""
+        sectors = self._sectors.get(ref)
+        return "; ".join(filter(None, (self._led_by_damage(ref), sectors.said() if sectors is not None else "")))
+
+    def _led_by_damage(self, ref: int) -> str:
         from dissect.btrfs.c_btrfs import c_btrfs
 
         blocks = _blocks(self.fs)
@@ -948,7 +1136,23 @@ class BtrfsFS:
         except _READ_ERRORS as exc:
             raise BtrfsError(_damage(exc)) from exc
         entry.runs = self._runs(stream)
-        return _Reader(stream)
+        return _Reader(stream, self._have_checked(stream, inode, entry.ref))
+
+    def _have_checked(self, stream, inode, ref: int) -> _Sectors | None:
+        """Have a file's extents read through the checksum tree, unless it was written without checksums."""
+        from dissect.btrfs.stream import ExtentStream
+
+        held = stream._rest if isinstance(stream, _InlineHead) else stream
+        sb = getattr(self.fs, "sb", None)
+        if not isinstance(held, ExtentStream) or sb is None or sb.csum_type not in CSUM_SIZES or \
+                self.fs.sector_size not in SECTOR_SIZES or inode.inode.flags & NODATASUM:
+            return None
+        sectors = self._sectors.pop(ref, None) or _Sectors()
+        while len(self._sectors) >= FILES_KEPT:
+            self._sectors.pop(next(iter(self._sectors)))
+        self._sectors[ref] = sectors
+        held._fh = _CheckedData(self.fs, sectors)
+        return sectors
 
     def _runs(self, stream) -> list:
         """Where a file's data lies on this volume, as (byte offset or None for a hole, length) in its order, for
@@ -1012,8 +1216,13 @@ class _Reader(io.RawIOBase):
     """Wraps dissect.btrfs's file stream so a decompression error on a damaged or unsupported-codec extent surfaces
     as BtrfsError (the reader family's contract), caught by callers as ContentsUnavailable, not a raw error."""
 
-    def __init__(self, inner):
+    def __init__(self, inner, sectors=None):
         self._inner = inner
+        self._sectors = sectors
+
+    def _failed(self, exc: Exception) -> BtrfsError:
+        said = self._sectors.said() if self._sectors is not None else ""
+        return BtrfsError("; ".join(filter(None, (_damage(exc), said))))
 
     def readable(self) -> bool:
         return True
@@ -1028,18 +1237,18 @@ class _Reader(io.RawIOBase):
         try:
             return self._inner.seek(offset, whence)
         except _READ_ERRORS as exc:
-            raise BtrfsError(_damage(exc)) from exc
+            raise self._failed(exc) from exc
 
     def read(self, size: int = -1) -> bytes:
         try:
             return self._inner.read(size)
         except _READ_ERRORS as exc:
-            raise BtrfsError(_damage(exc)) from exc
+            raise self._failed(exc) from exc
 
     def readinto(self, buffer) -> int:
         try:
             data = self._inner.read(len(buffer))
         except _READ_ERRORS as exc:
-            raise BtrfsError(_damage(exc)) from exc
+            raise self._failed(exc) from exc
         buffer[: len(data)] = data
         return len(data)

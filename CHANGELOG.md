@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### The checksums of Btrfs files' contents (2026-12-25)
+
+- **Fixed, can affect results:** a sector of a Btrfs file that was damaged, or changed outside the file system, was given with nothing
+  said. Each sector is now checked as it is read, and read from another copy where the first is wrong and that one is sound. Where
+  none is, the bytes are given, and `cat`, `hash`, an export's notes, the header `X-Cdexp-Damage-Passed` and the case report say so (feature `btrfs-contents-checked`).
+- With checksums of the kind xxhash64, reading is slow (about 10 MB/s), as they are worked out in Python.
+
 ### Folders read in part are not said to be unread (2026-12-25)
 
 - **Fixed:** a folder read in part (a damaged block of its own on ext or exFAT, or Btrfs tree blocks damaged in every copy) was counted
@@ -32,7 +39,7 @@
   and the other copy is read where the first is damaged. The index's `problems` and `volinfo` say so.
 - **Added:** where every copy is damaged, the folders read through the block are listed as unreadable in part, and `cat`, `stat`,
   `hash` and an export say it of the files it describes. A superblock whose checksum is wrong is said too.
-- A Btrfs volume's index is built again once. The checksums of the files' own contents are not checked yet.
+- A Btrfs volume's index is built again once.
 
 ### The checksums of an XFS volume's own structures (2026-12-25)
 

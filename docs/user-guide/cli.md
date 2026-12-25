@@ -481,7 +481,13 @@ its checksum (CRC32C, XXH64, SHA-256 or BLAKE2b), its address, the file system's
 wrong or cannot be read and there is another (the `DUP` and `RAID1` profiles), that one is read, and the index and `volinfo` say
 how many blocks and what was wrong. A block that is damaged in every copy is still read as far as it goes. Then the folders read
 through it are among the unreadable ones ("in part"), and `cat`, `stat`, `hash` and an export say it of each file whose size or
-place it holds. The checksums of the files' own contents are not checked.
+place it holds.
+
+The contents of files are checked too, each sector as it is read, against the volume's checksum tree. Where a sector fails and
+there is another copy whose checksum is right, that copy is read. Where there is none, Linux gives an I/O error. `cat`, `hash` and
+an export give the bytes that are there and say how many sectors fail and where: they are damaged, or somebody changed them outside
+the file system. This is known only of what was read, so `stat` does not say it. A file written without checksums (`chattr +C`, as
+is usual for databases and VM disks) cannot be checked, and nothing is said of it.
 
 ZFS is read by cdexp's own reader (`zfs/`): each dataset and each snapshot of a pool is a volume of its own,
 `PART:zfsID` (ID the dataset's object number, as `zdb` gives it), and the pool's partition names the pool, its
