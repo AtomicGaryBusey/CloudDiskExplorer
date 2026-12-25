@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A journal of very many files (2026-12-25)
+
+- **Security:** `journal --lifecycles` gathers 1,000,000 files. Where files past those were renamed, the summary's `wipe_renames` said 0 and a
+  note said that no file was renamed as a wiping tool does. It is null then, or a count said to be the least there are, and a note says
+  what was not looked at. Renames past the most held for `recycled` are counted in a note too.
+
 ### What a volume is, when an older mark is left on it (2026-12-25)
 
 - **Security:** a whole second LUKS2 header left on a Storage Spaces member, or under a file system that is only named (ReiserFS, Reiser4,

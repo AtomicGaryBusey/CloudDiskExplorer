@@ -170,6 +170,7 @@ def run_journal(session, opts, log) -> Result:
             return None
         held = held_at(record.ref[0])
         return record.path if record.path in held else held[0] if held else None
+    unheld = [0]                   # renames past the most held: what they moved into a bin is not in deleted_as
     pending_renames: dict = {}     # file ref -> the path its RENAME_OLD_NAME record gave, until its RENAME_NEW_NAME
     # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
     unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
@@ -217,6 +218,8 @@ def run_journal(session, opts, log) -> Result:
                 if record.reason & 0x1000:          # RENAME_OLD_NAME: remembered (filtered or not) for the new name
                     if len(pending_renames) < MAX_PENDING_RENAMES or tuple(record.ref) in pending_renames:
                         pending_renames[tuple(record.ref)] = paths.path(record)
+                    else:
+                        unheld[0] += 1
                 elif record.reason & 0x2000:        # RENAME_NEW_NAME: the old name it pairs with, by file ref
                     renamed_from = pending_renames.pop(tuple(record.ref), None) if record.reason & 0x80000000 \
                         else pending_renames.get(tuple(record.ref))
@@ -233,6 +236,8 @@ def run_journal(session, opts, log) -> Result:
                         previous = recycled.get(show(record.ref))
                         moved_in[0] += previous is None or previous[0] != into
                         recycled[show(record.ref)] = [into, when, None, None, None, {}]
+                    elif RECYCLE_BIN.match(into) and not from_bin:
+                        unheld[0] += 1
                     elif from_bin and not RECYCLE_BIN.match(into) and \
                             not into.startswith(journal.DELETED_FOLDER + "/"):      # that is its deletion there
                         # moved out of the bin (restored, or dragged out): it is not in it any more, and a delete
@@ -334,6 +339,10 @@ def run_journal(session, opts, log) -> Result:
                                 f"ones are listed only where their path is in it")
         result.summary["report"] = tally.as_dict(cli._time_full)
         result.notes.extend(bins.notes)
+        if unheld[0]:
+            result.notes.append(f"{unheld[0]} rename records are past the most held at once ({MAX_PENDING_RENAMES} files being "
+                                f"renamed, {MAX_LIFECYCLES} in a Recycle Bin): renamed_from, recycled and moved_to_bin leave "
+                                "out what they did, and a file they moved into the bin does not read as recycled")
         if moved_in[0]:
             result.summary["moved_to_bin"] = moved_in[0]
             if wanted.reasons & 0x200 and not wanted.reasons & 0x2000:
@@ -565,12 +574,14 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     # same instant or just after (the cdexp MCP server's eval round r1104, its W10 run 3)
     taken: dict = {}
     over = renames = 0
+    unseen = False                    # whether a file past the most gathered was renamed: whether it was wiped is not known
     for row in records:
         key, when, reasons = row["file"], row["_seconds"], set(row["reasons"])
         life = files.get(key)
         if life is None:
             if len(files) >= MAX_LIFECYCLES:
                 over += 1
+                unseen = unseen or "RENAME_NEW_NAME" in reasons
                 continue
             life = files[key] = {"file": key, "path": None, "names": [], "name_times": [], "first": row["time"],
                                  "last": row["time"],
@@ -670,8 +681,13 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     if kinds:
         result.summary["deleted_as"] = dict(kinds)
     # A count of 0 and an empty column were the same as "not looked for" (the MCP server's evaluation, 2026-12-24)
-    result.summary["wipe_renames"] = wiped if renames else None
-    if not wiped:
+    # Nor is it a 0 where some files' renames were not gathered (the Daybreak review, 2026-12-25)
+    result.summary["wipe_renames"] = wiped if wiped or renames and not unseen else None
+    past = (f"more than {MAX_LIFECYCLES} files have records listed, and files past those were renamed too: whether a wiping tool "
+            "did it was not looked at. Narrow the listing (--since, --until, --name) to look at them") if unseen else ""
+    if past and not wiped:
+        result.notes.append(f"wipe_renames: none among the files gathered, but {past}")
+    elif not wiped:
         result.notes.append(
             f"no file was renamed as a wiping tool does before it deletes one (wipe_renames: {WIPE_RENAMES} times or more in "
             f"quick succession, each time to a new name of the same length), among the {renames} new-name records listed. A tool "
@@ -684,9 +700,10 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
                             f"name before deleting it (SDelete: 26 names, AAAA to ZZZZ; Eraser: names of random "
                             f"characters). names gives the name it had before. The "
                             f"journal does not name the program, and a tool that wipes without renaming leaves no such "
-                            f"mark: an empty wipe_renames does not say that a file was not wiped")
+                            f"mark: an empty wipe_renames does not say that a file was not wiped"
+                            + (f". This is the least there are: {past}" if past else ""))
     result.notes.append(f"one row per file (MFT segment and sequence) of the records listed: {len(order)} files"
-                        + (f"; {over} more files' records past the first {MAX_LIFECYCLES} not gathered" if over
+                        + (f"; {over} records of files past the first {MAX_LIFECYCLES} not gathered" if over
                            else "") + f". took_name_of and name_taken_by mark a name given up (deleted, or renamed "
                         f"away) and taken by another file in the same folder within {REPLACE_SECONDS} s: a "
                         f"replacement, as a browser's download placeholder and the partial file renamed onto it. "

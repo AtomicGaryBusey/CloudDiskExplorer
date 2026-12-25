@@ -10,6 +10,7 @@ import csv
 import gzip
 import io
 import json
+import re
 import struct
 import types
 from collections import Counter
@@ -547,6 +548,44 @@ def test_lifecycles_mark_the_renames_of_a_wiping_tool():
     rows = [dict(row, reasons=["CLOSE"]) for row in renames("1-1", wiped)]
     assert list(ops._lifecycles(iter(rows), unlooked)) and unlooked.summary["wipe_renames"] is None
     assert any("was not looked for" in n for n in unlooked.notes) and not any("no file was renamed" in n for n in unlooked.notes)
+
+
+def test_no_wiped_file_is_not_said_of_files_that_were_not_gathered(monkeypatch):
+    """Past the most files gathered a wiping tool's renames were dropped, and the summary said 0 (the Daybreak review,
+    2026-12-25)."""
+    import types
+
+    from cdexp.analyses import ntfs
+
+    wiped = ["secret.doc", *(c * 6 + "." + c * 3 for c in "ABCDEFGH")]
+
+    def told(cap, first, last="RENAME_NEW_NAME"):
+        monkeypatch.setattr(ntfs, "MAX_LIFECYCLES", cap)
+        rows = [{"file": file, "time": f"t{n}", "_seconds": n, "reasons": [reason], "path": f"/d/{name}", "name": name,
+                 "parent": "5-5", "file_now": None}
+                for file, names, reason in (("1-1", first, "RENAME_NEW_NAME"), ("2-1", wiped, last)) for n, name in enumerate(names)]
+        result = types.SimpleNamespace(summary={}, notes=[])
+        assert len(list(ntfs._lifecycles(iter(rows), result))) == min(cap, 2)
+        return result.summary["wipe_renames"], " ".join(result.notes)
+
+    assert told(2, ["a"])[0] == 1
+    count, notes = told(1, ["a"])
+    assert count is None and "none among the files gathered, but more than 1 files have records listed" in notes
+    assert "no file was renamed" not in notes and "9 records of files past the first 1 not gathered" in notes
+    count, notes = told(1, wiped)
+    assert count == 1 and "This is the least there are: more than 1 files" in notes
+    count, notes = told(1, ["a"], last="CLOSE")             # the file left out was not renamed: nothing was missed
+    assert count == 0 and "no file was renamed as a wiping tool does" in notes
+
+
+def test_renames_past_the_most_held_are_said(env, image, capsys, monkeypatch):
+    from cdexp.analyses import ntfs
+
+    cli.main(["journal", str(image), "-v", "0"])
+    assert "past the most held at once" not in capsys.readouterr().err
+    monkeypatch.setattr(ntfs, "MAX_PENDING_RENAMES", 0)
+    cli.main(["journal", str(image), "-v", "0"])
+    assert re.search(r"[1-9][0-9]* rename records are past the most held at once \(0 files", capsys.readouterr().err)
 
 
 def test_stat_takes_segment_sequence_and_refuses_a_reused_record(env, image, capsys):
