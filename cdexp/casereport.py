@@ -349,7 +349,8 @@ def _copies(exports: list[dict]) -> dict:
             "not_known_whole": sum(x["not_known_whole"] for x in each),
             "not_read": sum(1 for x in each if not x.get("complete")),
             "untied": sum(1 for x in exports if x.get("untied")),
-            "unrecorded": sum(x["rows_unrecorded"] for x in each)}
+            "unrecorded": sum(x["rows_unrecorded"] for x in each),
+            "unaccounted": sum(x["rows_unaccounted"] for x in each)}
 
 
 def warnings(data: dict) -> list[str]:
@@ -371,6 +372,10 @@ def warnings(data: dict) -> list[str]:
     if c["unrecorded"]:
         out.append(f"{c['unrecorded']} manifest row(s) were added by no export in this record (another tool, or cdexp with "
                    f"no case open): their copies were not checked and are not certified")
+    if c["unaccounted"]:
+        out.append(f"{c['unaccounted']} more manifest row(s) are listed than the exports in this record added (made before "
+                   f"the case was opened, or by something else): which ones is not known, so this record does not show "
+                   f"where those copies come from")
     if c["not_read"]:
         out.append(f"{c['not_read']} manifest(s) could not be read in full, so their copies may include others that are "
                    f"not whole")
@@ -417,6 +422,14 @@ def draft(directory: Path) -> dict:
                     or f"GUI {actions.get(e.get('start_seq')) or e.get('kind')}", at=e.get("ended") or e.get("at"),
                     build=e.get("build"))
                for e, x in listed]
+    # Rows put in before a recorded export are in what it hashed: told by how many rows the exports here say they added
+    added = Counter()
+    for _, x in listed:
+        rows = x.get("rows_added")
+        added[str(_manifest_path(x, directory))] += rows if isinstance(rows, int) and not isinstance(rows, bool) else 0
+    for x in exports:
+        tied = not x.get("untied") and Path(x["manifest"]) in hashed
+        x["rows_unaccounted"] = max(0, x["rows_total"] - added[x["manifest"]]) if tied else 0
     downloads = _downloads(work)
     register = limits.register(with_caps=False)
     return {
@@ -734,7 +747,9 @@ def markdown(data: dict) -> str:
                   f"{_md(x['rows_added'])} row(s) added; manifest SHA-256 recorded {_md(x['recorded_sha256'])}, {state}. "
                   f"Manifest rows now: {x['rows_total']}"
                   + (f", and **{x['rows_unrecorded']} after them that no export in this record added: not checked, not "
-                     f"certified**" if x["rows_unrecorded"] else "") + ". "
+                     f"certified**" if x["rows_unrecorded"] else "")
+                  + (f" (**{x['rows_unaccounted']} more than the exports in this record added; which ones is not known**)"
+                     if x["rows_unaccounted"] else "") + ". "
                   f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
                   + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + "."

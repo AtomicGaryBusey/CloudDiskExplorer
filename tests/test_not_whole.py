@@ -72,12 +72,20 @@ def _manifest(folder: Path, rows, columns=files.MANIFEST_COLUMNS) -> Path:
     return folder / "cdexp-manifest.csv"
 
 
+def _row_count(manifest) -> int:
+    try:
+        with open(manifest, encoding="utf-8", newline="") as f:
+            return sum(1 for _ in csv.DictReader(f))
+    except (OSError, ValueError, csv.Error):
+        return 1
+
+
 def _drafted(folder: Path, *manifests) -> dict:
     """The draft of a case whose record names these manifests, one export each."""
     case.open_case(cli.CONFIG, folder, "n", "auth")
     start = case.record_gui_start(cli.CONFIG, "POST export", "d", "0", {}, lambda m: None)
     case.record_gui_job_end(cli.CONFIG, start, "1", "export", "done", "Exported", 1.0, 2.0, lambda m: None,
-                            exports=[case.manifest_summary(m, 1) for m in manifests])
+                            exports=[case.manifest_summary(m, _row_count(m)) for m in manifests])
     return casereport.draft(folder)
 
 
@@ -219,7 +227,7 @@ def _top(text: str) -> str:
 def test_the_draft_says_it_at_its_top_and_at_the_row(env):  # noqa: F811
     manifest = _manifest(env / "m", [{"not_whole": ""}, {"not_whole": CUT, "notes": CUT_NOTE}, {"not_whole": USED}])
     data = _drafted(env / "case", manifest, manifest)               # two exports into one folder: counted once
-    assert data["copies"] == {"copies": 3, "not_whole": 2, "not_known_whole": 0, "not_read": 0, "untied": 0, "unrecorded": 0}
+    assert data["copies"] == {"copies": 3, "not_whole": 2, "not_known_whole": 0, "not_read": 0, "untied": 0, "unrecorded": 0, "unaccounted": 0}
     assert [(r["copy"], r["not_whole"]) for r in data["exports"][0]["rows"]] == [
         ("matches", None), ("matches", CUT), ("matches", USED)]
     text = casereport.markdown(data)

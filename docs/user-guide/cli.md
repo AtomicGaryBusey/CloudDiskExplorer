@@ -8908,7 +8908,8 @@ the draft could not check. `case report` prints the same on stderr.
   hashed again only when every manifest was read in full; an export that could not be is named, and its copies are
   not certified by the draft. A manifest that no longer begins with what was recorded (another file at its path, or
   one edited) is said to be that, and none of its copies is checked; rows that no
-  export in the record added (another tool, or cdexp with no case open) are counted and said, and not checked.
+  export in the record added (another tool, or cdexp with no case open) are counted and said, and not checked; when more
+  rows are listed than the recorded exports added, the draft says how many, and that which ones is not known.
   SHA-256 is justified by second-preimage resistance of the hash the manifest keeps.
   The rule's notice requirement
   is stated. What only the certifier can say (who they are, their qualification, how they know, the declaration) is

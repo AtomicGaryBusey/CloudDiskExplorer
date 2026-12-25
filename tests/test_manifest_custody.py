@@ -207,7 +207,22 @@ def test_the_rows_of_every_recorded_export_into_a_folder_are_checked(server, env
             time.sleep(0.05)
     assert [(x["copies_checked"], x["rows_unrecorded"], x["manifest_unchanged"]) for x in data["exports"]] == \
         [(4, 0, False), (4, 0, True)]
-    assert data["copies"]["copies"] == 4 and data["copies"]["untied"] == data["copies"]["unrecorded"] == 0
+    assert data["copies"]["copies"] == 4 and data["copies"]["untied"] == data["copies"]["unrecorded"] == \
+        data["copies"]["unaccounted"] == 0
+
+
+def test_rows_put_in_before_a_recorded_export_are_said(server, env, disk):  # noqa: F811
+    label, rows = disk
+    out = env / "out"
+    out.mkdir()
+    _export(server, label, rows, out)                   # no case is open: this record knows nothing of these two rows
+    case.open_case(cli.CONFIG, env / "case", "n", "auth")
+    _export(server, label, rows, out)
+    _ended(env / "case", "export")
+    data = casereport.draft(env / "case")
+    assert (data["exports"][0]["rows_total"], data["copies"]["unaccounted"]) == (4, 2)
+    assert "2 more manifest row(s) are listed than the exports in this record added" in casereport.warnings(data)[0]
+    assert "**2 more than the exports in this record added" in casereport.markdown(data)
 
 
 def test_a_manifest_that_could_not_be_hashed_ties_no_file_to_its_export(server, env, disk, monkeypatch):  # noqa: F811
