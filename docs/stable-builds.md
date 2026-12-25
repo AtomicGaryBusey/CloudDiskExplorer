@@ -145,6 +145,54 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261225: de977f96 (named 2026-12-25)
+
+The thirty-first named build, named on my own judgment under the owner's standing word of 2026-12-19: the file records of a lost or formatted
+NTFS volume, and a deleted file's blocks that say they are another's. 45 commits after `stable-20261224d`. CHANGELOG.md has every change; what
+matters most:
+
+- **Added:** `mft-search` finds NTFS file records anywhere on a volume, for one whose `$MFT` is lost or that was formatted since, with names, sizes
+  and paths where the records found give them. A path that may be of another file table says so. It is in the GUI too, also for a volume that does not open.
+- **Fixed, can affect results:** `xfs-log` and `xfs-deleted` give no hash of blocks whose own headers say that they are another inode's now. The words
+  for the others say that they may have been overwritten, and that the file may have been changed after the copy.
+- **Fixed, can affect results:** a short query in the URL of a disk that is open in the GUI is not taken out of the server's answers any more. Before,
+  numbers that had the same digits were cut.
+- **Fixed, can affect results:** a file on sectors that a floppy image (ImageDisk, Teledisk, MSA) lacks says so, and gets no hash.
+- **Changed:** `cat`, `cp` and the GUI name the damaged MFT record of a file that cannot be read for it.
+- **Fixed:** a cancel is heard at once while a disk's source does not answer. The job says after the first failed try what is wrong.
+- **Fixed:** the pages of remote files kept in memory have one limit for all files together, and an image that a file was looked at on is let go.
+- **Added:** `diff --format csv` and `-o`.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them: 90 of 4,342 on made volumes.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- **Can affect results:** sectors that a floppy image recorded with a data error are given as they are, with no word at the file*.
+- **Can affect results:** where deleted ext inodes still have their block lists (ext2 as older Linux wrote it), `ext-deleted` gives a hash also
+  for blocks that another deleted file had later, or that are in use now*.
+- **Can affect results:** the API gives the bytes of a file of a damaged MFT record with no word beside them (the entry has it)*, and folders
+  read in part are counted with those not read*.
+- A cancel can still wait while a disk is being opened, or while another read holds the same source.
+- On an ext volume that was cut off, a folder that a move left under two names is called a loop*, and a link whose block was never written
+  gets NULs as its target*.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `de977f96b2e5fdb56aac973c635d96cb4877a9df`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,302 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 926 of 926 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 55 min |
+| Windows 11 x64, Azure VM (25H2, build 26200.10251, a standard user) | 1 | `tools/ci.py run`, 5 jobs | 8,347 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 926 of 926 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 139 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 8,356 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 926 of 926 | 3.11 to 3.14: 192 passed each; locked and unpinned installs passed | 56 min |
+
+Not verified: the cloud commands were not run against live accounts for this build. The six cases of `mft-search` on a volume that
+`mkntfs` formatted again were skipped on macOS and Windows, which have no `mkntfs`; all six passed on Linux ARM64 (ntfs-3g 2022.10.3).
+
+The MCP server's build for it is `9f15b3e4` (`mcp-stable-20261225`), whose suite passed against it on macOS (10,591 passed, 75 skipped,
+0 failed) and Windows x64 (10,569 passed, 97 skipped, 0 failed).
+
 ### stable-20261224d: 46a4f212 (named 2026-12-24, tag object `911b47f4`)
 
 The thirtieth named build, named on my own judgment under the owner's standing word of 2026-12-19: a file on sectors that nobody read says
