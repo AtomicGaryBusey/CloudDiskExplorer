@@ -3684,8 +3684,8 @@ to install or import:
 A file that lies partly on sectors the image's acquisition could not read has no hashes, so it is in no set: its `note`
 says how many bytes and where (`--show all` lists it), and a note counts and names such files. On LVM, RAID, a storage
 space, in a shadow copy or an image inside another, and for a compressed or packed file, that is told by what is read
-for it: a file beside such a sector, in the same block, may then have no hash either ([Sectors nobody
-read](#the-manifest)). **Still hashed, with nothing said:** a file whose own record (its MFT record, inode or FAT chain,
+for it: a file beside such a sector, in the same block (64 KiB on
+an md RAID), may then have no hash either ([Sectors nobody read](#the-manifest)). **Still hashed, with nothing said:** a file whose own record (its MFT record, inode or FAT chain,
 or a small file kept in it) is on such a sector, and one on a floppy image's missing sectors.
 
 Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA-256), in either case.
