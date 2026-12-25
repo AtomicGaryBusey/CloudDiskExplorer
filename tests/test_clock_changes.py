@@ -2065,3 +2065,16 @@ def test_a_time_is_in_the_session_whose_records_ran_past_another_boots_time():
     assert known.of(after) is None and known.corrected(after) is None
     assert known.corrected(cli._when("2024-03-01T12:00:00Z")) is None       # its records ran to 14:00, so either
     assert ops.Estimates([corrected]).corrected(cli._when("2024-03-01T12:00:00Z")) is None
+
+
+def test_the_session_list_and_check_times_name_the_same_session(monkeypatch, tmp_path):
+    """The whole analysis: a boot 2 h fast at 18:59, set right, then one at 18:10 that its log has after it."""
+    session = _stepped(monkeypatch, tmp_path / "a", [("EventLog", 6005, _july(5, 19))])
+    (inside,), result = _checked(session, "2012-07-02T17:30:00Z")
+    first, second, third, last = result.summary["sessions"]
+    assert [s["boot"][:16] for s in (first, second, third, last)] == [
+        "2012-07-02T18:59", "2012-07-02T18:10", "2012-07-04T19:00", "2012-07-05T19:00"]
+    assert first["until"] == second["boot"] < first["boot"] and second["until"] == third["boot"]
+    assert first["last_logged"][:16] == "2012-07-02T18:00" and second["last_logged"][:16] == "2012-07-02T18:40"
+    assert len(first["corrections"]) == len(third["corrections"]) == 1 and second["corrections"] == []
+    assert inside["verdict"] == "after_correction" and first["corrections"][0]["by"] in inside["note"]
