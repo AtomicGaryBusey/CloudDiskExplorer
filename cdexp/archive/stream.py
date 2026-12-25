@@ -21,7 +21,9 @@ import threading
 import zlib
 
 from .. import seeking
+from ..account import handed
 from ..blob import FAILED_REQUESTS
+from ..unread import unanswered
 
 _progress = threading.local()   # this thread's hook for long decompressions (progress_hook)
 PROGRESS_EVERY = 1 << 30        # output bytes between calls of the hook
@@ -465,6 +467,14 @@ class Decompressed(io.RawIOBase):
         return live
 
     def _produce(self, state: _State, limit: int) -> bytes:
+        try:
+            return self._step(state, limit)
+        except OSError as exc:
+            if unanswered(exc) is not None:     # the decompressor may be past what was given out: begun again from the
+                self._live = None               # last checkpoint, or the next read takes sound data for damaged
+            raise
+
+    def _step(self, state: _State, limit: int) -> bytes:
         dec = state.dec
         data = b""
         if dec.needs_input:
@@ -948,7 +958,7 @@ class IndexedBzip2(io.RawIOBase):
                         raise ArchiveError("corrupt compressed data: a bzip2 stream is cut short")
                     used = 0
                     decodes += len(run)
-                    for (start, end, _), size in zip(run, list(pool.map(size_of, run))):
+                    for (start, end, _), size in zip(run, list(pool.map(handed(size_of), run))):
                         if start != cursor:
                             break                       # an earlier block took a later magic as its end
                         used += 1

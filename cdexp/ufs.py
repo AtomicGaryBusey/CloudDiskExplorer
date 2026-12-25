@@ -22,7 +22,7 @@ from dissect.ffs.ffs import FFS, SBLOCKSEARCH
 from dissect.util.stream import RunlistStream
 
 from .names import escape_component
-from .unread import reason
+from .unread import reason, unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -78,6 +78,8 @@ def _time(node, name: str) -> int | None:
 
 
 class UfsFS:
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for what the source did not answer for
+
     def __init__(self, fh: BinaryIO):
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}
@@ -158,6 +160,8 @@ class UfsFS:
                                   attributes=child.mode, uid=self._owner(child)[0], gid=self._owner(child)[1])
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
+                    if unanswered(exc) is not None:         # it may be a folder
+                        self.unreadable[path] = reason(exc)
                     out.append(Entry(path, text, "other", 0, -(len(out) + 1)))
                     continue
                 out.append(entry)

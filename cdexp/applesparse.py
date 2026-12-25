@@ -23,6 +23,8 @@ against `hdiutil convert -format UDTO`, which writes stale bytes in places (docs
 from __future__ import annotations
 
 import errno
+import functools
+import hashlib
 import io
 import os
 import struct
@@ -33,7 +35,7 @@ from bisect import bisect_left
 from collections import OrderedDict
 
 from . import plists
-from .blob import RemoteError, not_mapped
+from .blob import RemoteError, local_version, not_mapped, note_source
 from .unread import answered
 
 SECTOR = 512
@@ -235,6 +237,32 @@ class SparseImageDisk(_BandDisk):
             super().close()
 
 
+def _bands(info: str) -> tuple[str | None, bool]:
+    """(a digest of every band file's name, size and modification time in a local bundle, one stat each, None for a URL,
+    which gives no listing; whether it is of all of them)."""
+    folder = os.path.join(os.path.dirname(info), "bands")
+    if info.startswith(("http://", "https://")) or not os.path.isdir(folder):
+        return None, False
+    digest, count, whole = hashlib.sha256(), 0, True
+    with os.scandir(folder) as entries:
+        for entry in sorted(entries, key=lambda e: e.name):
+            try:
+                st = entry.stat(follow_symlinks=False)
+            except OSError:
+                whole = False
+                continue
+            digest.update(f"{entry.name}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8", "surrogateescape"))
+            count += 1
+            if count > MAX_IDENTITY_BANDS:
+                return f"bands:{count}:{digest.hexdigest()[:32]}", False
+    return f"bands:{count}:{digest.hexdigest()[:32]}", whole
+
+
+def _bands_version(info: str) -> str | None:
+    said, whole = _bands(info)
+    return said if whole else None
+
+
 class SparseBundleDisk(_BandDisk):
     """The disk inside a .sparsebundle, from its Info.plist (a path or URL; a local bundle folder works too).
     `open_band(source)` opens a band (a path or URL) as a file object, or returns None when it does not exist.
@@ -303,28 +331,14 @@ class SparseBundleDisk(_BandDisk):
         self._open: OrderedDict[int, object] = OrderedDict()   # band number -> file object, or None if missing
         self._max_open = max_open
         self.missing = 0
+        # the bands are opened as they are read, so they are not noted as they are opened: all of them here
+        note_source(functools.cache(functools.partial(_bands_version, info)))
 
     def band_identity(self) -> str | None:
         """For a local bundle: a digest of every band file's name, size and modification time (one stat each, no
         file opened), so an index built on the bundle is not reused once a band is written, added or removed: a band
         rewritten in place changes neither the bundle folder's size nor its time. None for a URL (no listing)."""
-        import hashlib
-
-        folder = os.path.join(os.path.dirname(self.info), "bands")
-        if self.info.startswith(("http://", "https://")) or not os.path.isdir(folder):
-            return None
-        digest, count = hashlib.sha256(), 0
-        with os.scandir(folder) as entries:
-            for entry in sorted(entries, key=lambda e: e.name):
-                try:
-                    st = entry.stat(follow_symlinks=False)
-                except OSError:
-                    continue
-                digest.update(f"{entry.name}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8", "surrogateescape"))
-                count += 1
-                if count > MAX_IDENTITY_BANDS:
-                    break
-        return f"bands:{count}:{digest.hexdigest()[:32]}"
+        return _bands(self.info)[0]
 
     def describe(self) -> str:
         encrypted = f", encrypted (AES-{self._cipher.bits})" if self._cipher else ""
@@ -413,5 +427,7 @@ def local_band_opener(bundle: str):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             os.close(fd)
             raise SparseError(f"{path} is not a regular file")
+        if os.path.basename(os.path.dirname(path)) != "bands":      # (which SparseBundleDisk notes all together)
+            note_source(local_version(path, os.fstat(fd)))
         return os.fdopen(fd, "rb")
     return opener

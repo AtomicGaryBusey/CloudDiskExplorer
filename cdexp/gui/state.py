@@ -30,7 +30,7 @@ from ..ewf import EwfDisk
 from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, detect_filesystem, encryption_of, holds_note,
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
-from ..index import SCHEMA, Index, meta_problems, other_kind, row_factory
+from ..index import SCHEMA, Index, meta_problems, other_kind, other_source, row_factory
 from .. import seeking
 from ..unread import met
 from ..winpath import sqlite_path, sqlite_uri
@@ -532,10 +532,11 @@ def index_path(source: str, disk, label: str) -> Path:
     return cli.Session.index_path.fget(fake)
 
 
-def index_is_complete(path: Path, label: str, offset: int | None = None, listed: dict | None = None) -> bool:
+def index_is_complete(path: Path, label: str, offset: int | None = None, listed: dict | None = None,
+                      disk=None) -> bool:
     """Whether `path` holds a finished index of volume `label` (the CLI's rule, schema included), built where the
     volume is now (an index that recorded another offset is of an earlier reading of the partition table) and, with
-    `listed` (the volume in the layout), of what the volume is now (index.other_kind)."""
+    `listed` (the volume in the layout), of what the volume is now (index.other_kind); with `disk`, of the version of its source that is open."""
     if not path.exists():
         return False
     try:
@@ -550,6 +551,9 @@ def index_is_complete(path: Path, label: str, offset: int | None = None, listed:
                 if other_kind({"fs_type": kind and kind[0]}, SimpleNamespace(
                         tree="archive:" if archive else None, fs_type=listed.get("fs_type"))):
                     return False
+            made_of = db.execute("SELECT value FROM meta WHERE key = 'source_version'").fetchone()
+            if disk is not None and made_of is not None and other_source({"source_version": made_of[0]}, disk):
+                return False
             return Index.complete.fget(SimpleNamespace(db=db)) and built_for == (label,) and not moved
         finally:
             db.close()
@@ -710,7 +714,7 @@ class VolumeState:
         except Exception:
             found = None
         offset = found["offset"] if found and isinstance(found.get("offset"), int) else None
-        return index_is_complete(path, self.label, offset, found)
+        return index_is_complete(path, self.label, offset, found, getattr(self.disk_state, "disk", None))
 
     def is_indexed(self) -> bool:
         return self.index is not None or self._complete(self.index_path)
@@ -1233,7 +1237,8 @@ class DiskState:
                 offset = v.get("offset") if isinstance(v.get("offset"), int) else None
                 try:
                     v |= state.index_said(state.index is not None
-                                          or index_is_complete(state.index_path, v["label"], offset, v))
+                                          or index_is_complete(state.index_path, v["label"], offset, v,
+                                                               getattr(self, "disk", None)))
                 except Exception:
                     pass                # unknown: left out, as the MCP server takes it
             return layout

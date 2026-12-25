@@ -337,7 +337,9 @@ def _listing(data, folder, fail=None, ever=False):
     volume = next(v for v in volumes(disk) if v.fs_type)
     disk.fail, disk.ever, disk.armed = fail, ever, True
     OPEN.append(build_index(volume, disk, folder / f"{len(OPEN)}.sqlite", log=lambda text: None))
-    return [tuple(r) for r in OPEN[-1].db.execute("SELECT * FROM entries")], OPEN[-1].unreadable(), disk.asked
+    # by path: a folder asked for once more at the end of the build comes after the others, its rows numbered later
+    rows = [tuple(r)[1:] for r in OPEN[-1].db.execute("SELECT * FROM entries ORDER BY path, ref")]
+    return rows, OPEN[-1].unreadable(), disk.asked
 
 
 @pytest.mark.parametrize("name", ["fat", "exfat", "exfat-deleted-dirs"])

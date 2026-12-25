@@ -69,10 +69,12 @@ def test_a_damaged_target_is_said(build, image, link):
 
 
 @pytest.mark.parametrize("image, link", IMAGES)
-def test_a_source_that_does_not_answer_is_asked_again_then_raised(build, image, link):
-    ix = build(image, blob.RemoteError("the source did not answer"), times=2)
+def test_a_source_that_does_not_answer_is_asked_again_and_then_said(build, image, link):
+    ix = build(image, blob.RemoteError("the source did not answer"), times=1)
     assert ix.lookup(link)["link"].startswith("target target") and "problems" not in ix.meta()
     ix.db.close()
     for error in (blob.RemoteError("the source did not answer"), ConnectionResetError("connection reset")):
-        with pytest.raises(type(error)):
-            build(image, error)
+        ix = build(image, error)
+        assert ix.lookup(link)["link"] is None and str(error) in ix.meta()["problems"]
+        assert ix.unanswered(link) == 1 == ix.unanswered() and link in ix.unreadable()
+        ix.db.close()

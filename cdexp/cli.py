@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import base64
 import contextvars
 import csv
@@ -23,11 +24,11 @@ from pathlib import Path
 
 from . import account, bounded, bulkhash
 from . import desktopini, fatdeleted, files, private, winpath
-from .blob import RemoteError, redact, scrub
+from .blob import RemoteError, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, open_index, other_kind, recorded_problems
+from .index import build_index, open_index, other_kind, other_source, recorded_problems
 from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
@@ -296,7 +297,10 @@ def _say_encrypted(inner, disk):
 
 def open_any(source: str, keys: dict | None = None):
     """Open a disk source (see _open_any); `main` closes it when the command ends, if the command did not."""
-    disk = _open_any(source, keys)
+    with sources_noted() as noted:
+        disk = _open_any(source, keys)
+    with contextlib.suppress(AttributeError):       # (a disk class with no room for it: its version is not known)
+        disk.cdexp_sources = noted      # what an index records of its source (blob.source_version)
     try:
         LEFT_OPEN.add(disk)
     except TypeError:                       # a disk class that takes no weak reference: left to the caller
@@ -1456,8 +1460,9 @@ class Session:
                 place = getattr(self.volume, "place", getattr(self.volume, "offset", None))
                 # An earlier reading of the partition table put it elsewhere:
                 moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
+                # built for this volume, of this version of the disk's source
                 if index.complete and meta.get("volume") == self.volume.label and not moved \
-                        and not other_kind(meta, self.volume):      # built for this volume
+                        and not other_kind(meta, self.volume) and not other_source(meta, self.disk):
                     self._index = index
                     if meta.get("unreadable_dirs") not in (None, "0"):
                         log(f"warning: {meta['unreadable_dirs']} directories could not be read when this index was "
@@ -1602,7 +1607,7 @@ class Session:
                         try:
                             if not index.complete:
                                 raise ValueError("an index being built")
-                            if other_kind(index.meta(), vol):
+                            if other_kind(index.meta(), vol) or other_source(index.meta(), self.disk):
                                 raise ValueError("an index of what an earlier build took the volume for")
                             return vol.label, get_volume(self.disk, vol.label, keys=self.keys), self.disk, index
                         except BaseException:   # resolve closes the index it is given; this one it never got
@@ -1630,7 +1635,7 @@ class Session:
                     index = open_index(path)
                     try:
                         if not index.complete or index.meta().get("volume") != vol.label \
-                                or other_kind(index.meta(), vol):
+                                or other_kind(index.meta(), vol) or other_source(index.meta(), self.disk):
                             raise ValueError("its index is incomplete or of another volume: index it again")
                         return fn(get_volume(self.disk, vol.label, keys=self.keys), index)
                     finally:
@@ -2828,6 +2833,7 @@ def cmd_index(args):
     args.rebuild = True
     session = Session(args)
     meta = session.index.meta()
+    _short_index(session)
     print(json.dumps(meta, indent=2))
     session.close()
 

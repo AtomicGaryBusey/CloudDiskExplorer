@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import bulkhash
-from .blob import DEFAULT_WORKERS, PageStore, RemoteDisk, RemoteError, Stats
+from .blob import DEFAULT_WORKERS, PageStore, RemoteDisk, RemoteError, Stats, note_source
 
 SCHEME = "ebs://"
 GiB = 1 << 30
@@ -110,6 +110,7 @@ class EbsSnapshotDisk(RemoteDisk):
         self.last_modified = ""
         self.allocated = self._ranges(blocks)
         self.identity = f"ebs-{self.snapshot}"
+        note_source(self.identity)
         if cache_dir is not None:
             directory = Path(cache_dir) / self.identity
             directory.mkdir(parents=True, exist_ok=True)

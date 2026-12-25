@@ -27,15 +27,22 @@ GONE = "Stale file handle"
 
 
 class Reads:
-    """The reads of local images: counted, and the `fail`th gets no answer from its share (which is there still)."""
+    """The reads of local images: counted, and the `fail`th gets no answer from its share (which is there still); with
+    `stays`, no later read of that place gets one either."""
 
     def __init__(self, monkeypatch):
-        self.count, self.fail = 0, None
+        self.count, self.fail, self.stays, self.place = 0, None, False, None
         real, reads = blob.LocalDisk._given, self
 
         def given(disk, read, *args):
             reads.count += 1
-            if reads.count != reads.fail:
+            at = disk.tell()
+            if reads.count == reads.fail and reads.stays:
+                reads.place = disk.name, at
+            size = args[0] if args and isinstance(args[0], int) else len(args[0]) if args else -1
+            again = reads.place is not None and disk.name == reads.place[0] and \
+                at <= reads.place[1] and (size < 0 or reads.place[1] < at + size)
+            if reads.count != reads.fail and not again:
                 return real(disk, read, *args)
 
             def failing(*_args):
@@ -44,9 +51,9 @@ class Reads:
         monkeypatch.setattr(blob.LocalDisk, "_given", given)
         monkeypatch.setattr(blob.LocalDisk, "answers", lambda disk: True)
 
-    def run(self, capsys, *args, fail=None):
+    def run(self, capsys, *args, fail=None, stays=False):
         """(status, stdout, stderr) of a command."""
-        self.count, self.fail, status = 0, fail, 0
+        self.count, self.fail, self.stays, self.place, status = 0, fail, stays, None, 0
         capsys.readouterr()
         try:
             cli.main([str(a) for a in args])
@@ -525,7 +532,13 @@ def test_a_listing_names_the_folder_the_source_did_not_give(reads, image, capsys
     total = reads.count
     whole = reads.run(capsys, "find", path, "*")[1].splitlines()
     for n in range(1, total + 1, max(1, total // 100)):
+        # one read: what it was for is asked for again at the end of the build, and nothing is missing
+        shutil.rmtree(cli.CACHE, ignore_errors=True)
         status, _, err = reads.run(capsys, "index", path, fail=n)
+        assert status == 2 and GONE in err or \
+            not status and reads.run(capsys, "find", path, "*")[1].splitlines() == whole, (n, status, err)
+        shutil.rmtree(cli.CACHE, ignore_errors=True)        # or the whole index stays, and not the shorter one
+        status, _, err = reads.run(capsys, "index", path, fail=n, stays=True)
         if status == 2:
             assert GONE in err, (n, err)
             continue

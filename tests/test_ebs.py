@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import ebs, files, index
+from cdexp import blob, ebs, files, index
 from cdexp.blob import RemoteError
 from cdexp.disk import get_volume, volumes
 
@@ -181,6 +181,12 @@ def test_unlisted_blocks_read_as_zeros(image, tmp_path):
     disk.seek(900 << 20)  # past the image: never listed
     assert disk.read(BLOCK) == bytes(BLOCK)
     assert stub.calls["get_snapshot_block"] == 0
+
+
+def test_an_index_is_made_of_the_snapshot_by_its_name(image, tmp_path):
+    with blob.sources_noted() as noted:
+        disk = _disk(StubEbs(image), tmp_path)
+    assert noted == [disk.identity] == [f"ebs-{disk.snapshot}"]
 
 
 @pytest.mark.skipif(not os.environ.get("CDEXP_AWS_SNAPSHOT"), reason="set CDEXP_AWS_SNAPSHOT to test against AWS")

@@ -27,7 +27,7 @@ from dissect.vmfs.c_vmfs import FS3_ZeroLevelAddrType
 from dissect.vmfs.exception import Error as _DissectVmfsError
 
 from .names import escape_component
-from .unread import reason
+from .unread import reason, unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -83,6 +83,8 @@ def _ns(when) -> int | None:
 
 
 class VmfsFS:
+    tells_no_answer = True      # `unreadable` has an unread.NoAnswer for what the source did not answer for
+
     def __init__(self, fh: BinaryIO):
         self.problems: list[str] = []
         self.unreadable: dict[str, str] = {}
@@ -157,6 +159,8 @@ class VmfsFS:
                                   link=self._link(child, path) if kind == "symlink" else None, attributes=child.mode)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
+                    if unanswered(exc) is not None:         # it may be a folder
+                        self.unreadable[path] = reason(exc)
                     # a reference that cannot clash with a real descriptor address, registered with no descriptor so
                     # open() raises rather than returning some other file's bytes
                     stand_ref = -(len(out) + 1)

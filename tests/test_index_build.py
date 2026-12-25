@@ -26,10 +26,9 @@ def test_a_failed_build_closes_its_connection(tmp_path, monkeypatch):
     volume = SimpleNamespace(fs_type="unknown-fs", label="0")
     with pytest.raises(RuntimeError, match="could not be walked"):
         index.build_index(volume, None, tmp_path / "index.db", log=lambda *_: None)
-    assert len(made) == 1
+    assert len(made) == 1 and [p.name for p in tmp_path.iterdir()] == ["index.db.lock"]     # (that one stays)
     with pytest.raises(sqlite3.ProgrammingError):       # "Cannot operate on a closed database."
         made[0].db.execute("SELECT 1")
-    (tmp_path / "index.db").unlink()                    # what Windows refused while the connection was open
 
 
 def test_a_name_that_is_not_utf8_never_fails_a_build(tmp_path):

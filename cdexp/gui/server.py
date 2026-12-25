@@ -59,7 +59,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["second-fat-entry-note", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -973,9 +973,11 @@ class App:
                         state.reset_index()
                         start = time.perf_counter()
                         index = build_index(volume, state.disk_state.disk, state.index_path, log=log)
+                        job.account.index_short(index.unanswered(), account.rebuild(name, label))
                         index.db.close()
                     state.reset_index()
-                    meta = index_meta(state)
+                    # of the index that is there now: the new one, or the one made before where that stays
+                    meta, gaps = index_meta(state), ""
                     missing = int(meta.get("unreadable_dirs") or 0)
                     if missing:     # the signal a client checks: the job is done, but the index has gaps
                         paths = list(json.loads(meta.get("unreadable_paths") or "{}"))
@@ -985,10 +987,13 @@ class App:
                             job.meta["unanswered_dirs"] = int(lost)
                         again = ("; they are damaged on the disk, and indexing again would not bring them back"
                                  if lost is not None and not int(lost) else "; index again to try them again")
-                        return (f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)}), with gaps: "
-                                f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
+                        gaps = (f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
                                 f"what they hold is missing{again}")
-                    return f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)})"
+                    if index.kept_before:
+                        job.meta.update(kept_before=True)
+                        return f"Not replaced: {index.kept_before}" + (f". It has gaps of its own: {gaps}" if gaps else "")
+                    return (f"Indexed in {time.perf_counter() - start:.1f}s ({index_summary(state)})"
+                            + (f", with gaps: {gaps}" if gaps else ""))
                 finally:
                     # under the lock start_index holds while it starts this job and records its id, so a job that
                     # ends at once (no file system) clears its id after it was recorded, never before; and only its
