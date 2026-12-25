@@ -648,7 +648,7 @@ def _open_inode(fs, inode):
     stream = inode.open()
     size = inode.size or 0
     if isinstance(stream, ExtentStream):
-        return _sized(stream, fs)
+        return _sized(stream)
     if not size:
         return stream
     head = stream.read(MAX_EXTENT_BYTES)
@@ -676,14 +676,14 @@ def _open_inode(fs, inode):
         at = item.key.offset + extent.num_bytes
     if at < size:
         extents.append(Extent(0, 0, 0, 0, 0, size - at))
-    return _InlineHead(head, _sized(ExtentStream(fs._logical_fh, extents, size, fs.sector_size), fs), size)
+    return _InlineHead(head, _sized(ExtentStream(fs._logical_fh, extents, size, fs.sector_size)), size)
 
 
-def _sized(stream, fs):
+def _sized(stream):
     """The stream, where no extent that is read whole before it is decoded is longer than Btrfs allows: a made-up length
-    had all of the volume read into memory."""
+    had all of the volume read into memory. (The room for a sector is the largest there is, not what the superblock says.)"""
     for extent in stream.extents:
-        if (extent.compression or extent.encryption) and extent.disk_length > MAX_COMPRESSED + fs.sector_size:
+        if (extent.compression or extent.encryption) and extent.disk_length > MAX_COMPRESSED + SECTOR_SIZES[-1]:
             raise ValueError(f"an extent of {extent.disk_length} compressed bytes, more than Btrfs allows ({MAX_COMPRESSED})")
     return stream
 

@@ -188,6 +188,9 @@ def test_an_extent_longer_than_btrfs_allows_is_not_read(how, monkeypatch):
     monkeypatch.setattr(INode, "open", lambda self: ExtentStream(fs.fs._logical_fh, [long], 4096, 4096))
     with pytest.raises(BtrfsError, match="more than Btrfs allows"):
         fs.open(entry)
+    fs.fs.sector_size, long = 1 << 31, long._replace(disk_length=(192 << 10) + 1)       # the superblock's word is no limit
+    with pytest.raises(BtrfsError, match="more than Btrfs allows"):
+        fs.open(entry)
     with pytest.raises(ValueError, match="more than Btrfs allows"):
         fs._link(next(fs._inodes[e.ref] for e in fs.entries() if e.kind == "symlink"), "/link")
 
