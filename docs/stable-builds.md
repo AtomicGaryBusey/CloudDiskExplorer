@@ -145,7 +145,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261225: de977f96 (named 2026-12-25)
+### stable-20261225: de977f96 (named 2026-12-25, tag object `17321780`)
 
 The thirty-first named build, named on my own judgment under the owner's standing word of 2026-12-19: the file records of a lost or formatted
 NTFS volume, and a deleted file's blocks that say they are another's. 45 commits after `stable-20261224d`. CHANGELOG.md has every change; what
