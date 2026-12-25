@@ -142,8 +142,9 @@ MAX_LOG_DELETED = 100_000            # files deleted within the metadata log lis
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 # NTFS volumes with damaged MFT records: 1: what is left around one is listed, with its note, and the entries of a lost
 # folder are kept together. 2: the build's warnings are among the index's problems. 3: a deleted file says when another
-# deleted one claims its clusters. Indexes that counted no deleted and no damaged record stay as they are
-NTFS_READER = "3"
+# deleted one claims its clusters. 4: that one by its record's number, and where not all was compared. Indexes that
+# counted no deleted and no damaged record stay as they are
+NTFS_READER = "4"
 MAX_CLAIMED_RUNS = 2_000_000         # runs of deleted NTFS files compared with each other
 MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)

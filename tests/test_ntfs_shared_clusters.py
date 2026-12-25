@@ -135,11 +135,12 @@ def test_the_gui_gives_it(pair, server):  # noqa: F811
     assert "may be that one's" in mine["ntfs_recovery"]["contents"]
 
 
-def test_an_index_made_before_is_built_again_only_where_files_are_deleted(pair, tmp_path):
+@pytest.mark.parametrize("before", ["2", "3"])
+def test_an_index_made_before_is_built_again_only_where_files_are_deleted(pair, tmp_path, before):
     disk, _, idx, _ = _index(pair[0], tmp_path)
     with disk:
         assert idx.complete
-        idx.db.execute("UPDATE meta SET value = '2' WHERE key = 'ntfs_reader'")
+        idx.db.execute("UPDATE meta SET value = ? WHERE key = 'ntfs_reader'", (before,))
         assert not idx.complete
         idx.db.execute("UPDATE meta SET value = '0' WHERE key IN ('deleted_records', 'corrupt_records')")
         assert idx.complete
