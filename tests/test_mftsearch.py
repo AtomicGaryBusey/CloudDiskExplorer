@@ -615,3 +615,20 @@ def test_the_times_are_the_records_own():
     row, = _search(_on_a_volume((0, Table().file(40, "f", (5, 5), made=60, changed=30).bytes())))[0]
     assert row["created"] == ops._ns_text(NS_2020) and row["changed"] == ops._ns_text(NS_2020 + 30 * 10 ** 9)
     assert row["fn_created"] == ops._ns_text(NS_2020 + 60 * 10 ** 9)
+
+
+def test_the_runs_held_in_memory_are_bounded_by_their_number(monkeypatch):
+    """A record of 4 KiB can name over a thousand runs, so the number of records held bounds nothing."""
+    monkeypatch.setattr(mftsearch, "MAX_EXTENTS", 10)
+    table = Table()
+    for number in range(30, 50):
+        table.file(number, f"f{number}", (5, 5), data=[_runs([(100, 1), (200, 1), (300, 1)], 3 * 4096, 3 * 4096)])
+    held, keep = [], mftsearch.Search._keep
+
+    def kept(self, raw, at):
+        keep(self, raw, at)
+        held.append(len(self._extents))
+
+    monkeypatch.setattr(mftsearch.Search, "_keep", kept)
+    rows, _ = _search(_on_a_volume((0, table.bytes(30))))
+    assert len(rows) == 20 and max(held) < 10 + 3 and sum(held) > 0
