@@ -39,6 +39,11 @@ def test_very_many_files_not_read_are_counted_without_their_names(monkeypatch):
     assert len(run.files) == 3000 and "/again" not in run.files and "/folder/7\udcff" in run.files
     run.forget((1, failure, 2, 1, 0))
     assert list(run.files) == ["/folder/0\udcff", "/folder/1\udcff"] and len(run.files) == 2 and len(run._row) == 1
+    run = account.Account()                                 # a build, in a part of the volume that no path names yet
+    for run.part in (object(), object(), "/folder"):
+        run.failed(failure, None)
+        run.failed(failure, None)
+    assert (run.reads, run.others, len(run._row), len(run.files)) == (6, 6, 3, 0)
     monkeypatch.setattr(account, "MAX_COUNTED", 2)
     run = account.Account()
     for name in "abc":

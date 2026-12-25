@@ -75,7 +75,9 @@ class _Files:
         self._names = bounded.Capped(MAX_PATHS)
 
     @staticmethod
-    def _key(path: str) -> bytes:
+    def _key(path) -> object:
+        if not isinstance(path, str):       # the part of a build that no path names yet (index.py): itself
+            return path
         return hashlib.sha256(path.encode("utf-8", "surrogatepass")).digest()[:16]
 
     @property
