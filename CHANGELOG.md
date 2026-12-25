@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### `fat-orphans`: the geometry of an earlier format, from its directories (2026-12-25)
+
+- **New:** directories left by an earlier format with another cluster size or data start each record their own cluster's number. Where two or
+  more agree, `fat-orphans` gives the cluster size and the start of the data area they were written with (`unplaced_geometries`).
+- **Fixed:** such a directory was said to fit "no known FAT geometry". Only this volume's was tried, and the words say that now.
+
 ### `clock-changes`: a session whose end reads earlier than its boot says so (2026-12-25)
 
 - **New:** the sessions are in the order of the log's records, so the next boot (`until`) can read earlier than the session's own. Such a row

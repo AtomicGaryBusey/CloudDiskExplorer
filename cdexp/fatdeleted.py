@@ -50,8 +50,9 @@ IN_USE = "clusters in use again"        # some of that run belongs to other file
 AMBIGUOUS = "first cluster ambiguous"   # FAT32 with the high 16 bits cleared: several places it could start
 OUTSIDE = "first cluster outside the data area"
 EMPTY = "empty"
-UNPLACED = "cannot be placed: its directory fits no known geometry"   # see foreign_dot
+UNPLACED = "cannot be placed: its directory does not fit this volume's geometry"   # see foreign_dot
 NOT_KNOWN = "not known: the FAT or the clusters it would be told by cannot be read"
+MAX_GEOMETRIES = 8           # geometries that directories of another one agree on, given
 MAX_UNPLACED = 4096          # directories of unknown geometry listed; more are counted, not listed
 
 
@@ -235,6 +236,21 @@ def foreign_dot(fs, head: bytes, cluster: int) -> int | None:
     if named == cluster or (getattr(fs.fat, "bits_per_entry", 0) < 28 and named & 0xFFFF == cluster):
         return None
     return named
+
+
+def geometries(places, volume_offset: int | None = None) -> list[tuple[int, int, int]]:
+    """The geometries that directories of another one agree on, most of them first: (cluster size, the byte of this volume
+    where the data area starts, how many directories). `places`: (the byte a directory lies at, the cluster its "." names).
+    One directory fits a data start for each cluster size; two that name different clusters fit one geometry together, or
+    none. A geometry is an inference: nothing is read by it."""
+    agree: dict = {}
+    for size in (512 << k for k in range(10)):              # 512 bytes to 256 KiB, all that FAT has
+        for at, named in places:
+            start = at - (named - 2) * size
+            if named >= 2 and (volume_offset is None or volume_offset + start > 0):         # (else before the disk)
+                agree.setdefault((size, start), set()).add(named)
+    found = [(size, start, len(names)) for (size, start), names in agree.items() if len(names) > 1]
+    return sorted(found, key=lambda g: (-g[2], g[0], g[1]))[:MAX_GEOMETRIES]
 
 
 def unplaced_at(fs, offset: int) -> bool:

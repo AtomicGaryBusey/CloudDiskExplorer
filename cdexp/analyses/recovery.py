@@ -112,7 +112,7 @@ def run_fat_orphans(session, opts, log) -> Result:
     def unplaced_rows():
         """The free clusters that hold a directory whose "." names another cluster: the directory and its entries,
         listed by name and time, with nothing read by the cluster numbers they record."""
-        no_read = "not read: fits no known FAT geometry, so where its clusters are cannot be told"
+        no_read = "not read: does not fit this volume's geometry, so where its clusters are cannot be told"
         for cluster, named, parent in stats.get("unplaced") or ():
             start = fatdeleted.cluster_offset(fs, cluster)
             here = f"/(unplaced directory at byte {start}: name lost)"
@@ -124,7 +124,7 @@ def run_fat_orphans(session, opts, log) -> Result:
             yield {**dict.fromkeys(ORPHAN_COLUMNS), "directory": f"unplaced@{start}",
                    "parent": f"cluster {parent} of its own geometry", "name": "", "path": here, "kind": "dir",
                    "first_cluster": named, "data_offset": start,
-                   "contents": f"fits no known FAT geometry: its \".\" entry names cluster {named}, and it lies at "
+                   "contents": f"does not fit this volume's geometry: its \".\" entry names cluster {named}, and it lies at "
                                f"this volume's cluster {cluster}; {len(entries)} entr"
                                f"{'y' if len(entries) == 1 else 'ies'} listed from it, none of whose contents can be "
                                f"placed",
@@ -286,18 +286,27 @@ def run_fat_orphans(session, opts, log) -> Result:
         if unplaced:
             listed = len(unplaced)
             more = unplaced.dropped
-            result.summary.update(unplaced_directories=listed + more)
+            geometries = fatdeleted.geometries([(fatdeleted.cluster_offset(fs, c), named) for c, named, _ in unplaced], place)
+            result.summary.update(unplaced_directories=listed + more, unplaced_geometries=[
+                {"cluster_size": size, "data_start": start, "directories": n} for size, start, n in geometries])
             result.notes.append(
                 f"{listed + more} more free cluster(s) begin with directory entries (\".\" and \"..\") whose \".\" "
-                f"names another cluster: directory-shaped, but of no known FAT geometry"
+                f"names another cluster: directory-shaped, but not of this volume's geometry, the only one tried"
                 + (f"; the first {listed} are listed, {more} are not" if more else "")
                 + ". Their rows (unplaced@BYTE) give names, sizes and times; nothing is read by the cluster numbers "
                   "they record. A format with another cluster size or data start leaves such directories, and so does "
                   "a directory's cluster copied elsewhere; check-disk names boot sectors of earlier file systems, "
                   "none of which was applied here. Only each cluster's start was looked at, so one that begins inside "
                   "a cluster of this volume is not found")
+            result.notes.append("the geometry of those directories: " + ("; ".join(
+                f"{n} that name different clusters lie where a file system with clusters of {size} bytes, whose data area starts "
+                f"at byte {start} of this volume, has them" for size, start, n in geometries)
+                + ". Most likely an earlier format's, the more so the more of them agree; an inference, and nothing was read by "
+                  "it (summary.unplaced_geometries)" if geometries else
+                "no two that name different clusters agree on one (FAT's cluster sizes, 512 bytes to 256 KiB, were tried), so "
+                "none can be told"))
         else:
-            result.summary.update(unplaced_directories=0)
+            result.summary.update(unplaced_directories=0, unplaced_geometries=[])
         impossible = stats.get("impossible") or 0
         result.notes.append(f"searched {stats.get('checked', 0)} clusters (the first 64 bytes of each): the "
                             f"{stats.get('free', 0)} the first FAT marks free"

@@ -458,14 +458,15 @@ text) had these already. Left:
 - [x] (done 2026-12-24) From the same: the change journal's `wipe_renames` is null with no word on whether the renames were looked for.
 - [ ] From the same: (done 2026-12-24: what MFT segments 12 to 23 are for)
   an event log of 0 records does not say what the audit policy in the registry was.
-- [ ] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows, with no word on the last, and
-  does not say which geometries were tried.
+- [ ] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows, with no word on the last (looked
+  for 2026-12-25: the count and the rows are of one list in the code, so an example is needed). Which geometries were tried: said.
 - [ ] From the same: on UDF, `ls` and `find` list a folder renamed and then deleted under each name; only `udf-history` says they are one.
 - [x] (done 2026-12-24) From the same: `browser-history` gives "Pacific Standard Time (UTC-07:00)", the standard name with the daylight offset.
 - [x] (done 2026-12-24) From the same: `diff` has no CSV, so its whole list cannot be saved as a table.
 - [ ] From the MCP server's evaluation of stable-20261224d (no fault found; wishes):
   - [ ] `diff`: clock-corrected times, and the size limit for hashes, for rows inside images.
-  - [ ] `fat-orphans`: an option to try a given geometry (cluster size, data offset) on a directory with no place.
+  - [ ] `fat-orphans`: read the files of a directory with no place by a given geometry, or the one its directories agree on
+    (told since 2026-12-25: `unplaced_geometries`).
   - [ ] `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.
   - [ ] A file system that a newer format wrote over is said to be "damaged on the disk" when indexed: say overwritten, where that is known.
   - [x] (done 2026-12-25) `clock-changes`: its sessions are in the order of the records, so `until` can come before `boot`: the row says so.

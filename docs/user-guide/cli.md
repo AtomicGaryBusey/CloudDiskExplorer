@@ -6745,7 +6745,7 @@ their type.
 
 A free cluster can also begin with a `.` entry that names **another** cluster: the directory was written under another
 geometry (an earlier format with another cluster size or data start), or a directory's cluster was copied there. Both
-`.` and `..` must be directory entries of size 0. Such a directory fits no known FAT geometry, so it is listed apart
+`.` and `..` must be directory entries of size 0. Such a directory does not fit this volume's geometry, so it is listed apart
 (`directory` is `unplaced@BYTE`, the volume byte it is at): one row for it (`first_cluster` is the number its `.`
 entry records), then one for each entry after `.` and `..`, up to the end mark or the first slot that is no entry,
 within one of this volume's clusters. Names, sizes and times are shown; **nothing is read by the cluster numbers they
@@ -6753,6 +6753,13 @@ record**, so there is no hash, `data_runs` or `data_offset`, and `stat` and `cat
 `summary.unplaced_directories` counts them; the first 4,096 are listed and the rest counted in a note. Only the start
 of each free cluster is looked at, so a directory that begins inside a cluster of this volume is not found. No boot
 sector of an earlier file system is applied to them ([`check-disk`](#check-disk) names those).
+
+Two or more of them can tell the geometry they were written under: each records its own cluster's number, so for each
+cluster size FAT has (512 bytes to 256 KiB) it gives the byte where the data area would start, and directories of one
+format agree on one pair. `summary.unplaced_geometries` lists the pairs that at least two directories with different numbers
+agree on, most of them first (`cluster_size`, `data_start` as a byte of this volume, which can be before it, and `directories`,
+how many), and a note says it. It is an inference, stronger the more of them agree, to compare with a boot sector that `check-disk`
+names; nothing is read by it.
 
 FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
 by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes

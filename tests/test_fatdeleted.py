@@ -752,23 +752,57 @@ def test_a_directory_of_another_geometry_is_listed_and_nothing_read_by_it(env, w
     assert [r["directory"] for r in listed] == [f"unplaced@{at}"] * 3          # the odd cluster is not one
     folder, secret, old = listed
     assert folder["first_cluster"] == 11492 and folder["data_offset"] == at and folder["size"] is None
-    assert "fits no known FAT geometry" in folder["contents"] and "cluster 11492" in folder["contents"]
+    assert "does not fit this volume's geometry" in folder["contents"] and "cluster 11492" in folder["contents"]
     assert folder["created"].startswith("2025-01-01T12:00:00")
     assert secret["name"] == "?ECRET.TXT" and secret["size"] == 100 and secret["first_cluster"] == data_cluster
     assert secret["sha256"] is None and secret["data_runs"] is None and secret["data_offset"] is None
     assert "cannot be told" in secret["contents"] and old["kind"] == "dir"
     err = out.err.decode()
-    assert "1 more free cluster(s) begin with directory entries" in err and "no known FAT geometry" in err
+    assert "1 more free cluster(s) begin with directory entries" in err
+    assert "not of this volume's geometry, the only one tried" in err
+    assert "the geometry of those directories: no two that name different clusters agree on one" in err
 
     # the same through the entry's offset: decoded, and its contents refused rather than read as this volume's
     entry_at = str(secret["entry_offset"])
     cli.main(["stat", str(image), f"@{entry_at}"])
     said = capsysbinary.readouterr().out.decode()
-    assert "not this volume's" in said and "fits no known geometry" in said
+    assert "not this volume's" in said and "does not fit this volume's geometry" in said
     with pytest.raises(SystemExit):
         cli.main(["cat", str(image), f"@{entry_at}"])
     refused = capsysbinary.readouterr()
-    assert b"NOT ITS" not in refused.out and b"fits no known geometry" in refused.err
+    assert b"NOT ITS" not in refused.out and b"does not fit this volume's geometry" in refused.err
+
+
+def test_the_geometry_that_directories_of_another_one_agree_on(env, windows, tmp_path, capsysbinary):
+    """The MCP server asked which geometries were tried: this volume's only. Two directories or more tell their own."""
+    import argparse
+    import shutil
+
+    data, size = 0x4400, 4096
+    placed = [(data + (c - 2) * size, c) for c in (5, 9, 100)]
+    assert fatdeleted.geometries(placed + [(77 * 512, 5), (0, 0), (512, 1)]) == [(size, data, 3)]
+    assert fatdeleted.geometries(placed[:1] * 3) == [] == fatdeleted.geometries([])
+    before = [(512, 10), (512 + 1024, 11)]                                  # its data area began before this volume
+    assert fatdeleted.geometries(before) == [(1024, 512 - 8 * 1024, 2)] == fatdeleted.geometries(before, 1 << 20)
+    assert fatdeleted.geometries(before, 4096) == []                        # and not before the disk
+
+    image = tmp_path / "earlier.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base = session.volume.fs, session.volume.offset
+    places = [fatdeleted.cluster_offset(fs, c) for c in [c for c in fatdeleted.free_clusters(fs) if c > 30][:60]]
+    places = [at for at in places if (at - places[0]) % (20 * 1024) == 0]
+    assert fs.cluster_size == 512 and len(places) > 1
+    session.close()
+    start = places[0] - 10 * 1024                                           # clusters of two sectors, the first of them 12
+    with open(image, "r+b") as f:
+        for at in places:
+            f.seek(base + at)
+            f.write((_slot(b".          ", (at - start) // 1024 + 2) + _slot(b"..         ", 0)).ljust(512, b"\0"))
+    cli.main(["fat-orphans", "--format", "json", str(image)])
+    err = capsysbinary.readouterr().err.decode()
+    assert (f"{len(places)} that name different clusters lie where a file system with clusters of 1024 bytes, whose data area starts at "
+            f"byte {start} of this volume, has them") in err
 
 
 def test_a_directory_of_another_geometry_is_capped_and_fat16s_high_word_ignored(env, windows, tmp_path,
