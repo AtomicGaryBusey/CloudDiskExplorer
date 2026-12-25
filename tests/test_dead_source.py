@@ -1,10 +1,12 @@
 """A source that stops answering: a cancel is heard while a read is tried again, whoever asked for the work is told after
 the first try that fails, and what was asked for ahead of the read costs no round of tries of its own."""
 
+import gc
 import json
 import threading
 import time
 import types
+import weakref
 
 import pytest
 
@@ -50,7 +52,7 @@ def _cancelled(server, source, label, job):
     assert done["status"] == "cancelled" and "cancel_requested" not in done and "source_trying" not in done
     assert len(source.asked) == asked
     assert done["message"].startswith("Cancelled. ") and "Cancelling" not in done["message"]
-    assert done["read_failures"] == 1 and done["source_failures"] == {"reads": 1, "files": 1, "paths": ["/f3.txt"]}
+    assert done["read_failures"] == len(done["failed_reads"]) == 1 and done["source_failures"] == {"reads": 1, "files": 1, "paths": ["/f3.txt"]}
     page = server.json("GET", f"/api/jobs/{job}/result")
     assert done["partial_rows"] == len(page["rows"]) == 3 and page["summary"]["cancelled"] is True
     assert any(note.startswith("INCOMPLETE: 1 file was not read") for note in page["summary"]["notes"])
@@ -148,6 +150,38 @@ def test_a_cancel_leaves_a_request_and_its_connection(source):
         held.set()
 
 
+def test_a_cancel_comes_before_the_question_of_any_source():
+    """A network share's file, or an EBS snapshot, which make no request of blob's own."""
+    cancel, asked = threading.Event(), []
+    share = types.SimpleNamespace(answers=lambda: asked.append(1) or True)
+    run = account.Account(stops=True)
+    with account.use(run), account.asked_by(account.Asker(cancel)):
+        account.met(OSError("no answer"), share)
+        assert asked == [1]
+        cancel.set()
+        with pytest.raises(account.Cancelled):
+            account.met(OSError("no answer"), share)
+    assert asked == [1] and run.reads == 2
+
+
+def test_a_request_that_fails_on_its_own_thread_does_not_keep_the_disk(source):
+    held = []
+
+    def work(job):
+        far = blob.RemoteDisk(source.url, memory_pages=64)
+        held.append(weakref.ref(far))
+        source.httpd.shutdown()
+        source.httpd.server_close()             # refused from here on: an error of the library's, not an answer
+        far._session.close()
+        far.read(1)
+    gc.collect()
+    gc.disable()
+    try:
+        assert _job("analysis", work).status == "error" and held[0]() is None
+    finally:
+        gc.enable()
+
+
 def test_the_job_says_what_failed_and_how_long_it_can_take(source, env, server, monkeypatch):
     label = _far(server, source)
     _gone_after(source, "f3.txt")
@@ -209,7 +243,7 @@ def test_a_failed_read_costs_one_round_of_tries(source, capsys):
 
 def test_a_bad_place_does_not_end_what_is_fetched_ahead(source):
     """A passing error of one request in hundreds left the rest of an index build's reads to be made one by one."""
-    far = blob.RemoteDisk(source.url, memory_pages=512)
+    far = blob.RemoteDisk(source.url, memory_pages=512, workers=1)
     _fail(source, "f1.txt", "f4.txt")
     source.asked.clear()
     ranges = [(source.at[name], FILE - (128 << 10)) for name in NAMES]
