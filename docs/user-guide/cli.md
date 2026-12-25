@@ -4210,7 +4210,9 @@ rows may never have been in the database. The frames in use are told as SQLite t
 run on from the header's, up to the last commit. A frame's checksum runs on from the one before it, so the first frame left
 after the new ones cannot be checked, and its rows' notes say that. A row that is live, or found in what the database
 holds now, is given once, as that. A note counts these frames, and says when part of a `-wal` was not read, whether or not
-there are rows.
+there are rows. SQLite uses nothing of a `-wal` whose header is damaged. Its frames are still read here, found where one's checksum
+runs on from the one before it (at least two are needed, past at most 8 KiB of damage). Their rows are given as older ones, and a
+note says that they can be newer than the file's.
 
 0 rows are said to be one of four things, first in the notes and in the summary's `no_rows`: `not read` (found, and not a
 database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, or a frame it

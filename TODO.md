@@ -490,8 +490,8 @@ text) had these already. Left:
 - [x] (done 2026-12-23) `diff --hash-estimate` in the GUI's dialog.
 - [x] (done 2026-12-25) 0 rows where a folder could not be read when the volume was indexed: said by every analysis that finds its files there.
 - [ ] 0 rows: those (`norows.BY_INDEX`) still do not say what they looked for and how much of it they found, as the others do.
-- [ ] `sqlite`: read a `-wal`'s frames left from before its last checkpoint (they can hold older rows), and say when a `-wal`
-  was read in part though there are rows.
+- [x] (done 2026-12-23) `sqlite`: read a `-wal`'s frames left from before its last checkpoint (they can hold older rows), and say when
+  a `-wal` was read in part though there are rows. One whose header is lost has its frames read (done 2026-12-25).
 - [ ] ReiserFS: count the objects no name reaches. QNX6: list an entry whose inode is past the table, and a cleared slot
   whose name holds a slash.
 - [ ] `ext-deleted`: 1 to 2% of its rows have other contents than the file had, where nothing in the journal shows the reuse

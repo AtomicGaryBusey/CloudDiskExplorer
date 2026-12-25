@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### `sqlite`: a write-ahead log whose header is damaged is read (2026-12-25)
+
+- **Fixed:** nothing of a `-wal` was read when its 32-byte header was damaged, with a note. Its frames are found by their checksums now, and
+  their rows given as older ones, never as live: SQLite itself uses nothing of such a log. A note says that they can be newer.
+
 ### Event logs: a damaged chunk header no longer loses the chunk's records (2026-12-25)
 
 - **Fixed:** an `.evtx` is made of 64 KiB chunks, and one whose header was damaged (one bad sector does it) was not read at all, with a

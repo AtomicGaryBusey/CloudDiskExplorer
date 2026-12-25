@@ -37,6 +37,8 @@ from . import bounded
 
 HEADER = b"SQLite format 3\x00"
 WAL_MAGIC = (0x377F0682, 0x377F0683)
+PAGE_SIZES = [512 << n for n in range(8)]
+LOST_START = 8192               # bytes of a -wal's start that may be damaged with its header, looked past for its frames
 MAX_PAGES = 200_000             # pages and frames read from one database and its log
 MAX_RECORDS = 1_000_000
 MAX_COLUMNS = 128
@@ -1418,7 +1420,27 @@ def _checksum(data: bytes, before: tuple, order: str) -> tuple:
     return one, two
 
 
-def wal_parts(wal: bytes | None) -> WalParts:
+def _headless(wal: bytes, size: int | None) -> tuple | None:
+    """(page size, byte order, where a frame starts, how many are before it) of a -wal whose header is lost: the first two
+    frames one after the other, of a run, of which the second's checksum runs on from the first's. That is no chance: 64
+    bits. `size` is the page size the database gives, tried first."""
+    for size in dict.fromkeys([size] * (size in PAGE_SIZES) + PAGE_SIZES):
+        step = 24 + size
+        for before in range(LOST_START // step + 1):
+            at = 32 + before * step
+            one, two = wal[at:at + 24], wal[at + step:at + 2 * step]
+            if len(two) < step:
+                break
+            if not any(one[8:16]) or one[8:16] != two[8:16] or not any(one[:4]) or not any(two[:4]):
+                continue
+            for order in "<>":
+                if struct.pack(">2I", *_checksum(two[24:], _checksum(two[:8], struct.unpack(">2I", one[16:]), order),
+                                                 order)) == two[16:24]:
+                    return size, order, at, before
+    return None
+
+
+def wal_parts(wal: bytes | None, page_size: int | None = None) -> WalParts:
     """A -wal's frames, by the format's own rules ([the SQLite file format] 4.1). In effect: from the first on, each with
     the header's salts and a checksum that runs on from the one before it, up to the last that ends a transaction (its commit
     size is not 0). When everything in the log is in the database, SQLite starts it again from the front: it adds one
@@ -1427,10 +1449,24 @@ def wal_parts(wal: bytes | None) -> WalParts:
     apart: their pages were the database's once. So are frames of this run that were never committed, or follow one
     whose checksum does not run on (a transaction rolled back, then written over in part): SQLite uses none of them. A
     transaction that writes a frame of its own again leaves the salts and checksum of its frames as zeros until it is
-    committed: such a frame is one that never was."""
+    committed: such a frame is one that never was. Where the header is lost, SQLite uses none of the log: its frames are found
+    by their checksums and given apart (_headless; `page_size`: the database's)."""
     wal = wal or b""
     if not wal.strip(b"\0"):
         return WalParts()               # no bytes, or zeros only: nothing was logged
+    parts = _parts_by_header(wal)
+    if not parts.frames and not parts.left and (found := _headless(wal, page_size)):
+        size, order, at, skipped = found
+        parts = _parts_from(wal, size, order, wal[at + 8:at + 16], None, at, skipped)
+        lost = (f"its -wal's header is damaged, so SQLite uses none of it: {len(parts.left)} frame(s) found by their checksums, "
+                f"pages of {size} bytes" + (f", after {skipped} that could not be told" if skipped else "")
+                + ". Their rows are given as older, though they can be newer than the file's")
+        parts.unread = f"{lost}; {parts.unread}" if parts.unread else lost
+    return parts
+
+
+def _parts_by_header(wal: bytes) -> WalParts:
+    """wal_parts() of a log as its header describes it."""
     if len(wal) < 32 or struct.unpack(">I", wal[:4])[0] not in WAL_MAGIC:
         return WalParts(unread=f"its -wal ({len(wal)} bytes) was not read: it does not begin with a -wal's header")
     size = struct.unpack(">I", wal[8:12])[0]
@@ -1440,9 +1476,14 @@ def wal_parts(wal: bytes | None) -> WalParts:
                                f"SQLite uses")
     order, salts = "<" if wal[3] == 0x82 else ">", wal[16:24]
     before = _checksum(wal[:24], (0, 0), order)
-    header_holds = struct.pack(">2I", *before) == wal[24:32]
+    return _parts_from(wal, size, order, salts, before if struct.pack(">2I", *before) == wal[24:32] else None, 32, 0)
+
+
+def _parts_from(wal: bytes, size: int, order: str, salts: bytes, before: tuple | None, at: int, skipped: int) -> WalParts:
+    """The frames from byte `at` on, `skipped` before it. `before`: the header's checksum, None where that does not hold."""
+    header_holds, before = before is not None, before or (0, 0)
     parts, found = WalParts(), []       # found: (number, commit, restarts, runs on from the frame before, page)
-    at, step, last, second = 32, 24 + size, 0, salts[4:]
+    step, last, second = 24 + size, 0, salts[4:]
     while at + step <= len(wal) and len(found) < MAX_PAGES:
         number, commit, first = struct.unpack(">3I", wal[at:at + 12])
         unmarked = any(salts) and not any(wal[at + 8:at + 24])     # of the run of the frame before it, or an earlier one
@@ -1478,7 +1519,7 @@ def wal_parts(wal: bytes | None) -> WalParts:
         if not runs_on:
             said.append("the frame's checksum does not follow from what is before it now, which was written over since, or is "
                         "damaged")
-        parts.left.append(LeftFrame(n, number, page, restarts, ended, said))
+        parts.left.append(LeftFrame(skipped + n, number, page, restarts, ended, said))
     parts.left.reverse()
     if wal[at:].strip(b"\0"):
         parts.unread = (f"its -wal was only partly read: {len(found)} frame(s), and not the {len(wal) - at} bytes after them, "
@@ -1527,7 +1568,7 @@ def why_no_records(data: bytes | None, wal: bytes | None, size: int | None = Non
     if data is not None and size and len(data) < size:
         return "not read", (f"{len(data)} of the file's {size} bytes could be read" if data else
                             f"none of the file's {size} bytes could be read")
-    parts = wal_parts(wal)
+    parts = wal_parts(wal, _page_size(data))
     token = _keeping(data, parts)
     try:
         return _why_none(data, parts)
@@ -1708,6 +1749,14 @@ def _why_no_tables(data: bytes | None, versions: list, name: str) -> str:
     return f"{name}: no table found: " + "; ".join(said)
 
 
+def _page_size(data: bytes | None) -> int | None:
+    """The page size a database's header gives, if there is one."""
+    if not data or not data.startswith(HEADER) or len(data) < 18:
+        return None
+    size, = struct.unpack(">H", data[16:18])
+    return 65536 if size == 1 else size
+
+
 def database_pages(data: bytes):
     """(page number, page) of a database file's pages."""
     if not data.startswith(HEADER) or len(data) < 100:
@@ -1833,7 +1882,7 @@ def read(data: bytes | None, wal: bytes | None, name: str, notes: list) -> tuple
     the one page 1 in the -wal names. SQLite never changes it: where the two differ, one is stale or forged, and the one
     the CREATE TABLE statements are written in is used, and said (UTF-8 where no header is left: said so when that is a
     guess)."""
-    parts = wal_parts(wal)
+    parts = wal_parts(wal, _page_size(data))
     kept = _keeping(data, parts)
     try:
         return _read_as(data, parts, wal, name, notes)

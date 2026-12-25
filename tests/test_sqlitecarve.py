@@ -2047,6 +2047,41 @@ def test_checksums_in_either_byte_order_and_a_frame_that_does_not_hold(tmp_path)
     assert any("its -wal was only partly read" in n and "less than a whole frame" in n for n in notes)   # rows, and said
 
 
+def test_a_wal_whose_header_is_lost_has_its_frames_read(tmp_path):
+    """Its 32 bytes gone, nothing of a -wal was read. The frames are found by their checksums, and are never live: SQLite
+    uses none of such a log."""
+    db = _Logged(tmp_path)
+    db.run("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT)")
+    for n in range(1, 30):
+        db.run(f"INSERT INTO t VALUES ({n}, 'row {n} {'x' * 60}')")
+    data, wal = db.files()
+    whole, step = sqlitecarve.wal_parts(wal), 24 + 512
+    assert whole.unread is None and not whole.left and len(whole.frames) > 20
+    held = {n: (number, page) for n, number, page in whole.frames}
+    for lost, skipped in ((4, 0), (32, 0), (512, 1), (4096, 8)):
+        for size in (512, None, 4096):                          # the database's page size known, not known, or wrong
+            bad = b"\xAA" * lost + wal[lost:]
+            parts = sqlitecarve.wal_parts(bad, size)
+            assert not parts.frames and {one.frame: (one.number, one.page) for one in parts.left} == {
+                n: v for n, v in held.items() if n >= skipped}, (lost, size)
+            assert "header is damaged, so SQLite uses none of it" in parts.unread and "pages of 512 bytes" in parts.unread
+            assert (f"after {skipped} that could not be told" in parts.unread) == bool(skipped)
+        notes: list = []
+        found = _by_state(data, bad, notes)
+        assert set(found.get("live", {})) == _as_sqlite_reads(tmp_path / f"copy{lost}", data, bad) < db.now()
+        assert db.now() <= {k for rows in found.values() for k in rows}
+        assert any("header is damaged" in n and "can be newer than the file's" in n for n in notes)
+    # the other byte order; and the size the header gives, or its salts, damaged alone
+    assert len(sqlitecarve.wal_parts(b"\0" * 32 + _sealed(wal, 0x377F0683)[32:]).left) == len(held)
+    for at in (10, 18, 22):
+        bad = wal[:at] + bytes([wal[at] ^ 0x5A]) + wal[at + 1:]
+        assert len(sqlitecarve.wal_parts(bad, 512).left) == len(held), at
+    # one frame alone, or frames that do not follow, are not taken for a log
+    for other in (b"\xAA" * 32 + wal[32:32 + step], b"\xAA" * 32 + (wal[32:32 + step] * 9), b"x" * 90_000):
+        parts = sqlitecarve.wal_parts(other, 512)
+        assert not parts.left and not parts.frames and "was not read" in parts.unread
+
+
 def test_rows_given_with_a_wal_read_in_part_say_so(tmp_path):
     db, _ = _restarted(tmp_path)
     data, wal = db.files()
