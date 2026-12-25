@@ -495,6 +495,30 @@ def test_a_block_kept_from_the_read_before_does_not_hide_a_lost_sector(raid, rec
         session.close()
 
 
+@pytest.mark.parametrize("name", ["f2fs-default", "erofs-newer-fragments", "btrfs-zlib"])
+def test_a_second_look_asks_the_image_for_all_the_first_asked_for(env, recorded, name):  # noqa: F811
+    """A reader keeps nodes, or the map of the file others are packed in: a file whose own were on a lost sector was
+    said to be the first time, and not again."""
+    image = env / f"{name}.img"
+    fixturecopy.gunzip(f"{name}.img.gz", image)
+    recorded.lost[f"{name}.img"] = range(image.stat().st_size // 512)       # so whatever is asked for is in the gap
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    try:
+        rows = session.index.db.execute("select * from entries where kind='file' and size>0 and deleted=0 "
+                                        "order by path").fetchall()
+        gaps = [[], [], []]
+        for told in gaps:
+            for row in rows[:12] + rows[-12:]:
+                look = neverread.Look(session.volume, session.disk, row)
+                for _ in look.over(files.stream(session.volume, session.disk, row)):
+                    pass
+                told.append(look.gap and (look.gap.bytes, look.gap.spots))
+        assert any(gaps[1]) and gaps[1] == gaps[2]
+        assert all(second and second[0] == first[0] for first, second in zip(gaps[0], gaps[1]) if first)
+    finally:
+        session.close()
+
+
 def test_an_image_kept_in_another_is_asked_of_the_outer_one(env, recorded, capsys):  # noqa: F811
     import zipfile
 

@@ -293,16 +293,23 @@ def _beneath(disk) -> list:
 
 def _forget(volume) -> None:
     """Drop what the volume's readers keep of data read before: a file read from there would ask nothing of the image.
-    That is a block of a RAID's, a logical volume's or a shadow copy's stream (dissect's), EROFS's packed file and the
-    chunks of a deduplicated volume's stores; what a file system keeps of its own structures stays."""
+    That is a block of a RAID's, a logical volume's or a shadow copy's stream (dissect's), EROFS's packed file, the
+    chunks of a deduplicated volume's stores, and the records and nodes a file system's reader keeps (functools' caches):
+    with those kept, a file whose record is on such a sector was said to be the first time it was read, and not again."""
+    fs = getattr(volume, "fs", None)
     kept = getattr(volume, "cdexp_streams", None)
     if kept is None:
-        kept = volume.cdexp_streams = [at for at in _reached(volume.fh) if isinstance(at, AlignedStream)]
-    for stream in kept:
+        kept = volume.cdexp_streams = (
+            [at for at in _reached(volume.fh) if isinstance(at, AlignedStream)],
+            [value for at in _reached(fs) for value in list(getattr(at, "__dict__", {}).values())
+             if callable(getattr(value, "cache_clear", None))])
+    for stream in kept[0]:
         stream._buf = None
-    fs = getattr(volume, "fs", None)
-    for cache in (getattr(fs, "_packed_cache", None),
-                  *(store._chunks for store in (getattr(fs, "_cdexp_dedup_stores", None) or {}).values())):
+    for cache in kept[1]:
+        cache.cache_clear()
+    if getattr(fs, "_packed_ino", None) is not None:
+        fs._packed_ino = None               # with it go the packed file's map and the block of it last unpacked
+    for cache in (*(store._chunks for store in (getattr(fs, "_cdexp_dedup_stores", None) or {}).values()),):
         if cache:
             cache.clear()
 
