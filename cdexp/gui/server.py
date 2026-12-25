@@ -3337,7 +3337,7 @@ class Handler(BaseHTTPRequestHandler):
                     chunks = _up_to_the_cut(chunks, lambda: vars(self).update(_cut_sent=True, _not_whole=cut))
             try:
                 first = next(chunks, b"")
-                if look is not None and (look.pending or volume.fs_type == "btrfs"):
+                if look is not None and (look.pending or getattr(volume, "fs_type", None) == "btrfs"):
                     # only reading it tells: a small file is, before its headers
                     first, chunks = _ahead(first, chunks, READ_AHEAD)
             except Exception as exc:
@@ -3367,7 +3367,7 @@ class Handler(BaseHTTPRequestHandler):
             elif look is not None and look.pending:        # sent before it is all read
                 told["X-Cdexp-Never-Read"] = quote(neverread.NOT_KNOWN, safe=" (),:'")
                 chunks = self._told_at_the_end(chunks, look)
-            if volume.fs_type == "btrfs":       # what the header above says is of what was read ahead
+            if getattr(volume, "fs_type", None) == "btrfs":     # what the header above says is of what was read ahead
                 self._at_the_end = lambda: self._damage_at_the_end(state, volume, entry)
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
