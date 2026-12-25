@@ -21,6 +21,7 @@ given case needs is counsel's decision. The record says what was run, not why: t
 from __future__ import annotations
 
 import csv
+import io
 import json
 import sys
 import unicodedata
@@ -144,15 +145,71 @@ def _copy_path(output: str, folder: Path, held: bool = False, windows: bool | No
     return folder / path.name
 
 
-def _check_export(export: dict, record_dir: Path) -> dict:
-    """An export's manifest checked now: its SHA-256 against the recorded one, and each copied file against its row."""
+def _manifest_path(export: dict, record_dir: Path) -> Path:
     manifest = Path(export.get("manifest") or "")
     if not manifest.is_absolute() and not manifest.exists():
         manifest = record_dir / manifest        # recorded relative to where the command ran
+    return manifest
+
+
+def _hashed(export: dict) -> tuple[int, str] | None:
+    """(size, SHA-256) of the manifest as the export ended, where both were recorded."""
+    size, digest = export.get("manifest_size"), export.get("manifest_sha256")
+    return (size, digest) if digest and isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None
+
+
+def _covered(exports: list[dict], record_dir: Path) -> dict[Path, int]:
+    """How much of each manifest there now some recorded export hashed: the largest beginning of it that is still what
+    one recorded. Rows after it are in no recorded export, so a draft certifies none of them (the commit security
+    review, 2026-12-25). A manifest that only older records name, with no size, is not in it."""
+    from .files import io_path
+
+    sizes: dict[Path, set] = {}
+    whole: dict[Path, set] = {}         # of older records, the hash alone
+    for export in exports:
+        path = _manifest_path(export, record_dir)
+        if known := _hashed(export):
+            sizes.setdefault(path, set()).add(known)
+        elif export.get("manifest_sha256"):
+            whole.setdefault(path, set()).add(export["manifest_sha256"])
+    out = {}
+    for path, known in sizes.items():
+        if path in whole and _sha256(path) in whole[path]:
+            out[path] = io_path(path).stat().st_size
+        else:
+            out[path] = next((size for size, digest in sorted(known, reverse=True) if _sha256(path, size) == digest), 0)
+    return out
+
+
+class _First(io.RawIOBase):
+    """The first `size` bytes of an open file."""
+
+    def __init__(self, fh, size: int):
+        self.fh, self.left = fh, size
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        data = self.fh.read(min(len(buffer), self.left))
+        buffer[:len(data)] = data
+        self.left -= len(data)
+        return len(data)
+
+
+def _text(fh, size: int) -> io.TextIOWrapper:
+    """The next `size` bytes of an open file, as a manifest's text; closing it leaves the file open."""
+    return io.TextIOWrapper(io.BufferedReader(_First(fh, size)), encoding="utf-8", newline="")
+
+
+def _check_export(export: dict, record_dir: Path, covered: int | None = None) -> dict:
+    """An export's manifest checked now: its SHA-256 against the recorded one, and each copied file against its row.
+    `covered` (_covered): the bytes of it that recorded exports hashed; the rows after them are counted only."""
+    manifest = _manifest_path(export, record_dir)
     out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
            "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
            "rows": [], "rows_total": 0, "rows_unlisted": 0, "copies_checked": 0, "copies_matching": 0,
-           "copies_missing": 0, "copies_differing": 0, "copies_sha384_checked": 0, "not_exported": 0, "not_whole": 0,
+           "copies_missing": 0, "copies_differing": 0, "copies_sha384_checked": 0, "rows_unrecorded": 0, "not_exported": 0, "not_whole": 0,
            "not_known_whole": 0, "complete": False, "problem": None}
     current = _sha256(manifest)
     out["current_sha256"] = current
@@ -167,12 +224,12 @@ def _check_export(export: dict, record_dir: Path) -> dict:
     # output folder's place had its own files checked against its own manifest; the Daybreak review, 2026-12-25).
     # A record from before the size was kept (2026-12-25) is read as it was; one that has the field and no hash or no
     # size, whose manifest could not be read as the export ended, ties no file to it.
-    size, recorded = export.get("manifest_size"), export.get("manifest_sha256")
-    if "manifest_size" in export and (not recorded or isinstance(size, bool) or not isinstance(size, int) or size < 0):
+    known = _hashed(export)
+    if "manifest_size" in export and known is None:
         out["untied"] = True
         out["problem"] = "the manifest could not be hashed when the export ended, so nothing shows it is the one there now"
         return out
-    if not out["manifest_unchanged"] and "manifest_size" in export and _sha256(manifest, size) != recorded:
+    if not out["manifest_unchanged"] and known is not None and _sha256(manifest, known[0]) != known[1]:
         out["untied"] = True
         out["problem"] = ("the manifest there now does not begin with the one recorded: it is another file, or was edited"
                           + (". The folder's path had already come to name another folder when the export ended: the "
@@ -186,10 +243,18 @@ def _check_export(export: dict, record_dir: Path) -> dict:
 
         # through io_path as its hash is read: on Windows a manifest past MAX_PATH was hashed and then not read
         # (the engineering review's D-211)
-        with open(io_path(manifest), encoding="utf-8", newline="") as fh:
-            for row in csv.DictReader(fh):
-                out["rows_total"] += 1
-                _check_row(row, manifest, out)
+        with open(io_path(manifest), "rb") as raw:
+            size = raw.seek(0, io.SEEK_END) if covered is None else covered
+            raw.seek(0)
+            with _text(raw, size) as recorded:
+                for row in csv.DictReader(recorded):
+                    out["rows_total"] += 1
+                    _check_row(row, manifest, out)
+            if covered is not None:
+                end = raw.seek(0, io.SEEK_END)
+                raw.seek(covered)
+                with _text(raw, max(0, end - covered)) as rest:
+                    out["rows_unrecorded"] = sum(1 for _ in csv.reader(rest))
     except (OSError, ValueError, csv.Error) as exc:
         out["problem"] = f"the manifest stopped reading after {out['rows_total']} row(s): {exc}"
         return out
@@ -283,7 +348,8 @@ def _copies(exports: list[dict]) -> dict:
     return {"copies": sum(x["copies_checked"] for x in each), "not_whole": sum(x["not_whole"] for x in each),
             "not_known_whole": sum(x["not_known_whole"] for x in each),
             "not_read": sum(1 for x in each if not x.get("complete")),
-            "untied": sum(1 for x in exports if x.get("untied"))}
+            "untied": sum(1 for x in exports if x.get("untied")),
+            "unrecorded": sum(x["rows_unrecorded"] for x in each)}
 
 
 def warnings(data: dict) -> list[str]:
@@ -302,6 +368,9 @@ def warnings(data: dict) -> list[str]:
     if c["untied"]:
         out.append(f"the manifest of {c['untied']} export(s) is not shown to be the one recorded (another file is there "
                    f"now, or it was edited), so their copies were not checked and are not certified")
+    if c["unrecorded"]:
+        out.append(f"{c['unrecorded']} manifest row(s) were added by no export in this record (another tool, or cdexp with "
+                   f"no case open): their copies were not checked and are not certified")
     if c["not_read"]:
         out.append(f"{c['not_read']} manifest(s) could not be read in full, so their copies may include others that are "
                    f"not whole")
@@ -341,11 +410,13 @@ def draft(directory: Path) -> dict:
             uncovered[name] += 1
     names = {f.id: f.name for f in validation.FUNCTIONS}
     actions = {e.get("start_seq"): e.get("action") for e in entries if e.get("event") == "gui" and e.get("job")}
-    exports = [dict(_check_export(x, directory), command=e.get("command") or e.get("action")
+    listed = [(e, x) for e in entries if e.get("event") in ("command", "gui", "gui job ended")
+              for x in (e.get("exports") if isinstance(e.get("exports"), list) else []) if isinstance(x, dict)]
+    hashed = _covered([x for _, x in listed], directory)
+    exports = [dict(_check_export(x, directory, hashed.get(_manifest_path(x, directory))), command=e.get("command") or e.get("action")
                     or f"GUI {actions.get(e.get('start_seq')) or e.get('kind')}", at=e.get("ended") or e.get("at"),
                     build=e.get("build"))
-               for e in entries if e.get("event") in ("command", "gui", "gui job ended")
-               for x in (e.get("exports") if isinstance(e.get("exports"), list) else []) if isinstance(x, dict)]
+               for e, x in listed]
     downloads = _downloads(work)
     register = limits.register(with_caps=False)
     return {
@@ -661,7 +732,9 @@ def markdown(data: dict) -> str:
                  "record's later lines)" if x["manifest_unchanged"] is False else "**not found now**")
         lines += [f"Export by {_md(x['command'])} at {_md(x['at'])} ({_md(x['build'])}): manifest {_md(x['manifest'])}, "
                   f"{_md(x['rows_added'])} row(s) added; manifest SHA-256 recorded {_md(x['recorded_sha256'])}, {state}. "
-                  f"Manifest rows now: {x['rows_total']}. "
+                  f"Manifest rows now: {x['rows_total']}"
+                  + (f", and **{x['rows_unrecorded']} after them that no export in this record added: not checked, not "
+                     f"certified**" if x["rows_unrecorded"] else "") + ". "
                   f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
                   + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + "."

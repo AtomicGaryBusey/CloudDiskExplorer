@@ -19,7 +19,8 @@
   folder's path as it ended. A folder put at that path in the moment between had its own manifest recorded in the case as this export's. The
   manifest is read through the held folder now, and the record keeps the folder's identity and whether the path still named it.
 - **Security:** `case report` said of any manifest that had changed that a later export may have added rows, and then checked the copies
-  against it. It checks now that the manifest still begins with what was recorded, and certifies nothing from one that does not.
+  against it. It checks now that the manifest still begins with what was recorded, and certifies nothing from one that does not. Rows that no recorded export added are
+  counted and said, and not checked.
 - **Fixed:** a carve into a held folder names its files below that folder, as an export does; one that stopped part way is in the case record
   with the rows it wrote.
 

@@ -168,9 +168,14 @@ def test_a_draft_tells_added_rows_from_another_manifest(server, env, disk):  # n
     _ended(env / "case", "export")
     manifest = out / "cdexp-manifest.csv"
     whole = manifest.read_bytes()
-    manifest.write_bytes(whole + whole.splitlines(keepends=True)[1])            # as a later export adds
-    checked, = casereport.draft(env / "case")["exports"]
-    assert checked["manifest_unchanged"] is False and checked["complete"] and checked["copies_checked"] == 3
+    # a row added by no recorded export, true of a file that is there: it is said, and certified by nothing
+    manifest.write_bytes(whole + whole.splitlines(keepends=True)[1])
+    data = casereport.draft(env / "case")
+    checked, = data["exports"]
+    assert checked["manifest_unchanged"] is False and checked["complete"]
+    assert (checked["copies_checked"], checked["rows_unrecorded"], data["copies"]["unrecorded"]) == (2, 1, 1)
+    assert "1 manifest row(s) were added by no export in this record" in casereport.warnings(data)[0]
+    assert "**1 after them that no export in this record added" in casereport.markdown(data)
     for changed in (whole.replace(b"hello.txt", b"jello.txt", 1), whole[:-20]):    # edited; cut short
         assert changed != whole
         manifest.write_bytes(changed)
@@ -186,6 +191,23 @@ def test_a_draft_tells_added_rows_from_another_manifest(server, env, disk):  # n
         time.sleep(0.05)
     assert [x["complete"] for x in data["exports"]] == [False, True] and data["copies"]["untied"] == 1
     assert "the manifest of 1 export(s) is not shown to be the one recorded" in casereport.warnings(data)[0]
+
+
+def test_the_rows_of_every_recorded_export_into_a_folder_are_checked(server, env, disk):  # noqa: F811
+    label, rows = disk
+    out = env / "out"
+    out.mkdir()
+    case.open_case(cli.CONFIG, env / "case", "n", "auth")
+    for n in (1, 2):
+        _export(server, label, rows, out)
+        for _ in range(600):
+            data = casereport.draft(env / "case")
+            if len(data["exports"]) == n:
+                break
+            time.sleep(0.05)
+    assert [(x["copies_checked"], x["rows_unrecorded"], x["manifest_unchanged"]) for x in data["exports"]] == \
+        [(4, 0, False), (4, 0, True)]
+    assert data["copies"]["copies"] == 4 and data["copies"]["untied"] == data["copies"]["unrecorded"] == 0
 
 
 def test_a_manifest_that_could_not_be_hashed_ties_no_file_to_its_export(server, env, disk, monkeypatch):  # noqa: F811
