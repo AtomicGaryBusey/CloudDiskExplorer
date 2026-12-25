@@ -384,7 +384,7 @@ def record_start(config: Path, args, log) -> tuple[str, int | None]:
 
 
 def record_command(config: Path, args, started: str, status: int | str, exports: list[dict], log,
-                   start_seq: int | None = None) -> None:
+                   start_seq: int | None = None, output_cut: bool = False) -> None:
     """After a command: its line in the open case's record, if a case is open, naming its "command started" line
     (start_seq). A record that cannot be written is said on stderr; the command's own result stands."""
     state = current(config)
@@ -394,6 +394,8 @@ def record_command(config: Path, args, started: str, status: int | str, exports:
              "started": started, "ended": _now(), "status": status}
     if start_seq is not None:
         entry["start_seq"] = start_seq
+    if output_cut:              # its status is 0 all the same: what the examiner saw is not all the command gave
+        entry["output_cut"] = True
     if exports:
         entry["exports"] = exports
     try:

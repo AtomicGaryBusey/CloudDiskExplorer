@@ -493,7 +493,7 @@ text) had these already. Left:
   whose name holds a slash.
 - [ ] `ext-deleted`: 1 to 2% of its rows have other contents than the file had, where nothing in the journal shows the reuse
   (the row says its blocks may have been overwritten). `xfs-log`: blocks used and freed again since, and a freed entry's name.
-- [ ] A cut pipe gives status 0, and the examination record does not say that the output was cut.
+- [x] (done 2026-12-25) The examination record says that the output was cut where its reader closed the pipe (the status stays 0).
 
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)
 

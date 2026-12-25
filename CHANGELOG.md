@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### The examination record says when a command's output was cut (2026-12-25)
+
+- **New:** where the program that reads cdexp's output stops before its end (`cdexp ls ... | head`), the command's line in an open case's
+  record has `output_cut`. It had status 0 and no word of it. The exit status is still 0.
+
 ### XFS: damage is said of the file or folder it is in (2026-12-25)
 
 - **Fixed, can affect results:** on XFS version 5, only `check-volume` looked at the checksums of the volume's own blocks. A file whose

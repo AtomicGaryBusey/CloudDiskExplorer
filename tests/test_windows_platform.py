@@ -5,6 +5,7 @@ tests fail on the old code on any platform; the last two tests run only on Windo
 import collections
 import errno
 import io
+import json
 import os
 import sqlite3
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, owner
+from cdexp import case, cli, owner
 from cdexp.gui import analysis
 from test_gui import env  # noqa: F401 (fixture)
 from test_owner import _image, _session
@@ -170,6 +171,26 @@ def _with_a_reader_gone(tmp_path, body: str) -> tuple[int, str]:
 def test_output_still_buffered_when_the_reader_has_gone(tmp_path, body, status):
     got, said = _with_a_reader_gone(tmp_path, body)
     assert got == status and "Exception ignored" not in said and "error" not in said, (got, said)
+
+
+@pytest.mark.parametrize("body, cut", [
+    ("print('a line that is still in the buffer as the command ends')", True),
+    ("print('x' * 1_000_000)", True),               # cut while it is written
+    ("pass", None),
+])
+def test_the_examination_record_says_that_output_was_cut(tmp_path, monkeypatch, body, cut):
+    from cdexp import casereport
+
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    folder = tmp_path / "case"
+    subprocess.run([sys.executable, "-m", "cdexp.cli", "case", "open", str(folder)], check=True, capture_output=True)
+    assert _with_a_reader_gone(tmp_path, body)[0] == 0
+    last = json.loads((folder / case.RECORD).read_text(encoding="utf-8").splitlines()[-1])
+    assert (last["event"], last["command"], last["status"], last.get("output_cut")) == ("command", "sources", 0, cut)
+    subprocess.run([sys.executable, "-m", "cdexp.cli", "case", "report", "-o", str(tmp_path / "report.md")], check=True,
+                   capture_output=True)
+    assert ("the output of 1 was cut" in (tmp_path / "report.md").read_text(encoding="utf-8")) == bool(cut)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows gives EINVAL for a reader that has gone")

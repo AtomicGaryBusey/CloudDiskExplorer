@@ -9532,19 +9532,22 @@ def _stdout_to_null() -> None:
     os.close(null)
 
 
-def _flush_stdout() -> None:
+def _flush_stdout() -> bool:
     """Write out what is buffered while a failure can still be said and recorded. Left to Python's exit, a reader that
     had gone made status 120 and "Exception ignored", and a full disk under `> file` came after the examination record
-    had said 0. A reader that has gone is no error here, and the command's own status stands."""
+    had said 0. A reader that has gone is no error here, and the command's own status stands: True, for the record to say it."""
     if sys.stdout is None or sys.stdout.closed:
-        return
+        return False
     try:
         sys.stdout.flush()
     except BrokenPipeError:
         _stdout_to_null()
+        return True
     except OSError as exc:
         if not _reader_gone(exc):
             raise
+        return True
+    return False
 
 
 def _warn_not_pinned(prog: str) -> None:
@@ -9636,6 +9639,7 @@ def main(argv=None, prog: str = "cdexp"):
     files.NOT_WHOLE.clear()
     OPENED.clear()
     open_before = {id(thing) for thing in LEFT_OPEN}   # a caller's own, opened before: not this command's
+    cut = False                            # the program its output went to closed it before the end (`| head`)
     no_output = False                      # it failed, with an error of its own to say why
     status, start_seq = 2, None            # the examination record's (case.py): changed below as it ends
     if args.command != "case":            # `case` commands write their own lines
@@ -9648,13 +9652,13 @@ def main(argv=None, prog: str = "cdexp"):
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)
         returned = returned if isinstance(returned, int) and not isinstance(returned, bool) else 0
-        _flush_stdout()         # before the status is set: output that cannot be written is not a command's success
+        cut = _flush_stdout()   # before the status is set: output that cannot be written is not a command's success
         status = returned or (account.EXIT_STATUS if run.short else 0)
     except KeyboardInterrupt:
         status = 130
         sys.exit(130)
     except BrokenPipeError:
-        status = 0
+        status, cut = 0, True
         try:
             _flush_stdout()     # what print() had buffered would fail again as Python exits
         except OSError:
@@ -9671,7 +9675,7 @@ def main(argv=None, prog: str = "cdexp"):
         raise
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
-            status = 0
+            status, cut = 0, True
             sys.exit(0)
         no_output = True
         # Never print a raw traceback by default: exception text can carry SAS URLs or evidence data.
@@ -9698,7 +9702,7 @@ def main(argv=None, prog: str = "cdexp"):
         _warn_failed_reads(prog, failed_before, run, no_output)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n, files.NOT_WHOLE.get(p, 0)) for p, n in files.EXPORTED.items()]
-            case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq)
+            case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq, output_cut=cut)
     if status:
         sys.exit(status)
 
