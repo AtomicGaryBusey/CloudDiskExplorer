@@ -559,7 +559,7 @@ def test_what_was_found_is_kept_in_a_private_folder_and_removed(cache):
         seen.extend((path.stat().st_mode & 0o777, sorted(p.name for p in path.iterdir())) for path in cache.glob("cdexp-mft-*"))
     rows, _ = _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), log)
     assert len(rows) == 1 and seen
-    assert (0o700, ["records.sqlite"]) in seen or sys.platform == "win32"
+    assert (0o700, ["in-use", "records.sqlite"]) in seen or sys.platform == "win32"
     assert list(cache.iterdir()) == []
 
     def cancelled(message):
@@ -568,6 +568,36 @@ def test_what_was_found_is_kept_in_a_private_folder_and_removed(cache):
     with pytest.raises(KeyboardInterrupt):
         _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), cancelled)
     assert list(cache.iterdir()) == []
+
+
+def test_what_a_killed_search_left_is_removed_by_the_next_and_a_live_ones_is_not(cache):
+    """Its database has names from the evidence in it."""
+    script = """
+import pathlib, sys, time, types
+from cdexp import mftsearch
+volume = types.SimpleNamespace(fh=open(sys.argv[1], 'rb'), size=1 << 20, fs_type=None)
+with mftsearch.opened(volume, pathlib.Path(sys.argv[2])) as search:
+    print(search.folder, flush=True)
+    time.sleep(120)
+"""
+    image = cache.parent.parent / "image"
+    image.write_bytes(bytes(1 << 20))
+    running = subprocess.Popen([sys.executable, "-c", script, str(image), str(cache.parent)], stdout=subprocess.PIPE, text=True)
+    try:
+        folder = Path(running.stdout.readline().strip())
+        assert folder.parent == cache and (folder / "records.sqlite").exists()
+        said = []
+        _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), said.append)
+        assert (folder / "records.sqlite").exists() and not any("killed" in line for line in said)
+        older = cache / "cdexp-mft-nolock"      # nothing tells whether its search is alive
+        older.mkdir()
+    finally:
+        running.kill()
+        running.wait()
+        running.stdout.close()
+    assert (folder / "records.sqlite").exists()
+    _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), said.append)
+    assert list(cache.iterdir()) == [older] and any("removed what 1 search(es)" in line for line in said)
 
 
 def test_a_full_cache_ends_the_search_and_says_so(monkeypatch):

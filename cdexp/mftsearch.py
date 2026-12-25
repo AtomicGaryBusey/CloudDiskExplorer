@@ -34,7 +34,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from pathlib import Path
 
-from . import damaged, mftfast, mftmirror, private
+from . import damaged, mftfast, mftmirror, private, proclock
 from .account import Stopped
 from .allocation import COMPRESSED, ENCRYPTED, SPARSE, decode_runs
 from .bounded import Capped
@@ -47,6 +47,7 @@ READ = 4 << 20                  # bytes read at a time
 SIZES = (1024, 2048, 4096)      # of a record
 NUMBERED = 0x30                 # where the update sequence array of a record that has its own number begins (Windows XP on)
 BATCH = 5000                    # records written at a time
+PREFIX = "cdexp-mft-"            # of a search's folder in the cache
 EXTENT_BATCH = 100_000          # runs held before they are written: a record can have over a thousand
 MAX_PATH = 32767                # characters, as index.MAX_PATH
 MAX_DEPTH = 1000                # folders above a record
@@ -613,12 +614,75 @@ def _shown(name) -> str:
     return escape_component(escape_lone_surrogates(_text(name)))
 
 
+LOCK = "in-use"                 # a file in a search's folder, whose lock the search holds as long as its process lives
+
+
+def _held(folder: Path):
+    """The open lock file of a folder whose search has it now (or None): no other process then takes the folder for one
+    left behind. Where the file system has no locks the file goes again, and the folder is never taken for one."""
+    path = folder / LOCK
+    fh = None
+    try:
+        fh = open(path, "xb")
+        if proclock.try_hold(fh):
+            return fh
+    except OSError:
+        pass
+    if fh is not None:
+        fh.close()
+        with contextlib.suppress(OSError):
+            path.unlink()
+    return None
+
+
+def _remove(folder: Path, lock) -> None:
+    """The database first, while the lock is held; then the lock, which Windows does not remove while it is open."""
+    for path in list(folder.iterdir()):
+        if path.name != LOCK:
+            with contextlib.suppress(OSError):
+                path.unlink()
+    if lock is not None:
+        with contextlib.suppress(OSError):
+            proclock.release(lock)
+        lock.close()
+    remove_tree(folder)
+
+
+def remove_left(root: Path) -> int:
+    """Remove the folders of searches whose process ended without removing its own (it was killed): they have names from
+    the evidence in them. One whose lock is held, or that has none, is let be. Returns how many went."""
+    gone = 0
+    for folder in root.glob(PREFIX + "*"):
+        try:
+            if folder.is_symlink() or not (folder / LOCK).is_file() or (folder / LOCK).is_symlink():
+                continue
+            lock = open(folder / LOCK, "r+b")
+        except OSError:
+            continue
+        try:
+            dead = proclock.try_hold(lock)
+        except OSError:
+            dead = False
+        if not dead:
+            lock.close()
+            continue
+        with contextlib.suppress(OSError):
+            _remove(folder, lock)
+            gone += 1
+        lock.close()
+    return gone
+
+
 @contextlib.contextmanager
 def opened(volume, cache: Path, log=lambda message: None, prefetch=None):
-    """A Search whose database is in a private folder of its own in `cache`, removed at the end."""
+    """A Search whose database is in a private folder of its own in `cache`, removed at the end; what searches that were
+    killed left there is removed first."""
     root = Path(cache) / "mft-search"
     private.make_dirs(root)
-    folder = Path(tempfile.mkdtemp(prefix="cdexp-mft-", dir=root))
+    if gone := remove_left(root):
+        log(f"removed what {gone} search(es) left in the cache folder whose process was killed")
+    folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
+    lock = _held(folder)
     search = None
     try:
         search = Search(volume, folder, log, prefetch)
@@ -626,4 +690,4 @@ def opened(volume, cache: Path, log=lambda message: None, prefetch=None):
     finally:
         if search is not None:
             search.close()
-        remove_tree(folder)
+        _remove(folder, lock)
