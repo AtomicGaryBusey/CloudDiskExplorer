@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### No rows where a folder could not be read (2026-12-25)
+
+- **Fixed, can affect results:** `crypto-inventory`, `doc-meta`, `exif`, `grep`, `logins`, `packages`, `persistence`, `recycle-bin`,
+  `systemd-journal`, `text-logs`, `unified-log`, `webapps` and `yara` gave 0 rows with no word on folders that could not be read when
+  the volume was indexed, so what they look for may be in one. They say so now, first in the notes, and `no_rows` is `not read`.
+
 ### The examination record says when a command's output was cut (2026-12-25)
 
 - **New:** where the program that reads cdexp's output stops before its end (`cdexp ls ... | head`), the command's line in an open case's

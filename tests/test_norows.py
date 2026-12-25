@@ -259,3 +259,44 @@ def test_what_leaves_nothing_unread():
     kept = ["no such key: value 'x' cannot be read", "no history tables could be read", "empty files", "damaged",
             "/a/empty file: not opened"]
     assert norows.trouble_of(harmless + kept) == kept
+
+
+@pytest.mark.parametrize("kind", sorted(norows.BY_INDEX))
+def test_an_analysis_with_no_reason_of_its_own_tells_of_folders_not_read(tmp_path, monkeypatch, kind):
+    """Each run as the commands run it. None of them may call a volume empty where a folder is not in its index."""
+    def run(unread, path=None):
+        session = _session(tmp_path, monkeypatch, {"/a/b": b"x", "/private/var/db/diagnostics/x": b"x"}, unread)
+        session._index, session.disk_name = session.index, "web01"
+        options = types.SimpleNamespace(**{**KINDS[kind][1], **({"path": path} if path else {})})
+        if kind == "grep":
+            options.text = ["nothing like it"]
+        if kind == "yara":
+            options.rules_text = "rule nothing { condition: false }"
+        result = getattr(ops, "run_" + kind.replace("-", "_"))(session, options, lambda message: None)
+        assert result.analysis == kind and list(result.rows) == []
+        return result
+    if kind == "yara":
+        pytest.importorskip("yara_x")
+    result = run({"/Users": "damaged node"})
+    assert result.summary["no_rows"] == "not read" and result.notes[0].startswith("0 rows: 1 folder(s) could not be read")
+    assert "/Users (damaged node)" in result.notes[0]
+    assert "no_rows" not in run(None).summary
+
+
+def test_the_folders_asked_for():
+    assert norows.asked_places("\\Users") == ["/Users"] and norows.asked_places(["/a", "/b"]) == ["/a", "/b"]
+    assert norows.asked_places(None) is norows.asked_places("/Users/*") is norows.asked_places([]) is None
+
+
+def test_a_folder_not_read_elsewhere_is_not_told(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/a/b": b"x"}, {"/Users": "damaged node"})
+    session._index, session.disk_name = session.index, "web01"
+    for path, told in (("/a", False), ("/Users/x", True)):
+        result = ops.run_exif(session, types.SimpleNamespace(**{**KINDS["exif"][1], "path": path}), lambda message: None)
+        assert not list(result.rows) and ("no_rows" in result.summary) == told
+        result = ops.run_grep(session, types.SimpleNamespace(**{**KINDS["grep"][1], "text": ["none"], "under": path}),
+                              lambda message: None)
+        assert not list(result.rows) and ("no_rows" in result.summary) == told
+    with pytest.raises(SystemExit, match=r"not found: /Users/a.logarchive \(.*/Users.*damaged node"):
+        ops.run_unified_log(session, types.SimpleNamespace(**{**KINDS["unified-log"][1], "path": "/Users/a.logarchive"}),
+                            lambda message: None)

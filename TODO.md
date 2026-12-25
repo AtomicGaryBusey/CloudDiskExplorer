@@ -485,8 +485,8 @@ text) had these already. Left:
 - [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.
 - [x] (done 2026-12-23) `diff --hash-estimate` in the GUI's dialog.
-- [ ] 0 rows without a reason: `launched`, `quarantine` say nothing; many others give only a count (`Index.unread_above` and
-  `ops.no_rows` would do for all).
+- [x] (done 2026-12-25) 0 rows where a folder could not be read when the volume was indexed: said by every analysis that finds its files there.
+- [ ] 0 rows: those (`norows.BY_INDEX`) still do not say what they looked for and how much of it they found, as the others do.
 - [ ] `sqlite`: read a `-wal`'s frames left from before its last checkpoint (they can hold older rows), and say when a `-wal`
   was read in part though there are rows.
 - [ ] ReiserFS: count the objects no name reaches. QNX6: list an entry whose inode is past the table, and a cleared slot

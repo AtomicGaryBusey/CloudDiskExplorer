@@ -42,7 +42,9 @@ def run_unified_log(session, opts, log) -> Result:
 
     found = entry(root)
     if found is None or found["kind"] != "dir":
-        raise SystemExit(f"not found: {cli._printable(root)} (macOS keeps its logs in /private/var/db/diagnostics: "
+        why = cli.unread_note(session.index, root)
+        raise SystemExit(f"not found: {cli._printable(root)} ({cli._printable(why)})" if why else
+                         f"not found: {cli._printable(root)} (macOS keeps its logs in /private/var/db/diagnostics: "
                          "open the Data volume, or macOS as it boots; a .logarchive folder works too)")
     archive = root.endswith(".logarchive")
     strings_root = root if archive else "/private/var/db/uuidtext"
