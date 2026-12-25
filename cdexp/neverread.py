@@ -21,6 +21,7 @@ from array import array
 from bisect import bisect_right
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import islice
 from types import ModuleType
 
@@ -151,15 +152,16 @@ class Look:
             return
         from . import files
 
+        self._own = _own(disk)
         found = None if before_recall or not recorded(disk) else \
             files.placed(volume, entry, stream, size, attr_type, raw)
         # the disk itself needs no watching where the file's place on it is known; an image it is kept in does
-        self._watched = {id(d): d for d in images if found is None or d is not disk}
+        self._watched = {id(d): d for d in images if found is None or d is not self._own}
         self.pending = bool(self._watched)
         self._seen: dict[int, list] = {}    # by id() of the image: (offset, length) of what was asked for and lost
         self._room: dict[int, int] = {}
         self._lock = threading.Lock()
-        self._volume, self._disk = volume, disk
+        self._volume = volume
         if found is not None:
             self.gap = _placed_gap(recorded(disk), found, start, length)
 
@@ -204,7 +206,7 @@ class Look:
             image = self._watched[key]
             joined = Record(ranges)
             for start, end in zip(joined.starts, joined.ends):
-                self.gap.add(None, start, end - start, "" if image is self._disk else _name(image))
+                self.gap.add(None, start, end - start, "" if image is self._own else _name(image))
 
     def asked(self, disk, offset: int, length: int) -> None:
         key = id(disk)
@@ -247,6 +249,9 @@ def _placed_gap(record: Record, found, start: int, length: int | None) -> Gap | 
     return gap if gap.bytes else None
 
 
+# The walks below ask what a thing is of its type, never of it: a file system's structures are among what they meet, and
+# one of those (cstruct's pointers) follows itself on the disk for a name it does not know, and raises.
+_CACHE = type(lru_cache(len))
 _WALKED = 5000              # objects looked through for the images a disk is read from
 _HELD = 256                 # and of one list
 
@@ -260,7 +265,7 @@ def _held(thing) -> list:
         if isinstance(value, dict):
             value = list(islice(value.values(), _HELD))
         many = value[:_HELD] if isinstance(value, (list, tuple)) else (value,)
-        out.extend(v for v in many if hasattr(v, "__dict__") and not isinstance(v, (type, ModuleType))
+        out.extend(v for v in many if type(v).__dictoffset__ and not isinstance(v, (type, ModuleType))
                    or isinstance(v, io.BufferedReader))
     return out
 
@@ -277,13 +282,20 @@ def _reached(first, without=()) -> list:
     return out
 
 
+def _own(disk):
+    """The image that keeps the record a disk gives: itself, or the one a wrapper (the GUI's DiskView) passes on."""
+    return getattr(getattr(disk, "unread_sectors", None), "__self__", disk)
+
+
 def _beneath(disk) -> list:
     """The images a disk is read from, itself among them, that record sectors not read: a set's members, an image
     inside another. Found once, through the objects each reads from."""
     found = getattr(disk, "cdexp_images_beneath", None)
     if isinstance(found, list):
         return found
-    found = [at for at in _reached(disk) if recorded(at)]
+    first = _own(disk)
+    found = [at for at in _reached(disk)
+             if (at is first or hasattr(type(at), "unread_sectors") or "unread_sectors" in vars(at)) and recorded(at)]
     try:
         disk.cdexp_images_beneath = found
     except AttributeError:
@@ -294,15 +306,16 @@ def _beneath(disk) -> list:
 def _forget(volume) -> None:
     """Drop what the volume's readers keep of data read before: a file read from there would ask nothing of the image.
     That is a block of a RAID's, a logical volume's or a shadow copy's stream (dissect's), EROFS's packed file, the
-    chunks of a deduplicated volume's stores, and the records and nodes a file system's reader keeps (functools' caches):
-    with those kept, a file whose record is on such a sector was said to be the first time it was read, and not again."""
+    chunks of a deduplicated volume's stores, and the records and nodes a file system's reader keeps (functools'
+    caches): with those kept, a file whose record is on such a sector was said to be the first time it was read, and
+    not again."""
     fs = getattr(volume, "fs", None)
     kept = getattr(volume, "cdexp_streams", None)
     if kept is None:
         kept = volume.cdexp_streams = (
             [at for at in _reached(volume.fh) if isinstance(at, AlignedStream)],
             [value for at in _reached(fs) for value in list(getattr(at, "__dict__", {}).values())
-             if callable(getattr(value, "cache_clear", None))])
+             if isinstance(value, _CACHE)])
     for stream in kept[0]:
         stream._buf = None
     for cache in kept[1]:

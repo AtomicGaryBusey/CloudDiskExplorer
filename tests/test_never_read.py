@@ -20,6 +20,8 @@ from types import SimpleNamespace
 import pytest
 
 from cdexp import account, aff4, blob, casereport, cli, ewf, files, neverread, ops, seal, unread
+from cdexp.gui.state import DiskView
+
 import fixturecopy
 from test_ewf import ALL, EWF, FLOPPY, _open, _sections
 from test_gui import env, server, vol_url  # noqa: F401  (fixtures)
@@ -495,14 +497,14 @@ def test_a_block_kept_from_the_read_before_does_not_hide_a_lost_sector(raid, rec
         session.close()
 
 
-@pytest.mark.parametrize("name", ["f2fs-default", "erofs-newer-fragments", "btrfs-zlib"])
+@pytest.mark.parametrize("name", ["f2fs-default", "erofs-newer-fragments", "btrfs-zlib", "ufs2", "ext4-metabg"])
 def test_a_second_look_asks_the_image_for_all_the_first_asked_for(env, recorded, name):  # noqa: F811
     """A reader keeps nodes, or the map of the file others are packed in: a file whose own were on a lost sector was
-    said to be the first time, and not again."""
+    said to be the first time, and not again. UFS's superblock holds pointers that raise when asked for any name."""
     image = env / f"{name}.img"
     fixturecopy.gunzip(f"{name}.img.gz", image)
     recorded.lost[f"{name}.img"] = range(image.stat().st_size // 512)       # so whatever is asked for is in the gap
-    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="0" if name == "ufs2" else "auto"))
     try:
         rows = session.index.db.execute("select * from entries where kind='file' and size>0 and deleted=0 "
                                         "order by path").fetchall()
@@ -676,6 +678,19 @@ def test_a_download_of_a_file_on_a_raid_says_it_or_that_it_is_not_known_yet(serv
         cli.main(["case", "close"])
     lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
     assert sum("up to 512 of the bytes read for it" in json.dumps(n) and "not_whole" in json.dumps(n) for n in lines) == 2
+
+
+def test_the_guis_own_position_over_a_disk_is_the_disk_itself(env, bad):  # noqa: F811
+    """A DiskView gives the image's record as its own: the image under it is no second one to watch, or a file whose
+    place is known would be marked for what else was read with it."""
+    session = cli.Session(argparse.Namespace(disk=str(bad[0]), volume="auto"))
+    try:
+        row, view = session.index.lookup_all(NOTES)[0], DiskView(session.disk)
+        look = neverread.Look(session.volume, view, row)
+        assert look.gap and not look.gap.watched and not look.pending and not look._watched
+        assert neverread._beneath(view) == neverread._beneath(session.disk) == [session.disk]
+    finally:
+        session.close()
 
 
 def test_an_image_with_no_record_is_looked_through_once_and_nothing_is_watched(env, monkeypatch):  # noqa: F811
