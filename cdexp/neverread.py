@@ -27,6 +27,8 @@ from types import ModuleType
 
 from dissect.util.stream import AlignedStream
 
+from .bounded import Capped
+
 MAX_SPOTS = 8               # places named of one file; the rest are counted
 
 
@@ -91,24 +93,21 @@ class Gap:
     of: int = 0                 # the file's size
     stored: bool = False        # counted in the file as it is stored (compressed), whose places are not the file's
     watched: bool = False       # counted in what was read to get at it, by a Look: at most this many
-    spots: list = field(default_factory=list)       # (offset in the file or None, offset on the disk, length)
+    # (offset in the file or None, offset on the disk, length), and how many more there were
+    spots: Capped = field(default_factory=lambda: Capped(MAX_SPOTS))
     names: list = field(default_factory=list)       # of each spot: the image it is in, "" for the disk itself
-    more: int = 0               # places past MAX_SPOTS
     part: bool = False          # of a range of the file that was read, not of all of it
 
     def add(self, at: int | None, disk_at: int, length: int, name: str = "") -> None:
         self.bytes += length
-        if self.spots:
-            last = self.spots[-1]
+        if self.names:
+            last = self.spots.items[-1]
             if last[1] + last[2] == disk_at and self.names[-1] == name and (
                     at is None if last[0] is None else at == last[0] + last[2]):
-                self.spots[-1] = (last[0], last[1], last[2] + length)
+                self.spots.items[-1] = (last[0], last[1], last[2] + length)
                 return
-        if len(self.spots) < MAX_SPOTS:
-            self.spots.append((at, disk_at, length))
+        if self.spots.add((at, disk_at, length)):
             self.names.append(name)
-        else:
-            self.more += 1
 
     def said(self) -> str:
         """In words, with no "; " in them (a manifest's notes are parted by it) and nothing on what is there instead:
@@ -118,13 +117,14 @@ class Gap:
                            (f"bytes {disk_at}-{disk_at + n - 1} of {name}" if name else
                             f"disk bytes {disk_at}-{disk_at + n - 1}")
                            for (at, disk_at, n), name in zip(self.spots, self.names))
+        more = f", and {self.spots.dropped} more places" if self.spots.dropped else ""
         if self.watched:
             return (f"up to {self.bytes} of the bytes read for it lie on sectors the acquisition could not read, so "
-                    f"are not the evidence's: {places}" + (f", and {self.more} more places" if self.more else ""))
+                    f"are not the evidence's: {places}" + more)
         what = "the bytes it is stored in" if self.stored else f"the {self.of} bytes read" if self.part else \
             f"its {self.of} bytes"
         return (f"{self.bytes} of {what} lie on sectors the acquisition could not read, so are not the evidence's: "
-                f"{places}" + (f", and {self.more} more places" if self.more else ""))
+                f"{places}" + more)
 
 
 def of_file(volume, disk, entry, stream: str = "", size: int | None = None, attr_type: int | None = None,

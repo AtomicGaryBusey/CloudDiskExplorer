@@ -173,9 +173,9 @@ def test_part_of_a_file_a_neighbour_and_slack_are_told_apart(env):  # noqa: F811
     assert _gap(image, path, [])[0] is None
     assert _gap(image, path, [(at - 512, 512), (at + 5120, 512)])[0] is None        # before it, and in its slack
     gap = _gap(image, path, [(at - 512, 1024), (at + 1024, 512), (at + 4608, 1024)])[0]
-    assert (gap.bytes, gap.spots) == (512 + 512 + 392, [(0, at, 512), (1024, at + 1024, 512), (4608, at + 4608, 392)])
+    assert (gap.bytes, list(gap.spots)) == (512 + 512 + 392, [(0, at, 512), (1024, at + 1024, 512), (4608, at + 4608, 392)])
     many = _gap(image, path, [(at + 1024 * n, 512) for n in range(5)])[0]
-    assert many.more == 0 and len(many.spots) == 5
+    assert many.spots.dropped == 0 and len(many.spots) == 5
 
 
 def test_places_past_the_first_eight_are_counted():
@@ -357,7 +357,7 @@ def test_raw_past_the_valid_data_length_and_a_stream_are_looked_at(env, monkeypa
     lost = (1 << 20) + 10 * unit + 8192
     disk.cdexp_never_read = neverread.Record([(lost, 512)])
     assert neverread.of_file(volume, disk, row) is None and neverread.of_entry(volume, disk, row) == []
-    assert neverread.of_file(volume, disk, row, raw=True).spots == [(8192, lost, 512)]
+    assert list(neverread.of_file(volume, disk, row, raw=True).spots) == [(8192, lost, 512)]
     disk.cdexp_never_read = neverread.Record([((1 << 20) + 100 * unit + 512, 512)])
     (name, gap), = neverread.of_entry(volume, disk, row)
     assert (name, gap.bytes, gap.of) == ("ads", 88, 600)
@@ -517,7 +517,7 @@ def test_a_second_look_asks_the_image_for_all_the_first_asked_for(env, recorded,
         look = neverread.Look(session.volume, session.disk, row, **how)
         for _ in look.over(files.stream(session.volume, session.disk, row)):
             pass
-        return look.gap and (look.gap.bytes, look.gap.spots)
+        return look.gap and (look.gap.bytes, list(look.gap.spots))
 
     session = cli.Session(opened)
     try:
@@ -569,7 +569,7 @@ def test_reads_handed_to_other_threads_are_the_files_and_others_are_not():
             yield b"alike"
         look = neverread.Look(volume, disk, row)
         assert b"".join(look.over(chunks())) == b"alike"
-    assert (look.gap.bytes, look.gap.spots) == (512, [(None, 4096, 512)])
+    assert (look.gap.bytes, list(look.gap.spots)) == (512, [(None, 4096, 512)])
 
 
 def test_what_is_kept_of_a_long_file_is_bounded():
@@ -620,9 +620,9 @@ def test_every_image_with_a_record_tells_of_the_reads_it_answers(tmp_path, kind)
         return disk.read(n)
     assert neverread._name(disk) == {"e01": "t.E01", "ex01": "t.E01", "aff": "t.aff", "aff4": "zlib.aff4"}[kind]
     assert asked(lambda: at(bad - 512, 512)) is None
-    assert asked(lambda: at(bad - 512, 513)).spots == [(None, bad, 1)]
+    assert list(asked(lambda: at(bad - 512, 513)).spots) == [(None, bad, 1)]
     if hasattr(disk, "pread"):
-        assert asked(lambda: disk.pread(10, bad + 5)).spots == [(None, bad + 5, 10)]
+        assert list(asked(lambda: disk.pread(10, bad + 5)).spots) == [(None, bad + 5, 10)]
     disk.close()
 
 
