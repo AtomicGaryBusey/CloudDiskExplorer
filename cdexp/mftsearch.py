@@ -14,9 +14,15 @@ Which records are of one table is not written in them. What is known:
   for in the place the record's own piece gives it. If nothing was found there, one in another piece is taken, only if
   it can be of the same table: the two pieces have no record number in common, or the other one has this very file too
   (its number, sequence number, name and creation time), as a copy of the table in a shadow copy's storage has; both were
-  last changed in the time of the same format; and all copies that fit give the same name and folder. The row says that it was so. In any case a folder
-  made after the record was last changed is not its folder: a new $MFT is written over the old one's first records, and the
-  records of both then lie in one piece, with numbers and sequence numbers that fit.
+  last changed in the time of the same format; and all copies that fit give the same name and folder. The row says that it was so.
+- A folder made after the record was last changed is not its folder: a new $MFT is written over the old one's first records, and
+  the records of both then lie in one piece, with numbers and sequence numbers that fit. But a program can set a file's times
+  back (Windows' own setup does). The folder is taken, and the row says that it is likely, where only one format was found,
+  its system files are in this piece, and a record of a file made since then lies at the row's place or behind it: a table is
+  written in the order of its numbers, so no older record is left before that one.
+- A file whose attributes do not fit in its record has others that continue it ($ATTRIBUTE_LIST). Names and the main data are
+  taken from those that name it by number and sequence number, and that its list names, in its own piece or in another that can be
+  of the same table (_join). The row says which.
 - Where that finds nothing, the path stops: it begins with the number of the folder that is missing, and not with "/".
 
 A sequence number alone proves less than it does in a live table: every format starts them at 1 again.
@@ -53,6 +59,7 @@ MAX_PATH = 32767                # characters, as index.MAX_PATH
 MAX_DEPTH = 1000                # folders above a record
 MAX_KEPT = 16 << 20             # characters of folders' paths kept in memory
 MAX_COPIES = 32                 # records of one number and sequence that are looked at for one path
+MAX_PARTS = 1024                # records that continue one file, of its own piece, that are looked at
 MAX_PIECES = 100                # pieces of the summary: the largest
 MAX_PLACES = 20                 # places named in the summary
 MAX_COVERS = 3                  # records named whose runs hold a piece
@@ -60,16 +67,23 @@ MAX_FORMATS = 1000
 ONE_FORMAT = 3600 * 10 ** 9     # ns: the system files of one format are not made further apart
 FREE_LEFT = 1 << 30             # bytes left free where the database is
 LARGEST = (1 << 63) - 1         # an SQLite integer
+CROSSED, SHORT, LIKELY = 1, 2, 4        # what is to be said of a path, as bits
+SAID = {CROSSED: "a folder of it was found in another piece, taken to be of the same table",
+        SHORT: "a name in it is the short (8.3) one: the long one was not found",
+        LIKELY: "a folder of it was made after what it holds was last changed, by their times: likely a program set those, as "
+                "only one format was found"}
 SYSTEM = {0: "$MFT", 1: "$MFTMirr", 2: "$LogFile", 3: "$Volume", 4: "$AttrDef", 6: "$Bitmap", 7: "$Boot", 8: "$BadClus",
           9: "$Secure", 10: "$UpCase", 11: "$Extend"}
 
 SCHEMA = """
 PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -65536;
 CREATE TABLE record (at INTEGER PRIMARY KEY, size INT, number INT, sequence INT, lsn INT, in_use INT, is_dir INT,
-                     own INT, base_at INT, piece INT, name TEXT, parent INT, parent_seq INT, born INT, changed INT, more TEXT);
+                     own INT, base_at INT, piece INT, name TEXT, parent INT, parent_seq INT, born INT, changed INT, more TEXT,
+                     base INT, base_seq INT, split INT, tells INT, short INT);
 CREATE TABLE piece (id INTEGER PRIMARY KEY, first_at INT, end INT, first INT, last INT, records INT, in_use INT,
                     base_at INT, size INT);
 CREATE TABLE extent (start INT, end INT, at INT);
+CREATE TABLE reach (base_at INT, size INT, number INT, PRIMARY KEY (base_at, size));
 """
 INDEXES = """
 CREATE INDEX by_number ON record (number, sequence);
@@ -79,6 +93,8 @@ CREATE INDEX by_base ON span (base_at, size);
 CREATE TABLE copies AS SELECT number, count(*) AS n, min(lsn) AS low, max(lsn) AS high FROM record
                        WHERE number IS NOT NULL GROUP BY number HAVING n > 1;
 CREATE INDEX by_copy ON copies (number);
+CREATE INDEX splits ON record (at) WHERE split;
+CREATE INDEX parts ON record (base, base_seq) WHERE tells;
 """
 
 
@@ -216,7 +232,9 @@ class Search:
         self._flush()
         self.log(f"putting {totals['records']} records in order")
         self.db.executescript(INDEXES)
+        self._join()
         self._formats = self._formats_found()
+        self._reach()
 
     def _read(self) -> None:
         fh, size, totals = self.volume.fh, self.volume.size, self.totals
@@ -317,18 +335,15 @@ class Search:
                 "names": [[n.name, n.namespace, n.parent, n.parent_seq, n.btime, n.mtime, n.ctime, n.atime]
                           for n in record.names],
                 "problem": problem or record.damaged, "base": None if own else [base, base_seq],
-                "elsewhere": record.attr_list, "unnumbered": unnumbered, **self._data(record, data, at)}
-        first = next((n for n in record.names if n.namespace != mftfast.FILE_NAME_DOS), None) or next(iter(record.names), None)
-        born = [t for t in (record.si and record.si[0], first and first.btime) if t is not None]
-        times = [record.si[2]] if record.si and record.si[2] is not None else [
-            t for t in (first and first.ctime, first and first.btime) if t is not None]
+                "elsewhere": record.attr_list and (sorted(record.attr_list_segments or ()) or True),
+                "unnumbered": unnumbered, **self._data(record, data, at)}
+        named = _named(more)
         base_at = None if number is None else at - number * size
         self._into_piece(at, size, number, base_at, record.in_use, unnumbered)
-        kept = lambda value: None if value is None else max(-LARGEST, min(LARGEST, value))  # noqa: E731
-        self._records.append((at, size, number, sequence, kept(lsn), record.in_use, record.is_dir, own, base_at,
-                              totals["pieces"], first and first.name.encode("utf-8", "surrogatepass"), first and first.parent,
-                              first and first.parent_seq, kept(min(born, default=None)), kept(max(times, default=None)),
-                              json.dumps(more)))
+        self._records.append((at, size, number, sequence, _kept(lsn), record.in_use, record.is_dir, own, base_at,
+                              totals["pieces"], *(named[name] for name in NAMED[:-1]), json.dumps(more), base, base_seq,
+                              own and record.in_use and record.attr_list,
+                              not own and record.in_use and bool(record.names or record.size is not None), named["short"]))
         totals["records"] += 1
         totals["in_use" if record.in_use else "not_in_use"] += 1
         totals["folders"] += record.is_dir and own
@@ -347,7 +362,8 @@ class Search:
         clusters = ";".join(f"{'hole' if lcn is None else lcn}+{n}" for lcn, n in runs)
         # The record itself tells the size of a cluster, where all of the attribute is in it: the volume's boot sector
         # may be of a later format
-        cluster = allocated // count if not (record.attr_list or low) and count and high + 1 == count \
+        split = record.attr_list or record.base or record.base_seq
+        cluster = allocated // count if not (split or low) and count and high + 1 == count \
             and allocated % count == 0 else None
         if cluster is not None and (cluster & cluster - 1 or not 512 <= cluster <= 2 << 20):
             cluster = None
@@ -358,7 +374,7 @@ class Search:
             said.append("the size of its clusters is taken from the volume's boot sector")
         if low:
             said.append(f"these runs are of the data from cluster {low} of the file on")
-        elif record.attr_list:
+        elif split and (cluster is None or allocated != count * cluster):
             said.append("the rest of its runs may be in other records ($ATTRIBUTE_LIST)")
         elif high != (1 << 64) - 1 and high + 1 != count:
             said.append(f"its runs hold {count} clusters where the record says {high + 1}")
@@ -401,13 +417,72 @@ class Search:
 
     def _flush(self) -> None:
         marks = lambda n: ", ".join("?" * n)  # noqa: E731
-        self.db.executemany(f"INSERT INTO record VALUES ({marks(16)})", self._records)
+        self.db.executemany(f"INSERT INTO record VALUES ({marks(21)})", self._records)
         self.db.executemany(f"INSERT INTO piece VALUES ({marks(9)})", self._pieces)
         self.db.executemany(f"INSERT INTO extent VALUES ({marks(3)})", self._extents)
         self.db.commit()
         self._records, self._pieces, self._extents = [], [], []
 
     # -- what the records say together ----------------------------------------------------------------------------------
+
+    def _join(self) -> None:
+        """Give each record that others continue ($ATTRIBUTE_LIST) the names and the main data that they have of it."""
+        at = -1
+        while (row := self.db.execute("SELECT * FROM record WHERE split AND at > ? ORDER BY at LIMIT 1", (at,)).fetchone()):
+            at, more = row["at"], json.loads(row["more"])
+            taken = []
+            for part, crossed in self._parts(row, more["elsewhere"]):
+                theirs, what = json.loads(part["more"]), []
+                if new := [name for name in theirs["names"] if name not in more["names"]]:
+                    more["names"] += new
+                    what.append("names")
+                if theirs["size"] is not None and more["size"] is None:
+                    more.update({name: theirs.get(name) for name in ("size", "data", "clusters", "runs")})
+                    more["said"] = [*more.get("said", ()), *theirs.get("said", ())]
+                    what.append("main data")
+                if what:
+                    taken.append(f"{' and '.join(what)} taken from record {part['number']} at byte {part['at']}" + (
+                        ", in another piece, taken to be of the same table" if crossed else ""))
+            if not taken:
+                continue
+            more["taken"] = taken
+            named = _named(more)
+            self.db.execute(f"UPDATE record SET more = ?, {', '.join(name + ' = ?' for name in NAMED)} WHERE at = ?",
+                            (json.dumps(more), *(named[name] for name in NAMED), at))
+        self.db.commit()
+
+    def _parts(self, row, listed) -> list:
+        """[(a record that continues `row` and has a name or the beginning of the main data, whether it is in another
+        piece)], in the order of their numbers. Of several copies of one in other pieces none is taken, unless they agree."""
+        ask = "SELECT * FROM record WHERE tells AND base = ? AND base_seq = ? AND "
+        fits = lambda part: part["number"] is not None and (listed is True or part["number"] in listed)  # noqa: E731
+        key = row["number"], row["sequence"]
+        out = {part["number"]: (part, False) for part in self.db.execute(
+            ask + "base_at = ? AND size = ? LIMIT ?", (*key, row["base_at"], row["size"], MAX_PARTS)) if fits(part)}
+        others = self.db.execute(ask + "base_at IS NOT ? LIMIT ?", (*key, row["base_at"], MAX_COPIES + 1)).fetchall()
+        copies: dict = {}
+        for part in others if len(others) <= MAX_COPIES else ():
+            if part["number"] not in out and fits(part) and self._one_table(part, row):
+                copies.setdefault(part["number"], []).append(part)
+        for number, found in copies.items():
+            if len({json.dumps([json.loads(part["more"]).get(name) for name in ("names", "size", "data", "clusters")])
+                    for part in found}) == 1:
+                out[number] = found[0], True
+        return [out[number] for number in sorted(out)]
+
+    def _reach(self) -> None:
+        """Of each piece that has system files of the one format found: the highest number of a record of a file made since."""
+        if len(self._formats) == 1:
+            names = [name.encode() for name in SYSTEM.values()]
+            self.db.execute("INSERT INTO reach SELECT base_at, size, max(number) FROM record WHERE base_at IS NOT NULL AND own "
+                            "AND in_use AND born >= ? GROUP BY base_at, size HAVING max(number BETWEEN 1 AND 11 AND name IN "
+                            f"({', '.join('?' * len(names))}))", (self._formats[0], *names))
+            self.db.commit()
+
+    def _since_the_format(self, row) -> bool:
+        """Whether the record is of the only format found, whatever its times say (see the module's head)."""
+        found = self.db.execute("SELECT number FROM reach WHERE base_at = ? AND size = ?", (row["base_at"], row["size"])).fetchone()
+        return found is not None and row["number"] <= found["number"]
 
     def _formats_found(self) -> list[int]:
         """The times of the formats that the records of system files tell of (each is made by one), in order."""
@@ -436,8 +511,8 @@ class Search:
             b[name] for name in ("number", "sequence", "name", "born"))
 
     def _parent(self, row, parent: int, sequence: int):
-        """(the record of the folder that `row` names by number and sequence number, None, whether it is in another piece);
-        (None, why there is none, False)."""
+        """(the record of the folder that `row` names by number and sequence number, None, what is to be said of it: CROSSED,
+        LIKELY or 0); (None, why there is none, 0)."""
         name = f"record {parent} with sequence {sequence}"
         if row["base_at"] is not None:
             there = self.db.execute("SELECT * FROM record WHERE at = ?", (row["base_at"] + parent * row["size"],)).fetchone() \
@@ -447,71 +522,73 @@ class Search:
                     gone = there["sequence"] == sequence + 1 and not there["in_use"] and there["is_dir"]
                     return None, (f"record {parent} has sequence {there['sequence']}, not {sequence}: " + (
                         f"the folder was deleted (its name was {_shown(there['name'])})" if gone and there["name"] else
-                        "the folder was deleted" if gone else "it is another file's now")), False
+                        "the folder was deleted" if gone else "it is another file's now")), 0
                 if not there["is_dir"] or not there["own"]:
-                    return None, f"{name} is no folder", False
+                    return None, f"{name} is no folder", 0
                 if self._made_after(there, row):
+                    if self._since_the_format(row):
+                        return there, None, LIKELY
                     called = _shown(there["name"]) if there["name"] else "without a name"
                     return None, (f"{name} ({called}) was made after this record was last changed: it is of a later format, "
-                                  f"or the clock was set back"), False
-                return there, None, False
+                                  f"the clock was set back, or a program set the file's times"), 0
+                return there, None, 0
         found = self.db.execute("SELECT * FROM record WHERE number = ? AND sequence = ? AND own AND is_dir LIMIT ?",
                                 (parent, sequence, MAX_COPIES + 1)).fetchall()
         if not found:
-            return None, f"{name} was not found", False
+            return None, f"{name} was not found", 0
         if len(found) > MAX_COPIES:
-            return None, f"more than {MAX_COPIES} copies of {name} were found", False
+            return None, f"more than {MAX_COPIES} copies of {name} were found", 0
         fit = [there for there in found if row["changed"] is not None and there["changed"] is not None
                and there["born"] is not None and not self._made_after(there, row)
                and self._format(there["changed"]) == self._format(row["changed"]) and self._one_table(there, row)]
         if not fit:
-            return None, f"{name} was found only where it can be of another table", False
+            return None, f"{name} was found only where it can be of another table", 0
         if len({(there["name"], there["parent"], there["parent_seq"]) for there in fit}) > 1:
-            return None, f"{len(fit)} copies of {name} were found, with different names or folders", False
-        return max(fit, key=lambda there: there["lsn"]), None, True
+            return None, f"{len(fit)} copies of {name} were found, with different names or folders", 0
+        return max(fit, key=lambda there: there["lsn"]), None, CROSSED
 
     @staticmethod
     def _made_after(folder, row) -> bool:
         return None not in (folder["born"], row["changed"]) and folder["born"] > row["changed"]
 
-    def _folder(self, row, parent: int, sequence: int) -> tuple[str, str | None, bool, int]:
-        """(path, why it does not reach the root, whether it goes through another piece, folders in it) of the folder
+    def _folder(self, row, parent: int, sequence: int) -> tuple[str, str | None, int, int]:
+        """(path, why it does not reach the root, what is to be said of it (SAID), folders in it) of the folder
         that `row` names. One that does not reach the root begins with the record that is missing."""
-        chain, on_chain = [], set()             # (the place of a folder's record, its name), from the lowest up
+        chain, on_chain = [], set()             # (the place of a folder's record, its name, SAID of the step to it, of its name)
         while True:
             if (parent, sequence) == (5, 5):
-                found = "", None, False, 0
+                found = "", None, 0, 0
                 break
-            there, why, crossed = self._parent(row, parent, sequence)
+            there, why, step = self._parent(row, parent, sequence)
             if there is None or there["name"] is None:
-                found = (f"(MFT record {parent}, sequence {sequence})", why or f"record {parent} has no name in it", False, 0)
+                found = (f"(MFT record {parent}, sequence {sequence})", why or f"record {parent} has no name in it", 0, 0)
                 break
             if there["at"] in on_chain:
-                found = f"(MFT record {parent}, sequence {sequence})", "its folders name one another", False, 0
+                found = f"(MFT record {parent}, sequence {sequence})", "its folders name one another", 0, 0
                 break
-            chain.append((there["at"], _shown(there["name"]), crossed))
+            chain.append((there["at"], _shown(there["name"]), step, SHORT if there["short"] else 0))
             on_chain.add(there["at"])
             if there["at"] in self._paths:
                 self._paths.move_to_end(there["at"])
                 found = self._paths[there["at"]]
-                chain[-1] = (None, None, crossed)
+                chain[-1] = (None, None, step, 0)
                 break
             if len(chain) >= 2 * MAX_DEPTH:     # the lower half is then past the bound, wherever the upper one ends
-                found = f"(MFT record {parent}, sequence {sequence})", None, False, MAX_DEPTH + 1
-                chain = [(at, name, crossed) for at, name, crossed in chain[:MAX_DEPTH]]
+                found = f"(MFT record {parent}, sequence {sequence})", None, 0, MAX_DEPTH + 1
+                chain = chain[:MAX_DEPTH]
                 break
             row, parent, sequence = there, there["parent"], there["parent_seq"]
-        for at, name, crossed in reversed(chain):
+        for at, name, step, own in reversed(chain):
             path, why, over, depth = found
             if at is None:                      # a folder whose path was kept
-                found = path, why, over or crossed, depth
+                found = path, why, over | step, depth
                 continue
             if depth >= MAX_DEPTH or len(path) + len(name) + 1 > MAX_PATH:
-                found = "(too deep)", f"more than {MAX_DEPTH} folders or {MAX_PATH} characters", False, MAX_DEPTH + 1
+                found = "(too deep)", f"more than {MAX_DEPTH} folders or {MAX_PATH} characters", 0, MAX_DEPTH + 1
             else:
-                found = f"{path}/{name}", why, over, depth + 1
+                found = f"{path}/{name}", why, over | own, depth + 1
             self._keep_path(at, found)
-            found = found[0], found[1], found[2] or crossed, found[3]
+            found = found[0], found[1], found[2] | step, found[3]
         return found
 
     def _keep_path(self, at: int, found) -> None:
@@ -520,12 +597,12 @@ class Search:
         while self._kept > MAX_KEPT and len(self._paths) > 1:
             self._kept -= len(self._paths.popitem(last=False)[1][0]) + 100
 
-    def path(self, row, name: str, parent: int, sequence: int) -> tuple[str, str | None, bool]:
-        """(path, why it does not reach the root, whether it goes through another piece) of one name of a record."""
+    def path(self, row, name: str, parent: int, sequence: int) -> tuple[str, str | None, int]:
+        """(path, why it does not reach the root, what is to be said of it (SAID)) of one name of a record."""
         if (row["number"], parent, sequence) == (5, 5, 5):
-            return "/", None, False
-        folder, why, crossed, _ = self._folder(row, parent, sequence)
-        return f"{folder}/{_shown(name)}", why, crossed
+            return "/", None, 0
+        folder, why, say, _ = self._folder(row, parent, sequence)
+        return f"{folder}/{_shown(name)}", why, say | (SHORT if row["short"] else 0)
 
     # -- the rows ------------------------------------------------------------------------------------------------------
 
@@ -558,18 +635,21 @@ class Search:
         names = [n for n in more["names"] if n[1] != mftfast.FILE_NAME_DOS] or more["names"]
         short = next((n[0] for n in more["names"] if n[1] == mftfast.FILE_NAME_DOS), None)
         paths = [self.path(row, n[0], n[2], n[3]) for n in names]
-        path, why, crossed = paths[0] if paths else (None, None, False)
-        said = [more["problem"], *more.get("said", ())]
+        path, why, say = paths[0] if paths else (None, None, 0)
+        said = [more["problem"], *more.get("taken", ()), *more.get("said", ())]
         if not names and row["own"]:
             said.append("its names are in other records ($ATTRIBUTE_LIST)" if more["elsewhere"] else "it has no name")
+        if row["short"]:
+            said.append("the name is the short (8.3) one" + (
+                ": the long one is in another record, which was not found" if more["elsewhere"] else ""))
+        if row["own"] and not row["is_dir"] and more["elsewhere"] and more["size"] is None:
+            said.append("no main data is in this record: what there is of it is in others, which were not found")
         if row["number"] is None:
             said.append("the record gives no number of its own" + (
                 ": 0, as a formatting tool left it, unused" if more["unnumbered"] else " (written before Windows XP)"))
         if more["link"] is not None:
             said.append(f"a link to {_shown(more['link'])}")
-        path_note = why
-        if crossed:
-            path_note = "; ".join(filter(None, (why, "a folder of it was found in another piece, taken to be of the same table")))
+        path_note = "; ".join(filter(None, (why, *(words for bit, words in SAID.items() if say & bit)))) or None
         si, fn = more["si"] or [None] * 4, names[0][4:] if names else [None] * 4
         by_lsn = None
         if row["n"] and row["low"] > 0:
@@ -603,6 +683,26 @@ class Search:
                         "in_runs_of": [{"offset": row["at"], "record": row["number"],
                                         "name": None if row["name"] is None else _shown(row["name"])} for row in covers]})
         return out
+
+
+NAMED = ("name", "parent", "parent_seq", "born", "changed", "short")       # the columns _named gives
+
+
+def _kept(value):
+    return None if value is None else max(-LARGEST, min(LARGEST, value))
+
+
+def _named(more: dict) -> dict:
+    """What a record's names and times say: its first name that is no short one and that name's folder, when it was made
+    (the earliest of its times of that), and when it was last changed (the latest of its times of that and of its
+    names' creation: a program that sets a file's times back sets those of $STANDARD_INFORMATION)."""
+    names, si = more["names"], more["si"]
+    first = next((n for n in names if n[1] != mftfast.FILE_NAME_DOS), None) or next(iter(names), None)
+    born = [t for t in (si and si[0], first and first[4]) if t is not None]
+    changed = [t for t in (si and si[2], *(t for n in names for t in (n[4], n[6]))) if t is not None]
+    return {"name": first and first[0].encode("utf-8", "surrogatepass"), "parent": first and first[2],
+            "parent_seq": first and first[3], "born": _kept(min(born, default=None)), "changed": _kept(max(changed, default=None)),
+            "short": first is not None and first[1] == mftfast.FILE_NAME_DOS}
 
 
 def _text(name) -> str | None:

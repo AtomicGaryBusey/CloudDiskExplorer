@@ -300,8 +300,8 @@ def test_a_folder_of_a_later_format_is_not_an_older_files_folder():
     rows = _paths(_on_a_volume((0, new.bytes()), (70 * 1024, old.records[70])))
     path, why = rows[70 * 1024]
     assert path == "(MFT record 40, sequence 1)/old.txt"
-    assert why == ("record 40 with sequence 1 (new) was made after this record was last changed: it is of a later format, or "
-                   "the clock was set back")
+    assert why == ("record 40 with sequence 1 (new) was made after this record was last changed: it is of a later format, "
+                   "the clock was set back, or a program set the file's times")
     # the same table's: the folder is older than the file
     rows = _paths(_on_a_volume((0, Table(made=0).folder(40, "dir").file(70, "f.txt", (40, 1)).bytes())))
     assert rows[70 * 1024] == ("/dir/f.txt", None)
@@ -405,9 +405,107 @@ def test_a_record_that_continues_another_says_which():
     table = Table().put(30, [_attr(0x20, bytes(32))]).put(31, [_runs([(100, 2)], 0, 0, low=7)], base=(30, 1))
     rows = {r["record"]: r for r in _search(_on_a_volume((0, table.bytes())))[0]}
     assert (rows[30]["kind"], rows[30]["name"], rows[30]["path"]) == ("file", None, None)
-    assert rows[30]["note"] == "its names are in other records ($ATTRIBUTE_LIST)"
+    assert rows[30]["note"] == ("its names are in other records ($ATTRIBUTE_LIST); no main data is in this record: what there "
+                                "is of it is in others, which were not found")
     assert (rows[31]["kind"], rows[31]["base_record"], rows[31]["clusters"]) == ("extension", "30-1", "100+2")
     assert "from cluster 7 of the file on" in rows[31]["note"]
+
+
+def _list(*numbers) -> bytes:
+    """An $ATTRIBUTE_LIST that names these records."""
+    return _attr(0x20, b"".join(struct.pack("<IHBBQQH6x", 0x30, 0x20, 0, 0x1A, 0, n | 1 << 48, 0) for n in numbers))
+
+
+def _continued(name: str = "DIRNAM~1") -> Table:
+    """The folder 40 and the file 50 with their short names in them; files under 40."""
+    table = Table().put(40, [_list(40, 41), _name((5, 5), name, 0, 2)], flags=3).file(60, "in it", (40, 1))
+    return table.put(50, [_list(50, 51, 52), _name((40, 1), "FILENA~1", 0, 2)])
+
+
+def _by_number(*pieces) -> dict:
+    return {row["record"]: row for row in _search(_on_a_volume(*pieces))[0] if row["kind"] != "extension"}
+
+
+def test_names_and_data_come_from_the_records_that_continue_a_file():
+    table = _continued().put(41, [_name((5, 5), "directory name", 0)], base=(40, 1))
+    table.put(51, [_name((40, 1), "file name", 0), _name((5, 5), "other link", 0)], base=(50, 1))
+    table.put(52, [_runs([(100, 3)], 9000, 6 * 4096, high=2)], base=(50, 1))
+    rows = _by_number((0, table.bytes()))
+    folder, file = rows[40], rows[50]
+    assert (folder["name"], folder["path"], folder["short_name"]) == ("directory name", "/directory name", "DIRNAM~1")
+    assert folder["note"] == "names taken from record 41 at byte 41984" and folder["path_note"] is None
+    assert rows[60]["path"] == "/directory name/in it" and rows[60]["path_note"] is None
+    assert (file["path"], file["other_paths"]) == ("/directory name/file name", "/other link")
+    assert (file["size"], file["data"], file["clusters"]) == (9000, "in runs", "100+3")
+    assert "main data taken from record 52 at byte 53248" in file["note"]
+    # half of the file's clusters: that they are twice as large is not concluded
+    assert file["runs"] is None and "the rest of its runs may be in other records" in file["note"]
+
+
+@pytest.mark.parametrize("spoil", [
+    {"base": (40, 2)}, {"flags": 0}, {"number": 42}])       # another file's, one no longer in use, one the list does not name
+def test_a_record_that_does_not_fit_continues_no_file_and_the_short_name_is_said_to_be_one(spoil):
+    number = spoil.pop("number", 41)
+    table = _continued().put(number, [_name((5, 5), "directory name", 0)], **{"base": (40, 1), **spoil})
+    rows = _by_number((0, table.bytes()))
+    assert (rows[40]["name"], rows[40]["path"]) == ("DIRNAM~1", "/DIRNAM~1")
+    assert "the long one is in another record, which was not found" in rows[40]["note"]
+    assert rows[60]["path"] == "/DIRNAM~1/in it" and rows[60]["path_whole"]
+    assert rows[60]["path_note"] == rows[40]["path_note"] == mftsearch.SAID[mftsearch.SHORT]
+    assert rows[50]["size"] is None and "no main data is in this record" in rows[50]["note"]
+
+
+def test_a_record_in_another_piece_continues_a_file_only_where_all_that_fit_agree():
+    def part(name):
+        return Table().put(41, [_name((5, 5), name, 0)], base=(40, 1)).bytes(41)
+    table = Table().put(40, [_list(40, 41), _name((5, 5), "DIRNAM~1", 0, 2)], flags=3).bytes(40)
+    one, two = 1 << 20, 2 << 20
+    row = _by_number((0, table), (one, part("directory name")))[40]
+    assert row["name"] == "directory name" and row["note"].endswith("in another piece, taken to be of the same table")
+    assert _by_number((0, table), (one, part("directory name")), (two, part("directory name")))[40]["name"] == "directory name"
+    assert _by_number((0, table), (one, part("directory name")), (two, part("another")))[40]["name"] == "DIRNAM~1"
+    # a piece with the same numbers in it is another table's
+    other = Table().file(40, "x", (5, 5)).put(41, [_name((5, 5), "directory name", 0)], base=(40, 1)).bytes(40)
+    rows = _search(_on_a_volume((0, table), (one, other)))[0]
+    assert next(row for row in rows if row["offset"] == 0)["name"] == "DIRNAM~1"
+
+
+def _with_system_files(made: int) -> Table:
+    table = Table(made)
+    for number, name in mftsearch.SYSTEM.items():
+        if number:                                          # record 0 is lost
+            table.file(number, name, (5, 5))
+    return table
+
+
+def test_a_files_names_tell_when_it_was_made_where_its_times_were_set_back():
+    table = _with_system_files(1000).folder(40, "dir", made=2000)
+    table.file(50, "f", (40, 1), made=3000, changed=-5000)
+    assert _paths(_on_a_volume((0, table.bytes())))[50 * 1024] == ("/dir/f", None)
+
+
+@pytest.mark.parametrize("system, later, formats, likely", [
+    (True, 3000, 1, True),
+    (False, 3000, 0, False),                                # no format is known
+    (True, None, 1, False),                                 # nothing shows that the table reached the file's place
+    (True, -1, 1, False),                                   # a file from before the format shows nothing
+    (True, 3000, 2, False)])
+def test_a_folder_made_after_its_file_is_likely_where_one_format_was_found(system, later, formats, likely):
+    table = _with_system_files(1000) if system else Table(1000)
+    table.folder(40, "dir", made=2000)
+    table.records[50] = Table(-5000).file(50, "f", (40, 1)).records[50]
+    if later is not None:
+        table.records[60] = Table(later).file(60, "later", (5, 5)).records[60]
+    pieces = [(0, table.bytes())]
+    if formats == 2:
+        pieces.append((2 << 20, _with_system_files(90_000).bytes(1)))
+    rows, result = _search(_on_a_volume(*pieces))
+    assert len(result.summary["formats"]) == formats
+    row = next(row for row in rows if row["record"] == 50)
+    if likely:
+        assert (row["path"], row["path_whole"], row["path_note"]) == ("/dir/f", True, mftsearch.SAID[mftsearch.LIKELY])
+    else:
+        assert row["path"] == "(MFT record 40, sequence 1)/f" and "a program set the file's times" in row["path_note"]
 
 
 def test_a_record_of_before_windows_xp_has_no_number_and_none_is_made_up():
