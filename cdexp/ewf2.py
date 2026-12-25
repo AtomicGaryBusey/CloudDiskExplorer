@@ -40,7 +40,7 @@ from dataclasses import dataclass
 
 from . import bounded, neverread
 from .ewf import (CACHE_BYTES, MAX_CHUNK, MAX_HEADER, MAX_SECTIONS, MAX_SEGMENTS, Chunk, EwfDisk, EwfError,
-                  EwfReadError, Evidence, Media, _adler, _read, _short)
+                  EwfReadError, Evidence, Media, _adler, _read, _short, more_errors)
 
 MAGIC = b"EVF2\x0d\x0a\x81\x00"
 LOGICAL = b"LEF2\x0d\x0a\x81\x00"
@@ -239,7 +239,7 @@ class Ewf2Disk(EwfDisk):
         self.segments, self.names = segments, names
         if not segments:
             raise EwfError("no segment files")
-        device, case, md5, sha1, errors = {}, {}, None, None, []
+        device, case, md5, sha1, errors = {}, {}, None, None, set()
         chunks: dict[int, Chunk2] = {}
         guid = None
         compression = None
@@ -284,7 +284,7 @@ class Ewf2Disk(EwfDisk):
                     for n, chunk in enumerate(found):
                         chunks.setdefault(first + n, chunk)
                 elif kind == 5:
-                    errors = sorted({*errors, *_error_table(fh, section)})
+                    more_errors(errors, _error_table(fh, section))
                 elif kind == 8:
                     md5 = _hash(fh, section, 16) or md5
                 elif kind == 9:
@@ -335,6 +335,7 @@ class Ewf2Disk(EwfDisk):
         self.chunks = [chunks[i] for i in range(needed)]
         from .ewf import for_media
 
+        errors = sorted(errors)
         self.evidence = Evidence(len(segments), media, for_media(details, media.media_type), md5, sha1, errors, 0)
         self._error_starts = [first for first, _ in errors]
         self._cache: OrderedDict[int, bytes] = OrderedDict()

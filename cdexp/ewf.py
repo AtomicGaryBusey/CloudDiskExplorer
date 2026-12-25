@@ -51,6 +51,7 @@ FILE_HEADER = 13
 MAX_SECTIONS = 1 << 20          # per segment file: a real one has a few hundred
 MAX_SEGMENTS = 99 + 22 * 26 * 26  # .E01-.E99, then .EAA-.ZZZ: the last name libewf's naming has
 MAX_CHUNK = 128 << 20           # 32768 sectors of 4096 bytes: the largest chunk the formats allow
+MAX_UNREAD_RANGES = 1 << 24     # of a set: ranges of sectors that its error sections list
 MAX_HEADER = 16 << 20           # a decompressed header or header2 section (EnCase allows 3000 characters a field)
 CACHE_BYTES = 256 << 20         # decompressed chunks kept in memory
 
@@ -400,7 +401,7 @@ class EwfDisk(io.RawIOBase):
         if not segments:
             raise EwfError("no segment files")
         self.segments, self.names = segments, names
-        media, details, md5, sha1, errors, repairs = None, {}, None, None, [], 0
+        media, details, md5, sha1, errors, repairs = None, {}, None, None, set(), 0
         chunks: list[Chunk] = []
         guid = None
         smart = False               # SMART (EWF-S01): no table footers
@@ -455,7 +456,7 @@ class EwfDisk(io.RawIOBase):
                 elif kind in ("table", "table2"):
                     pending.append((kind, section))
                 elif kind == "error2":
-                    errors = sorted({*errors, *_error2(fh, section)})     # a set can have one in several segments
+                    more_errors(errors, _error2(fh, section))     # a set can have one in several segments
                 elif kind == "ltree" and magic == LOGICAL:
                     if ltree is not None:
                         raise EwfError("the L01 has two ltree sections")
@@ -510,6 +511,7 @@ class EwfDisk(io.RawIOBase):
         self.chunks = chunks[:needed]
         self.smart = smart
         self.logical = magic == LOGICAL
+        errors = sorted(errors)
         self.evidence = Evidence(len(segments), media, for_media(details, media.media_type), md5, sha1, errors,
                                  repairs)
         self._error_starts = [first for first, _ in errors]
@@ -678,13 +680,22 @@ def _short(name: str) -> str:
     return name.split("?", 1)[0].rsplit("/", 1)[-1]
 
 
+def more_errors(errors: set, found: list) -> None:
+    """Add a section's unread ranges to the set's: sorted once, after the last section. They were sorted again after
+    each, so a small file with one long list and many short ones took minutes to open (the Daybreak review, 2026-12-25)."""
+    errors.update(found)
+    if len(errors) > MAX_UNREAD_RANGES:
+        raise EwfError(f"its error sections list more than {MAX_UNREAD_RANGES} ranges that could not be read when it was "
+                       "acquired: not read")
+
+
 def _error2(fh, section: Section) -> list[tuple[int, int]]:
     data = _section_data(fh, section, 520, "error2", 520)
     count, = struct.unpack_from("<I", data, 0)
     if _adler(data[:516]) != struct.unpack_from("<I", data, 516)[0]:
         raise EwfError("the error2 section's header fails its checksum")
     length = (section.size or (section.next - section.offset)) - DESCRIPTOR - 520
-    if count * 8 + 4 > length or count > 1 << 24:
+    if count * 8 + 4 > length or count > MAX_UNREAD_RANGES:
         raise EwfError(f"the error2 section lists {count} ranges in {length} bytes")
     entries = _read(fh, section.data + 520, count * 8 + 4, "error2 entries")
     if _adler(entries[:-4]) != struct.unpack_from("<I", entries, count * 8)[0]:

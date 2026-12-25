@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Small files that took minutes (2026-12-25)
+
+- **Security:** an E01 or Ex01 with one long list of unread ranges and many short ones sorted all of them after each, so a file of 5 MiB took
+  minutes to open. They are sorted once; a set that lists more than 16,777,216 in all is refused, as one section with more was.
+- **Security:** `mft-search` compared each name of a record that continues a file with every name before it: 4 MiB of made-up records took
+  minutes. Names are looked up.
+
 ### A journal of very many files (2026-12-25)
 
 - **Security:** `journal --lifecycles` gathers 1,000,000 files. Where files past those were renamed, the summary's `wipe_renames` said 0 and a

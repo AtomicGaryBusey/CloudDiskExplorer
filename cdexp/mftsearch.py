@@ -431,11 +431,12 @@ class Search:
         at = -1
         while (row := self.db.execute("SELECT * FROM record WHERE split AND at > ? ORDER BY at LIMIT 1", (at,)).fetchone()):
             at, more = row["at"], json.loads(row["more"])
-            taken = []
+            taken, names = [], {tuple(name) for name in more["names"]}      # looked up, not searched for in the list
             for part, crossed in self._parts(row, more["elsewhere"]):
                 theirs, what = json.loads(part["more"]), []
-                if new := [name for name in theirs["names"] if name not in more["names"]]:
+                if new := [name for name in theirs["names"] if tuple(name) not in names]:
                     more["names"] += new
+                    names.update(map(tuple, new))
                     what.append("names")
                 if theirs["size"] is not None and more["size"] is None:
                     more.update({name: theirs.get(name) for name in ("size", "data", "clusters", "runs")})

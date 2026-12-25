@@ -428,6 +428,27 @@ def _by_number(*pieces) -> dict:
     return {row["record"]: row for row in _search(_on_a_volume(*pieces))[0] if row["kind"] != "extension"}
 
 
+def test_a_files_names_are_looked_up_and_not_searched_for(monkeypatch):
+    """Each name of a record that continues a file was compared with all the names before it: 40,000 names in 4 MiB took
+    minutes (the Daybreak review, 2026-12-25)."""
+    class Names(list):
+        def __contains__(self, name):
+            raise AssertionError("the whole list is searched for one name")
+
+    def loads(text):
+        found = json.loads(text)
+        if isinstance(found, dict) and "names" in found:
+            found["names"] = Names(found["names"])
+        return found
+
+    monkeypatch.setattr(mftsearch, "json", types.SimpleNamespace(loads=loads, dumps=json.dumps))
+    table = _continued().put(51, [_name((40, 1), "file name", 0), _name((5, 5), "other link", 0)], base=(50, 1))
+    table.put(52, [_name((40, 1), "file name", 0), _name((5, 5), "third link", 0)], base=(50, 1))
+    row, = [r for r in _search(_on_a_volume((0, table.bytes())))[0] if r["record"] == 50]
+    assert row["path"].endswith("file name") and "other link" in str(row) and "third link" in str(row)
+    assert str(row).count("other link") == 1
+
+
 def test_names_and_data_come_from_the_records_that_continue_a_file():
     table = _continued().put(41, [_name((5, 5), "directory name", 0)], base=(40, 1))
     table.put(51, [_name((40, 1), "file name", 0), _name((5, 5), "other link", 0)], base=(50, 1))

@@ -54,6 +54,26 @@ def with_errors(source: Path, target: Path, errors) -> Path:
     return target
 
 
+def test_many_lists_of_unread_ranges_are_sorted_once(tmp_path, monkeypatch):
+    """They were sorted after each section, so a small file with one long list and many short ones took minutes to open
+    (the Daybreak review, 2026-12-25)."""
+    from cdexp import ewf
+
+    sorts = []
+    monkeypatch.setattr(ewf, "sorted", lambda what, *a, **k: sorts.append(len(what)) or sorted(what, *a, **k), raising=False)
+    source = EWF / "encase6-best.E01"
+    for n in range(12):
+        source = with_errors(source, tmp_path / f"{n}.E01", [(8 * m, 2) for m in range(100)] if n == 0 else [(800 - n, 1), (0, 2)])
+    disk = cli.open_any(str(source))
+    found = disk.evidence.errors
+    disk.close()
+    assert found == sorted({(8 * m, 2) for m in range(100)} | {(800 - n, 1) for n in range(1, 12)})
+    assert sum(size >= 100 for size in sorts) == 1
+    monkeypatch.setattr(ewf, "MAX_UNREAD_RANGES", 105)      # more than a set may list is refused, never left out
+    with pytest.raises(SystemExit, match="list more than 105 ranges that could not be read"):
+        cli.open_any(str(source))
+
+
 def _where(image, path: str) -> int:
     """The disk byte a file of the image starts at, from the bytes of the image alone."""
     session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
