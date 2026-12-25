@@ -119,6 +119,8 @@ UNIX_WALKED = ("ext", "xfs")
 REPLAY_READER = "1"
 # LABEL@replayed, XFS (xfsreplay.py): 1, version 5, without what the log had begun and not finished
 XFS_REPLAY_READER = "1"
+# XFS as it lies. 1, version 5: inodes and folder blocks that fail their checksum, or are not where they say, are said
+XFS_READER = "1"
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it. 2: tree blocks checked, and read from their second copy where the first is damaged
 BTRFS_READER = "2"
@@ -358,6 +360,9 @@ class Index:
             return False   # times before 1970 read 2^64 s late, and link targets: built again (EROFS volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
+        if meta.get("fs_type") == "xfs" and not (meta.get("volume") or "").endswith("@replayed") \
+                and meta.get("xfs_reader") != XFS_READER:
+            return False   # inodes and folders not checked: built again (XFS volumes only)
         if meta.get("fs_type") == "refs" and meta.get("refs_reader") != REFS_READER:
             return False   # files deleted within the log not listed: built again (ReFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
@@ -601,6 +606,7 @@ class Index:
         info["unix_reader"] = UNIX_READER
         info["replay_reader"] = REPLAY_READER
         info["xfs_replay_reader"] = XFS_REPLAY_READER
+        info["xfs_reader"] = XFS_READER
         info["apple_reader"] = APPLE_READER
         info["optical_reader"] = OPTICAL_READER
         info["btrfs_reader"] = BTRFS_READER
@@ -1670,7 +1676,9 @@ def _build_xfs(volume: Volume, disk, index: Index, log) -> dict:
             _xfs_prefetch(volume, disk, fs, log)
         except Exception as exc:  # a planner failure only costs speed
             log(f"xfs prefetch stopped early ({exc}); walking directories")
-    return _walk(fs.root, index, log, kind_of=_generic_kind, unix_of=_unix_of)
+    from . import xfscheck
+
+    return _walk(fs.root, index, log, kind_of=_generic_kind, unix_of=_unix_of, own=answered()(xfscheck.Own)(volume, xfscheck.MAX_BLOCKS))
 
 
 def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:
@@ -2658,8 +2666,20 @@ def _raised(exc: BaseException):
     raise exc
 
 
-def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
+def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
+    """`own`: xfscheck.Own, which says what is wrong with an inode, or with all that a folder was read through."""
     from . import fatdeleted
+
+    def listed(node):
+        try:
+            found = list(_children(node))
+        except Exception as exc:
+            if own is None or _remote_failure(exc) or not (said := own.whole(node.inum)):
+                raise
+            raise ValueError(f"{exc}. {said[0].upper()}{said[1:]}") from exc
+        if own is not None:
+            node.cdexp_damage = [said] if (said := own.whole(node.inum)) else []
+        return found
 
     claims = fatdeleted.Claims()    # FAT: what each deleted entry says its clusters were
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
@@ -2667,6 +2687,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     repeats = _Repeats()
     inodes_unread, first_unread = 0, None
     links_unread = bounded.Capped(MAX_UNREADABLE_KEPT)
+    inodes_wrong, first_wrong = 0, None
     clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
@@ -2682,7 +2703,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     seen_deleted: set = set()       # deleted FAT directories' first clusters: never a reason to skip a live one there
     unreadable = _Unreadable(log)
     for path, node in unreadable.folders(stack):
-        children = unreadable.list(path, lambda: list(_children(node)),
+        children = unreadable.list(path, lambda: listed(node),
                                    lambda entry, keep: _Facts(entry[1], kind_of, unix_of, keep))
         if children is None:
             continue
@@ -2704,6 +2725,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             if facts.link_error is not None:
                 link_unread = f"{LINK_UNREAD} ({str(facts.link_error)[:200] or type(facts.link_error).__name__})"
                 links_unread.add(f"{child_path}: {link_unread}")
+            note = link_unread
+            if own is not None and by_inode and facts.unix_error is None and (wrong := own.inode(child.inum, _inode_bytes(child))):
+                inodes_wrong += 1
+                first_wrong = first_wrong or f"{child_path}: {wrong}"
+                if kind != "dir":       # a folder's is said with what it lists
+                    note = f"{link_unread}; {wrong}" if link_unread else wrong
             deleted = getattr(child, "cdexp_deleted", False)
             lost = facts.lost
             if extra is not None:
@@ -2725,8 +2752,8 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                 *((None, None, None, json.dumps(extra) if extra else None) if deleted else
                   (None, unix[0] if unix else None, None,
                    json.dumps({**({"uid": unix[1], "gid": unix[2]} if unix else {}),
-                               **({"recovery_note": link_unread} if link_unread else {})}))
-                  if unix or link_unread else ()),
+                               **({"recovery_note": note} if note else {})}))
+                  if unix or note else ()),
             ))
             count += 1
             if kind == "dir":
@@ -2765,6 +2792,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
     if inodes_unread:
         log(f"warning: the inodes of {inodes_unread} entries could not be read (damage, or changes that are only in the "
             f"file system's log): they are listed by name, with no size, times or contents (e.g. {first_unread})")
+    if own is not None and own.unchecked:
+        log(f"warning: the checksums of {own.unchecked} folders were not all checked, as the folders have too many blocks together: "
+            "damage in them is not said")
+    if inodes_wrong:
+        log(f"warning: the inodes of {inodes_wrong} entries fail their checksum or are not where they say, so their sizes, times, "
+            f"owners and contents may not be what the file system wrote (e.g. {first_wrong})")
     info = {"names": count, **again, "unreadable_inodes": inodes_unread}
     if len(links_unread):
         log(f"warning: the targets of {len(links_unread) + links_unread.dropped} symbolic links could not be read; "
@@ -2772,6 +2805,11 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
         info["problems"] = json.dumps(links_unread.items + ([f"and {links_unread.dropped} more links, their "
                                                              "targets not read"] if links_unread.dropped else []))
     return unreadable.report(clean.report(log, info))
+
+
+def _inode_bytes(node) -> bytes:
+    """An XFS inode as dissect read it from the volume."""
+    return node.inode and node._buf.getvalue()
 
 
 def _bytes_shown(text: str) -> str:

@@ -410,7 +410,8 @@ text) had these already. Left:
 - [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
   them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
 - [x] (done 2026-12-25) `check-volume` on XFS version 5: the checksum of every block of the volume's own structures.
-- [ ] XFS: the same said by `ls`, `stat` and the index of the inode or folder they read, and quota records checked.
+- [x] (done 2026-12-25) XFS: the same said by `ls`, `stat` and the index of the inode or folder they read.
+- [ ] XFS: `check-volume` does not check quota records, nor `stat` a file's blocks of extended attributes.
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)
 - [x] Btrfs: check the checksums of the files' contents (the checksum tree), and read their second copy where there is one. (Done 2026-12-25.)

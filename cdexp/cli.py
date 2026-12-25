@@ -3316,7 +3316,7 @@ def cmd_stat(args):
         fields.append((f"never read (stream {name})" if name else "never read", gap.said() if gap else neverread.NOT_KNOWN))
     if second := files.damage_passed_said(session.volume, row):    # (a file's chain was followed for its type, above)
         fields.append(("note", second))
-    if _ntfs_extra(row).get("recovery_note"):     # what a deleted entry was read from; what is odd in a live one
+    if (_ntfs_extra(row).get("recovery_note") or second) not in second:     # what a deleted entry was read from; what is odd in a live one
         fields.append(("recovered" if row["deleted"] else "note", _ntfs_extra(row)["recovery_note"]))
     for earlier in _ntfs_extra(row).get("attribute_history") or ():  # JFFS2: attributes since removed or replaced
         fields.append(("earlier attribute", f"{_printable(earlier['name'] or '?')}="

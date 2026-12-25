@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### XFS: damage is said of the file or folder it is in (2026-12-25)
+
+- **Fixed, can affect results:** on XFS version 5, only `check-volume` looked at the checksums of the volume's own blocks. A file whose
+  inode was damaged or edited was listed with what the inode said, and a folder with a damaged block could lack entries, with nothing said.
+  Now the index checks each inode and folder block as it reads it: such a folder is among the unreadable ones (also "in part"), and `info`
+  counts the files. `stat`, `cat`, a hash, an export and the GUI say it of the file, also of its list of extents.
+- **Changed:** indexes of XFS volumes are built again once.
+
 ### `fsevents` where the folder of page files was deleted (2026-12-25)
 
 - **Fixed:** with no page files to read, `fsevents` said that there is no `/.fseventsd` folder, also where the volume lists it as deleted. It

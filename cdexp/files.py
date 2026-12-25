@@ -604,6 +604,13 @@ def place_damage_said(volume, entry) -> str:
         return record.cdexp_kept and (
             f"its MFT record {record.segment} is damaged from byte {record.cdexp_kept} on: what was read of it is what "
             "the record's sound part holds or tells the place of") or ""
+    if volume.fs_type == "xfs" and entry["ref"] is not None and not entry["deleted"]:
+        from . import xfscheck
+
+        try:
+            return xfscheck.own(volume).whole(entry["ref"])
+        except Exception:       # noqa: BLE001 - as above
+            return ""
     if volume.fs_type == "btrfs":
         try:
             return volume.fs.damage_said(entry["ref"]) if entry["kind"] in ("file", "symlink") else ""

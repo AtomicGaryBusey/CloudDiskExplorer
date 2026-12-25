@@ -6328,8 +6328,10 @@ unfinalized write-once disc has (1.4 s over HTTP).
 #### On XFS
 
 On XFS version 5, `check-volume` checks the CRC32C that Linux writes into every block of the volume's own structures
-(`cdexp/xfscheck.py`, which reads the volume's bytes itself). The other commands read these blocks without looking at
-their checksums, so this is where damage to them is said. Nothing is repaired, and none of the NTFS and ReFS options apply.
+(`cdexp/xfscheck.py`, which reads the volume's bytes itself). The other commands read a damaged block as far as it goes, and say so of the inode, list of extents and folder blocks
+they read a file or folder through: a folder is among the unreadable ones ("in part" where it could be listed), and `stat`, `cat`, a
+hash and an export have a note for a file. Of extended attributes, and of what no file is read through, only `check-volume` says it.
+Nothing is repaired, and none of the NTFS and ReFS options apply.
 
 | Check | Reported when |
 |---|---|

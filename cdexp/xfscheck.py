@@ -10,7 +10,8 @@ volume's UUID. All are checked here, from the volume's bytes and not through the
   a folder's or symbolic link's blocks.
 
 A block that is wrong was damaged after Linux wrote it, or changed by something else than Linux. What it holds is still
-read by the other commands, which do not look at the checksums. A tree is not followed below a block that is wrong,
+read by the other commands, which say so of the inode, list of extents and folder blocks they went through (`Own`), but
+not of its extended attributes. A tree is not followed below a block that is wrong,
 and what is there is said not to be checked. Not checked: files' contents (XFS keeps no checksum of them), the log's
 records (`xfs-log` checks those), quota records, and the realtime device. Version 4 has no checksums.
 
@@ -32,6 +33,7 @@ MAX_FOLDER_BLOCK = 1 << 16  # bytes: XFS's own limit
 MIN_GROUP = 64              # blocks: XFS's own limit
 PROGRESS = 1 << 14          # blocks and inodes between two words of progress (where a cancelled job ends)
 MAX_EXTENTS = 1 << 22       # extents followed of one inode
+MAX_OWN_BLOCKS = 1 << 14    # blocks checked of one file or folder as it is read (Own): a folder of 64 MB
 MAX_LISTED = 50             # findings of one kind listed one by one; the rest counted
 MAX_LEVELS = 9
 # a short-form B+tree: its magic, the bytes of a key, and what it is
@@ -48,8 +50,8 @@ class XfsCheckError(Exception):
 
 
 class _Check:
-    def __init__(self, fs, size: int, name, dirty: bool, log):
-        self.size = size
+    def __init__(self, fs, size: int, name, dirty: bool, log, most: int | None = None):
+        self.size, self.most, self.attributes = size, MAX_BLOCKS if most is None else most, most is None
         self.fh, self.geo, self.name, self.dirty, self.log = fs.fh, Geometry(fs.sb), name, dirty, log
         if not self.geo.v5:
             raise XfsCheckError("this XFS volume is version 4, whose blocks have no checksums: there is nothing to check")
@@ -120,7 +122,7 @@ class _Check:
     def take(self, block: int, what: str, ino: int | None = None) -> bool:
         """Whether a block (by its number in the volume) is to be checked: once, and within the bound, which one named
         again is charged to too."""
-        if not self.charge():
+        if not self.charge(ino):
             return False
         if block in self.seen:
             self.finding("twice", self.severity(), f"{what} at byte {block * self.geo.block_size} of the volume: another structure has "
@@ -129,10 +131,10 @@ class _Check:
         self.seen.add(block)
         return True
 
-    def charge(self) -> bool:
-        if not self.stopped and self.blocks >= MAX_BLOCKS:
+    def charge(self, ino: int | None = None) -> bool:
+        if not self.stopped and self.blocks >= self.most:
             self.stopped = True
-            self.finding("limit", "note", f"more than {MAX_BLOCKS} blocks: the rest not checked")
+            self.finding("limit", "note", f"more than {self.most} blocks: the rest not checked", ino)
         if self.stopped:
             return False
         self.blocks += 1
@@ -246,14 +248,25 @@ class _Check:
                 self.finding("unread", "inconsistent", f"{what} at byte {at} of the volume cannot be read, so it is not checked", ino)
                 continue
             self.count["inodes"] += 1
-            if raw[:2] != b"IN" or raw[4] != 3:
+            if raw[:2] != b"IN":
                 self.not_one(what, at, ino)
-            elif self.right(raw, INODE_FIELDS, None, at, what, ino):
-                if (said := struct.unpack_from(">Q", raw, 152)[0]) != ino:
-                    self.finding("misplaced", self.severity(), f"{what} at byte {at} of the volume: its checksum is right and it says "
-                                                               f"that it is inode {said}{self.maybe()}", ino)
-                else:
-                    self.inode(raw, ino)
+            elif self.right_inode(raw, at, ino):
+                self.inode(raw, ino)
+
+    def right_inode(self, raw: bytes, at: int, ino: int) -> bool:
+        """Whether an inode has its own checksum, UUID and number. Said where not."""
+        what = f"inode {ino}"
+        if raw[4] != 3:             # and so without a checksum, which its readers go by
+            self.finding("magic", self.severity(), f"{what} at byte {at} of the volume says that it is of version {raw[4]}, which a "
+                                                   f"version 5 volume does not have{self.maybe()}", ino)
+            return False
+        if not self.right(raw, INODE_FIELDS, None, at, what, ino):
+            return False
+        if (said := struct.unpack_from(">Q", raw, 152)[0]) != ino:
+            self.finding("misplaced", self.severity(), f"{what} at byte {at} of the volume: its checksum is right and it says "
+                                                       f"that it is inode {said}{self.maybe()}", ino)
+            return False
+        return True
 
     def inode(self, raw: bytes, ino: int) -> None:
         mode, fork, end = struct.unpack_from(">H", raw, 2)[0], 176, len(raw)
@@ -269,7 +282,7 @@ class _Check:
         elif stat.S_ISLNK(mode):
             for _, fsb, count, _ in runs:           # each extent of a link is one block, with one checksum
                 self.one(fsb, min(count, 8), (b"XSLM",), "link blocks", "its target", ino)
-        if raw[82] and split < end:
+        if raw[82] and split < end and self.attributes:
             for _, fsb, count, _ in self.extents(raw[split:end], raw[83], in_attr, ino):
                 for i in range(count):
                     if self.stopped:
@@ -397,6 +410,79 @@ class _Check:
         if self.dirty:
             coverage["log"] = "holds changes that are not in place, or could not be read"
         return self.findings, coverage
+
+
+class Own:
+    """What is wrong with the inode and blocks that one file or folder of a volume is read through, for the commands that
+    read it (stat, ls, cat, an export, the index). Of a version 4 volume, and of one with its log's changes laid over it,
+    nothing can be said: "" for all.
+
+    `total`: for an index, the blocks checked of all its folders together, and one budget of failed reads for them. The
+    folders not checked whole are then counted in `unchecked`, and not called damaged. Else each answer has its own bound."""
+
+    def __init__(self, volume, total: int | None = None):
+        from . import notreplayed
+
+        self.fs, self.size, self.dirty = volume.fs, volume.size, False
+        self.left, self.budget, self.unchecked = total, Budget(MAX_FAILED), 0
+        self.geo = Geometry(self.fs.sb)
+        self.none = volume.replay is not None
+        if not self.none:
+            try:
+                self._new()
+            except XfsCheckError:
+                self.none = True
+        if not self.none:
+            found = notreplayed.read(volume)
+            self.dirty = found is not None and found.state != "clean"
+
+    def _new(self) -> _Check:
+        check = _Check(self.fs, self.size, lambda ino: None, self.dirty, lambda message: None,
+                       MAX_OWN_BLOCKS if self.left is None else self.left)
+        if self.left is not None:
+            check.budget = self.budget
+        return check
+
+    def _place(self, ino: int) -> int:
+        bits = self.geo.agblklog + self.geo.inopblog
+        return self.geo.inode_byte(ino >> bits, ino & ((1 << bits) - 1))
+
+    def inode(self, ino: int, raw: bytes) -> str:
+        """Of an inode alone, by its bytes. One that is not there at all is for its reader to say."""
+        if self.none or not self.geo.inode_valid(ino) or len(raw) < self.geo.inode_size or raw[:2] != b"IN":
+            return ""
+        check = self._new()
+        check.right_inode(raw, self._place(ino), ino)
+        return self._said(check)
+
+    def whole(self, ino: int) -> str:
+        """Of an inode, its list of extents, and a folder's or link's blocks."""
+        if self.none or not self.geo.inode_valid(ino):
+            return ""
+        check, at = self._new(), self._place(ino)
+        raw = check.read([at], self.geo.inode_size, f"inode {ino}", ino)
+        if raw is not None and raw[:2] == b"IN" and check.right_inode(raw, at, ino):
+            check.inode(raw, ino)
+        if self.left is not None:
+            self.left -= check.blocks
+            if check.listed.pop("limit", 0):
+                self.unchecked += 1
+                check.findings = [f for f in check.findings if f["check"] != "limit"]
+        return self._said(check)
+
+    @staticmethod
+    def _said(check: _Check) -> str:
+        n = sum(check.listed.values())
+        return "" if not n else check.findings[0]["detail"] + (
+            f". {n - 1} more finding(s) on what it is read through (check-volume lists them)" if n > 1 else "")
+
+
+def own(volume) -> Own:
+    """The volume's Own, made once: whether its log is clean is asked of the whole log."""
+    fs = volume.fs
+    if getattr(fs, "cdexp_own", None) is None:
+        fs.cdexp_own = Own(volume)
+    return fs.cdexp_own
 
 
 def check(volume, name, log) -> tuple[list[dict], dict]:
