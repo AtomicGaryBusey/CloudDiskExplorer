@@ -6311,6 +6311,30 @@ Windows 11's own UDF 2.01 and 2.50 volumes check clean, their counts and free bl
 does another writer's UDF image. The CFReDS Data Leakage CD-R gives one note: only the anchor at 256, as an
 unfinalized write-once disc has (1.4 s over HTTP).
 
+#### On XFS
+
+On XFS version 5, `check-volume` checks the CRC32C that Linux writes into every block of the volume's own structures
+(`cdexp/xfscheck.py`, which reads the volume's bytes itself). The other commands read these blocks without looking at
+their checksums, so this is where damage to them is said. Nothing is repaired, and none of the NTFS and ReFS options apply.
+
+| Check | Reported when |
+|---|---|
+| `checksum` | A block's checksum is wrong: it was damaged after Linux wrote it, or changed by something else than Linux. Checked are each allocation group's superblock copy and headers, the B+trees (free space, inodes, free inodes, owners, shared blocks), every inode in use or free, lists of extents, folders' blocks, extended attributes and symbolic links' targets |
+| `misplaced` | The checksum is right, and the block says that it belongs somewhere else, or it has another volume's UUID |
+| `magic` | What lies where a structure should be is not one, by its first bytes |
+| `pointer`, `twice` | A structure names a place that is not in the volume or is of the wrong level, or two structures have the same block |
+| `unread`, `not checked`, `limit` | What could not be read or followed, and so was not checked |
+
+A right checksum does not show that a block was never edited: it is no signature, and a tool that knows XFS writes a
+new one. Not checked: files' contents (XFS keeps no checksum of them), the log's records (`xfs-log` checks those), quota
+records and the realtime device. XFS version 4 has no checksums, and is refused.
+
+A volume cut off while it was mounted has changes in its log that are not in place. There the `magic`, `misplaced`,
+`pointer` and `twice` findings are notes, as an interrupted write can account for them, and the coverage says so.
+`LABEL@replayed` is refused: its blocks are changed in memory, and Linux would write their checksums anew.
+
+Every XFS version 5 test volume that Linux wrote checks clean, those it was cut off from too.
+
 #### On ReFS
 
 On a ReFS volume `check-volume` checks the structures that would show damage or editing after Windows wrote

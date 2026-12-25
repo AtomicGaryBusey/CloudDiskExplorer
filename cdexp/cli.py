@@ -6822,7 +6822,8 @@ def cmd_check_disk(args):
 def cmd_check_volume(args):
     """Structural checks. NTFS: $MFTMirr, the boot sector backup, $BadClus, $Extend indexes (see cdexp/ops.py).
     ReFS: boot record, superblock and checkpoint copies, table copies, every metadata page (cdexp/refs/check.py).
-    FAT: the FAT copies, boot sector backup, FSInfo, dirty flags, cluster chains, lost chains (cdexp/fatcheck.py)."""
+    FAT: the FAT copies, boot sector backup, FSInfo, dirty flags, cluster chains, lost chains (cdexp/fatcheck.py).
+    XFS: the checksums of its own structures (cdexp/xfscheck.py)."""
     from . import ops
 
     session = Session(args)
@@ -9241,7 +9242,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "backup, clusters $BadClus marks bad, and $Extend/$Reparse and $ObjId against the files. ReFS: "
                      "its copies and checksums. FAT: the FAT copies, the boot sector backup, FSInfo, the dirty "
                      "flags, every live file's cluster chain, and lost chains. UDF: the anchors, the main and "
-                     "reserve descriptor sequences and the integrity descriptor")
+                     "reserve descriptor sequences and the integrity descriptor. XFS version 5: the checksum of "
+                     "every block of the volume's own structures")
     p.add_argument("--json", action="store_true", help="print the report as JSON")
     p.add_argument("--extract-bad", metavar="DIR", help="write the clusters marked bad to DIR, with hashes")
     p.add_argument("--extract-slack", metavar="DIR",

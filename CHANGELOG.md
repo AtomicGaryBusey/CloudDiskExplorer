@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### The checksums of an XFS volume's own structures (2026-12-25)
+
+- **Added:** `check-volume` on XFS version 5 checks the checksum that Linux wrote into every block of the volume's structures (allocation
+  group headers, B+trees, inodes, folders, extended attributes, links), and that each is where it says it belongs. A damaged or edited
+  inode or folder block was read with nothing said (feature `check-volume-xfs`).
+
 ### Errors nobody expected, in content searches (2026-12-25)
 
 - **Changed:** where a file ended with an error that cdexp did not expect, `grep` and `yara` give the error's name and say that it is damage

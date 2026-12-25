@@ -1382,6 +1382,21 @@ class Sweep:
         self.record("fat-check", "an unfinalized write-once disc gets its one-anchor note",
                     page.get_by_text(re.compile(r"\b1 row\(s\)")).count() > 0
                     and page.get_by_text(re.compile("only 1 anchor volume descriptor pointer")).count() > 0)
+        self.open_volume(page, "xfs-log")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check volume…").first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "xfs-check-volume-dialog")
+        self.record("fat-check", "Check volume on XFS says what it checks, without NTFS's options",
+                    page.get_by_role("dialog").get_by_text(re.compile("Checks the checksum that Linux wrote")).count() > 0
+                    and page.get_by_role("dialog").get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
+        clean = page.get_by_text(re.compile(r"\b0 row\(s\)")).count()
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "xfs-check-volume-results")
+        self.record("fat-check", "an XFS volume Linux wrote checks clean",
+                    page.get_by_text(re.compile(r"\b0 row\(s\)")).count() >= max(clean, 1))
 
     def step_aff4_check(self, page):
         """Check image on an AFF4 container pyaff4 wrote: the disk's menu offers it, the dialog says what it reads,

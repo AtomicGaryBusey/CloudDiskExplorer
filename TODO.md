@@ -409,7 +409,8 @@ text) had these already. Left:
   may have been overwritten: those looked at were overwritten by files the journal never showed.
 - [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
   them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
-- [ ] XFS: say that a block's own checksum is wrong. No reader here checks one in place, so a damaged block is not said.
+- [x] (done 2026-12-25) `check-volume` on XFS version 5: the checksum of every block of the volume's own structures.
+- [ ] XFS: the same said by `ls`, `stat` and the index of the inode or folder they read, and quota records checked.
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.

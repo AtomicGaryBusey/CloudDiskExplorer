@@ -193,11 +193,12 @@ def _check_fat_volume(session, opts, log) -> Result:
     flags, each live file's cluster chain, and lost chains; on exFAT (exfatcheck.py): the boot region's checksums and
     backup, VolumeFlags, PercentInUse, every live entry set (SetChecksum, NameHash), each file's clusters against the
     FAT and the allocation bitmap, cross-links and lost clusters; on UDF (udfcheck.py): the anchors, the main and
-    reserve volume descriptor sequences, every descriptor's CRC, and the logical volume integrity descriptor."""
-    from .. import exfatcheck, fatcheck, udfcheck
+    reserve volume descriptor sequences, every descriptor's CRC, and the logical volume integrity descriptor; on XFS (xfscheck.py): the checksum
+    of every block of the volume's own structures."""
+    from .. import exfatcheck, fatcheck, udfcheck, xfscheck
     from ..udf import UdfError
 
-    kind = {"fat": "FAT", "exfat": "exFAT"}.get(session.volume.fs_type, "UDF")
+    kind = {"fat": "FAT", "exfat": "exFAT", "xfs": "XFS"}.get(session.volume.fs_type, "UDF")
     if any(getattr(opts, k, None) for k in ("extract_bad", "extract_slack", "extract_unowned", "ram_slack",
                                              "integrity")):
         raise SystemExit(f"check-volume on {kind} takes none of the NTFS and ReFS options")
@@ -206,9 +207,16 @@ def _check_fat_volume(session, opts, log) -> Result:
             findings, coverage = fatcheck.check(session.volume.fh, log)
         elif kind == "exFAT":
             findings, coverage = exfatcheck.check(session.volume.fh, log)
+        elif kind == "XFS":
+            def name(ino):
+                row = session.index.db.execute("SELECT path FROM entries WHERE ref = ? ORDER BY deleted, path LIMIT 1",
+                                               (ino,)).fetchone()
+                return row["path"] if row else None
+
+            findings, coverage = xfscheck.check(session.volume, name, log)
         else:
             findings, coverage = udfcheck.check(session.volume.fh, session.volume.size, log)
-    except (fatcheck.FatCheckError, exfatcheck.ExfatCheckError, UdfError) as exc:
+    except (fatcheck.FatCheckError, exfatcheck.ExfatCheckError, UdfError, xfscheck.XfsCheckError) as exc:
         raise SystemExit(f"check-volume: {exc}")
     for f in findings:
         f.setdefault("ref", None)
@@ -236,7 +244,7 @@ def run_check_volume(session, opts, log) -> Result:
 
     if session.volume.fs_type == "refs":
         return _check_refs_volume(session, opts, log)
-    if session.volume.fs_type in ("fat", "exfat", "udf"):
+    if session.volume.fs_type in ("fat", "exfat", "udf", "xfs"):
         return _check_fat_volume(session, opts, log)
     _require_ntfs(session, "check-volume")
     volume = session.volume

@@ -36,7 +36,7 @@ FS_NAMES = {"ntfs": "NTFS", "refs": "ReFS", "archive": "archive", "apfs": "APFS"
             "udf": "UDF", "ext": "ext", "xfs": "XFS", "f2fs": "F2FS", "reiserfs": "ReiserFS", "zfs": "ZFS"}
 
 KINDS = {
-    "check-volume": (("ntfs", "refs", "fat", "exfat", "udf"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
+    "check-volume": (("ntfs", "refs", "fat", "exfat", "udf", "xfs"), {"extract_bad": None, "extract_slack": None, "extract_unowned": None,
                                         "ram_slack": False, "integrity": False, "json": False}),
     "check-disk": (None, {"extract": None, "extract_all": False, "json": False}),
     # PhotoRec over the disk, or a volume (carve.py); its program only from CDEXP_PHOTOREC or the PATH, never the
