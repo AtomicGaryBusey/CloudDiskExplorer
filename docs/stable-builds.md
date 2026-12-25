@@ -208,6 +208,10 @@ before; sweep 936 of 936; Pythons 3.11 to 3.14, 191 passed each; both installs. 
 0 failed. Then deployed there: both tags verified, `cdexp doctor` 21 ok, 2 missing, 0 warnings, 3 not on this platform, both builds clean, and
 the export check as expected.
 
+Linux ARM64 (2026-12-25): the MCP server's suite passed (10,713 passed, 83 skipped, 0 failed), and the pair was deployed there: `cdexp doctor`
+25 ok, 0 missing, and both export checks verified. On new Btrfs volumes with two copies, the deployed server gave the right hash and said
+that the second copy was read where the first was changed, and told of the damage where both were.
+
 ### stable-20261225: de977f96 (named 2026-12-25, tag object `17321780`)
 
 The thirty-first named build, named on my own judgment under the owner's standing word of 2026-12-19: the file records of a lost or formatted
