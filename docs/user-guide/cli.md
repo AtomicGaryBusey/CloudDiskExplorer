@@ -4757,7 +4757,10 @@ read, whatever the file header says, and each chunk's header and records are che
   those that use a template or a name the bad record holds, which may be its damaged part) and a stretch with no whole
   record in it (treated the same way) are named in the notes, by chunk number and file offset, and reading carries on.
   Where fewer records were read than the chunk's own header counts, the note gives how many, and the first ten numbers.
-  A chunk the file header counts and that is all zeros, or has no chunk header, is said too;
+  A chunk the file header counts and that is all zeros is said too;
+- a chunk whose own header is lost (one bad sector does it) still has its records read, as each has a header of its own, up to the first
+  that is not numbered after the one before it, which an earlier use of the chunk left. A note says so, and that how many
+  records the chunk held is not known. One with no whole record in it is said to be not read;
 - a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
 
 **Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the

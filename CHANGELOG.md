@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Event logs: a damaged chunk header no longer loses the chunk's records (2026-12-25)
+
+- **Fixed:** an `.evtx` is made of 64 KiB chunks, and one whose header was damaged (one bad sector does it) was not read at all, with a
+  note. Its records, about a hundred, each have a header of their own and are read by that now. The note says how many were found.
+
 ### `fat-orphans`: the geometry of an earlier format, from its directories (2026-12-25)
 
 - **New:** directories left by an earlier format with another cluster size or data start each record their own cluster's number. Where two or

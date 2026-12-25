@@ -30,7 +30,8 @@ and an order.
 - [ ] An index that waited 60 seconds for a program reading the earlier one is lost. Keeping it (`NAME.new`) and putting it in
   place at the next `cdexp index` was not built: it needs rules for when such a file is still the right one (the source's
   version, cdexp's, the volume, and whether a newer index was made since) (2026-12-24).
-- [ ] An event log record whose size is damaged ends its chunk, and how many records are lost is not said.
+- [x] An event log record whose size is damaged ended its chunk, and how many records are lost was not said (done 2026-12-23). A chunk
+  whose header is lost has its records read (done 2026-12-25).
 - [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
   first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
 - [ ] (done 2026-12-23) `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.

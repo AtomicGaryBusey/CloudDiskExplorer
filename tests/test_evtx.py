@@ -1120,6 +1120,62 @@ def test_a_record_whose_header_is_damaged_does_not_take_the_ones_after_it():
     assert given == [0, 19, 19, 15] + [19] * 16
 
 
+@pytest.mark.parametrize("lost", [8, 512], ids=["signature", "header"])
+def test_a_chunk_that_lost_its_header_keeps_its_records(lost):
+    """One bad sector at a chunk's start lost its some hundred records, each whole with a header of its own."""
+    log, _ = _numbered(9)
+    log.new_chunk()
+    _numbered(4, log)
+    whole = bytearray(log.bytes())
+    truth, none = _read(bytes(whole))
+    assert none == [] and len(truth) == 13
+    whole[4096:4096 + lost] = b"\xAA" * lost
+    records, problems = _read(bytes(whole))
+    assert [(r.record, r.number, r.data, r.recovered) for r in records] == [
+        (r.record, r.number, r.data, r.recovered) for r in truth]
+    said = "chunk 0 (offset 4096): " + (
+        "its header has lost its signature (ElfChnk) and is sound otherwise; its records are read" if lost == 8 else
+        "no chunk header (ElfChnk): 9 whole record(s) found in it by their own headers")
+    assert problems[0].startswith(said) and evtx.read_in_part(problems)
+    if lost == 8:
+        assert len(problems) == 1
+
+
+def test_a_log_windows_wrote_is_read_without_its_chunks_header():
+    """And where the damage takes the first records too, those left are read if they need nothing the lost ones held."""
+    good = WINDOWS_LOG.read_bytes()
+    truth = [(r.record, r.number, r.time_created, repr(r.data)) for r in _read(good)[0]]
+    given = []
+    for lost in (8, 512, 4096):
+        records, problems = _read(good[:4096] + b"\xAA" * lost + good[4096 + lost:])
+        read = [(r.record, r.number, r.time_created, repr(r.data)) for r in records]
+        assert set(read) <= set(truth) and problems
+        given.append(len(read))
+    assert len(truth) == 20 and given[:2] == [20, 20]
+    assert given[2] < 20 and any(evtx.UNDECODED_MARK in p for p in problems)      # and those not read are said
+
+
+def test_a_chunk_that_lost_its_header_gives_what_an_earlier_use_left_as_that():
+    """Without the header, where the chunk's records end is told by their numbers: what follows was left there before."""
+    log, starts = _numbered(9)
+    log.new_chunk()
+    later = _numbered(4, log)[1]
+    end = len(log.chunks[1])
+    whole = bytearray(log.bytes())
+    at = 4096 + evtx.CHUNK_SIZE
+    # the first chunk's bytes from where the second's records end, as Windows leaves them: records 5 to 9 again
+    assert end in starts and later[0] == starts[0]
+    whole[at + end:at + evtx.CHUNK_SIZE] = whole[4096 + end:4096 + evtx.CHUNK_SIZE]
+    truth, said = _read(bytes(whole))
+    assert len(truth) == 13 and "5 are copies of records the log has" in said[0]
+    for damaged in (at, 4096):              # the chunk with the copies, then the one they are copies of
+        bad = bytearray(whole)
+        bad[damaged:damaged + 512] = bytes(512)
+        records, problems = _read(bytes(bad))
+        assert [(r.record, r.data) for r in records] == [(r.record, r.data) for r in truth]
+        assert any("5 are copies of records the log has" in p for p in problems)
+
+
 def test_what_a_cut_or_overwritten_chunk_lost_is_counted():
     log, starts = _numbered(9)
     whole = log.bytes()
@@ -1540,7 +1596,7 @@ def test_windows_does_not_give_what_an_earlier_use_left(tmp_path):
     assert len(_windows_events(tmp_path, log.bytes(under={1: bytes(log.chunks[0])}))) == 12
 
 
-@pytest.mark.parametrize("over", [bytes(evtx.CHUNK_SIZE), b"garbage!"], ids=["zeroed", "signature"])
+@pytest.mark.parametrize("over", [bytes(evtx.CHUNK_SIZE), b"garbage!" * (evtx.CHUNK_SIZE // 8)], ids=["zeroed", "garbage"])
 def test_a_chunk_the_file_header_counts_and_is_not_there_is_said(over):
     """A chunk of zeros was passed over in silence, as one never used is; --ranges was silent for any lost chunk."""
     log, _ = _numbered(4)

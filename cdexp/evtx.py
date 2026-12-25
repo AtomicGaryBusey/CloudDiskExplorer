@@ -259,18 +259,30 @@ def read(data: bytes, problems: list[str]):
     if header.chunks > whole + (1 if partial else 0):
         problems.append(f"the file header counts {header.chunks} chunk(s), but the file ends at byte {len(data)}, "
                         f"in or before chunk {whole}: it is cut short")
-    beyond_records, left = 0, Left(data)
-    for number in range(whole + (1 if partial else 0)):
+    chunks, mended = whole + (1 if partial else 0), {}
+    for number in range(chunks):            # first, as Left compares each chunk with every other
         start = 4096 + number * CHUNK_SIZE
-        chunk = data[start:start + CHUNK_SIZE]
+        if data[start:start + 8] == CHUNK_MAGIC:
+            continue
+        chunk = bytes(data[start:start + CHUNK_SIZE])
+        if chunk.strip(b"\0") and (whole_again := _with_header(chunk)):
+            if not mended:
+                data = bytearray(data)      # one copy, whatever the log's size
+            data[start:start + CHUNK_SIZE], mended[number] = whole_again
+    beyond_records, left = 0, Left(data)
+    for number in range(chunks):
+        start = 4096 + number * CHUNK_SIZE
+        chunk = bytes(data[start:start + CHUNK_SIZE])
         short = len(chunk) < CHUNK_SIZE
         if chunk[:8] != CHUNK_MAGIC:
             if chunk.strip(b"\x00"):
-                problems.append(f"chunk {number} (offset {start}): no chunk header (ElfChnk); not read")
+                problems.append(f"chunk {number} (offset {start}): no chunk header (ElfChnk) and no whole record; not read")
             elif number < header.chunks:
                 problems.append(f"chunk {number} (offset {start}): all zeros, though the file header counts it; its "
                                 f"records are lost")
             continue
+        if number in mended:
+            problems.append(f"chunk {number} (offset {start}): {mended[number]}")
         if short:
             problems.append(f"chunk {number} (offset {start}): only {len(chunk)} of {CHUNK_SIZE} bytes (the file is "
                             f"cut short); its records are read as far as they go")
@@ -415,6 +427,26 @@ def record_range(read_at, size: int, problems: list[str], progress=lambda done, 
                         f"header does: the record headers' numbers are given")
     out["doubt"] = " ".join(doubt) or None
     return out
+
+
+def _with_header(chunk: bytes) -> tuple[bytes, str] | None:
+    """A chunk whose header lost its signature, made readable, and what was done; None where it holds no whole record. Its
+    records do not need its header: each has its own. Where the header is sound but for its signature, that is put back.
+    Else only where the records end is set: before the first that is not numbered after the one before it, which an earlier
+    use of the chunk left (see Left)."""
+    restored = CHUNK_MAGIC + chunk[8:]
+    if header_sound(restored):
+        return restored, "its header has lost its signature (ElfChnk) and is sound otherwise; its records are read"
+    end, newest, found = CHUNK_HEADER, -1, 0
+    for offset, size, number in _records(chunk, len(chunk), []):
+        if number <= newest:
+            break
+        end, newest, found = offset + size, number, found + 1
+    if not found:
+        return None
+    return (CHUNK_MAGIC + bytes(40) + struct.pack("<I", end) + bytes(CHUNK_HEADER - 52) + chunk[CHUNK_HEADER:],
+            f"no chunk header (ElfChnk): {found} whole record(s) found in it by their own headers, up to the first not "
+            f"numbered after the one before it; how many it held is not known")
 
 
 def header_sound(chunk: bytes) -> bool:
