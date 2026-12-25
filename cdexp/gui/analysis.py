@@ -912,8 +912,9 @@ class Analyses:
                 opts[key] = value
             if body.get("deleted", "include") not in ("include", "exclude", "only"):
                 raise ApiError(400, "deleted must be include, exclude or only", "bad_request")
+            work = [grep.WORK_MAX]                      # for them all
             for regex in regexes:                       # D-308: each checked alone, before anything is compiled
-                if why := grep.refused(regex, body.get("ignore_case") is True):
+                if why := grep.refused(regex, body.get("ignore_case") is True, as_bytes=True, work=work):
                     raise ApiError(400, f"regex {regex!r}: {why}", "bad_request")
             try:
                 grep.compile_search(texts, hexes, regexes, body.get("ignore_case") is True)

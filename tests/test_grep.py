@@ -164,9 +164,11 @@ def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
         assert analysis.Analyses._options("grep", {"regex": [good]}).regex == [good]
 
 
-SLOW = ["a*a*a*a*b", r"\w+\s*\w+\s*\w+$", "a*aa*b", "a?a?a?a?a?", ".*a.*b.*c.*d", "x*(?:a|x*)b"]
+SLOW = ["a*a*a*a*b", r"\w+\s*\w+\s*\w+$", "a*aa*b", "a?a?a?a?a?", ".*a.*b.*c.*d", "x*(?:a|x*)b", "(?:x*)?(?:x*)?(?:x*)?y",
+        "(?:x*y?){0,4}z", "x*(?=x*(?=x*y))", "x*(?!x*y)"]
 QUICK = [".*foo.*bar", r"\S+@\S+\.\S+", "[^,]*,[^,]*,[^,]*,[^,]*,[^,]*", r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}",
-         r"https?://[^\s]+", "password|passwd", "a?b?c?d?e?f?"]
+         r"https?://[^\s]+", "password|passwd", "a?b?c?d?e?f?", "(?:ab?){1,3}c", r"foo(?=\s*bar)",
+         r"(?:\d{1,3}\.){3}\d{1,3}"]
 
 
 @pytest.mark.parametrize("kind, key, whole", [
@@ -194,11 +196,21 @@ def test_a_pattern_with_either_case_is_checked_so():
     assert grep.refused("(?i)[a-z]*[A-F]*1")
 
 
+def test_a_pattern_run_over_bytes_is_checked_as_bytes():
+    """`grep` matches UTF-8 bytes: é is two of them, and the star is the second's."""
+    assert grep.refused("\u00e9*[\u00a9]*z", as_bytes=True) and not grep.refused("\u00e9*[\u00a9]*z")
+    assert grep.refused(r"\W*\u00e9*z", as_bytes=True) and not grep.refused(r"\W*\u00e9*z")        # ASCII's letters only
+
+
 def test_the_check_of_a_pattern_ends():
     """An exact repeat's body is walked twice: nested ones doubled the work at each level."""
     started = time.monotonic()
     assert "too many to follow" in grep.refused("(" * 40 + "a" + "{5})" * 40)
-    assert time.monotonic() - started < 5
+    wide = "[" + "".join(chr(0x4e00 + 3 * n) + "-" + chr(0x4e01 + 3 * n) for n in range(250)) + "]"
+    work = [grep.WORK_MAX]                                              # shared by the patterns of one request
+    assert not grep.refused(wide + "x", work=work) and work[0] < grep.WORK_MAX - 1000       # by what they take, not one each
+    assert "too many to follow" in [grep.refused(wide + "x", work=work) for _ in range(100)][-1]
+    assert time.monotonic() - started < 10
     assert not grep.refused("(" * 6 + "a" + "{5})" * 6)
 
 
