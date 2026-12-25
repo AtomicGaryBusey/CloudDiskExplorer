@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A case report's manifests (2026-12-25)
+
+- **Security:** `case report` hashed each manifest by its path and opened it again to read its rows, so a folder put there in between had its
+  own rows and copies certified by the first one's hash. The folder is held open and the manifest opened once; what is read as rows
+  is hashed itself, and where that is not what was recorded nothing of it is certified. Copies below the folder are read through
+  it, and not through a link.
+
 ### Patterns that take without end (2026-12-25)
 
 - **Security:** the GUI's API checks every regular expression it is given, before the job starts: `grep` of `text-logs`, `systemd-journal` and

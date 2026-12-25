@@ -20,9 +20,12 @@ given case needs is counsel's decision. The record says what was run, not why: t
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import hashlib
 import io
 import json
+import os
 import sys
 import unicodedata
 from collections import Counter
@@ -44,34 +47,95 @@ _IMAGE_KINDS = ((".e01", "ewf"), (".vhdx", "vhdx"), (".vhd", "vhdx"), (".avhdx",
 MAX_ROWS_LISTED = 100_000       # manifest rows listed one by one in a draft's data (every row is checked and counted)
 
 
-def _sha256(path: Path, first: int | None = None) -> str | None:
-    """A file's SHA-256, or of its `first` bytes; None if it cannot be read or is shorter."""
+def _sha256(fh, first: int | None = None) -> str | None:
+    """The SHA-256 of an open file from its start, or of its `first` bytes; None if it cannot be read or is shorter."""
     digest, left = bulkhash.sha256(), first
     try:
-        from .files import io_path
-
-        with open(io_path(path), "rb") as fh:          # a long path on Windows (files.io_path)
-            while block := fh.read(1 << 20 if left is None else min(left, 1 << 20)):
-                digest.update(block)
-                left = left if left is None else left - len(block)
+        fh.seek(0)
+        while block := fh.read(1 << 20 if left is None else min(left, 1 << 20)):
+            digest.update(block)
+            left = left if left is None else left - len(block)
     except OSError:
         return None
     return None if left else digest.hexdigest()
 
 
-def _digests(path: Path) -> tuple[str, str] | None:
-    """(SHA-256, SHA-384) of a file, read once; None if it cannot be read."""
-    sha256, sha384 = bulkhash.sha256(), bulkhash.sha384()
-    try:
+class _Manifest:
+    """A manifest as a draft checks it: its folder held open, and the manifest opened once. Everything a draft says of it is
+    read through that one open file, and the copies below its folder through the held folder. It was hashed by its path and
+    opened again to be read, so a folder put there in between had its own rows certified by the hash of the one before
+    (Codex's review of 0d344ab0, 2026-12-25).
+
+    `covered`, `digest`: how much of it a recorded export hashed, and to what (`cover`)."""
+
+    def __init__(self, path: Path):
+        from . import outdir
         from .files import io_path
 
-        with open(io_path(path), "rb") as fh:          # a long path on Windows (files.io_path)
-            for block in iter(lambda: fh.read(1 << 20), b""):
-                sha256.update(block)
-                sha384.update(block)
-    except OSError:
-        return None
-    return sha256.hexdigest(), sha384.hexdigest()
+        self.path, self.folder, self.fh = path, None, None
+        self.covered: int | None = None
+        self.digest: str | None = None
+        real = Path(io_path(path))
+        try:
+            # a link to the folder is followed once, here; from then on it is the folder that was opened
+            where = os.path.realpath(real.parent)
+            self.above = Path(os.path.abspath(path.parent))
+            try:
+                known = outdir.identity_of(where)
+                self.folder = outdir.OutputDir(where, (int(known["device"]), int(known["inode"])))
+                self.fh = self.folder.open_read([real.name])
+            except outdir.Unsupported:          # FAT on Windows: no folder can be held, and the open file still is one file
+                self.fh = open(real, "rb")
+        except OSError:
+            self.fh = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        if self.fh is not None:
+            self.fh.close()
+        if self.folder is not None:
+            self.folder.close()
+
+    def sha256(self, first: int | None = None) -> str | None:
+        return _sha256(self.fh, first) if self.fh is not None else None
+
+    def cover(self, exports: list[dict]) -> None:
+        """How much of the manifest there now some recorded export of `exports` hashed: the largest beginning of it that is
+        still what one recorded. Rows after it are in no recorded export, so a draft certifies none of them (the commit
+        security review, 2026-12-25). Nothing is set for one that only older records name, with no size."""
+        known = {found for export in exports if (found := _hashed(export))}
+        whole = {x["manifest_sha256"] for x in exports if x.get("manifest_sha256") and not _hashed(x)}
+        if not known:
+            return
+        if whole and (now := self.sha256()) in whole:
+            self.covered, self.digest = self.fh.seek(0, io.SEEK_END), now
+            return
+        self.covered, self.digest = next(((size, digest) for size, digest in sorted(known, reverse=True)
+                                          if self.sha256(size) == digest), (0, hashlib.sha256().hexdigest()))
+
+    def digests(self, copy: Path) -> tuple[str, str] | None:
+        """(SHA-256, SHA-384) of a copy, read once; None if it cannot be read. One below the manifest's folder is read from
+        the held folder, never through a link."""
+        from .files import io_path
+
+        sha256, sha384 = bulkhash.sha256(), bulkhash.sha384()
+        try:
+            below = None
+            if self.folder is not None:
+                with contextlib.suppress(ValueError):
+                    below = Path(os.path.abspath(copy)).relative_to(self.above).parts
+            fh = self.folder.open_read(below) if below else open(io_path(copy), "rb")
+            if fh is None:                              # nothing of that name is there
+                return None
+            with fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    sha256.update(block)
+                    sha384.update(block)
+        except (OSError, ValueError):
+            return None
+        return sha256.hexdigest(), sha384.hexdigest()
 
 
 def read_record(directory: Path) -> list[dict]:
@@ -158,34 +222,11 @@ def _hashed(export: dict) -> tuple[int, str] | None:
     return (size, digest) if digest and isinstance(size, int) and not isinstance(size, bool) and size >= 0 else None
 
 
-def _covered(exports: list[dict], record_dir: Path) -> dict[Path, int]:
-    """How much of each manifest there now some recorded export hashed: the largest beginning of it that is still what
-    one recorded. Rows after it are in no recorded export, so a draft certifies none of them (the commit security
-    review, 2026-12-25). A manifest that only older records name, with no size, is not in it."""
-    from .files import io_path
-
-    sizes: dict[Path, set] = {}
-    whole: dict[Path, set] = {}         # of older records, the hash alone
-    for export in exports:
-        path = _manifest_path(export, record_dir)
-        if known := _hashed(export):
-            sizes.setdefault(path, set()).add(known)
-        elif export.get("manifest_sha256"):
-            whole.setdefault(path, set()).add(export["manifest_sha256"])
-    out = {}
-    for path, known in sizes.items():
-        if path in whole and _sha256(path) in whole[path]:
-            out[path] = io_path(path).stat().st_size
-        else:
-            out[path] = next((size for size, digest in sorted(known, reverse=True) if _sha256(path, size) == digest), 0)
-    return out
-
-
 class _First(io.RawIOBase):
-    """The first `size` bytes of an open file."""
+    """The next `size` bytes of an open file, and the hash of what was given of them."""
 
     def __init__(self, fh, size: int):
-        self.fh, self.left = fh, size
+        self.fh, self.left, self.digest = fh, size, bulkhash.sha256()
 
     def readable(self) -> bool:
         return True
@@ -193,25 +234,32 @@ class _First(io.RawIOBase):
     def readinto(self, buffer) -> int:
         data = self.fh.read(min(len(buffer), self.left))
         buffer[:len(data)] = data
+        self.digest.update(data)
         self.left -= len(data)
         return len(data)
 
 
-def _text(fh, size: int) -> io.TextIOWrapper:
-    """The next `size` bytes of an open file, as a manifest's text; closing it leaves the file open."""
-    return io.TextIOWrapper(io.BufferedReader(_First(fh, size)), encoding="utf-8", newline="")
+def _text(part: _First) -> io.TextIOWrapper:
+    """Part of an open file as a manifest's text; closing it leaves the file open."""
+    return io.TextIOWrapper(io.BufferedReader(part), encoding="utf-8", newline="")
 
 
-def _check_export(export: dict, record_dir: Path, covered: int | None = None) -> dict:
+def _check_export(export: dict, record_dir: Path) -> dict:
+    """An export checked by itself: see _checked."""
+    with _Manifest(_manifest_path(export, record_dir)) as held:
+        return _checked(export, held)
+
+
+def _checked(export: dict, held: _Manifest) -> dict:
     """An export's manifest checked now: its SHA-256 against the recorded one, and each copied file against its row.
-    `covered` (_covered): the bytes of it that recorded exports hashed; the rows after them are counted only."""
-    manifest = _manifest_path(export, record_dir)
+    `held.covered`: the bytes of it that recorded exports hashed; the rows after them are counted only."""
+    manifest, covered = held.path, held.covered
     out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
            "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
            "rows": [], "rows_total": 0, "rows_unlisted": 0, "copies_checked": 0, "copies_matching": 0,
            "copies_missing": 0, "copies_differing": 0, "copies_sha384_checked": 0, "rows_unrecorded": 0, "not_exported": 0, "not_whole": 0,
            "not_known_whole": 0, "complete": False, "problem": None}
-    current = _sha256(manifest)
+    current = held.sha256()
     out["current_sha256"] = current
     if current is None:
         out["problem"] = "the manifest is not found or not readable now"
@@ -229,7 +277,7 @@ def _check_export(export: dict, record_dir: Path, covered: int | None = None) ->
         out["untied"] = True
         out["problem"] = "the manifest could not be hashed when the export ended, so nothing shows it is the one there now"
         return out
-    if not out["manifest_unchanged"] and known is not None and _sha256(manifest, known[0]) != known[1]:
+    if not out["manifest_unchanged"] and known is not None and held.sha256(known[0]) != known[1]:
         out["untied"] = True
         out["problem"] = ("the manifest there now does not begin with the one recorded: it is another file, or was edited"
                           + (". The folder's path had already come to name another folder when the export ended: the "
@@ -238,23 +286,25 @@ def _check_export(export: dict, record_dir: Path, covered: int | None = None) ->
     # Every row is checked and counted, however many (the post-quantum evidence review, 2026-12-11: the first 100,000
     # were, the rest silently not, while the draft said every copy was hashed again); past MAX_ROWS_LISTED rows are
     # counted, not listed one by one. A manifest that stops reading part way leaves the export incomplete, and says.
+    before, out["rows"] = dict(out), []
     try:
-        from .files import io_path
-
-        # through io_path as its hash is read: on Windows a manifest past MAX_PATH was hashed and then not read
-        # (the engineering review's D-211)
-        with open(io_path(manifest), "rb") as raw:
-            size = raw.seek(0, io.SEEK_END) if covered is None else covered
-            raw.seek(0)
-            with _text(raw, size) as recorded:
-                for row in csv.DictReader(recorded):
-                    out["rows_total"] += 1
-                    _check_row(row, manifest, out)
-            if covered is not None:
-                end = raw.seek(0, io.SEEK_END)
-                raw.seek(covered)
-                with _text(raw, max(0, end - covered)) as rest:
-                    out["rows_unrecorded"] = sum(1 for _ in csv.reader(rest))
+        raw = held.fh
+        end = raw.seek(0, io.SEEK_END)
+        raw.seek(0)
+        part = _First(raw, end if covered is None else covered)
+        with _text(part) as recorded:
+            for row in csv.DictReader(recorded):
+                out["rows_total"] += 1
+                _check_row(row, held, out)
+        # The rows are certified as those hashed, so what was read as rows is hashed itself: one open file can be written
+        # to between two readings of it
+        if part.left or part.digest.hexdigest() != (current if covered is None else held.digest):
+            return dict(before, untied=True, manifest_unchanged=False,
+                        problem="the manifest changed while it was checked, so its rows are not shown to be those recorded")
+        if covered is not None:
+            raw.seek(covered)
+            with _text(_First(raw, max(0, end - covered))) as rest:
+                out["rows_unrecorded"] = sum(1 for _ in csv.reader(rest))
     except (OSError, ValueError, csv.Error) as exc:
         out["problem"] = f"the manifest stopped reading after {out['rows_total']} row(s): {exc}"
         return out
@@ -275,7 +325,7 @@ def _rehash_sentence(exports: list) -> str:
             f"export(s) could not be checked in full, and their copies are not certified by this draft.")
 
 
-def _check_row(row: dict, manifest: Path, out: dict) -> None:
+def _check_row(row: dict, held: _Manifest, out: dict) -> None:
     """One manifest row: its copy re-hashed and counted; listed while under MAX_ROWS_LISTED. A row whose copy is not
     the whole file is listed past that too, for as many again: it is never one of those only counted."""
     from . import files
@@ -299,9 +349,9 @@ def _check_row(row: dict, manifest: Path, out: dict) -> None:
     from .ops import uncell
 
     # the output as the export wrote it: the manifest's formula guard put a ' before a name starting with - = + @
-    where = (_copy_path(uncell(row["output"]), manifest.parent, HELD_OUTPUT in (row.get("notes") or ""))
+    where = (_copy_path(uncell(row["output"]), held.path.parent, HELD_OUTPUT in (row.get("notes") or ""))
              if row.get("output") else None)
-    found = _digests(where) if where is not None else None
+    found = held.digests(where) if where is not None else None
     # A manifest with the sha384 column (from 2026-12-11) has one in every copied row: the copy is checked by both,
     # equal by each or it differs, and a blank one there is an edited row, so it differs too (the Codex lead's
     # question, 2026-12-11). A manifest without the column (an older build's) is checked by SHA-256 as before.
@@ -320,7 +370,7 @@ def _check_row(row: dict, manifest: Path, out: dict) -> None:
             "copy": state, "not_whole": partial or None, "not_known_whole": not_known or None})
 
 
-_STATES = {"matches": "matches its manifest row", "differs": "DIFFERS from its manifest row", "missing": "not found"}
+_STATES = {"matches": "matches its manifest row", "differs": "DIFFERS from its manifest row", "missing": "not found (a link is not followed)"}
 
 
 def _copy_now(row: dict) -> str:
@@ -417,11 +467,21 @@ def draft(directory: Path) -> dict:
     actions = {e.get("start_seq"): e.get("action") for e in entries if e.get("event") == "gui" and e.get("job")}
     listed = [(e, x) for e in entries if e.get("event") in ("command", "gui", "gui job ended")
               for x in (e.get("exports") if isinstance(e.get("exports"), list) else []) if isinstance(x, dict)]
-    hashed = _covered([x for _, x in listed], directory)
-    exports = [dict(_check_export(x, directory, hashed.get(_manifest_path(x, directory))), command=e.get("command") or e.get("action")
+    into: dict[Path, list[int]] = {}
+    for n, (_, x) in enumerate(listed):
+        into.setdefault(_manifest_path(x, directory), []).append(n)
+    checks: dict[int, dict] = {}
+    hashed = set()                      # manifests of which a recorded export hashed a part whose size it gives
+    for path, here in into.items():     # one folder is held at a time, for every export into it
+        with _Manifest(path) as held:
+            held.cover([listed[n][1] for n in here])
+            if held.covered is not None:
+                hashed.add(path)
+            checks.update((n, _checked(listed[n][1], held)) for n in here)
+    exports = [dict(checks[n], command=e.get("command") or e.get("action")
                     or f"GUI {actions.get(e.get('start_seq')) or e.get('kind')}", at=e.get("ended") or e.get("at"),
                     build=e.get("build"))
-               for e, x in listed]
+               for n, (e, _) in enumerate(listed)]
     # Rows put in before a recorded export are in what it hashed: told by how many rows the exports here say they added
     added = Counter()
     for (_, x), checked in zip(listed, exports):

@@ -211,6 +211,101 @@ def test_the_rows_of_every_recorded_export_into_a_folder_are_checked(server, env
         data["copies"]["unaccounted"] == 0
 
 
+def _recorded(folder, data=b"source-A"):
+    """(an export's record, its manifest, the bytes of one that is as long and true of other contents)."""
+    folder.mkdir()
+
+    def manifest(contents):
+        return ("source,volume,path,size,sha256,sha384,output,notes\n"
+                f"web01,0,/copy.bin,{len(contents)},{hashlib.sha256(contents).hexdigest()},"
+                f"{hashlib.sha384(contents).hexdigest()},copy.bin,\n").encode()
+    (folder / "copy.bin").write_bytes(data)
+    path = folder / "cdexp-manifest.csv"
+    path.write_bytes(manifest(data))
+    return case.manifest_summary(path, 1), path, manifest(b"plantedB")
+
+
+def _after_the_first_hash(monkeypatch, does):
+    real, done = casereport._sha256, []
+
+    def hashed(*args, **kwargs):
+        found = real(*args, **kwargs)
+        if not done:
+            done.append(does())
+        return found
+    monkeypatch.setattr(casereport, "_sha256", hashed)
+    return done
+
+
+@swaps
+def test_a_folder_put_there_while_the_report_is_made_is_not_the_one_certified(tmp_path, monkeypatch):
+    """The manifest was hashed by its path and opened again to be read (Codex's review of 0d344ab0, 2026-12-25)."""
+    record, path, other = _recorded(tmp_path / "out")
+
+    def swap():
+        path.parent.rename(tmp_path / "moved")
+        path.parent.mkdir()
+        path.write_bytes(other)
+        (path.parent / "copy.bin").write_bytes(b"plantedB")
+        return True
+    done = _after_the_first_hash(monkeypatch, swap)
+    checked = casereport._check_export(record, tmp_path)
+    assert done and checked["complete"] and checked["rows"][0]["sha256"] == hashlib.sha256(b"source-A").hexdigest()
+    assert (checked["copies_checked"], checked["copies_matching"]) == (1, 1)        # the held folder's own
+    again = casereport._check_export(record, tmp_path)                              # and from then on, not this one
+    assert again["untied"] and not again["rows"] and not again["copies_checked"]
+
+
+def test_a_manifest_written_over_while_the_report_is_made_certifies_nothing(tmp_path, monkeypatch):
+    """In place, so that the open file is the same one."""
+    record, path, other = _recorded(tmp_path / "out")
+
+    def edit():
+        with open(path, "r+b") as fh:
+            fh.write(other)
+        (path.parent / "copy.bin").write_bytes(b"plantedB")
+        return True
+    done = _after_the_first_hash(monkeypatch, edit)
+    checked = casereport._check_export(record, tmp_path)
+    assert done and checked["untied"] and not checked["complete"] and not checked["manifest_unchanged"]
+    assert "changed while it was checked" in checked["problem"]
+    assert not checked["rows"] and not checked["copies_checked"] and not checked["rows_total"]
+
+
+def test_a_draft_reads_each_manifest_through_one_open_file(tmp_path, monkeypatch):
+    """Its coverage, the hash of each export in it, and its rows; rows edited after that make no copy certified."""
+    record, path, _ = _recorded(tmp_path / "out")
+    made, real = [], casereport._Manifest
+
+    class Counted(real):
+        def __init__(self, path):
+            made.append(path)
+            super().__init__(path)
+    monkeypatch.setattr(casereport, "_Manifest", Counted)
+    directory = tmp_path / "case"
+    directory.mkdir()
+    for n in range(3):
+        case.append(directory, {"event": "command", "command": "cp", "exports": [record], "at": f"2026-12-25T00:00:0{n}Z"})
+    data = casereport.draft(directory)
+    assert made == [path] and [x["copies_matching"] for x in data["exports"]] == [1, 1, 1]
+
+
+def test_a_copy_is_read_below_the_held_folder_and_never_through_a_link(tmp_path):
+    record, path, _ = _recorded(tmp_path / "out")
+    copy = path.parent / "copy.bin"
+    linked = tmp_path / "link"
+    try:
+        linked.symlink_to(path.parent, target_is_directory=True)
+    except OSError:
+        pytest.skip("links cannot be made here")
+    # the folder named through a link is that folder: an output folder can be a link to another drive
+    assert casereport._check_export(dict(record, manifest=str(linked / path.name)), tmp_path)["copies_matching"] == 1
+    copy.rename(tmp_path / "elsewhere.bin")
+    copy.symlink_to(tmp_path / "elsewhere.bin")
+    checked = casereport._check_export(record, tmp_path)
+    assert (checked["copies_missing"], checked["copies_matching"]) == (1, 0)
+
+
 def test_rows_put_in_before_a_recorded_export_are_said(server, env, disk):  # noqa: F811
     label, rows = disk
     out = env / "out"
@@ -254,9 +349,10 @@ def test_a_manifest_that_could_not_be_hashed_ties_no_file_to_its_export(server, 
     def unread(self, parts):
         raise PermissionError(13, "in use")
 
-    monkeypatch.setattr(outdir.OutputDir, "open_read", unread)
-    monkeypatch.setattr(outdir.OutputDir, "head", lambda self, parts, limit=0: None)     # its header is read for appending
-    _export(server, label, rows, out)
+    with monkeypatch.context() as patch:        # the report, which reads through a held folder too, can read it again
+        patch.setattr(outdir.OutputDir, "open_read", unread)
+        patch.setattr(outdir.OutputDir, "head", lambda self, parts, limit=0: None)     # its header is read for appending
+        _export(server, label, rows, out)
     recorded, = _ended(env / "case", "export")["exports"]
     assert recorded["manifest_sha256"] is None and recorded["manifest_size"] is None and recorded["rows_added"] == 2
     data = casereport.draft(env / "case")
