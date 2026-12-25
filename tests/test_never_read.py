@@ -988,6 +988,38 @@ def test_a_second_file_in_a_kept_block_of_an_inner_image_has_the_same_said(tmp_p
     disk.close()
 
 
+@pytest.mark.parametrize("over", ["disk", "stream"])
+def test_a_file_looked_at_leaves_nothing_that_holds_itself(tmp_path, recorded, close_opened, over):
+    """An image dropped without close() was kept, and its file open, until the garbage collector ran: on Windows such a
+    file cannot be deleted (found there, 2026-12-24)."""
+    import gc
+    import weakref
+
+    from dissect.util.stream import RangeStream
+
+    (tmp_path / "outer.img").write_bytes(bytes(1 << 16))
+    recorded.lost["outer.img"] = range(3)
+
+    def looked_at():
+        disk = Recorded(str(tmp_path / "outer.img"))
+        fh = disk if over == "disk" else RangeStream(disk, 0, 1 << 16)
+        volume, said = SimpleNamespace(fh=fh, fs=None), []
+        for _ in range(2):
+            fh.seek(100)
+            said.append(_looked(disk, volume, lambda: fh.read(10)).bytes)
+        disk.close()            # (only so that no warning says it was not: what is asked is whether it is let go)
+        return said, weakref.ref(disk), weakref.ref(fh)
+
+    gc.collect()
+    gc.disable()
+    try:
+        said, disk, fh = looked_at()
+        close_opened.clear()        # (conftest's list of what a test opened holds the disk too)
+        assert said[0] == said[1] >= 10 and disk() is None and fh() is None
+    finally:
+        gc.enable()
+
+
 def test_an_aff4s_kept_index_tells_of_its_lost_sectors(tmp_path, recorded):
     data, opened = _kept_by("aff4", tmp_path)
     (tmp_path / "outer.img").write_bytes(data)
