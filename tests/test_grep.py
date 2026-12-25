@@ -166,9 +166,11 @@ def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
 
 SLOW = ["a*a*a*a*b", r"\w+\s*\w+\s*\w+$", "a*aa*b", "a?a?a?a?a?", ".*a.*b.*c.*d", "x*(?:a|x*)b", "(?:x*)?(?:x*)?(?:x*)?y",
         "(?:x*y?){0,4}z", "x*(?=x*(?=x*y))", "x*(?!x*y)",
-        "(?:a|aa)" * 30 + "z", "(?:ab|[ab]b)" * 30 + "z", "(?:(?:a|aa){1,4}){4}z", r"(?a)\W*\u00e9*z"]
+        "(?:a|aa)" * 30 + "z", "(?:ab|[ab]b)" * 30 + "z", "(?:(?:a|aa){1,4}){4}z", "((((((((\\b){5}){5}){5}){5}){5}){5}){5}){5}x",
+        "[ab]{0,4}ab" * 12, "(?:(?:b?ab){0,4}){0,4}" * 5, "(?:ab|ab)" * 30, "[ab]*a{1,3}ba" * 12, r"(?a)\W*\u00e9*z"]
 QUICK = [".*foo.*bar", r"\S+@\S+\.\S+", "[^,]*,[^,]*,[^,]*,[^,]*,[^,]*", r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}",
-         r"https?://[^\s]+", "password|passwd", "(?:GET|POST|PUT) /(?:api|app)/", "a?b?c?d?e?f?", "(?:ab?){1,3}c", r"foo(?=\s*bar)",
+         r"https?://[^\s]+", "password|passwd", "(?:GET|POST|PUT) /(?:api|app)/",
+         "^(.*(server|email|user|name|from|reply|organ|login|signature).*)$", "a?b?c?d?e?f?", "(?:ab?){1,3}c", r"foo(?=\s*bar)",
          r"(?:\d{1,3}\.){3}\d{1,3}"]
 
 
@@ -218,6 +220,8 @@ def test_the_check_of_a_pattern_ends():
     started = time.monotonic()
     assert "too many to follow" in grep.refused("(" * 40 + "a" + "{5})" * 40)
     wide = "[" + "".join(chr(0x4e00 + 3 * n) + "-" + chr(0x4e01 + 3 * n) for n in range(250)) + "]"
+    assert "nested too deep" in grep.refused("(" * 2000 + "a" + ")" * 2000)
+    assert "too many times" in grep.refused("a{99999999999999999999}")
     work = [grep.WORK_MAX]                                              # shared by the patterns of one request
     assert not grep.refused(wide + "x", work=work) and work[0] < grep.WORK_MAX - 1000       # by what they take, not one each
     assert "too many to follow" in [grep.refused(wide + "x", work=work) for _ in range(100)][-1]

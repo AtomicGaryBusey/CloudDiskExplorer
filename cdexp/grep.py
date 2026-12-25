@@ -71,6 +71,8 @@ SLOW = ("repeats that can take the same characters, one after another ({why}), w
         "them into one, or put between them a character that the first cannot take ([^,]*, for .*,)")
 RUNS_MAX = 1        # open repeats in a row that one repeated character can feed
 SMALL_MAX = 4       # short ones (a?, a{1,3}) so
+SMALLS_MAX = 8      # short ones that share a character, with others of theirs between ([ab]{0,4}ab, over and over)
+TURNS_MAX = 12      # parts that can vary inside short repeats, each as often as those repeat it: (?:(?:b?ab){0,4}){0,4} has 36
 OPEN_MAX = 3        # open repeats that share a character, with others of theirs between (.*foo.*bar)
 PATHS_MAX = 400
 WORK_MAX = 100_000  # what the check itself may take: an exact repeat's body is walked twice, so nested ones double it
@@ -169,41 +171,37 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
         kept[id(items)] = found
         return found
 
-    def shared(branches: list) -> frozenset:
-        """What two branches of an alternation can both take, or one where another takes nothing: the ways through it that the
-        same text has, so a?, written (?:|a), is one (the parser puts what branches begin with in front of them)."""
-        spend(len(branches) * unit)
-        seen: frozenset = frozenset()
-        twice: frozenset = frozenset()
-        if any(parser.SubPattern(parsed.state, list(b)).getwidth()[0] == 0 for b in branches):
-            return frozenset().union(*map(taken, branches))
-        for b in branches:
-            now = first(b)
-            twice |= seen & now
-            seen |= now
-        return frozenset().union(*map(taken, branches)) if twice else twice
-
-    def first(items: object) -> frozenset:
-        """What the first character of items can be."""
-        found: frozenset = frozenset()
+    def lead(items: object) -> tuple[list[frozenset], bool]:
+        """What items take at each place from their start on, up to the first part whose length is not fixed, and whether
+        that is all of them."""
+        places: list[frozenset] = []
         for op, av in items:
             name = str(op)
             spend(unit)
-            if name in NO_WIDTH:
-                continue
-            if name == "BRANCH":
-                found = found.union(*map(first, av[1]))
-            elif name == "SUBPATTERN":
-                found |= first(av[-1])
-            elif name == "ATOMIC_GROUP":
-                found |= first(av)
-            elif name in REPEATS:
-                found |= first(av[2])
-            else:
-                found |= one(name, av)
-            if parser.SubPattern(parsed.state, [(op, av)]).getwidth()[0]:
-                break
-        return found
+            if name in ("SUBPATTERN", "ATOMIC_GROUP"):
+                inside, whole = lead(av[-1] if name == "SUBPATTERN" else av)
+                places += inside
+                if not whole:
+                    return places, False
+            elif name in REPEATS or name == "BRANCH":
+                return places, False
+            elif name not in NO_WIDTH:
+                places.append(one(name, av))
+        return places, True
+
+    def shared(branches: list) -> frozenset:
+        """All that an alternation takes, where two of its branches can take the same text, or one the start of what another
+        does: more ways than one through it. Two are told apart at a place where they take no character in common
+        (server|signature)."""
+        if sum(b.getwidth()[1] == 0 for b in branches) > 1:  # (ab|ab): the parser puts what they begin with before them
+            raise _Slow("two alternatives that are the same")
+        leads = [lead(b)[0] for b in branches]
+        for n, a in enumerate(leads):
+            for b in leads[:n]:
+                spend(unit)
+                if all(x & y for x, y in zip(a, b)):
+                    return frozenset().union(*map(taken, branches))
+        return frozenset()
 
     def varies(items: object) -> bool:
         """Whether the same text can be taken by items in more ways than one."""
@@ -216,15 +214,34 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
                 return True
         return False
 
+    def turns(items: object, times: int) -> int:
+        """How many turns of repeats have a part that can vary: what is taken by one can be taken by the next."""
+        found = 0
+        for op, av in items:
+            name = str(op)
+            spend(1)
+            if name in REPEATS:
+                varied = times if times > 1 and av[0] != av[1] else 0
+                found += varied + turns(av[2], times * max(1, min(av[1], TURNS_MAX + 1)))
+            elif name == "BRANCH":
+                found += (times if times > 1 and shared(av[1]) else 0) + sum(turns(b, times) for b in av[1])
+            elif name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT"):
+                found += turns(av[-1], times)
+            elif name == "ATOMIC_GROUP":
+                found += turns(av, times)
+        return found
+
     def repeat(paths: set, low: int, chars: frozenset, small: bool) -> set:
         new = {(True, chars, int(not small), int(small)), (False, chars, int(not small), int(small))}
         for row, run, opened, short in paths:
             if run & chars:
                 new.add((row, run & chars, opened + (not small), short + small))
+                if not row:
+                    new.add((row, run, opened, short))  # past it, as past a character of its own
         for row, _, opened, short in new:
             if row and opened > RUNS_MAX or not row and opened > OPEN_MAX:
                 raise _Slow("open ones")
-            if row and short > SMALL_MAX:
+            if short > (SMALL_MAX if row else SMALLS_MAX):
                 raise _Slow("many short ones")
         return new | paths if low == 0 else new
 
@@ -241,9 +258,12 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
             elif name == "BRANCH":
                 ends = set().union(*(walk(b, paths) for b in av[1]))
                 chars = shared(av[1])
-                paths = ends | repeat(paths, 0, chars, True) if chars else ends
+                # (an open repeat before it goes on through its branches, in ends, and not past them)
+                paths = ends | repeat({p for p in paths if not p[2]}, 1, chars, True) if chars else ends
             elif name in REPEATS:
                 low, high, body = av
+                if low > 1 and body.getwidth()[0] == 0:     # each turn can take nothing, and one in another multiplies them
+                    raise _Slow("turns that can take nothing")
                 if high <= REPEAT_SMALL and varies(body):
                     # a few times over, a body that has repeats of its own: each time is followed
                     ends, here = set(paths) if low == 0 else set(), paths
@@ -252,8 +272,7 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
                         ends |= here if n >= low else set()
                     paths = ends
                 elif low != high:
-                    paths = repeat(paths, low, taken(body), high <= REPEAT_SMALL)
-                    walk(body, set())
+                    paths = repeat(paths, low, taken(body), high <= REPEAT_SMALL)     # (its body has no way to vary)
                 else:  # so many times exactly: twice shows what stands beside itself
                     for _ in range(min(low, 2 if high > REPEAT_SMALL else high)):
                         paths = walk(body, paths)
@@ -266,6 +285,8 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
         return paths
 
     try:
+        if turns(parsed, 1) > TURNS_MAX:
+            raise _Slow("many turns that can vary")
         walk(parsed, set())
     except _Slow as why:
         return str(why)
@@ -297,6 +318,8 @@ def refused(pattern: str, any_case: bool = False, as_bytes: bool = False, work: 
         why = regex_slow(pattern, any_case, as_bytes, work)
     except RecursionError:
         return "its groups are nested too deep"
+    except OverflowError:
+        return "a repeat in it is of too many times"
     return SLOW.format(why=why) if why else ""
 
 
