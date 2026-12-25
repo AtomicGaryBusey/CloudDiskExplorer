@@ -435,8 +435,9 @@ def ext_deleted(session, report, result):
             #                                         volume cut off, the last file may never have reached the disk
             mine = [r for r in rows if r["inode"] == gone["ino"] and r["generation"] == gone["generation"]]
         else:                               # a symbolic link, a special file
-            mine = [r for r in same_file(rows, gone) if gone.get("btime") is not None or
-                    (r["earlier_file"] is not None) == (last[gone["ino"]] is not gone)]
+            known = {g["generation"] for g in result["deleted"] if g["ino"] == gone["ino"] and g.get("generation") is not None}
+            mine = [r for r in same_file(rows, gone) if r["generation"] not in known and (gone.get("btime") is not None or
+                    (r["earlier_file"] is not None) == (last[gone["ino"]] is not gone))]
             if gone.get("btime") is None and (last[gone["ino"]] is not gone or not kept and any(
                     r["deleted"] and abs(ns_of(r["deleted"]) - gone["when"]) > 2 * SECOND for r in mine)):
                 mine = []                   # no creation time: an earlier file's rows cannot be told apart
