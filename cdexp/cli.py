@@ -3286,6 +3286,8 @@ def cmd_stat(args):
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
         if held:
             fields.append(("held now by", held))
+    if second := files.second_fat_said(session.volume, row):    # (a file's chain was followed for its type, above)
+        fields.append(("note", second))
     if _ntfs_extra(row).get("recovery_note"):     # what a deleted entry was read from; what is odd in a live one
         fields.append(("recovered" if row["deleted"] else "note", _ntfs_extra(row)["recovery_note"]))
     for earlier in _ntfs_extra(row).get("attribute_history") or ():  # JFFS2: attributes since removed or replaced
@@ -4877,7 +4879,8 @@ def _bookmark_item(args) -> dict:
         from . import files
 
         sha256 = case.sha256_of(files.open_entry(session.volume, row)[0])
-        doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256")
+        doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256") or \
+            files.second_fat_said(session.volume, row)
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
 

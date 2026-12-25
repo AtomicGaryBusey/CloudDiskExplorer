@@ -31,6 +31,12 @@
 - **Added:** where a folder or a chain could not be read to its end, clusters and folders that nothing reaches are given as a
   `note`, not as lost: they may belong to what was not read. The coverage says `not known` with the reason, not a number.
 
+### A file read through the second FAT says so everywhere (2026-12-24)
+
+- **Added:** `stat`, `hashset`'s `note`, a bookmark's hash, and the GUI's details and viewer say that a file's cluster chain was read
+  from the second FAT, as `cat` and an export's `notes` did. `stat` and the details say it of a folder too (feature
+  `second-fat-entry-note`).
+
 ### CSV output that ended with an error (2026-12-24)
 
 - **Fixed:** `pcap --format csv` ended with an error at the first name or HTTP row, and `persistence --format csv` at the first

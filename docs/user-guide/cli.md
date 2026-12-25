@@ -1231,7 +1231,9 @@ A damaged part of a FAT or exFAT volume costs what lies in it, and the build say
   by the copy that starts at its sector 12 when that copy's checksum is right. The volume's description says so. FAT12 and
   FAT16 keep no copy.
 - **FAT.** Where a sector of the first FAT cannot be read, or an entry in it leads nowhere, the second FAT's entry is
-  used. The build counts these. This is not done on FAT32 when mirroring is off. exFAT has one FAT.
+  used. The build counts these. This is not done on FAT32 when mirroring is off. exFAT has one FAT. For a file or folder
+  whose own chain needed the second FAT, `stat` says so, and for a file so do `cat`, an export's `notes`, `hashset`'s `note`,
+  a bookmark's hash and the GUI's viewer.
 - **Folders.** What is in the damaged part is lost and the rest is listed, also after a sector of zeros, where Windows stops.
   A folder whose cluster chain breaks is listed up to the break. `ls` and the build's warning give the reason, with "in
   part".

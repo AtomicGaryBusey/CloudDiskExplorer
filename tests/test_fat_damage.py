@@ -3,6 +3,7 @@ file systems keep are read, a folder loses only what lies in the damage, and wha
 
 import gzip
 import io
+import json
 import struct
 from types import SimpleNamespace
 
@@ -151,7 +152,8 @@ def test_a_file_read_through_the_second_fat_says_so(tmp_path, how):
         assert volume.fs.fat.link(300) >= 0x0FFFFFF8            # looked up for another reason: still not this file's need
         assert files.second_fat(volume, rows["/BIG/F61"]) == found, sector
         assert ("1 of the 1 links of this file's cluster chain" in got["notes"]) == bool(found) and not got["not_whole"]
-        assert files.second_fat(volume, rows["/BIG/F13"]) is None and files.second_fat(volume, rows["/BIG"]) is None
+        assert files.second_fat(volume, rows["/BIG/F13"]) is None
+        assert files.second_fat(volume, rows["/BIG"]) == ((4, 4) if sector == 0 else None)   # its own chain: 100 to 106
 
 
 def test_the_entry_of_a_fat12_cluster_can_lie_in_two_sectors():
@@ -650,3 +652,33 @@ def test_no_more_of_a_long_chain_is_read_than_the_length_needs():
     findings, _ = exfatcheck.check(volume.fh)
     assert any("goes on past the" in f["detail"] and f["path"] == "(up-case table)" for f in _of(findings, "chain"))
     assert not read
+
+
+def test_stat_hashes_and_the_details_say_the_second_fat_was_read(server, env, tmp_path, capsys):  # noqa: F811
+    """F61's chain needs the FAT's sector 1, the folder BIG's its sector 0; F13 has no clusters."""
+    said = {}
+    for sector in (0, 1):
+        data = _fat32()
+        data[FAT1 + sector * 512:FAT1 + (sector + 1) * 512] = bytes(512)
+        image = env / f"damaged{sector}.img"
+        image.write_bytes(data)
+        for path in ("/BIG", "/BIG/F61", "/BIG/F13"):
+            cli.main(["stat", str(image), path])
+            said[sector, path] = "second FAT" in capsys.readouterr().out
+        name = f"t{sector}"
+        server.json("POST", "/api/disks", {"name": name, "url": str(image)}, expect=201)
+        label = next(v["label"] for v in server.json("GET", f"/api/disks/{name}")["volumes"] if v["fs_type"] == "fat")
+        job = server.json("POST", vol_url(name, label, "index"), {}, expect=202)["job"]
+        assert job is None or server.wait_job(job["id"])["status"] == "done"
+        for path in ("/BIG", "/BIG/F61", "/BIG/F13"):
+            note = server.json("GET", vol_url(name, label, "entry", path=path)).get("entry_note") or ""
+            assert ("second FAT" in note) == said[sector, path], (sector, path)
+            assert not note or ("which entries are the folder's" in note) == (path == "/BIG")
+    assert [where for where, found in said.items() if found] == [(0, "/BIG"), (1, "/BIG/F61")]
+    known = tmp_path / "set.txt"
+    known.write_text("d41d8cd98f00b204e9800998ecf8427e\n", encoding="utf-8")
+    capsys.readouterr()
+    cli.main(["hashset", str(env / "damaged1.img"), "--known-good", str(known), "--show", "all", "--format", "json"])
+    notes = {r["path"]: r["note"] for r in map(json.loads, capsys.readouterr().out.splitlines())}
+    assert "1 of the 1 links of this file's cluster chain" in notes["/BIG/F61"]
+    assert not any("second FAT" in (note or "") for path, note in notes.items() if path != "/BIG/F61")
