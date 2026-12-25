@@ -186,6 +186,7 @@ Commit `de977f96b2e5fdb56aac973c635d96cb4877a9df`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,302 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 926 of 926 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 55 min |
 | Windows 11 x64, Azure VM (25H2, build 26200.10251, a standard user) | 1 | `tools/ci.py run`, 5 jobs | 8,347 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 926 of 926 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 139 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 8,356 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 926 of 926 | 3.11 to 3.14: 192 passed each; locked and unpinned installs passed | 56 min |
+| Windows 11 ARM64 (Python 3.13.17) | 2 | `tools/ci.py run` | 8,350 passed, 125 skipped, 0 failed | 15 reports, all met or partly met | 926 of 926 | 3.11 to 3.14: 191 passed each; locked and unpinned installs passed | 125 min |
 
 Not verified: the cloud commands were not run against live accounts for this build. The six cases of `mft-search` on a volume that
 `mkntfs` formatted again were skipped on macOS and Windows, which have no `mkntfs`; all six passed on Linux ARM64 (ntfs-3g 2022.10.3).
@@ -195,7 +196,8 @@ The MCP server's build for it is `9f15b3e4` (`mcp-stable-20261225`, tag object `
 
 Deployed on macOS and Windows x64 (2026-12-25): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both builds, clean.
 Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok; the MCP suite there 10,583 passed, 83 skipped, 0 failed): both
-tags verified, and an export check's two files verified.
+tags verified, and an export check's two files verified. And on Windows 11 ARM64 (`doctor` 21 ok, 2 missing, 0 warnings, 3 not on this
+platform; the MCP suite there 10,598 passed, 68 skipped, 0 failed): both tags verified, and an export verified. All four machines have it.
 
 ### stable-20261224d: 46a4f212 (named 2026-12-24, tag object `911b47f4`)
 
