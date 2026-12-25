@@ -172,9 +172,10 @@ def test_an_index_job_says_whether_indexing_again_can_help(server, env, fat_imag
     assert job["incomplete"] is True and job["unreadable_dirs"] == 1 and "source_failures" not in job
     assert job.get("unanswered_dirs") == (0 if known else None) and ("unanswered_dirs" in job) == known
     assert ("would not bring them back" in job["message"]) == known
+    assert "with gaps: 1 directory could not be read (e.g. " in job["message"] and "what it holds is" in job["message"]
     assert ("to try them again" in job["message"]) == (not known)
     meta, = [v for v in server.json("GET", "/api/disks/t")["volumes"] if v["label"] == label]
-    assert any("could not be read" in p for p in meta["problems"])
+    assert any(p.startswith("1 directory could not be read, so what it holds") for p in meta["problems"])
     assert any("index the volume again" in p for p in meta["problems"]) == (not known)
 
 
@@ -191,10 +192,10 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
         cli.main(["ls", str(fat_image), "/Windows/System32"])
     assert ended.value.code == 3
     err = capsys.readouterr().err
-    assert "1 directories could not be read" in err and "this directory could not be read" in err
+    assert "1 directory could not be read, so what it holds is" in err and "this directory could not be read" in err
     with pytest.raises(SystemExit, match="could not be read when the index was built"):
         cli.main(["ls", str(fat_image), "/Windows/System32/hello.txt"])
-    capsys.readouterr()
+    assert "1 directory could not be read when this index was built, so what it holds is" in capsys.readouterr().err
 
     server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
     label = next(v for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")["label"]

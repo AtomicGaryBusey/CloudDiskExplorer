@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from cdexp import account
 from cdexp.blob import RemoteDisk, redact
 
 
@@ -298,7 +299,8 @@ def test_a_prefetch_that_fails_does_not_end_a_copy(tmp_path, monkeypatch, capsys
     err = capsys.readouterr().err
     with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
         rows = {row["path"]: row for row in csv.DictReader(f)}
-    assert len(failed) >= blob.RETRIES and "prefetching failed: HTTP 503" in err
+    assert len(failed) >= blob.RETRIES and "for what is read next failed (HTTP 503)" in err
+    assert "prefetching failed" not in err              # the other files were fetched ahead
     assert list(rows) == [f"/var/log/f{n}.log" for n in range(4)]
     copied = [path for path, row in rows.items() if row["sha256"] and Path(row["output"]).stat().st_size == size]
     if comes_back:
@@ -703,15 +705,15 @@ def test_a_patient_job_gives_up_after_the_waits_and_a_cancel_ends_them(tmp_path,
         assert len(gets) == blob.RETRIES * (len(blob.PATIENT_WAITS) + 1)
         assert mine["count"] == 1 and mine["recovered"] == 0
         assert [w for w in waits if w] == list(blob.PATIENT_WAITS)
-        # a cancel during the outage: the wait ends at once, and the read is given up and counted
+        # a cancel that came before the read: nothing is asked for, and no read failed
         gets.clear()
         stop = threading.Event()
         stop.set()
-        with blob.FAILED_REQUESTS.counted(patient=True, stop=stop) as mine:
+        with blob.FAILED_REQUESTS.counted(patient=True) as mine, account.asked_by(account.Asker(stop)) as asker:
             disk.seek(128 * 1024)
-            with pytest.raises(blob.RemoteError):
+            with pytest.raises(account.Cancelled) as ended:
                 disk.read(4096)
-        assert len(gets) == blob.RETRIES and mine["count"] == 1
+        assert not gets and mine["count"] == 0 and ended.value.unanswered is None and asker.heard
         # outside a patient job (a listing, a file opened by hand), and for a probe, no wait: as before
         gets.clear()
         with blob.FAILED_REQUESTS.counted() as mine:
@@ -894,10 +896,11 @@ def test_a_wait_announced_is_taken_back_however_the_read_ends(tmp_path, monkeypa
             said.append(text)
             if text:
                 stop.set()              # cancelled during the first wait
-        with blob.FAILED_REQUESTS.counted(patient=True, stop=stop, waiting=waiting) as mine:
+        with blob.FAILED_REQUESTS.counted(patient=True, waiting=waiting) as mine, account.asked_by(account.Asker(stop)):
             disk.seek(128 * 1024)
-            with pytest.raises(blob.RemoteError):
+            with pytest.raises(account.Cancelled) as ended:
                 disk.read(4096)
+        assert "HTTP 502" in str(ended.value.unanswered)
         assert len(gets) == blob.RETRIES and said[-1] is None and mine["count"] == 1
         # the wait's length is told to a callback that takes it (the GUI's Waits: retry_after), before its text
         from cdexp.gui.state import Waits
@@ -906,9 +909,9 @@ def test_a_wait_announced_is_taken_back_however_the_read_ends(tmp_path, monkeypa
         waits = Waits(lambda text: text and stop.set())
         told = waits.ends_in
         waits.ends_in = lambda seconds: (ends.append(seconds), told(seconds))
-        with blob.FAILED_REQUESTS.counted(patient=True, stop=stop, waiting=waits):
+        with blob.FAILED_REQUESTS.counted(patient=True, waiting=waits), account.asked_by(account.Asker(stop)):
             disk.seek(192 * 1024)
-            with pytest.raises(blob.RemoteError):
+            with pytest.raises(account.Cancelled):
                 disk.read(4096)
         assert ends == [blob.PATIENT_WAITS[0]] and waits.text() is None and waits.left() is None
     finally:

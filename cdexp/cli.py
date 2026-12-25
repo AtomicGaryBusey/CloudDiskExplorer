@@ -1465,8 +1465,10 @@ class Session:
                         and not other_kind(meta, self.volume) and not other_source(meta, self.disk):
                     self._index = index
                     if meta.get("unreadable_dirs") not in (None, "0"):
-                        log(f"warning: {meta['unreadable_dirs']} directories could not be read when this index was "
-                            f"built, so what they hold is missing from it (cdexp index lists them in "
+                        one = meta["unreadable_dirs"] == "1"
+                        log(f"warning: {meta['unreadable_dirs']} director{'y' if one else 'ies'} could not be read when "
+                            f"this index was built, so what {'it holds' if one else 'they hold'} is missing "
+                            f"from it (cdexp index lists them in "
                             f"unreadable_paths); {meta_try_again(meta)}")
                     return index
                 index.db.close()
@@ -5847,7 +5849,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         from .blob import FAILED_REQUESTS
 
         try:
-            with FAILED_REQUESTS.apart():       # (counted below, if the source still does not give it)
+            with FAILED_REQUESTS.apart(once=True):      # (counted below, if the source still does not give it)
                 files.prefetch_entries(session.volume, session.disk, entries)
         except Exception as exc:        # only an optimisation: each file is still read below, and says so if it fails
             log(f"prefetching failed: {_printable(str(exc))}; each file is read on its own")
@@ -9640,7 +9642,7 @@ def main(argv=None, prog: str = "cdexp"):
     else:
         started = case._now()
     try:
-        with account.use(run):
+        with account.use(run), account.asked_by(account.Asker(log=log)):
             returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)

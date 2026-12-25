@@ -10,12 +10,11 @@ import traceback
 from typing import Callable
 
 from .. import account
+from ..account import Cancelled      # raised by Job.check_cancelled, and by a read the cancel ended
 from .state import ApiError, scrub
 
 
-class Cancelled(BaseException):
-    """Raised by Job.check_cancelled. Not an Exception, so code that reports per-item errors (or wraps
-    them, as the analyses do) lets it through."""
+CANCELLABLE = ("export", "analysis", "index")
 
 
 class Job:
@@ -27,6 +26,9 @@ class Job:
         self.started = time.time()
         self.finished: float | None = None
         self.cancel_requested = threading.Event()
+        self.cancellable = kind in CANCELLABLE
+        # told of a source that does not answer, and whether its reads are to end
+        self.asker = account.Asker(self.cancel_requested if self.cancellable else None)
         self.account = account.Account()    # what the disk's source does not give it, whatever the job is
         self.waits = None                   # an analysis's Waits (state.py): its reads waiting out an outage
         self.exports: list | None = None    # an export's manifest (none: no rows), for its end line (case.manifest_summary)
@@ -55,9 +57,16 @@ class Job:
     def to_json(self) -> dict:
         out = {"id": self.id, "kind": self.kind, "title": self.title, "progress": self.progress,
                "status": self.status, "message": self.message, "started": self.started,
-               "finished": self.finished, "cancellable": self.kind in ("export", "analysis", "index"), **self.meta}
-        if self.status == "running" and self.account.progress:      # so that a person can decide to cancel
-            out["message"] = ". ".join(filter(None, (self.message, self.account.progress)))
+               "finished": self.finished, "cancellable": self.cancellable, **self.meta}
+        if self.status == "running":
+            ending = self.cancellable and self.cancel_requested.is_set()
+            trying = "" if ending else scrub(self.asker.text())
+            if ending:              # until it has ended: a step under way (a file being parsed) can take a while
+                out["cancel_requested"] = True
+            if trying:
+                out["source_trying"] = trying
+            out["message"] = ". ".join(filter(None, (       # so that a person can decide to cancel
+                self.message, self.account.progress, trying[:1].upper() + trying[1:], "Cancelling" if ending else "")))
         if self.waits is not None:
             # the job's time with no read waiting out an outage, while it runs too: a pace taken from `started`
             # counts the waits (asked by the cdexp MCP server, 2026-11-12)
@@ -90,7 +99,7 @@ class JobManager:
         def run():
             try:
                 try:
-                    with account.use(job.account):
+                    with account.use(job.account), account.asked_by(job.asker), job.asker.ending():
                         message = work(job)
                 finally:                    # before the status says it has ended, and however it ends
                     if job.account.short:

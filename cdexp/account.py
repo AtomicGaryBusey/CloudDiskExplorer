@@ -17,6 +17,10 @@ The build of a volume's index has an account as well (`Account(build=True)`, ind
 is gone, as every run does; but not for folders not given while the source answers: those are asked for once more at its
 end, and then the index says that they are missing.
 
+Whoever asked for the work (`Asker`: a job's person, a command's) is heard and told while the source does not answer: a
+cancel ends the tries, the waits between them and the question whether the source is there (`Cancelled`), and after the
+first try that fails they are told what failed, that it is tried again, and the longest that can take.
+
 A volume's index can be short too: folders the source did not give when it was built (Index.unanswered). A run that
 rests on it says so in the same place, though every read of its own was answered.
 """
@@ -26,9 +30,11 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import math
 import sqlite3
 import sys
 import threading
+import time
 import weakref
 
 MAX_PATHS = 100             # files named in source_failures; the count goes on
@@ -38,6 +44,8 @@ PATIENT_FILES = 3           # of them, the first ones: only these are waited for
 MAX_HANDLES = 4096          # open files whose path is kept, the last ones opened
 MAX_FRAMES = 1000
 MAX_LATER = 500             # characters of Account.later
+SAID_AGAIN = 30.0           # seconds between two lines of a command about the same sort of trouble (Asker.say)
+LOOK = 0.1                  # seconds between two looks at a cancel, while something else is waited for
 SAID = "INCOMPLETE: "
 GONE, IN_A_ROW = "source-gone", "files-in-a-row"      # Account.stopped_reason: more may come
 EXIT_STATUS = 3             # a command that finished, with something the source did not give (cli.main)
@@ -59,6 +67,134 @@ class Stopped(BaseException):
     what the whole result rests on (unread.needed), so that there is no result."""
 
     needed = False
+
+
+class Cancelled(BaseException):
+    """The person who asked for the work ended it. Not an Exception, so code that reports per-item errors (or wraps them, as
+    the analyses do) lets it through. `unanswered`: the error of the last try of the read it ended, when one had failed: that
+    read got no answer, and what it was for is missing as after any other."""
+
+    unanswered: OSError | None = None
+
+
+class Asker:
+    """Who asked for the work done here: whether they want it ended (`cancel`, an Event a job's cancel sets; None where there
+    is none), and what they are told of a source that does not answer: in a job's status (`text`), and by `log`, a line of a
+    command. Used by every thread that reads for the work."""
+
+    def __init__(self, cancel: threading.Event | None = None, log=None):
+        self.cancel, self.log = cancel, log
+        self.heard = False                      # a read, or a wait, was ended by the cancel: the work is not whole
+        self._lock = threading.Lock()
+        self._said: dict[int, str] = {}         # by thread: of the request it makes now
+        self._ahead = ""                        # of one made ahead, that is not made again: until any is answered
+        self._logged: dict[str, float] = {}     # by sort of trouble: when a line of it was last printed
+
+    # -- the cancel --------------------------------------------------------------------------------------------
+
+    def check(self, unanswered: OSError | None = None) -> None:
+        """Raise Cancelled when the work is to end. `unanswered`: what the read's last try failed with, if one did."""
+        if self.cancel is not None and self.cancel.is_set():
+            self.heard = True
+            ended = Cancelled()
+            ended.unanswered = unanswered
+            raise ended
+
+    def wait(self, seconds: float) -> None:
+        """Wait, or until the cancel: whoever goes on asks `check`."""
+        if self.cancel is None:
+            time.sleep(seconds)
+        else:
+            self.cancel.wait(seconds)
+
+    @contextlib.contextmanager
+    def ending(self):
+        """Around the whole work: once a read was ended by the cancel, the work ends as cancelled, also where something on
+        the way (a library in C, a parser) made an error of its own of that, or nothing at all."""
+        try:
+            yield
+        except (Exception, SystemExit) as exc:
+            if self.heard:
+                raise Cancelled() from exc
+            raise
+        if self.heard:
+            raise Cancelled()
+
+    # -- what they are told ------------------------------------------------------------------------------------
+
+    def say(self, words: str, sort: str = "", ahead: bool = False) -> None:
+        """What happens to the request this thread makes, until `over`. With `ahead`, of one that is not made again."""
+        with self._lock:
+            if ahead:
+                self._ahead = words
+            else:
+                self._said[threading.get_ident()], self._ahead = words, ""
+            last, now = self._logged.get(sort), time.monotonic()
+            told = self.log is not None and (last is None or now - last >= SAID_AGAIN)
+            if told:
+                self._logged[sort] = now
+        if told:
+            self.log(words)
+
+    def over(self, answered: bool = False) -> None:
+        """This thread's request was answered, or is given up."""
+        with self._lock:
+            self._said.pop(threading.get_ident(), None)
+            if answered:
+                self._ahead = ""
+
+    def text(self) -> str:
+        with self._lock:
+            return next(reversed(self._said.values()), self._ahead)
+
+
+_asker: contextvars.ContextVar = contextvars.ContextVar("cdexp_asker", default=None)
+
+
+@contextlib.contextmanager
+def asked_by(asker: Asker | None):
+    token = _asker.set(asker)
+    try:
+        yield asker
+    finally:
+        _asker.reset(token)
+
+
+def asker() -> Asker | None:
+    return _asker.get()
+
+
+def check_cancelled() -> None:
+    """Raise Cancelled where whoever asked for this work wants it ended."""
+    who = _asker.get()
+    if who is not None:
+        who.check()
+
+
+def pause(seconds: float) -> None:
+    """Wait before something is tried again. Raises Cancelled as soon as the work is to end."""
+    who = _asker.get()
+    if who is None:
+        time.sleep(seconds)
+    else:
+        who.wait(seconds)
+        who.check()
+
+
+def wait_for(event: threading.Event) -> None:
+    """Wait for `event`, which another thread sets. Raises Cancelled as soon as the work is to end."""
+    who = _asker.get()
+    if who is None or who.cancel is None:
+        event.wait()
+        return
+    while not event.wait(LOOK):
+        who.check()
+
+
+def about(seconds: float) -> str:
+    """A length of time, rounded up, as it is said."""
+    many, unit = (math.ceil(seconds), "second") if seconds <= 90 else (math.ceil(seconds / 60), "minute")
+    return f"{many} {unit}{'' if many == 1 else 's'}"
 
 
 class Account:
@@ -300,8 +436,11 @@ def building() -> Account | None:
 
 
 def still_there() -> None:
-    """Raise Stopped where the run has ended: a library in C on the way (libfshfs) makes an error of its own of it, and
-    the reader above goes on."""
+    """Raise Stopped where the run has ended, or Cancelled where a read was ended by the cancel: a library in C on the way
+    (libfshfs) makes an error of its own of it, and the reader above goes on."""
+    who = _asker.get()
+    if who is not None and who.heard:
+        raise Cancelled()
     run = _current.get()
     if run is not None and run.stops and run.stopped:
         raise Stopped(run.stopped)
@@ -351,12 +490,12 @@ def use(account: Account | None):
         _current.reset(token)
 
 
-def met(exc: OSError, reader=None) -> None:
-    """A read got no answer (unread.met: `exc` is that error itself). `reader` is what reads the source, when it is the
-    one to say so. An error is counted once, however many windows it leaves through. May raise Stopped."""
+def lost(exc: OSError) -> bool:
+    """A read got no answer: the run's account, and those around it, have it. False where they had it already, or there is
+    none."""
     account = _current.get()
     if account is None or getattr(exc, "cdexp_counted", None) is account:
-        return
+        return False
     try:
         exc.cdexp_counted = account
     except AttributeError:
@@ -367,6 +506,34 @@ def met(exc: OSError, reader=None) -> None:
         while one is not None:
             one.failed(exc, path)
             one = one.outer
+    return True
+
+
+def _ask(reader) -> bool | None:
+    """Whether the source still answers (blob.RemoteDisk.answers), None where it cannot be asked. Whoever asked for the work
+    is told before, as it can take as long as the read did; a cancel comes before the question."""
+    if not hasattr(reader, "answers"):
+        return None
+    who = _asker.get()
+    if who is not None:
+        who.check()
+        longest = getattr(reader, "longest_question", None)
+        who.say("a read of the disk got no answer; now the disk's source is asked whether it is still there"
+                + (f", for at most about {about(longest())}" if longest is not None else ""), "question")
+    try:
+        with use(None):                     # the question itself is no read of the run
+            return reader.answers()
+    finally:
+        if who is not None:
+            who.over()
+
+
+def met(exc: OSError, reader=None) -> None:
+    """A read got no answer (unread.met: `exc` is that error itself). `reader` is what reads the source, when it is the
+    one to say so. An error is counted once, however many windows it leaves through. May raise Stopped, or Cancelled."""
+    account = _current.get()
+    if not lost(exc):
+        return
     if not account.stops:
         return
     if account.needed:
@@ -374,8 +541,7 @@ def met(exc: OSError, reader=None) -> None:
         stop.needed = True
         raise stop from exc
     if not account.stopped:
-        with use(None):                     # the question itself is no read of the run
-            answers = reader.answers() if hasattr(reader, "answers") else None
+        answers = _ask(reader)
         account._answers = answers is True
         if answers is False:
             account.stop(GONE, "The source is gone: a block it gave earlier could not be read again either, so the run "

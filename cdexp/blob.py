@@ -82,6 +82,19 @@ TIMEOUT = (10, 30)
 # by the budget plus one request's timeout at most. The budget is each read's (each piece of the body), which is what
 # a client's own timeout is about.
 RAW_PATIENCE = 240
+# Requests made ahead that fail one after the other, none answered in between: the rest is not fetched ahead then. One that
+# fails alone (a bad place, a passing error) costs nothing but itself.
+MAX_AHEAD_FAILED = 3
+
+
+def _wait(attempt: int) -> float:
+    """The longest wait after a failed try, the first being 0 (a server's own Retry-After can be longer)."""
+    return max(0.5 * 2**attempt, STATUS_WAITS[min(attempt, len(STATUS_WAITS) - 1)])
+
+
+def _round() -> float:
+    """The longest a round of RETRIES tries can take, in seconds: every try to its timeouts, and the waits between them."""
+    return RETRIES * sum(TIMEOUT) + sum(_wait(n) for n in range(RETRIES - 1))
 
 
 class _Failures:
@@ -112,10 +125,14 @@ class _Failures:
                                              "length": byte_range[1] - byte_range[0] + 1 if byte_range else None})
 
     @contextlib.contextmanager
-    def apart(self, once: bool = False):
+    def apart(self, once: bool = False, question: bool = False):
         """For requests whose failure loses nothing (a read made ahead of the one that counts, a question whether the
-        source is there): counted nowhere, and never waited out. `once`: nor tried again."""
-        token = _JOB_FAILURES.set({"apart": True, "recovered": 0, "once": once})
+        source is there): counted nowhere, and never waited out. `once`: nor tried again, as what needs those bytes asks
+        for them itself, with every try (each made ahead the same way cost a source that is gone twice the time).
+        `question`: whether the source is there, for the words said of its tries."""
+        around = _JOB_FAILURES.get()
+        token = _JOB_FAILURES.set({"apart": True, "recovered": 0, "once": once, "question": question,
+                                   "for_patient": around is not None and around.get("patient", around.get("for_patient"))})
         try:
             with account.use(None):
                 yield
@@ -123,15 +140,14 @@ class _Failures:
             _JOB_FAILURES.reset(token)
 
     @contextlib.contextmanager
-    def counted(self, patient: bool = False, stop: threading.Event | None = None, waiting=None,
-                budget: float | None = None):
+    def counted(self, patient: bool = False, waiting=None, budget: float | None = None):
         """The failures of the requests made in this block, from this thread or the threads it hands reads to:
         {"count": N, "requests": [{"source", "offset", "length"}, ...], "recovered": N, "not_waited": N}. With `patient`,
         a request that fails retryably waits out PATIENT_WAITS before it is given up; `recovered` counts the ones that
-        then succeeded, and `not_waited` the ones given up without those waits (account.Account.patient). A set
-        `stop` (the job's cancel) ends a wait at once; `waiting(text or None)` is told of each wait and of its end; with `budget`, no wait is begun that would end more than that many seconds after the read's
-        first attempt."""
-        mine = {"count": 0, "requests": [], "recovered": 0, "not_waited": 0, "patient": patient, "stop": stop,
+        then succeeded, and `not_waited` the ones given up without those waits (account.Account.patient).
+        `waiting(text or None)` is told of each wait and of its end; with `budget`, no wait is begun that would end more than
+        that many seconds after the read's first attempt. The job's cancel ends the tries and the waits (account.Asker)."""
+        mine = {"count": 0, "requests": [], "recovered": 0, "not_waited": 0, "patient": patient,
                 "waiting": waiting, "budget": budget}
         token = _JOB_FAILURES.set(mine)
         try:
@@ -943,6 +959,7 @@ class RemoteDisk(io.RawIOBase):
     reuse = True
     _memory = None
     _answered = (0, 511)        # the last range the source gave; before any, its first bytes
+    _ahead_failed = False       # the last request was one made ahead, and failed: the next read asks for its own page only
 
     def __init__(
         self,
@@ -1102,33 +1119,46 @@ class RemoteDisk(io.RawIOBase):
         mine = _JOB_FAILURES.get()
         waits = (PATIENT_WAITS if mine is not None and mine.get("patient") and not getattr(_probing, "on", False)
                  else ())
-        run = account.current()
+        run, asker = account.current(), account.asker()
         left_out = bool(waits) and run is not None and not run.patient(sys._getframe())
         if left_out:
             waits = ()
         began = time.monotonic()
         told = False            # whether a wait was announced: it is taken back however the read ends
 
-        def clear():
+        def clear(answered=False):
             if told and mine.get("waiting"):
                 mine["waiting"](None)
+            if asker is not None:
+                asker.over(answered)
 
         budget = mine.get("budget") if mine is not None else None
         deadline = began + budget if budget is not None else None
+        before = None           # what the round before failed with
+        later = sum(waits) + len(waits) * _round()      # what the rounds after the first can add
         for round_ in range(len(waits) + 1):
             final = round_ == len(waits)
             try:
-                response = self._attempts(method, byte_range, url, headers, final, deadline)
+                # told of its tries in the first round only: from the second on `waiting` has the word
+                response = self._attempts(method, byte_range, url, headers, final, deadline, None if round_ else later)
+            except account.Cancelled as cut:
+                if cut.unanswered is None and before is not None:
+                    cut.unanswered = _remote_error(*before, True)
+                if cut.unanswered is not None:          # a read that failed, and is not asked for again: given up
+                    FAILED_REQUESTS.add(where(url or self.url), byte_range)
+                clear()
+                raise
             except RemoteError as exc:
-                stop = mine.get("stop") if mine is not None else None
+                if mine is not None and mine.get("once") and exc.retry:
+                    self._ahead_failed = True
                 wait = 0 if final else waits[round_]
                 budget = mine.get("budget") if mine is not None else None
                 if left_out and exc.retry:
                     with FAILED_REQUESTS.lock:
                         mine["not_waited"] += 1
                 late = budget is not None and time.monotonic() - began + wait > budget
-                if final or not exc.retry or late or (stop is not None and stop.is_set()):
-                    if not final and exc.retry:        # cancelled, or out of time, during an outage: given up
+                if final or not exc.retry or late:
+                    if not final and exc.retry:        # out of time during an outage: given up
                         FAILED_REQUESTS.add(where(url or self.url), byte_range)
                     clear()         # a read given up is not waiting any more (the adversarial review of 2026-11-12:
                     raise           # source_waiting stayed set for the rest of the job)
@@ -1139,13 +1169,12 @@ class RemoteDisk(io.RawIOBase):
                     mine["waiting"](f"the disk's source did not answer ({exc}); waiting {wait} s before trying "
                                     f"again ({round_ + 1} of {len(waits)})")
                     told = True
-                if stop is not None:
-                    if stop.wait(wait):     # cancelled during the wait: given up now, not after one more round
-                        FAILED_REQUESTS.add(where(url or self.url), byte_range)
-                        clear()
-                        raise
-                else:
+                before = str(exc), exc.source, exc.status
+                if asker is None:
                     time.sleep(wait)
+                else:
+                    asker.over()        # (`waiting` has said it)
+                    asker.wait(wait)    # a cancel ends it, and is heard before the next try
                 continue
             except BaseException:
                 clear()
@@ -1155,17 +1184,22 @@ class RemoteDisk(io.RawIOBase):
                     mine["recovered"] += 1
             if byte_range is not None and url is None:
                 self._answered = byte_range
-            clear()
+            self._ahead_failed = False
+            clear(True)
             return response
         raise AssertionError("unreachable")
 
     def _attempts(self, method: str, byte_range: tuple[int, int] | None, url: str | None, headers: dict | None,
-                  final: bool, deadline: float | None = None) -> requests.Response:
+                  final: bool, deadline: float | None = None, later: float | None = None) -> requests.Response:
         """RETRIES attempts at one request. A retryable failure is counted in FAILED_REQUESTS only when `final`.
         With `deadline` (time.monotonic()), no attempt after the first begins past it, no back-off or Retry-After
         sleep goes past it, and an attempt's read timeout ends at it: a read with a budget could run a whole round
         past it, up to five timeouts and four Retry-After sleeps of 60 s (suspected by the adversarial review of
-        2026-11-12, and so by the arithmetic)."""
+        2026-11-12, and so by the arithmetic).
+
+        Whoever asked for the work (account.Asker) is heard before every try and during the waits between them, and told
+        once a try has failed: what failed, and the longest the rest can take, `later` seconds of the rounds after it
+        with it (None: nothing is said)."""
         headers = dict(headers or {})
         if byte_range is not None:
             headers["Range"] = f"bytes={byte_range[0]}-{byte_range[1]}"
@@ -1180,7 +1214,36 @@ class RemoteDisk(io.RawIOBase):
         target = where(url or self.url)
         query = urlsplit(url or self.url).query
         path = urlsplit(url or self.url).path
+        asker = account.asker()
+
+        def failed() -> None:
+            """Tell the asker of the try that failed just now."""
+            left = most - tried
+            if asker is None or later is None:
+                return
+            if left > 0:
+                longest = left * sum(TIMEOUT) + wait + sum(_wait(n) for n in range(tried, most - 1)) + later
+                if deadline is not None:
+                    longest = min(longest, max(1, deadline - time.monotonic()))
+                again = f"again, up to {left} time{'s' if left > 1 else ''} more, for at most about {account.about(longest)}"
+                if mine is not None and mine.get("question"):
+                    asker.say(f"the disk's source was asked whether it is still there, and that failed ({last_error}); it is "
+                              f"asked {again}", "question")
+                else:
+                    asker.say(f"a request to the disk's source failed ({last_error}); it is made {again}", "request")
+            elif mine is not None and mine.get("once"):         # not made again: the read that needs it follows
+                longest = _round() + (sum(PATIENT_WAITS) + len(PATIENT_WAITS) * _round() if mine["for_patient"] else 0)
+                asker.say(f"a request to the disk's source for what is read next failed ({last_error}); what needs it asks "
+                          f"again, for at most about {account.about(longest)} a read", "ahead", ahead=True)
+
+        def unanswered() -> RemoteError | None:
+            """What the tries so far failed with, for a read that the cancel ends."""
+            return _remote_error(f"giving up on {SOURCE} after {tried} attempt(s): {last_error}", target,
+                                 retry=True) if last_error else None
+
         for attempt in range(most):
+            if asker is not None:
+                asker.check(unanswered())
             start = time.perf_counter()
             status = None
             wait = 0.5 * 2**attempt
@@ -1193,7 +1256,7 @@ class RemoteDisk(io.RawIOBase):
             tried = attempt + 1
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
-                response = self._session.request(method, url or self.url, headers=headers, timeout=timeout)
+                response = self._sent(asker, unanswered, method, url or self.url, headers=headers, timeout=timeout)
                 status = response.status_code
                 if status == 429 or "Retry-After" in response.headers:
                     most = RETRIES          # too many requests: that is no answer about the place, and to be waited for
@@ -1211,6 +1274,9 @@ class RemoteDisk(io.RawIOBase):
                     if not (status in ABSENT and getattr(_probing, "on", False)) and (
                             final or status not in RETRY_STATUS):
                         FAILED_REQUESTS.add(target, byte_range)
+                    if status in RETRY_STATUS:
+                        last_error = f"HTTP {status}"
+                        failed()
                     raise _remote_error(f"HTTP {status} {response.reason} from {SOURCE}{hint}", target, status,
                                         status in RETRY_STATUS)     # a 5xx, 408 or 429 on the last attempt
                 else:
@@ -1254,17 +1320,54 @@ class RemoteDisk(io.RawIOBase):
                 if attempt == most - 1:
                     if final:
                         FAILED_REQUESTS.add(target, byte_range)
+                    failed()
                     # no answer (a timeout, the connection lost): trying again can clear it
                     raise _remote_error(f"request to {SOURCE} failed: {last_error}", target, retry=True) from None
             finally:
                 self._log(method, byte_range, status, time.perf_counter() - start, headers)
             if deadline is not None:
                 wait = min(wait, max(0, deadline - time.monotonic()))
-            time.sleep(wait)
+            failed()
+            if asker is None:
+                time.sleep(wait)
+            else:
+                asker.wait(wait)        # (ended by a cancel, which is heard above)
         if final:
             FAILED_REQUESTS.add(target, byte_range)
         raise _remote_error(f"giving up on {SOURCE} after {tried} attempt(s): {last_error}", target,
                             retry=True)     # the server's 5xx or throttling every time
+
+    def _sent(self, asker, unanswered, *request, **options) -> requests.Response:
+        """The answer to one request. Where the work can be cancelled the request is made on a thread of its own, and a cancel
+        leaves it there: a source that never answers held the job for its timeout, 30 seconds. What it then still gets
+        goes nowhere, and this thread gets a session, so a connection, of its own for the next request."""
+        session = self._session
+        if asker is None or asker.cancel is None:
+            return session.request(*request, **options)
+        done, got = threading.Event(), []
+
+        def send():
+            try:
+                got.append((session.request(*request, **options), None))
+            except BaseException as exc:
+                got.append((None, exc))
+            finally:
+                done.set()
+
+        threading.Thread(target=send, name="cdexp-request", daemon=True).start()
+        while not done.wait(account.LOOK):
+            try:
+                asker.check(unanswered())
+            except account.Cancelled:
+                self._local.session = None
+                raise
+        response, error = got.pop()
+        if error is None:
+            return response
+        try:
+            raise error
+        finally:
+            del error               # (its traceback holds this frame, so this disk: open until the next garbage collection)
 
     def _log(self, method, byte_range, status, seconds, headers):
         entry = {"t": time.time(), "method": method, "status": status, "seconds": round(seconds, 4)}
@@ -1370,12 +1473,16 @@ class RemoteDisk(io.RawIOBase):
     def answers(self) -> bool:
         """Whether the source still gives a block it gave before, asked of it itself (nothing kept is looked at), with
         the usual retries. (account.py: a source that is gone, or one bad place of it?)"""
-        with FAILED_REQUESTS.apart():
+        with FAILED_REQUESTS.apart(question=True):
             try:
                 self._ask_again()
                 return True
             except (OSError, requests.RequestException):
                 return False
+
+    def longest_question(self) -> float:
+        """The longest `answers` can take, in seconds."""
+        return _round()
 
     def _ask_again(self) -> None:
         first, last = self._answered
@@ -1423,7 +1530,38 @@ class RemoteDisk(io.RawIOBase):
                     claimed.append(page)
         runs = self._runs(claimed)
 
+        vain, why = 0, ""           # the runs made ahead that failed since one was answered, and why the last did
+        fetched, out, settled = 0, 0, threading.Condition()
+
+        def ahead(first: int, count: int) -> None:
+            """fetch, of many. One that fails is left to the read that needs it, and the others go on, until
+            MAX_AHEAD_FAILED failed with none answered in between. After one that failed none begins while others are out: they
+            show whether the source is there, and one begun for each that ran out of time would double that time."""
+            nonlocal vain, why, fetched, out
+            with settled:
+                while 0 < vain < MAX_AHEAD_FAILED and out:
+                    settled.wait(account.LOOK)
+                    account.check_cancelled()
+                if vain >= MAX_AHEAD_FAILED:
+                    return
+                out += 1
+            error = None
+            try:
+                fetch(first, count)
+            except (RemoteError, requests.RequestException) as exc:
+                error = scrub(str(exc))
+            finally:
+                with settled:
+                    out -= 1
+                    settled.notify_all()
+                    if error is not None:
+                        vain, why = vain + 1, error
+                    else:                       # (or cancelled: no more begin)
+                        vain = 0
+                        fetched += count
+
         def fetch(first: int, count: int) -> None:
+            account.check_cancelled()
             # Each run's pages are released as soon as that run is in, not when the whole batch is: a read waiting on
             # one page of a large prefetch (an index build's, check-image's) waited for all of it (the cdexp MCP
             # server's round r1109: hive reads sent beside a running job all hit its 600 s limit)
@@ -1439,18 +1577,22 @@ class RemoteDisk(io.RawIOBase):
                     # a cancel raised from progress leaves map's iterator, which cancels the runs not yet started
                     # each run in a copy of this thread's context, so a failure counts in the job that asked
                     contexts = [contextvars.copy_context() for _ in runs]
-                    for _ in pool.map(lambda c, run: c.run(fetch, *run), contexts, runs):
+                    for _ in pool.map(lambda c, run: c.run(ahead, *run), contexts, runs):
                         done += 1
                         if progress:
                             progress(done, len(runs))     # where a GUI job's cancel can take effect
+                        if vain >= MAX_AHEAD_FAILED:
+                            break
+                if vain >= MAX_AHEAD_FAILED or vain and not fetched:
+                    raise RemoteError(why)
             else:
                 for run in runs:
                     fetch(*run)
         finally:
             self._release(claimed, mine)
         for event in waiting:
-            event.wait()
-        return len(claimed)
+            account.wait_for(event)
+        return fetched if parallel and len(runs) > 1 else len(claimed)
 
     def get_page(self, page: int) -> bytes:
         """Return one page, from memory, the disk cache, the page map, or the network."""
@@ -1482,7 +1624,9 @@ class RemoteDisk(io.RawIOBase):
                     break
                 wanted.append(nxt)
             mine = _JOB_FAILURES.get()
-            if len(wanted) > 1 and not (mine and mine.get("budget") is not None):      # (one more request could pass it)
+            # (not with a budget, which one more request could pass; nor just after a request ahead that failed: with a source
+            # that never answers each such favour is 30 seconds)
+            if len(wanted) > 1 and not self._ahead_failed and not (mine and mine.get("budget") is not None):
                 # What comes along is a favour: a place in it that the source does not give would take this page, which
                 # may be good, with it. So it is asked for once, and if that fails this page alone, with every retry
                 with FAILED_REQUESTS.apart(once=True), contextlib.suppress(RemoteError):
@@ -1498,25 +1642,17 @@ class RemoteDisk(io.RawIOBase):
         Pages go to the disk cache, so prefetching more than fits in memory is fine. Returns the
         number of pages downloaded.
 
-        A request that fails here loses nothing, as what needs the pages asks for them again: it is not raised, nor
-        counted, and the rest is not fetched ahead. (Of some 70 callers most had no guard: one bad place among all the
-        files to be read ended the analysis before it read any.) Inside FAILED_REQUESTS.apart it is raised, for the
-        caller that has a word to say about it.
+        A request that fails here loses nothing, as what needs the pages asks for them again, with every try: so it is made
+        once, not raised, nor counted, and the others go on (_ensure) unless the source gives none of them. (Of some 70
+        callers most had no guard: one bad place among all the files to be read ended the analysis before it read any.)
+        Inside FAILED_REQUESTS.apart that is raised, for the caller that has a word to say about it.
         """
         mine = _JOB_FAILURES.get()
         if mine is not None and mine.get("apart") or getattr(_PLANNING, "plan", None) is not None:
             return self._prefetch(ranges, progress)
-        stop = mine.get("stop") if mine is not None else None
-
-        def told(done, total):
-            if progress:
-                progress(done, total)
-            if stop is not None and stop.is_set():
-                raise RemoteError("cancelled")          # (the job's own next step says so)
-        run = account.current()         # after files in vain, the retries are the read's own: here they only cost time
-        with FAILED_REQUESTS.apart(once=run is not None and run.in_vain):
+        with FAILED_REQUESTS.apart(once=True):          # the retries are the read's own: here they only cost time
             try:
-                return self._prefetch(ranges, told)
+                return self._prefetch(ranges, progress)
             except (RemoteError, requests.RequestException):
                 return 0
 
@@ -1615,6 +1751,11 @@ def _told(read):
             mine = _JOB_FAILURES.get()
             if mine is None or not mine.get("apart"):       # one made ahead: whoever needs it asks again
                 unread.met(exc, self)
+            raise
+        except account.Cancelled as cut:        # the job ends here, and this read had failed: it is missing too
+            mine = _JOB_FAILURES.get()
+            if cut.unanswered is not None and (mine is None or not mine.get("apart")):
+                account.lost(cut.unanswered)
             raise
     return reading
 

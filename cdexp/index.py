@@ -961,6 +961,7 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
             say(message)
 
         info = builder(volume, disk, index, log)
+        account.still_there()       # an index made of reads that a cancel ended is not put in the place of a whole one
         if volume.fs_type in UNIX_WALKED:
             from . import notreplayed
 
@@ -1143,7 +1144,7 @@ def retry_remote(read, on_retry=None):
                     raise
                 if on_retry is not None:
                     on_retry(exc, wait)
-                time.sleep(wait)
+                account.pause(wait)
         return read()
 
 
@@ -1225,7 +1226,7 @@ class _Unreadable:
                 return
             self.log(f"  asking once more for {len(again)} director{'y' if len(again) == 1 else 'ies'} the disk's source "
                      f"did not give")
-            time.sleep(next(waits, 0))
+            account.pause(next(waits, 0))
             for self.item in again:
                 self.once_more = True
                 yield self.item
@@ -1276,8 +1277,9 @@ class _Unreadable:
             info["unanswered_dirs"] = len(self.unanswered)
             info["unanswered_paths"] = json.dumps(self.unanswered[:MAX_UNREADABLE_KEPT])
         if self.count:
-            self.log(f"warning: {self.count} directories could not be read, so what they hold is missing from the "
-                     f"index (e.g. {next(iter(self.paths))}); "
+            self.log(f"warning: {self.count} director{'y' if self.count == 1 else 'ies'} could not be read, so what "
+                     f"{'it holds' if self.count == 1 else 'they hold'} is missing from the index "
+                     f"(e.g. {next(iter(self.paths))}); "
                      + try_again(self.count, None if self.unanswered is None else len(self.unanswered)))
         return info
 
@@ -2349,7 +2351,7 @@ def _entries_of(fs, log) -> tuple[list, int, bool]:
                     return entries, run.reads - asked, listed_before
             log("  the disk's source did not give all of the listing; the volume is listed once more")
             before.back()
-            time.sleep(DIR_RETRY_WAITS[0] if DIR_RETRY_WAITS else 0)
+            account.pause(DIR_RETRY_WAITS[0] if DIR_RETRY_WAITS else 0)
     except BaseException:                   # the same open volume can be indexed again
         before.back()
         raise

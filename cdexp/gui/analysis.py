@@ -1276,8 +1276,8 @@ class Analyses:
                 # patient: a read that fails retryably waits out blob.PATIENT_WAITS before it is given up (the cdexp
                 # MCP server's round r1110: long jobs lost files to a passing outage); a cancel ends the wait. The
                 # waits are registered against the disk too, for GET /api/disks/{disk}'s source_waiting
-                with waiting_on(name, show) as waiting, blob.FAILED_REQUESTS.counted(
-                        patient=True, stop=job.cancel_requested, waiting=waiting) as failures:   # fill() too
+                with job.asker.ending(), waiting_on(name, show) as waiting, blob.FAILED_REQUESTS.counted(
+                        patient=True, waiting=waiting) as failures:   # fill() too
                     waits = job.waits = waiting
                     result = build(job, log)
                     stored = StoredResult(job, result)

@@ -8935,6 +8935,18 @@ has none: use `--output` for a file you will cite.
 | `3` | Finished, but incomplete: something of the disk was not read because its source did not answer (a server error or a lost connection after every retry, or a network share that went away). `cp` and `collect` too, when that is the only reason files were not copied. Also when a folder is missing from the volume's index because the source did not answer when it was built: for an analysis, `tree`, `find` and `cp -r` when such a folder lies under what was asked for, for `ls` when it is the folder listed or one above it. Its first note, and the last line on stderr, begin with `INCOMPLETE:` and say what is missing. A command that fails keeps its `1` or `2`. Damage of the disk itself is no such failure: it is said with its place, and the status stays as it is. |
 | `130` | Interrupted with Ctrl+C. |
 
+A read that fails is tried again, up to 4 times, with waits between the tries. After the first try that fails a line on
+stderr says so, with the longest it can take:
+
+```
+a request to the disk's source failed (HTTP 503); it is made again, up to 4 times more, for at most about 4 minutes
+```
+
+A line of the same sort comes at most every 30 seconds. A request for what will be read next is made once, and its line
+says that what needs it asks again. The next line comes before cdexp asks whether the source is still there (below). The
+times are what the timeouts and the waits can add up to: a server that answers with errors at once takes about 40
+seconds. Ctrl+C ends the command.
+
 When the source does not answer, an analysis names the files it could not read:
 
 ```

@@ -219,8 +219,8 @@ def _estimate(plan, labels, opts, if_changed, inside: dict, unread, not_compared
                     show=cli._printable))
     if unread:
         result.summary["not_compared"] = not_compared
-        note(f"warning: {len(unread)} directories could not be read when an index was built: the {not_compared} "
-             f"entries under them are not compared, and not in the estimate")
+        note(f"warning: {len(unread)} director{'y' if len(unread) == 1 else 'ies'} could not be read "
+             f"when an index was built: the {not_compared} entries under them are not compared, and not in the estimate")
     return result
 
 
@@ -921,7 +921,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         result.summary["unread_directories"] = {p: sides for p, sides in sorted(unread.items())}
         unread_again = index.meta_try_again(a.index.meta(), b.index.meta())
         gaps = "; ".join(f"{cli._printable(p)} (not read in {' and '.join(sides)})" for p, sides in sorted(unread.items())[:10])
-        result.notes.append(f"warning: {len(unread)} directories could not be read when an index was built ({gaps}"
+        result.notes.append(f"warning: {len(unread)} director{'y' if len(unread) == 1 else 'ies'} could not be read "
+                            f"when an index was built ({gaps}"
                             f"{'; ...' if len(unread) > 10 else ''}): the {not_compared} entries under them are not "
                             f"compared, as one side does not list them; " + unread_again)
     # Where each side was compared from, and whether diff chose it (a Time Machine side's backup folder, with no

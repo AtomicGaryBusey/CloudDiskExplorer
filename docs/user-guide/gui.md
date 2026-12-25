@@ -469,8 +469,9 @@ column is `gui`.
 6. Click **Export**.
 
 Folders are exported recursively. The export runs in the background; follow it in Activities, where
-you can **Cancel** it and copy the output folder path. Cancelling stops before the next file; files
-already written stay, with their manifest rows.
+you can **Cancel** it and copy the output folder path. Cancelling stops before the next file, or at the next request to
+the disk's source, whichever comes first; the copy of the file it was in is removed. Files already written stay, with
+their manifest rows.
 
 Exports never overwrite a file. Entries that would land on the same path (for example a deleted
 file and its replacement, or exporting the same file twice into one folder) get a
@@ -717,7 +718,10 @@ says when the run was ended early (its source is gone, or 25 files in a row coul
 Activities says so from the third on, and you can cancel it): the rows are then those found before, and what comes after
 was not looked at. Run the analysis again. When the note says that folders were not read when the index was built, choose **Rebuild index** first,
 since running it again would miss the same folders. An activity that failed or was cancelled can have lost reads too: the
-API's `source_failures` of the job has them. See [Exit status](cli.md#exit-status) for the same on the command line.
+API's `source_failures` of the job has them. While a read that failed is tried again, Activities says so after the first
+try: what failed, how often it is tried again, and the longest that can take. **Cancel** ends the tries and the waits
+between them; the job says `Cancelling` until it has ended, and an analysis keeps the rows found before. See
+[Exit status](cli.md#exit-status) for the same on the command line.
 
 ### What hashing would read
 
