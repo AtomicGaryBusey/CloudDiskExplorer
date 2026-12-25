@@ -458,8 +458,9 @@ text) had these already. Left:
 - [x] (done 2026-12-24) From the same: the change journal's `wipe_renames` is null with no word on whether the renames were looked for.
 - [ ] From the same: (done 2026-12-24: what MFT segments 12 to 23 are for)
   an event log of 0 records does not say what the audit policy in the registry was.
-- [ ] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows, with no word on the last (looked
-  for 2026-12-25: the count and the rows are of one list in the code, so an example is needed). Which geometries were tried: said.
+- [x] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows: a miscount in the report, the
+  kept output has 23 (the MCP server, 2026-12-25). Which geometries were tried: said. That stick has one such directory, so
+  `unplaced_geometries` is empty there; by arithmetic it does not fit the earlier FAT32 that `check-disk` names either.
 - [ ] From the same: on UDF, `ls` and `find` list a folder renamed and then deleted under each name; only `udf-history` says they are one.
 - [x] (done 2026-12-24) From the same: `browser-history` gives "Pacific Standard Time (UTC-07:00)", the standard name with the daylight offset.
 - [x] (done 2026-12-24) From the same: `diff` has no CSV, so its whole list cannot be saved as a table.
