@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import bulkhash
-from .blob import DEFAULT_WORKERS, PageStore, RemoteDisk, RemoteError, Stats, note_source
+from .blob import DEFAULT_WORKERS, MEMORY, Pages, PageStore, RemoteDisk, RemoteError, Stats, _Own, note_source
 
 SCHEME = "ebs://"
 GiB = 1 << 30
@@ -74,7 +74,7 @@ class EbsSnapshotDisk(RemoteDisk):
     """An EBS snapshot read block by block (see the module docstring)."""
 
     def __init__(self, source: str, cache_dir: Path | None = None, workers: int = DEFAULT_WORKERS,
-                 memory_pages: int = 512, ebs_client=None):
+                 memory_pages: int | None = None, ebs_client=None):
         # RemoteDisk.__init__ is not called: there is no URL to HEAD. Set up the same attributes.
         import io
 
@@ -86,11 +86,6 @@ class EbsSnapshotDisk(RemoteDisk):
         self.stats = Stats()
         self._local = threading.local()
         self._pos = 0
-        from collections import OrderedDict
-
-        self._memory = OrderedDict()
-        self._memory_max = memory_pages
-        self._memory_lock = threading.Lock()
         self._inflight: dict[int, threading.Event] = {}
         self._inflight_lock = threading.Lock()
         self._tokens: dict[int, str] = {}
@@ -101,6 +96,7 @@ class EbsSnapshotDisk(RemoteDisk):
 
         blocks, block_size, volume_gib = self._list_blocks()
         self.page = block_size
+        self._memory = _Own(MEMORY if memory_pages is None else Pages(memory_pages * block_size))
         self.readahead_pages = 1
         self.max_run = 1  # one GetSnapshotBlock per page, so runs fetch in parallel
         self.size = volume_gib * GiB

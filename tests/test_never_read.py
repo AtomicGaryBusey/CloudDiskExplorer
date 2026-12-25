@@ -182,6 +182,34 @@ def test_part_of_a_file_a_neighbour_and_slack_are_told_apart(env):  # noqa: F811
     assert many.spots.dropped == 0 and len(many.spots) == 5
 
 
+def test_a_small_file_whose_record_lost_a_sector_is_refused_by_name(env, capsysbinary):  # noqa: F811
+    """Its record holds it, and is not used where a sector of the record is not what was written: no zeros are given
+    for the file, and the message names the record."""
+    image, out = env / "ntfs.img", env / "out"
+    with gzip.open(FIX / "ntfs-meta.img.gz") as src:
+        raw = bytearray(src.read())
+    first = 4 * 4096 + 64 * 1024                # record 64, /ea.txt, in this volume's one piece of $MFT
+    assert raw[first:first + 4] == b"FILE" and "ea.txt".encode("utf-16-le") in raw[first:first + 512]
+    raw[first + 512:first + 1024] = bytes(512)
+    image.write_bytes(raw)
+
+    def ran(*argv):
+        capsysbinary.readouterr()
+        try:
+            code = cli.main([str(arg) for arg in argv]) or 0
+        except SystemExit as exc:
+            code = exc.code
+        output, said = capsysbinary.readouterr()
+        return code, output, said.decode() + (code if isinstance(code, str) else "")
+
+    code, output, said = ran("cat", image, "/ea.txt")
+    assert code and not output and "MFT record 64 is damaged" in said and "never read" in said
+    code, _, said = ran("cp", image, "/ea.txt", "-o", out)
+    assert code and "MFT record 64 is damaged" in said and not list(out.rglob("ea.txt"))
+    code, output, _ = ran("cat", image, "/objid.txt")
+    assert not code and len(output) == 7
+
+
 def test_places_past_the_first_eight_are_counted():
     gap = neverread.Gap(of=100_000)
     for n in range(12):
@@ -986,6 +1014,54 @@ def test_a_second_file_in_a_kept_block_of_an_inner_image_has_the_same_said(tmp_p
         said += first[1] is not None
     assert said
     disk.close()
+
+
+def test_a_view_of_a_disk_hears_of_the_same_images(tmp_path):
+    """The GUI's view passes on what it has not itself: the disk's kept list, asked for through it, had the view in the
+    disk's place, and a file whose place is not known went unmarked (a commit security review, 2026-12-24)."""
+    path = tmp_path / "lost.E01"
+    with_errors(Path(__file__).parent / "fixtures" / "ewf" / "encase6-best.E01", path, [(0, 3)])
+    for order in ("dv", "vd"):                      # whichever is asked first
+        disk = cli.open_any(str(path))
+        view = DiskView(disk)
+        for asked in (disk if which == "d" else view for which in order * 2):
+            assert [at is disk for at in neverread._beneath(asked)] == [True]
+            asked.seek(0)
+            gap = _looked(asked, SimpleNamespace(fh=asked, fs=None), lambda: asked.read(512))
+            assert gap is not None and gap.bytes >= 512
+        disk.close()
+
+
+@pytest.mark.parametrize("over", ["disk", "stream"])
+def test_a_file_looked_at_leaves_nothing_that_holds_itself(tmp_path, recorded, close_opened, over):
+    """An image dropped without close() was kept, and its file open, until the garbage collector ran: on Windows such a
+    file cannot be deleted (found there, 2026-12-24)."""
+    import gc
+    import weakref
+
+    from dissect.util.stream import RangeStream
+
+    (tmp_path / "outer.img").write_bytes(bytes(1 << 16))
+    recorded.lost["outer.img"] = range(3)
+
+    def looked_at():
+        disk = Recorded(str(tmp_path / "outer.img"))
+        fh = disk if over == "disk" else RangeStream(disk, 0, 1 << 16)
+        volume, said = SimpleNamespace(fh=fh, fs=None), []
+        for _ in range(2):
+            fh.seek(100)
+            said.append(_looked(disk, volume, lambda: fh.read(10)).bytes)
+        disk.close()            # (only so that no warning says it was not: what is asked is whether it is let go)
+        return said, weakref.ref(disk), weakref.ref(fh)
+
+    gc.collect()
+    gc.disable()
+    try:
+        said, disk, fh = looked_at()
+        close_opened.clear()        # (conftest's list of what a test opened holds the disk too)
+        assert said[0] == said[1] >= 10 and disk() is None and fh() is None
+    finally:
+        gc.enable()
 
 
 def test_an_aff4s_kept_index_tells_of_its_lost_sectors(tmp_path, recorded):

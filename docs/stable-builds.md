@@ -145,6 +145,58 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261224d: 46a4f212 (named 2026-12-24, tag object `911b47f4`)
+
+The thirtieth named build, named on my own judgment under the owner's standing word of 2026-12-19: a file on sectors that nobody read says
+so. 68 commits after `stable-20261224c`. CHANGELOG.md has every change; what matters most:
+
+- **Added, can affect results:** a file on sectors that the image's acquisition could not read says so, with how many bytes and where, in
+  exports, `stat`, `cat`, the GUI and downloads. `hashset` and bookmarks give it no hash. For E01, Ex01, AFF and AFF4 images, which record it.
+- **Fixed, can affect results:** `clock-changes` lists the sessions in the order the logs wrote them. Before, where a clock was wrong, a
+  session could have another's end.
+- **Added, can affect results:** a deleted NTFS file says when another deleted file names its clusters, as its contents may be that one's.
+- **Fixed, can hide evidence:** an index build whose source goes away keeps the earlier index, and names the folders it could not read.
+- **Fixed, can affect results:** an index is not used again when any file of its disk has changed. Before, a changed file of some disks of
+  many files (over 64 segments, AFF4 sets, CUE sheets, Parallels bundles) went unseen.
+- **Fixed:** `check-volume` on FAT and exFAT goes on past a FAT, folder or bitmap that cannot be read, and says what is not known.
+- **Fixed:** `stat`, `hashset`, a bookmark's hash and the GUI's details say that a file was read through the second FAT.
+
+The index of an NTFS volume that has deleted files is built again at its first use.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- A remote disk image split into many parts keeps up to 256 MiB in memory for each part: 2.7 GB for a scan of one in 8 parts*.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, one read through APFS nodes kept in memory, nor one on a floppy's missing sectors.
+- An image that a file was looked at on can stay open until Python's garbage collection, where nothing closes it*.
+- **Can affect results:** `xfs-log` gives contents that can be an earlier state of the file, with no word of it.
+- A cancelled job whose source does not answer can take minutes to end.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `46a4f212ffc26aa027122df72ce8e4ba86e1573f`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,189 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 914 of 914 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 70 min |
+| Windows 11 x64, Azure VM (a standard user) | 1 | `tools/ci.py run` | 8,234 passed, 0 failed, 0 errors, 129 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261224c`'s | 914 of 914 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 122 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 8,237 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 914 of 914 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; locked and unpinned installs passed | 55 min |
+| Windows 11 ARM64 | 2 | to come | | | | | |
+
+Of the skips on both tier-1 platforms, 12 are new: a test of an index that is not used again after a file of its disk changed, on 12 kinds of disk whose
+test image has no file system. That their version changes with each of their files is tested for all of them.
+
+Not verified: the cloud commands were not run against live accounts for this build.
+
+The MCP server's build for it is `e8ade9f9` (`mcp-stable-20261224d`, tag object `f0749224`), whose suite passed against it on macOS (10,476 passed, 75 skipped, 0 failed), Windows x64
+(10,450 passed, 101 skipped, 0 failed) and Linux ARM64 (10,468 passed, 83 skipped, 0 failed).
+
+Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
+
+Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
+builds, clean, and an export check's file had the same hash as with `stable-20261224c`.
+
+Deployed the same day with its pair on Linux ARM64 (the ZGX).
+
 ### stable-20261224c: c7f5d05e (named 2026-12-24, tag object `5eacef18`)
 
 The twenty-ninth named build, named on my own judgment under the owner's standing word of 2026-12-19: what a disk's source did not give is

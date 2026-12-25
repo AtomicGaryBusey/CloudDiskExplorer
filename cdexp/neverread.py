@@ -16,6 +16,7 @@ import io
 import json
 import re
 import threading
+import weakref
 from contextvars import ContextVar
 from array import array
 from bisect import bisect_right
@@ -372,14 +373,16 @@ def _own(disk):
 def _beneath(disk) -> list:
     """The images a disk is read from, itself among them, that record sectors not read: a set's members, an image
     inside another. Found once, through the objects each reads from."""
-    found = getattr(disk, "cdexp_images_beneath", None)
-    if isinstance(found, list):
-        return found
+    found = getattr(disk, "__dict__", {}).get("cdexp_images_beneath")      # its own: a wrapper passes on its disk's, whose
+    if isinstance(found, list):                                             # None is not the wrapper
+        return [disk if at is None else at for at in found]
     first = _own(disk)
     found = [at for at in _reached(disk)
              if (at is first or hasattr(type(at), "unread_sectors") or "unread_sectors" in vars(at)) and recorded(at)]
     try:
-        disk.cdexp_images_beneath = found
+        # (None for itself: a disk that holds itself, dropped without close(), keeps its file open until the garbage
+        # collector runs, and on Windows an open file cannot be deleted)
+        disk.cdexp_images_beneath = [None if at is disk else at for at in found]
     except AttributeError:
         pass
     return found
@@ -413,15 +416,16 @@ def _telling(stream) -> None:
     with stream._lock:
         if "_fill_buf" in vars(stream):
             return
-        stream._buf, fill = None, stream._fill_buf
+        stream._buf, fill, held = None, type(stream)._fill_buf, weakref.ref(stream)
 
         def telling():
+            stream = held()         # (it is reading: alive. Not held by its own function, as in _beneath)
             if stream._buf:
                 again(stream, 0)
             else:
                 vars(stream).pop("cdexp_made_from", None)       # it keeps one block
                 with making(stream, 0):
-                    fill()
+                    fill(stream)
 
         stream._fill_buf = telling
 

@@ -430,12 +430,14 @@ text) had these already. Left:
 - [ ] ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
 - [x] (done 2026-12-23) The GUI shows `exfat_recovery` and its `shared_with` in the properties pane.
 - [x] (done 2026-12-24) NTFS says when two deleted files claim the same clusters, as FAT and exFAT do.
-- [ ] Never read (cdexp/neverread.py): an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. Say on the disk's info whether the
-  image records its unread sectors (asked by the MCP server's session).
-- [ ] The same: two objects hold themselves until Python's garbage collector runs: `_beneath`'s list has the disk itself in it, and
-  `_telling`'s closure holds its stream. On Windows an image whose reader is dropped without `close()` cannot be deleted until then. No
-  command or GUI path found that does so (Windows x64, 2026-12-24).
-- [ ] The same: a file's own record (MFT record, inode, FAT chain), a small file kept in it, a volume's map that is read once, and a
+- [x] Never read (cdexp/neverread.py): an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. (Nothing to
+  add: `GET /api/disks/{disk}/unread` has had `known` for this since 2026-11-12.)
+- [x] (done 2026-12-24) The same: two objects held themselves until Python's garbage collector ran, and an image dropped without
+  `close()` with them.
+- [ ] An NTFS file whose MFT record has a bad second sector is refused, as its update sequence does not match. (So a small file in its
+  record is never zeros with no word: tried 2026-12-24.) Where the first sector holds the whole small file, or all of its runs, it could
+  be given, with the damage said.
+- [ ] Never read: a file's own record (inode, FAT chain), a small file kept in an inode, a volume's map that is read once, and a
   floppy image's missing sectors are not told. Nor for sure is a file that an archive's decoder reads on from where it is (a solid 7z, a
   cab), or one found through nodes that APFS's reader has kept.
 - [x] From the MCP server's evaluation of 2026-12-24: `clock-changes`' `check_times` places two times in a session that the session
