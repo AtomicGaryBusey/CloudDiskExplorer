@@ -863,7 +863,8 @@ def _btrfs(volume, fields: dict, notes: list) -> None:
         notes.append(f"subvolume paths are from the top level; cdexp lists the default subvolume "
                      f"({fs.default_subvolume.objectid}) at /, and the top level and any subvolume no folder of the "
                      f"default leads to under /(subvolume ID)")
-    notes.extend(p for p in reader.problems if p.startswith("subvolume "))
+    notes.extend(p for p in reader.problems if p.startswith(("subvolume ", "the superblock's", "checksum type")))
+    notes.extend(reader.tree_damage())
 
 
 READERS = {"fat": _fat, "exfat": _exfat, "ntfs": _ntfs, "ext": _ext, "xfs": _xfs, "udf": _udf, "iso9660": _iso9660,

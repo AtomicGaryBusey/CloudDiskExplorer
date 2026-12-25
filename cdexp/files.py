@@ -573,6 +573,11 @@ def damage_passed_said(volume, entry) -> str:
         return record.cdexp_kept and (
             f"its MFT record {record.segment} is damaged from byte {record.cdexp_kept} on: what was read of it is what "
             "the record's sound part holds or tells the place of") or ""
+    if volume.fs_type == "btrfs":
+        try:
+            return volume.fs.damage_said(entry["ref"]) if entry["kind"] in ("file", "symlink") else ""
+        except Exception:       # noqa: BLE001 - as above
+            return ""
     try:
         found = second_fat(volume, entry)
     except (ContentsUnavailable, OSError, ValueError, Error):       # its contents were read: what is not known here is not said

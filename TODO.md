@@ -411,7 +411,8 @@ text) had these already. Left:
   them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
 - [ ] XFS: say that a block's own checksum is wrong. No reader here checks one in place, so a damaged block is not said.
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
-- [ ] Btrfs: check node checksums, and read the second copy where the first is damaged.
+- [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)
+- [ ] Btrfs: check the checksums of the files' contents (the checksum tree), and read their second copy where there is one.
 - [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
 - [ ] Windows: make the git time limit hold with Git for Windows' `cmd\git.exe`, which starts a second git.
 - [x] (done 2026-12-24) Damaged FAT: `cat`, export, the API, `stat`, `hashset`, a bookmark's hash and the GUI's viewer say when a
