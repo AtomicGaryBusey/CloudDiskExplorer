@@ -2082,3 +2082,21 @@ def test_the_session_list_and_check_times_name_the_same_session(monkeypatch, tmp
     assert first["last_logged"][:16] == "2012-07-02T18:00" and second["last_logged"][:16] == "2012-07-02T18:40"
     assert len(first["corrections"]) == len(third["corrections"]) == 1 and second["corrections"] == []
     assert inside["verdict"] == "after_correction" and first["corrections"][0]["by"] in inside["note"]
+
+
+def test_a_session_whose_end_reads_earlier_than_its_boot_says_so(monkeypatch, tmp_path):
+    """The MCP server's evaluations of 2026-12-24 and 25: boot 10:00, until 08:00 in one row, with no word on it there."""
+    s = 1_000_000_000
+    logs = {"System.evtx": [(1, 7200 * s, "system start"), (9, 100 * s + 1, "system start"), (20, 9000 * s, "system start")]}
+    first, second, last = ops._clock_sessions([100 * s + 1, 7200 * s, 9000 * s], [], logs=logs)
+    assert (first["boot"], first["until"]) == (ops._ns_text(7200 * s), ops._ns_text(100 * s + 1))
+    assert first["until_earlier_seconds"] == 7100
+    assert "until_earlier_seconds" not in second and "until_earlier_seconds" not in last
+    # and in the notes' table
+    session = _stepped(monkeypatch, tmp_path / "a", [("EventLog", 6005, _july(6, 19)), ("EventLog", 6005, _july(5, 19))])
+    _, result = _checked(session, "2012-07-06T20:00:00Z")
+    row = result.summary["sessions"][-2]
+    assert row["boot"].startswith("2012-07-06T19:00") and row["until_earlier_seconds"] == 86_400
+    table = next(n for n in result.notes if n.startswith("per session, one verdict each"))
+    assert table.count("(the next boot in the log, though its clock read ") == 2       # 18:59 to 18:10, set back in it, too
+    assert "though its clock read 86400 s earlier): " in table

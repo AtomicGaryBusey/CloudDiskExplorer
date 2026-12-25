@@ -887,6 +887,8 @@ def _clock_sessions(boots: list, bigs: list, known: dict | None = None, logs: di
                     "offset_at_boot": (f"{corrections[0]['seconds']} s {corrections[0]['clock_was']}, until "
                                        f"{corrections[0]['at']}") if corrections else
                     "not known: no correction logged"})
+        if end is not None and end < start:     # said in the row: read alone, it looked like a mistake
+            out[-1]["until_earlier_seconds"] = math.ceil((start - end) / 1e9)
         # the last time its records show, on the clock it ended on
         ended = mine[-1][2].get("_set") if mine else None
         last = (ended["last"] if ended and ended["ended"] != "change" else None) if mine else \
@@ -1598,7 +1600,9 @@ def run_clock_changes(session, opts, log) -> Result:
                                       if estimated else "")
                                    + ". The verdicts below give each stretch's detail")
             # the table first: one line a session, before the prose (the MCP server's round r1221)
-            table = "; ".join(f"{n}) {s['boot']} to {s['until'] or 'the log end'}: {s['verdict']}"
+            table = "; ".join(f"{n}) {s['boot']} to {s['until'] or 'the log end'}"
+                              + (f" (the next boot in the log, though its clock read {s['until_earlier_seconds']} s earlier)"
+                                 if "until_earlier_seconds" in s else "") + f": {s['verdict']}"
                               for n, s in enumerate(sessions, 1))
             result.notes.insert(0, f"per session, one verdict each (summary.sessions[].verdict): {table}")
         # the steps back no change logged, on their own: an inference, never another window's end (the commit security

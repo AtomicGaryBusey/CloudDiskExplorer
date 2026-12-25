@@ -3944,7 +3944,7 @@ machine, so compare them.
 `summary.sessions` is the plain reading, one row per session from a boot to the next (a boot's several start
 events are one). The rows are in the order the logs' records have the boots, not by time: a boot on a wrong clock has a
 time before or after its neighbours'. Each has `boot`, `until` (the next boot by its own clock, so it can read earlier
-than `boot`), `last_logged` (the last time its records show on the clock it ended on, where known), the `corrections` logged in it (when, how many seconds, whether the
+than `boot`: `until_earlier_seconds` is then there, by how much), `last_logged` (the last time its records show on the clock it ended on, where known), the `corrections` logged in it (when, how many seconds, whether the
 clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
 was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
 of that offset, labelled as not measured there, `estimate_seconds` (positive: the clock was fast) and

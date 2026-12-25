@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### `clock-changes`: a session whose end reads earlier than its boot says so (2026-12-25)
+
+- **New:** the sessions are in the order of the log's records, so the next boot (`until`) can read earlier than the session's own. Such a row
+  has `until_earlier_seconds` now, and the table in the notes says it in words. (Asked by the MCP server.)
+
 ### No rows where a folder could not be read (2026-12-25)
 
 - **Fixed, can affect results:** `crypto-inventory`, `doc-meta`, `exif`, `grep`, `logins`, `packages`, `persistence`, `recycle-bin`,

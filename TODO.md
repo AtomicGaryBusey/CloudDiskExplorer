@@ -468,7 +468,7 @@ text) had these already. Left:
   - [ ] `fat-orphans`: an option to try a given geometry (cluster size, data offset) on a directory with no place.
   - [ ] `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.
   - [ ] A file system that a newer format wrote over is said to be "damaged on the disk" when indexed: say overwritten, where that is known.
-  - [ ] `clock-changes`: its sessions are in the order of the records, so `until` can come before `boot`.
+  - [x] (done 2026-12-25) `clock-changes`: its sessions are in the order of the records, so `until` can come before `boot`: the row says so.
 - [ ] From the MCP server's evaluation of stable-20261225 (no fault found; asked again there: the geometries `fat-orphans` tried and why
   those `check-disk` found do not fit, and the order and length of `clock-changes`):
   - [x] (done 2026-12-25) `fsevents` says "there is no such folder on this volume" where `/.fseventsd` is there as a deleted entry: say so.
