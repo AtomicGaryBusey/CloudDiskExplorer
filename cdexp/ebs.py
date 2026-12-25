@@ -230,6 +230,8 @@ class EbsSnapshotDisk(RemoteDisk):
             self._remember(index, data)
             self._answered = index
 
+    longest_question = None         # how long botocore tries is its own configuration's matter
+
     def _ask_again(self) -> None:
         index = self._answered
         if not isinstance(index, int):          # none given yet: the first of those it lists

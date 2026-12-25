@@ -196,7 +196,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
         if len(mains) > 1:  # fetch many small files in parallel batches first, like `cdexp cp`
             job.update(f"Prefetching {len(mains)} files", None)
             try:
-                with state.fs_lock, FAILED_REQUESTS.apart():
+                with state.fs_lock, FAILED_REQUESTS.apart(once=True):
                     files.prefetch_entries(state.open_volume(), disk_state.disk, mains)
             except Exception:  # only an optimisation; each file is still read below, and says so if that fails
                 pass

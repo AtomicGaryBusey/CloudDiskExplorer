@@ -29,6 +29,7 @@ class Source:
     def __init__(self, data: bytes):
         self.data, self.bad, self.gone, self.asked = data, [], False, []
         self.after = None       # (byte, change): the change is made once that byte was asked for
+        self.before = lambda first, last: None      # called with each request, before it is answered
         source = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -44,6 +45,7 @@ class Source:
             def do_GET(self):
                 first, last = map(int, re.match(r"bytes=(\d+)-(\d+)", self.headers["Range"]).groups())
                 source.asked.append((first, last))
+                source.before(first, last)
                 failing = source.gone or any(first < end and start <= last for start, end in source.bad)
                 data = b"" if failing else source.data[first:last + 1]
                 self.send_response(503 if failing else 206)
@@ -180,7 +182,7 @@ def test_only_the_first_files_in_a_row_are_waited_for(source, env, server, monke
     bad = [1, 2, 3, 4, 5, 7]                # f6.txt is read well
     _fail(source, *(f"f{n}.txt" for n in bad))
     # fetched ahead of the read; read, with what follows it; and alone, that one again after each wait
-    short, patient = 1 + 1 + blob.RETRIES, blob.RETRIES + 1 + blob.RETRIES * (len(blob.PATIENT_WAITS) + 1)
+    short, patient = 1 + 1 + blob.RETRIES, 1 + 1 + blob.RETRIES * (len(blob.PATIENT_WAITS) + 1)
     for _ in range(2):                      # the next job starts anew
         source.asked.clear()
         job = server.json("POST", vol_url("far", label, "analysis/grep"), {"text": ["needle"]}, expect=202)["job"]
@@ -780,10 +782,11 @@ def test_a_bad_place_among_what_is_fetched_ahead_costs_nothing(source):
     _fail(source, "f1.txt")
     run, before = account.Account(stops=True), blob.FAILED_REQUESTS.count
     with account.use(run):
-        assert far.prefetch_ranges([(source.at["f1.txt"], FILE), (source.at["f5.txt"], 4096)]) == 0
+        assert far.prefetch_ranges([(source.at["f1.txt"], FILE), (source.at["f5.txt"], 4096)]) == 1     # (a page)
     assert run.reads == 0 and blob.FAILED_REQUESTS.count == before
+    source.asked.clear()
     far.seek(source.at["f5.txt"])
-    assert far.read(8) == b"needle 5"
+    assert far.read(8) == b"needle 5" and not source.asked          # the other was fetched
     with blob.FAILED_REQUESTS.apart(), pytest.raises(blob.RemoteError):      # for a caller that says so (cp)
         far.prefetch_ranges([(source.at["f1.txt"], FILE)])
 

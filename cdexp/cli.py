@@ -5840,7 +5840,7 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
         from .blob import FAILED_REQUESTS
 
         try:
-            with FAILED_REQUESTS.apart():       # (counted below, if the source still does not give it)
+            with FAILED_REQUESTS.apart(once=True):      # (counted below, if the source still does not give it)
                 files.prefetch_entries(session.volume, session.disk, entries)
         except Exception as exc:        # only an optimisation: each file is still read below, and says so if it fails
             log(f"prefetching failed: {_printable(str(exc))}; each file is read on its own")
@@ -9624,7 +9624,7 @@ def main(argv=None, prog: str = "cdexp"):
     else:
         started = case._now()
     try:
-        with account.use(run):
+        with account.use(run), account.asked_by(account.Asker(log=log)):
             returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)

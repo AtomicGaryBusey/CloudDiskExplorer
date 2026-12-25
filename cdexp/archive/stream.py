@@ -75,7 +75,7 @@ class Prefetcher:
         stop = offset + AHEAD if end is None else min(end, offset + AHEAD)
         if stop > offset:
             try:
-                with FAILED_REQUESTS.apart():
+                with FAILED_REQUESTS.apart(once=True):
                     self.prefetch([(self.base + offset, stop - offset)])
             except Exception:
                 pass  # a plain read follows anyway, and is the one that counts
