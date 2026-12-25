@@ -1191,7 +1191,7 @@ class RemoteDisk(io.RawIOBase):
             tried = attempt + 1
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
-                response = self._session.request(method, url or self.url, headers=headers, timeout=timeout)
+                response = self._sent(asker, unanswered, method, url or self.url, headers=headers, timeout=timeout)
                 status = response.status_code
                 if status == 429 or "Retry-After" in response.headers:
                     most = RETRIES          # too many requests: that is no answer about the place, and to be waited for
@@ -1271,6 +1271,38 @@ class RemoteDisk(io.RawIOBase):
             FAILED_REQUESTS.add(target, byte_range)
         raise _remote_error(f"giving up on {SOURCE} after {tried} attempt(s): {last_error}", target,
                             retry=True)     # the server's 5xx or throttling every time
+
+    def _sent(self, asker, unanswered, *request, **options) -> requests.Response:
+        """The answer to one request. Where the work can be cancelled the request is made on a thread of its own, and a cancel
+        leaves it there: a source that never answers held the job for its timeout, 30 seconds. What it then still gets
+        goes nowhere, and this thread gets a session, so a connection, of its own for the next request."""
+        session = self._session
+        if asker is None or asker.cancel is None:
+            return session.request(*request, **options)
+        done, got = threading.Event(), []
+
+        def send():
+            try:
+                got.append((session.request(*request, **options), None))
+            except BaseException as exc:
+                got.append((None, exc))
+            finally:
+                done.set()
+
+        threading.Thread(target=send, name="cdexp-request", daemon=True).start()
+        while not done.wait(account.LOOK):
+            try:
+                asker.check(unanswered())
+            except account.Cancelled:
+                self._local.session = None
+                raise
+        response, error = got.pop()
+        if error is None:
+            return response
+        try:
+            raise error
+        finally:
+            del error               # (its traceback holds this frame, so this disk: open until the next garbage collection)
 
     def _log(self, method, byte_range, status, seconds, headers):
         entry = {"t": time.time(), "method": method, "status": status, "seconds": round(seconds, 4)}

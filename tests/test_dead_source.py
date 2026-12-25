@@ -104,6 +104,27 @@ def test_a_cancel_comes_before_the_next_try_and_before_the_question(source, env,
         source.gone, source.before = False, lambda first, last: None
 
 
+def test_a_cancel_leaves_a_request_the_source_does_not_answer(source, env, server, monkeypatch):
+    label = _far(server, source)
+    _gone_after(source, "f3.txt")
+    monkeypatch.setattr(blob, "TIMEOUT", (LONG, LONG))
+    gone, held, left = source.before, threading.Event(), threading.Event()
+
+    def before(first, last):
+        gone(first, last)
+        if source.gone and len([1 for asked in source.asked if asked[1] >= source.at["f3.txt"]]) == 3:
+            left.set()                      # the second try of the read: nothing comes back
+            held.wait(LONG)
+    source.before = before
+    source.asked.clear()
+    try:
+        job = _grep(server, label)
+        assert left.wait(60)
+        _cancelled(server, source, label, job)      # and the next job reads the same open disk, while that one is still out
+    finally:
+        held.set()
+
+
 def test_the_job_says_what_failed_and_how_long_it_can_take(source, env, server, monkeypatch):
     label = _far(server, source)
     _gone_after(source, "f3.txt")
