@@ -2,6 +2,7 @@
 user's Preferences gave the same 749 matches, per file, pattern and encoding, as counting the copied files' bytes."""
 
 import re
+import time
 import types
 
 import pytest
@@ -161,6 +162,44 @@ def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
     for good in (r"https?://[^\s]+", r"\d{3}-\d{4}", "password|passwd", "(ab){2}c"):
         assert not grep.regex_risky(good), good
         assert analysis.Analyses._options("grep", {"regex": [good]}).regex == [good]
+
+
+SLOW = ["a*a*a*a*b", r"\w+\s*\w+\s*\w+$", "a*aa*b", "a?a?a?a?a?", ".*a.*b.*c.*d", "x*(?:a|x*)b"]
+QUICK = [".*foo.*bar", r"\S+@\S+\.\S+", "[^,]*,[^,]*,[^,]*,[^,]*,[^,]*", r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}",
+         r"https?://[^\s]+", "password|passwd", "a?b?c?d?e?f?"]
+
+
+@pytest.mark.parametrize("kind, key, whole", [
+    ("text-logs", "grep", False), ("systemd-journal", "grep", False), ("search-index", "grep", False),
+    ("unified-log", "grep", False), ("grep", "regex", True)])
+def test_every_option_of_the_api_that_takes_a_pattern_refuses_a_slow_one(kind, key, whole):
+    """Three of the five ran any pattern, and the other two passed repeats one after another (the Daybreak review and the MCP
+    server's session, 2026-12-25)."""
+    from cdexp.gui import analysis
+    from cdexp.gui.state import ApiError
+
+    def options(pattern):
+        return getattr(analysis.Analyses._options(kind, {key: [pattern] if whole else pattern}), key)
+
+    for bad in ("(a+)+$", *SLOW, "(" * 1500 + ")" * 1500, "x" * 5000):
+        with pytest.raises(ApiError) as refused:
+            options(bad)
+        assert refused.value.args and "bad_request" in repr(vars(refused.value)), bad[:40]
+    for good in QUICK:
+        assert options(good) == ([good] if whole else good)
+
+
+def test_a_pattern_with_either_case_is_checked_so():
+    assert grep.refused("[a-z]*[A-F]*1", any_case=True) and not grep.refused("[a-z]*[A-F]*1")
+    assert grep.refused("(?i)[a-z]*[A-F]*1")
+
+
+def test_the_check_of_a_pattern_ends():
+    """An exact repeat's body is walked twice: nested ones doubled the work at each level."""
+    started = time.monotonic()
+    assert "too many to follow" in grep.refused("(" * 40 + "a" + "{5})" * 40)
+    assert time.monotonic() - started < 5
+    assert not grep.refused("(" * 6 + "a" + "{5})" * 6)
 
 
 def test_ignore_case_is_the_regexes_alone_and_context_is_whole_across_pieces():

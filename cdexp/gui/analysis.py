@@ -237,6 +237,18 @@ class GuiSession(cli.Session):
         return self._index
 
 
+def _regex_allowed(pattern: str) -> None:
+    """Of an option that matches it in either case, as every `grep` of a job does."""
+    from .. import grep
+
+    try:
+        re.compile(pattern)                 # for its own words about a pattern that is not one
+    except RecursionError:
+        pass                                # said below
+    if why := grep.refused(pattern, any_case=True):
+        raise ValueError(why)
+
+
 def _message_ok(value: str) -> bool:
     """A mail `message` option: an identifier of up to 64 characters, or STORE#IDENTIFIER, its store a path of up to
     4,096 (the MCP server's round r1215: a STORE#IDENTIFIER, keyed on the store's full path, was refused by a 64-character
@@ -572,8 +584,8 @@ class Analyses:
                 try:
                     if len(grep) > ops.MAX_GREP:
                         raise ValueError(f"at most {ops.MAX_GREP} characters")
-                    __import__("re").compile(grep)
-                except (ValueError, __import__("re").error) as exc:
+                    _regex_allowed(grep)
+                except (ValueError, re.error) as exc:
                     raise ApiError(400, f"grep: {exc}", "bad_request")
             for key in ("after", "before"):
                 try:
@@ -595,8 +607,8 @@ class Analyses:
                 try:
                     if len(grep) > ops.MAX_GREP:
                         raise ValueError(f"at most {ops.MAX_GREP} characters")
-                    __import__("re").compile(grep)
-                except (ValueError, __import__("re").error) as exc:
+                    _regex_allowed(grep)
+                except (ValueError, re.error) as exc:
                     raise ApiError(400, f"grep: {exc}", "bad_request")
             for key in ("after", "before"):
                 try:
@@ -732,8 +744,8 @@ class Analyses:
             grep = text("grep")
             if grep is not None:
                 try:
-                    __import__("re").compile(grep)
-                except __import__("re").error as exc:
+                    _regex_allowed(grep)
+                except (ValueError, re.error) as exc:
                     raise ApiError(400, f"grep: {exc}", "bad_request")
             if not isinstance(body.get("text", False), bool):
                 raise ApiError(400, "text must be true or false", "bad_request")
@@ -861,14 +873,10 @@ class Analyses:
             for key in ("path", "after", "before", "grep", "process", "subsystem"):
                 opts[key] = text(key)
             if opts["grep"]:
-                from ..grep import RISKY, regex_risky
-
                 try:
-                    re.compile(opts["grep"])
-                except re.error as exc:
+                    _regex_allowed(opts["grep"])
+                except (ValueError, re.error) as exc:
                     raise ApiError(400, f"grep: {exc}", "bad_request")
-                if regex_risky(opts["grep"]):          # D-308: the job cannot be cancelled inside one match
-                    raise ApiError(400, f"grep: {RISKY}", "bad_request")
             for key in ("after", "before"):
                 # _when refuses a bad time with SystemExit, which the handler does not catch: a dropped connection,
                 # not a 400 (the engineering review's D-806), as the other branches already guard
@@ -904,9 +912,9 @@ class Analyses:
                 opts[key] = value
             if body.get("deleted", "include") not in ("include", "exclude", "only"):
                 raise ApiError(400, "deleted must be include, exclude or only", "bad_request")
-            risky = [r for r in regexes if isinstance(r, str) and grep.regex_risky(r)]
-            if risky:                                   # D-308: each checked alone, before anything is compiled
-                raise ApiError(400, f"regex {risky[0]!r}: {grep.RISKY}", "bad_request")
+            for regex in regexes:                       # D-308: each checked alone, before anything is compiled
+                if why := grep.refused(regex, body.get("ignore_case") is True):
+                    raise ApiError(400, f"regex {regex!r}: {why}", "bad_request")
             try:
                 grep.compile_search(texts, hexes, regexes, body.get("ignore_case") is True)
             except ValueError as exc:

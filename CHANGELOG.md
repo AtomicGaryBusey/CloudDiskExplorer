@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Patterns that take without end (2026-12-25)
+
+- **Security:** the GUI's API checks every regular expression it is given, before the job starts: `grep` of `text-logs`, `systemd-journal` and
+  `search-index` had no check, and `unified-log` and `grep` passed repeats that take the same characters one after another
+  (`a*a*a*a*b`). A pattern refused gives 400 with the reason. The command line runs any pattern: there it can be stopped.
+
 ### Small files that took minutes (2026-12-25)
 
 - **Security:** an E01 or Ex01 with one long list of unread ranges and many short ones sorted all of them after each, so a file of 5 MiB took

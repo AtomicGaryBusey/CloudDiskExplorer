@@ -67,6 +67,144 @@ def regex_risky(pattern: str) -> bool:
         return True
 
 
+SLOW = ("repeats that can take the same characters, one after another ({why}), which can take without end on some text: join "
+        "them into one, or put between them a character that the first cannot take ([^,]*, for .*,)")
+RUNS_MAX = 1        # open repeats in a row that one repeated character can feed
+SMALL_MAX = 4       # short ones (a?, a{1,3}) so
+OPEN_MAX = 3        # open repeats that share a character, with others of theirs between (.*foo.*bar)
+PATHS_MAX = 400
+STEPS_MAX = 20_000  # items walked: an exact repeat's body is walked twice, so nested ones double the work at each level
+CLASSES = {"DIGIT": str.isdigit, "SPACE": str.isspace, "WORD": lambda c: c.isalnum() or c == "_"}
+
+
+def regex_slow(pattern: str, any_case: bool) -> str:
+    """Why a pattern that regex_risky passes can still be slow, or "" (any_case: it is matched so). The pattern is walked once, with the repeats met on the
+    way to each place: (whether in a row, the characters all of them take, open ones, short ones)."""
+    import re._parser as parser
+
+    try:
+        parsed = parser.parse(pattern)
+    except re.error:
+        return "not read"
+    # One character of each kind stands for the rest: those the pattern names, their neighbours, and Latin-1.
+    named = {ord(c) + d for c in pattern for d in (-1, 0, 1)} | {n for c in pattern for v in (c.lower(), c.upper()) for n in map(ord, v)}
+    every = frozenset(chr(n) for n in {*range(256), *named} if 0 <= n < 0x110000)
+
+    fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
+
+    def both(chars: Iterable) -> frozenset:
+        return frozenset(v for c in chars for v in ((c, c.lower(), c.upper()) if fold else (c,)))
+
+    def one(op: str, av: object) -> frozenset:
+        if op == "LITERAL":
+            return both(chr(av))
+        if op == "NOT_LITERAL":
+            return every - both(chr(av))
+        if op == "RANGE":
+            return both(c for c in every if av[0] <= ord(c) <= av[1])
+        if op == "CATEGORY":
+            name = str(av).removeprefix("CATEGORY_")
+            test = CLASSES[name.removeprefix("NOT_")]
+            return frozenset(c for c in every if test(c) is not name.startswith("NOT_"))
+        if op == "IN":
+            inside = frozenset().union(*(one(str(o), v) for o, v in av if str(o) != "NEGATE"))
+            return every - inside if str(av[0][0]) == "NEGATE" else inside
+        return every  # ANY, and whatever else takes a character
+
+    def taken(items: object) -> frozenset:
+        """Every character that items can take."""
+        found: frozenset = frozenset()
+        for op, av in items:
+            name = str(op)
+            if name == "BRANCH":
+                found = found.union(*(taken(b) for b in av[1]))
+            elif name == "SUBPATTERN":
+                found |= taken(av[-1])
+            elif name == "ATOMIC_GROUP":
+                found |= taken(av)
+            elif name in REPEATS:
+                found |= taken(av[2])
+            elif name not in NO_WIDTH:
+                found |= one(name, av)
+        return found
+
+    def repeat(paths: set, low: int, chars: frozenset, small: bool) -> set:
+        new = {(True, chars, int(not small), int(small)), (False, chars, int(not small), int(small))}
+        for row, run, opened, short in paths:
+            if run & chars:
+                new.add((row, run & chars, opened + (not small), short + small))
+        for row, _, opened, short in new:
+            if row and opened > RUNS_MAX or not row and opened > OPEN_MAX:
+                raise _Slow("open ones")
+            if row and short > SMALL_MAX:
+                raise _Slow("many short ones")
+        return new | paths if low == 0 else new
+
+    steps = 0
+
+    def walk(items: object, paths: set) -> set:
+        nonlocal steps
+        for op, av in items:
+            name = str(op)
+            steps += 1
+            if steps > STEPS_MAX:
+                raise _Slow("too many to follow")
+            if name in ("ASSERT", "ASSERT_NOT"):
+                walk(av[-1], set())
+            elif name == "SUBPATTERN":
+                paths = walk(av[-1], paths)
+            elif name == "ATOMIC_GROUP":
+                paths = walk(av, paths)
+            elif name == "BRANCH":
+                paths = set().union(*(walk(b, paths) for b in av[1]))
+            elif name in REPEATS:
+                low, high, body = av
+                if low != high:
+                    paths = repeat(paths, low, taken(body), high <= REPEAT_SMALL)
+                    walk(body, set())
+                else:  # so many times exactly: twice shows what stands beside itself
+                    for _ in range(min(low, 2 if high > REPEAT_SMALL else high)):
+                        paths = walk(body, paths)
+            elif name not in NO_WIDTH:  # a character that must be there: one no repeat before takes parts them
+                chars = one(name, av)
+                paths = {(row, run & chars if row else run, opened, short) for row, run, opened, short in paths
+                         if run & chars and (not row or len(chars) > 2 or run <= chars)}
+            if len(paths) > PATHS_MAX:
+                raise _Slow("too many to follow")
+        return paths
+
+    try:
+        walk(parsed, set())
+    except _Slow as why:
+        return str(why)
+    except Exception: # a shape this walk does not know is refused, never let through (fail closed)
+        return "not read"
+    return ""
+
+
+REPEATS = ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT")
+NO_WIDTH = ("AT", "ASSERT", "ASSERT_NOT")
+
+
+class _Slow(Exception):
+    """A pattern that _regex_slow refuses, and why."""
+
+
+def refused(pattern: str, any_case: bool = False) -> str:
+    """Why the GUI's API does not run this pattern of its caller's, or "": a job cannot be stopped inside one match, and
+    Python's re has no time limit. Every option of the API that takes a regular expression asks it (the Daybreak review and the
+    MCP server's session, 2026-12-25: three of the five did not, and a*a*a*a*b passed the check of the other two)."""
+    if len(pattern) > MAX_PATTERN:
+        return f"at most {MAX_PATTERN} characters"
+    try:
+        if regex_risky(pattern):
+            return RISKY
+        why = regex_slow(pattern, any_case)
+    except RecursionError:
+        return "its groups are nested too deep"
+    return SLOW.format(why=why) if why else ""
+
+
 def compile_search(texts: list[str], hexes: list[str], regexes: list[str], ignore_case: bool):
     """(regex, {group: (pattern, encoding)}, overlap): one regex for every pattern, a named group each."""
     parts, names, overlap = [], {}, 1
