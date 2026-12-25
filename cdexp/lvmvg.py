@@ -113,6 +113,7 @@ def _unlocked(vol, name: str):
 
 def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
     from .disk import UnlockError, encryption_left, volumes
+    from .mdraid import array_start
 
     locked: list[str] = []                  # volumes no physical volume was read from, though one can be there, and why
     body, _, selector = spec[len("vg:"):].partition("#")
@@ -127,9 +128,11 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         first_disk = first_disk or disk
         kept.append(disk)
         here: dict[str, Pv] = {}            # this disk's, by its volume's label
+        streams = {}
         for vol in volumes(disk, detect=False):
             if vol.beside or vol.label.startswith("lvm:") or ":lvm:" in vol.label:
                 continue        # what is left over the disk's start, the same bytes again; a volume of a group is no disk
+            streams[vol.label] = vol.fh
             try:
                 here[vol.label] = Pv(vol.fh, len(kept))
                 if lost := lost_of(vol.fh):
@@ -143,8 +146,18 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
                     here[vol.label] = Pv(_unlocked(vol, name), len(kept))
                 except (LvmError, UnlockError) as exc:
                     locked.append(f"volume {vol.label} of {name} is LUKS: {exc}")
-        # a member of an md RAID1 whose superblock is at its end begins as the array does: the same physical volume
-        pvs += [pv for label, pv in here.items() if f"{label}:md" not in here or here[f"{label}:md"].id != pv.id]
+        # a member of an md RAID1 whose superblock is at its end begins as the array does: the same physical volume. An
+        # array that begins further on is another place of the disk: one of the two is a copy, and which is not known (the
+        # Daybreak review, 2026-12-25: the array's was taken, with no word of the other)
+        for label, pv in here.items():
+            array = here.get(f"{label}:md")
+            if array is not None and array.id == pv.id:
+                if array_start(streams[label]) == 0:
+                    continue
+                raise LvmError(f"{name} holds two physical volumes with one id, {pv.id}: at the start of volume {label}, and "
+                               f"in the RAID1 array in it ({label}:md). They are not the same bytes, and which one belongs to "
+                               f"the group is not known: look at each by its own volume label (`cdexp info` lists them)")
+            pvs.append(pv)
     if not pvs:
         raise LvmError("; ".join(["no LVM physical volume found in the given disks", *locked]))
     groups, alone = groups_of(pvs)

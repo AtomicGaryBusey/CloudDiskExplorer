@@ -7,6 +7,8 @@
 
 ### What a volume is, when an older mark is left on it (2026-12-25)
 
+- **Security:** `vg:` on a disk with two physical volumes of one id, one at its start and one in a RAID1 array that begins further on, read
+  the array's and said nothing of the other. It refuses and names both; each opens by its own volume label.
 - **Fixed:** the partition table of a disk that is a member of an array with metadata 1.1 or 1.2 was called the array's. The array begins
   further on there: the table is the disk's own, and the listing gives the byte.
 

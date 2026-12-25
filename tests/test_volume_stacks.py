@@ -203,6 +203,28 @@ def test_a_physical_volume_on_a_mirror_with_its_superblock_at_the_end(tmp_path):
         disk.close()
 
 
+def test_a_physical_volume_and_another_with_its_id_in_the_array_behind_it(tmp_path):
+    """The array begins further on: not the same bytes twice. The one at the start was left out with no word, and the
+    array's was read (the Daybreak review, 2026-12-25)."""
+    front, array = pv({"root": b"EVIDENCE" * 8192}), pv({"root": b"ANOTHER." * 8192})
+    body = front + array
+    sb = bytearray(raid1(array)[4096:8192])
+    struct.pack_into("<QQQ", sb, 128, len(front) // 512, len(array) // 512, len(body) // 512)
+    struct.pack_into("<I", sb, 216, 0)
+    struct.pack_into("<I", sb, 216, _sum(bytes(sb[:256 + 16]), 1))
+    path = tmp_path / "member"
+    path.write_bytes(body + bytes(sb) + bytes(4096))
+    with pytest.raises(SystemExit, match=r"two physical volumes with one id.*at the start of volume 0, and in the RAID1 "
+                                         r"array in it \(0:md\)"):
+        cli.open_any(f"vg:{path}#vg/root")
+    disk = cli.open_any(str(path))
+    found = {vol.label: vol.fh for vol in volumes(disk)}
+    for label, text in (("lvm:vg/root", b"EVIDENCE"), ("0:md:lvm:vg/root", b"ANOTHER.")):     # both can be looked at
+        found[label].seek(0)
+        assert found[label].read(8) == text
+    disk.close()
+
+
 @pytest.mark.parametrize("level", [1, 5])
 @pytest.mark.parametrize("behind", [True, False])
 def test_whose_the_partition_table_of_a_member_is(tmp_path, level, behind):
