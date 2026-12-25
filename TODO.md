@@ -400,8 +400,6 @@ text) had these already. Left:
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
   cache is said to have been read earlier. It costs no extra request.
-- [ ] `xfs-log`: 180 contents on 51 of the random volumes (tests/linuxvm) were not the file's last state, with no flag. They may be
-  earlier states, as a log gives: to be looked into. Also one ext2 deletion time off by 419,874 s (ext2:124).
 - [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
   may have been overwritten: those looked at were overwritten by files the journal never showed.
 - [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without

@@ -25,9 +25,14 @@ from ..ops import (COMPAT_HAS_JOURNAL, EXT_DELETED_COLUMNS, EXT_JOURNAL_COLUMNS,
 # What ext-deleted, xfs-deleted and xfs-log say of the blocks of a deleted file that are free now. The first two are
 # given with a SHA-256, which is of what the blocks hold now; blocks another file had since, or has now, get none.
 WHILE_FREE = "(they may still have been overwritten while free)"
-FREE_NOW = f"free now {WHILE_FREE}"
+CHANGED_AFTER = "and the file may have been changed after this copy"        # in the transaction of its deletion
+FREE_NOW = f"free now {WHILE_FREE[:-1]}, {CHANGED_AFTER})"
+HASH_MEANS = ("a SHA-256 here is of what the blocks hold now: one that is a known file's shows that they hold that file's "
+              "contents; one that matches nothing does not show that the deleted file was unknown, as it may be of "
+              "another file's data or of an earlier state")
 XFS_FREED_ENTRY = "perhaps an earlier file with this number"        # a name whose file is not known (xfs-log, xfs-deleted)
 EXT_SLACK_BASIS = "by the inode number only: a name can be an earlier file's with this number"     # ext-deleted's names_now
+FREE_ANOTHERS = "free now, but used again since: "    # 1 of 1 blocks is an extended attribute's value of inode N
 FREE_USED_AGAIN = "free now, but used again later in the "         # log or journal (as metadata: ...)
 
 
@@ -135,6 +140,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
         found_low: dict = {}
         for n in found:
             found_low.setdefault(n & 0xFFFFFFFF, []).append(n)
+        hashed = {"any": False}
         shown: set = set()          # (inode, name) of the entries the log has for another file than the deleted one
         for number, info in sorted(found.items()):
             # Freeing an inode leaves its list of extents as it was last written in place, which may be before the
@@ -160,6 +166,9 @@ def run_xfs_deleted(session, opts, log) -> Result:
             if last is not None and (last["size"] or 0) > span * geo.block_size:
                 said.append(f"the log's last copy of the file gives {last['size']} bytes, more than these extents reach: "
                             f"the rest was a hole, or in extents not found")
+            if last is not None and last["modified"] and info["modified"] and \
+                    last["modified"].rstrip("Z") < _ns_text(info["modified"]).rstrip("Z"):      # 7 digits or 9
+                said.append(f"modified again after the log's last copy of it ({last['modified']})")
             state = X.block_state(info["extents"], geo, free)
             counts["not read" if state == NOT_READ else state if not reused or state != "free" else "used again"] += 1
             if state == NOT_READ:
@@ -185,12 +194,16 @@ def run_xfs_deleted(session, opts, log) -> Result:
                     file_type = found_type["type"] if found_type else None
                     if hashing and span * geo.block_size <= XFS_HASH_MAX:
                         data = read(0, span * geo.block_size)
-                        digest = hashlib.sha256(data).hexdigest()
-                        if _xfs_only_zeros(data, info["extents"]):
-                            said.append(ONLY_ZEROS)
+                        if whose_now := X.named_by_itself(fs.fh, geo, info["extents"], len(data), data):
+                            state, file_type = FREE_ANOTHERS + whose_now, None
+                        else:
+                            digest = hashlib.sha256(data).hexdigest()
+                            if _xfs_only_zeros(data, info["extents"]):
+                                said.append(ONLY_ZEROS)
                 except Exception as exc:
                     notes.append(f"inode {number}: its blocks not read ({str(exc)[:120]})")
             counts["named"] += bool(these)
+            hashed["any"] |= digest is not None
             yield {"inode": number, "names": " | ".join(these) or None, "deleted": _ns_text(info["changed"]),
                    "modified": _ns_text(info["modified"]), "accessed": _ns_text(info["accessed"]),
                    "created": _ns_text(info["created"]), "blocks": blocks, "size_up_to": span * geo.block_size,
@@ -211,6 +224,8 @@ def run_xfs_deleted(session, opts, log) -> Result:
             yield {**{c: None for c in XFS_DELETED_COLUMNS}, "inode": number, "names": path,
                    "note": f"a deleted name whose inode ({which}) is in use again or holds no extents{unscanned}"}
         result.summary.update(deleted_inodes=len(found), **counts)
+        if hashed["any"]:
+            result.notes.append(HASH_MEANS)
         result.notes.append(
             "times are UTC; deleted is the inode's change time (XFS records no deletion time: this is the last change it recorded, "
             "near the removal of its last name or the inode's free; which of them is not checked here); the size is gone "
@@ -256,7 +271,7 @@ def _xfs_last_logged(session, wanted, notes, log) -> tuple[dict, dict, set] | No
                     not row["state"].startswith("committed") or not row["links"]:   # none left: its blocks are being freed
                 continue
             seen = out.setdefault(who, {"extents": None, "reused": None, "size": None})
-            seen["size"] = row["size"]
+            seen["size"], seen["modified"] = row["size"], row["modified"]
             if row["extents"]:
                 seen["extents"] = row["extents"]
                 state = row["blocks_state"] or ""
@@ -457,6 +472,7 @@ def run_xfs_log(session, opts, log) -> Result:
     links_seen: dict = {}       # inode -> (its generation, links) in its last copy, folders left out
     links_lost: dict = {}       # (inode, generation) -> the moments of its copies with fewer links than the one before
     freeings: dict = {}         # (inode, generation) -> the moment that file's inode was freed
+    freed_times: dict = {}      # (inode, generation) -> the time modified in its freed copy
     for i, (trans, kind, found) in enumerate(items_of(first=True)):
         n_items, t_index = i + 1, trans.ordinal
         now_at = moment.setdefault(t_index, len(moment))
@@ -471,6 +487,7 @@ def run_xfs_log(session, opts, log) -> Result:
             seen[3].append(found["mode"] & 0o170000)
             if not found["mode"]:
                 freeings.setdefault((found["inode"], seen[2][-1]), now_at)
+                freed_times[found["inode"], seen[2][-1]] = found["modified"]
             elif found["mode"] & 0o170000 != 0o040000:
                 this = found["inode"], found["generation"]
                 before = links_seen.get(found["inode"], (None, 0))
@@ -728,6 +745,7 @@ def run_xfs_log(session, opts, log) -> Result:
 
     free = False                        # read when first asked for
     hashed: dict = {}
+    anothers: dict = {}                 # by the same keys: whose the blocks say they are now
     blank: set = set()                  # the keys of `hashed` whose bytes were only zeros
 
     def rows(result):
@@ -820,13 +838,19 @@ def run_xfs_log(session, opts, log) -> Result:
                         if key not in hashed:
                             try:
                                 data = L.read_extents(fs.fh, geo, extents, found["size"])
-                                hashed[key] = hashlib.sha256(data).hexdigest()
+                                anothers[key] = X.named_by_itself(fs.fh, geo, extents, found["size"], data)
+                                hashed[key] = None if anothers[key] else hashlib.sha256(data).hexdigest()
                                 if _xfs_only_zeros(data, extents):
                                     blank.add(key)
                             except Exception as exc:
                                 hashed[key] = None
                                 notes.append(f"inode {ino}: its blocks not read ({str(exc)[:120]})")
                         row["sha256"] = hashed[key]
+                        if whose_now := anothers.get(key):
+                            row["blocks_state"] = FREE_ANOTHERS + whose_now
+                        elif freed_times.get((ino, found["generation"]), found["modified"]) > found["modified"]:
+                            row["blocks_state"] += ("; modified again after this copy: "
+                                                    f"{_ns_text(freed_times[ino, found['generation']])} in the freed inode")
                         if key in blank:
                             row["blocks_state"] += f"; {ONLY_ZEROS}"
             elif kind == "directory block":
@@ -865,6 +889,8 @@ def run_xfs_log(session, opts, log) -> Result:
             "entry (most keep only the low 32 bits of the inode number) can be of an earlier file that had the number, "
             "said where the log does not show whose it was; every record is read, those the volume no longer needs too, so a file made and deleted "
             "between two writes of its inode in place can be here and nowhere else")
+        if any(hashed.values()):
+            result.notes.append(HASH_MEANS)
         if clean:
             result.notes.append("the log ends with an unmount record: the volume was unmounted cleanly")
         elif newest is not None:
@@ -2180,7 +2206,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             text = (f"overwritten: {again} of {total} blocks held other data since, though none is in use now "
                     f"({whose[0]}, by {_tx_text(whose[1])})")
         elif in_use == 0:
-            text = f"recoverable: the journal gives its blocks and none is in use now {WHILE_FREE}"
+            text = f"recoverable: the journal gives its blocks and none is in use now {WHILE_FREE[:-1]}, {CHANGED_AFTER})"
         elif in_use < total:
             text = f"partly reallocated: {in_use} of {total} blocks are in use now"
             if again:
@@ -2200,7 +2226,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             text += "; " + "; ".join(dict.fromkeys(tree_notes))
         return text, runs if whole else None, extents, holder, taken
 
-    listed = {"rows": 0, "numbers": 0}
+    listed = {"rows": 0, "numbers": 0, "hashed": False}
 
     def rows():
         for number, now in found.items():
@@ -2380,7 +2406,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                 order = max((t.order for t in txs if t.commit_ns is not None and t.commit_ns <= deleted_ns),
                             default=min(by_order, default=0) - 1) if deleted_ns is not None else None
                 recovery, runs, _, holder, _ = recover(now, [], order, number)      # in use: its own blocks still
-                recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks")
+                recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks") \
+                    .replace(f", {CHANGED_AFTER}", "")
             elif then is not None:
                 recovery, runs, found_extents, holder, taken = recover(then, [], tx.order, number)
                 earlier_extents = extdeleted.extents_text(found_extents)
@@ -2429,6 +2456,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                         sha.update(chunk)
                         zeros = zeros and chunk.count(0) == len(chunk)
                     digest = sha.hexdigest()
+                    listed["hashed"] = True
                     if zeros and size and recovery.startswith("recoverable"):
                         recovery = f"{ONLY_ZEROS}; {recovery}"
             # the inode's earlier files, read first so its row can count them (--no-earlier-files leaves them out: the
@@ -2494,6 +2522,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         result.summary.update(deleted=len(found), with_journal_copy=recoverable, transactions=len(txs),
                               earlier_files=other_files["rows"], earlier_files_omitted=other_files["omitted"],
                               named_now=len(now_names))
+        if listed["hashed"]:
+            result.notes.append(HASH_MEANS)
         if holders.get("cut"):
             result.notes.append(f"{holders['cut']} reallocated row(s) past the first {MAX_HOLDER_LOOKUPS} do not name "
                                 f"whose their first block in use is (owner OFFSET does, for any one)")

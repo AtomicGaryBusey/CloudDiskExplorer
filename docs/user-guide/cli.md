@@ -6996,10 +6996,13 @@ XFS records no deletion time, and this is the last change it recorded, near the 
 the inode's free; which of them is not checked), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
 is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
 `export_range`), and `blocks_state`, from the free space B+tree and the log, in `xfs-log`'s words: `free now (they may
-still have been overwritten while free)`, `free now, but used again later in the log (as metadata: ...)`, `used again
+still have been overwritten while free, and the file may have been changed after this copy)` (here the copy is the list of
+extents), `free now, but used again since: 1 of 3 blocks is an extended attribute's value of inode N` (the block's own
+header says it), `free now, but used again later in the log (as metadata: ...)`, `used again
 later in the log (inode N, generation G)` (free now, but another file had them since), `partly free` or `reused`. For
-the two that begin `free now`, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
-of what the blocks hold now, which may not be the file's, unless `--no-hash`.
+the first and the third, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
+of what the blocks hold now, which may not be the file's, unless `--no-hash`. What such a hash
+proves is under [`xfs-log`](#xfs-log). `note` says when the freed inode was modified after the log's last copy of the file.
 
 `names` comes from the log, where it still has the file's name, and from the entries XFS leaves in block, leaf and node
 directories: a freed entry keeps its name and the low 32 bits of its inode number (the whole number when it is inside a
@@ -7063,8 +7066,13 @@ the ring, those before the tail too, and lists its items oldest first. One row p
 - `extents freed`: an extent free intent, the blocks a transaction was about to free.
 
 For an inode copy of a file no longer there, `blocks_state` says whether its blocks are `free now (they may still have
-been overwritten while free)` (the free space B+tree), `free now, but used again later in the log (as metadata: ...)`, or
-`used again later in the log (inode N, generation G)` by another file. For the two that begin `free now`, `sha256` is of
+been overwritten while free, and the file may have been changed after this copy)` (the free space B+tree), `free now, but used
+again since: 1 of 3 blocks is an extended attribute's value of inode N`, `free now, but used again later in the log (as metadata:
+...)`, or `used again later in the log (inode N, generation G)` by another file. The second is what a version 5 volume's block
+says itself: one of an attribute's value, a link's target, a folder or a list of extents has a header with the volume's UUID,
+its own place and its inode, and the first two of these never go through the log. Such a row has no hash. `; modified again
+after this copy: TIME in the freed inode` follows where the log's freed copy of the inode has a later time than this
+one. For the first and the third, `sha256` is of
 what the blocks hold now, to the copy's size, unless `--no-hash`: the file's own bytes only if nothing else was written
 there, which is less likely where they were metadata since (that may never have been written in place). Blocks another
 file had since, or has now, get no hash. The log does not show every such use:
@@ -7085,6 +7093,17 @@ UUID. Attribute forks whose extents are a B+tree are read as data forks are (on 
 inodes, three attribute blocks are enough). Quota items, and quota and realtime blocks, are not read; a note counts
 any in the log. Version 4 volumes (`mkfs.xfs -m crc=0`, as
 RHEL 7 and older made them) are read as version 5 ones are.
+
+#### What a deleted file's hash proves
+
+The `sha256` of a deleted file (here, in `xfs-deleted` and in [`ext-deleted`](#ext-deleted)) is of what its blocks hold now.
+One that is a known file's shows that they hold that file's contents. One that matches nothing does not show that the
+deleted file was unknown: the bytes may be another file's, or of an earlier state.
+
+On 200 XFS volumes made for this by Linux (`tests/linuxvm`: small, with much writing and deleting, so not a rate for real
+disks), 4,355 contents had only the words "free now". 114 were not the file's last: 98 were another file's bytes, mostly from
+files made and deleted between two commits, which the log never held; 16 were an earlier state of the file, changed again in
+the commit that deleted it. 20 of the 98 now say so by their blocks' own headers. The log had no sign of the others.
 
 Checked against `xfs_logprint` on logs Linux wrote in a container (`tests/fixtures/make-xfs-log.sh`): every
 transaction, item and inode core, and the records before the tail; and on a busy volume whose log had wrapped

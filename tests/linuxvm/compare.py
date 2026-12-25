@@ -643,7 +643,8 @@ def xfs_deleted(session, report, result):
                 data = _xfs_bytes(fh, block, row["extents"], row["size"])
                 if row["sha256"] and hashlib.sha256(data).hexdigest() != row["sha256"]:
                     report.add("SILENT xfs-log: SHA-256 is not that of the extents", path)
-                right |= judge_content(report, gone, data, (row["blocks_state"] or "").startswith("free now ("),
+                right |= judge_content(report, gone, data, (row["blocks_state"] or "").startswith("free now (") and
+                                       "; modified again after this copy" not in row["blocks_state"],
                                        path, f"xfs-log {row['lsn']}: size {row['size']} {row['extents']} {row['blocks_state']}", state)
         if kind == "file" and gone["size"] and not right and state == "intact":
             report.deleted["not found though its blocks are intact"] += 1
