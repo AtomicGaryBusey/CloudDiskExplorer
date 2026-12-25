@@ -181,8 +181,8 @@ def test_only_the_first_files_in_a_row_are_waited_for(source, env, server, monke
     server.json("GET", vol_url("far", label, "ls"))
     bad = [1, 2, 3, 4, 5, 7]                # f6.txt is read well
     _fail(source, *(f"f{n}.txt" for n in bad))
-    # fetched ahead of the read; read, with what follows it; and alone, that one again after each wait
-    short, patient = 1 + 1 + blob.RETRIES, 1 + 1 + blob.RETRIES * (len(blob.PATIENT_WAITS) + 1)
+    # fetched ahead of the read; and read alone at once, that one again after each wait
+    short, patient = 1 + blob.RETRIES, 1 + blob.RETRIES * (len(blob.PATIENT_WAITS) + 1)
     for _ in range(2):                      # the next job starts anew
         source.asked.clear()
         job = server.json("POST", vol_url("far", label, "analysis/grep"), {"text": ["needle"]}, expect=202)["job"]

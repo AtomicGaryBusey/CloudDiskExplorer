@@ -192,10 +192,10 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
         cli.main(["ls", str(fat_image), "/Windows/System32"])
     assert ended.value.code == 3
     err = capsys.readouterr().err
-    assert "1 directory could not be read when this index was built, so what it holds" in err and "this directory could not be read" in err
+    assert "1 directory could not be read, so what it holds is" in err and "this directory could not be read" in err
     with pytest.raises(SystemExit, match="could not be read when the index was built"):
         cli.main(["ls", str(fat_image), "/Windows/System32/hello.txt"])
-    capsys.readouterr()
+    assert "1 directory could not be read when this index was built, so what it holds is" in capsys.readouterr().err
 
     server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
     label = next(v for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")["label"]

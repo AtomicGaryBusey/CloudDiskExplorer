@@ -1,8 +1,10 @@
 """A source that stops answering: a cancel is heard while a read is tried again, whoever asked for the work is told after
 the first try that fails, and what was asked for ahead of the read costs no round of tries of its own."""
 
+import json
 import threading
 import time
+import types
 
 import pytest
 
@@ -121,6 +123,27 @@ def test_a_cancel_leaves_a_request_the_source_does_not_answer(source, env, serve
         job = _grep(server, label)
         assert left.wait(60)
         _cancelled(server, source, label, job)      # and the next job reads the same open disk, while that one is still out
+    finally:
+        held.set()
+
+
+def test_a_cancel_leaves_a_request_and_its_connection(source):
+    """The answer that still comes would else be taken for that of the next request. The audit log has the request."""
+    far = blob.RemoteDisk(source.url, memory_pages=64)
+    far.audit = types.SimpleNamespace(write=lambda line: logged.append(json.loads(line)), closed=True)
+    cancel, held, logged = threading.Event(), threading.Event(), []
+
+    def before(first, last):
+        cancel.set()
+        held.wait(LONG)
+    source.before, session = before, far._session
+    try:
+        with account.asked_by(account.Asker(cancel)), pytest.raises(account.Cancelled) as ended:
+            far.read(8)
+        assert ended.value.unanswered is None and far._session is not session
+        assert [(line["method"], line["status"]) for line in logged] == [("GET", None)]
+        source.before = lambda first, last: None
+        assert far.read(8) == source.data[:8]
     finally:
         held.set()
 

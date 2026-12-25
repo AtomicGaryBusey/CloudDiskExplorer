@@ -299,7 +299,8 @@ def test_a_prefetch_that_fails_does_not_end_a_copy(tmp_path, monkeypatch, capsys
     err = capsys.readouterr().err
     with open(out / "cdexp-manifest.csv", encoding="utf-8") as f:
         rows = {row["path"]: row for row in csv.DictReader(f)}
-    assert len(failed) >= blob.RETRIES and "prefetching failed: HTTP 503" in err
+    assert len(failed) >= blob.RETRIES and "for what is read next failed (HTTP 503)" in err
+    assert "prefetching failed" not in err              # the other files were fetched ahead
     assert list(rows) == [f"/var/log/f{n}.log" for n in range(4)]
     copied = [path for path, row in rows.items() if row["sha256"] and Path(row["output"]).stat().st_size == size]
     if comes_back:
