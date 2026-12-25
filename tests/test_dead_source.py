@@ -236,6 +236,9 @@ def test_a_source_that_is_gone_ends_what_is_fetched_ahead(source):
     source.before = before
     spans = [(n * (256 << 10), 4096) for n in range(40)]
     assert far.prefetch_ranges(spans) == 0 and len(most) == len(source.asked) == 4
+    source.before = lambda first, last: None                # and a caller that has a word to say of it hears of it (cp)
+    with blob.FAILED_REQUESTS.apart(once=True), pytest.raises(blob.RemoteError, match="HTTP 503"):
+        far.prefetch_ranges(spans)
 
 
 def test_a_cancel_ends_the_wait_for_what_another_reads(source):
