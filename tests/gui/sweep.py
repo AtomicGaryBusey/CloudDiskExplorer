@@ -297,7 +297,19 @@ class Sweep:
         self.n += 1
         page.mouse.move(self.width - 5, self.height - 5)   # no hover tooltip over what is being looked at
         page.wait_for_timeout(250)
+        self.listed(page)
         page.screenshot(path=str(self.shots / f"{self.tag}-{self.n:02d}-{name}.png"))
+
+    @staticmethod
+    def listed(page):
+        """Wait for a folder that is still being listed, however busy the machine: what is not in it yet looks absent. One
+        that never comes leaves its check to fail."""
+        try:
+            page.wait_for_function("() => ![...document.querySelectorAll('.fui-Spinner')].some("
+                                   "s => s.offsetParent && /^Loading/.test(s.textContent))", timeout=30000)
+        except Exception as exc:
+            if "Timeout" not in type(exc).__name__:
+                raise
 
     def cli(self, *args) -> bytes:
         return subprocess.run([*CDEXP_CMD, *args], env=self.env, cwd=REPO, capture_output=True, check=True).stdout
@@ -1895,7 +1907,8 @@ class Sweep:
         page.wait_for_timeout(1500)
         self.shot(page, "snapshot-1-folder")
         self.record("mac-snapshots", "snapshot 1 shows the files of its moment (gone.txt, no new.txt)",
-                    page.get_by_text("gone.txt", exact=True).count() > 0 and page.get_by_text("new.txt", exact=True).count() == 0)
+                    page.get_by_text("gone.txt", exact=True).count() > 0 and page.get_by_text("new.txt", exact=True).count() == 0,
+                    page.locator("main").first.inner_text()[:300] if page.locator("main").count() else "")
         request = urllib.request.Request(self.base + "/api/disks/mac-snaps/volumes/0:apfs0@snap1/download?path=/a.txt",
                                          headers={"X-Cdexp-Token": self.token})
         with urllib.request.urlopen(request, timeout=60) as response:
