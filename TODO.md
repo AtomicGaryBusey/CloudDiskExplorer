@@ -432,6 +432,9 @@ text) had these already. Left:
 - [x] (done 2026-12-24) NTFS says when two deleted files claim the same clusters, as FAT and exFAT do.
 - [ ] Never read (cdexp/neverread.py): an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. Say on the disk's info whether the
   image records its unread sectors (asked by the MCP server's session).
+- [ ] The same: two objects hold themselves until Python's garbage collector runs: `_beneath`'s list has the disk itself in it, and
+  `_telling`'s closure holds its stream. On Windows an image whose reader is dropped without `close()` cannot be deleted until then. No
+  command or GUI path found that does so (Windows x64, 2026-12-24).
 - [ ] The same: a file's own record (MFT record, inode, FAT chain), a small file kept in it, a volume's map that is read once, and a
   floppy image's missing sectors are not told. Nor for sure is a file that an archive's decoder reads on from where it is (a solid 7z, a
   cab), or one found through nodes that APFS's reader has kept.
