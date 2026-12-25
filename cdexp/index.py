@@ -1276,8 +1276,9 @@ class _Unreadable:
             info["unanswered_dirs"] = len(self.unanswered)
             info["unanswered_paths"] = json.dumps(self.unanswered[:MAX_UNREADABLE_KEPT])
         if self.count:
-            self.log(f"warning: {self.count} directories could not be read, so what they hold is missing from the "
-                     f"index (e.g. {next(iter(self.paths))}); "
+            self.log(f"warning: {self.count} director{'y' if self.count == 1 else 'ies'} could not be read, so what "
+                     f"{'it holds' if self.count == 1 else 'they hold'} is missing from the index "
+                     f"(e.g. {next(iter(self.paths))}); "
                      + try_again(self.count, None if self.unanswered is None else len(self.unanswered)))
         return info
 

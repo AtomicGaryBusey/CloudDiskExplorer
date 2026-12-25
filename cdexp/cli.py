@@ -1465,8 +1465,10 @@ class Session:
                         and not other_kind(meta, self.volume) and not other_source(meta, self.disk):
                     self._index = index
                     if meta.get("unreadable_dirs") not in (None, "0"):
-                        log(f"warning: {meta['unreadable_dirs']} directories could not be read when this index was "
-                            f"built, so what they hold is missing from it (cdexp index lists them in "
+                        one = meta["unreadable_dirs"] == "1"
+                        log(f"warning: {meta['unreadable_dirs']} director{'y' if one else 'ies'} could not be read when "
+                            f"this index was built, so what {'it holds' if one else 'they hold'} is missing "
+                            f"from it (cdexp index lists them in "
                             f"unreadable_paths); {meta_try_again(meta)}")
                     return index
                 index.db.close()

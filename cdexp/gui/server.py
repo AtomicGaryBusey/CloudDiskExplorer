@@ -986,8 +986,9 @@ class App:
                         lost = meta.get("unanswered_dirs")      # None: the file system's reader does not tell the two apart
                         if lost is not None:
                             job.meta["unanswered_dirs"] = int(lost)
-                        gaps = (f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
-                                f"what they hold is missing; {meta_try_again(meta)}")
+                        gaps = (f"{missing} director{'y' if missing == 1 else 'ies'} could not be read "
+                                f"(e.g. {paths[0] if paths else '?'}), so what {'it holds' if missing == 1 else 'they hold'} is "
+                                f"missing; {meta_try_again(meta)}")
                     if index.kept_before:
                         job.meta.update(kept_before=True)
                         return f"Not replaced: {index.kept_before}" + (f". It has gaps of its own: {gaps}" if gaps else "")
