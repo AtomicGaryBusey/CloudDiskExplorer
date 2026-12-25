@@ -2705,6 +2705,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                 budget["bytes"] -= size
                 read, pieces = filetype.runs_reader(layout.fh, runs, size)
                 kind = filetype.describe(name, read, size)
+                if short := filetype.not_all_held(filetype.runs_held(layout.fh, runs, size), size):
+                    recovery += f"; {short}"
                 if now["kind"] == "symlink" and 0 < size <= 4096 and recovery.startswith("recoverable"):
                     # a slow symlink: its target is its one block's bytes, where no block is in use again
                     held = read(0, size)

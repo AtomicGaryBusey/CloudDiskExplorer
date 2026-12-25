@@ -198,12 +198,13 @@ def run_fat_orphans(session, opts, log) -> Result:
                 start = fatdeleted.cluster_offset(fs, entry.cluster) if entry.cluster else None
                 runs = [(start, entry.size)] if recovery["contents"] == fatdeleted.READABLE and start else []
                 kind, digest, zeros = {"file_type": None, "type_mismatch": None}, None, None
-                ends = None if entry.is_directory() else "not checked: contents not read"
+                ends, short = None if entry.is_directory() else "not checked: contents not read", ""
                 if runs:   # read where the entry says, as one contiguous run (an assumption: see contents)
                     read, pieces = filetype.runs_reader(fs.fh, runs, entry.size)
                     kind = filetype.describe(entry.name, read, entry.size)
                     ends = filetype.end_check(read, entry.size)
                     ends_wrong[0] += ends.startswith("does not end")
+                    short = filetype.not_all_held(filetype.runs_held(fs.fh, runs, entry.size), entry.size)
                     if hashing:
                         sha, zeros = bulkhash.sha256(), onlyzeros.Zeros(fs.cluster_size)
                         for data in onlyzeros.passing(pieces(), zeros):
@@ -224,7 +225,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                                    f"{'y' if sizes[entry.cluster] == 1 else 'ies'}, listed as the rows of "
                                    f"orphan@{entry.cluster}"
                        if entry.is_directory() and entry.cluster in orphans else
-                       _with_zeros(recovery["contents"], zeros, -(-entry.size // fs.cluster_size)),
+                       "; ".join(filter(None, (_with_zeros(recovery["contents"], zeros,
+                                                           -(-entry.size // fs.cluster_size)), short))),
                        "name_from": recovery["name_from"] + (f"; in {recovery['read_in']}" if entry.continued else ""),
                        # FAT's local times, no zone recorded: no Z, so no timeline reads them as UTC
                        "created": cli._time_local(_time(entry, "ctime")),
@@ -1366,6 +1368,7 @@ def run_udf_history(session, opts, log) -> Result:
                 f"path starts with {item.path.rstrip('/')}/")
 
     unread_rows = [0]       # rows whose runs hold sectors the image's acquisition could not read
+    cut = [0]               # files with fewer bytes than their recorded size
 
     def rows():
         to_read = None
@@ -1378,15 +1381,19 @@ def run_udf_history(session, opts, log) -> Result:
             tick(done)
             version = item.version
             digest = target = zeros = None
+            short = ""
             kind = {"file_type": None, "type_mismatch": None}
             readable = not version.is_dir and item.contents.startswith("recorded")
             if readable:
                 if version.embedded is not None:
                     data = version.embedded[:version.size]
                     kind = filetype.describe(item.path, lambda o, n: data[o:o + n], version.size)
+                    held = len(data)
                 else:
                     read, _ = filetype.runs_reader(fs.fh, version.runs, version.size)
                     kind = filetype.describe(item.path, read, version.size)
+                    held = filetype.runs_held(fs.fh, version.runs, version.size, holes=True)
+                short = filetype.not_all_held(held, version.size)
             if readable and (hashing or extract is not None):
                 sha = bulkhash.sha256()
                 zeros = onlyzeros.Zeros() if any(o is not None for o, _ in version.runs) else None
@@ -1398,8 +1405,10 @@ def run_udf_history(session, opts, log) -> Result:
                     private.make_dirs(target.parent)
                     out = private.create(target)        # private on Windows too (D-301)
                 try:
+                    held = 0
                     for data in onlyzeros.passing(udfhistory.chunks(fs, version), zeros):
                         sha.update(data)
+                        held += len(data)
                         tick(done, len(data))
                         if out is not None:
                             out.write(data)
@@ -1407,8 +1416,11 @@ def run_udf_history(session, opts, log) -> Result:
                     if out is not None:
                         out.close()
                 digest = sha.hexdigest()
+                # what was hashed and written, never the size recorded (the Daybreak review, 2026-12-25: a file cut
+                # short was given as whole, in its row and in the manifest)
+                short = filetype.not_all_held(held, version.size)
                 if target is not None:
-                    written.append((item.path, str(target), version.size, digest))
+                    written.append((item.path, str(target), held, digest, short))
             times = version.times
             pieces, at = [], 0      # each extent at its place in the file: an unrecorded one moves no later run
             for offset, length in version.runs:
@@ -1417,6 +1429,9 @@ def run_udf_history(session, opts, log) -> Result:
             if version.embedded is not None:
                 pieces = [(0, version.size, None, version.embedded)]
             _, data_map, complete = _run_columns(pieces, version.size or 0)
+            if short:
+                complete = False
+                cut[0] += 1
 
             def unread_counted(runs):
                 found_unread = unread_in_runs(session, [(o, n) for o, n in runs if o is not None])
@@ -1430,7 +1445,8 @@ def run_udf_history(session, opts, log) -> Result:
                    "unique_id": item.unique_id, "entry_offset": version.offset,
                    "versions": item.versions, "version_times": _udf_version_times(item),
                    **_udf_removal(item),
-                   "contents": _with_zeros(item.contents, zeros), "inside": inside(item),
+                   "contents": "; ".join(filter(None, (_with_zeros(item.contents, zeros), short))),
+                   "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
                    "data_map": data_map, "runs_complete": complete,
                    "unread_bytes": None if version.is_dir else unread_counted(version.runs),
@@ -1438,7 +1454,11 @@ def run_udf_history(session, opts, log) -> Result:
                    "changed": cli._time_full(times.get("ctime")), "accessed": cli._time_full(times.get("atime")),
                    "sha256": digest, "extracted": str(target) if target else None}
         files_found = sum(1 for f in found if not f.version.is_dir)
-        result.summary.update(entries=len(found), files=files_found)
+        result.summary.update(entries=len(found), files=files_found, not_whole=cut[0])
+        if cut[0]:
+            result.notes.append(f"{cut[0]} file(s) are not whole: their extents hold fewer bytes than the size recorded, or "
+                                f"lie past the end of the volume. Their contents say how many bytes there are, "
+                                f"runs_complete is false, and sha256, file_type and the file written are of those bytes only")
         result.notes.append(f"{len(found)} entries ({files_found} files, {len(found) - files_found} folders) found in "
                             f"earlier versions of the directories and no longer in the current tree. A recorded "
                             f"file's sha256 is in its row (unless hashing is off), and extract (--extract) writes "
@@ -1459,9 +1479,9 @@ def run_udf_history(session, opts, log) -> Result:
                                 f"runs_complete says. {unread_rows[0]} row(s) have some")
         if extract is not None:
             with io.TextIOWrapper(private.create(manifest), encoding="utf-8", newline="") as f:
-                f.write("path,file,size,sha256\n")
-                for path, file, size, digest in written:
-                    f.write(f"{_csv_line([path, file, size, digest]).rstrip()}\n")
+                f.write("path,file,size,sha256,note\n")
+                for row in written:
+                    f.write(f"{_csv_line(row).rstrip()}\n")
             result.notes.append(f"{len(written)} file(s) written to {extract} (manifest: {manifest})")
 
     def as_csv(rows, _summary):

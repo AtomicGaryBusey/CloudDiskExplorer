@@ -67,7 +67,7 @@ def test_extract_writes_recorded_files_with_hashes(env, disc, tmp_path, capsys):
     assert diary["sha256"] == DIARY_SHA256
     assert hashlib.sha256(Path(diary["extracted"]).read_bytes()).hexdigest() == DIARY_SHA256
     manifest = (out / "cdexp-recovered.csv").read_text(encoding="utf-8").splitlines()
-    assert manifest[0] == "path,file,size,sha256" and len(manifest) == 18
+    assert manifest[0] == "path,file,size,sha256,note" and len(manifest) == 18
     assert all(Path(r["extracted"]).resolve().is_relative_to(out.resolve()) for r in rows if r["extracted"])
     rows = _rows(capsys, str(disc), "--extract", str(out))      # again: nothing overwritten, a second manifest
     assert (out / "cdexp-recovered-2.csv").exists()

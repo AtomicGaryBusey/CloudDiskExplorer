@@ -6696,7 +6696,7 @@ the current tree does not reach, with:
 | `removed` | The modified time and offset of the next version of that folder, the first that no longer names it: writing it is the removal (rm#3's five folders: one root version at 20:58:06Z). Empty when the folder's versions do not show it; `with its folder PATH: TIME (@OFFSET)` when its folder still named it to the end and that folder, or the nearest one above with a removal found, was removed then; a sentence when no later version was found |
 | `removal` | The same in plain words: "removed from its folder when the folder was written at T2; the version before, written at T1, still listed it as 'NAME'", or "went with its folder PATH, removed when the folder above that was written at T2 (inferred: ...)" (rm#3's 17 files), or "last listed as 'NAME' by its folder's version written at T1; no later version of the folder was found". Empty where the folder's versions do not show it. A time with none recorded is said so, in both this and `last_named`. |
 | `entry_offset` | The volume byte of the File Entry its row describes: `cat`, `stat`, `cp` and the API read the file as `@at:ENTRY_OFFSET` |
-| `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded`, or `directory`; with a note when a live file's data is in the same place, and when all that was hashed is [only zeros](#deleted-files-that-read-as-zeros) |
+| `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded` (with how many bytes are, when some are), or `directory`; with a note when the file is not whole (`not whole: only N of its SIZE bytes could be read`), a note when a live file's data is in the same place, and when all that was hashed is [only zeros](#deleted-files-that-read-as-zeros) |
 | `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
 | `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read). Unrecorded extents (allocated but not written, or sparse) are left out, so do not sum the lengths to place a byte in the file: use `data_map` |
 | `data_map`, `runs_complete` | each recorded run with its place in the file, `FILEOFF@VOLOFF+LEN` (an unrecorded extent never moves a later run), and whether the runs cover the whole file |
@@ -6705,8 +6705,8 @@ the current tree does not reach, with:
 
 Each file whose data is recorded also gets `file_type` and `type_mismatch` (see [File types](#file-types)) and its
 `sha256`, read from its data runs (`--no-hash` skips reading them). `--extract FOLDER` writes each such file there
-(names sanitized, never overwriting), with a `cdexp-recovered.csv` manifest of paths, sizes and SHA-256 hashes;
-`extracted` names the copy. In the GUI
+(names sanitized, never overwriting), with a `cdexp-recovered.csv` manifest of paths, sizes and SHA-256 hashes (`size` is what was written; `note` says when that is not the
+whole file); `extracted` names the copy. In the GUI
 it is **Analyze > Earlier directory versions…**.
 
 Checked on CFReDS's Data Leakage rm#3 disc: the five folders the current tree shows only as deleted names come back

@@ -272,6 +272,9 @@ def history(fs, log=lambda message: None) -> list[Found]:
             contents = "recorded (in the file entry)"
         elif not version.runs or any(o is None for o, _ in version.runs):
             contents = "not recorded"
+            if there := sum(n for o, n in version.runs if o is not None):
+                contents += (f" in part: {min(there, version.size)} of its {version.size} bytes have a recorded extent "
+                             f"(data_map gives their places)")
         else:
             contents = "recorded"
         overlap = any(o < lo + ln and lo < o + n for o, n in version.runs if o is not None for lo, ln in live_ranges)

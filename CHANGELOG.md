@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A recovered file that is cut short says so (2026-12-25)
+
+- **Fixed:** `udf-history` gave a file whose extents end early, or lie past the end of the disc, as `recorded`, with `runs_complete` true
+  and its full size in the manifest, while it hashed and wrote only the bytes there were. The row says how many of its bytes could be read,
+  the manifest gives the size written and a new `note` column, and a note counts such files. `fat-orphans` and `ext-deleted` say it too.
+- **Changed:** a file with an extent that was never recorded reads `not recorded in part: N of its SIZE bytes have a recorded extent`.
+
 ### Google Cloud: only what this computer made is deleted (2026-12-25)
 
 - **Security:** `gcp cleanup --yes` (and the GUI) deleted any unattached disk with the reader's labels, and `gcp close` and the clean-up

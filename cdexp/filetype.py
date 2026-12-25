@@ -420,6 +420,38 @@ def end_check(read, size: int) -> str:
         if last >= 0 else f", nor anywhere in its last {len(tail)} bytes")
 
 
+def runs_held(fh, runs, size: int, holes: bool = False) -> int:
+    """How many of a file's first `size` bytes its runs [(volume offset, length), ...] give before they end or leave
+    the volume: a reader gives fewer bytes there, and no error. With `holes`, a run with no offset is of zeros (a UDF
+    extent not recorded); else the file ends there. Reads at most a byte at a few places of each run."""
+    def there(at: int) -> bool:
+        fh.seek(at)
+        return len(fh.read(1)) == 1
+
+    held = 0
+    for start, run in runs:
+        run = min(run, size - held)
+        if run <= 0:
+            break
+        if start is None:
+            if not holes:
+                break
+        elif not there(start + run - 1):
+            low, high = 0, run - 1          # the first byte of the run that the volume has not
+            while low < high:
+                middle = (low + high) // 2
+                low, high = (middle + 1, high) if there(start + middle) else (low, middle)
+            return held + low
+        held += run
+    return held
+
+
+def not_all_held(held: int, size: int) -> str:
+    """What is said of a recovered file with fewer bytes than its recorded size, or ""."""
+    return "" if held >= size else (f"not whole: only {held} of its {size} bytes could be read (its extents hold fewer, or "
+                                    f"lie past the end of the volume)")
+
+
 def runs_reader(fh, runs, size: int):
     """(read(offset, length), chunks()) over a file held in byte runs [(volume offset, length), ...] of `fh`, up to
     `size` bytes: what fat-orphans and udf-history recover."""
