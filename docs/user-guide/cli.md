@@ -1284,7 +1284,9 @@ layouts are indexed without the prefetch.
 The directory walk never enters the same directory inode twice. A crafted image in which a
 directory contains itself or an ancestor is indexed without looping: the walk skips the repeated
 directory, counts it in the index metadata (`directory_loops`), and prints
-`warning: N directory loops skipped (a directory reachable from itself)`. Entries without an inode
+`warning: N directory loops skipped (a directory reachable from itself)`. A folder that has two names and is not inside
+itself, as a move leaves it that was cut off half way, is listed under both, and its files under the first only: `warning: N
+folder(s) have a second name`, with up to three of them by both paths (`folders_twice`). Entries without an inode
 number (FAT) are tracked by their first cluster instead, and exFAT directories by theirs.
 
 NTFS details:
@@ -1882,7 +1884,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of the unreadable directories (and entries) the disk's source did not answer for (the rest are damaged on the disk): how many, and the first 1000. `/` among them: the file system's reader does not say what is missing, or deleted entries were not looked for, so anything can be missing. Absent where the two could not be told apart |
 | `source_version` | all | A digest of the version of the disk's source the index was made of (of every file the disk is made of, as it was when it was opened: a strong version marker, or a local file's size and time), or `not known` when one of them has none |
-| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories skipped because the walk had already entered the same inode |
+| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops`, `folders_twice` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories inside themselves, not entered again; directories with a second name, whose files are listed under the first |
 | `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 

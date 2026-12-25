@@ -450,7 +450,7 @@ short read are carried into the next read, so segment numbers stay aligned on de
 `_walk` (used by every builder except NTFS) walks depth first with an explicit stack, catching
 errors per directory and per entry. It never descends into a directory inode it has already
 entered, so a crafted directory loop cannot make it run forever; skipped loops are counted in
-`directory_loops` and logged as a warning. FAT directories, which have no inode number, are tracked by
+`directory_loops`, folders met under a second name in `folders_twice` (`_Repeats`), each logged as a warning. FAT directories, which have no inode number, are tracked by
 their first cluster. A FAT entry's `ref` is the volume byte offset of its 8.3 directory entry
 (`_fat_entries`), so its contents are read from that entry, not found again by name.
 Timestamps: `btime` is the inode's `crtime` (ext, XFS) with no fallback, or the FAT creation time
@@ -785,7 +785,7 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | `built_at` | all | Unix time |
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records`, `unread_records`, `lost_records`, `lost_folders` | NTFS | Counts from the MFT parse; the last four of damaged records (see `docs/user-guide/cli.md`) |
-| `names`, `unreadable_dirs`, `directory_loops` | ext, XFS, FAT, exFAT | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked |
+| `names`, `unreadable_dirs`, `directory_loops`, `folders_twice` | ext, XFS, FAT, exFAT, ReFS | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked: inside themselves, or under a second name |
 | `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of them the disk's source did not answer for, not damaged on the disk (`unread.NoAnswer`); `/` stands for "anywhere", where a reader does not tell what is missing (`index._Unreadable.whole_volume`) |
 | `source_version`, `source_rule` | all | The version of the disk's source (`blob.source_version`; `not known` without a strong marker) and of the rule for reads with no answer: indexes are compared only where both are equal (`index._before`) |
 | `escaped_names`, `too_deep` | all | Names with `/` or NUL shown as `\x2f`/`\x00`; entries whose path was over 32,767 characters |

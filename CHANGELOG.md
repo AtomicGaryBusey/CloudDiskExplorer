@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Volumes cut off while they were written (2026-12-25)
+
+- **Fixed:** a folder with two names, as a move that was cut off half way leaves it, was called a directory loop. The index now
+  says that it has two names, which, and under which its files are listed (`folders_twice`).
+
 ### What a deleted file's blocks hold now (2026-12-25)
 
 - **Fixed:** `xfs-log` and `xfs-deleted` gave a SHA-256 of blocks that say themselves that they are another inode's: an extended

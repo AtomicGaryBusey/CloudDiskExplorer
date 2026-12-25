@@ -1803,7 +1803,8 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     fs = volume.fs
     claims = Claims()                   # what each deleted entry says its clusters were
     rows = [("/", None, "", "dir", 0, None, 0, None, None, None, None, None, None, None, None, ATTR_DIR_EXFAT)]
-    count = errors = loops = 0
+    count = errors = 0
+    repeats = _Repeats()
     clean = _Names()
     stack = [("/", None)]
     seen = {fs.root_cluster}            # live directories' first clusters (a loop is one met twice)
@@ -1862,7 +1863,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
                         continue    # no clusters, or a directory already walked: not a loop
                     seen_deleted.add(key)
                 elif key is not None and key in seen:
-                    loops += 1
+                    repeats.met(live_dirs[key], child_path)
                     continue
                 elif key is not None:
                     seen.add(key)
@@ -1883,9 +1884,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             index.db.execute("UPDATE entries SET ntfs = ? WHERE path = ? AND ref = ? AND deleted = 1",
                              (json.dumps(details), path, ref))
     log(f"indexed {count} entries ({errors} unreadable directories)")
-    if loops:
-        log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
-    return unreadable.report(clean.report(log, {"names": count, "directory_loops": loops}))
+    return unreadable.report(clean.report(log, {"names": count, **repeats.info(log)}))
 
 
 def _mark_shared(index: Index, claims, state: str, log) -> None:
@@ -2046,7 +2045,8 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
 
     rows = [("/", None, "", "dir", 0, RefsFS.pack_id((ROOT, 0)), 0, None, None, None, None, None, None, None, None,
              0x10)]
-    count = errors = loops = 0
+    count = errors = 0
+    repeats = _Repeats()
     clean = _Names()
     stack = [("/", ROOT)]
     seen = {ROOT}
@@ -2090,7 +2090,7 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
             count += 1
             if kind == "dir":
                 if e.file_id[0] in seen:
-                    loops += 1
+                    repeats.met(dir_paths[e.file_id[0]], child_path)
                     continue
                 seen.add(e.file_id[0])
                 dir_paths[e.file_id[0]] = child_path
@@ -2132,10 +2132,8 @@ def _build_refs(volume: Volume, disk, index: Index, log) -> dict:
     log(f"indexed {count} entries and {deleted} deleted ones from node slack ({errors} unreadable directories); "
         f"{stats.pages} metadata pages, "
         f"{len(stats.checksums_bad)} failed their checksum")
-    if loops:
-        log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
     return unreadable.report(clean.report(log, {"names": count, "deleted": deleted, "log_only": log_only,
-                                                "directory_loops": loops,
+                                                **repeats.info(log),
                                                 "refs_version": fs.version, "checksums_bad": len(stats.checksums_bad)}))
 
 
@@ -2554,6 +2552,35 @@ def _unix_of(node) -> tuple[int, int, int] | None:
     return None
 
 
+class _Repeats:
+    """Live folders met a second time, which are not gone into again: one inside itself (a loop), or one with two names, as
+    a move that was cut off half way leaves it (tests/linuxvm: ext2:106, called a loop)."""
+
+    SHOWN = 3
+
+    def __init__(self):
+        self.loops = self.twice = 0
+        self.examples: list[str] = []
+
+    def met(self, first: str, path: str):
+        """`path` is the folder already listed as `first`."""
+        if path == first or path.startswith(first.rstrip("/") + "/"):
+            self.loops += 1
+            return
+        self.twice += 1
+        if len(self.examples) < self.SHOWN:
+            self.examples.append(f"{path} is also {first}, where its files are")
+
+    def info(self, log) -> dict:
+        if self.loops:
+            log(f"warning: {self.loops} directory loops skipped (a directory reachable from itself)")
+        if self.twice:
+            more = self.twice - len(self.examples)
+            log(f"warning: {self.twice} folder(s) have a second name, as a move that was cut off leaves: their files are listed "
+                f"under the first only ({'; '.join(self.examples)}{f'; and {more} more' if more else ''})")
+        return {"directory_loops": self.loops, "folders_twice": self.twice}
+
+
 class _Facts:
     """What the walk reads of one entry; `lost`: the first read of it the source gave no answer to, when that is kept."""
 
@@ -2591,14 +2618,22 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
 
     claims = fatdeleted.Claims()    # FAT: what each deleted entry says its clusters were
     rows = [("/", None, "", "dir", 0, getattr(root, "inum", None), 0, None, None, None, None, None, None, None)]
-    count, errors, loops = 0, 0, 0
+    count = errors = 0
+    repeats = _Repeats()
     inodes_unread, first_unread = 0, None
     links_unread = bounded.Capped(MAX_UNREADABLE_KEPT)
     clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
     # same directory inode twice, or the walk would not end.
-    seen = {getattr(root, "inum", None), ("cluster", getattr(root, "cluster", None))}
+    # Each with the number of its row, which has its path: a volume can hold millions of folders.
+    seen = {getattr(root, "inum", None): 0, ("cluster", getattr(root, "cluster", None)): 0}
+    before = index.db.execute("SELECT coalesce(max(id), 0) FROM entries").fetchone()[0]
+
+    def path_of(number: int) -> str:
+        held = number - (count + 1 - len(rows))         # the rows not in the database yet are the last ones
+        return rows[held][0] if held >= 0 else \
+            index.db.execute("SELECT path FROM entries WHERE id = ?", (before + number + 1,)).fetchone()[0]
     seen_deleted: set = set()       # deleted FAT directories' first clusters: never a reason to skip a live one there
     unreadable = _Unreadable(log)
     for path, node in unreadable.folders(stack):
@@ -2659,12 +2694,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
                         continue    # an older entry of the same directory (renamed, moved), or no cluster: not a loop
                     seen_deleted.add(inum)
                 elif inum is not None and inum in seen:
-                    loops += 1
+                    repeats.met(path_of(seen[inum]), child_path)
                     continue
                 else:
                     # Also where a deleted entry met first names this cluster (this directory's old name, or a removed
                     # directory's reused cluster): counted as a loop, all the live directory held was left out
-                    seen.add(inum)
+                    seen[inum] = count
                 stack.append((child_path, child))
             if len(rows) >= BATCH:
                 index._insert(rows)
@@ -2681,12 +2716,11 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             log("warning: a part of the first FAT was not looked at, as too many reads of it failed: the second FAT's "
                 "entries were used there")
     log(f"indexed {count} entries ({unreadable.count} unreadable directories)")
-    if loops:
-        log(f"warning: {loops} directory loops skipped (a directory reachable from itself)")
+    again = repeats.info(log)
     if inodes_unread:
         log(f"warning: the inodes of {inodes_unread} entries could not be read (damage, or changes that are only in the "
             f"file system's log): they are listed by name, with no size, times or contents (e.g. {first_unread})")
-    info = {"names": count, "directory_loops": loops, "unreadable_inodes": inodes_unread}
+    info = {"names": count, **again, "unreadable_inodes": inodes_unread}
     if len(links_unread):
         log(f"warning: the targets of {len(links_unread) + links_unread.dropped} symbolic links could not be read; "
             f"each is listed, with a note (e.g. {links_unread.items[0]})")
