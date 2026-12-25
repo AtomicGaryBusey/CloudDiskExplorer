@@ -695,6 +695,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Programs run… | [`launched`](cli.md#launched) | CSV, JSON |
 | Any volume ▸ ZFS pool history… (ZFS) | [`zfs-history`](cli.md#zfs-history) | CSV, JSON |
 | Any volume ▸ Cryptography inventory… | [`crypto-inventory`](cli.md#crypto-inventory) | CSV, JSON |
+| Any volume ▸ MFT records… (also on a volume that has no index or does not open) | [`mft-search`](cli.md#mft-search) | CSV, JSON |
 | Any volume ▸ Non-zero map… | [`nonzero-map`](cli.md#nonzero-map): `--start`, `--min-run`, `--granularity`, `--max-runs`, `--live` | CSV, JSON |
 
 The artifact analyses are in four submenus (Windows artifacts, macOS, Linux, Any volume), so the menu fits a small window; each one's paths

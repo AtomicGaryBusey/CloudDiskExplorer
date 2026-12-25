@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### NTFS file records of a lost or older MFT (2026-12-24)
+
+- **Added:** `cdexp mft-search` (analysis and feature `mft-search`): the MFT records that lie anywhere on a volume, for an NTFS volume
+  whose `$MFT` is lost and for what is left of one from before a format. It reads the whole volume and needs no index. A path is given
+  only as far as the records prove it, and what is likely but not proved says so.
+- **Changed:** the description of an NTFS volume that does not open names `cdexp mft-search`.
+- **Changed:** the GUI's Analyze menu opens on a volume with no index or no file system, for the analyses that need neither.
+
 ### Files on sectors that nobody read (2026-12-24)
 
 - **Added:** an acquisition that meets a bad sector puts something in its place, mostly zeros, and E01, Ex01, AFF and AFF4 images

@@ -5220,6 +5220,15 @@ def cmd_nonzero_map(args):
     session.close()
 
 
+def cmd_mft_search(args):
+    """The FILE records of an NTFS volume whose $MFT is lost (see ops.run_mft_search)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_mft_search(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_free_search(args):
     """A keyword search of a volume's free space (see ops.run_free_search)."""
     from . import ops
@@ -8738,6 +8747,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--max-runs", metavar="N", help="stop after N runs, and say where to go on (default 1000)")
     p.add_argument("--live", action="store_true", help="also say how much of each run is in live files' extents "
                                                        "(needs the volume's index)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("mft-search", cmd_mft_search, "NTFS: the MFT records (FILE) that lie anywhere on a volume, with the "
+                                                   "names, paths, times and data runs they give: for a volume whose "
+                                                   "$MFT is lost, and for what is left of one from before a format "
+                                                   "(reads the whole volume)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

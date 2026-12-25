@@ -121,6 +121,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   "zfs-history": "ZFS pool history",
   "crypto-inventory": "Cryptography inventory",
   "nonzero-map": "Non-zero map",
+  "mft-search": "MFT records",
 };
 
 // Those that take --clock-corrected and give it in columns of its own (timeline and browser-history have their own box)
@@ -149,6 +150,9 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
   "xfs-log": ["xfs"],
   "zfs-history": ["zfs"],
 };
+
+// Those that read the volume itself: offered with no index too, and where no file system opens (the server's needs_index).
+const NO_INDEX: AnalysisKind[] = ["nonzero-map", "mft-search"];
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
   { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums; FAT copies, cluster chains and lost chains; exFAT boot checksums, entry sets, chains against the bitmap; UDF anchors, descriptor copies and integrity descriptor" },
@@ -206,6 +210,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "crypto-inventory", label: "Cryptography inventory…", icon: <DocumentSearch16Regular />, hint: "cdexp crypto-inventory: the cryptography a volume holds or uses (certificates, private key types, SSH, TLS settings, disk encryption, Windows certificate stores), each classed by what breaks it: broken now, quantum-vulnerable, post-quantum hybrid, post-quantum, symmetric" },
   { group: "Any volume", kind: "nonzero-map", label: "Non-zero map…", icon: <DocumentSearch16Regular />, hint: "cdexp nonzero-map: the volume's non-zero blocks as runs, where data is or was (deleted or not); with --live, how much of each run is in live files" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
+  { group: "Any volume", kind: "mft-search", label: "MFT records…", icon: <DocumentSearch16Regular />, hint: "cdexp mft-search: NTFS's file records (MFT) anywhere on the volume, for one whose $MFT is lost or that was formatted since; reads all of the volume" },
   { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
   { group: "Any volume", kind: "yara", label: "YARA scan…", icon: <DocumentSearch16Regular />, hint: "cdexp yara: scan the volume's files (by name, folder and deleted state) with YARA rules, each file read whole; one row per rule that matched" },
@@ -240,7 +245,7 @@ export function AnalyzeMenuItems({
       : `${only!.map((f) => FS_NAMES[f] ?? f).join(" and ")} volumes only`;
     return (
       <Tooltip key={entry.kind} content={reason} relationship="description" positioning="after">
-        <MenuItem icon={entry.icon} disabled={disabled || elsewhere} onClick={() => onPick(entry.kind)}>
+        <MenuItem icon={entry.icon} disabled={(disabled && !NO_INDEX.includes(entry.kind)) || elsewhere} onClick={() => onPick(entry.kind)}>
           {entry.label}
         </MenuItem>
       </Tooltip>
@@ -261,7 +266,10 @@ export function AnalyzeMenuItems({
         // A submenu each, so the menu stays as short as it was (a long one ran off small windows)
         <Menu key={group} positioning={{ position: "after", align: "top" }}>
           <MenuTrigger disableButtonEnhancement>
-            <MenuItem icon={<DocumentSearch16Regular />} disabled={disabled}>{group}</MenuItem>
+            <MenuItem icon={<DocumentSearch16Regular />} 
+                      disabled={disabled && !MENU.some((entry) => entry.group === group && NO_INDEX.includes(entry.kind))}>
+              {group}
+            </MenuItem>
           </MenuTrigger>
           <MenuPopover>
             <MenuList>{MENU.filter((entry) => entry.group === group).map(item)}</MenuList>
@@ -696,6 +704,7 @@ export function AnalysisDialog({
       case "forte-agent":
       case "launched":
       case "zfs-history":
+      case "mft-search":
       case "crypto-inventory":
         return {};
       case "ext-deleted":
@@ -1561,6 +1570,13 @@ export function AnalysisDialog({
                        hint="Only for an external journal: the label of this disk's volume that holds it (a note says so when the journal is elsewhere). Leave empty otherwise">
                   <Input className="mono" value={journalVolume} onChange={(_, d) => setJournalVolume(d.value)} />
                 </Field>
+              )}
+              {kind === "mft-search" && (
+                <span>
+                  Looks for NTFS&apos;s file records all over the volume: for one whose $MFT is lost, and for what an older one left
+                  from before a format. No index and no file system are needed. It reads the whole volume, so from a cloud disk
+                  that is as much to download.
+                </span>
               )}
               {kind === "nonzero-map" && (
                 <>

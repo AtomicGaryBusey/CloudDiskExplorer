@@ -1,11 +1,12 @@
-"""Whole-volume analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time): zfs-history, nonzero-map, free-search and pageranges. ops re-exports their names."""
+"""Whole-volume analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of 2026-12-19: ops.py split into a module per analysis, a group at a time): zfs-history, nonzero-map, mft-search, free-search and pageranges. ops re-exports their names."""
 
 from __future__ import annotations
 
 from .. import bounded
+from .. import cli
 from .. import rawread
 from ..winpath import sqlite_path
-from ..ops import (FREE_SEARCH_COLUMNS, MAX_NOT_LIVE_RANGES, MAX_NOT_LIVE_TYPED, NONZERO_COLUMNS, Result, ZFS_HISTORY_COLUMNS, _simple_result)
+from ..ops import (FREE_SEARCH_COLUMNS, MFT_SEARCH_COLUMNS, MAX_NOT_LIVE_RANGES, MAX_NOT_LIVE_TYPED, NONZERO_COLUMNS, Result, ZFS_HISTORY_COLUMNS, _ns_text, _simple_result)
 
 
 YEAR_10000 = 253402300800          # the first second Python's dates do not reach
@@ -239,6 +240,100 @@ def run_nonzero_map(session, opts, log) -> Result:
                                 f"{volume.size}: the rest was not looked at, and is not shown to be zero")
 
     return _simple_result("nonzero-map", NONZERO_COLUMNS, rows)
+
+
+MFT_SEARCH_TIMES = ("created", "modified", "changed", "accessed", "fn_created", "fn_modified", "fn_changed", "fn_accessed")
+
+
+def run_mft_search(session, opts, log) -> Result:
+    """The FILE records of an NTFS volume, looked for over all of it (mftsearch.py): for a volume whose $MFT is lost, and
+    for what an older $MFT left on one that opens, whose own $MFT is not listed again. Any volume, no index needed."""
+    import sqlite3
+
+    from .. import mftsearch
+
+    volume, disk = session.volume, session.disk
+    place = volume.offset if volume.is_contiguous else None
+
+    def prefetch(pieces):
+        if place is not None and hasattr(disk, "prefetch_ranges"):
+            disk.prefetch_ranges([(place + offset, length) for offset, length in pieces])
+
+    def rows(result):
+        log(f"reading all of volume {cli._printable(volume.label)}, {volume.size} bytes ({volume.size / 2**30:.1f} GiB), but "
+            f"for what its image never stored: from a remote disk that is as much to fetch")
+        try:
+            with mftsearch.opened(volume, cli.CACHE, log, prefetch) as search:
+                search.scan()
+                counts: dict = {"paths_whole": 0, "paths_not_whole": 0, "paths_through_pieces": 0}
+                for row in search.rows():
+                    counts["paths_whole"] += row["path_whole"] is True
+                    counts["paths_not_whole"] += row["path_whole"] is False
+                    counts["paths_through_pieces"] += "another piece" in (row["path_note"] or "")
+                    yield {**row, "disk_offset": place + row["offset"] if place is not None else None,
+                           **{name: _ns_text(row[name]) for name in MFT_SEARCH_TIMES}}
+                _mft_search_said(result, volume, place, search, counts)
+        except sqlite3.OperationalError as exc:
+            raise SystemExit(f"mft-search: the records found could not be kept in {cli.CACHE}: {exc}")
+
+    return _simple_result("mft-search", MFT_SEARCH_COLUMNS, rows)
+
+
+def _mft_search_said(result, volume, place, search, counts: dict) -> None:
+    """The summary and notes of a search that has given its rows."""
+    totals, known, pieces = search.totals, search.known, search.pieces()
+    result.summary.update(volume_size=volume.size, volume_disk_offset=place, **totals, **counts, largest_pieces=pieces,
+                          cluster_size=known.cluster, formats=[_ns_text(at) for at in search._formats])
+    notes, found = result.notes, totals["records"]
+    if totals["stopped"]:
+        notes.append(f"warning: stopped at byte {totals['searched_to']} of the volume's {volume.size}: {totals['stopped']}. "
+                     f"What comes after was not searched")
+    if totals["unread_bytes"]:
+        notes.append(f"warning: {totals['unread_bytes']} bytes cannot be read, so records in them are not found: "
+                     + ", ".join(f"{n} at byte {at}" for at, n in totals["unread_places"][:3])
+                     + (" and more (unread_places)" if len(totals["unread_places"]) > 3 else "")
+                     + (f"; {totals['in_unread']} place(s) that begin with FILE go on into them, and are not listed"
+                        if totals["in_unread"] else ""))
+    live = (f"; {totals['live_records']} in the volume's own $MFT are not listed: the index has them"
+            if known.live is not None else "")
+    if not found:
+        notes.append(f"no FILE record found in the {totals['searched_to']} bytes searched{live}")
+    else:
+        notes.append(f"{found} FILE record(s) in {totals['pieces']} piece(s) of a table: {totals['in_use']} marked in use, "
+                     f"{totals['not_in_use']} not{live}. A piece is records that follow each other with rising numbers. "
+                     "The largest: " + "; ".join(
+                         f"{p['records']} at byte {p['offset']}" + (f" (records {p['first_record']} to {p['last_record']})"
+                                                                    if p["first_record"] is not None else "")
+                         for p in sorted(pieces, key=lambda p: -p["records"])[:3]))
+        notes.append("each row is one record as it was last written: in use says that it was then, not that the file is there "
+                     "now. offset is the volume's, disk_offset the disk's; times are UTC")
+        notes.append(f"{counts['paths_whole']} path(s) reach the root folder; {counts['paths_not_whole']} begin with the MFT "
+                     f"record that is missing, and path_note says why"
+                     + (f"; {counts['paths_through_pieces']} go through a record of another piece, which fits by its number, "
+                        f"sequence and times but is not proved to be of the same table" if counts["paths_through_pieces"] else ""))
+        notes.append("runs are BYTE+LENGTH of the volume, in the file's order: what the record said of its data. What lies there "
+                     f"now may be another file's. Nothing is exported: `cdexp read -v {cli._printable(volume.label)} DISK BYTE LENGTH` "
+                     f"gives a run's bytes")
+        notes.append("place says what is known of where a record lies: " + (
+            "$MFTMirr, $LogFile, or whether its clusters are in use or free (`cdexp owner` names the file)"
+            if known.free is not None else "$MFTMirr by the boot sector, $LogFile by its own record where that was found; "
+            "empty: not known, and the record may then lie in a file's data, such as a disk image's (largest_pieces has in_runs_of, "
+            "the records found whose runs hold the piece)"))
+        if any(p["records"] and p["first_record"] is not None for p in pieces):
+            notes.append("copies counts the records found with the same number, and by_lsn compares their $LogFile sequence "
+                         "numbers: the highest is the newest among those of one file system. A format starts the numbers again")
+    if known.cluster is None:
+        notes.append("the volume has no NTFS boot sector: the size of a cluster is a record's own where it tells it")
+    if len(search._formats) > 1:
+        notes.append(f"the records of system files were made at {len(search._formats)} times more than an hour apart, so there "
+                     f"were as many formats, or another volume's records are among them: " + ", ".join(
+                         str(_ns_text(at)) for at in search._formats[:5]))
+    if totals["not_intact"]:
+        notes.append(f"{totals['not_intact']} more place(s) begin with FILE and are not listed: no record, or one torn or "
+                     f"overwritten, by its update sequence (the first are in not_intact_places)")
+    if totals["bytes_not_stored"]:
+        notes.append(f"{totals['bytes_not_stored']} bytes were not read: the image never stored them, so they read as zeros")
+    notes.extend(known.notes)
 
 
 def run_free_search(session, opts, log) -> Result:

@@ -180,6 +180,9 @@ class Sweep:
         test_ntfs_shared_clusters.two_deleted(img / "ntfs-claims.img")
         test_never_read.with_errors(img / "encase6-best.E01", img / "lost.E01",    # NOTES.TXT's second sector
                                     [(test_never_read.FLOPPY.index(b"line 00000 of the notes") // 512 + 1, 1)])
+        import test_mftsearch
+
+        (img / "mft-lost.img").write_bytes(test_mftsearch._wiped(test_mftsearch._fixture("ntfs-traps.img.gz")))
         (img / "url.txt").write_text("https://example.invalid/disk.vhd\n", encoding="utf-8")
         # the file viewer's files (the owner's request of 2026-12-18): text with non-ASCII, a 2x2 PNG, binary bytes
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
@@ -214,7 +217,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "mft-lost": str(img / "mft-lost.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "fat-damaged": str(img / "fat-damaged.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
@@ -786,6 +789,38 @@ class Sweep:
         else:
             page.keyboard.press("Escape")
             page.keyboard.press("Escape")
+
+    def step_mft_search(self, page):
+        """MFT records on a volume that does not open: the tree's Analyze menu offers it there, and only what needs no
+        index and no file system (the menu was disabled as a whole until 2026-12-24)."""
+        self.open_disk(page, "mft-lost")
+        disk = page.get_by_role("treeitem", name="mft-lost", exact=True).first
+        disk.focus()
+        page.keyboard.press("ArrowRight")
+        volume = page.get_by_role("treeitem", name=re.compile("^Volume 0"))
+        volume.first.wait_for(timeout=8000)
+        volume.first.click(button="right")
+        page.wait_for_timeout(400)
+        page.get_by_role("menuitem", name="Analyze").first.click()
+        page.wait_for_timeout(500)
+        journal = page.get_by_role("menuitem", name="Change journal…").first
+        self.submenu(page, "Any volume")
+        item = page.get_by_role("menuitem", name="MFT records…").first
+        self.shot(page, "mft-search-menu")
+        self.record("mft_search", "a volume that does not open offers MFT records, and no analysis that needs an index",
+                    item.is_enabled() and not journal.is_enabled()
+                    and not page.get_by_role("menuitem", name="SQLite records…").first.is_enabled())
+        item.click()
+        dialog = page.get_by_role("dialog")
+        dialog.first.wait_for(timeout=8000)
+        self.shot(page, "mft-search-dialog")
+        self.record("mft_search", "its dialog says that the whole volume is read", "reads the whole volume" in dialog.first.inner_text(),
+                    dialog.first.inner_text()[:300])
+        dialog.first.get_by_role("button", name=re.compile("^(Run|Start|Analyze)")).first.click()
+        note = page.get_by_text(re.compile("reach the root folder"))
+        note.first.wait_for(timeout=30000)
+        self.shot(page, "mft-search-results")
+        self.record("mft_search", "the records found are listed, with how many paths reach the root", note.count() > 0)
 
     def step_apfs_unlock(self, page):
         self.open_disk(page, "mac")
@@ -2731,7 +2766,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

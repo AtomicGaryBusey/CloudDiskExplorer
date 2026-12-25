@@ -351,7 +351,8 @@ export type AnalysisKind =
   | "launched"
   | "zfs-history"
   | "crypto-inventory"
-  | "nonzero-map";
+  | "nonzero-map"
+  | "mft-search";
 
 export type ResultFormat = "csv" | "json" | "bodyfile" | "txt";
 
