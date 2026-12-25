@@ -203,6 +203,11 @@ The MCP server's build for it is `e2b04265` (`mcp-stable-20261225b`, tag object 
 Deployed on macOS and Windows x64 (2026-12-25): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both
 builds, clean. On Windows x64 an export check's SHA-256 was as expected.
 
+Windows ARM64 (2026-12-25, Python 3.13.17): the whole `tools/ci.py run` of `e9a1adac` passed: 8,462 passed, 125 skipped, 0 failed; validation as
+before; sweep 936 of 936; Pythons 3.11 to 3.14, 191 passed each; both installs. The MCP server's suite with it: 10,728 passed, 68 skipped,
+0 failed. Then deployed there: both tags verified, `cdexp doctor` 21 ok, 2 missing, 0 warnings, 3 not on this platform, both builds clean, and
+the export check as expected.
+
 ### stable-20261225: de977f96 (named 2026-12-25, tag object `17321780`)
 
 The thirty-first named build, named on my own judgment under the owner's standing word of 2026-12-19: the file records of a lost or formatted
