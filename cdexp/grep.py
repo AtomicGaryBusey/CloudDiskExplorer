@@ -9,6 +9,8 @@ file and the bytes around it as text.
 
 from __future__ import annotations
 
+import bisect
+import functools
 import re
 
 from .freesearch import CONTEXT, MAX_PATTERN, _shown, compile_patterns
@@ -92,13 +94,18 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
         parsed = parser.parse(given)
     except re.error:
         return "not read"
-    # One character of each kind stands for the rest: those the parsed pattern names, their neighbours, and
-    # Latin-1.
-    named = set() if as_bytes else {n + d for n in _named(parsed) for d in (-1, 0, 1)} | {
-        n for c in map(chr, _named(parsed)) for v in (c.lower(), c.upper(), c.upper().lower()) for n in map(ord, v)}
+    fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
+    # One character of each kind stands for the rest: Latin-1, and of those that the parsed pattern names their neighbours, their
+    # other cases, and the next one in each class and out of it. What two ranges share begins where one of them does, so what
+    # they share with a class has its first character here.
+    named = set() if as_bytes else _named(parsed)
+    if named:
+        named |= _odd_cases() if fold else set()
+        named |= {n for c in map(chr, named) for v in (c.lower(), c.upper(), c.upper().lower()) for n in map(ord, v)}
+        named |= {n + d for n in named for d in (-1, 1)} | {
+            edges[at] for n in named for edges in _class_edges() if (at := bisect.bisect_left(edges, n)) < len(edges)}
     every = frozenset(chr(n) for n in {*range(256), *named} if 0 <= n < 0x110000)
     unit = -(-len(every) // 256)
-    fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
     # What a pattern takes may be put too large here, never too small. So in what a negation leaves out a letter stands for its
     # other case only where that is sure, and an (?a) somewhere leaves both readings of \\w open.
     sure = any_case and re.search(r"\(\?[a-zA-Z]*-[a-zA-Z]*i", pattern) is None
@@ -306,6 +313,20 @@ NO_WIDTH = ("AT", "ASSERT", "ASSERT_NOT")
 
 class _Slow(Exception):
     """A pattern that _regex_slow refuses, and why."""
+
+
+@functools.cache
+def _class_edges() -> list[list[int]]:
+    """For each class, where in Unicode it begins and ends, over and over."""
+    text = "".join(map(chr, range(0x110000)))
+    return [[place for run in re.finditer(f"{found}+", text) for place in run.span()] for found in CLASSES.values()]
+
+
+@functools.cache
+def _odd_cases() -> frozenset[int]:
+    """The characters that are not simply the other case of their other case: \u212a (Kelvin) is a k, and k is a K."""
+    return frozenset(n for n in range(0x20000) for c in (chr(n),) if c.upper() != c and c.upper().lower() != c or
+                     c.lower() != c and c.lower().upper() != c)
 
 
 def _named(items: object) -> set[int]:
