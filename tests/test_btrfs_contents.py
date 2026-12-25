@@ -18,7 +18,7 @@ from test_btrfs import FIXTURES, _image, _node, _remote_error
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
 BIG = bytes(range(256)) * 4096
-WRONG = "fail their checksum in every copy there is"
+WRONG = "checksum in every copy there is"
 
 
 def _open(data, path="/big.bin"):
@@ -71,7 +71,7 @@ def test_a_changed_sector_is_given_and_said():
         got = fs.open(entry).read()
         assert [n for n in range(256) if got[n * 4096:][:4096] != BIG[n * 4096:][:4096]] == [3, 200]
     said = fs.damage_said(entry.ref)
-    assert said.startswith(f"2 of the sectors read of this file {WRONG}") and said.count("0x") == 2
+    assert said.startswith(f"2 of the sectors read of this file fail their {WRONG}") and said.count("0x") == 2
     other = next(e for e in fs.entries() if e.path == "/hello.txt")
     fs.open(other).read()
     assert fs.damage_said(other.ref) == ""
@@ -137,6 +137,25 @@ def _csum_leaf_harmed(data):
     for stripe in chunk.stripes:
         data[stripe.offset + address - chunk.offset + 8000] ^= 1
     return data
+
+
+def test_the_sentences_for_one_sector_and_for_more():
+    """The MCP server tells the three cases apart by these words."""
+    end = " (logical address 0x1000)"
+    for kind, one, more in (
+            ("mended", "is damaged in the first copy and was read from another, which is sound",
+             "are damaged in the first copy and were read from another, which is sound"),
+            ("unchecked", "has no checksum that could be read, so it was not checked",
+             "have no checksum that could be read, so they were not checked"),
+            ("unsound", "fails its checksum in every copy there is: the bytes there are damaged or were changed outside "
+                        "the file system",
+             "fail their checksum in every copy there is: the bytes there are damaged or were changed outside the file "
+             "system")):
+        met = btrfs._Sectors()
+        getattr(met, kind).put(0x1000, True)
+        assert met.said() == f"1 of the sectors read of this file {one}{end}"
+        getattr(met, kind).put(0x2000, True)
+        assert met.said() == f"2 of the sectors read of this file {more}{end[:-1]}, 0x2000)"
 
 
 def test_checksums_that_cannot_be_trusted_accuse_nothing():
@@ -327,7 +346,7 @@ def test_a_second_copy_that_is_wrong_too_is_not_called_sound():
     disk.bad = (at, at + 4096)
     fs.open(entry).read()
     said = fs.damage_said(entry.ref)            # (the rest of the block the bad sector is in: read from the second copy)
-    assert f"1 of the sectors read of this file {WRONG}" in said and hex(next(iter(fs._sectors[entry.ref].unsound))) in said
+    assert f"1 of the sectors read of this file fails its {WRONG}" in said and hex(next(iter(fs._sectors[entry.ref].unsound))) in said
     assert not set(fs._sectors[entry.ref].unsound) & set(fs._sectors[entry.ref].mended)
 
 

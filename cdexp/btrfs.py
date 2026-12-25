@@ -270,15 +270,18 @@ class _Sectors:
 
     def said(self) -> str:
         out = []
-        for where, what in (
-                (self.unsound, "fail their checksum in every copy there is: the bytes there are damaged or were changed "
-                               "outside the file system"),
-                (self.mended, "are damaged in the first copy and were read from another, which is sound"),
-                (self.unchecked, "have no checksum that could be read, so they were not checked")):
+        for where, one, several in (            # (the MCP server matches these words: tell it before a change)
+                (self.unsound, *(f"{verb} checksum in every copy there is: the bytes there are damaged or were changed "
+                                 "outside the file system" for verb in ("fails its", "fail their"))),
+                (self.mended, "is damaged in the first copy and was read from another, which is sound",
+                 "are damaged in the first copy and were read from another, which is sound"),
+                (self.unchecked, "has no checksum that could be read, so it was not checked",
+                 "have no checksum that could be read, so they were not checked")):
             if where:
                 shown = ", ".join(hex(address) for address in list(where)[:MAX_BLOCKS_SHOWN])
                 more = f" and {len(where) - MAX_BLOCKS_SHOWN} more" if len(where) > MAX_BLOCKS_SHOWN else ""
-                out.append(f"{'at least ' if where.full else ''}{len(where)} of the sectors read of this file {what} "
+                out.append(f"{'at least ' if where.full else ''}{len(where)} of the sectors read of this file "
+                           f"{one if len(where) == 1 else several} "
                            f"(logical address {shown}{more})")
         return "; ".join(out)
 
