@@ -1503,7 +1503,9 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
     log(f"indexed {len(names)} names from {len(records)} MFT records ({deleted} not in use, {orphans} orphaned)")
     if corrupt:
         log(f"warning: {len(corrupt)} MFT records could not be parsed (segments {corrupt[:10]}"
-            f"{'...' if len(corrupt) > 10 else ''})")
+            f"{'...' if len(corrupt) > 10 else ''})" + (
+                f"; {reserved} of them among 12 to 23, which NTFS keeps for itself and puts no file in"
+                if (reserved := sum(12 <= segment <= 23 for segment in corrupt)) else ""))
         if corrupt.unread:
             log(f"warning: a part of {len(corrupt.unread)} damaged MFT records cannot be read from the image"
                 + (", or was not looked at: too many reads of $MFT failed" if corrupt.budget.spent else ""))

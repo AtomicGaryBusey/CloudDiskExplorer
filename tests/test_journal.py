@@ -541,7 +541,12 @@ def test_lifecycles_mark_the_renames_of_a_wiping_tool():
     assert result.summary["wipe_renames"] == 3 and any("does not say that a file was not wiped" in n for n in result.notes)
     assert set(lives["1-1"]) == set(ops.LIFECYCLE_COLUMNS)
     clean = types.SimpleNamespace(summary={}, notes=[])
-    assert list(ops._lifecycles(iter(renames("3-1", wiped[:4])), clean)) and "wipe_renames" not in clean.summary
+    assert list(ops._lifecycles(iter(renames("3-1", wiped[:4])), clean)) and clean.summary["wipe_renames"] == 0
+    assert any("no file was renamed as a wiping tool does" in n and "among the 8 new-name records" in n for n in clean.notes)
+    unlooked = types.SimpleNamespace(summary={}, notes=[])          # a filter left the renames out
+    rows = [dict(row, reasons=["CLOSE"]) for row in renames("1-1", wiped)]
+    assert list(ops._lifecycles(iter(rows), unlooked)) and unlooked.summary["wipe_renames"] is None
+    assert any("was not looked for" in n for n in unlooked.notes) and not any("no file was renamed" in n for n in unlooked.notes)
 
 
 def test_stat_takes_segment_sequence_and_refuses_a_reused_record(env, image, capsys):

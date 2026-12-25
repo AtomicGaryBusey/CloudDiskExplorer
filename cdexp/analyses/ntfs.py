@@ -564,7 +564,7 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     # (Windows 10's POSIX deletes free the name at once, and write FILE_DELETE when the last handle closes), at the
     # same instant or just after (the cdexp MCP server's eval round r1104, its W10 run 3)
     taken: dict = {}
-    over = 0
+    over = renames = 0
     for row in records:
         key, when, reasons = row["file"], row["_seconds"], set(row["reasons"])
         life = files.get(key)
@@ -607,6 +607,7 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
             # (the cdexp MCP server's round 37)
             life["hard_links"].append(row["path"])
         if "RENAME_NEW_NAME" in reasons:
+            renames += 1
             _note_rename(life, row)
         if "FILE_CREATE" in reasons and life["created"] is None:
             life["created"] = row["time"]
@@ -668,8 +669,16 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     result.summary["lifecycles"] = len(order)
     if kinds:
         result.summary["deleted_as"] = dict(kinds)
+    # A count of 0 and an empty column were the same as "not looked for" (the MCP server's evaluation, 2026-12-24)
+    result.summary["wipe_renames"] = wiped if renames else None
+    if not wiped:
+        result.notes.append(
+            f"no file was renamed as a wiping tool does before it deletes one (wipe_renames: {WIPE_RENAMES} times or more in "
+            f"quick succession, each time to a new name of the same length), among the {renames} new-name records listed. A tool "
+            "that wipes without renaming leaves no such mark, so this does not say that no file was wiped" if renames else
+            "no new-name record (RENAME_NEW_NAME) is among those listed, so whether a wiping tool renamed files was not looked "
+            "for: wipe_renames is empty for all")
     if wiped:
-        result.summary["wipe_renames"] = wiped
         result.notes.append(f"{wiped} file(s) were renamed {WIPE_RENAMES} times or more in quick succession, each time "
                             f"to a new name of the same length (wipe_renames): the mark of a tool that wipes a file's "
                             f"name before deleting it (SDelete: 26 names, AAAA to ZZZZ; Eraser: names of random "

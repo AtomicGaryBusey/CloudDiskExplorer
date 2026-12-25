@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Answers that were empty with no reason (2026-12-24)
+
+- **Changed:** `journal --lifecycles` always says whether renames of a wiping tool were looked for: `summary.wipe_renames` is 0 where
+  none was found, and null, with a note, where the records listed have no renames.
+- **Changed:** the warning for MFT records that could not be parsed says how many are among 12 to 23, which hold no files.
+
 ### Files on sectors that a floppy image lacks (2026-12-24)
 
 - **Fixed, can affect results:** a file on sectors that an ImageDisk, Teledisk or MSA image does not hold says so, and gets no hash, as

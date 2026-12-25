@@ -125,6 +125,18 @@ def test_a_free_record_of_zeros_is_no_loss(tmp_path):
     assert idx.problems() == []
 
 
+def test_a_damaged_record_that_holds_no_file_by_design_says_so(whole, tmp_path):
+    """Records 12 to 23: which files were lost with them was asked, and none can be."""
+    data = bytearray(_image())
+    for segment in (15, 23, whole["record"]):
+        at = MFT + segment * 1024
+        assert data[at:at + 4] == b"FILE"
+        data[at + 512:at + 1024] = bytes(512)
+    _, idx, said = _built(BadDisk(bytes(data)), tmp_path)
+    assert f"3 MFT records could not be parsed (segments [15, 23, {whole['record']}]); 2 of them among 12 to 23" in said
+    assert any("puts no file in" in problem for problem in idx.problems())
+
+
 @pytest.mark.parametrize("how", ["unreadable", "zeros"])
 def test_a_record_damaged_in_its_second_half_keeps_its_name(whole, tmp_path, how):
     """The whole record was left out, and for a folder everything in it orphaned."""
@@ -137,7 +149,7 @@ def test_a_record_damaged_in_its_second_half_keeps_its_name(whole, tmp_path, how
     assert set(got) == set(whole["paths"]) and got[whole["folder"]]["kind"] == "dir"
     note = json.loads(got[whole["folder"]]["ntfs"])["recovery_note"]
     assert ("cannot be read from byte 512 on" if how == "unreadable" else "does not match from byte 512 on") in note
-    assert "could not be parsed" in said and "hold nothing" not in said
+    assert "could not be parsed" in said and "hold nothing" not in said and "among 12 to 23" not in said
 
 
 def test_the_root_folder_is_record_5_whatever_is_left_of_it(whole, tmp_path):
