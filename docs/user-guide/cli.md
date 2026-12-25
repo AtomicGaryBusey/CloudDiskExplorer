@@ -6955,7 +6955,7 @@ which NTFS keeps in the update sequence array.
 
 While it runs, the records found are in a private folder in the cache (`mft-search/cdexp-mft-*`), which has names from the
 evidence in it. It is removed at the end, after a cancel too. A search that is killed leaves it, and the next one, of any
-disk, removes it. On a file system without locks it cannot tell, and leaves the folder there: remove it by hand.
+disk, removes it once it is a minute old. On a file system without locks it cannot tell, and leaves the folder there: remove it by hand.
 
 What it does not find: records in what BitLocker or another layer encrypts (unlock the volume first), records inside
 compressed files or archives, and a record that does not begin at a sector of the volume.

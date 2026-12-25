@@ -36,6 +36,7 @@ import shutil
 import sqlite3
 import struct
 import tempfile
+import time
 from bisect import bisect_right
 from collections import OrderedDict
 from pathlib import Path
@@ -714,6 +715,7 @@ def _shown(name) -> str:
     return escape_component(escape_lone_surrogates(_text(name)))
 
 
+YOUNG = 60                      # seconds: a folder changed since is not looked at, as its search may not hold its lock yet
 LOCK = "in-use"                 # a file in a search's folder, whose lock the search holds as long as its process lives
 
 
@@ -750,11 +752,12 @@ def _remove(folder: Path, lock) -> None:
 
 def remove_left(root: Path) -> int:
     """Remove the folders of searches whose process ended without removing its own (it was killed): they have names from
-    the evidence in them. One whose lock is held, or that has none, is let be. Returns how many went."""
+    the evidence in them. One whose lock is held, or that has none, or that is YOUNG, is let be. Returns how many went."""
     gone = 0
     for folder in root.glob(PREFIX + "*"):
         try:
-            if folder.is_symlink() or not (folder / LOCK).is_file() or (folder / LOCK).is_symlink():
+            if folder.is_symlink() or not (folder / LOCK).is_file() or (folder / LOCK).is_symlink() \
+                    or time.time() - folder.stat().st_mtime < YOUNG:
                 continue
             lock = open(folder / LOCK, "r+b")
         except OSError:

@@ -4,11 +4,13 @@ place is lost, and of one from before a format. Truth: the index of the same vol
 import gzip
 import json
 import lzma
+import os
 import random
 import shutil
 import struct
 import subprocess
 import sys
+import time
 import types
 from collections import defaultdict
 from pathlib import Path
@@ -684,6 +686,8 @@ with mftsearch.opened(volume, pathlib.Path(sys.argv[2])) as search:
     try:
         folder = Path(running.stdout.readline().strip())
         assert folder.parent == cache and (folder / "records.sqlite").exists()
+        older_than_a_minute = time.time() - 2 * mftsearch.YOUNG
+        os.utime(folder, (older_than_a_minute, older_than_a_minute))
         said = []
         _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), said.append)
         assert (folder / "records.sqlite").exists() and not any("killed" in line for line in said)
@@ -693,7 +697,10 @@ with mftsearch.opened(volume, pathlib.Path(sys.argv[2])) as search:
         running.kill()
         running.wait()
         running.stdout.close()
-    assert (folder / "records.sqlite").exists()
+    os.utime(folder)            # made just now: a living search may not have its lock yet
+    _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), said.append)
+    assert (folder / "records.sqlite").exists() and not any("killed" in line for line in said)
+    os.utime(folder, (older_than_a_minute, older_than_a_minute))
     _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), said.append)
     assert list(cache.iterdir()) == [older] and any("removed what 1 search(es)" in line for line in said)
 
