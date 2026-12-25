@@ -719,7 +719,8 @@ was not looked at. Run the analysis again. When the note says that folders were 
 since running it again would miss the same folders. An activity that failed or was cancelled can have lost reads too: the
 API's `source_failures` of the job has them. While a read that failed is tried again, Activities says so after the first
 try: what failed, how often it is tried again, and the longest that can take. **Cancel** ends the tries and the waits
-between them; the job says `Cancelling` until it has ended, and an analysis keeps the rows found before. See [Exit status](cli.md#exit-status) for the same on the command line.
+between them; the job says `Cancelling` until it has ended, and an analysis keeps the rows found before. See
+[Exit status](cli.md#exit-status) for the same on the command line.
 
 ### What hashing would read
 
