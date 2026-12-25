@@ -58,7 +58,7 @@ def of_missing(session, missing: Iterable) -> list[tuple[str, str]]:
     missing, reasons = list(missing), []
     for path, said in zip(missing, ops.not_read_paths(session, missing)):
         if said.startswith("not found") and (above := session.index.unread_above(path)) is not None:
-            said = (f"not read: {cli._printable(path)} is in {cli._printable(above[0])}, a folder that could not be read "
+            said = (f"not read: {cli._printable(path)} is in {cli._printable(above[0])}, a folder that could not be read, or not whole "
                     f"({cli._printable(str(above[1]))[:200]}): whether it is there is not known")
         reasons.append((said.split(":")[0], said))
     return reasons
@@ -80,7 +80,7 @@ def of_folders(session, places: Iterable | None) -> list[tuple[str, str]]:
         return []
     shown = ", ".join(f"{cli._printable(name)} ({cli._printable(str(why))[:100]})" for name, why in
                       itertools.islice(named.items(), 3)) or "their names not kept"
-    return [("not read", f"{len(named) + unnamed} folder(s) could not be read when the volume was indexed ({shown}), so "
+    return [("not read", f"{len(named) + unnamed} folder(s) could not be read, or not whole, when the volume was indexed ({shown}), so "
                          f"whether one holds any is not known")]
 
 

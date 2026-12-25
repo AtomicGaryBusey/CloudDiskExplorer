@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import (__version__, account, applesparse, bulkhash, cli, desktopini, files, neverread, optional, parallels,
                 private, zoneofrecord)
-from ..index import build_index, meta_try_again
+from ..index import IN_PART, build_index, gaps_said, meta_gaps, meta_try_again
 from .export import collect_targets, export
 from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
@@ -60,7 +60,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -982,13 +982,12 @@ class App:
                     missing = int(meta.get("unreadable_dirs") or 0)
                     if missing:     # the signal a client checks: the job is done, but the index has gaps
                         paths = list(json.loads(meta.get("unreadable_paths") or "{}"))
-                        job.meta.update(incomplete=True, unreadable_dirs=missing, unreadable_paths=paths[:20])
+                        job.meta.update(incomplete=True, unreadable_dirs=missing, unreadable_paths=paths[:20],
+                                        partial_dirs=meta_gaps(meta)[1])
                         lost = meta.get("unanswered_dirs")      # None: the file system's reader does not tell the two apart
                         if lost is not None:
                             job.meta["unanswered_dirs"] = int(lost)
-                        gaps = (f"{missing} director{'y' if missing == 1 else 'ies'} could not be read "
-                                f"(e.g. {paths[0] if paths else '?'}), so what {'it holds' if missing == 1 else 'they hold'} is "
-                                f"missing; {meta_try_again(meta)}")
+                        gaps = f"{gaps_said(*meta_gaps(meta))} (e.g. {paths[0] if paths else '?'}); {meta_try_again(meta)}"
                     if index.kept_before:
                         job.meta.update(kept_before=True)
                         return f"Not replaced: {index.kept_before}" + (f". It has gaps of its own: {gaps}" if gaps else "")
@@ -1870,11 +1869,18 @@ class App:
             # names are evidence and can be thousands of characters: cut, so the note still fits a header line
             shown = ", ".join(p if len(p) <= 200 else p[:200] + "... (cut)" for p in inside[:3]) + \
                 (f" and {len(inside) - 3} more" if len(inside) > 3 else "")
-            return (f"{len(inside) + unnamed if root == '/' else len(inside)} folder(s) under {where} could not be "
-                    f"read when the index was built" + (f" ({shown})" if shown else "") +
+            named = index.unreadable()
+            partial = (meta_gaps(index.meta())[1] if root == "/" else
+                       sum(str(named[p]).startswith(IN_PART) for p in inside))
+            lost = (len(inside) + unnamed if root == "/" else len(inside)) - partial
+            read = " and ".join(filter(None, [lost and f"{lost} folder(s) under {where} could not be read",
+                                              partial and (f"{partial} " + ("" if lost else f"folder(s) under {where} ")
+                                                           + "were read in part")]))
+            return (f"{read} when the index was built" + (f" ({shown})" if shown else "") +
                     (f"; {unnamed} more on the volume are not named and may be under it" if unnamed and root != "/"
                      else "") +
-                    ": what they hold is missing from the index, so a match there is not found and no match is not "
+                    f": what they hold {'is' if lost else 'can be'} missing from the index, so a match there "
+                    f"{'is' if lost else 'can be'} not found and no match is not "
                     "an absence; " + meta_try_again(index.meta()))
 
     # -- time zone and registry -----------------------------------------------------------------
@@ -2601,8 +2607,9 @@ def index_meta(state: VolumeState) -> dict:
 
 def index_summary(state: VolumeState) -> str:
     meta = index_meta(state)
-    missing = int(meta.get("unreadable_dirs") or 0)
-    return f"{meta.get('names', '?')} names" + (f", {missing} unreadable directories" if missing else "")
+    count, partial = meta_gaps(meta)
+    return (f"{meta.get('names', '?')} names" + (f", {count - partial} unreadable directories" if count > partial else "")
+            + (f", {partial} directories read in part" if partial else ""))
 
 
 def _with_zone(rows: list, zone) -> list:
@@ -3347,6 +3354,8 @@ class Handler(BaseHTTPRequestHandler):
                 second = None
             if second:              # a FAT file whose cluster chain rests on the second FAT
                 told["X-Cdexp-Second-Fat"] = "{} {}".format(*second)
+            elif passed := files.place_damage_said(volume, entry):      # a damaged MFT record, Btrfs tree blocks
+                told["X-Cdexp-Damage-Passed"] = quote(passed, safe=" (),:'")
             if wrong := files.data_errors_said(volume, entry):      # a floppy's sectors whose checksum was wrong
                 told["X-Cdexp-Data-Errors"] = quote(wrong, safe=" (),:'")
             if look is not None and look.gap:       # sectors the acquisition could not read: not the evidence's

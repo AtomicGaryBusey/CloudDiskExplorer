@@ -626,6 +626,37 @@ def open_index(path: Path) -> Index:
     return index
 
 
+IN_PART = "in part: "               # what the why of a folder that was read, but not whole or not surely right, starts with
+
+
+def gaps_said(count: int, partial: int, when: str = "", index: str = "the index") -> str:
+    """How many directories an index build could not read (of `count`, which has both), how many it read in part, and what
+    that means for the index: all of a volume's names were there where these were said not to be read (the MCP server,
+    2026-12-25)."""
+    lost, said = count - partial, []
+    if lost:
+        said.append(f"{lost} director{'y' if lost == 1 else 'ies'} could not be read{when}, so what "
+                    f"{'it holds' if lost == 1 else 'they hold'} is missing from {index}")
+    if partial:
+        said.append(f"{partial}" + ("" if lost else " directory" if partial == 1 else " directories")
+                    + f" {'was' if partial == 1 else 'were'} read in part{when}, so some of "
+                    f"{'its' if partial == 1 else 'their'} entries can be missing or wrong")
+    return ", and ".join(said)
+
+
+def meta_gaps(meta: dict) -> tuple[int, int]:
+    """(the directories an index build could not read, or not whole, how many of them it read in part), by its meta. An
+    index made before 2026-12-25 counts the second by the names it kept."""
+    try:
+        count = max(0, int(meta.get("unreadable_dirs") or 0))
+        if meta.get("partial_dirs") is not None:
+            return count, min(count, max(0, int(meta["partial_dirs"])))
+        named = json.loads(meta.get("unreadable_paths") or "{}")
+    except ValueError:
+        return 0, 0
+    return count, min(count, sum(str(why).startswith(IN_PART) for why in named.values()) if isinstance(named, dict) else 0)
+
+
 TRY_AGAIN = "index the volume again to try them again"
 
 
@@ -1209,6 +1240,7 @@ class _Unreadable:
 
     def __init__(self, log):
         self.log, self.paths, self.count = log, {}, 0
+        self.partial = 0        # of `count`: read, but not whole or not surely right
         # those of them the source did not answer for, apart from the damaged; None: which they are is not known
         self.unanswered: list[str] | None = []
         self.item, self.once_more, self.later = None, True, []
@@ -1255,6 +1287,7 @@ class _Unreadable:
 
     def record(self, path: str, exc: BaseException, what: str = "") -> None:
         self.count += 1
+        self.partial += what == IN_PART
         if len(self.paths) < MAX_UNREADABLE_KEPT:
             self.paths[path] = f"{what}{type(exc).__name__}: {exc}"[:500]
         if self.unanswered is not None and _remote_failure(exc):
@@ -1265,7 +1298,11 @@ class _Unreadable:
         """What is missing for want of an answer can be anywhere: the root folder stands for it (Index.unanswered)."""
         self.unanswered = [*(self.unanswered or []), *([] if "/" in (self.unanswered or []) else ["/"])]
         self.count += "/" not in self.paths
-        self.paths = {"/": self.paths["/"] + "; " + why if "/" in self.paths else why, **self.paths}
+        before = self.paths.pop("/", None)
+        if before is not None and before.startswith(IN_PART):       # now it is not known what is missing
+            self.partial -= 1
+            before, why = why, before
+        self.paths = {"/": f"{before}; {why}" if before is not None else why, **self.paths}
         if len(self.paths) > MAX_UNREADABLE_KEPT:
             del self.paths[next(reversed(self.paths))]
         self.log(f"  {why}")
@@ -1273,13 +1310,12 @@ class _Unreadable:
     def report(self, info: dict) -> dict:
         info["unreadable_dirs"] = self.count
         info["unreadable_paths"] = json.dumps(self.paths)
+        info["partial_dirs"] = self.partial
         if self.unanswered is not None:
             info["unanswered_dirs"] = len(self.unanswered)
             info["unanswered_paths"] = json.dumps(self.unanswered[:MAX_UNREADABLE_KEPT])
         if self.count:
-            self.log(f"warning: {self.count} director{'y' if self.count == 1 else 'ies'} could not be read, so what "
-                     f"{'it holds' if self.count == 1 else 'they hold'} is missing from the index "
-                     f"(e.g. {next(iter(self.paths))}); "
+            self.log(f"warning: {gaps_said(self.count, self.partial)} (e.g. {next(iter(self.paths))}); "
                      + try_again(self.count, None if self.unanswered is None else len(self.unanswered)))
         return info
 
@@ -1833,7 +1869,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
         if children is None:
             continue
         if damage:
-            unreadable.record(path, ValueError("; ".join(damage)), "in part: ")
+            unreadable.record(path, ValueError("; ".join(damage)), IN_PART)
         for child, (dir_state, deleted_state, lost) in children:
             name = clean(child.name)
             child_path, parent_path = clean.place(path, name)
@@ -2418,6 +2454,7 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     unreadable = _Unreadable(log)
     gaps = getattr(fs, "unreadable", None) or {}
     unreadable.count = len(gaps)
+    unreadable.partial = sum(str(why).startswith(IN_PART) for why in gaps.values())
     unreadable.paths = dict(list(gaps.items())[:MAX_UNREADABLE_KEPT])
     unreadable.unanswered = [path for path, why in gaps.items() if isinstance(why, NoAnswer)]
     if in_vain and not (getattr(fs, "tells_no_answer", False) and unreadable.unanswered):
@@ -2648,7 +2685,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None) -> dict:
             continue
         if damage := getattr(node, "cdexp_damage", None):       # ext: some of its blocks could not be read (extfix)
             unreadable.record(path, ValueError("; ".join(damage[:3]) + (f"; {len(damage) - 3} more"
-                                                                         if len(damage) > 3 else "")), "in part: ")
+                                                                         if len(damage) > 3 else "")), IN_PART)
         for (name, child, ref), facts in children:
             # ext/XFS names are bytes; undecodable ones arrive with surrogate escapes, which SQLite
             # can't store. Keep them visible as \\xNN (files are opened by inode, not by name).

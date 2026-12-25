@@ -28,7 +28,7 @@ from .blob import RemoteError, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, meta_try_again, open_index, other_kind, other_source, recorded_problems
+from .index import IN_PART, build_index, gaps_said, meta_gaps, meta_try_again, open_index, other_kind, other_source, recorded_problems
 from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
@@ -1465,11 +1465,8 @@ class Session:
                         and not other_kind(meta, self.volume) and not other_source(meta, self.disk):
                     self._index = index
                     if meta.get("unreadable_dirs") not in (None, "0"):
-                        one = meta["unreadable_dirs"] == "1"
-                        log(f"warning: {meta['unreadable_dirs']} director{'y' if one else 'ies'} could not be read when "
-                            f"this index was built, so what {'it holds' if one else 'they hold'} is missing "
-                            f"from it (cdexp index lists them in "
-                            f"unreadable_paths); {meta_try_again(meta)}")
+                        log(f"warning: {gaps_said(*meta_gaps(meta), ' when this index was built', 'it')} (cdexp index "
+                            f"lists them in unreadable_paths); {meta_try_again(meta)}")
                     return index
                 index.db.close()
             if not self.volume.fs_type:
@@ -2950,8 +2947,10 @@ def unread_note(index, path: str, unnamed: bool = True) -> str | None:
     directory, why = found
     here = "/" + path.strip("/") if path.strip("/") else "/"
     return (f"{'this directory' if directory.casefold() == here.casefold() else directory[:300]} "
-            f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
-            f"absent from the volume; " + ("index the volume again to try it again"
+            + (f"was read in part when the index was built ({why[len(IN_PART):]}): some of its entries can be missing from "
+               f"the index, or wrong; " if why.startswith(IN_PART) else
+               f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
+               f"absent from the volume; ") + ("index the volume again to try it again"
                                            if index.meta().get("unanswered_dirs") is None or index.unanswered(directory, below=False)
                                            else "indexing again would not bring it back: it is damaged on the disk"))
 

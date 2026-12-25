@@ -172,7 +172,8 @@ def test_an_index_job_says_whether_indexing_again_can_help(server, env, fat_imag
     assert job["incomplete"] is True and job["unreadable_dirs"] == 1 and "source_failures" not in job
     assert job.get("unanswered_dirs") == (0 if known else None) and ("unanswered_dirs" in job) == known
     assert ("would not bring them back" in job["message"]) == known
-    assert "with gaps: 1 directory could not be read (e.g. " in job["message"] and "what it holds is" in job["message"]
+    assert "with gaps: 1 directory could not be read, so what it holds is missing from the index (e.g. " in job["message"]
+    assert job["partial_dirs"] == 0
     assert ("to try them again" in job["message"]) == (not known)
     meta, = [v for v in server.json("GET", "/api/disks/t")["volumes"] if v["label"] == label]
     assert any(p.startswith("1 directory could not be read, so what it holds") for p in meta["problems"])

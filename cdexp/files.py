@@ -587,10 +587,10 @@ def data_errors_said(volume, entry) -> str:
 def damage_passed_said(volume, entry) -> str:
     """What damage a file was read past, in words, for an export's notes, a hash's, stat and cat's line on stderr: its FAT
     chain's (second_fat), its MFT record's (ntfs_record), or its sectors' (data_errors_said). "" for nothing to say."""
-    return "; ".join(filter(None, (_place_damage_said(volume, entry), data_errors_said(volume, entry))))
+    return "; ".join(filter(None, (place_damage_said(volume, entry), data_errors_said(volume, entry))))
 
 
-def _place_damage_said(volume, entry) -> str:
+def place_damage_said(volume, entry) -> str:
     """Of damage_passed_said, what is of the file's place on the volume."""
     from dissect.fat.exceptions import Error
 

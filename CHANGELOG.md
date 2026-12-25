@@ -5,6 +5,18 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Folders read in part are not said to be unread (2026-12-25)
+
+- **Fixed:** a folder read in part (a damaged block of its own on ext or exFAT, or Btrfs tree blocks damaged in every copy) was counted
+  with those that could not be read, and what it holds was said to be missing, though it is listed. The index's messages, `find`, `ls`
+  and the GUI now keep the two apart, and an index job has `partial_dirs` (feature `partial-dirs`). (Asked by the MCP server.)
+
+### What a file was read past, beside its bytes (2026-12-25)
+
+- **Added:** the GUI's viewer and the API's `download` and `view` say when a file was read past a damaged MFT record (NTFS) or tree
+  blocks damaged in every copy (Btrfs): the header `X-Cdexp-Damage-Passed` (feature `damage-passed`). Only the entry said it, so a hash
+  made of the bytes came with no warning. (Asked by the MCP server.)
+
 ### Two deleted files with the same blocks on ext2 (2026-12-25)
 
 - **Fixed, can affect results:** where deleted inodes keep their block lists (ext2 volumes written by older Linux), two of them can name

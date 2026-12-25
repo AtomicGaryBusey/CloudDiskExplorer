@@ -513,7 +513,7 @@ export function FolderView(props: Props) {
       )}
       {!search && note && (
         <div className="search-banner">
-          <MessageBar intent={/could not be read when the index was built/.test(note) ? "warning" : "info"}>
+          <MessageBar intent={/(could not be|was) read (in part )?when the index was built/.test(note) ? "warning" : "info"}>
             <MessageBarBody>{printable(note.charAt(0).toUpperCase() + note.slice(1))}</MessageBarBody>
           </MessageBar>
         </div>

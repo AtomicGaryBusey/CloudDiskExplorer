@@ -147,6 +147,12 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                     {`${viewed.neverRead}.`}
                   </span>
                 )}
+                {viewed.damagePassed && (
+                  <span data-testid="viewer-damage-passed" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    <Warning16Regular className="warn-icon" aria-label="Warning" />
+                    {`${viewed.damagePassed}.`}
+                  </span>
+                )}
                 {viewed.dataErrors && (
                   <span data-testid="viewer-data-errors" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
                     <Warning16Regular className="warn-icon" aria-label="Warning" />

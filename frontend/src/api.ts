@@ -978,6 +978,8 @@ export interface Viewed {
   neverRead: string;
   /** How much of the file lies on sectors that the image holds as read with a data error, and where. "" for none. */
   dataErrors: string;
+  /** What damage the file's place on the volume was read past (an MFT record, Btrfs tree blocks). "" for none. */
+  damagePassed: string;
 }
 
 /** X-Cdexp-Recovery: "2 1", or "unknown". Any other form reads as unknown, never as nothing to say. */
@@ -1027,6 +1029,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
       neverRead: decodeURIComponent(response.headers.get("X-Cdexp-Never-Read") ?? ""),
       dataErrors: decodeURIComponent(response.headers.get("X-Cdexp-Data-Errors") ?? ""),
+      damagePassed: decodeURIComponent(response.headers.get("X-Cdexp-Damage-Passed") ?? ""),
     };
   };
   try {
