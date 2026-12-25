@@ -167,10 +167,12 @@ The index of an NTFS volume that has deleted files is built again at its first u
 
 - A remote disk image split into many parts keeps up to 256 MiB in memory for each part: 2.7 GB for a scan of one in 8 parts*.
 - **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
-  place is on such a sector, one read through APFS nodes kept in memory, nor one on a floppy's missing sectors.
+  place is on such a sector, one read through APFS nodes kept in memory, nor one on a floppy's missing sectors (this last
+  is fixed after it).
 - An image that a file was looked at on can stay open until Python's garbage collection, where nothing closes it*.
-- **Can affect results:** `xfs-log` gives contents that can be an earlier state of the file, with no word of it.
-- A cancelled job whose source does not answer can take minutes to end.
+- **Can affect results:** `xfs-log` can give contents, and a hash, that are not the file's last ones. On made volumes 114 of 4,355 were so: 98 were
+  another file's, written while the blocks were free (the row says only that this may be), and 16 an earlier state of the file.
+- A cancelled job whose source does not answer can take minutes to end*.
 - For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
 
 Commit `46a4f212ffc26aa027122df72ce8e4ba86e1573f`.
@@ -180,7 +182,10 @@ Commit `46a4f212ffc26aa027122df72ce8e4ba86e1573f`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,189 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 914 of 914 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 70 min |
 | Windows 11 x64, Azure VM (a standard user) | 1 | `tools/ci.py run` | 8,234 passed, 0 failed, 0 errors, 129 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261224c`'s | 914 of 914 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 122 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 8,237 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 914 of 914 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; locked and unpinned installs passed | 55 min |
-| Windows 11 ARM64 | 2 | to come | | | | | |
+| Windows 11 ARM64 (Python 3.13.17) | 2 | `tools/ci.py run`, exit 1: see below | 8,237 passed, 0 failed, 118 skipped | 15 reports, all met or partly met, the same as `stable-20261224c`'s | 914 of 914 | 3.13, 3.14: 191 passed each; 3.11, 3.12: 191 passed each, in a repeat of this step; both installs passed | 110 min |
+
+The run on Windows ARM64 ended as not passed: pypi.org could not be resolved when Python 3.11 and 3.12 were to be set up. That step was run again
+at the same commit, and both passed.
 
 Of the skips on both tier-1 platforms, 12 are new: a test of an index that is not used again after a file of its disk changed, on 12 kinds of disk whose
 test image has no file system. That their version changes with each of their files is tested for all of them.
@@ -188,14 +193,14 @@ test image has no file system. That their version changes with each of their fil
 Not verified: the cloud commands were not run against live accounts for this build.
 
 The MCP server's build for it is `e8ade9f9` (`mcp-stable-20261224d`, tag object `f0749224`), whose suite passed against it on macOS (10,476 passed, 75 skipped, 0 failed), Windows x64
-(10,450 passed, 101 skipped, 0 failed) and Linux ARM64 (10,468 passed, 83 skipped, 0 failed).
+(10,450 passed, 101 skipped, 0 failed), Linux ARM64 (10,468 passed, 83 skipped, 0 failed) and Windows ARM64 (10,479 passed, 72 skipped, 0 failed).
 
 Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
 
 Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
 builds, clean, and an export check's file had the same hash as with `stable-20261224c`.
 
-Deployed the same day with its pair on Linux ARM64 (the ZGX).
+Deployed the same day with its pair on Linux ARM64 (the ZGX) and on Windows ARM64 (`doctor` 21 ok, 2 missing; tags verified first).
 
 ### stable-20261224c: c7f5d05e (named 2026-12-24, tag object `5eacef18`)
 
