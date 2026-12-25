@@ -209,15 +209,19 @@ def test_depth_cap_stops_a_very_deep_chain():
 
 def test_symlink_target_is_capped():
     fs = BtrfsFS.__new__(BtrfsFS)
-    fs.problems = []
+    fs.problems, fs.fs = [], None
 
     class Big:
         size = 50_000
-        link = "x" * 50_000
+
+        def open(self):
+            raise AssertionError("read")
 
     class Small:
-        size = 9
-        link = "target.txt"
+        size = 10
+
+        def open(self):
+            return io.BytesIO(b"target.txt")
 
     assert fs._link(Big(), "/s") is None
     assert any("symlink target is 50000 bytes" in p for p in fs.problems)

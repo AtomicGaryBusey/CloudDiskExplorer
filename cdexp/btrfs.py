@@ -31,6 +31,7 @@ from dissect.btrfs import Btrfs
 from dissect.btrfs.exceptions import Error as _DissectBtrfsError
 from dissect.util.stream import AlignedStream
 
+from . import seeking
 from .names import escape_component
 from .bounded import Table
 from .unread import unanswered
@@ -294,8 +295,8 @@ class _CheckedData:
         self.item = (0, b"")            # the checksums read last: the address of the first, and they
 
     def seek(self, offset: int) -> int:
-        self.pos = offset
-        return offset
+        self.pos = seeking.position(self.pos, None, offset)
+        return self.pos
 
     def read(self, length: int) -> bytes:
         start = self.pos - self.pos % self.sector
@@ -646,7 +647,9 @@ def _open_inode(fs, inode):
 
     stream = inode.open()
     size = inode.size or 0
-    if not size or isinstance(stream, ExtentStream):
+    if isinstance(stream, ExtentStream):
+        return _sized(stream, fs)
+    if not size:
         return stream
     head = stream.read(MAX_EXTENT_BYTES)
     if len(head) >= size:
@@ -673,7 +676,16 @@ def _open_inode(fs, inode):
         at = item.key.offset + extent.num_bytes
     if at < size:
         extents.append(Extent(0, 0, 0, 0, 0, size - at))
-    return _InlineHead(head, ExtentStream(fs._logical_fh, extents, size, fs.sector_size), size)
+    return _InlineHead(head, _sized(ExtentStream(fs._logical_fh, extents, size, fs.sector_size), fs), size)
+
+
+def _sized(stream, fs):
+    """The stream, where no extent that is read whole before it is decoded is longer than Btrfs allows: a made-up length
+    had all of the volume read into memory."""
+    for extent in stream.extents:
+        if (extent.compression or extent.encryption) and extent.disk_length > MAX_COMPRESSED + fs.sector_size:
+            raise ValueError(f"an extent of {extent.disk_length} compressed bytes, more than Btrfs allows ({MAX_COMPRESSED})")
+    return stream
 
 
 class _InlineHead(AlignedStream):
@@ -846,7 +858,7 @@ class BtrfsFS:
         if (inode.size or 0) > MAX_LINK:
             self.problems.append(f"{path}: symlink target is {inode.size} bytes (over {MAX_LINK}); not read")
             return None
-        return inode.link
+        return _open_inode(self.fs, inode).read(MAX_LINK).decode(errors="surrogateescape")
 
     def subvolume_items(self) -> list[tuple[int, bool, bool]]:
         """Every subvolume the root tree holds a root item for: (object ID, read-only, deleted), the top level (5)
@@ -1165,10 +1177,6 @@ class BtrfsFS:
         held = stream._rest if isinstance(stream, _InlineHead) else stream
         if not isinstance(held, ExtentStream):
             return None
-        for extent in held.extents:             # read whole before it is decoded: a made-up length took all of the volume
-            if extent.compression and extent.disk_length > MAX_COMPRESSED + self.fs.sector_size:
-                raise BtrfsError(f"a compressed extent of {extent.disk_length} bytes, more than Btrfs allows "
-                                 f"({MAX_COMPRESSED})")
         sb = getattr(self.fs, "sb", None)
         if sb is None or sb.csum_type not in CSUM_SIZES or \
                 self.fs.sector_size not in SECTOR_SIZES or inode.inode.flags & NODATASUM:

@@ -177,15 +177,19 @@ def test_the_files_remembered_are_bounded(monkeypatch):
     assert "no longer known" in fs.damage_said(7) and "no longer known" not in fs.damage_said(entry.ref)
 
 
-def test_a_compressed_extent_longer_than_btrfs_allows_is_not_read():
-    from dissect.btrfs.stream import ExtentStream
+@pytest.mark.parametrize("how", [{"compression": 1}, {"compression": 0, "encryption": 1}])
+def test_an_extent_longer_than_btrfs_allows_is_not_read(how, monkeypatch):
+    """Read whole before it is decoded: all of the volume, by a length somebody made up. A symlink's target too."""
+    from dissect.btrfs.btrfs import INode
+    from dissect.btrfs.stream import Extent, ExtentStream
 
-    fs, entry = _open(gzip.open(FIXTURES / "btrfs-zlib.img.gz").read())
-    stream = btrfs._open_inode(fs.fs, fs._inodes[entry.ref])
-    assert isinstance(stream, ExtentStream)
-    stream.extents[1] = stream.extents[1]._replace(disk_length=1 << 40)
+    fs, entry = _open(_image())
+    long = Extent(**{"encryption": 0, "disk_offset": 1 << 20, "disk_length": 1 << 40, "offset": 0, "length": 4096, **how})
+    monkeypatch.setattr(INode, "open", lambda self: ExtentStream(fs.fs._logical_fh, [long], 4096, 4096))
     with pytest.raises(BtrfsError, match="more than Btrfs allows"):
-        fs._have_checked(stream, fs._inodes[entry.ref], entry.ref)
+        fs.open(entry)
+    with pytest.raises(ValueError, match="more than Btrfs allows"):
+        fs._link(next(fs._inodes[e.ref] for e in fs.entries() if e.kind == "symlink"), "/link")
 
 
 def test_a_bad_sector_in_an_extent_that_claims_too_much_ends_with_the_chunk():
@@ -217,6 +221,7 @@ def test_the_item_that_holds_an_address_is_found_in_a_tree_of_levels():
         cursor = tree.cursor()
         assert cursor.search_before(wanted, 255, 0) and cursor.item().key.objectid == found
     cursor = tree.cursor()
+    assert cursor.search_before(20, 1, 0) and cursor.item().key.objectid == 20      # that very key
     cursor.search_before(39, 255, 0)
     cursor.next()
     assert cursor.item().key.objectid == 40

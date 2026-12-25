@@ -468,6 +468,11 @@ text) had these already. Left:
   - [ ] `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.
   - [ ] A file system that a newer format wrote over is said to be "damaged on the disk" when indexed: say overwritten, where that is known.
   - [ ] `clock-changes`: its sessions are in the order of the records, so `until` can come before `boot`.
+- [ ] From the MCP server's evaluation of stable-20261225 (no fault found; asked again there: the geometries `fat-orphans` tried and why
+  those `check-disk` found do not fit, and the order and length of `clock-changes`):
+  - [ ] `fsevents` says "there is no such folder on this volume" where `/.fseventsd` is there as a deleted entry: say so.
+  - [ ] A volume whose root is all zeros: the index says "damaged on the disk", `volinfo` "reads as zeros". Say the same in both.
+  - [ ] `diff` inside images: hashes for one folder of the image, where the whole costs too much.
 - [x] (done 2026-12-25) A fault of cdexp's own inside a read (a TypeError, say) was taken by `grep` for a file that cannot be read, and by the
   other analyses that go on past one.
 - [ ] A source that does not answer: a cancel is not heard while a job waits for another's hold on the volume, while a disk is opened, inside
