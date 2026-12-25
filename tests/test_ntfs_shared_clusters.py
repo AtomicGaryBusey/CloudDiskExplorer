@@ -88,6 +88,7 @@ def test_each_names_the_other(pair, tmp_path):
         assert sum("name clusters that other deleted files name too" in line for line in said) == 1
         marked = idx.db.execute("SELECT COUNT(*) FROM entries WHERE ntfs LIKE '%shared_with%'").fetchone()[0]
         assert marked == 2
+        assert "shared_unchecked" not in mine["ntfs"] + its["ntfs"]      # all of it was compared
         idx.db.close()
 
 

@@ -1354,10 +1354,8 @@ def _mark_claims(index: Index, parsed: dict, log) -> None:
     unchecked = {segment for segment, record in parsed.items() if record.claims} if left_out else set()
     for (segment, stream), other in _overlaps(rows, 2):
         if stream is not None:
-            streams = shared.setdefault(segment, {})
-            if stream in streams or len(streams) < MAX_SHARED_STREAMS:
-                streams.setdefault(stream, other)
-            else:
+            streams = shared.setdefault(segment, bounded.Table(MAX_SHARED_STREAMS))
+            if stream not in streams and not streams.put(stream, other):
                 unchecked.add(segment)
     marked = 0
     for segment in sorted(shared.keys() | unchecked):
