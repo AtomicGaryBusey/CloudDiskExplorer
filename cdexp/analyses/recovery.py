@@ -5,6 +5,7 @@ from __future__ import annotations
 from .. import bulkhash
 from .. import bounded
 from .. import ops as _ops
+from ..unread import failed_because
 
 from .. import cli
 from .. import norows
@@ -518,7 +519,7 @@ def run_recycle_bin(session, opts, log) -> Result:
         except Exception as exc:     # no journal (turned off, or deleted), or one cut short: say so, apart
             journal_failed[0] = True
             journal_notes.append(f"the change journal could not be read for when items left the bin, so removed is "
-                                 f"empty from where it stopped: {cli._printable(str(exc))[:200]}")
+                                 f"empty from where it stopped: {cli._printable(failed_because(exc))}")
         if capped:
             journal_notes.append(f"more than {_ops.MAX_BIN_NAMES} Recycle Bin names in the change journal: the rest were not "
                                  f"followed, so removed may be empty for items that did leave the bin")
@@ -621,7 +622,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                     raise ValueError(f"it is larger than {MAX_LOGFILE >> 20} MiB")
                 logged = binfolders.taken_out(logfile.operations(logfile.read(data), fs.cluster_size, fs._record_size))
             except Exception as exc:
-                log_unread[0] = cli._printable(str(exc))[:200] or type(exc).__name__
+                log_unread[0] = cli._printable(failed_because(exc))
                 journal_notes.append(f"$LogFile was not read for what recycled folders held: {log_unread[0]}")
         return logged.get((segment, name), [])
 
@@ -806,7 +807,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 if size > (256 << 20) and done % (256 << 20) < len(chunk):
                     log(f"read {done} of {size} bytes of {cli._printable(name)}")
         except Exception as exc:
-            problems.append(f"{where}:{cli._printable(contents)}: contents not read: {cli._printable(str(exc))[:200]}")
+            problems.append(f"{where}:{cli._printable(contents)}: contents not read: {cli._printable(failed_because(exc))}")
             info_counts["unread"] += 1
             return none
         info_counts["read"] += 1
@@ -910,7 +911,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 budget -= len(data)
                 items = recyclebin.parse_info2(data) if is_info2 else [recyclebin.parse_i(data)]
             except Exception as exc:
-                problems.append(f"{labels[0]}:{cli._printable(path)}: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{labels[0]}:{cli._printable(path)}: {cli._printable(failed_because(exc))}")
                 continue
             user = path.rsplit("/", 2)[-2]
             user = None if user.lower() in ("$recycle.bin", "recycled", "recycler") else user
@@ -943,7 +944,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 data = read(row, recyclebin.MAX_I_FILE if row["name"].upper().startswith("$I") else recyclebin.MAX_INFO2)
                 items, is_info2 = recyclebin.parse_record(row["name"], data)
             except Exception as exc:
-                problems.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(row['path'])}: {cli._printable(failed_because(exc))}")
                 continue
             folder = row["path"].rsplit("/", 1)[0]
             user = folder.rsplit("/", 1)[-1]

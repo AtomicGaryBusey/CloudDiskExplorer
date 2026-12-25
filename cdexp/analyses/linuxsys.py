@@ -12,7 +12,7 @@ from .. import ops as _ops
 from .. import cli
 from .. import norows
 from ..norows import Looked
-from ..unread import unread_because
+from ..unread import failed_because, unread_because
 from collections import Counter
 import calendar
 import collections
@@ -53,7 +53,7 @@ def run_installs(session, opts, log) -> Result:
         try:
             entries = installs.history(read(row, installs.MAX_HISTORY))
         except Exception as exc:
-            notes.append(f"{installs.HISTORY}: not read: {cli._printable(str(exc)[:200])}")
+            notes.append(f"{installs.HISTORY}: not read: {cli._printable(failed_because(exc))}")
     for folder in installs.RECEIPTS:
         found = index.lookup_all(folder, case_insensitive=session.case_insensitive)
         if not found or found[0]["kind"] != "dir":
@@ -85,7 +85,7 @@ def run_installs(session, opts, log) -> Result:
         try:
             return row, bom.read(read(row, bom.MAX_BOM))
         except Exception as exc:
-            return row, f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}"
+            return row, f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}"
 
     patterns = getattr(opts, "files", None)
     if patterns:
@@ -186,7 +186,7 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log, unrea
                 for piece in files.stream(session.volume, session.disk, row):
                     c.update(piece)
             except Exception as exc:
-                return [f"not read: {cli._printable(str(exc)[:200])}"]
+                return [f"not read: {cli._printable(failed_because(exc))}"]
             sums[0] += 1
             if c.digest() != e.checksum:
                 differs.append(f"checksum {c.digest()}")
@@ -308,7 +308,7 @@ def run_persistence(session, opts, log) -> Result:
             try:
                 raw = read(row, P.MAX_BTM)          # an account's record holds its picture
             except Exception as exc:
-                told(row, f"not read: {str(exc)[:200]}")
+                told(row, f"not read: {failed_because(exc)}")
                 continue
             record, p = tcc.user_record(raw), P.load_plist(raw)
             if record:
@@ -338,7 +338,7 @@ def run_persistence(session, opts, log) -> Result:
         try:
             found = P.overrides(read(row, P.MAX_PLIST))
         except Exception as exc:
-            told(row, f"not read: {str(exc)[:200]}")
+            told(row, f"not read: {failed_because(exc)}")
             continue
         middle = name[len("disabled."):-len(".plist")]
         if not middle:
@@ -371,7 +371,7 @@ def run_persistence(session, opts, log) -> Result:
             if cron_on is not None:
                 btm_cron = (cron_on, row["path"])
         except Exception as exc:
-            told(row, f"not read: {str(exc)[:200]}")
+            told(row, f"not read: {failed_because(exc)}")
     log(f"reading {len(jobs)} launchd job(s), {len(btm)} background item record(s)")
 
     def disabled_text(kind, scope, user, job) -> str | None:
@@ -414,7 +414,7 @@ def run_persistence(session, opts, log) -> Result:
                 if job is None:
                     note = "not a launchd property list"
             except Exception as exc:
-                job, note = None, f"not read: {str(exc)[:200]}"
+                job, note = None, f"not read: {failed_because(exc)}"
             if job and job["label"]:
                 labels.add(job["label"])
             key = row["path"].lower() if session.case_insensitive else row["path"]
@@ -463,7 +463,7 @@ def run_persistence(session, opts, log) -> Result:
                            "path": hooks["path"], "created": _ns_text(hooks["btime"]),
                            "modified": _ns_text(hooks["mtime"]), "changed": _ns_text(hooks["ctime"])}
             except Exception as exc:
-                told(hooks, f"not read: {str(exc)[:200]}")
+                told(hooks, f"not read: {failed_because(exc)}")
         # cron, at and periodic (macsched.py: the TODO's "not yet" since persistence was added, 2026-10-31)
         scheduled, scheduled_notes = macsched.find(session.volume, session.disk, index, session.case_insensitive,
                                                    users, system_overrides, btm_cron)
@@ -683,7 +683,7 @@ def run_text_logs(session, opts, log) -> Result:
             try:
                 data = textlogs.decompress(b"".join(files.stream(session.volume, session.disk, row)), row["name"])
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 continue
             lines = textlogs.parse(data.decode("utf-8", "replace"))
             mtime = row["mtime"]
@@ -861,7 +861,7 @@ def run_text_logs(session, opts, log) -> Result:
                     ident = textlogs.mirc_ini(_ops._read_capped(session, row, textlogs.MAX_MIRC_INI).decode("cp1252",
                                                                                                        "replace"))
                 except Exception as exc:
-                    problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                    problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}")
                     continue
                 if ident:
                     identities.append({"client": "mIRC", "file": row["path"], **ident})
@@ -1299,7 +1299,7 @@ def run_logins(session, opts, log) -> Result:
                     if len(data) > linuxlogs.MAX_LOGIN_FILE:
                         raise ValueError(f"more than {linuxlogs.MAX_LOGIN_FILE} bytes uncompressed")
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 continue
             told = []
             failing = kind == "btmp" or path.lower().rsplit("/", 1)[-1].startswith("btmp")
@@ -1506,7 +1506,7 @@ def run_systemd_journal(session, opts, log) -> Result:
                 open_notes.extend(f"{shown_path}: {n}" for n in unclosed)
             except Exception as exc:
                 problems.append(f"{shown_path}: not read" + (f" past {seen} entr(ies)" if seen else "")
-                                + f": {cli._printable(str(exc))[:200]}")
+                                + f": {cli._printable(failed_because(exc))}")
             finally:
                 if fh is not None and getattr(session.volume, "fs_type", None) == "archive":
                     fh.close()

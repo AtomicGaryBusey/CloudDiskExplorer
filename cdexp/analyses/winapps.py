@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .. import ops as _ops
+from ..unread import failed_because
 
 from .. import cli
 from .. import norows
@@ -146,8 +147,8 @@ def run_search_index(session, opts, log) -> Result:
                 from ..vssexclude import removed_from_snapshot
 
                 why = removed_from_snapshot(session, row)   # beside every other note: none is dropped on it
-                told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
-                            f"not read: {str(exc)[:200]}")
+                told.append(f"not read: {why} (the reader said: {failed_because(exc)})" if why else
+                            f"not read: {failed_because(exc)}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
             unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
         yield from placed.finish()
@@ -201,7 +202,7 @@ def run_tasks(session, opts, log) -> Result:
                 try:
                     raw = _ops._read_capped(session, row, schedtasks.MAX_XML)
                 except Exception as exc:
-                    notes.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+                    notes.append(f"{cli._printable(row['path'])}: {cli._printable(failed_because(exc))}")
                     continue
                 name = "\\" + row["path"][len(root):].strip("/").replace("/", "\\")
                 xml_files[name.lower()] = (name, raw)
@@ -219,7 +220,7 @@ def run_tasks(session, opts, log) -> Result:
                     tasks, tree = schedtasks.registry_tasks(hive, notes)
                     registry.add_lookup_notes(notes, hive)
                 except Exception as exc:
-                    notes.append(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
+                    notes.append(f"{cli._printable(hive_row['path'])}: {cli._printable(failed_because(exc))}")
             for r in schedtasks.combine(xml_files, tasks, tree):
                 counts["tasks"] += 1
                 counts["hidden"] += bool(r["hidden"])
@@ -293,8 +294,8 @@ def run_srum(session, opts, log) -> Result:
                 from ..vssexclude import removed_from_snapshot
 
                 why = removed_from_snapshot(session, row)   # beside every other note: none is dropped on it
-                told.append(f"not read: {why} (the reader said: {str(exc)[:200]})" if why else
-                            f"not read: {str(exc)[:200]}")
+                told.append(f"not read: {why} (the reader said: {failed_because(exc)})" if why else
+                            f"not read: {failed_because(exc)}")
             notes.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
             unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))
         result.summary.update(databases=len(found), **counts)
@@ -340,7 +341,7 @@ def run_forte_agent(session, opts, log) -> Result:
                 try:
                     return _ops._read_capped(session, row, MAX_FORTE_FILE)
                 except Exception as exc:    # unreadable or too large: said, never taken as empty
-                    notes.append(f"{cli._printable(row['path'])}: not read ({cli._printable(str(exc))[:200]})")
+                    notes.append(f"{cli._printable(row['path'])}: not read ({cli._printable(failed_because(exc))})")
                     unread.append(notes[-1])
                     return None
             log(f"reading Forté Agent's files in {folder}")
@@ -526,10 +527,10 @@ def run_google_drive(session, opts, log) -> Result:
                         try:            # one database's trouble does not lose the log's events or the other's rows
                             events += list(gdrive.database_rows(name, data, wal, notes))
                         except Exception as exc:
-                            notes.append(f"{name} not read: {type(exc).__name__}: {str(exc)[:200]}")
+                            notes.append(f"{name} not read: {failed_because(exc)}")
                 gdrive.match_lost_inos(events)
             except Exception as exc:
-                problems.append(f"{cli._printable(folder)}: {cli._printable(str(exc))[:300]}")
+                problems.append(f"{cli._printable(folder)}: {cli._printable(failed_because(exc))}")
                 unread.append(problems[-1])
                 continue
             for event in events:

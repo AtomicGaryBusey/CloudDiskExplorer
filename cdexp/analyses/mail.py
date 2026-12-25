@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .. import ops as _ops
+from ..unread import failed_because
 
 from .. import cli
 from .. import norows
@@ -92,7 +93,7 @@ def _indexed_messages(session, log) -> dict:
                     other[cli._printable(item["item_type"] or "(no type)")[:80]] += 1
         except Exception as exc:
             told.append(f"{f'read only to its item {items}' if items else 'not read'}: "
-                        f"{cli._printable(str(exc))[:200]}")
+                        f"{cli._printable(failed_because(exc))}")
         for item in held:
             item["attached"] = attached.get(item["url"] or "", [])
             item["database"] = path
@@ -129,7 +130,7 @@ def _indexed_only(session, outlook: dict, indexed: dict, log) -> list | None:
         try:
             indexed.update(_indexed_messages(session, log))
         except Exception as exc:           # never at the cost of the messages
-            said = f"Windows Search's index not compared: {cli._printable(str(exc))[:200]}"
+            said = f"Windows Search's index not compared: {cli._printable(failed_because(exc))}"
             log(said)
             indexed.update(path=None, messages=[], notes=[said])
             return None
@@ -190,7 +191,7 @@ def _cross_reference_search_index(session, carved: list, indexed: dict, log) -> 
         try:
             indexed.update(_indexed_messages(session, log))
         except Exception as exc:           # never at the cost of the messages: they are listed without it
-            said = f"Windows Search's index not cross-referenced: {cli._printable(str(exc))[:200]}"
+            said = f"Windows Search's index not cross-referenced: {cli._printable(failed_because(exc))}"
             log(said)
             indexed.update(path=None, messages=[], notes=[said])
     window = MATCH_SECONDS * 1_000_000_000
@@ -347,8 +348,8 @@ def run_mail(session, opts, log) -> Result:
 
                 why = removed_from_snapshot(session, row)
                 problems.append(f"{cli._printable(path)}: not read: " + (
-                    f"{why} (the reader said: {cli._printable(str(exc))[:300]})" if why else
-                    cli._printable(str(exc))[:300]))
+                    f"{why} (the reader said: {cli._printable(failed_because(exc))})" if why else
+                    cli._printable(failed_because(exc))))
                 not_read.append(path)
                 if isinstance(exc, mailstore.ReaderMissing):
                     no_reader.append(path)

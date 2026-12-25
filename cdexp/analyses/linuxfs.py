@@ -10,7 +10,7 @@ from .. import rawread
 from ..account import NOT_READ, named
 from ..onlyzeros import ONLY_ZEROS, Zeros
 from ..replayed import refuse_deleted
-from ..unread import needed, unanswered
+from ..unread import failed_because, needed, unanswered
 from collections import Counter
 import bisect
 import collections
@@ -201,7 +201,7 @@ def run_xfs_deleted(session, opts, log) -> Result:
                             if _xfs_only_zeros(data, info["extents"]):
                                 said.append(ONLY_ZEROS)
                 except Exception as exc:
-                    notes.append(f"inode {number}: its blocks not read ({str(exc)[:120]})")
+                    notes.append(f"inode {number}: its blocks not read ({failed_because(exc)})")
             counts["named"] += bool(these)
             hashed["any"] |= digest is not None
             yield {"inode": number, "names": " | ".join(these) or None, "deleted": _ns_text(info["changed"]),
@@ -278,7 +278,7 @@ def _xfs_last_logged(session, wanted, notes, log) -> tuple[dict, dict, set] | No
                 seen["reused"] = state if "used again later in the log" in state else None
         return out, names, later
     except (SystemExit, Exception) as exc:      # noqa: BLE001 - an external or damaged log: said, not fatal
-        notes.append(f"the log was not read, so the extents were not checked against it ({str(exc)[:200]})")
+        notes.append(f"the log was not read, so the extents were not checked against it ({failed_because(exc)})")
         return None
 
 
@@ -389,7 +389,7 @@ def run_xfs_log(session, opts, log) -> Result:
                     yield trans, "extents freed", L.efi_extents(regions, order)
             except (struct.error, IndexError, ValueError) as exc:
                 if first:
-                    notes.append(f"transaction {trans.tid:#x}: an item not read ({str(exc)[:120]})")
+                    notes.append(f"transaction {trans.tid:#x}: an item not read ({failed_because(exc)})")
 
     # The first pass keeps only facts: the copies of each inode (to tell which file a name was, an inode number
     # being used again), the blocks the used ones hold, and the directory entries.
@@ -844,7 +844,7 @@ def run_xfs_log(session, opts, log) -> Result:
                                     blank.add(key)
                             except Exception as exc:
                                 hashed[key] = None
-                                notes.append(f"inode {ino}: its blocks not read ({str(exc)[:120]})")
+                                notes.append(f"inode {ino}: its blocks not read ({failed_because(exc)})")
                         row["sha256"] = hashed[key]
                         if whose_now := anothers.get(key):
                             row["blocks_state"] = FREE_ANOTHERS + whose_now

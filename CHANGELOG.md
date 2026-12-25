@@ -10,6 +10,7 @@
 - **Changed:** where a file ended with an error that cdexp did not expect, `grep` and `yara` give the error's name and say that it is damage
   cdexp does not know or a fault of its own, and count such files (`errors_unexpected`). They looked like files that cannot be read.
 - **Changed:** both say how many files they could not read past the 50 they name.
+- **Changed:** the other analyses give such an error's name, and the same words, where they say why a file or a record was not read.
 
 ### Files on a floppy's sectors that were read with an error (2026-12-25)
 

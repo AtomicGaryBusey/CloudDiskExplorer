@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .. import ops as _ops
+from ..unread import failed_because
 
 from .. import cli
 from .. import norows
@@ -311,7 +312,7 @@ def run_launched(session, opts, log) -> Result:
                      for p in finding.get("programs") or []]
     except Exception as exc:     # not Windows, or a hive not read: said, the column left empty
         uninstall = []
-        notes.append(f"the installed programs (Uninstall keys) not read: {cli._printable(str(exc))[:200]}")
+        notes.append(f"the installed programs (Uninstall keys) not read: {cli._printable(failed_because(exc))}")
     log(f"read {sum(LAUNCHED_SHARES[:3])} of 100 (source 4 of 4); reading jump lists")
     apps: dict = {}
     try:
@@ -342,7 +343,7 @@ def run_launched(session, opts, log) -> Result:
                 clock.append((rows, "no System or Security event log was found" if not read.summary.get("logs") else
                               "an event log was not read whole" if partly else None))
             except (SystemExit, Exception) as exc:      # noqa: BLE001 - said in the row; the programs are still listed
-                clock.append(([], cli._printable(str(exc))[:200]))
+                clock.append(([], cli._printable(failed_because(exc))))
         return clock[0]
 
     def rows():
@@ -493,7 +494,7 @@ def run_ps_history(session, opts, log) -> Result:
                 got["count"] += row.get("run_count") or 0
                 got["times"].update(t for t in row.get("run_times") or [] if t)
         except (SystemExit, Exception) as exc:
-            prefetch_note = f"Prefetch not read, so no run times are given: {cli._printable(str(exc))[:200]}"
+            prefetch_note = f"Prefetch not read, so no run times are given: {cli._printable(failed_because(exc))}"
     problems = []
 
     def ran(program: str):
@@ -516,7 +517,7 @@ def run_ps_history(session, opts, log) -> Result:
                     raise ValueError(f"{row['size']} bytes, larger than {pshistory.MAX_HISTORY}")
                 raw = _ops._read_capped(session, row, pshistory.MAX_HISTORY)
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 whole = False
                 continue
             listed, more = pshistory.commands(raw.decode("utf-8-sig", "replace"))
@@ -1075,7 +1076,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 if evtx.read_in_part(told):
                     unread.append(row["path"])
             except Exception as exc:
-                problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}")
                 unread.append(row["path"])
                 continue
             # every record, uncapped (they are all in memory already): a cap would drop the later ones, which are the
@@ -1785,7 +1786,7 @@ def run_clock_changes(session, opts, log) -> Result:
                 clock = _ops.guest_clock_session(session, log, done) if guest else None
             except (Exception, SystemExit) as exc:      # the rows are read: kept, whatever this meets
                 clock = None
-                result.notes.append(f"guest clock: not read: {cli._printable(str(exc))[:200] or type(exc).__name__}")
+                result.notes.append(f"guest clock: not read: {cli._printable(failed_because(exc))}")
             if clock:
                 # what `system` gives as guest_clock, beside the session it stands for (the MCP server's round r1224:
                 # the two were given apart, and read as contradicting each other)
@@ -1802,7 +1803,7 @@ def run_clock_changes(session, opts, log) -> Result:
             try:
                 checked = _ops.check_times(session, asked, done, log)
             except (Exception, SystemExit) as exc:      # the rows are read: kept, whatever the check meets
-                why = cli._printable(str(exc))[:200] or type(exc).__name__
+                why = cli._printable(failed_because(exc))
                 checked = [{"time": given, "utc": _ns_text(at), "verdict": "not_checked", "corrected": None,
                             "estimated": None, "note": f"the check failed: {why}"} for given, at in asked]
             result.summary["checked_times"] = checked

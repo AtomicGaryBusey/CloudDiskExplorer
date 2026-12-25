@@ -233,3 +233,33 @@ def test_an_error_nobody_expected_is_not_taken_for_a_file_that_cannot_be_read(tm
     summary, notes = run(exclude=["/odd*", "/quiet*"])
     assert "errors_unexpected" not in summary and summary["unreadable"] == 61
     assert "and 11 more file(s) not searched to their end" in notes and not any("did not expect" in n for n in notes)
+
+
+def test_what_an_error_nobody_expected_is():
+    from cdexp import unread
+    from cdexp.disk import VolumeLocked
+
+    class Missing(KeyError):
+        pass
+
+    assert unread.failed_because(KeyError("InstallDate")).startswith("KeyError: 'InstallDate' (an error cdexp did not expect")
+    assert unread.failed_because(ValueError("a bad header")) == "a bad header" and unread.failed_because(EOFError()) == "EOFError"
+    assert not unread.unexpected(Missing("x")) and issubclass(VolumeLocked, KeyError)      # a reader's own
+    try:
+        try:
+            raise TimeoutError("no answer")
+        except TimeoutError:
+            raise TypeError("nothing came") from None
+    except TypeError as exc:
+        assert not unread.unexpected(exc)       # made of a source that did not answer
+    assert unread.unread_because(IndexError("list index out of range")).startswith("not read: IndexError: list index")
+
+
+def test_every_analysis_says_why_by_the_same_words():
+    """`str(exc)` alone after "not read:" gives an unforeseen error's bare words."""
+    from pathlib import Path
+
+    found = [f"{p.name}:{n}" for p in Path(ops.__file__).parent.joinpath("analyses").glob("*.py")
+             for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+             if re.search(r"not read\W.*str\(exc\)", line)]
+    assert not found, f"use unread.failed_because(exc): {found}"

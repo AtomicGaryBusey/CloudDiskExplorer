@@ -6,7 +6,7 @@ from .. import cli
 from .. import norows
 from ..account import NOT_READ, named as named_first
 from ..norows import Looked
-from ..unread import unanswered
+from ..unread import failed_because, unanswered
 from collections import Counter
 import json
 import re
@@ -68,7 +68,7 @@ def run_unified_log(session, opts, log) -> Result:
                 try:
                     unifiedlog.read_timesync(read(row, 64 << 20), boots)
                 except Exception as exc:
-                    notes.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+                    notes.append(f"{cli._printable(row['path'])}: {cli._printable(failed_because(exc))}")
     else:
         notes.append("no timesync folder: times cannot be given")
     tracev3 = []
@@ -111,7 +111,7 @@ def run_unified_log(session, opts, log) -> Result:
                     yield {**{c: e.get(c) for c in UNIFIED_LOG_COLUMNS}, "time": _ns_text(e["time"]),
                            "file": row["path"]}
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200]}")
+                told.append(f"not read: {failed_because(exc)}")
             notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
         result.summary.update(files=len(tracev3), **counts)
         result.notes.append("times are UTC (from the boot's timesync records); rows are in each file's order, files "
@@ -183,7 +183,7 @@ def run_quarantine(session, opts, log) -> Result:
                                         read(wal, browsers.MAX_DATABASE) if wal is not None else None, told)
             by_user[user] = quarantine.events(db, told) if db is not None else {}
         except Exception as exc:
-            told.append(f"not read: {str(exc)[:200]}")
+            told.append(f"not read: {failed_because(exc)}")
         notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told
                      if not t.startswith("write-ahead log applied"))
         unread.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in norows.trouble_of(told))
@@ -202,7 +202,7 @@ def run_quarantine(session, opts, log) -> Result:
                 froms = quarantine.where_froms(attribute(row, quarantine.WHERE_FROMS) or b"")
                 when = quarantine.downloaded(attribute(row, quarantine.DOWNLOADED) or b"")
             except Exception as exc:
-                notes.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc))[:200]}")
+                notes.append(f"{cli._printable(row['path'])}: {cli._printable(failed_because(exc))}")
                 continue
             if attr is None:
                 notes.append(f"{cli._printable(row['path'])}: a {quarantine.ATTRIBUTE} value not in its usual form")
@@ -295,7 +295,7 @@ def run_biome(session, opts, log) -> Result:
                            "time": _ns_text(e["time"]), "end": _ns_text(e["end"]),
                            "written": _ns_text(e["written"])}
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200]}")
+                told.append(f"not read: {failed_because(exc)}")
             notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
         result.summary.update(segments=len(found), streams=len(streams), **counts)
         result.notes.append("times are UTC; time, end, app, event and detail are named for App.InFocus, "
@@ -401,7 +401,7 @@ def run_spotlight(session, opts, log) -> Result:
                     if data is not None and offs is not None:
                         maps[n] = (read(data, SP.MAX_MAP), read(offs, SP.MAX_MAP))
             except Exception as exc:
-                notes.append(f"{cli._printable(folder)}: its dbStr files not read: {cli._printable(str(exc)[:200])}")
+                notes.append(f"{cli._printable(folder)}: its dbStr files not read: {cli._printable(failed_because(exc))}")
                 continue
             seen: set = set()
             scope = _spotlight_scope(folder)
@@ -432,7 +432,7 @@ def run_spotlight(session, opts, log) -> Result:
                         n = it["values"].get("_kMDItemFileName") or it["values"].get("kMDItemDisplayName")
                         named[it["id"]] = (it["parent"], n if isinstance(n, str) else "")
                 except Exception as exc:
-                    notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}")
+                    notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}")
                     continue
                 notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
                 counts["stores"] += copy == "store.db"
@@ -551,7 +551,7 @@ def run_ds_store(session, opts, log) -> Result:
                 live = store.records(told)
                 earlier = store.earlier(live)
             except Exception as exc:
-                notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}")
+                notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}")
                 continue
             notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
             counts["files"] += 1
@@ -690,7 +690,7 @@ def run_fsevents(session, opts, log) -> Result:
                     told.append(f"none of its {row['size']} bytes hold a page")
                     damaged += 1
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200] or type(exc).__name__}")
+                told.append(f"not read: {failed_because(exc)}")
                 unread += 1
             notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
             before = row["mtime"]
@@ -814,7 +814,7 @@ def run_tcc(session, opts, log) -> Result:
                 scope, user = owner(path)
                 grants = list(tcc.read(db, told)) if db is not None else []
             except Exception as exc:
-                told.append(f"not read: {str(exc)[:200]}")
+                told.append(f"not read: {failed_because(exc)}")
                 grants = []
             for g in grants:
                 counts["grants" if g["table"] == "access" else "expired"] += 1

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .. import ops as _ops
+from ..unread import failed_because
 
 from .. import cli
 from .. import norows
@@ -50,7 +51,7 @@ def run_recent(session, opts, log) -> Result:
                 raw = b"".join(files.stream(session.volume, session.disk, row))
                 items = recent.shared_list(raw) if name is not None else recent.finder(raw)
             except Exception as exc:
-                notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(str(exc)[:200])}")
+                notes.append(f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}")
                 continue
             counts["lists"] += 1
             for item in items:
@@ -149,7 +150,7 @@ def _usb_volume_matcher(session, problems: list):
                         if p.get("kind") == "volume" and p.get("friendly_name") and p.get("device_serial"):
                             by_label.setdefault(p["friendly_name"], set()).add(p["device_serial"])
             except Exception as exc:
-                problems.append(f"usb_volume: the registry's USB records were not read: {str(exc)[:200]}")
+                problems.append(f"usb_volume: the registry's USB records were not read: {failed_because(exc)}")
         said, level = [], None
         mine = own[0] is not None and serial.upper() == own[0].upper()
         rank = {"by serial, with a device": 3, "by serial, no device": 2, "by label only: likely, not proven": 1,
@@ -244,7 +245,7 @@ def run_lnk(session, opts, log) -> Result:
                 link = shortcuts.parse_lnk(data)
                 note = "; ".join(link.problems) or None
             except Exception as exc:
-                link, note = None, f"not read: {str(exc)[:200]}"
+                link, note = None, f"not read: {failed_because(exc)}"
                 if data is not None:
                     note += "; " + _what_the_bytes_are(data, bool(row["deleted"]))
                 problems.append(f"{cli._printable(path)}: {cli._printable(note)}")
@@ -327,7 +328,7 @@ def run_jumplists(session, opts, log) -> Result:
                 else:
                     version, items = None, shortcuts.read_custom(data, told)
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 continue
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
             made: dict = {}         # a file's rows, the same ones once: a custom list repeats its tasks

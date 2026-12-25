@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .. import ops as _ops
+from ..unread import failed_because
 
 from .. import cli
 from .. import norows
@@ -66,13 +67,13 @@ def run_sqlite(session, opts, log) -> Result:
                 data = _ops._read_capped(session, entry, MAX_SQLITE_FILE)
             except Exception as exc:        # one file that cannot be read stops no other: its -wal is read alone
                 data = None
-                notes.append(f"not read: {str(exc)[:200] or type(exc).__name__}")
+                notes.append(f"not read: {failed_because(exc)}")
             wal_data = None
             try:
                 wal_data = _ops._read_capped(session, wal, MAX_SQLITE_FILE) if wal is not None else None
             except Exception as exc:
                 notes.append(f"its -wal not read, so the newest records may be missing: "
-                             f"{str(exc)[:200] or type(exc).__name__}")
+                             f"{failed_because(exc)}")
             failed = "; ".join(notes)
             tables, records = sqlitecarve.read(data, wal_data, entry["name"], notes)
             given, held = 0, set()

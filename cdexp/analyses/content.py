@@ -8,7 +8,7 @@ from .. import cli
 from .. import rawread, unread
 from ..account import NOT_READ, named as named_first
 from ..bounded import Capped, Distinct
-from ..unread import unanswered
+from ..unread import failed_because, unanswered
 from collections import Counter
 import fnmatch
 import json
@@ -29,7 +29,7 @@ def _mtp_devices(session) -> str:
                     named.add(f"{cli._printable(p.get('friendly_name') or '?')} (serial "
                               f"{cli._printable(p.get('device_serial') or '?')})")
     except Exception as exc:
-        return f". The registry's MTP devices were not read: {cli._printable(str(exc))[:200]}"
+        return f". The registry's MTP devices were not read: {cli._printable(failed_because(exc))}"
     unread = [f for f in found if f.get("error") or f.get("software_error") or not f.get("software")]
     if not len(named):
         return (". This volume's registry names no MTP device" if found and not unread else
@@ -122,13 +122,13 @@ def run_exif(session, opts, log) -> Result:
                 fh, _, _ = files.open_entry(session.volume, row)
             except Exception as exc:
                 counts["unreadable"] += 1
-                photo = exif.Photo(notes=[f"not read: {str(exc)[:200]}"])
+                photo = exif.Photo(notes=[f"not read: {failed_because(exc)}"])
             else:
                 try:
                     fh.seek(0)
                     head = fh.read(12)
                 except Exception as exc:
-                    head, photo = None, exif.Photo(notes=[f"not read: {str(exc)[:200]}"])
+                    head, photo = None, exif.Photo(notes=[f"not read: {failed_because(exc)}"])
                     counts["unreadable"] += 1
                 if head is not None:
                     photo = mp4meta.read(fh, row["size"]) if mp4meta.is_video(head) else exif.read(fh, row["size"])
@@ -235,7 +235,7 @@ def run_zipscan(session, opts, log) -> Result:
         try:
             fh, _, _ = files.open_entry(session.volume, entry)
         except Exception as exc:
-            raise SystemExit(f"{cli._printable(path)} could not be read: {str(exc)[:200]}")
+            raise SystemExit(f"{cli._printable(path)} could not be read: {failed_because(exc)}")
         size, start, where = entry["size"], offset or 0, f"{cli._printable(entry['path'])}"
     else:
         if offset is not None and disk_offset is not None:
@@ -436,7 +436,7 @@ def run_doc_meta(session, opts, log) -> Result:
                     continue
                 meta, note = {}, "not read: a zip file with no [Content_Types].xml, not an OOXML package"
             except Exception as exc:
-                meta, note = {}, f"not read: {str(exc)[:200]}"
+                meta, note = {}, f"not read: {failed_because(exc)}"
             if meta.get("pdf_note"):
                 note = "; ".join(filter(None, [note, meta.pop("pdf_note")]))
             recovery = None
@@ -461,7 +461,7 @@ def run_doc_meta(session, opts, log) -> Result:
                 recovered_zips.add(item["path"])    # a zip that is not a document
                 continue
             except Exception as exc:
-                meta, note = {}, f"{where}; not read: {str(exc)[:200]}"
+                meta, note = {}, f"{where}; not read: {failed_because(exc)}"
             if meta.get("pdf_note"):
                 note = f"{note}; {meta.pop('pdf_note')}"
             recovered_listed += 1

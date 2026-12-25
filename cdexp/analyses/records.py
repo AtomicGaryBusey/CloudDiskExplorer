@@ -9,7 +9,7 @@ from ..bounded import Capped
 from .. import norows
 from ..account import NOT_READ
 from ..norows import Looked
-from ..unread import answered, unanswered
+from ..unread import answered, failed_because, unanswered
 from collections import Counter
 import bisect
 import collections
@@ -140,7 +140,7 @@ def _evtx_ranges(session, found: dict, missing: list, places: list, default: boo
         except Exception as exc:
             unread += 1
             row["read"] = "not read"
-            told.append(f"not read: {cli._printable(str(exc))[:200]}")
+            told.append(f"not read: {cli._printable(failed_because(exc))}")
         row["note"] = "; ".join(cli._printable(t) for t in told if t != evtx.DIRTY_NOTE) or None
         rows.append(row)
     result = Result("evtx", [(c, c.replace("_", " ")) for c in EVTX_RANGE_COLUMNS], rows, {})
@@ -245,7 +245,7 @@ def run_evtx(session, opts, log) -> Result:
             try:
                 data = b"".join(files.stream(session.volume, session.disk, row))
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 continue
             told = []
             yield path, (evt.read(data, told, evt.channel_of(path)) if evt.is_evt(data) else evtx.read(data, told)), told
@@ -421,7 +421,7 @@ def run_pcap(session, opts, log) -> Result:
                 head = next(files.stream(session.volume, session.disk, row, start=0, length=4), b"")[:4]
             except Exception as exc:
                 unread.append(f"{cli._printable(row['path'])}, a file with no extension: its first bytes not read: "
-                              f"{cli._printable(str(exc))[:200]}")
+                              f"{cli._printable(failed_because(exc))}")
                 continue
             if head in pcap.SIGNATURES:
                 found.setdefault(row["path"], row)
@@ -616,7 +616,7 @@ def run_pcap(session, opts, log) -> Result:
                 counts["not_captures"] += 1
                 continue
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 unread.append(problems[-1])
                 continue
             counts["files"] += 1
@@ -924,7 +924,7 @@ def run_browser_history(session, opts, log) -> Result:
         tors, more_tors = browsers.tor_browsers(index, None if not named else lambda path: any(
             not n or (path.strip("/").casefold() + "/").startswith(n + "/") for n in named))
     except Exception as exc:            # what they say is an extra: the histories are read whatever it does
-        tor_error = f"Tor Browser folders were not looked for: {type(exc).__name__}: {cli._printable(str(exc))[:200]}"
+        tor_error = f"Tor Browser folders were not looked for: {type(exc).__name__}: {cli._printable(failed_because(exc))}"
     log(f"reading {len(found)} browser history database(s)")
     problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
     unread: list = []           # of the problems, those that leave something unread
@@ -1059,13 +1059,13 @@ def run_browser_history(session, opts, log) -> Result:
                 data = b"".join(files.stream(session.volume, session.disk, row))
                 wal = read(path + "-wal", browsers.MAX_DATABASE)
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 unread.append(problems[-1])
                 continue
             try:
                 kind, events = browsers.read(data, wal, told, kinds)
             except Exception as exc:      # browsers.read notes what it can't read; this is a last resort
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 unread.append(problems[-1])
                 continue
             unread.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in norows.trouble_of(told))

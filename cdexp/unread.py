@@ -71,7 +71,7 @@ def unread_because(exc: BaseException, otherwise: str | None = None) -> str:
     `otherwise` (what the error itself says)."""
     if unanswered(exc) is not None:
         return account.NOT_READ
-    return f"not read: {str(exc)[:200] or type(exc).__name__}" if otherwise is None else otherwise
+    return f"not read: {failed_because(exc)}" if otherwise is None else otherwise
 
 
 # What Python raises where a program did not expect what it met: a reader that was given damage, or a fault of the program
@@ -79,8 +79,9 @@ _UNEXPECTED = (TypeError, AttributeError, NameError, AssertionError, LookupError
 
 
 def unexpected(exc: BaseException) -> bool:
-    """Whether `exc` is of a kind that no read of cdexp's is meant to end with."""
-    return isinstance(exc, _UNEXPECTED) and unanswered(exc) is None
+    """Whether `exc` is of a kind that no read of cdexp's is meant to end with: one of Python's own (a reader's
+    own error can be made from one of these, as disk.VolumeLocked is from KeyError)."""
+    return isinstance(exc, _UNEXPECTED) and type(exc).__module__ == "builtins" and unanswered(exc) is None
 
 
 def failed_because(exc: BaseException) -> str:

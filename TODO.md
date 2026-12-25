@@ -464,8 +464,8 @@ text) had these already. Left:
   - [ ] `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.
   - [ ] A file system that a newer format wrote over is said to be "damaged on the disk" when indexed: say overwritten, where that is known.
   - [ ] `clock-changes`: its sessions are in the order of the records, so `until` can come before `boot`.
-- [x] (done 2026-12-25, `grep` and `yara`) A fault of cdexp's own inside a read (a TypeError, say) was taken for a file that cannot be read.
-- [ ] The same in the other analyses that go on past a file they cannot read (`unread.failed_because` has the words).
+- [x] (done 2026-12-25) A fault of cdexp's own inside a read (a TypeError, say) was taken by `grep` for a file that cannot be read, and by the
+  other analyses that go on past one.
 - [ ] A source that does not answer: a cancel is not heard while a job waits for another's hold on the volume, while a disk is opened, inside
   Amazon's own tries (EBS), on a network share that is gone, or while an answer trickles in. The GUI has the new state in `message` only.
 - [ ] ext does not say that two deleted files claim the same blocks (`ext-deleted`, and `@N` of a deleted inode).

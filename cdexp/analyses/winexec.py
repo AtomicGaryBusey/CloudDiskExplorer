@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .. import ops as _ops
+from ..unread import failed_because
 
 from .. import cli
 from .. import norows
@@ -86,7 +87,7 @@ def run_prefetch(session, opts, log) -> Result:
             try:
                 pf = prefetch.parse(b"".join(files.stream(session.volume, session.disk, row)))
             except Exception as exc:     # PrefetchError, or the file's contents unavailable
-                return None, None, f"not read: {cli._printable(str(exc))[:200]}"
+                return None, None, f"not read: {cli._printable(failed_because(exc))}"
             last = cli._time_full(pf.run_times_ns[0]) if pf.run_times_ns else None
             return pf.run_count, last, "; ".join(pf.notes) or None
 
@@ -229,7 +230,7 @@ def run_prefetch(session, opts, log) -> Result:
             try:
                 pf = prefetch.parse(b"".join(files.stream(session.volume, session.disk, row)))
             except Exception as exc:     # PrefetchError, or the file's contents unavailable
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(str(exc))[:200]}")
+                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 continue
             # The full path, from the files it loaded: the header has only the name
             yield (path, pf, *prefetch.executable_path(pf))
@@ -323,7 +324,7 @@ def run_execution(session, opts, log) -> Result:
             found, notes = read(hive)
             notes = registry.add_lookup_notes(list(notes), hive)
         except Exception as exc:     # a crafted hive can fail anywhere in the parser
-            trouble(f"{cli._printable(hive_row['path'])}: {cli._printable(str(exc))[:200]}")
+            trouble(f"{cli._printable(hive_row['path'])}: {cli._printable(failed_because(exc))}")
             return None
         kept = norows.trouble_of(notes)
         for n in notes:
@@ -356,7 +357,7 @@ def run_execution(session, opts, log) -> Result:
                     try:
                         what, entries = execution.shimcache(data)
                     except Exception as exc:
-                        trouble(f"{cli._printable(hive_row['path'])} {key}: {cli._printable(str(exc))[:200]}")
+                        trouble(f"{cli._printable(hive_row['path'])} {key}: {cli._printable(failed_because(exc))}")
                         continue
                     for e in entries:
                         yield row("shimcache", e["path"], time=when(e["last_modified"]), time_is="file last modified",
@@ -388,7 +389,7 @@ def run_execution(session, opts, log) -> Result:
                 try:
                     paths, notes = execution.recentfilecache(_ops._read_capped(session, cache, execution.MAX_RFC_FILE))
                 except Exception as exc:
-                    trouble(f"{cli._printable(cache['path'])}: not read: {cli._printable(str(exc))[:200]}")
+                    trouble(f"{cli._printable(cache['path'])}: not read: {cli._printable(failed_because(exc))}")
                     continue
                 for n in notes:
                     trouble(f"{cli._printable(cache['path'])}: {n}")
