@@ -126,7 +126,7 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
             if not c.isascii() and (as_bytes or narrow and least):
                 found.add(c)
             elif least:
-                found |= {c, *(v for v in (c.lower(), c.upper()) if v.lower() == c.lower())}
+                found |= {v for v in _same_letter(c) if v == c or v.isascii() or not narrow}
             else:
                 found |= _cases().get(c, {c})
         return every & frozenset(found)
@@ -347,6 +347,12 @@ def _cases() -> dict[str, set[str]]:
             for v in together:
                 found[v] = together
     return found
+
+
+@functools.cache
+def _same_letter(c: str) -> frozenset[str]:
+    """The cases of a character that the engine takes for it, by its own word."""
+    return frozenset(v for v in _cases().get(c, {c}) if v == c or re.fullmatch(re.escape(c), v, re.IGNORECASE))
 
 
 @functools.cache

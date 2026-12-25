@@ -247,6 +247,14 @@ def test_each_letter_of_latin_1_is_compared_in_every_case():
         assert bool(both) == bool(grep.refused(f"{c}*(?-i:[^{c}]*)z", any_case=True)), (c, both)
 
 
+def test_what_a_set_leaves_out_it_leaves_out_in_every_case():
+    """[^a-z] of either case was taken to hold the Kelvin sign, and so to share it with [a-z] (found by the MCP server's
+    session)."""
+    for good in ("[a-z]*[^a-z]*z", "[^s]*s*z", "\u03c3*[^\u03c3]*z", "[\u0400-\u045f]*[^\u0400-\u045f]*z"):
+        assert not grep.refused(good, any_case=True), good
+    assert grep.refused("(?a)[^\u212a]*k*z", any_case=True)        # there the engine tells the two apart
+
+
 def test_a_range_is_compared_by_all_that_it_holds():
     """With each class, by the engine's own word: ranges that begin or end at, or beside, the end of a run of a kind."""
     import random
