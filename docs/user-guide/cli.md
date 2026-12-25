@@ -6829,8 +6829,10 @@ match in brackets), `size`, `deleted`, `ref`, and `note`: `more matches in this 
 row when `--max-file-hits` cut its matches short, else empty. A file is read in 4 MiB pieces; a match crossing from one into the next
 is found (a regular expression's up to 4,096 bytes long). Files larger than `--max-size` (256 MiB) are skipped,
 `--max-bytes` stops the search after that much, and at most `--max-file-hits` (100) matches are listed per file and
-`--max-hits` (10,000) in all; the notes say what was not searched and which files could not be read. No match in a
-file not searched says nothing about it.
+`--max-hits` (10,000) in all; the notes say what was not searched and which files could not be read (the first 50 by name).
+Where a file ended with an error that cdexp did not expect, the note gives the error's name, and the summary counts such files
+(`errors_unexpected`): it is damage cdexp does not know, or a fault of its own, so please report it. No match in a
+file not searched says nothing about it. `yara` says the same of the files it could not scan.
 
 Checked on the cdexp-macOS VM: two words over a user's Preferences gave the same 749 matches, per file, word and
 encoding, as counting the bytes of the copied files; the whole Data volume (27,527 files, 6.2 GB) was searched in

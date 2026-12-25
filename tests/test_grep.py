@@ -195,3 +195,41 @@ def test_a_match_longer_than_the_overlap_is_not_deferred_piece_after_piece():
     hits = list(grep.search(iter(pieces), Watched(), names, overlap))
     assert hits and hits[0]["offset"] == 0
     assert max(scanned) <= 2 * 4096 + overlap + 4 * grep.CONTEXT        # the kept tail stays bounded
+
+
+@pytest.mark.parametrize("kind", ["grep", "yara"])
+def test_an_error_nobody_expected_is_not_taken_for_a_file_that_cannot_be_read(tmp_path, monkeypatch, kind):
+    """A fault of cdexp's inside a read gave "/odd.txt: 'NoneType' object is not iterable", like something said of the file."""
+    if kind == "yara":
+        pytest.importorskip("yara_x")
+    names = ["/fine.txt", "/gone.txt", "/odd.txt", "/quiet.txt", *(f"/more{i:02}.txt" for i in range(60))]
+    index = _index(tmp_path, dict.fromkeys(names, b"dock"))
+    errors = {"/odd.txt": TypeError("'NoneType' object is not iterable"), "/quiet.txt": AssertionError(),
+              "/gone.txt": files.ContentsUnavailable("not readable here")}
+
+    def stream(volume, disk, row):
+        if row["path"] == "/fine.txt":
+            return iter([b"dock"])
+        raise errors.get(row["path"], OSError(5, "a bad sector"))
+
+    monkeypatch.setattr(files, "stream", stream)
+    session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+
+    def run(**options):
+        result = ops.run_grep(session, types.SimpleNamespace(text=["dock"], **options), lambda m: None) if kind == "grep" else \
+            ops.run_yara(session, types.SimpleNamespace(rules_text='rule dock { strings: $a = "dock" condition: $a }', **options),
+                         lambda m: None)
+        assert [r["path"] for r in result.rows] == ["/fine.txt"]
+        return result.summary, result.notes
+    summary, notes = run(exclude=["/more*"])
+    assert summary["unreadable"] == 3 and summary["errors_unexpected"] == 2
+    assert "/gone.txt: not readable here" in notes
+    said = "(an error cdexp did not expect here: damage it does not know, or a fault of its own)"
+    assert f"/odd.txt: TypeError: 'NoneType' object is not iterable {said}" in notes
+    assert f"/quiet.txt: AssertionError {said}" in notes
+    assert any(n.startswith("2 file(s) ended with an error cdexp did not expect") for n in notes)
+    assert not any("more file(s)" in n for n in notes)
+    summary, notes = run(exclude=["/odd*", "/quiet*"])
+    assert "errors_unexpected" not in summary and summary["unreadable"] == 61
+    assert "and 11 more file(s) not searched to their end" in notes and not any("did not expect" in n for n in notes)

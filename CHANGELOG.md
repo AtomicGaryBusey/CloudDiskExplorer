@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Errors nobody expected, in content searches (2026-12-25)
+
+- **Changed:** where a file ended with an error that cdexp did not expect, `grep` and `yara` give the error's name and say that it is damage
+  cdexp does not know or a fault of its own, and count such files (`errors_unexpected`). They looked like files that cannot be read.
+- **Changed:** both say how many files they could not read past the 50 they name.
+
 ### Files on a floppy's sectors that were read with an error (2026-12-25)
 
 - **Added, can affect results:** a file on sectors that an ImageDisk or Teledisk image holds as read with a data error says so, with how

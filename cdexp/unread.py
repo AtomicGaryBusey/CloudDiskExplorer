@@ -74,6 +74,25 @@ def unread_because(exc: BaseException, otherwise: str | None = None) -> str:
     return f"not read: {str(exc)[:200] or type(exc).__name__}" if otherwise is None else otherwise
 
 
+# What Python raises where a program did not expect what it met: a reader that was given damage, or a fault of the program
+_UNEXPECTED = (TypeError, AttributeError, NameError, AssertionError, LookupError, ArithmeticError, RecursionError)
+
+
+def unexpected(exc: BaseException) -> bool:
+    """Whether `exc` is of a kind that no read of cdexp's is meant to end with."""
+    return isinstance(exc, _UNEXPECTED) and unanswered(exc) is None
+
+
+def failed_because(exc: BaseException) -> str:
+    """Why a file could not be read to its end, in the error's own words; where it is one nobody foresaw, its name, and that
+    it may be a fault of cdexp's: "'NoneType' object is not iterable" alone reads like something said of the file."""
+    text = " ".join(str(exc).split())[:200]
+    if not unexpected(exc):
+        return text or type(exc).__name__
+    return (f"{type(exc).__name__}{': ' if text else ''}{text} (an error cdexp did not expect here: damage it does not know, or "
+            "a fault of its own)")
+
+
 class NoAnswer(str):
     """Why a folder was not read, when its source did not answer: told apart so from what is damaged (index.py)."""
 

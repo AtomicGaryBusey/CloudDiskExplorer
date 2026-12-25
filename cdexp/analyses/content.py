@@ -5,9 +5,9 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
-from .. import rawread
+from .. import rawread, unread
 from ..account import NOT_READ, named as named_first
-from ..bounded import Distinct
+from ..bounded import Capped, Distinct
 from ..unread import unanswered
 from collections import Counter
 import fnmatch
@@ -561,7 +561,8 @@ def run_yara(session, opts, log) -> Result:
 
     def rows(result):
         counts: Counter = Counter(scanned=0, files_matched=0, matches=0)
-        problems: list = []
+        problems = Capped(MAX_NAMED)
+        unexpected: Counter = Counter()
         read_bytes = 0
         for n, row in enumerate(selected, 1):
             size = row["size"] or 0
@@ -585,13 +586,12 @@ def run_yara(session, opts, log) -> Result:
                 found = scanner.scan(data, row["path"])
             except TimeoutError:
                 counts["timed_out"] += 1
-                if len(problems) < 50:
-                    problems.append(f"{path}: not scanned to its end in {scanner.timeout} s")
+                problems.add(f"{path}: not scanned to its end in {scanner.timeout} s")
                 continue
             except Exception as exc:        # ContentsUnavailable, ShortRead, a damaged file: noted, the rest go on
                 counts["unreadable"] += 1
-                if len(problems) < 50:
-                    problems.append(f"{path}: {cli._printable(str(exc)[:200])}")
+                unexpected.update(errors_unexpected=unread.unexpected(exc))
+                problems.add(f"{path}: {cli._printable(unread.failed_because(exc))}")
                 continue
             counts["scanned"] += 1
             if n % 500 == 0:
@@ -621,9 +621,24 @@ def run_yara(session, opts, log) -> Result:
         if counts["over_max_bytes"]:
             result.notes.append(f"{counts['over_max_bytes']} file(s) not scanned: past --max-bytes")
         result.notes.extend(f"rules: {cli._printable(w[:300])}" for w in warnings[:20])
-        result.notes.extend(problems)
+        _said_unread(result, problems, unexpected)
 
     return _simple_result("yara", YARA_COLUMNS, rows)
+
+
+MAX_NAMED = 50      # files not searched that a result names; the rest are counted
+
+
+def _said_unread(result, named: Capped, unexpected: Counter) -> None:
+    """The files a search could not read, in the result's notes; those that ended with an error nobody foresaw are counted
+    in its summary too, as they may be a fault of cdexp's and not of the file."""
+    if count := unexpected["errors_unexpected"]:
+        result.summary["errors_unexpected"] = count
+        result.notes.append(f"{count} file(s) ended with an error cdexp did not expect: damage it does not know, or a fault of its own. "
+                            "They were not searched to their end. Please report it, with the error's words below")
+    result.notes.extend(named)
+    if named.dropped:
+        result.notes.append(f"and {named.dropped} more file(s) not searched to their end")
 
 
 def run_grep(session, opts, log) -> Result:
@@ -666,7 +681,8 @@ def run_grep(session, opts, log) -> Result:
 
     def rows(result):
         counts: Counter = Counter()
-        unreadable: list = []
+        unreadable = Capped(MAX_NAMED)
+        unexpected: Counter = Counter()
         read_bytes, hits = 0, 0
         for row in selected:
             progress()
@@ -693,8 +709,8 @@ def run_grep(session, opts, log) -> Result:
                            "note": "more matches in this file not listed" if hit["more"] else None}
             except Exception as exc:        # ContentsUnavailable, ShortRead, a damaged file: noted, the rest go on
                 counts["unreadable"] += 1
-                if len(unreadable) < 50:
-                    unreadable.append(f"{cli._printable(row['path'])}: {cli._printable(str(exc)[:200])}")
+                unexpected.update(errors_unexpected=unread.unexpected(exc))
+                unreadable.add(f"{cli._printable(row['path'])}: {cli._printable(unread.failed_because(exc))}")
             if hits >= max_hits:
                 result.notes.append(f"{max_hits} matches: the search stopped at {cli._printable(row['path'])}")
                 break
@@ -709,6 +725,6 @@ def run_grep(session, opts, log) -> Result:
             result.notes.append(f"{counts['too_big']} file(s) larger than {max_size} bytes not searched (--max-size)")
         if counts["over_max_bytes"]:
             result.notes.append(f"{counts['over_max_bytes']} file(s) not searched: past --max-bytes")
-        result.notes.extend(unreadable)
+        _said_unread(result, unreadable, unexpected)
 
     return _simple_result("grep", GREP_COLUMNS, rows)
