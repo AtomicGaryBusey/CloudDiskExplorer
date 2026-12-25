@@ -184,6 +184,9 @@ The MCP server's build for it is `c0a401af` (`mcp-stable-20261224c`, tag object 
 
 Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
 
+Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok): both tags verified, and an export check's two files verified.
+`pcap` and `persistence` give as many rows in CSV as in JSON there.
+
 ### stable-20261224b: 2108a855 (named 2026-12-24, tag object `c9a112df`)
 
 The twenty-eighth named build, named on my own judgment under the owner's standing word of 2026-12-19: LVM, Linux RAID and LUKS volumes
