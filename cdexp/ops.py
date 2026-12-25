@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
-from . import account, cli, private, rawread, registry
+from . import account, cli, neverread, private, rawread, registry
 from .winpath import exists, io_path, sqlite_path
 
 TEXT_FORMATS = ("txt",)         # those with a place for a sentence: the rows of CSV and JSON stay as they are
@@ -1025,23 +1025,8 @@ UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "ea
 def unread_ranges(disk, offset: int, length: int) -> list[tuple[int, int]] | None:
     """The byte ranges (offset, length) of the disk's [offset, offset + length) that its image says the acquisition
     could not read, in order and joined; None when the image keeps no such record (a raw image)."""
-    unread = getattr(disk, "unread_sectors", None)
-    sector = getattr(disk, "sector_size", None) or getattr(getattr(getattr(disk, "evidence", None), "media", None),
-                                                           "bytes_per_sector", None)
-    if unread is None or not isinstance(sector, int) or sector <= 0:
-        return None
-    if length <= 0:
-        return []
-    found: list = []
-    for first, count in sorted(set(unread(offset, length))):
-        start, end = max(first * sector, offset), min((first + count) * sector, offset + length)
-        if end <= start:
-            continue
-        if found and start <= found[-1][1]:
-            found[-1][1] = max(found[-1][1], end)
-        else:
-            found.append([start, end])
-    return [(start, end - start) for start, end in found]
+    record = neverread.recorded(disk)
+    return None if record is None else list(record.within(offset, length))
 
 
 def _counting_unread(session, result, rows):
@@ -1064,29 +1049,14 @@ def unread_in_runs(session, runs) -> int | None:
     A recovered file's row said its runs were complete and gave a hash, with nothing on whether the hash is of such
     zeros (the cdexp MCP server's round r1113, the Data Leakage case's rm3)."""
     disk, volume = getattr(session, "disk", None), getattr(session, "volume", None)
-    unread = getattr(disk, "unread_sectors", None)
-    if unread is None or not getattr(volume, "is_contiguous", False):
+    record = neverread.recorded(disk)
+    if record is None or not getattr(volume, "is_contiguous", False):
         return None
-    sector = getattr(disk, "sector_size", None) or getattr(getattr(getattr(disk, "evidence", None), "media", None),
-                                                           "bytes_per_sector", None)
-    if not isinstance(sector, int) or sector <= 0:
-        return None
-    total = 0
     try:
-        for offset, length in runs:
-            if offset is None or length <= 0:
-                continue
-            lo, hi = volume.offset + offset, volume.offset + offset + length
-            spans = sorted({(first * sector, (first + count) * sector) for first, count in unread(lo, length)})
-            reached = lo
-            for start, end in spans:
-                start, end = max(start, reached), min(end, hi)
-                if end > start:
-                    total += end - start
-                    reached = end
+        return sum(n for offset, length in runs if offset is not None
+                   for _, n in record.within(volume.offset + offset, length))
     except Exception:
         return None
-    return total
 
 
 MAX_UDF_VERSIONS_SAID = 32
@@ -1227,7 +1197,7 @@ TM_XATTRS = {"com.apple.system.Security", "com.apple.timemachine.private.directo
 TM_TIME_SLACK = 2000   # ns
 
 
-DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted")
+DIFF_CHANGES = ("added", "removed", "modified", "moved", "deleted", "undetermined")
 DIFF_FOLDER_DEPTH = 3       # levels below the root compared that diff's by-folder summary groups changes at
 MAX_DIFF_FOLDERS = 100      # folders the summary lists, those with the most changes first
 # diff --hash-estimate: what --hash would read under each maximum size, for the volumes and each image inside them
@@ -1799,22 +1769,41 @@ class Estimates:
         self.rows = sorted(((start, row) for row in sessions if row.get("boot")
                             and (start := _printed_ns(row["boot"])) is not None), key=lambda r: r[0])
         self.starts = [start for start, _ in self.rows]
-        self.ends = [_printed_ns(row["until"]) if row.get("until") else None for _, row in self.rows]
+        # by time: a row's own `until` is the next boot in the logs' order, on that boot's clock
+        self.ends = [*self.starts[1:], None]
+        if self.rows and (row := self.rows[-1][1]).get("until"):      # not the last by its log: to its last record
+            self.ends[-1] = max(self.starts[-1], _printed_ns(row.get("last_logged") or row["boot"]) or 0)
+        # of the sessions with no correction that begin at or before each, the one whose records reach furthest: it can
+        # have run past the time of a boot on another clock
+        self.reach: list = []
+        for _, row in self.rows:
+            last = _printed_ns(row["last_logged"]) if row.get("last_logged") and not row.get("corrections") else None
+            best = self.reach[-1] if self.reach else (None, None)
+            self.reach.append((last, row) if last is not None and (best[0] is None or last >= best[0]) else best)
+
+    def logged_past(self, ns) -> dict | None:
+        """The session with no correction whose records run from before a time to it or later."""
+        i = bisect.bisect_right(self.starts, ns) - 1
+        last, row = self.reach[i] if i >= 0 else (None, None)
+        return row if last is not None and ns <= last else None
 
     def corrected(self, ns) -> dict | None:
         """The corrected session a time lies in, by its time."""
         i = bisect.bisect_right(self.starts, ns) - 1
         row, end = (self.rows[i][1], self.ends[i]) if i >= 0 else (None, None)
-        return row if row and row.get("corrections") and not (ns >= end if end is not None else row.get("until")) else None
+        if row is None or not row.get("corrections") or (end is not None and ns >= end):
+            return None
+        return None if self.logged_past(ns) else row
 
     def of(self, ns) -> dict | None:
         i = bisect.bisect_right(self.starts, ns) - 1 if ns is not None else -1
         if i < 0:
             return None
         row, end = self.rows[i][1], self.ends[i]
-        # a session whose end cannot be read is not taken as one that never ended
-        if (ns >= end if end is not None else row.get("until")) or row.get("corrections"):
-            return None
+        if row.get("corrections") or (end is not None and ns >= end):
+            row = self.logged_past(ns)
+            if row is None:
+                return None
         return row if row.get("estimate") or row.get("set_clock_read") else None
 
 

@@ -76,7 +76,12 @@ def test_a_folder_not_given_is_told_from_a_damaged_one(tmp_path):
     assert ix.meta()["unreadable_dirs"] == "2" and json.loads(ix.meta()["unanswered_paths"]) == ["/lost"]
     assert ix.unanswered() == ix.unanswered("/") == ix.unanswered("/Lost/x") == ix.unanswered(["/kept.txt", "/lost"]) == 1
     assert ix.unanswered("/broken") == ix.unanswered("/kept.txt") == ix.unanswered("/", below=False) == 0
+    # building again is advised only for what the source did not give (the MCP server's evaluation, 2026-12-24)
+    assert indexmod.meta_try_again(ix.meta()).startswith("index the volume again to try again the 1 the disk's source")
+    assert "index the volume again" in cli.unread_note(ix, "/lost/x")
+    assert "would not bring it back" in cli.unread_note(ix, "/broken") and "index the volume" not in cli.unread_note(ix, "/broken")
     ix.db.execute("DELETE FROM meta WHERE key LIKE 'unanswered%'")          # an index built before they were told apart
+    assert indexmod.meta_try_again(ix.meta()) == indexmod.TRY_AGAIN and "index the volume again" in cli.unread_note(ix, "/broken")
     assert ix.unanswered() == 0 and ix.meta()["unreadable_dirs"] == "2"
 
 
@@ -104,6 +109,22 @@ def test_a_reader_that_does_not_tell_them_apart_is_not_guessed_for(tmp_path, tel
     # what a reader does not tell can be missing anywhere: "/" stands for it
     assert info["unreadable_dirs"] == 1 + (tells or met) and info["unanswered_dirs"] == len(kept)
     assert json.loads(info["unanswered_paths"]) == kept
+
+
+@pytest.mark.parametrize("metas, again, gone", [
+    ([("2", "2")], True, False), ([("2", "0")], False, True), ([("2", "1")], True, True), ([("2", None)], True, False),
+    ([("2", "0"), ("0", None)], False, True), ([("2", "0"), ("1", "1")], True, True), ([("2", "0"), ("1", None)], True, False)])
+def test_building_again_is_advised_for_what_was_not_given(metas, again, gone):
+    metas = [{"unreadable_dirs": count, **({} if lost is None else {"unanswered_dirs": lost})} for count, lost in metas]
+    said = indexmod.meta_try_again(*metas)
+    assert ("index the volume again" in said, "damaged on the disk" in said) == (again, gone)
+
+
+def test_an_older_indexs_problems_do_not_advise_it_for_damage():
+    old = json.dumps(["1 directories could not be read (e.g. /); index the volume again to try them again", "other"])
+    damaged = indexmod.meta_problems({"problems": old, "unreadable_dirs": "1", "unanswered_dirs": "0"})
+    assert "index the volume again" not in damaged[0] and "would not bring them back" in damaged[0] and damaged[1] == "other"
+    assert indexmod.meta_problems({"problems": old, "unreadable_dirs": "1", "unanswered_dirs": "1"})[0].endswith("try them again")
 
 
 def test_a_failure_whose_cause_is_remote_is_retried(tmp_path):
@@ -152,6 +173,9 @@ def test_an_index_job_says_whether_indexing_again_can_help(server, env, fat_imag
     assert job.get("unanswered_dirs") == (0 if known else None) and ("unanswered_dirs" in job) == known
     assert ("would not bring them back" in job["message"]) == known
     assert ("to try them again" in job["message"]) == (not known)
+    meta, = [v for v in server.json("GET", "/api/disks/t")["volumes"] if v["label"] == label]
+    assert any("could not be read" in p for p in meta["problems"])
+    assert any("index the volume again" in p for p in meta["problems"]) == (not known)
 
 
 def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noqa: F811
@@ -177,7 +201,7 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     job = server.wait_job(server.json("POST", vol_url("t", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
     assert job["status"] == "done" and job["incomplete"] is True and job["unreadable_dirs"] == 1
     assert job["unreadable_paths"][0].lower() == "/windows/system32" and "with gaps" in job["message"]
-    assert job["unanswered_dirs"] == 1 and "index again to try them again" in job["message"]
+    assert job["unanswered_dirs"] == 1 and "index the volume again to try them again" in job["message"]
     root = server.json("GET", vol_url("t", label, "ls", path="/"))
     windows = next(r for r in root if r["name"].lower() == "windows")["name"]
     response, _ = server.request("GET", vol_url("t", label, "ls", path=f"/{windows}/System32"))

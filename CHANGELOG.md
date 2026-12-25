@@ -5,6 +5,39 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Files on sectors that nobody read (2026-12-24)
+
+- **Added:** an acquisition that meets a bad sector puts something in its place, mostly zeros, and E01, Ex01, AFF and AFF4 images
+  record where. A file on such sectors now says so, with how many bytes and where: in an export's `notes` and `not_whole`, `stat`,
+  `cat`, the GUI's properties, viewer and downloads (feature `never-read`).
+- **Changed:** `hashset` and a bookmark give such a file no hash, as it would not be the file's. `diff --hash` calls a pair of files
+  that differ in nothing else `undetermined`, a new change that is always in the `counts`.
+- **Added:** on RAID, LVM, storage spaces, shadow copies, images inside images and compressed files, it is told by what is read for
+  the file, as "up to N bytes". A file beside such a sector may then be marked too.
+- **Fixed:** of an E01 set with error tables in several segments, only the last table was used.
+
+### The sessions of a Windows volume whose clock was wrong (2026-12-24)
+
+- **Fixed:** `clock-changes` listed the sessions by their boots' times. A boot on a wrong clock has a time before or after its
+  neighbours', so a session could have another's end, and `--check-time` named a different session than the list. The sessions
+  are now in the order in which the logs wrote them. `until` is the next boot's time by its own clock, and can be earlier than `boot`.
+- **Fixed:** two boots less than five minutes apart were one session, which hid that the first had no correction logged.
+- **Fixed:** `--check-time` and the clock notes named, for a time after a wrong clock was corrected, the session of that clock where the
+  records of another ran past that time.
+- **Added:** `last_logged`, the last time a session's records show, for every session where it is known (feature
+  `clock-sessions-log-order`).
+
+### Deleted NTFS files that name the same clusters (2026-12-24)
+
+- **Added:** a deleted NTFS file says when another deleted file's MFT record names some of its clusters too. One was written over
+  the other, so its contents may be that one's. `stat`, the GUI's properties and `doc-meta` give the other's path
+  (`clusters_shared_with`, feature `ntfs-clusters-shared`). `cat`, `cp`, `hashset` and downloads say that the bytes may be another
+  file's: they gave 207 of the 887 deleted files of a public Windows 7 image with no such word.
+- **Added:** `stat` says of a deleted NTFS file whether its clusters are in use again, as the GUI does.
+- **Changed:** the index of an NTFS volume that has deleted files is built again at its next use.
+- **Fixed:** the volume list, `ls`, `find`, `diff` and `index` said to index a volume again for folders that are damaged on the disk, where
+  the index job said not to. All now say it only of folders that the disk's source did not give.
+
 ### An index build whose source does not answer, and indexes that are in use (2026-12-24)
 
 - **Changed:** an index build whose source is gone (a block it gave earlier is not given again) stops at that read and makes no index,

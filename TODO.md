@@ -428,8 +428,28 @@ text) had these already. Left:
 - [ ] ISO 9660: pycdlib refuses a whole disc for one bad field (a repeated folder name, a folder loop, two byte orders that
   differ), and an image cut just after its first file shows no volume. Needs a tolerant directory walk of our own.
 - [ ] ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
-- [ ] The GUI does not show `exfat_recovery`, so not its `shared_with` either.
-- [ ] NTFS and ext do not say that two deleted files claim the same clusters, as FAT and exFAT do.
+- [x] (done 2026-12-23) The GUI shows `exfat_recovery` and its `shared_with` in the properties pane.
+- [x] (done 2026-12-24) NTFS says when two deleted files claim the same clusters, as FAT and exFAT do.
+- [ ] Never read (cdexp/neverread.py): in the GUI, two volumes over one RAID read at once: a block one of them keeps can answer the
+  other's watched read, and the file goes unmarked. Each volume needs its own kept block, or the kept block its record. (ZGX)
+- [ ] The same: an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. Say on the disk's info whether the
+  image records its unread sectors (asked by the MCP server's session).
+- [ ] The same: a file's own record (MFT record, inode, FAT chain), a small file kept in it, a volume's map that is read once, and a
+  floppy image's missing sectors are not told.
+- [x] From the MCP server's evaluation of 2026-12-24: `clock-changes`' `check_times` places two times in a session that the session
+  list ends earlier or gives to another. (done 2026-12-24: the list was by time, and is now in the logs' record order.)
+- [ ] From the same: `affected_windows` gives a figure for days that `sessions` calls unknown. (Its note now says that the figure is
+  how far the change moved the clock.) Left: a session with no correction gets the bound `most_fast_seconds` only where the other
+  sessions agree on an offset; and the output is very long.
+- [ ] From the same: the change journal's `wipe_renames` is null with no word on whether the renames were looked for.
+- [ ] From the same: "MFT segment N could not be parsed" does not say what segment 12 to 23 are for (kept by NTFS, never used), and
+  an event log of 0 records does not say what the audit policy in the registry was.
+- [ ] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows, with no word on the last, and
+  does not say which geometries were tried.
+- [ ] From the same: on UDF, `ls` and `find` list a folder renamed and then deleted under each name; only `udf-history` says they are one.
+- [ ] From the same: `browser-history` gives "Pacific Standard Time (UTC-07:00)", the standard name with the daylight offset.
+- [ ] From the same: `diff` has no CSV, so its whole list cannot be saved as a table.
+- [ ] ext does not say that two deleted files claim the same blocks (`ext-deleted`, and `@N` of a deleted inode).
 - [ ] Two versions of cdexp on one computer each rebuild the other's index (a different schema is taken for out of date).
 - [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.

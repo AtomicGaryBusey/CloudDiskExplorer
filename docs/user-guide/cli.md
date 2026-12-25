@@ -1898,8 +1898,9 @@ When a read gets no answer (after the reader's own five tries), a block the sour
 A directory that is not given the second time either, or is damaged, is recorded: the build ends with a
 warning, every command that opens that index warns again, `ls` of the directory says that what it holds is missing
 from the index, not absent from the volume, a path under it that is not found says the same, and `diff` leaves the
-entries under it out of the comparison. Index again to try them again. With directories the source did not give, `index`
-ends with status `3` (see [Exit status](#exit-status)).
+entries under it out of the comparison. Index again to try again those that the source did not give; a new index does not
+bring back a damaged one, and the messages say which they are. With directories the source did not give, `index` ends with
+status `3` (see [Exit status](#exit-status)).
 
 An index that lacks more of what the source did not give does not take the place of one that lacks less: the earlier one
 stays, and a warning says so. They are compared only when both are of the same version of the source and of cdexp's index
@@ -2923,6 +2924,10 @@ cdexp cat web01 "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
 cdexp cat web01 "@115912" > invoice.pdf
 ```
 
+When some of the bytes written lie on sectors the image's acquisition could not read, stderr says how many and where
+([Sectors nobody read](#the-manifest)): of the range, with `--offset`, `--length` or `--tail`. Not said of `--slack`,
+`--record-slack` and `--ea`.
+
 For evidence you intend to keep, use `cp`, which also records hashes.
 
 ### read
@@ -3680,6 +3685,16 @@ to install or import:
   `md5deep`); `#` starts a comment. Text sets are loaded into memory, up to 20 million hashes (a note says when more
   are left out).
 
+A file that lies partly on sectors the image's acquisition could not read has no hashes, so it is in no set: its `note`
+says how many bytes and where (`--show all` lists it), and a note counts and names such files. On LVM, RAID, a storage
+space, in a shadow copy or an image inside another, and for a compressed or packed file, that is told by what is read
+for it: a file beside such a sector, in the same block (64 KiB on
+an md RAID), may then have no hash either ([Sectors nobody read](#the-manifest)).
+**Still hashed, with nothing said:** a file whose own record (its MFT record, inode or FAT chain)
+is on such a sector, a small file kept in that record or in ReiserFS's tree (NTFS, ext4, UDF, ReiserFS), every file of
+a volume whose own map, read once, is on one (a shadow copy's list of blocks, LVM's or a RAID's metadata), and one on a
+floppy image's missing sectors.
+
 Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA-256), in either case.
 
 ```
@@ -3758,6 +3773,15 @@ One row per file: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `sha384`, 
 file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`), `note`, and for a deleted file `clusters` and
 `clusters_in_use`: how many clusters its contents were read from and how many are in use again now, by a later file
 (empty where that cannot be told, or where its contents are in no cluster: `note` says which).
+
+On NTFS a deleted file's clusters can all be free and still hold another file's bytes: that file was written over it and
+then deleted too. The index compares the clusters that the records of deleted files name. Where two files name the same
+ones, `stat` says `clusters also claimed by` with the other's path, and `cat`, `cp` and `hashset` say that the bytes may
+be another file's. In the public Data Leakage image (Windows 7), that is so for 236 of its 887 deleted files that have a
+size, and for 207 of them every cluster is free. On a volume whose deleted files name more than 2,000,000 runs of
+clusters, not all are compared, and `stat`, `cat`, `cp` and `hashset` then say of a deleted file that it is not known. A
+file whose record was used again leaves nothing to compare, so a
+deleted file with no such line can still hold another file's bytes.
 
 #### Deleted files that read as zeros
 
@@ -3895,14 +3919,16 @@ within 2 s of each other) keeps both rows, each naming the other in `also_in`; `
 once. Neither row's process or account is taken for the other's: a record can be written by whoever controls the
 machine, so compare them.
 `summary.sessions` is the plain reading, one row per session from a boot to the next (a boot's several start
-events, seconds apart, are one): `boot`, `until`, the `corrections` logged in it (when, how many seconds, whether the
+events are one). The rows are in the order the logs' records have the boots, not by time: a boot on a wrong clock has a
+time before or after its neighbours'. Each has `boot`, `until` (the next boot by its own clock, so it can read earlier
+than `boot`), `last_logged` (the last time its records show on the clock it ended on, where known), the `corrections` logged in it (when, how many seconds, whether the
 clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
 was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
 of that offset, labelled as not measured there, `estimate_seconds` (positive: the clock was fast) and
 `estimate_within_seconds`, how far those sessions differ from it (at least 1). No estimate is given where it would put the
 boot before a time that a clock already set by a logged change had reached, by the log's record order: the session then has
 that time as `set_clock_read`, and `most_fast_seconds`, the most its clock can have been fast (negative: the least it was
-slow). On the Windows 10 image all four sessions with no correction logged are such, each booted 53 to 1,700 s after a set
+slow). On the Windows 10 image four of the five sessions with no correction logged are such, each booted 53 to 1,700 s after a set
 clock, where the others' 7,198 s had been given before. Each session has one `verdict` in a few words, and the first note gives
 them as a table, a line a session, before the prose: `set forward|back N s at boot (T)` where its first correction came
 within two minutes of the boot (its times after that on the corrected clock), `N s fast|slow from boot until T, then
@@ -3922,7 +3948,8 @@ for: `offset_seconds` (the guest's clock less the host's), `guest_shutdown`, `ho
 `until`, or, where it stands for no session's times, the reason in `not_offered`.
 
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
-time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a
+time (empty for the last), `clock_moved_seconds` (how far the change moved the clock, not how wrong the window's times are:
+`summary.sessions` says that, as far as it is known), and the change's record: a
 time recorded inside a window was written on the clock that change set. Which clock was right is what
 `wrong_since`, `already_past_old` and `stamped_early` weigh; the windows only say which times one change touched.
 
@@ -4395,7 +4422,7 @@ templates.
 `recovery` says how far a deleted document's bytes can be taken for its own: they are read from the clusters it had,
 which another file may have used since. On FAT and exFAT it is `stat`'s words: `contiguous and free` (an assumption: the
 FAT chain is gone), and `clusters also claimed by PATH` where another deleted file names the same clusters, so that the
-contents may be that one's. Elsewhere it says how many of its clusters are in use again, or that this is not known, and
+contents may be that one's (on NTFS too). Elsewhere it says how many of its clusters are in use again, or that this is not known, and
 is empty where none is. A recovered document (below) has the words of the analysis that recovered it. A note counts the
 documents that have a `recovery`; a live one never has.
 
@@ -5964,7 +5991,7 @@ same directory append to it. `cp`, `collect` and the GUI's Export all write the 
 | `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
 | `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
 | `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr. Where the copy is only zeros, or some of its clusters are, `notes` says so ([what that means](#deleted-files-that-read-as-zeros)); the copy is kept |
-| `not_whole` | Why the copy is not the whole file it was copied from; empty when nothing says so. Its hashes are then those of the part, or of the bytes there now, not of the original file. The reasons: the archive the file is in is cut short inside it (`cut short after N bytes: ...`); a deleted file's clusters are in use again, so its bytes are most likely a later file's; bytes of a deleted JFFS2 file are in no node left on the flash, and are zeros in the copy. `notes` says each too. Zeros of the file's own (a sparse file's holes, the bytes past its valid data length) are no reason, nor is a file copied as it is stored (EFS). Empty is not a proof: see the limits below |
+| `not_whole` | Why the copy is not the whole file it was copied from; empty when nothing says so. Its hashes are then those of the part, or of the bytes there now, not of the original file. The reasons: the archive the file is in is cut short inside it (`cut short after N bytes: ...`); a deleted file's clusters are in use again, so its bytes are most likely a later file's; bytes of a deleted JFFS2 file are in no node left on the flash, and are zeros in the copy; some of the file lies on sectors the image's acquisition could not read (`512 of its 5000 bytes lie on sectors the acquisition could not read, ...: file bytes 512-1023 at disk bytes ...`: up to eight places, then how many more). `notes` says each too. Zeros of the file's own (a sparse file's holes, the bytes past its valid data length) are no reason, nor is a file copied as it is stored (EFS). Empty is not a proof: see the limits below |
 
 Manifests written by earlier versions have no `notes`, `tool_version`, `sha384`, `clusters` or `not_whole` columns; Cloud Disk Explorer
 appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
@@ -5980,10 +6007,30 @@ A copy that is not the whole file still matches its hashes, so check `not_whole`
 `case report`, `seal verify`, the GUI's export message and the last line of `cp` and `collect` count these rows. In a
 manifest with no `not_whole` column (or a row an older build added to a newer one) they go by the words of `notes`:
 `CUT SHORT, not the whole file`, `... cluster(s) are in use again, so the copy most likely holds a later file's bytes`
-and `... bytes are in no node left`. Limits: a deleted file whose `clusters` is `unknown` may not be whole, and
-`case report` says so apart. Parts of the disk that the image itself does not hold (sectors an E01's acquisition could
-not read, an AFF image's missing pages, a floppy image's missing sectors) read as zeros, and no row says which files
-they are in: [info](#info) and the checks of the image list them.
+`... bytes are in no node left` and `... lie on sectors the acquisition could not read`. Limits: a deleted file whose `clusters` is `unknown` may not be whole, and
+`case report` says so apart.
+
+**Sectors nobody read.** An acquisition that met a bad sector put something in its place, mostly zeros, and an E01
+records which sectors those are ([info](#info) lists them); AFF images (pages missing) and AFF4 images (unreadable
+data) keep such a record too. A copy, [stat](#stat) (`never read`), [cat](#cat), [hashset](#hashset) and `diff --hash`
+say when some of a file's bytes are on such sectors, so are not the evidence's:
+
+- Where the file's place on the disk is known, by that alone: `512 of its 5000 bytes lie on sectors ...`, with the bytes
+  of the file and of the disk.
+- Where it is not (a volume put together from others by LVM, RAID or a storage space, a shadow copy, an image inside
+  another, a file that is compressed or packed with others), by what the image is asked for while the file is read:
+  `up to 4096 of the bytes read for it lie on sectors ...`. "Up to", as whole blocks are read, and the file system's
+  own maps with them: some of it may be a neighbour's. `stat` reads no contents, so it says that it is not known.
+
+This is not a failed read. A disk's source that did not answer (`not read: the disk's source did not answer`,
+`source_failures`) may answer when the command is run again; what the acquisition could not read is lost to this image.
+
+Not said: that a file's own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. In
+the GUI, a file whose place is not known can go unmarked when another volume over the same RAID (a shadow copy beside its live
+volume, for one) is read at the same moment, as its block can then come from memory. The command line reads one volume at a time. A
+floppy image's missing sectors read as zeros and are only counted ([info](#info)). The parts an Apple disk image (UDIF)
+skips read as zeros as well, and no file is marked for them: hdiutil skips the volume's free space that way, so skipped
+is not unread.
 
 On Windows, copies whose paths reach 240 characters or more are written through extended-length paths (`\\?\C:\...`),
 so a deep case folder works without the LongPathsEnabled setting. The `output` column keeps the ordinary path; to
@@ -7800,7 +7847,7 @@ counts the entries (`not_compared` and `unread_directories` in the JSON summary)
 | `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |
 | `--older-first-likely` | As `--older-first`, and also when only the sides' own file times say B is likely the earlier (`sides_order`'s `likely_older`, an inference): the summary's `swapped_on` and a note say so |
 | `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |
-| `--only CHANGE` | Show only `added`, `removed`, `modified`, `moved` or `deleted`. Can be repeated. |
+| `--only CHANGE` | Show only `added`, `removed`, `modified`, `moved`, `deleted` or `undetermined`. Can be repeated. |
 | `--json` | Print a JSON list of `{change, path, kind, size, detail}` (and `from` for a move) instead |
 
 Entries are matched by path (ignoring case when both volumes are NTFS, FAT or exFAT). When several entries share a
@@ -7812,7 +7859,11 @@ differ (SHA-256)`): a file rewritten with the same size and a forged timestamp s
 With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
 `same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
 sizes already say they differ), `unreadable on side A` (`B`, `both sides`), or `cut short on side A` (`B`, `both
-sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole. Without
+sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole, or
+`cannot be told: 512 bytes on side A lie on sectors the acquisition could not read` (or side B, or both): what the
+image has there is not the evidence's, so equal hashes would not make the files the same, nor other ones different.
+Such a pair with nothing else to tell it apart is **undetermined** (`?`), neither modified nor left out, and
+`summary.never_read` counts the files (see [The manifest](#the-manifest)). Without
 `--hash` too, a file cut short on one side only (or not at the same place on both) is **modified**, with that detail,
 though its size and time are those the archive records for the whole; a file moved by its contents is
 `same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents

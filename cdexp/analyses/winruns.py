@@ -750,7 +750,93 @@ def _clock_runs(records: list, numbers: list, starts: list, sets: list) -> tuple
     return stretches, said
 
 
-def _clock_sessions(boots: list, bigs: list, known: dict | None = None) -> list:
+MATCH_BOOTS = 8         # boots of another log near one's time that are looked at, on each side
+
+
+def _boots_in_order(boots: list, logs: dict) -> tuple[list, dict]:
+    """(each boot's start events' times, in the order the machine started; {log path: ([record], [boot index])}).
+    A log writes its records in order, and a boot on a wrong clock has a time before or after its neighbours': taken by
+    time, a session was given another's end and check_times named a different session, and two boots on clocks minutes
+    apart were one. In a log, a start event is the boot's before it where that has none of its kind yet and it is within
+    BOOT_EVENTS_NS or BOOT_START_WITHIN records of it. The log with the most boots gives the order; another's boot is
+    the one nearest in time there, else it comes after the one before it in its own log, or before the one after it.
+    `boots`: every start's time; one in no log's records goes by its time. `logs`: log path -> [(record number,
+    UTC ns, kind)] of its start events."""
+    found: dict = {}                    # log path: its boots, each [(record, UTC ns, kind)]
+    for path, starts in logs.items():
+        own: list = []
+        for start in sorted((s for s in starts if s[0] is not None and s[1] is not None), key=lambda s: s[0]):
+            boot = own[-1] if own else None
+            if boot and all(start[2] != kind for _, _, kind in boot) and (
+                    start[0] - boot[-1][0] <= BOOT_START_WITHIN or abs(start[1] - boot[0][1]) <= BOOT_EVENTS_NS):
+                boot.append(start)
+            else:
+                own.append([start])
+        if own:
+            found[path] = own
+    groups: list = []                   # each boot's start times
+    order: list = []                    # their indices, in order
+    places: dict = {}
+
+    def merge(sequence, have):
+        """The order with `sequence`'s boots not in it yet: each after the one before it there."""
+        nonlocal order
+        lead, waiting, before, after = None, [], None, {}
+        for group in sequence:
+            if group in have:
+                lead = group if before is None else lead
+                before = group
+            elif before is None:
+                waiting.append(group)
+            else:
+                after.setdefault(before, []).append(group)
+        merged = [] if lead is not None else waiting
+        for group in order:
+            merged.extend(waiting if group == lead else ())
+            merged.append(group)
+            merged.extend(after.get(group, ()))
+        order = merged
+
+    for path, own in sorted(found.items(), key=lambda f: -len(f[1])):
+        near = sorted((at, group) for group, times in enumerate(groups) for at in times)
+        have, taken, sequence = set(order), set(), []
+        for boot in own:
+            times = [at for _, at, _ in boot]
+            i = bisect.bisect_left(near, (times[0], -1))
+            close = [(abs(at - times[0]), group) for at, group in near[max(0, i - MATCH_BOOTS):i + MATCH_BOOTS]
+                     if group not in taken and abs(at - times[0]) <= BOOT_EVENTS_NS]
+            if close:
+                group = min(close)[1]
+                groups[group].extend(times)
+            else:
+                group = len(groups)
+                groups.append(times)
+            taken.add(group)
+            sequence.append(group)
+        places[path] = ([boot[0][0] for boot in own], sequence)
+        merge(sequence, have)
+    near = sorted((at, group) for group, times in enumerate(groups) for at in times)
+    known = {at for at, _ in near}
+    have, last = set(order), None
+    for at in sorted(set(boots) - known):
+        i = bisect.bisect_left(near, (at, -1))
+        close = [(abs(other - at), group) for other, group in near[max(0, i - 1):i + 1]
+                 if abs(other - at) <= BOOT_EVENTS_NS]
+        if close:
+            groups[min(close)[1]].append(at)
+        elif last is not None and at - groups[last][0] <= BOOT_EVENTS_NS:
+            groups[last].append(at)
+        else:
+            last = len(groups)
+            groups.append([at])
+    if len(groups) > len(have):
+        merge(sorted(range(len(groups)), key=lambda g: min(groups[g])), have)
+    index = {group: i for i, group in enumerate(order)}
+    return [groups[g] for g in order], {path: (records, [index[g] for g in sequence])
+                                        for path, (records, sequence) in places.items()}
+
+
+def _clock_sessions(boots: list, bigs: list, known: dict | None = None, logs: dict | None = None) -> list:
     """One row per session, from a boot to the next (the MCP server's round r1218: 18 verdict lines, some read as
     contradicting each other, where a report wanted "boot, offset at boot, corrected or not"): its large changes
     logged in it, the first one's offset as the offset at boot ("fast": the clock was set back, so times before it
@@ -759,26 +845,36 @@ def _clock_sessions(boots: list, bigs: list, known: dict | None = None) -> list:
     once. Boot times are as logged, on the clock of their session. Each session's changes found by bisection.
     `known`: boot time -> what each log says of it (_clock_runs): an estimate that would put a boot before a time the
     set clock had already reached is wrong, and is not offered (2026-12-23: on the Windows 10 image it moved the
-    whole last session two hours back, to before the change that set the clock 81 s earlier)."""
+    whole last session two hours back, to before the change that set the clock 81 s earlier).
+    `logs`: each log's start events with their record numbers: the sessions are in that order, each until the boot the
+    log has next, whose time, on its own clock, can be before this one's; a change is in the session its own log's
+    records put it in. Without them, all by time."""
     known = known or {}
-    # one boot logs several start events seconds apart (Kernel-General 12, EventLog 6005, Security 4608): those
-    # within BOOT_EVENTS_NS of the first are one boot (on the Data Leakage PC each boot was three sessions)
-    grouped: list = []
-    events_of: list = []            # each boot's start events' times
-    for at in boots:
-        if not grouped or at - grouped[-1] > BOOT_EVENTS_NS:
-            grouped.append(at)
-            events_of.append([])
-        events_of[-1].append(at)
-    boots = grouped
-    changes = sorted(((old, new, c) for old, new, c in bigs if old is not None and new is not None),
-                     key=lambda t: (t[0], t[1]))
-    olds = [old for old, _, _ in changes]
+    # one boot logs several start events seconds apart (Kernel-General 12, EventLog 6005, Security 4608): one boot
+    # (on the Data Leakage PC each boot was three sessions)
+    events_of, places = _boots_in_order(boots, logs or {})
+    system = {at for starts in (logs or {}).values() for _, at, kind in starts if kind == "system start"}
+    # the system's own start, where a log has it: the event log's own can be stamped by a clock not set yet
+    boots = [min([at for at in times if at in system] or times) for times in events_of]
+    by_time = sorted((at, i) for i, at in enumerate(boots))
+    changes_of: dict = {}           # boot index: its changes
+    for old, new, c in sorted(((old, new, c) for old, new, c in bigs if old is not None and new is not None),
+                              key=lambda t: (t[0], t[1])):
+        records, groups = places.get(c.get("log"), ((), ()))
+        at = bisect.bisect_right(records, c["record"]) if c.get("record") is not None else 0
+        # one its log has no boot before, by its time
+        i = 0 if at else bisect.bisect_right(by_time, (old, len(boots)))
+        group = groups[at - 1] if at else by_time[i - 1][1] if i else None
+        if group is not None:
+            changes_of.setdefault(group, []).append((old, new, c))
+    for mine in changes_of.values():        # as logged: after a clock was set back, the next change can read earlier
+        if len({c.get("log") for _, _, c in mine}) == 1 and all(c.get("record") is not None for _, _, c in mine):
+            mine.sort(key=lambda t: t[2]["record"])
     out, measured = [], []
     first_old: list = []            # each session's first large change's old time, kept as it is built
     for i, start in enumerate(boots[:MAX_CLOCK_SESSIONS]):
         end = boots[i + 1] if i + 1 < len(boots) else None
-        mine = changes[bisect.bisect_left(olds, start):bisect.bisect_left(olds, end) if end is not None else None]
+        mine = changes_of.get(i, [])
         corrections = [{"at": _ns_text(old), "seconds": round(abs(old - new) / 1e9),
                         "clock_was": "fast" if new < old else "slow",
                         "by": f"{c['source']} (record {c['record']})"} for old, new, c in mine[:MAX_CLOCK_SESSIONS]]
@@ -790,6 +886,12 @@ def _clock_sessions(boots: list, bigs: list, known: dict | None = None) -> list:
                     "offset_at_boot": (f"{corrections[0]['seconds']} s {corrections[0]['clock_was']}, until "
                                        f"{corrections[0]['at']}") if corrections else
                     "not known: no correction logged"})
+        # the last time its records show, on the clock it ended on
+        ended = mine[-1][2].get("_set") if mine else None
+        last = (ended["last"] if ended and ended["ended"] != "change" else None) if mine else \
+            _at_boot(events_of[i], known)[1]
+        if last is not None:
+            out[-1]["last_logged"] = _ns_text(last)
     if len(measured) >= 2:
         measured.sort()
         middle = measured[len(measured) // 2]
@@ -800,9 +902,7 @@ def _clock_sessions(boots: list, bigs: list, known: dict | None = None) -> list:
             for i, row in enumerate(out):
                 if row["corrections"]:
                     continue
-                reached, last = _at_boot(events_of[i], known)
-                if last is not None:
-                    row["last_logged"] = _ns_text(last)
+                reached = _at_boot(events_of[i], known)[0]
                 if reached is not None and boots[i] - seconds * 10**9 + SESSION_OFFSET_AGREE_NS < reached:
                     over = (boots[i] - reached) / 1e9
                     row["offset_at_boot"] = (f"not known: no correction logged; not the other sessions' {abs(seconds)} s "
@@ -1484,12 +1584,13 @@ def run_clock_changes(session, opts, log) -> Result:
                 stretch["change"]["_set"] = {**stretch, "change": None}
             for at, (floor, last) in said.items():
                 known.setdefault(at, []).append((path, floor, last))
-        sessions = _clock_sessions(sorted(set(boots)), bigs, known)
+        sessions = _clock_sessions(sorted(set(boots)), bigs, known, marked)
         if sessions:
             result.summary["sessions"] = sessions
             estimated = sum(1 for s in sessions if s.get("estimate"))
-            result.notes.insert(0, f"{len(sessions)} session(s) from one boot to the next (summary.sessions), the "
-                                   f"plain reading: each with the corrections logged in it and the offset at its boot "
+            result.notes.insert(0, f"{len(sessions)} session(s) from one boot to the next (summary.sessions), in the "
+                                   f"order the logs' records have them, not by time: `until` is the next boot by its "
+                                   f"own clock, and can read earlier than `boot`. The plain reading: each with the corrections logged in it and the offset at its boot "
                                    f"(how far the clock ran from the real time until corrected); a session with none "
                                    f"logged has its offset not known"
                                    + (f", {estimated} with the other sessions' offset offered as an estimate"
@@ -1594,9 +1695,11 @@ def run_clock_changes(session, opts, log) -> Result:
         if windows:
             result.notes.append(f"{len(windows)} window(s) of times written on a clock a large change set "
                                 f"(summary.affected_windows): from each change's new time to the next large change's "
-                                f"old time, the clock read clock_moved_seconds from the one before it; a time "
-                                f"recorded in a window was written on that clock, which of the two was right being "
-                                f"another question (wrong_since, already_past_old)")
+                                f"old time, the clock read clock_moved_seconds from the one before it: how far that "
+                                f"change moved the clock, not how wrong the times in the window are (each session's "
+                                f"verdict says that, as far as it is known). A time recorded in a window was written on "
+                                f"that clock, which of the two was right being another question (wrong_since, "
+                                f"already_past_old)")
         if merged:
             result.notes.append(f"{len(merged)} change(s) logged by both logs (old and new times within "
                                 f"{CLOCK_SAME_NS // 1_000_000_000} s): both rows kept, each naming the other in also_in "

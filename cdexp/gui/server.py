@@ -48,8 +48,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import __version__, account, applesparse, bulkhash, cli, desktopini, files, optional, parallels, private, zoneofrecord
-from ..index import build_index
+from .. import (__version__, account, applesparse, bulkhash, cli, desktopini, files, neverread, optional, parallels,
+                private, zoneofrecord)
+from ..index import build_index, meta_try_again
 from .export import collect_targets, export
 from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
@@ -59,7 +60,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -985,10 +986,8 @@ class App:
                         lost = meta.get("unanswered_dirs")      # None: the file system's reader does not tell the two apart
                         if lost is not None:
                             job.meta["unanswered_dirs"] = int(lost)
-                        again = ("; they are damaged on the disk, and indexing again would not bring them back"
-                                 if lost is not None and not int(lost) else "; index again to try them again")
                         gaps = (f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
-                                f"what they hold is missing{again}")
+                                f"what they hold is missing; {meta_try_again(meta)}")
                     if index.kept_before:
                         job.meta.update(kept_before=True)
                         return f"Not replaced: {index.kept_before}" + (f". It has gaps of its own: {gaps}" if gaps else "")
@@ -1434,11 +1433,13 @@ class App:
                 raise ApiError(400, f"{row['path']} is a {row['kind']}: only a file's contents are hashed", "not_a_file")
             with fs_locked(state):
                 try:
-                    sha256 = case.sha256_of(files.open_entry(state.open_volume(), row)[0])
+                    sha256 = neverread.hash_of(state.open_volume(), state.disk_state.disk, row)
                     doubt = files.recovery_said(files.deleted_clusters(state.open_volume(), row), "SHA-256") or \
                         files.second_fat_said(state.open_volume(), row)
                 except files.CutShort as exc:
                     raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
+                except files.NeverRead as exc:      # no failed read: asked again, it is the same
+                    raise ApiError(409, f"cannot hash {row['path']}: {scrub(exc)}", "never_read") from None
         item = case.bookmark_item(name, label, fs_type, row, sha256, doubt)
         return self._case_call(case.add_bookmark, cli.CONFIG, item, note or None, body.get("written_by"))
 
@@ -1490,6 +1491,22 @@ class App:
                 raise
         except Exception:
             pass  # details only
+        result["never_read"] = []           # what of it lies on sectors the acquisition could not read (as stat)
+        try:
+            with fs_locked(state):
+                result["never_read"] = [{"stream": name, "bytes": gap and gap.bytes,
+                                         "said": gap.said() if gap else neverread.NOT_KNOWN} for name, gap in
+                                        neverread.of_entry(state.open_volume(), state.disk_state.disk, row)]
+        except ApiError as exc:
+            if exc.code == "source_waiting":   # never an answer with its details silently missing
+                raise
+        except Exception:
+            pass  # details only
+        if fs_type == "ntfs" and row["deleted"]:
+            with state.index_lock:
+                shared = files.ntfs_shared_with(row, state.require_index())
+            if shared:
+                result["clusters_shared_with"] = shared     # by stream, "" the file's own contents
         result["valid_data_length"] = None
         result["dedup"] = None
         if row["kind"] == "file" and row["ref"] is not None and row["size"] and \
@@ -1520,7 +1537,8 @@ class App:
                             result["valid_data_length"] = valid
                         if row["deleted"]:
                             # whether its clusters are its own still (the MCP server's round r1218)
-                            result["ntfs_recovery"] = files.ntfs_clusters_in_use(volume.fs, record)
+                            result["ntfs_recovery"] = files.ntfs_clusters_in_use(
+                                volume.fs, record, files.ntfs_shared(row))
             except ApiError as exc:
                 if exc.code == "source_waiting":   # never an answer with its details silently missing
                     raise
@@ -1856,7 +1874,7 @@ class App:
                     (f"; {unnamed} more on the volume are not named and may be under it" if unnamed and root != "/"
                      else "") +
                     ": what they hold is missing from the index, so a match there is not found and no match is not "
-                    "an absence; index the volume again to try them again")
+                    "an absence; " + meta_try_again(index.meta()))
 
     # -- time zone and registry -----------------------------------------------------------------
 
@@ -2598,6 +2616,18 @@ def _with_zone(rows: list, zone) -> list:
     return rows
 
 
+READ_AHEAD = 16 << 20       # of a download read before its headers are sent, where only reading it tells what they say
+
+
+def _ahead(first: bytes, chunks, limit: int):
+    """(the first chunks as one, up to `limit` bytes and the chunk that passes it, and the rest)."""
+    held, size = [first], len(first)
+    while size <= limit and (chunk := next(chunks, None)) is not None:
+        held.append(chunk)
+        size += len(chunk)
+    return b"".join(held), chunks
+
+
 def _up_to_the_cut(chunks, at_cut):
     """`chunks` as far as the file goes; at_cut() is called where its archive ends inside it."""
     from .. import files
@@ -3283,6 +3313,12 @@ class Handler(BaseHTTPRequestHandler):
                 told["X-Cdexp-Slack"] = json.dumps(files.slack_layout(volume, entry, data, stream),
                                                    separators=(",", ":"))
                 chunks = iter([data])
+            look = None
+            if variant in ("", "raw", "dir-data", "before-recall"):
+                look = neverread.Look(volume, state.disk_state.disk, entry, stream, size,
+                                      files.DATA_ATTRIBUTE if variant == "dir-data" else None, start, length,
+                                      variant == "raw", variant == "before-recall")
+                chunks = look.over(chunks)
             cut = files.cut_short(entry)
             if cut:                 # an archive's member that the archive ends inside
                 told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
@@ -3291,6 +3327,8 @@ class Handler(BaseHTTPRequestHandler):
                     chunks = _up_to_the_cut(chunks, lambda: vars(self).update(_cut_sent=True, _not_whole=cut))
             try:
                 first = next(chunks, b"")
+                if look is not None and look.pending:       # only reading it tells: a small file is, before its headers
+                    first, chunks = _ahead(first, chunks, READ_AHEAD)
             except Exception as exc:
                 note = self._reused_note(state, volume, entry)
                 raise ApiError(502, f"cannot read {entry['path']}: {scrub(exc)}" + (f"; {note}" if note else ""),
@@ -3308,6 +3346,12 @@ class Handler(BaseHTTPRequestHandler):
                 second = None
             if second:              # a FAT file whose cluster chain rests on the second FAT
                 told["X-Cdexp-Second-Fat"] = "{} {}".format(*second)
+            if look is not None and look.gap:       # sectors the acquisition could not read: not the evidence's
+                told["X-Cdexp-Never-Read"] = quote(look.gap.said(), safe=" (),:'")
+                self._not_whole = "; ".join(filter(None, [self._not_whole, look.gap.said()]))
+            elif look is not None and look.pending:        # sent before it is all read
+                told["X-Cdexp-Never-Read"] = quote(neverread.NOT_KNOWN, safe=" (),:'")
+                chunks = self._told_at_the_end(chunks, look)
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
@@ -3321,6 +3365,14 @@ class Handler(BaseHTTPRequestHandler):
         self._stream("application/octet-stream", {"Content-Disposition": disposition,
                                                   "Cache-Control": "no-store", **told}, first,
                      _read_under(state.fs_lock, chunks))
+
+    def _told_at_the_end(self, chunks, look):
+        """The chunks, and then what the record's line says of sectors the acquisition could not read."""
+        try:
+            yield from chunks
+        finally:
+            if look.gap:
+                self._not_whole = "; ".join(filter(None, [self._not_whole, look.gap.said()]))
 
     @staticmethod
     def _only_zeros(volume, entry, stream, variant, first, recovery, size) -> str | None:

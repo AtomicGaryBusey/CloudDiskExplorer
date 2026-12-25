@@ -230,8 +230,8 @@ def test_an_index_that_left_out_what_lay_beside_damage_is_built_again(whole, tmp
     assert idx.complete
     idx.db.execute("DELETE FROM meta WHERE key = 'ntfs_reader'")
     assert not idx.complete
-    idx.db.execute("UPDATE meta SET value = '0' WHERE key = 'corrupt_records'")
-    assert idx.complete                                         # no damage counted: it stays
+    idx.db.execute("UPDATE meta SET value = '0' WHERE key IN ('corrupt_records', 'deleted_records')")
+    assert idx.complete                                         # no damage and no deleted file counted: it stays
 
 
 def test_nothing_is_read_from_a_torn_sector():

@@ -1994,3 +1994,91 @@ def test_a_volumes_clock_is_read_once_and_a_log_not_read_is_tried_again(monkeypa
     volume._clock = None
     with pytest.raises(state.ApiError, match="a FAT volume"):
         volume.clock()
+
+
+def test_sessions_are_in_the_order_the_log_wrote_them_not_by_their_clocks_times():
+    """A boot on a wrong clock has a time before or after its neighbours'. By time, a session was given another's end,
+    so summary.sessions put a time in one session and check_times in another (an evaluation of the cdexp MCP server)."""
+    from cdexp.analyses import winruns
+
+    h = 3600 * 10**9
+    at = lambda hours: 1_600_000_000 * 10**9 + round(hours * h)
+    system, security = "System.evtx", "Security.evtx"
+    # boots, by record: 16:00 set back 2 h at once; 24:30 on the right clock; 19:30, 5 h slow, set forward at once
+    logs = {system: [(10, at(16.002), "event log started"), (12, at(16), "system start"),
+                     (50, at(24.502), "event log started"), (52, at(24.5), "system start"),
+                     (90, at(19.502), "event log started"), (92, at(19.5), "system start"),
+                     (130, at(25), "event log started"), (131, at(25), "system start")],
+            security: [(5, at(24.501), "startup"), (9, at(19.501), "startup"), (12, at(25.001), "startup")]}
+    back = {"log": system, "record": 14, "source": "the first",
+            "_set": {"ended": "boot", "last": at(23.9)}}
+    forward = {"log": system, "record": 94, "source": "the second", "_set": {"ended": "boot", "last": None}}
+    bigs = [(at(16.01), at(14.01), back), (at(19.51), at(24.51), forward)]
+    known = {at(24.5): [(system, at(23.9), at(24.6))]}
+    boots = sorted({start for starts in logs.values() for _, start, _ in starts})
+    sessions = ops._clock_sessions(boots, bigs, known, logs)
+    text = ops._ns_text
+    assert [(s["boot"], s["until"]) for s in sessions] == [
+        (text(at(16)), text(at(24.5))), (text(at(24.5)), text(at(19.5))), (text(at(19.5)), text(at(25))),
+        (text(at(25)), None)]
+    assert [[c["by"] for c in s["corrections"]] for s in sessions] == [
+        ["the first (record 14)"], [], ["the second (record 94)"], []]
+    assert [s.get("last_logged") for s in sessions] == [text(at(23.9)), text(at(24.6)), None, None]
+    # by its record, though by its time it is before every boot
+    early = {**back, "record": 60}
+    assert ops._clock_sessions(boots, [(at(1), at(0), early)], {}, logs)[1]["corrections"][0]["by"] == "the first (record 60)"
+    # a boot only the other log has comes after the one before it there, and one in neither goes by its time
+    more = {**logs, security: [(5, at(24.501), "startup"), (7, at(3), "startup"), (9, at(19.501), "startup")]}
+    groups, places = winruns._boots_in_order([*boots, at(3), at(17)], more)
+    assert [min(g) for g in groups] == [at(16), at(17), at(24.5), at(3), at(19.5), at(25)]
+    assert places[security] == ([5, 7, 9], [2, 3, 4])
+    # and one before the first both have comes before it
+    more = {**logs, security: [(2, at(30), "startup"), (5, at(16.001), "startup")]}
+    assert [min(g) for g in winruns._boots_in_order(boots, more)[0]] == [at(30), at(16), at(24.5), at(19.5), at(25)]
+
+
+def test_two_boots_minutes_apart_are_two_and_one_boots_starts_are_one_whatever_their_clock():
+    """The event log service's start can be stamped by a clock not set yet: its own boot's system start, a few records
+    on, was taken with the boot before, being nearer to it in time."""
+    from cdexp.analyses import winruns
+
+    m = 60 * 10**9
+    logs = {"System.evtx": [(3, 51 * m, "event log started"), (29, 50 * m, "system start"),
+                            (520, 70 * m, "event log started"), (533, 54 * m, "system start")],
+            "Security.evtx": [(1, 51 * m + 1, "startup"), (43, 54 * m + 9, "startup")]}
+    boots = [at for starts in logs.values() for _, at, _ in starts]
+    groups, _ = winruns._boots_in_order(boots, logs)
+    assert [sorted(g) for g in groups] == [[50 * m, 51 * m, 51 * m + 1], [54 * m, 54 * m + 9, 70 * m]]
+    sessions = ops._clock_sessions(boots, [], {}, logs)
+    assert [s["boot"] for s in sessions] == [ops._ns_text(50 * m), ops._ns_text(54 * m)]
+
+
+def test_a_time_is_in_the_session_whose_records_ran_past_another_boots_time():
+    corrected = {"boot": "2024-03-01T12:00:00Z", "until": "2024-03-01T08:00:00Z", "corrections": [
+        {"at": "2024-03-01T12:01:00Z", "seconds": 7200, "clock_was": "fast", "by": "a change"}]}
+    ran_on = {"boot": "2024-03-01T08:00:00Z", "until": "2024-03-02T00:00:00Z", "corrections": [],
+              "last_logged": "2024-03-01T14:00:00Z", "set_clock_read": "2024-03-01T07:00:00Z", "most_fast_seconds": 60}
+    known = ops.Estimates([corrected, ran_on])
+    inside, after = cli._when("2024-03-01T13:00:00Z"), cli._when("2024-03-01T15:00:00Z")
+    assert known.of(inside) is ran_on and known.corrected(inside) is None
+    # past the last by its time, whose own log has a boot after it: no session's
+    assert known.of(after) is None and known.corrected(after) is None
+    assert known.corrected(cli._when("2024-03-01T12:00:00Z")) is None       # its records ran to 14:00, so either
+    assert ops.Estimates([corrected]).corrected(cli._when("2024-03-01T12:00:00Z")) is None
+    # with a boot after it by time, the corrected one has the times the other's records do not reach, and only those
+    later = {"boot": "2024-03-02T00:00:00Z", "until": None, "corrections": []}
+    known = ops.Estimates([corrected, ran_on, later])
+    assert known.corrected(inside) is None and known.corrected(after) is corrected
+
+
+def test_the_session_list_and_check_times_name_the_same_session(monkeypatch, tmp_path):
+    """The whole analysis: a boot 2 h fast at 18:59, set right, then one at 18:10 that its log has after it."""
+    session = _stepped(monkeypatch, tmp_path / "a", [("EventLog", 6005, _july(5, 19))])
+    (inside,), result = _checked(session, "2012-07-02T17:30:00Z")
+    first, second, third, last = result.summary["sessions"]
+    assert [s["boot"][:16] for s in (first, second, third, last)] == [
+        "2012-07-02T18:59", "2012-07-02T18:10", "2012-07-04T19:00", "2012-07-05T19:00"]
+    assert first["until"] == second["boot"] < first["boot"] and second["until"] == third["boot"]
+    assert first["last_logged"][:16] == "2012-07-02T18:00" and second["last_logged"][:16] == "2012-07-02T18:40"
+    assert len(first["corrections"]) == len(third["corrections"]) == 1 and second["corrections"] == []
+    assert inside["verdict"] == "after_correction" and first["corrections"][0]["by"] in inside["note"]

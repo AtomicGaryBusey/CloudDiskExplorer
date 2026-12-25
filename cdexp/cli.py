@@ -28,7 +28,7 @@ from .blob import RemoteError, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, open_index, other_kind, other_source, recorded_problems
+from .index import build_index, meta_try_again, open_index, other_kind, other_source, recorded_problems
 from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
@@ -1467,7 +1467,7 @@ class Session:
                     if meta.get("unreadable_dirs") not in (None, "0"):
                         log(f"warning: {meta['unreadable_dirs']} directories could not be read when this index was "
                             f"built, so what they hold is missing from it (cdexp index lists them in "
-                            f"unreadable_paths); index the volume again to try them again")
+                            f"unreadable_paths); {meta_try_again(meta)}")
                     return index
                 index.db.close()
             if not self.volume.fs_type:
@@ -2944,12 +2944,14 @@ def unread_note(index, path: str, unnamed: bool = True) -> str | None:
             return None
         return (f"{more} directories the index build could not read are not named in the index (it keeps the first "
                 f"{len(index.unreadable())}): this path may be one of them or under one, so what is missing here may "
-                f"be missing from the index, not absent from the volume; index the volume again to try them again")
+                f"be missing from the index, not absent from the volume; {meta_try_again(index.meta())}")
     directory, why = found
     here = "/" + path.strip("/") if path.strip("/") else "/"
     return (f"{'this directory' if directory.casefold() == here.casefold() else directory[:300]} "
             f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
-            f"absent from the volume; index the volume again to try it again")
+            f"absent from the volume; " + ("index the volume again to try it again"
+                                           if index.meta().get("unanswered_dirs") is None or index.unanswered(directory, below=False)
+                                           else "indexing again would not bring it back: it is damaged on the disk"))
 
 
 def empty_listing_note(entry, rows, fs_type) -> str | None:
@@ -3094,7 +3096,8 @@ def reused_note(session, row) -> str | None:
 
 
 def _shared_said(state: dict) -> list[tuple[str, str]]:
-    """stat's line for a deleted FAT or exFAT file whose clusters another deleted entry claims too (fatdeleted.Claims)."""
+    """stat's line for a deleted file whose clusters another deleted entry claims too (FAT and exFAT: fatdeleted.Claims;
+    NTFS: index._mark_claims)."""
     other = state.get("shared_with")
     if not other:
         return []
@@ -3239,6 +3242,20 @@ def cmd_stat(args):
             fields.append(("type mismatch", kind["type_mismatch"]))
         fields.extend(("shows its folder as", desktopini.said(r)) for r in desktopini.of_entry(session.volume, row))
         fields.extend(_exif_fields(session, row, kind["file_type"]))
+    if session.volume.fs_type == "ntfs" and row["deleted"] and row["ref"] is not None:
+        shared = files.ntfs_shared_with(row, session.index)
+        if row["kind"] == "file" and row["size"]:       # whether its clusters are its own still
+            try:
+                state = files.ntfs_clusters_in_use(session.volume.fs, session.volume.fs.mft.get(row["ref"]),
+                                                   files.ntfs_shared(row))
+            except Exception as exc:
+                state = {"contents": f"whether its clusters are in use again: {account.NOT_READ}"} \
+                    if unanswered(exc) else None
+            if state:
+                fields.append(("contents", state["contents"]))
+        for stream, other in shared.items():
+            for what, who in _shared_said({"shared_with": other}):
+                fields.append((f"{_printable(stream)}: {what}" if stream else what, who))
     exfat_state = _ntfs_extra(row).get("exfat_deleted") if session.volume.fs_type == "exfat" else None
     if exfat_state:   # a deleted exFAT entry: what can be said of its contents (index._exfat_deleted_state)
         fields.append(("first cluster", exfat_state.get("cluster")))
@@ -3292,6 +3309,10 @@ def cmd_stat(args):
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
         if held:
             fields.append(("held now by", held))
+    from . import neverread
+
+    for name, gap in neverread.of_entry(session.volume, session.disk, row):
+        fields.append((f"never read (stream {name})" if name else "never read", gap.said() if gap else neverread.NOT_KNOWN))
     if second := files.second_fat_said(session.volume, row):    # (a file's chain was followed for its type, above)
         fields.append(("note", second))
     if _ntfs_extra(row).get("recovery_note"):     # what a deleted entry was read from; what is odd in a live one
@@ -4882,9 +4903,12 @@ def _bookmark_item(args) -> dict:
     if args.hash:
         if row["kind"] != "file":
             raise SystemExit(f"{args.path} is a {row['kind']}: only a file's contents are hashed")
-        from . import files
+        from . import files, neverread
 
-        sha256 = case.sha256_of(files.open_entry(session.volume, row)[0])
+        try:
+            sha256 = neverread.hash_of(session.volume, session.disk, row)
+        except files.NeverRead as exc:
+            raise SystemExit(f"{_printable(args.path)}: {exc}") from None
         doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256") or \
             files.second_fat_said(session.volume, row)
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
@@ -5584,14 +5608,16 @@ def cmd_cat(args):
         whole = attribute.seek(0, 2)
         getattr(attribute, "close", lambda: None)()
     start, length = _cat_range(args, whole)
-    from . import onlyzeros
+    from . import neverread, onlyzeros
 
     zeros = onlyzeros.of_entry(session.volume, entry, ads) if (start, length) == (0, None) and attr_type is None and \
         not args.raw and not args.before_recall else None
+    look = neverread.Look(session.volume, session.disk, entry, ads, size, attr_type, start, length, args.raw,
+                          args.before_recall)
     try:
         chunks = files.stream(session.volume, session.disk, entry, size=size, ads=ads, attr_type=attr_type, raw=args.raw,
                               before_recall=args.before_recall, start=start, length=length)
-        for data in onlyzeros.passing(chunks, zeros):
+        for data in onlyzeros.passing(look.over(chunks), zeros):
             out.write(data)
     except Exception as exc:
         if isinstance(exc, OSError) and _reader_gone(exc):
@@ -5603,6 +5629,8 @@ def cmd_cat(args):
     out.flush()
     _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute",
                   zeros)
+    if look.gap:
+        log(f"warning: {_printable(args.path)}: {look.gap.said()}")
     if second := files.second_fat_said(session.volume, entry):
         log(f"  note: {_printable(entry['path'])}: {second}")
     log(str(session.disk.stats))
@@ -8310,7 +8338,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="compare from this folder of volume a (a Time Machine backup's own dated folder is found "
                         "by itself; e.g. /2026-10-20-165427.backup/Data against a Mac's live Data volume)")
     p.add_argument("--root-b", metavar="FOLDER", help="compare from this folder of volume b")
-    p.add_argument("--only", action="append", choices=["added", "removed", "modified", "moved", "deleted"])
+    p.add_argument("--only", action="append", choices=["added", "removed", "modified", "moved", "deleted", "undetermined"])
     p.add_argument("--under", metavar="PATH", help="only entries inside this folder (relative to the folders compared)")
     p.add_argument("--exclude", action="append", metavar="PATTERN",
                    help="leave out entries whose whole path matches (* and ?; repeatable), as find's --exclude")

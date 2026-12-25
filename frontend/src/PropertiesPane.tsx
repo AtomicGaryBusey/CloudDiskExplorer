@@ -80,11 +80,13 @@ function Prop({
 }
 
 /** Another deleted entry claims some of this one's clusters, in cdexp stat's words (cli.py, _shared_said). */
-function SharedClusters({ state }: { state: { shared_with?: string; shared_same_time?: boolean } }) {
+function SharedClusters({ state, stream }: {
+  state: { shared_with?: string; shared_same_time?: boolean }; stream?: string;
+}) {
   if (!state.shared_with) return null;
   return (
     <Prop
-      name="Clusters also claimed by"
+      name={stream ? `${printable(stream)}: clusters also claimed by` : "Clusters also claimed by"}
       value={printable(state.shared_with)}
       mono
       warn={state.shared_same_time
@@ -304,6 +306,10 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         <Prop key={`folder-class-${c.key}`} name="Shows its folder as"
               value={`${c.name ?? "A CLSID cdexp has no name for"} (${c.key} {${c.clsid}})`} prose />
       ))}
+      {(entry.never_read ?? []).map((gap) => (
+        <Prop key={`never-read-${gap.stream}`} name={gap.stream ? `Never read (${printable(gap.stream)})` : "Never read"}
+          value={gap.bytes === null ? "Not known" : `${formatCount(gap.bytes)} bytes`} warn={gap.said} />
+      ))}
       {entry.entry_note && <Prop name="Note" value={entry.entry_note} prose />}
       {entry.recovery_note && <Prop name="Recovered" value={entry.recovery_note} prose />}
       {(entry.attribute_history ?? []).map((h, i) => (
@@ -397,9 +403,12 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
           name="Contents"
           prose
           value={`${entry.ntfs_recovery.in_use_now} of ${entry.ntfs_recovery.clusters} clusters in use again`}
-          warn={entry.ntfs_recovery.in_use_now > 0 ? `Deleted: ${entry.ntfs_recovery.contents}` : undefined}
+          warn={!entry.ntfs_recovery.contents.startsWith("free now:") ? `Deleted: ${entry.ntfs_recovery.contents}` : undefined}
         />
       )}
+      {Object.entries(entry.clusters_shared_with ?? {}).map(([stream, path]) => (
+        <SharedClusters key={stream} state={{ shared_with: path }} stream={stream} />
+      ))}
       {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop

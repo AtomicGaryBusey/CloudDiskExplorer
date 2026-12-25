@@ -284,7 +284,7 @@ class Ewf2Disk(EwfDisk):
                     for n, chunk in enumerate(found):
                         chunks.setdefault(first + n, chunk)
                 elif kind == 5:
-                    errors = _error_table(fh, section)
+                    errors = sorted({*errors, *_error_table(fh, section)})
                 elif kind == 8:
                     md5 = _hash(fh, section, 16) or md5
                 elif kind == 9:

@@ -49,7 +49,7 @@ def test_stat_says_it(tmp_path, monkeypatch, capsys):
 
     index = _index(tmp_path, {"/desktop.ini": RECYCLE, "/notes.txt": RECYCLE})
     monkeypatch.setattr(files, "open_entry", lambda *a, **k: (io.BytesIO(RECYCLE), [], 1))
-    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ntfs", label="0", fs=None), index=index, disk_name="x",
+    session = SimpleNamespace(volume=SimpleNamespace(fs_type="ntfs", label="0", fs=None), disk=None, index=index, disk_name="x",
                               case_insensitive=True, close=lambda: None, zone=lambda: None,
                               entry=lambda path: index.lookup(path))
     monkeypatch.setattr(cli, "Session", lambda args, **_: session)
