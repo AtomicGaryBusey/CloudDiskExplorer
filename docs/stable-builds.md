@@ -187,8 +187,10 @@ test image has no file system. That their version changes with each of their fil
 
 Not verified: the cloud commands were not run against live accounts for this build.
 
-The MCP server's build for it is `e8ade9f9`, whose suite passed against it on macOS (10,476 passed, 75 skipped, 0 failed) and Windows x64
+The MCP server's build for it is `e8ade9f9` (`mcp-stable-20261224d`, tag object `f0749224`), whose suite passed against it on macOS (10,476 passed, 75 skipped, 0 failed) and Windows x64
 (10,450 passed, 101 skipped, 0 failed).
+
+Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
 
 ### stable-20261224c: c7f5d05e (named 2026-12-24, tag object `5eacef18`)
 
