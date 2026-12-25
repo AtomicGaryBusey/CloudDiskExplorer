@@ -1214,7 +1214,7 @@ def run_hashset(session, opts, log) -> Result:
                         digest.update(chunk)
                     done += len(chunk)
                 if look.gap is not None:    # what the image has there is nobody's: a hash of it is not the file's
-                    raise files.NeverRead(look.gap.said())
+                    raise files.NeverRead(neverread.said_with(look.gap, session.volume, row))
                 item["md5"], item["sha1"], item["sha256"], item["sha384"] = (d.hexdigest() for d in digests)
                 if row["deleted"]:
                     recovery = files.deleted_clusters(session.volume, row)
@@ -1223,6 +1223,8 @@ def run_hashset(session, opts, log) -> Result:
                     item["note"] = _hashset_deleted_note(recovery, zeros)
                     if onlyzeros.all_zeros(zeros, recovery):
                         unproven.add(n - 1)
+                else:
+                    item["note"] = files.second_fat_said(session.volume, row) or None
             except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
                 item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
                 cut.append(row["path"])

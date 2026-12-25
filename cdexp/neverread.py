@@ -350,6 +350,13 @@ def of_entry(volume, disk, entry) -> list[tuple[str, Gap | None]]:
     return [(name, look.gap) for name, look in looks if look.gap or look.pending]
 
 
+def said_with(gap: Gap, volume, entry) -> str:
+    """The gap in words, and after it, as everywhere, that the file's place was read from the second FAT."""
+    from . import files
+
+    return "; ".join(filter(None, (gap.said(), files.second_fat_said(volume, entry))))
+
+
 def hash_of(volume, disk, entry) -> str:
     """The SHA-256 of a file's contents; files.NeverRead where it would not be the file's."""
     from . import case, files
@@ -357,5 +364,5 @@ def hash_of(volume, disk, entry) -> str:
     look = Look(volume, disk, entry)
     found = "" if look.gap else look.during(lambda: case.sha256_of(files.open_entry(volume, entry)[0]))
     if look.gap:
-        raise files.NeverRead(f"not hashed: {look.gap.said()}")
+        raise files.NeverRead(f"not hashed: {said_with(look.gap, volume, entry)}")
     return found

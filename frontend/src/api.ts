@@ -967,6 +967,8 @@ export interface Viewed {
   /** Of a deleted file: how many clusters it was read from and how many are in use again now (a later file's), or
    *  "unknown". Null for a live file, and for one kept in no cluster. */
   recovery: { clusters: number; inUse: number } | "unknown" | null;
+  /** Of a file on a damaged FAT volume: how many links of its cluster chain were read from the second FAT, of how many. */
+  secondFat: { used: number; links: number } | null;
   /** Of a member of an archive that is cut short inside it: how much of the file is there. "" for any other. */
   cutShort: string;
   /** How much of what was read lies on sectors the image's acquisition could not read, and where. "" for none. */
@@ -978,6 +980,12 @@ function recoveryOf(header: string | null): Viewed["recovery"] {
   if (header === null) return null;
   const found = /^(\d+) (\d+)$/.exec(header);
   return found ? { clusters: Number(found[1]), inUse: Number(found[2]) } : "unknown";
+}
+
+/** X-Cdexp-Second-Fat: "1 3". */
+function secondFatOf(header: string | null): Viewed["secondFat"] {
+  const found = /^(\d+) (\d+)$/.exec(header ?? "");
+  return found ? { used: Number(found[1]), links: Number(found[2]) } : null;
 }
 
 /** A file's first bytes for the viewer (GET .../view, recorded in an open case as "GET view"). A known-bad file asks
@@ -1010,6 +1018,7 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
       cut: response.headers.get("X-Cdexp-View-Cut") === "1",
       openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
       recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
+      secondFat: secondFatOf(response.headers.get("X-Cdexp-Second-Fat")),
       cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
       neverRead: decodeURIComponent(response.headers.get("X-Cdexp-Never-Read") ?? ""),
     };

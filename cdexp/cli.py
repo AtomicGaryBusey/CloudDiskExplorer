@@ -3292,6 +3292,12 @@ def cmd_stat(args):
         held = _held_now(session, row, recovered["cluster"]) if recovered["contents"] == fatdeleted.IN_USE else None
         if held:
             fields.append(("held now by", held))
+    from . import neverread
+
+    for name, gap in neverread.of_entry(session.volume, session.disk, row):
+        fields.append((f"never read (stream {name})" if name else "never read", gap.said() if gap else neverread.NOT_KNOWN))
+    if second := files.second_fat_said(session.volume, row):    # (a file's chain was followed for its type, above)
+        fields.append(("note", second))
     if _ntfs_extra(row).get("recovery_note"):     # what a deleted entry was read from; what is odd in a live one
         fields.append(("recovered" if row["deleted"] else "note", _ntfs_extra(row)["recovery_note"]))
     for earlier in _ntfs_extra(row).get("attribute_history") or ():  # JFFS2: attributes since removed or replaced
@@ -3335,10 +3341,6 @@ def cmd_stat(args):
             valid = None
         if valid is not None and row["size"] and valid < row["size"]:
             fields.append(("valid data length", f"{valid} (bytes past it read as zeros; `cat --raw` shows the disk)"))
-    from . import neverread
-
-    for name, gap in neverread.of_entry(session.volume, session.disk, row):
-        fields.append((f"never read (stream {name})" if name else "never read", gap.said() if gap else neverread.NOT_KNOWN))
     tag = row["reparse_tag"] if "reparse_tag" in row.keys() else None
     if tag is not None:
         from .mftfast import REPARSE_NAMES
@@ -4890,7 +4892,8 @@ def _bookmark_item(args) -> dict:
             sha256 = neverread.hash_of(session.volume, session.disk, row)
         except files.NeverRead as exc:
             raise SystemExit(f"{_printable(args.path)}: {exc}") from None
-        doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256")
+        doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256") or \
+            files.second_fat_said(session.volume, row)
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
 
@@ -5600,10 +5603,10 @@ def cmd_cat(args):
     out.flush()
     _log_recovery(session, entry, ads, "before-recall" if args.before_recall else "" if attr_type is None else "attribute",
                   zeros)
-    if second := files.second_fat_said(session.volume, entry):
-        log(f"  note: {_printable(entry['path'])}: {second}")
     if look.gap:
         log(f"warning: {_printable(args.path)}: {look.gap.said()}")
+    if second := files.second_fat_said(session.volume, entry):
+        log(f"  note: {_printable(entry['path'])}: {second}")
     log(str(session.disk.stats))
     session.close()
 

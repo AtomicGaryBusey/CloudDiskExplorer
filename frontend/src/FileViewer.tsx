@@ -155,6 +155,12 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                       : `Deleted file: ${viewed.recovery.inUse} of its ${viewed.recovery.clusters} clusters are in use again, so this is most likely a later file's data, in whole or in part.`}
                   </span>
                 )}
+                {viewed.secondFat && (
+                  <span data-testid="viewer-second-fat" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    <Warning16Regular className="warn-icon" aria-label="Warning" />
+                    {`The first FAT is damaged at ${viewed.secondFat.used} of the ${viewed.secondFat.links} links of this file's cluster chain: they were read from the second FAT, so which clusters are the file's rests on that copy.`}
+                  </span>
+                )}
                 {mode === "text" && decoded && (
                   <pre data-testid="viewer-text" role="region" aria-label="File contents, as text" tabIndex={0} style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", margin: 0,
                     fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{decoded.text}</pre>

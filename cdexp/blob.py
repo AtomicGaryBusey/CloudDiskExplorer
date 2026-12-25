@@ -726,10 +726,17 @@ class PageStore:
             return None
         return data
 
+    def _held(self) -> bool:
+        """Whether the lock is taken. An error of the cache's own file system is none of the source's: not taken."""
+        try:
+            return proclock.hold(self.guard, STORE_WAIT)
+        except OSError:
+            return False
+
     def forget(self, page: int) -> None:
         """Drop a page get() would not give, so that it is read from the source again."""
         with self.lock:
-            if proclock.hold(self.guard, STORE_WAIT):
+            if self._held():
                 try:
                     self._mark(page, 0, False)
                 finally:
@@ -739,7 +746,7 @@ class PageStore:
         """Store pages `first`... Pages of zeros are not written, but left as holes (a mostly empty remote disk would
         otherwise be cached as gigabytes of zeros); the file's size still covers them."""
         with self.lock:
-            if not proclock.hold(self.guard, STORE_WAIT):
+            if not self._held():
                 return              # another process stopped while it wrote: the pages are read, only not kept
             try:
                 self._put(first, data)

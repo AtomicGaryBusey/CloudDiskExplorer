@@ -23,6 +23,7 @@ from cdexp import account, aff4, blob, casereport, cli, ewf, files, neverread, o
 from cdexp.gui.state import DiskView
 
 import fixturecopy
+import test_fat_damage
 from test_ewf import ALL, EWF, FLOPPY, _open, _sections
 from test_gui import env, server, vol_url  # noqa: F401  (fixtures)
 
@@ -678,6 +679,50 @@ def test_a_download_of_a_file_on_a_raid_says_it_or_that_it_is_not_known_yet(serv
         cli.main(["case", "close"])
     lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
     assert sum("up to 512 of the bytes read for it" in json.dumps(n) and "not_whole" in json.dumps(n) for n in lines) == 2
+
+
+def test_a_file_known_by_the_second_fat_and_partly_never_read_has_both_said(server, env, recorded, capsys):  # noqa: F811
+    """The loss first, then the second FAT, wherever both are said."""
+    from urllib.parse import unquote
+
+    data = test_fat_damage._fat32()     # F61's two clusters: the link from the one to the other is in the FAT's sector 1
+    data[test_fat_damage.FAT1 + 512:test_fat_damage.FAT1 + 1024] = bytes(512)
+    image, at, path = env / "both.img", test_fat_damage._cluster(300), "/BIG/F61"
+    image.write_bytes(data)
+    recorded.lost["both.img"] = [at // 512]
+    lost, second = f"488 of its 1000 bytes {SAID}: file bytes 512-999", "the first FAT is damaged at 1 of the 1 links"
+
+    def both(text):
+        assert 0 <= text.find(lost) < text.find(second), text
+
+    rows, _ = _hashset(capsys, image)
+    row, = [r for r in rows if r["path"] == path]
+    both(row["note"])
+    assert not row["sha256"]
+    assert not cli.main(["stat", str(image), path])
+    both(capsys.readouterr().out)
+    assert not cli.main(["cat", str(image), path])
+    both(capsys.readouterr().err)
+    assert _status("cp", image, path, "-o", env / "out") == 0
+    row, = _rows(env / "out").values()
+    both(row["notes"])
+    assert lost in row["not_whole"] and second not in row["not_whole"]
+    cli.main(["case", "open", str(env / "case")])
+    try:
+        with pytest.raises(SystemExit) as refused:
+            cli.main(["case", "bookmark", str(image), path, "--hash"])
+    finally:
+        cli.main(["case", "close"])
+    both(str(refused.value))
+    server.json("POST", "/api/disks", {"name": "both", "url": str(image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/both")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("both", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    entry = server.json("GET", vol_url("both", label, "entry", path=path))
+    assert lost in entry["never_read"][0]["said"] and second in entry["entry_note"]
+    response, _ = server.request("GET", vol_url("both", label, "download", path=path))
+    assert lost in unquote(response.getheader("X-Cdexp-Never-Read"))
+    assert response.getheader("X-Cdexp-Second-Fat") == "1 1"
 
 
 def test_the_guis_own_position_over_a_disk_is_the_disk_itself(env, bad):  # noqa: F811

@@ -487,20 +487,26 @@ def _fat_runs(fs, cluster: int, size: int) -> list[tuple[int, int]]:
 
 
 def second_fat(volume, entry) -> tuple[int, int] | None:
-    """(the links of a live FAT file's cluster chain that were read from the second FAT, all its links), or None where
-    there are none. Which clusters are the file's then rests on that copy: the first FAT is damaged there."""
-    if getattr(volume, "fs_type", None) != "fat" or entry["kind"] != "file" or entry["deleted"] or entry["ref"] is None:
+    """(the links of a live FAT file's or folder's cluster chain that were read from the second FAT, all its links), or
+    None where there are none. Which clusters are its own then rests on that copy: the first FAT is damaged there."""
+    if getattr(volume, "fs_type", None) != "fat" or entry["kind"] not in ("file", "dir") or entry["deleted"] or \
+            entry["ref"] is None:
         return None
-    from .fatfix import from_second
+    from .fatfix import folder_runs, from_second
 
-    fs = volume.fs
-    if not getattr(fs.fat, "cdexp_from_second", None) and not getattr(fs.fat.fh, "bad", None):
+    fs, folder = volume.fs, entry["kind"] == "dir"
+    if not folder and not getattr(fs.fat, "cdexp_from_second", None) and not getattr(fs.fat.fh, "bad", None):
         return None                 # nothing of the first FAT was found damaged: the chain is not walked again
     fs.fh.seek(entry["ref"])
     raw = fs.fh.read(32)
     if len(raw) < 32:
         return None
     hi, lo, size = struct.unpack_from("<H4xHI", raw, 20)
+    if folder:                      # it has no size: its last cluster's entry is what ends it
+        runs = folder_runs(fs, (hi if fs.fat.bits_per_entry == 32 else 0) << 16 | lo)[0]
+        links = sum(count for _, count in runs)
+        used = sum(from_second(fs.fat, start + 2 + n) for start, count in runs for n in range(count))
+        return (used, links) if used else None
     runs = _fat_runs(fs, hi << 16 | lo, size)
     links = sum(count for _, count in runs) - 1         # the last cluster's entry is not needed to read the file
     used = sum(from_second(fs.fat, start + 2 + n) for start, count in runs for n in range(count)) \
@@ -509,13 +515,19 @@ def second_fat(volume, entry) -> tuple[int, int] | None:
 
 
 def second_fat_said(volume, entry) -> str:
-    """second_fat() in words, for an export's notes and cat's line on stderr; "" where there is nothing to say."""
+    """second_fat() in words, for an export's notes, a hash's, stat and cat's line on stderr; "" where there is nothing
+    to say."""
+    from dissect.fat.exceptions import Error
+
     try:
         found = second_fat(volume, entry)
-    except (ContentsUnavailable, OSError, ValueError):      # its contents were read: what is not known here is not said
+    except (ContentsUnavailable, OSError, ValueError, Error):       # its contents were read: what is not known here is not said
         return ""
     if not found:
         return ""
+    if entry["kind"] == "dir":
+        return (f"the first FAT is damaged at {found[0]} of the {found[1]} links of this folder's cluster chain: they were "
+                f"read from the second FAT, so which entries are the folder's rests on that copy")
     return (f"the first FAT is damaged at {found[0]} of the {found[1]} links of this file's cluster chain: they were read "
             f"from the second FAT, so which clusters are the file's rests on that copy")
 

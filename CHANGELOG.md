@@ -25,6 +25,7 @@
   could not be cancelled there. It says that it waits, for up to 60 seconds, and then ends with an error and keeps the earlier index.
 - **Fixed:** two builds of one volume at the same time shared one unfinished file, so rows of both could end in one index. The second
   waits for the first now, says so, can be cancelled, and uses the index that the first made.
+- **Fixed:** on Windows, a file system or share without file locks was taken for one where another cdexp holds the lock.
 - **Fixed:** an array (`md:`) with a member that is a differencing disk (a qcow2 snapshot, a VHDX with a parent) could not be opened.
 
 ### What the disk's source did not give is said by every analysis (2026-12-24)
@@ -52,6 +53,12 @@
   not be read now (`unread`: how many bytes, from where), checks the rest, and takes a damaged FAT's entries from the other FAT.
 - **Added:** where a folder or a chain could not be read to its end, clusters and folders that nothing reaches are given as a
   `note`, not as lost: they may belong to what was not read. The coverage says `not known` with the reason, not a number.
+
+### A file read through the second FAT says so everywhere (2026-12-24)
+
+- **Added:** `stat`, `hashset`'s `note`, a bookmark's hash, and the GUI's details and viewer say that a file's cluster chain was read
+  from the second FAT, as `cat` and an export's `notes` did. `stat` and the details say it of a folder too (feature
+  `second-fat-entry-note`).
 
 ### CSV output that ended with an error (2026-12-24)
 
