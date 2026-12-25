@@ -145,7 +145,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261224c: c7f5d05e (named 2026-12-24)
+### stable-20261224c: c7f5d05e (named 2026-12-24, tag object `5eacef18`)
 
 The twenty-ninth named build, named on my own judgment under the owner's standing word of 2026-12-19: what a disk's source did not give is
 said, and never taken for "there is none". 53 commits after `stable-20261224b`. CHANGELOG.md has every change; what matters most:
