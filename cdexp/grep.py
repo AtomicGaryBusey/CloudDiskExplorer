@@ -74,7 +74,7 @@ SMALL_MAX = 4       # short ones (a?, a{1,3}) so
 OPEN_MAX = 3        # open repeats that share a character, with others of theirs between (.*foo.*bar)
 PATHS_MAX = 400
 WORK_MAX = 100_000  # what the check itself may take: an exact repeat's body is walked twice, so nested ones double it
-CLASSES = {"DIGIT": str.isdigit, "SPACE": str.isspace, "WORD": lambda c: c.isalnum() or c == "_"}
+CLASSES = {"DIGIT": r"\d", "SPACE": r"\s", "WORD": r"\w"}
 
 
 def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list | None = None) -> str:
@@ -96,6 +96,10 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
     every = frozenset(chr(n) for n in {*range(256), *named} if 0 <= n < 0x110000)
     unit = -(-len(every) // 256)
     fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
+    # What a pattern takes may be put too large here, never too small. So in what a negation leaves out a letter stands for its
+    # other case only where that is sure, and an (?a) somewhere leaves both readings of \\w open.
+    sure = any_case and re.search(r"\(\?[a-zA-Z]*-[a-zA-Z]*i", pattern) is None
+    narrow = as_bytes or re.search(r"\(\?[a-zA-Z]*a", pattern) is not None
     kept: dict = {}                 # what each part of the parsed pattern takes: a part walked again is not worked out again
 
     def spend(amount: int) -> None:
@@ -103,25 +107,44 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
         if work[0] < 0:
             raise _Slow("too many to follow")
 
-    def both(chars: Iterable) -> frozenset:
-        return every & frozenset(v for c in chars for v in ((c, c.lower(), c.upper()) if fold else (c,)))
+    def both(chars: Iterable, least: bool) -> frozenset:
+        """Those characters, in either case where the pattern is matched so; least: only what is sure to be among them."""
+        if not (sure if least else fold):
+            return every & frozenset(chars)
+        found = set()
+        for c in chars:
+            found.add(c)
+            if c.isascii() or not (as_bytes or narrow and least):
+                # \u0130 and \u0131 are both i to the engine: by way of the capital, and of the first of what one becomes
+                cases = {c.lower(), c.upper()} if least else {c.lower()[0], c.upper(), c.lower()[0].upper(), c.upper().lower()}
+                found |= {v for v in cases if not least or v.lower() == c.lower()}
+        return every & frozenset(found)
 
-    def one(op: str, av: object) -> frozenset:
+    def category(name: str, least: bool) -> frozenset:
+        """A class, as the engine itself has it."""
+        found = CLASSES[name.removeprefix("NOT_")]
+        if name.startswith("NOT_"):
+            return every - category(name.removeprefix("NOT_"), not least)
+        if (name, least) not in kept:
+            test = re.compile(found, re.ASCII if as_bytes or narrow and least else 0)
+            kept[name, least] = frozenset(c for c in every if test.fullmatch(c))
+        return kept[name, least]
+
+    def one(op: str, av: object, least: bool = False) -> frozenset:
         if op == "LITERAL":
-            return both(chr(av))
+            return both(chr(av), least)
         spend(unit)
         if op == "NOT_LITERAL":
-            return every - both(chr(av))
+            return every - both(chr(av), True)
         if op == "RANGE":
-            return both(c for c in every if av[0] <= ord(c) <= av[1])
+            return both((c for c in every if av[0] <= ord(c) <= av[1]), least)
         if op == "CATEGORY":
-            name = str(av).removeprefix("CATEGORY_")
-            test = CLASSES[name.removeprefix("NOT_")]
-            return frozenset(c for c in every if (test(c) and (c.isascii() or not as_bytes)) is not name.startswith("NOT_"))
+            return category(str(av).removeprefix("CATEGORY_"), least)
         if op == "IN":
             if id(av) not in kept:
-                inside = frozenset().union(*(one(str(o), v) for o, v in av if str(o) != "NEGATE"))
-                kept[id(av)] = every - inside if str(av[0][0]) == "NEGATE" else inside
+                negated = str(av[0][0]) == "NEGATE"
+                inside = frozenset().union(*(one(str(o), v, negated) for o, v in av if str(o) != "NEGATE"))
+                kept[id(av)] = every - inside if negated else inside
             return kept[id(av)]
         return every  # ANY, and whatever else takes a character
 
@@ -146,12 +169,49 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
         kept[id(items)] = found
         return found
 
+    def shared(branches: list) -> frozenset:
+        """What two branches of an alternation can both take, or one where another takes nothing: the ways through it that the
+        same text has, so a?, written (?:|a), is one (the parser puts what branches begin with in front of them)."""
+        spend(len(branches) * unit)
+        seen: frozenset = frozenset()
+        twice: frozenset = frozenset()
+        if any(parser.SubPattern(parsed.state, list(b)).getwidth()[0] == 0 for b in branches):
+            return frozenset().union(*map(taken, branches))
+        for b in branches:
+            now = first(b)
+            twice |= seen & now
+            seen |= now
+        return frozenset().union(*map(taken, branches)) if twice else twice
+
+    def first(items: object) -> frozenset:
+        """What the first character of items can be."""
+        found: frozenset = frozenset()
+        for op, av in items:
+            name = str(op)
+            spend(unit)
+            if name in NO_WIDTH:
+                continue
+            if name == "BRANCH":
+                found = found.union(*map(first, av[1]))
+            elif name == "SUBPATTERN":
+                found |= first(av[-1])
+            elif name == "ATOMIC_GROUP":
+                found |= first(av)
+            elif name in REPEATS:
+                found |= first(av[2])
+            else:
+                found |= one(name, av)
+            if parser.SubPattern(parsed.state, [(op, av)]).getwidth()[0]:
+                break
+        return found
+
     def varies(items: object) -> bool:
-        """Whether a repeat in items takes a number of times that is not fixed."""
+        """Whether the same text can be taken by items in more ways than one."""
         for op, av in items:
             name = str(op)
             spend(1)
-            if name in REPEATS and (av[0] != av[1] or varies(av[2])) or name == "BRANCH" and any(map(varies, av[1])) or \
+            if name in REPEATS and (av[0] != av[1] or varies(av[2])) or name == "BRANCH" and (
+                    shared(av[1]) or any(map(varies, av[1]))) or \
                     name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT") and varies(av[-1]) or name == "ATOMIC_GROUP" and varies(av):
                 return True
         return False
@@ -179,7 +239,9 @@ def regex_slow(pattern: str, any_case: bool, as_bytes: bool = False, work: list 
             elif name == "ATOMIC_GROUP":
                 paths = walk(av, paths)
             elif name == "BRANCH":
-                paths = set().union(*(walk(b, paths) for b in av[1]))
+                ends = set().union(*(walk(b, paths) for b in av[1]))
+                chars = shared(av[1])
+                paths = ends | repeat(paths, 0, chars, True) if chars else ends
             elif name in REPEATS:
                 low, high, body = av
                 if high <= REPEAT_SMALL and varies(body):

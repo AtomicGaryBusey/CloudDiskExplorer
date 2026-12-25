@@ -165,9 +165,10 @@ def test_the_gui_api_refuses_a_pattern_that_can_backtrack_without_end():
 
 
 SLOW = ["a*a*a*a*b", r"\w+\s*\w+\s*\w+$", "a*aa*b", "a?a?a?a?a?", ".*a.*b.*c.*d", "x*(?:a|x*)b", "(?:x*)?(?:x*)?(?:x*)?y",
-        "(?:x*y?){0,4}z", "x*(?=x*(?=x*y))", "x*(?!x*y)"]
+        "(?:x*y?){0,4}z", "x*(?=x*(?=x*y))", "x*(?!x*y)",
+        "(?:a|aa)" * 30 + "z", "(?:ab|[ab]b)" * 30 + "z", "(?:(?:a|aa){1,4}){4}z", r"(?a)\W*\u00e9*z"]
 QUICK = [".*foo.*bar", r"\S+@\S+\.\S+", "[^,]*,[^,]*,[^,]*,[^,]*,[^,]*", r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}",
-         r"https?://[^\s]+", "password|passwd", "a?b?c?d?e?f?", "(?:ab?){1,3}c", r"foo(?=\s*bar)",
+         r"https?://[^\s]+", "password|passwd", "(?:GET|POST|PUT) /(?:api|app)/", "a?b?c?d?e?f?", "(?:ab?){1,3}c", r"foo(?=\s*bar)",
          r"(?:\d{1,3}\.){3}\d{1,3}"]
 
 
@@ -200,6 +201,16 @@ def test_a_pattern_run_over_bytes_is_checked_as_bytes():
     """`grep` matches UTF-8 bytes: é is two of them, and the star is the second's."""
     assert grep.refused("\u00e9*[\u00a9]*z", as_bytes=True) and not grep.refused("\u00e9*[\u00a9]*z")
     assert grep.refused(r"\W*\u00e9*z", as_bytes=True) and not grep.refused(r"\W*\u00e9*z")        # ASCII's letters only
+
+
+def test_the_check_has_the_classes_and_the_cases_of_the_engine():
+    """What it took for a class was Python's idea of the characters, not the engine's over bytes (the commit security review
+    of 51a7e83b)."""
+    assert grep.refused(r"\S*\x1c*z", as_bytes=True) and not grep.refused(r"\S*\x1c*z")     # white space in text only
+    assert grep.refused(r"[^\xe0]*\xc0*z", any_case=True, as_bytes=True)                    # bytes past ASCII have no case
+    assert not grep.refused(r"[^\xe0]*\xc0*z", any_case=True) and not grep.refused("[^a]*A*z", any_case=True)
+    assert grep.refused("\u0130*i*z", any_case=True) and grep.refused("(?a)\u00c9*[^\u00e9]*z", any_case=True)
+    assert grep.refused("(?i:b)[^a]*A*z") and grep.refused("(?-i:[^a]*)A*z", any_case=True)
 
 
 def test_the_check_of_a_pattern_ends():
