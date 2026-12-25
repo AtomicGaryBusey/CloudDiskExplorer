@@ -217,17 +217,19 @@ def test_unreachable_disk_error_is_redacted(server):
     server.json("GET", "/api/disks/nope", expect=404)
 
 
-def test_a_saved_urls_query_is_not_taken_out_of_numbers(server, fat_image):
+def test_a_saved_urls_query_is_not_taken_out_of_numbers(server, fat_image, range_server):
     """The Windows x64 engineer, 2026-12-24: beside a disk saved as .../disk.tar?2, every 2 of every answer was <redacted>."""
     server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
     before = server.json("GET", "/api/disks/t")
     size = str(before["size"])
-    assert "2" in json.dumps(before) and len(size) >= 4
-    for name, query in (("short", "2"), ("asize", size)):
-        server.json("POST", "/api/disks", {"name": name, "url": f"http://127.0.0.1:9/disk.tar?{query}"}, expect=201)
+    assert "4" in size and len(size) >= 4
+    url = range_server(fat_image).split("?")[0]
+    for name, query in (("short4", "4"), ("asize", size)):
+        server.json("POST", "/api/disks", {"name": name, "url": f"{url}?{query}"}, expect=201)
+        assert server.json("GET", f"/api/disks/{name}")["size"] == before["size"]
+        assert query in server.app.library.secrets()            # it is open, so its query is looked for in every answer
         assert server.json("GET", "/api/disks/t")["size"] == before["size"]
-    server.json("DELETE", "/api/disks/asize")
-    assert server.json("GET", "/api/disks/t") == before
+        assert "short4" in [disk["name"] for disk in server.json("GET", "/api/disks")]       # nor is so short a one of texts
 
 
 def test_a_secret_is_taken_out_of_every_text_of_an_answer():
