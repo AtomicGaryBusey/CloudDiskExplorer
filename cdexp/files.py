@@ -566,7 +566,8 @@ def data_errors_said(volume, entry) -> str:
     hashed, unlike one on sectors nobody read (neverread.py). "" for none, and for an image that keeps no such record."""
     from .neverread import MAX_SPOTS, _own
 
-    below = _own(getattr(volume.fh, "parent", volume.fh))
+    fh = getattr(volume, "fh", None)        # (none: nothing to ask, and a note never fails the read it goes with)
+    below = _own(getattr(fh, "parent", fh))
     record = getattr(below, "cdexp_data_errors", None)
     if not record or entry["kind"] != "file":
         return ""
