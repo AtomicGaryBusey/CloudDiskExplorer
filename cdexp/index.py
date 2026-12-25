@@ -2597,6 +2597,11 @@ class _Facts:
             self.unix_error = exc
         self.kind = asked(lambda: kind_of(child), lambda exc: "other") or "other"
         self.link = asked(lambda: child.link, bad_link) if self.kind == "symlink" else None
+        if self.link and not self.link.strip("\0"):
+            # a volume cut off before the block was written (tests/linuxvm: ext2:175, 1,000 NULs given as the target)
+            size = _safe(lambda: child.size) or 0
+            self.link, self.link_error = None, ValueError(
+                f"its {'inode' if size < 60 else 'block'} holds only zeros")    # ext: below 60 bytes in the inode
         if self.kind == "symlink" and asked.lost is not None:
             self.link_error = asked.lost
         if getattr(child, "cdexp_deleted", False):      # FAT entries fatdeleted.py found

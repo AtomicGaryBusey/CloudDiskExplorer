@@ -9,6 +9,8 @@
 
 - **Fixed:** a folder with two names, as a move that was cut off half way leaves it, was called a directory loop. The index now
   says that it has two names, which, and under which its files are listed (`folders_twice`).
+- **Fixed:** a symbolic link on ext or XFS whose target is only zeros had a row of NULs as its target. It now has none, and its note
+  says that its block holds only zeros.
 
 ### What a deleted file's blocks hold now (2026-12-25)
 

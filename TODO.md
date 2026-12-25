@@ -405,7 +405,6 @@ text) had these already. Left:
   said now, with no hash; 90 of 4,342 are left with only the standing words, as nothing on the disk tells of them.
 - [x] (done 2026-12-25) tests/linuxvm: no ext2 volume that was cut off was compared, as Linux refuses `noload` for ext2. The deletion time
   that was off by 419,874 s (ext2:124) was the comparison's own fault.
-- [ ] ext, volumes cut off (ZGX): a link whose block was never written gets 1,000 NULs as its target (ext2:175).
 - [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
   may have been overwritten: those looked at were overwritten by files the journal never showed.
 - [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
