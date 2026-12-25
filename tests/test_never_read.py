@@ -988,6 +988,22 @@ def test_a_second_file_in_a_kept_block_of_an_inner_image_has_the_same_said(tmp_p
     disk.close()
 
 
+def test_a_view_of_a_disk_hears_of_the_same_images(tmp_path):
+    """The GUI's view passes on what it has not itself: the disk's kept list, asked for through it, had the view in the
+    disk's place, and a file whose place is not known went unmarked (a commit security review, 2026-12-24)."""
+    path = tmp_path / "lost.E01"
+    with_errors(Path(__file__).parent / "fixtures" / "ewf" / "encase6-best.E01", path, [(0, 3)])
+    for order in ("dv", "vd"):                      # whichever is asked first
+        disk = cli.open_any(str(path))
+        view = DiskView(disk)
+        for asked in (disk if which == "d" else view for which in order * 2):
+            assert [at is disk for at in neverread._beneath(asked)] == [True]
+            asked.seek(0)
+            gap = _looked(asked, SimpleNamespace(fh=asked, fs=None), lambda: asked.read(512))
+            assert gap is not None and gap.bytes >= 512
+        disk.close()
+
+
 @pytest.mark.parametrize("over", ["disk", "stream"])
 def test_a_file_looked_at_leaves_nothing_that_holds_itself(tmp_path, recorded, close_opened, over):
     """An image dropped without close() was kept, and its file open, until the garbage collector ran: on Windows such a

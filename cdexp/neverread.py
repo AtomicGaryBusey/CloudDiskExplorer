@@ -373,8 +373,8 @@ def _own(disk):
 def _beneath(disk) -> list:
     """The images a disk is read from, itself among them, that record sectors not read: a set's members, an image
     inside another. Found once, through the objects each reads from."""
-    found = getattr(disk, "cdexp_images_beneath", None)
-    if isinstance(found, list):
+    found = getattr(disk, "__dict__", {}).get("cdexp_images_beneath")      # its own: a wrapper passes on its disk's, whose
+    if isinstance(found, list):                                             # None is not the wrapper
         return [disk if at is None else at for at in found]
     first = _own(disk)
     found = [at for at in _reached(disk)
