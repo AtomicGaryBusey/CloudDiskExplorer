@@ -152,7 +152,9 @@ class ExFAT:
             self.cdexp_not_opened.append(f"all of its root folder: {'; '.join(damage)}")
         entries = self._raw_entries(root, 0)[1]
         if not damage and not any(kind == 0x81 for kind, _ in entries):     # every exFAT volume's root holds one
-            self.cdexp_not_opened.append("all of its root folder: it does not name the allocation bitmap, as every "
+            self.cdexp_not_opened.append("all of its root folder: it reads as zeros (it was overwritten or wiped), so "
+                                         "nothing names the volume's files" if root and not any(root) else
+                                         "all of its root folder: it does not name the allocation bitmap, as every "
                                          "volume's does, so entries of it are lost")
         for entry_type, data in entries:
             if entry_type == 0x83:  # volume label

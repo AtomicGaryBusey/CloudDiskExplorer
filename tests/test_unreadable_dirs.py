@@ -117,7 +117,7 @@ def test_a_reader_that_does_not_tell_them_apart_is_not_guessed_for(tmp_path, tel
 def test_building_again_is_advised_for_what_was_not_given(metas, again, gone):
     metas = [{"unreadable_dirs": count, **({} if lost is None else {"unanswered_dirs": lost})} for count, lost in metas]
     said = indexmod.meta_try_again(*metas)
-    assert ("index the volume again" in said, "damaged on the disk" in said) == (again, gone)
+    assert ("index the volume again" in said, "overwritten on the disk" in said) == (again, gone)
 
 
 def test_an_older_indexs_problems_do_not_advise_it_for_damage():

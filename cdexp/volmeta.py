@@ -246,8 +246,8 @@ def _fat(volume, fields: dict, notes: list) -> None:
     else:
         root = _at(fh, (reserved + nfats * fatsz) * bps, root_entries * 32)
     if root and not any(root):
-        notes.append("the root directory reads as zeros: no file system is left here (it was overwritten or wiped), "
-                     "whatever the boot sector says")
+        notes.append("the root directory reads as zeros, so nothing names the volume's files: it was overwritten or wiped, or "
+                     "the volume was formatted with no label and nothing was written to it since")
     label, raw_label, deleted = None, None, []
     for at in range(0, len(root) - 31, 32):
         entry = root[at:at + 32]

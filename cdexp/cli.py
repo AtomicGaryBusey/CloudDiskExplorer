@@ -2952,7 +2952,7 @@ def unread_note(index, path: str, unnamed: bool = True) -> str | None:
                f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
                f"absent from the volume; ") + ("index the volume again to try it again"
                                            if index.meta().get("unanswered_dirs") is None or index.unanswered(directory, below=False)
-                                           else "indexing again would not bring it back: it is damaged on the disk"))
+                                           else "indexing again would not bring it back: it is damaged or overwritten on the disk"))
 
 
 def empty_listing_note(entry, rows, fs_type) -> str | None:

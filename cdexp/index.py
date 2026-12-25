@@ -667,9 +667,9 @@ def try_again(count: int, unanswered: int | None) -> str:
     if unanswered is None or unanswered >= count:
         return TRY_AGAIN
     if not unanswered:
-        return "indexing again would not bring them back: they are damaged on the disk"
-    return (f"index the volume again to try again the {unanswered} the disk's source did not give (the rest are damaged on "
-            f"the disk)")
+        return "indexing again would not bring them back: they are damaged or overwritten on the disk"
+    return (f"index the volume again to try again the {unanswered} the disk's source did not give (the rest are damaged or "
+            f"overwritten on the disk)")
 
 
 def meta_try_again(*metas: dict) -> str:
@@ -2558,8 +2558,11 @@ def _fat_entries(directory):
         empty = False
         yield child, offset_of(position)
     if is_root and empty and not directory.cdexp_damage and (used := fatdeleted.clusters_in_use(fs, directory.cluster)):
-        directory.cdexp_damage.append(f"it holds no live entry, though the FAT says that {used} other clusters are in "
-                                      f"use: what named them is lost, or was removed without freeing them")
+        directory.cdexp_damage.append(
+            f"it reads as zeros, though the FAT says that {used} other clusters are in use: it was overwritten or wiped, and "
+            f"what named them is lost" if data and not any(data) else
+            f"it holds no live entry, though the FAT says that {used} other clusters are in use: what named them is lost, or "
+            f"was removed without freeing them")
     yield from fatdeleted.scan(fs, data[:fatdeleted.MAX_DIRECTORY], offset_of)
 
 

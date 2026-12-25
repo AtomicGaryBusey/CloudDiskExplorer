@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A FAT or exFAT root folder that was overwritten with zeros (2026-12-25)
+
+- **Fixed:** the index said that such a folder is damaged on the disk, and `volinfo` that it reads as zeros. The index's messages say now that
+  it reads as zeros and was overwritten or wiped. `volinfo` no longer says that no file system is left, as a FAT volume that was
+  just formatted with no label has such a root too. (Asked by the MCP server.)
+
 ### Deleted files that share blocks through a list of blocks, on ext2 (2026-12-25)
 
 - **Fixed, can affect results:** `ext-deleted` compared only the blocks that a deleted inode names itself (the first 12) with those of other
