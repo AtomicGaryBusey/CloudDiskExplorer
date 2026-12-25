@@ -6924,7 +6924,18 @@ again, so the two alone do not tell a table's folder from another one's. A path 
   system files' records), and all the copies that fit give the same name and folder. `path_note` then says that a folder was found in another piece.
   That it is of the same table is likely, not proved.
 - A folder made after the record was last changed is not taken. A format writes its new `$MFT` over the first records of the
-  old one, so that the records of both lie in one row. (A clock that was set back stops a path this way too.)
+  old one, so that the records of both lie in one row. A clock that was set back stops a path this way too, and so can a
+  program that set the file's times back, as Windows' own setup does. The time a record was last changed is therefore the latest of
+  what `$STANDARD_INFORMATION` and its names' `$FILE_NAME` say. And the path goes on, with `path_note` saying that the folder is
+  likely, if only one format was found, its system files are in the same piece, and at the record's place or behind it in that piece
+  is one of a file made since that format: a table is written in the order of its numbers.
+
+**Files with more than one record.** Where a file's attributes do not fit in its record, others continue it, and
+`$ATTRIBUTE_LIST` names them. The names and the main data's size and first runs are taken from those that were found and that
+name the file by number and sequence number; `note` says from which record. Such records have their own rows too (`extension`).
+If the one with the long name was not found, `name` and the path have the short (8.3) one, and `note` and `path_note` say so. If
+the one with the main data was not found, `size` and `data` are empty and `note` says so. A deleted file's are not put together:
+its records no longer name each other by their present sequence numbers.
 
 A path that reaches the root begins with `/`. Any other begins with the record that is missing, `(MFT record 40, sequence
 2)/notes.txt`, and `path_note` says why. `path_whole` tells the two apart.
@@ -6941,6 +6952,10 @@ BYTE and its LENGTH, and the last run is longer than the file's end (`size`). Wh
 The bytes of a run are the volume's only if the cluster size is right: it is the record's own where the record tells it, else the
 boot sector's, and the note says so. Contents `in the record` are in its bytes at `offset`, but for the last two bytes of each 512,
 which NTFS keeps in the update sequence array.
+
+While it runs, the records found are in a private folder in the cache (`mft-search/cdexp-mft-*`), which has names from the
+evidence in it. It is removed at the end, after a cancel too. A search that is killed leaves it, and the next one, of any
+disk, removes it. On a file system without locks it cannot tell, and leaves the folder there: remove it by hand.
 
 What it does not find: records in what BitLocker or another layer encrypts (unlock the volume first), records inside
 compressed files or archives, and a record that does not begin at a sector of the volume.
