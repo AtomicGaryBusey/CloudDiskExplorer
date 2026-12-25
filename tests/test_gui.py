@@ -217,6 +217,26 @@ def test_unreachable_disk_error_is_redacted(server):
     server.json("GET", "/api/disks/nope", expect=404)
 
 
+def test_a_saved_urls_query_is_not_taken_out_of_numbers(server, fat_image):
+    """The Windows x64 engineer, 2026-12-24: beside a disk saved as .../disk.tar?2, every 2 of every answer was <redacted>."""
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image)}, expect=201)
+    before = server.json("GET", "/api/disks/t")
+    size = str(before["size"])
+    assert "2" in json.dumps(before) and len(size) >= 4
+    for name, query in (("short", "2"), ("asize", size)):
+        server.json("POST", "/api/disks", {"name": name, "url": f"http://127.0.0.1:9/disk.tar?{query}"}, expect=201)
+        assert server.json("GET", "/api/disks/t")["size"] == before["size"]
+    server.json("DELETE", "/api/disks/asize")
+    assert server.json("GET", "/api/disks/t") == before
+
+
+def test_a_secret_is_taken_out_of_every_text_of_an_answer():
+    from cdexp.gui.server import _without
+
+    assert _without({"a SECRET": ["SECRET", ("xSECRETy", 5), None, True]}, ["SECRET"]) == {
+        "a <redacted>": ["<redacted>", ["x<redacted>y", 5], None, True]}
+
+
 @pytest.mark.parametrize("remote", [False, True])
 def test_browse_download_export(server, env, fat_image, range_server, remote, monkeypatch):
     source = range_server(fat_image) if remote else str(fat_image)

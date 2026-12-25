@@ -56,7 +56,7 @@ from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
 from ..disk import at_place, holds_note, merged_data_label
 from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
-                    hold_secret, iso_time, release_secret, resolve_entry, retry_after, scrub, source_waiting, waiting_on)
+                    hold_secret, iso_time, redactable, release_secret, resolve_entry, retry_after, scrub, source_waiting, waiting_on)
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
@@ -2735,10 +2735,10 @@ class Handler(BaseHTTPRequestHandler):
                     except ApiError:
                         pass
         body = json.dumps(_js_exact(payload)).encode()
-        held = self.app.held_keys()[1]
-        for secret in [*held_secrets(), *self.app.library.secrets(), *held]:  # last line of defence: no SAS token or key
-            if secret.encode() in body:
-                body = body.replace(secret.encode(), b"<redacted>")
+        # last line of defence: no SAS token or key
+        secrets = {*held_secrets(), *redactable([*self.app.library.secrets(), *self.app.held_keys()[1]])}
+        if found := [secret for secret in secrets if json.dumps(secret)[1:-1].encode() in body]:
+            body = json.dumps(_js_exact(_without(payload, sorted(found, key=len, reverse=True)))).encode()
         self._record_reply()        # before the reply: whoever has the reply finds its line in the record
         self._headers(status, "application/json", {"Cache-Control": "no-store", **(extra or {})}, len(body))
         if self.command != "HEAD":
@@ -3602,6 +3602,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 JS_MAX_INT = (1 << 53) - 1   # Number.MAX_SAFE_INTEGER
+
+
+def _without(value, secrets: list[str]):
+    """`value` with every secret taken out of its texts. Not out of the reply's bytes: a saved disk's URL that ended in ?2 took
+    each 2 out of its numbers (the Windows x64 engineer, 2026-12-24)."""
+    if isinstance(value, str):
+        for secret in secrets:
+            value = value.replace(secret, "<redacted>")
+        return value
+    if isinstance(value, dict):
+        return {_without(k, secrets): _without(v, secrets) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without(v, secrets) for v in value]
+    return value
 
 
 def _js_exact(value):

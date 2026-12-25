@@ -737,17 +737,24 @@ def _held(folder: Path):
     return None
 
 
-def _remove(folder: Path, lock) -> None:
-    """The database first, while the lock is held; then the lock, which Windows does not remove while it is open."""
+def _remove(folder: Path, lock) -> bool:
+    """The database first, while the lock is held; then the lock, which Windows does not remove while it is open. False where
+    something of it is still there: on Windows another program can hold the database open (the Windows x64 engineer,
+    2026-12-24). The lock's file then stays with it, let go: it is what tells the next search that the folder is left over."""
+    whole = True
     for path in list(folder.iterdir()):
         if path.name != LOCK:
-            with contextlib.suppress(OSError):
+            try:
                 path.unlink()
+            except OSError:
+                whole = False
     if lock is not None:
         with contextlib.suppress(OSError):
             proclock.release(lock)
         lock.close()
-    remove_tree(folder)
+    if whole or lock is None:
+        remove_tree(folder)
+    return not folder.exists()
 
 
 def remove_left(root: Path) -> int:
@@ -770,8 +777,7 @@ def remove_left(root: Path) -> int:
             lock.close()
             continue
         with contextlib.suppress(OSError):
-            _remove(folder, lock)
-            gone += 1
+            gone += _remove(folder, lock)
         lock.close()
     return gone
 
@@ -793,4 +799,7 @@ def opened(volume, cache: Path, log=lambda message: None, prefetch=None):
     finally:
         if search is not None:
             search.close()
-        _remove(folder, lock)
+        if not _remove(folder, lock):
+            log(f"warning: this search's folder in the cache could not be removed, as another program has a file of it open: "
+                f"{folder}. It has names from the evidence in it. "
+                + ("The next search removes it, once it is a minute old" if lock is not None else "Remove it by hand"))

@@ -84,7 +84,7 @@ _HELD_LOCK = threading.Lock()
 MIN_HELD = 4   # shorter values are not redacted (they would mangle unrelated text); none is ever echoed anyway
 
 
-def _redactable(values):
+def redactable(values):
     """The text values to redact, a list's (several passwords) each."""
     flat = [x for v in values for x in (v if isinstance(v, (list, tuple)) else [v])]
     return [v for v in flat if isinstance(v, str) and len(v) >= MIN_HELD]
@@ -92,12 +92,12 @@ def _redactable(values):
 
 def hold_secret(*values) -> None:
     with _HELD_LOCK:
-        _HELD.update(_redactable(values))
+        _HELD.update(redactable(values))
 
 
 def release_secret(*values) -> None:
     with _HELD_LOCK:
-        for value in _redactable(values):
+        for value in redactable(values):
             if _HELD[value] > 1:
                 _HELD[value] -= 1
             else:

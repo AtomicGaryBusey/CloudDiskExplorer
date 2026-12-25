@@ -705,6 +705,30 @@ with mftsearch.opened(volume, pathlib.Path(sys.argv[2])) as search:
     assert list(cache.iterdir()) == [older] and any("removed what 1 search(es)" in line for line in said)
 
 
+def test_a_folder_whose_database_another_program_has_open_is_left_for_the_next_search(cache, monkeypatch):
+    """On Windows, where a file that is open does not go: the lock's file went, so no later search took the folder for one
+    left over, and its names from the evidence stayed (the Windows x64 engineer, 2026-12-24)."""
+    unlink = Path.unlink
+
+    def held(path, *args, **kwargs):
+        if path.name == "records.sqlite":
+            raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+        return unlink(path, *args, **kwargs)
+    volume, said = _on_a_volume((0, Table().folder(40, "dir").bytes())), []
+    with monkeypatch.context() as other:
+        other.setattr(Path, "unlink", held)
+        _search(volume, said.append)                        # its own end
+        (folder,) = cache.iterdir()
+        assert sorted(path.name for path in folder.iterdir()) == ["in-use", "records.sqlite"]
+        assert any("could not be removed" in line and str(folder) in line for line in said)
+        assert mftsearch.remove_left(cache) == 0            # not a minute old
+        old = time.time() - 2 * mftsearch.YOUNG
+        os.utime(folder, (old, old))
+        assert mftsearch.remove_left(cache) == 0 and (folder / "in-use").exists()       # tried, and still held
+    os.utime(folder, (old, old))
+    assert mftsearch.remove_left(cache) == 1 and list(cache.iterdir()) == []
+
+
 def test_a_full_cache_ends_the_search_and_says_so(monkeypatch):
     monkeypatch.setattr(mftsearch.shutil, "disk_usage", lambda path: types.SimpleNamespace(free=1000))
     rows, result = _search(_on_a_volume((0, Table().folder(40, "dir").bytes()), size=80 << 20))

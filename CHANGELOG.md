@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Digits taken out of the GUI's answers (2026-12-24)
+
+- **Fixed, can affect results:** where a saved disk's URL had a short query (`disk.tar?2`), the GUI's server took that text out of all
+  its answers, numbers too, as if it were a secret: sizes and times were cut, or the answer could not be read. A query under 4
+  characters is no secret now, and no number is ever changed.
+
 ### A disk's source that does not answer (2026-12-24)
 
 - **Fixed:** a cancel is heard while a disk's source does not answer: between tries, in the waits, before the source is asked
