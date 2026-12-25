@@ -199,8 +199,8 @@ def _other_runs(volume, row, seen: set):
         if runs:
             yield "", runs, volume.fs.block_size
         return
-    if row["kind"] == "dir" and volume.fs_type == "ext" and row["ref"] is not None and not row["deleted"]:
-        # a live folder's own directory blocks: without them a byte of one had no owner, and the non-zero map's
+    if row["kind"] in ("dir", "symlink") and volume.fs_type == "ext" and row["ref"] is not None and not row["deleted"]:
+        # a long symlink's block (its target), and a live folder's own directory blocks: without them a byte of one had no owner, and the non-zero map's
         # live figure counted every folder's blocks as in no live file (found 2026-11-12, checking that figure
         # against the library's own walk of the ext4 test image: 4,096 bytes live where 22,528 are)
         try:
@@ -233,7 +233,7 @@ def _other_runs(volume, row, seen: set):
 def _place_not_known(volume, row, found: list) -> bool:
     """Whether a live entry of an ext volume has blocks, or can have, that `found` does not tell: all of its places that
     could be read. False for one that is known to have none (an empty file, holes only, data held in its inode)."""
-    if row["deleted"] or (row["kind"] == "file" and not row["size"]):
+    if row["deleted"] or (row["kind"] == "file" and row["size"] == 0):      # (blocks set aside for one hold no contents)
         return False
     if any(runs for _, runs, _ in found):       # a hole is a run too
         return False
@@ -250,7 +250,9 @@ def _fill(db, volume, index, key: str, log) -> None:
     runs_of = _ntfs_runs if volume.fs_type == "ntfs" else lambda volume, row: _other_runs(volume, row, seen)
     # The root's ref is NULL on UDF (its own file entry and directory are still where they are)
     query = ("SELECT rowid AS entry_rowid, * FROM entries WHERE (ref IS NOT NULL OR path = '/') "
-             "AND (kind = 'file' OR kind = 'dir')")
+             "AND (kind = 'file' OR kind = 'dir'"
+             # a symlink of 60 bytes or more has a block of its own on ext: a shorter one is in its inode
+             + (" OR (kind = 'symlink' AND NOT deleted AND (size IS NULL OR size >= 60)))" if volume.fs_type == "ext" else ")"))
     total = index.db.execute(f"SELECT count(*) FROM ({query})").fetchone()[0]
     rows, unknown, live_unknown = [], 0, 0
     # each row as the cursor gives it, not all of them in memory first (fetchall held every file and folder of a
@@ -574,8 +576,9 @@ def not_covered(index, path: Path) -> int:
     the folder they are in, could not be read. Above 0, a byte in no entry's extent can still be a live file's."""
     db = sqlite3.connect(sqlite_path(path))
     try:
+        meta = index.meta()
         return int(dict(db.execute("SELECT key, value FROM meta"))["live_unknown"]) + int(
-            index.meta().get("unreadable_dirs") or 0)
+            meta.get("unreadable_dirs") or 0) + int(meta.get("unreadable_inodes") or 0)
     finally:
         db.close()
 

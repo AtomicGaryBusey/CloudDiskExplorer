@@ -420,14 +420,25 @@ def test_a_file_deleted_while_open_has_a_hash_where_no_live_file_has_its_blocks(
     assert row["inode_in_use"] and row["sha256"] is None
 
 
-def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_a_later_block(tmp_path, capsys):
-    """Only the first block in use was looked up."""
+@pytest.mark.parametrize("link", [False, True])
+def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_a_later_block(tmp_path, capsys, link):
+    """Only the first block in use was looked up; and a long symlink's block had no owner."""
     data, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
     fs = _fs(data)
+    if link:
+        node, folder = fs.get("/etc/passwd"), fs.get("/etc").dataruns()[0][0] * fs.block_size
+        table = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size
+        struct.pack_into("<H", data, table + (node.inum - 1) * fs.sb.s_inode_size, 0o120777)
+        data[data.index(b"passwd", folder) - 1] = 7             # the kind in its directory entry
+        assert _fs(data).get("/etc/passwd").size >= 60
     slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (first - 1) * fs.sb.s_inode_size
-    struct.pack_into("<I", data, slot + 0x28 + 8, fs.get("/etc/passwd").dataruns()[0][0])      # its third block
-    row = _by_cli(_with_block_and_inode_in_use(data, first, 0), first, tmp_path, capsys)
+    held = fs.get("/etc/passwd").dataruns()[0][0]
+    struct.pack_into("<I", data, slot + 0x28 + 8, held)                                         # its third block
+    row = _by_cli(_with_block_and_inode_in_use(bytearray(data), first, 0), first, tmp_path, capsys)
     assert row["held_now_by"] is None and row["sha256"] is None
+    struct.pack_into("<I", data, slot + 0x28, held)                                             # and its first
+    row = _by_cli(_with_block_and_inode_in_use(data, first, 0), first, tmp_path, capsys)
+    assert row["held_now_by"] == "/etc/passwd" and row["sha256"] is None
 
 
 def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_a_block_of_its_indirect_block(tmp_path, capsys):
@@ -473,6 +484,8 @@ def test_what_of_the_live_entries_the_owner_table_does_not_tell(tmp_path, monkey
         assert owner.not_covered(index, table) == 1
         index.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_dirs', '2')")
         assert owner.not_covered(index, table) == 3
+        index.db.execute("INSERT OR REPLACE INTO meta VALUES ('unreadable_inodes', '1')")
+        assert owner.not_covered(index, table) == 4
     finally:
         session.close()
 
