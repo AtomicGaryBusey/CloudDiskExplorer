@@ -192,6 +192,9 @@ The MCP server's build for it is `e8ade9f9` (`mcp-stable-20261224d`, tag object 
 
 Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
 
+Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
+builds, clean, and an export check's file had the same hash as with `stable-20261224c`.
+
 ### stable-20261224c: c7f5d05e (named 2026-12-24, tag object `5eacef18`)
 
 The twenty-ninth named build, named on my own judgment under the owner's standing word of 2026-12-19: what a disk's source did not give is
