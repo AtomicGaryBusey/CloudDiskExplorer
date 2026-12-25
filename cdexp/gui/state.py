@@ -303,8 +303,6 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
         note = _ntfs_extra(row).get("recovery_note")
         if note:
             found["recovery_note" if row["deleted"] else "entry_note"] = note
-    if fs_type == "ntfs" and row["deleted"] and (shared := files.ntfs_shared_with(row)):
-        found["clusters_shared_with"] = shared      # by stream, "" the file's own contents
     if fs_type == "exfat" and row["deleted"]:   # a deleted exFAT entry: what can be said of its contents
         from ..cli import _ntfs_extra
 

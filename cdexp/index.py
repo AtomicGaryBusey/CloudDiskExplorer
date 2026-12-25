@@ -145,6 +145,7 @@ FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 # deleted one claims its clusters. Indexes that counted no deleted and no damaged record stay as they are
 NTFS_READER = "3"
 MAX_CLAIMED_RUNS = 2_000_000         # runs of deleted NTFS files compared with each other
+MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
 RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
@@ -1328,7 +1329,7 @@ def _missing_parts(parsed: dict, lost: set[int]) -> set[int]:
 
 def _mark_claims(index: Index, parsed: dict, log) -> None:
     """Each deleted NTFS file with a stream whose clusters another deleted record names too, marked `shared_with`
-    {stream: that one's path}. $Bitmap has such clusters as free, and only one of the two can be right: the later file
+    {stream: that one's record number}, or `shared_unchecked` where not all was compared. $Bitmap has such clusters as free, and only one of the two can be right: the later file
     was written over the earlier, then deleted too (fatdeleted.Claims, for FAT and exFAT). A deleted folder's index, or
     any other attribute, claims clusters as well."""
     from .fatdeleted import _overlaps
@@ -1346,24 +1347,27 @@ def _mark_claims(index: Index, parsed: dict, log) -> None:
                 rows.append((lcn, lcn + count, segment, (segment, stream), segment))
     if left_out:
         log(f"warning: the deleted files name more than {MAX_CLAIMED_RUNS} runs of clusters: the rest are not compared, "
-            f"so not every deleted file whose clusters another deleted one names too is marked")
+            f"so whether another deleted file names a deleted file's clusters too is not known")
     rows.sort(key=lambda row: row[:2])
     shared: dict[int, dict[str, int]] = {}
+    unchecked = {segment for segment, record in parsed.items() if record.claims} if left_out else set()
     for (segment, stream), other in _overlaps(rows, 2):
         if stream is not None:
-            shared.setdefault(segment, {}).setdefault(stream, other)
+            streams = shared.setdefault(segment, {})
+            if stream in streams or len(streams) < MAX_SHARED_STREAMS:
+                streams.setdefault(stream, other)
+            else:
+                unchecked.add(segment)
     marked = 0
-    for segment, streams in shared.items():
-        found = {}
-        for stream, other in streams.items():
-            row = index.db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 1 ORDER BY id LIMIT 1",
-                                   (other,)).fetchone()
-            found[stream] = row[0] if row else f"(MFT record {other})"
+    for segment in sorted(shared.keys() | unchecked):
+        # the other by its record's number, not its path: a path can be long, and a record can have many streams and names
+        found = {**({"shared_with": shared[segment]} if segment in shared else {}),
+                 **({"shared_unchecked": True} if segment in unchecked else {})}
         for row, extra in index.db.execute("SELECT id, ntfs FROM entries WHERE ref = ? AND deleted = 1",
                                            (segment,)).fetchall():
             index.db.execute("UPDATE entries SET ntfs = ? WHERE id = ?",
-                             (json.dumps({**json.loads(extra or "{}"), "shared_with": found}), row))
-            marked += 1
+                             (json.dumps({**json.loads(extra or "{}"), **found}), row))
+            marked += segment in shared
     if marked:
         log(f"note: {marked} deleted files name clusters that other deleted files name too (one was written over the "
             f"other), so what is read of them may be another file's; stat says which")

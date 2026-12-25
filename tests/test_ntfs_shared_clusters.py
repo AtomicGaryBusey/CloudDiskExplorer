@@ -83,7 +83,7 @@ def test_each_names_the_other(pair, tmp_path):
     disk, volume, idx, said = _index(path, tmp_path)
     with disk:
         mine, its = _row(idx, FILE), _row(idx, other)
-        assert files.ntfs_shared_with(mine) == {"": its["path"]} and files.ntfs_shared_with(its) == {"": mine["path"]}
+        assert files.ntfs_shared_with(mine, idx) == {"": its["path"]} and files.ntfs_shared_with(its, idx) == {"": mine["path"]}
         assert files.deleted_clusters(volume, mine) == files.deleted_clusters(volume, its) == "unknown"
         assert sum("name clusters that other deleted files name too" in line for line in said) == 1
         marked = idx.db.execute("SELECT COUNT(*) FROM entries WHERE ntfs LIKE '%shared_with%'").fetchone()[0]
@@ -109,7 +109,7 @@ def test_clusters_a_live_file_has_now_are_still_counted(pair, tmp_path):
     disk, volume, idx, _ = _index(path, tmp_path)
     with disk:
         assert files.deleted_clusters(volume, _row(idx, FILE)) == (len(clusters), len(clusters))
-        assert files.ntfs_shared_with(_row(idx, FILE))
+        assert files.ntfs_shared(_row(idx, FILE)) == files.SHARED
         idx.db.close()
 
 
@@ -120,7 +120,7 @@ def test_a_deleted_file_alone_is_not_marked(image, tmp_path):  # noqa: F811
     _set_bitmap(image, clusters, False)
     disk, volume, idx, _ = _index(image, tmp_path)
     with disk:
-        assert files.ntfs_shared_with(_row(idx, FILE)) == {}
+        assert files.ntfs_shared(_row(idx, FILE)) == ""
         assert files.deleted_clusters(volume, _row(idx, FILE)) == (len(clusters), 0)
         idx.db.close()
 
@@ -164,7 +164,7 @@ class Rows:
         index._mark_claims(self.idx, parsed, self.said.append)
 
     def of(self, ref):
-        return files.ntfs_shared_with(_row(self.idx, ref))
+        return files.ntfs_shared_with(_row(self.idx, ref), self.idx)
 
 
 def test_streams_folders_and_extension_records_claim_too(tmp_path):
@@ -180,6 +180,30 @@ def test_streams_folders_and_extension_records_claim_too(tmp_path):
     rows = Rows(tmp_path, parsed)
     assert rows.of(1) == {"s": "/2", "": "/3"} and rows.of(3) == {"": "/1"}
     assert rows.of(2) == {}                 # a folder's contents are not read from its record
+
+
+def test_past_the_number_compared_it_is_not_known(pair, tmp_path, monkeypatch, capsys):
+    """Not "free now: most likely still this file's contents": nothing was compared to say so."""
+    monkeypatch.setattr(index, "MAX_CLAIMED_RUNS", 1)
+    disk, volume, idx, _ = _index(pair[0], tmp_path)
+    with disk:
+        for ref in (FILE, pair[1]):
+            row = _row(idx, ref)
+            assert files.ntfs_shared(row) == files.SHARED_UNKNOWN and files.deleted_clusters(volume, row) == "unknown"
+        idx.db.close()
+    cli.main(["stat", str(pair[0]), f"@{FILE}"])
+    out = capsys.readouterr().out
+    assert "is not known" in out and "most likely still" not in out and "also claimed by" not in out
+
+
+def test_a_record_of_very_many_streams_does_not_swell_the_index(tmp_path, monkeypatch):
+    monkeypatch.setattr(index, "MAX_SHARED_STREAMS", 2)
+    records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, n)), *(_runs(b"\x11\x04\x0a", name=s) for s in "xyz")])
+               for n in "ab"]
+    rows = Rows(tmp_path, mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024))
+    row = _row(rows.idx, 0)
+    assert len(rows.of(0)) == 2 and {files.ntfs_shared(row, s) for s in "xyz"} == {files.SHARED, files.SHARED_UNKNOWN}
+    assert "/1" not in row["ntfs"]              # the other by its number: paths can be long
 
 
 def test_more_runs_than_are_compared_are_said(tmp_path, monkeypatch):

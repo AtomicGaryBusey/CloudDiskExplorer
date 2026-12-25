@@ -3243,10 +3243,11 @@ def cmd_stat(args):
         fields.extend(("shows its folder as", desktopini.said(r)) for r in desktopini.of_entry(session.volume, row))
         fields.extend(_exif_fields(session, row, kind["file_type"]))
     if session.volume.fs_type == "ntfs" and row["deleted"] and row["ref"] is not None:
-        shared = files.ntfs_shared_with(row)
+        shared = files.ntfs_shared_with(row, session.index)
         if row["kind"] == "file" and row["size"]:       # whether its clusters are its own still
             try:
-                state = files.ntfs_clusters_in_use(session.volume.fs, session.volume.fs.mft.get(row["ref"]), "" in shared)
+                state = files.ntfs_clusters_in_use(session.volume.fs, session.volume.fs.mft.get(row["ref"]),
+                                                   files.ntfs_shared(row))
             except Exception as exc:
                 state = {"contents": f"whether its clusters are in use again: {account.NOT_READ}"} \
                     if unanswered(exc) else None

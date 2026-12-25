@@ -634,19 +634,33 @@ def target_shown(path: str, stream: str) -> str:
 MAX_CLUSTERS_CHECKED = 1 << 24    # clusters of a deleted file looked up in $Bitmap at most (UDF's and QNX6's too)
 
 
-def ntfs_shared_with(entry) -> dict[str, str]:
-    """{stream: the path of another deleted file that names some of its clusters too} (index._mark_claims)."""
-    raw = entry["ntfs"] if "ntfs" in entry.keys() else None
-    return json.loads(raw or "{}").get("shared_with") or {}
+SHARED, SHARED_UNKNOWN = "shared", "not known"
 
 
-def ntfs_clusters_in_use(fs, record, shared: bool = False) -> dict | None:
+def ntfs_shared(entry, stream: str = "") -> str:
+    """SHARED where another deleted file names some of the clusters of a deleted NTFS file's stream too, SHARED_UNKNOWN
+    where not all of them were compared, else "" (index._mark_claims)."""
+    extra = json.loads((entry["ntfs"] if "ntfs" in entry.keys() else None) or "{}")
+    return SHARED if stream in (extra.get("shared_with") or {}) else SHARED_UNKNOWN if extra.get("shared_unchecked") else ""
+
+
+def ntfs_shared_with(entry, index) -> dict[str, str]:
+    """{stream: the path of another deleted file that names some of its clusters too}."""
+    found = {}
+    for stream, other in (json.loads(entry["ntfs"] or "{}").get("shared_with") or {}).items():
+        row = index.db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 1 ORDER BY id LIMIT 1",
+                               (other,)).fetchone()
+        found[stream] = row["path"] if row else f"(MFT record {other})"
+    return found
+
+
+def ntfs_clusters_in_use(fs, record, shared: str = "") -> dict | None:
     """For a deleted NTFS file: how many of the clusters its record still names are in use again now ($Bitmap), and
     what that says of its contents. A deleted file's record names its old clusters, and its contents read from them
     whatever they hold now: Windows frees them at deletion and gives them to any later file (the MCP server's round
     r1218: a deleted QuickCrypto.ini read as 200 bytes, with nothing to say whether they were its own). None for a
-    resident file (its contents are in the record) or one whose runs cannot be read. `shared`: another deleted file
-    names some of them too (ntfs_shared_with)."""
+    resident file (its contents are in the record) or one whose runs cannot be read. `shared`: ntfs_shared's
+    answer for it."""
     try:
         runs = [(lcn, count) for lcn, count in record.dataruns("") if lcn is not None]
     except Exception:
@@ -659,7 +673,9 @@ def ntfs_clusters_in_use(fs, record, shared: bool = False) -> dict | None:
              if used < total else "all in use again now: what is read there is a later file's, not this one's")
     if shared and not used:
         state = ("free now, but another deleted file names some of them too: one was written over the other, so these "
-                 "contents may be that one's")
+                 "contents may be that one's" if shared == SHARED else
+                 "free now; whether another deleted file was written over them is not known: the volume's deleted files "
+                 "name too many clusters for all to be compared")
     if not whole:       # past the clusters looked up, or past the end of $Bitmap: "free now" would be a guess
         state = f"not all of its clusters could be looked up; of {total} looked up, {used} are in use again now"
     return {"clusters": total, "in_use_now": used, "contents": state}
@@ -763,7 +779,7 @@ def _ntfs_deleted_clusters(fs, entry, stream: str) -> tuple[int, int] | str | No
         return None
     runs = [(lcn, count) for lcn, count in record.dataruns(stream) if lcn is not None]
     total, used, whole = _clusters_marked(fs, runs)
-    if not used and stream in ntfs_shared_with(entry):
+    if not used and ntfs_shared(entry, stream):
         return RECOVERY_UNKNOWN             # free, but the bytes may be those of another deleted file
     return (total, used) if whole and total else RECOVERY_UNKNOWN
 

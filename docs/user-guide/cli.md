@@ -1897,8 +1897,9 @@ When a read gets no answer (after the reader's own five tries), a block the sour
 A directory that is not given the second time either, or is damaged, is recorded: the build ends with a
 warning, every command that opens that index warns again, `ls` of the directory says that what it holds is missing
 from the index, not absent from the volume, a path under it that is not found says the same, and `diff` leaves the
-entries under it out of the comparison. Index again to try them again. With directories the source did not give, `index`
-ends with status `3` (see [Exit status](#exit-status)).
+entries under it out of the comparison. Index again to try again those that the source did not give; a new index does not
+bring back a damaged one, and the messages say which they are. With directories the source did not give, `index` ends with
+status `3` (see [Exit status](#exit-status)).
 
 An index that lacks more of what the source did not give does not take the place of one that lacks less: the earlier one
 stays, and a warning says so. They are compared only when both are of the same version of the source and of cdexp's index
@@ -3762,7 +3763,9 @@ On NTFS a deleted file's clusters can all be free and still hold another file's 
 then deleted too. The index compares the clusters that the records of deleted files name. Where two files name the same
 ones, `stat` says `clusters also claimed by` with the other's path, and `cat`, `cp` and `hashset` say that the bytes may
 be another file's. In the public Data Leakage image (Windows 7), that is so for 236 of its 887 deleted files that have a
-size, and for 207 of them every cluster is free. A file whose record was used again leaves nothing to compare, so a
+size, and for 207 of them every cluster is free. On a volume whose deleted files name more than 2,000,000 runs of
+clusters, not all are compared, and `stat`, `cat`, `cp` and `hashset` then say of a deleted file that it is not known. A
+file whose record was used again leaves nothing to compare, so a
 deleted file with no such line can still hold another file's bytes.
 
 #### Deleted files that read as zeros

@@ -418,7 +418,8 @@ def run_doc_meta(session, opts, log) -> Result:
             return "; ".join(filter(None, [state.get("contents"),
                                            *(f"{what} {who}" for what, who in cli._shared_said(state))])) or None
         said = files.recovery_said(files.deleted_clusters(session.volume, row), "document")
-        other = files.ntfs_shared_with(row).get("") if session.volume.fs_type == "ntfs" else None
+        other = files.ntfs_shared_with(row, session.index)[""] if session.volume.fs_type == "ntfs" and \
+            files.ntfs_shared(row) == files.SHARED else None
         return "; ".join(filter(None, [said, *(f"{what} {who}" for what, who in cli._shared_said(
             {"shared_with": other}))])) or None
 

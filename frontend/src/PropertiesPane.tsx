@@ -399,7 +399,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
           name="Contents"
           prose
           value={`${entry.ntfs_recovery.in_use_now} of ${entry.ntfs_recovery.clusters} clusters in use again`}
-          warn={entry.ntfs_recovery.in_use_now > 0 || entry.clusters_shared_with?.[""] ? `Deleted: ${entry.ntfs_recovery.contents}` : undefined}
+          warn={!entry.ntfs_recovery.contents.startsWith("free now:") ? `Deleted: ${entry.ntfs_recovery.contents}` : undefined}
         />
       )}
       {Object.entries(entry.clusters_shared_with ?? {}).map(([stream, path]) => (

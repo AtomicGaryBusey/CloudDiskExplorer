@@ -1488,6 +1488,11 @@ class App:
                 raise
         except Exception:
             pass  # details only
+        if fs_type == "ntfs" and row["deleted"]:
+            with state.index_lock:
+                shared = files.ntfs_shared_with(row, state.require_index())
+            if shared:
+                result["clusters_shared_with"] = shared     # by stream, "" the file's own contents
         result["valid_data_length"] = None
         result["dedup"] = None
         if row["kind"] == "file" and row["ref"] is not None and row["size"] and \
@@ -1519,7 +1524,7 @@ class App:
                         if row["deleted"]:
                             # whether its clusters are its own still (the MCP server's round r1218)
                             result["ntfs_recovery"] = files.ntfs_clusters_in_use(
-                                volume.fs, record, "" in files.ntfs_shared_with(row))
+                                volume.fs, record, files.ntfs_shared(row))
             except ApiError as exc:
                 if exc.code == "source_waiting":   # never an answer with its details silently missing
                     raise
