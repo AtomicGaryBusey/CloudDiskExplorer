@@ -7286,6 +7286,9 @@ deletion leaves no copy, and nothing on the volume shows it: on 572 random ext3 
 in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
 file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were. Where it shows them as
 metadata only since, `recovery` says `free now, but used again later in the journal (as metadata: ...)`.
+Where deleted inodes still have their lists of blocks (ext2 as older Linux wrote it), the blocks are also compared with those that other
+deleted files name, themselves or through a list of blocks (an indirect block) that is free now. Where a file's own list of
+blocks is in use again, or another deleted file names it, `recovery` begins `not known to be the file's blocks`, and no hash is given.
 A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
 file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
 soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and

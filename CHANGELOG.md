@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted files that share blocks through a list of blocks, on ext2 (2026-12-25)
+
+- **Fixed, can affect results:** `ext-deleted` compared only the blocks that a deleted inode names itself (the first 12) with those of other
+  deleted files. A file whose blocks a larger file had later was called recoverable, with a hash. The blocks named through indirect
+  blocks and extent tree nodes are compared now too, where such a list is free and names blocks of the volume only.
+- **Fixed, can affect results:** a deleted file whose own list of blocks is in use again, or is named by another deleted file, got a hash of
+  whatever that list gives now. It has none, and `recovery` begins `not known to be the file's blocks`.
+
 ### The checksums of Btrfs files' contents (2026-12-25)
 
 - **Fixed, can affect results:** a sector of a Btrfs file that was damaged, or changed outside the file system, was given with nothing

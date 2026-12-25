@@ -460,6 +460,37 @@ def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_a_block_of_
         assert bool(row["sha256"]) == (not live), row["recovery"]
 
 
+def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_its_indirect_block(tmp_path, capsys):
+    data, first, _, free = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    fs = _fs(data)
+    bs, layout = fs.block_size, extdeleted.Layout(fs)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (first - 1) * fs.sb.s_inode_size
+    spare = [b for b in range(free + 8, layout.block_count) if layout.block_in_use(b) is False][:10]
+    live = fs.get("/etc/passwd").dataruns()[0][0]
+    struct.pack_into("<15I", data, slot + 0x28, *range(free, free + 3), *spare[:9], live, 0, 0)
+    struct.pack_into("<I", data, slot + 0x04, 13 * bs)
+    data[live * bs:(live + 1) * bs] = struct.pack("<I", spare[9]).ljust(bs, b"\0")
+    for blocks in (12, 0):          # and where none of the blocks that the list gives is in use
+        row = _by_cli(_with_block_and_inode_in_use(bytearray(data), first, 0, blocks), first, tmp_path, capsys)
+        assert row["data_runs"] and row["sha256"] is None
+        assert "; not hashed: the file was deleted while open" in row["recovery"]
+
+
+def test_a_file_deleted_while_open_has_no_hash_where_another_deleted_inode_names_its_indirect_block(tmp_path, capsys):
+    """The commit security review: with all its blocks in use, what was said of the list did not count."""
+    data, first, _, free = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    fs = _fs(data)
+    bs, layout = fs.block_size, extdeleted.Layout(fs)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (first - 1) * fs.sb.s_inode_size
+    spare = [b for b in range(free + 8, layout.block_count) if layout.block_in_use(b) is False][:10]
+    for where in (spare[9], free + 3):              # its own, and the second's first
+        struct.pack_into("<15I", data, slot + 0x28, *range(free, free + 3), *spare[:9], where, 0, 0)
+        struct.pack_into("<I", data, slot + 0x04, 13 * bs)
+        data[where * bs:(where + 1) * bs] = struct.pack("<I", spare[0]).ljust(bs, b"\0")
+        row = _by_cli(_with_block_and_inode_in_use(bytearray(data), first, 0, 13), first, tmp_path, capsys)
+        assert row["data_runs"] and bool(row["sha256"]) is (where == spare[9]), row["recovery"]
+
+
 def test_what_of_the_live_entries_the_owner_table_does_not_tell(tmp_path, monkeypatch):
     """A folder whose blocks cannot be read counts, and one the index could not list; a deleted file does not."""
     from cdexp import owner
@@ -578,6 +609,268 @@ def test_two_deleted_in_one_second_name_the_same_blocks():
     for number, other in ((first, second), (second, first)):
         assert f"; 2 of its blocks are named by another deleted inode too ({other}), and nothing here tells which file " \
                "had them last" in rows[number]
+
+
+def _second_with_a_list(second_deleted, list_at=None, last=None, write=False, change=None):
+    """The first deleted file has 3 blocks. The second names 12 of its own, and one more, the first's third (or `last`),
+    through a list of blocks at a free block (or `list_at`(layout, free))."""
+    data, first, second, free = _two_deleted_with_their_blocks(second_deleted, second_from=3)
+    fs = _fs(data)
+    bs, layout = fs.block_size, extdeleted.Layout(fs)
+    spare = [b for b in range(free + 8, layout.block_count) if layout.block_in_use(b) is False][:13]
+    where = list_at(layout, free) if list_at else spare[12]
+    slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (second - 1) * fs.sb.s_inode_size
+    struct.pack_into("<15I", data, slot + 0x28, *spare[:12], where, 0, 0)
+    struct.pack_into("<I", data, slot + 0x04, 13 * bs)
+    if write or not list_at:
+        data[where * bs:(where + 1) * bs] = struct.pack("<I", last or free + 2).ljust(bs, b"\0")
+    if change:
+        change(data, fs, second, where)
+    rows, result = _run(data, "ext-deleted")
+    rows = {r["inode"]: r for r in rows}
+    return rows[first], rows[second], result.notes, (first, second, where)
+
+
+def test_a_block_that_another_deleted_file_names_through_a_list_of_blocks():
+    """Only what an inode names itself was compared, so the first was called recoverable, with a hash of the second's."""
+    one, two, notes, (_, second, _) = _second_with_a_list(DTIME + 60)
+    assert one["recovery"].startswith("overwritten: 1 of 3 blocks held other data since, though none is in use now "
+                                      f"(inode {second}'s, which was deleted later, ")
+    assert "still names them through a list of blocks)" in one["recovery"] and one["sha256"] is None
+    assert two["recovery"].startswith("recoverable: its inode still gives its blocks") and two["sha256"]
+    assert not any("lists of blocks" in n for n in notes)
+    # the second was deleted first: it had the block before
+    one, two, *_ = _second_with_a_list(DTIME - 60)
+    assert one["recovery"].startswith("recoverable") and one["sha256"]
+    assert two["recovery"].startswith("overwritten: 1 of 13") and two["sha256"] is None
+
+
+def test_a_list_of_blocks_of_a_deleted_file_with_no_size():
+    """The commit security review: its size can have been cleared, and its list be there still."""
+    def no_size(data, fs, second, _):
+        struct.pack_into("<I", data, fs._read_group_desc(0).bg_inode_table_lo * fs.block_size
+                         + (second - 1) * fs.sb.s_inode_size + 0x04, 0)
+    one, *_ = _second_with_a_list(DTIME + 60, change=no_size)
+    assert one["recovery"].startswith("overwritten: 1 of 3 blocks") and one["sha256"] is None
+
+
+def test_a_list_of_blocks_that_is_another_files_by_now():
+    """Its numbers can be anyone's: they are no word on the first file, and the second's own blocks are not known."""
+    def in_use(layout, _):
+        return next(b for b in range(1, layout.block_count) if layout.block_in_use(b))
+    one, two, notes, (_, _, where) = _second_with_a_list(DTIME + 60, in_use)
+    assert one["recovery"].startswith("recoverable") and one["sha256"]
+    assert two["recovery"].startswith("not known to be the file's blocks: its list of blocks can be another file's by now "
+                                      f"(block {where} of it is in use now); ") and two["sha256"] is None
+    assert any(n.startswith("1 deleted inodes' lists of blocks were not followed to their end") for n in notes)
+    # the same where what is there now would do for a list
+    one, two, notes, _ = _second_with_a_list(
+        DTIME + 60, lambda layout, _: layout.fs.get("/etc/passwd").dataruns()[0][0], write=True)
+    assert one["sha256"] and two["sha256"] is None and any("lists of blocks were not followed" in n for n in notes)
+    # free now, but a file deleted later had it for its data
+    _, two, notes, (first, _, where) = _second_with_a_list(DTIME - 60, lambda _, free: free + 1, write=True)
+    assert f"(block {where} of it is named by another deleted inode too ({first}))" in two["recovery"]
+    assert two["sha256"] is None and any("lists of blocks were not followed" in n for n in notes)
+
+
+@pytest.mark.parametrize("how", ["another file's data", "written again"])
+def test_a_list_of_blocks_that_the_journal_shows_used_again(how):
+    """The commit security review: only the bitmap and the deleted inodes were asked, and the file that had the block for
+    its data has no list of its own any more."""
+    def later(data, fs, second, where):
+        bs, size = fs.block_size, fs.sb.s_inode_size
+        table = fs._read_group_desc(0).bg_inode_table_lo * bs
+        logged, copy = where, bytearray(b"dir!" * (bs // 4))
+        if how != "written again":
+            third = next(n for n in range(second + 1, fs.sb.s_inodes_per_group)
+                         if not any(data[table + (n - 1) * size:table + n * size]))
+            slot = table + (third - 1) * size
+            logged = slot // bs
+            copy = bytearray(data[logged * bs:(logged + 1) * bs])
+            raw = bytearray(data[table + (second - 1) * size:table + second * size])
+            struct.pack_into("<I", raw, 0x04, bs)
+            struct.pack_into("<I", raw, 0x14, 0)
+            struct.pack_into("<H", raw, 0x1A, 1)
+            struct.pack_into("<15I", raw, 0x28, where, *[0] * 14)
+            copy[slot % bs:slot % bs + size] = raw
+        _put_journal(data, fs, {1: _descriptor(5, [logged], bs), 2: bytes(copy), 3: _commit(5, bs, DTIME + 3600)}, sequence=6)
+    one, two, notes, (_, _, where) = _second_with_a_list(DTIME + 60, change=later)
+    assert one["recovery"].startswith("recoverable") and one["sha256"]
+    assert two["sha256"] is None and two["recovery"].startswith("not known to be the file's blocks: ")
+    assert f"block {where} of it " + ("was written again" if how == "written again" else "held another file's data since") \
+        in two["recovery"]
+    assert any("lists of blocks were not followed" in n for n in notes)
+
+
+def test_a_block_that_was_another_deleted_files_list():
+    one, two, *_ = _second_with_a_list(DTIME + 60, lambda _, free: free + 1)
+    assert one["recovery"].startswith("overwritten: 1 of 3 blocks") and one["sha256"] is None
+
+
+def test_a_list_with_a_number_outside_the_volume_is_no_list():
+    one, _, notes, _ = _second_with_a_list(DTIME + 60, last=0xFFFFFFF0)
+    assert one["sha256"] and any("lists of blocks were not followed" in n for n in notes)
+
+
+@pytest.mark.parametrize("case", ["followed", "in use", "no header", "unread"])
+def test_an_extent_trees_node_of_a_deleted_file(case, monkeypatch):
+    """The commit security review: what was not followed was said of indirect blocks only."""
+    data, first, second, free = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    fs = _fs(data)
+    bs, layout = fs.block_size, extdeleted.Layout(fs)
+    node = fs.get("/etc/passwd").dataruns()[0][0] if case == "in use" else free + 6
+    slot = fs._read_group_desc(0).bg_inode_table_lo * bs + (second - 1) * fs.sb.s_inode_size
+    flags, = struct.unpack_from("<I", data, slot + 0x20)
+    struct.pack_into("<I", data, slot + 0x20, flags | extdeleted.EXTENTS_FL)
+    data[slot + 0x28:slot + 0x64] = (struct.pack("<HHHHI", 0xF30A, 1, 4, 1, 0) + struct.pack("<IIHH", 0, node, 0, 0)).ljust(60, b"\0")
+    leaf = struct.pack("<HHHHI", 0xF30A, 1, 84, 0, 0) + struct.pack("<IHHI", 0, 3, 0, free)
+    data[node * bs:(node + 1) * bs] = (b"" if case == "no header" else leaf).ljust(bs, b"\0")
+    if case == "unread":
+        monkeypatch.setattr(ops, "MAX_LIST_BYTES", 0)
+    rows, result = _run(data, "ext-deleted")
+    one = next(r for r in rows if r["inode"] == first)
+    assert bool(one["sha256"]) is (case != "followed")
+    assert any("lists of blocks were not followed" in n for n in result.notes) is (case != "followed")
+
+
+@pytest.mark.parametrize("case", ["free", "first's data"])
+def test_a_list_that_a_list_names(case):
+    """The commit security review: only the lists that the inode names were looked up among other deleted files' blocks."""
+    def nested(data, fs, second, where):
+        bs = fs.block_size
+        layout, slot = extdeleted.Layout(fs), fs._read_group_desc(0).bg_inode_table_lo * bs + (second - 1) * fs.sb.s_inode_size
+        first_block = struct.unpack_from("<I", data, slot + 0x28 + 48)[0]
+        free = next(b for b in range(1, layout.block_count) if all(layout.block_in_use(b + i) is False for i in range(8)))
+        inner = free + 1 if case != "free" else next(
+            b for b in range(first_block + 1, layout.block_count) if layout.block_in_use(b) is False)
+        struct.pack_into("<III", data, slot + 0x28 + 48, 0, where, 0)
+        struct.pack_into("<I", data, slot + 0x04, (12 + bs // 4 + 1) * bs)
+        data[where * bs:(where + 1) * bs] = struct.pack("<I", inner).ljust(bs, b"\0")
+        data[inner * bs:(inner + 1) * bs] = struct.pack("<I", free + 2).ljust(bs, b"\0")
+    # the second was deleted first; where the first had the inner list's block after it, what is there is the first's data
+    _, two, notes, _ = _second_with_a_list(DTIME - 60, change=nested)
+    assert any("lists of blocks were not followed" in n for n in notes) is (case != "free")
+    assert two["recovery"].startswith("not known to be") is (case != "free")
+
+
+@pytest.mark.parametrize("first_number, size, listed", [(0x1F30A, 4, True), (0x1F30A, 84, False), (1 << 21, 0, False)])
+def test_what_does_for_a_list_of_blocks(first_number, size, listed):
+    """The commit security review: with an extent node's mark, the numbers were not looked at."""
+    from types import SimpleNamespace
+
+    from cdexp.analyses import linuxfs
+
+    inode = {"kind": "file", "flags": 0, "size": 60000, "mode": 0o100644, "links": 0, "dtime": 5,
+             "i_block": struct.pack("<15I", *[0] * 12, 77, 0, 0)}
+
+    def places(data):
+        layout = SimpleNamespace(block_count=1 << 20, block_size=1024, block_in_use=lambda b: False,
+                                 inode_in_use=lambda n: False, read_block=lambda b: data.ljust(1024, b"\0"))
+        return linuxfs._ext_listed_places(layout, {5: inode}, lambda i: 5, [], lambda *_: None)
+    out, short = places(struct.pack("<II", first_number, size))
+    assert ((first_number, first_number + 1, 5, 5, True) in out) is listed and short == (not listed)
+    # a deleted file that names the list's block, at a time that is not known, may have had it last
+    layout = SimpleNamespace(block_count=1 << 20, block_size=1024, block_in_use=lambda b: False, inode_in_use=lambda n: False,
+                             read_block=lambda b: struct.pack("<I", 99).ljust(1024, b"\0"))
+    for gone, followed in ((None, False), (6, False), (4, True)):
+        out, _ = linuxfs._ext_listed_places(layout, {5: inode}, lambda i: 5, [(70, 80, 9, gone, False)], lambda *_: None)
+        assert ((99, 100, 5, 5, True) in out) is followed
+    out, short = places(struct.pack("<III", first_number, size, 0xFFFFFFF0))       # and a number outside the volume
+    assert len(out) == 1 and short == 1
+
+
+def test_lists_that_are_followed_in_part_are_said(monkeypatch):
+    """The commit security review: past the most extents or blocks of one file, the rest was left out with nothing said."""
+    from types import SimpleNamespace
+
+    from cdexp.analyses import linuxfs
+
+    apart = struct.pack("<256I", *range(100, 612, 2))
+    layout = SimpleNamespace(block_count=1 << 20, block_size=1024, block_in_use=lambda b: False, inode_in_use=lambda n: False,
+                             read_block=lambda b: apart)
+    inode = {"kind": "file", "flags": 0, "size": 600000, "mode": 0o100644, "links": 0, "dtime": 5,
+             "i_block": struct.pack("<15I", *[0] * 12, 77, 0, 0)}
+
+    def short():
+        return linuxfs._ext_listed_places(layout, {5: inode}, lambda i: 5, [], lambda *_: None)[1]
+    assert short() == 0
+    monkeypatch.setattr(extdeleted, "MAX_EXTENTS", 100)
+    assert short() == 1
+    monkeypatch.undo()
+    monkeypatch.setattr(extdeleted, "MAX_MAPPED_BLOCKS", 100)
+    assert short() == 1
+    # used up at the very end of one list, with another to come
+    monkeypatch.setattr(extdeleted, "MAX_MAPPED_BLOCKS", 256)
+    assert short() == 0
+    inode["i_block"] = struct.pack("<15I", *[0] * 12, 77, 78, 0)
+    assert short() == 1
+    monkeypatch.undo()
+    # an extent of a tree's leaf that ends outside the volume
+    tree = {**inode, "flags": extdeleted.EXTENTS_FL,
+            "i_block": (struct.pack("<HHHHI", 0xF30A, 1, 4, 1, 0) + struct.pack("<IIHH", 0, 77, 0, 0)).ljust(60, b"\0")}
+    apart = (struct.pack("<HHHHI", 0xF30A, 1, 84, 0, 0) + struct.pack("<IHHI", 0, 8, 0, (1 << 20) - 4)).ljust(1024, b"\0")
+    assert linuxfs._ext_listed_places(layout, {5: tree}, lambda i: 5, [], lambda *_: None)[1] == 1
+
+
+def test_lists_that_are_not_followed_are_bounded_too(monkeypatch):
+    """The commit security review: only those that were read were counted, and their look-ups used up what the rows need."""
+    from types import SimpleNamespace
+
+    from cdexp.analyses import linuxfs
+
+    inode = {"kind": "file", "flags": 0, "size": 60000, "mode": 0o100644, "links": 0, "dtime": 5}
+    found = {n: {**inode, "i_block": struct.pack("<15I", *[0] * 12, 77, 0, 0)} for n in range(1, 500)}
+    layout = SimpleNamespace(block_count=1 << 20, block_size=1024, block_in_use=lambda b: False, inode_in_use=lambda n: False)
+    asked = []
+    monkeypatch.setattr(ops, "MAX_LIST_BYTES", 6400)
+    _, short = linuxfs._ext_listed_places(layout, found, lambda i: 5, [], lambda *a: asked.append(a) or "used again")
+    assert len(asked) < 100 and short == len(found)
+    monkeypatch.undo()
+    seen = []
+    real = linuxfs._ext_listed_places
+
+    def spent(*args):           # a budget of its own: with it used up, the rows are looked at as before
+        reused = args[-1]
+        cells = {c: v.cell_contents for c, v in zip(reused.__code__.co_freevars, reused.__closure__)}
+        budget = dict(zip(cells["list_reused"].__code__.co_freevars, cells["list_reused"].__closure__))["budget"].cell_contents
+        budget["lists"] = 0
+        seen.append(budget)
+        return real(*args)
+    monkeypatch.setattr(linuxfs, "_ext_listed_places", spent)
+    one, *_ = _second_with_a_list(DTIME + 60)
+    assert seen and one["sha256"] and one["recovery"].startswith("recoverable")
+
+
+def test_the_last_file_to_name_a_lists_block_is_found_in_one_pass():
+    """The commit security review: each inode's blocks were gone through anew, however many name the same."""
+    from types import SimpleNamespace
+
+    from cdexp.analyses import linuxfs
+
+    count = 4000
+    inode = {"kind": "file", "flags": 0, "size": 60000, "mode": 0o100644, "links": 0, "dtime": 5}
+    found = {n: {**inode, "i_block": struct.pack("<15I", *[0] * 12, 10_000 + n, 0, 0)} for n in range(count)}
+    layout = SimpleNamespace(block_count=1 << 20, block_size=1024, block_in_use=lambda b: True, inode_in_use=lambda n: False)
+    comparisons = []
+
+    class Block(int):
+        def __le__(self, other):
+            comparisons.append(1)
+            return int(self) <= int(other)
+
+        def __gt__(self, other):
+            comparisons.append(1)
+            assert len(comparisons) < 10 * count
+            return int(self) > int(other)
+    spans = [(Block(10_000), Block(10_000 + count), n, n + 1, False) for n in range(count)]
+    out, short = linuxfs._ext_listed_places(layout, found, lambda i: 5, spans, lambda *_: None)
+    assert len(out) == short == count and len(comparisons) < 10 * count
+
+
+def test_the_lists_that_are_read_are_bounded(monkeypatch):
+    monkeypatch.setattr(ops, "MAX_LIST_BYTES", 0)
+    one, _, notes, _ = _second_with_a_list(DTIME + 60)
+    assert one["sha256"] and any("lists of blocks were not followed" in n for n in notes)
 
 
 def test_the_ranges_of_deleted_inodes_are_bounded(monkeypatch):

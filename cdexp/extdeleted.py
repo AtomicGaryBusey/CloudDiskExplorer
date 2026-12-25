@@ -290,9 +290,16 @@ def _block_map(inode, read_block, notes) -> list:
     block_size = getattr(getattr(read_block, "__self__", None), "block_size", None)
     per = [block_size // 4 if block_size else None]
     at = [12]
+    before = len(notes)
+
+    def spent():
+        """Whether nothing more is followed, which is said where nothing else was."""
+        if budget[0] <= 0 and len(notes) == before:
+            notes.append(f"more than {MAX_MAPPED_BLOCKS} blocks in its lists: the rest are not followed")
+        return budget[0] <= 0
 
     def follow(block, level):
-        if budget[0] <= 0:
+        if spent():
             return
         if not block:
             if per[0] is None:      # the block size is not known yet: nothing after this can be placed
@@ -314,7 +321,7 @@ def _block_map(inode, read_block, notes) -> list:
             budget[0] = 0
             return
         for (n,) in struct.iter_unpack("<I", data[:len(data) - len(data) % 4]):
-            if budget[0] <= 0:
+            if spent():
                 return
             if level == 1:
                 if n:
@@ -341,6 +348,9 @@ def _block_map(inode, read_block, notes) -> list:
             runs[-1] = (runs[-1][0], runs[-1][1], runs[-1][2] + 1, False)
         elif len(runs) < MAX_EXTENTS:
             runs.append((logical, block, 1, False))
+        else:
+            notes.append(f"more than {MAX_EXTENTS} extents: the rest are not followed")
+            break
     return runs
 
 
