@@ -2907,6 +2907,7 @@ class Handler(BaseHTTPRequestHandler):
         self._cut_sent = False              # _stream sent all there is of a file that is cut short, not the file
         self._not_whole = ""                # why what is sent is not the whole file it is of, for the record's line
         self._damage_passed = ""            # and what damage it was read past, where only reading it tells
+        self._at_the_end = None             # called once all is sent, or no more will be, before that line is made
         self._sent = None                   # what _stream sent: its sha256, size and whether it ended
         self._start = self._job = None      # this request's "gui started" line, and the job it started
         self._parts = parts
@@ -3367,7 +3368,7 @@ class Handler(BaseHTTPRequestHandler):
                 told["X-Cdexp-Never-Read"] = quote(neverread.NOT_KNOWN, safe=" (),:'")
                 chunks = self._told_at_the_end(chunks, look)
             if volume.fs_type == "btrfs":       # what the header above says is of what was read ahead
-                chunks = self._damage_at_the_end(chunks, volume, entry)
+                self._at_the_end = lambda: self._damage_at_the_end(state, volume, entry)
         if getattr(self, "_view_headers", None) and not stream:
             # what the viewer's first bytes say the file is, where cdexp opens it inside: Open inside is offered by
             # content, not only by a name (a renamed archive or image)
@@ -3382,11 +3383,9 @@ class Handler(BaseHTTPRequestHandler):
                                                   "Cache-Control": "no-store", **told}, first,
                      _read_under(state.fs_lock, chunks))
 
-    def _damage_at_the_end(self, chunks, volume, entry):
-        """The chunks, and then what the record's line says of the damage found while they were read."""
-        try:
-            yield from chunks
-        finally:
+    def _damage_at_the_end(self, state, volume, entry):
+        """What the record's line says of the damage found while a file was read, whether or not all of it was sent."""
+        with state.fs_lock:             # it reads the volume
             self._damage_passed = files.place_damage_said(volume, entry)
 
     def _told_at_the_end(self, chunks, look):
@@ -3545,6 +3544,9 @@ class Handler(BaseHTTPRequestHandler):
         digest, size, complete = bulkhash.sha256(), 0, False
 
         def sent() -> dict:
+            if self._at_the_end is not None:
+                self._at_the_end()
+                self._at_the_end = None
             return {"sha256": digest.hexdigest(), "size": size, "complete": complete,
                     **({"not_whole": self._not_whole} if self._not_whole else {}),
                     **({"damage_passed": self._damage_passed} if self._damage_passed else {})}

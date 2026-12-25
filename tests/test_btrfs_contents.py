@@ -164,9 +164,41 @@ def test_a_compressed_extent_that_does_not_decode_says_why():
 def test_the_files_remembered_are_bounded(monkeypatch):
     monkeypatch.setattr(btrfs, "FILES_KEPT", 2)
     fs, entry = _open(_harmed(3))
-    fs._sectors.update({n: btrfs._Sectors() for n in (1001, 1002)})
+    old = {n: btrfs._Sectors() for n in (1001, 1002, 1003)}
+    for sectors in old.values():
+        sectors.unsound.put(4096, True)
+    reader = btrfs._Reader(io.BytesIO())
+    old[1001].readers.add(reader)                       # still being read: what it finds must reach who asks
+    fs._sectors.update(old)
     fs.open(entry).read()
-    assert list(fs._sectors) == [1002, entry.ref] and fs.damage_said(entry.ref)
+    assert list(fs._sectors) == [1001, entry.ref] and fs.damage_said(entry.ref)
+    assert all(WRONG in fs.damage_said(n) for n in old) and fs.damage_said(7) == ""
+    fs._said.full = True                                # more than are kept: not known, never "nothing"
+    assert "no longer known" in fs.damage_said(7) and "no longer known" not in fs.damage_said(entry.ref)
+
+
+def test_a_compressed_extent_longer_than_btrfs_allows_is_not_read():
+    from dissect.btrfs.stream import ExtentStream
+
+    fs, entry = _open(gzip.open(FIXTURES / "btrfs-zlib.img.gz").read())
+    stream = btrfs._open_inode(fs.fs, fs._inodes[entry.ref])
+    assert isinstance(stream, ExtentStream)
+    stream.extents[1] = stream.extents[1]._replace(disk_length=1 << 40)
+    with pytest.raises(BtrfsError, match="more than Btrfs allows"):
+        fs._have_checked(stream, fs._inodes[entry.ref], entry.ref)
+
+
+def test_a_bad_sector_in_an_extent_that_claims_too_much_ends_with_the_chunk():
+    disk = _Bad(_image() * 2)
+    fs, entry = _twice(disk)
+    fs.open(entry)
+    chunk = next(c for c in fs.fs._logical_fh.chunks if len(c.stripes) == 2 and c.type & 1)
+    data, asked = btrfs._CheckedData(fs.fs, btrfs._Sectors()), []
+    disk.bad = (_place(), _place() + 4096)
+    real = data._mended
+    data._mended = lambda at, exc: asked.append(at) or (real(at, exc) if len(asked) < 4 else b"")
+    data._checked(chunk.offset, 1 << 24)
+    assert len(asked) == 4
 
 
 def test_each_kind_of_checksum_has_the_size_the_tree_keeps():
@@ -226,6 +258,35 @@ def test_the_api_says_it_beside_the_bytes_and_in_the_record(server, env):  # noq
 
     row, = casereport._downloads([line for line in lines if line.get("sent")])
     assert row["damage_passed"] == sent["damage_passed"]
+
+
+@pytest.mark.parametrize("leaves", [False, True])
+def test_the_record_has_what_was_found_after_the_headers_went(monkeypatch, leaves):
+    """Asked with the volume's lock held, as it reads the volume; and a client that goes away changes nothing."""
+    from cdexp.gui import server as module
+
+    held = []
+
+    class Lock:
+        def __enter__(self):
+            held.append(True)
+
+        def __exit__(self, *_):
+            held.pop()
+
+    monkeypatch.setattr(files, "place_damage_said", lambda *_: "damaged" if held else "asked without the lock")
+    handler = module.Handler.__new__(module.Handler)
+    vars(handler).update(request_version="HTTP/1.0", command="GET", path="/", _not_whole="", _damage_passed="",
+                         _cut_sent=False, _sent=None, wfile=SimpleNamespace(write=lambda _: None))
+    handler._headers = handler._record_reply = lambda *_: None
+    if leaves:
+        def gone(_):
+            raise BrokenPipeError
+        handler.wfile.write = gone
+    state = SimpleNamespace(fs_lock=Lock())
+    handler._at_the_end = lambda: handler._damage_at_the_end(state, None, None)
+    handler._stream("x", {}, b"first", iter([b"rest"]))
+    assert handler._sent["damage_passed"] == "damaged" and handler._sent["complete"] is not leaves
 
 
 def test_a_second_copy_that_is_wrong_too_is_not_called_sound():

@@ -22,6 +22,7 @@ import hashlib
 import io
 import lzma
 import struct
+import weakref
 import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -150,7 +151,9 @@ MAX_LEVEL = 7                       # BTRFS_MAX_LEVEL - 1: the highest level a t
 MAX_BLOCKS_KEPT = 1 << 16           # damaged tree blocks told apart, for their number
 MAX_BLOCKS_SHOWN = 3
 MAX_SECTORS_KEPT = 1 << 14          # damaged sectors of one file told apart, for their number
-FILES_KEPT = 32                     # files read last whose damaged sectors are remembered: they are asked for at once
+FILES_KEPT = 32                     # files read last whose damaged sectors are kept; of others, only the words
+FILES_SAID = 100_000                # and those of so many
+MAX_COMPRESSED = 128 * 1024         # BTRFS_MAX_COMPRESSED: of an extent, on the disk
 CSUM_TREE = 7                       # BTRFS_CSUM_TREE_OBJECTID
 CSUM_OBJECT, CSUM_KEY = (1 << 64) - 10, 128     # BTRFS_EXTENT_CSUM_OBJECTID, BTRFS_EXTENT_CSUM_KEY
 SECTOR_SIZES = (2048, 4096, 8192, 16384, 32768, 65536)      # that Linux takes
@@ -262,6 +265,7 @@ class _Sectors:
         self.mended = Table(MAX_SECTORS_KEPT)       # read from another copy
         self.unsound = Table(MAX_SECTORS_KEPT)      # wrong in every copy there is
         self.unchecked = Table(MAX_SECTORS_KEPT)    # no checksum found, though the file should have them
+        self.readers = weakref.WeakSet()            # that are open: what they find is still to come
 
     def said(self) -> str:
         out = []
@@ -308,7 +312,12 @@ class _CheckedData:
         except OSError as exc:          # a bad sector; a source that does not answer says nothing of the file
             if unanswered(exc) is not None or not any(self._others(at) for at in (start, start + length - self.sector)):
                 raise
-            data = b"".join(self._mended(at, exc) for at in range(start, start + length, self.sector))
+            pieces = []
+            for at in range(start, start + length, self.sector):
+                pieces.append(self._mended(at, exc))
+                if len(pieces[-1]) < self.sector:       # the end of what there is, however long the extent says it is
+                    break
+            data = b"".join(pieces)
         out = None
         for at, want in self._wanted(start, len(data) - len(data) % self.sector):
             place = at - start
@@ -752,6 +761,7 @@ class BtrfsFS:
         self._inodes: dict[int, INode] = {0: root}
         self._entries: list[Entry] | None = None
         self._sectors: dict[int, _Sectors] = {}     # of the files read last, for what is said beside them
+        self._said = Table(FILES_SAID)              # of earlier ones, what there was to say
 
     def _check_superblock(self):
         kind = self.fs.sb.csum_type
@@ -780,7 +790,13 @@ class BtrfsFS:
         """What to say beside a file's contents where a tree block with no sound copy led to them, and where sectors
         read of them so far fail their checksum, or \"\"."""
         sectors = self._sectors.get(ref)
-        return "; ".join(filter(None, (self._led_by_damage(ref), sectors.said() if sectors is not None else "")))
+        found = sectors.said() if sectors is not None else ""
+        if not found:
+            found = self._said.get(ref, "")
+        if not found and sectors is None and self._said.full:
+            found = (f"sectors of more than {self._said.limit} files fail their checksum: whether this file has any is no "
+                     "longer known; read it again")
+        return "; ".join(filter(None, (self._led_by_damage(ref), found)))
 
     def _led_by_damage(self, ref: int) -> str:
         from dissect.btrfs.c_btrfs import c_btrfs
@@ -1136,20 +1152,33 @@ class BtrfsFS:
         except _READ_ERRORS as exc:
             raise BtrfsError(_damage(exc)) from exc
         entry.runs = self._runs(stream)
-        return _Reader(stream, self._have_checked(stream, inode, entry.ref))
+        sectors = self._have_checked(stream, inode, entry.ref)
+        reader = _Reader(stream, sectors)
+        if sectors is not None:
+            sectors.readers.add(reader)
+        return reader
 
     def _have_checked(self, stream, inode, ref: int) -> _Sectors | None:
         """Have a file's extents read through the checksum tree, unless it was written without checksums."""
         from dissect.btrfs.stream import ExtentStream
 
         held = stream._rest if isinstance(stream, _InlineHead) else stream
+        if not isinstance(held, ExtentStream):
+            return None
+        for extent in held.extents:             # read whole before it is decoded: a made-up length took all of the volume
+            if extent.compression and extent.disk_length > MAX_COMPRESSED + self.fs.sector_size:
+                raise BtrfsError(f"a compressed extent of {extent.disk_length} bytes, more than Btrfs allows "
+                                 f"({MAX_COMPRESSED})")
         sb = getattr(self.fs, "sb", None)
-        if not isinstance(held, ExtentStream) or sb is None or sb.csum_type not in CSUM_SIZES or \
+        if sb is None or sb.csum_type not in CSUM_SIZES or \
                 self.fs.sector_size not in SECTOR_SIZES or inode.inode.flags & NODATASUM:
             return None
         sectors = self._sectors.pop(ref, None) or _Sectors()
-        while len(self._sectors) >= FILES_KEPT:
-            self._sectors.pop(next(iter(self._sectors)))
+        for old in [ref for ref, kept in self._sectors.items() if not len(kept.readers)]:
+            if len(self._sectors) < FILES_KEPT:
+                break
+            if said := self._sectors.pop(old).said():
+                self._said.put(old, said)
         self._sectors[ref] = sectors
         held._fh = _CheckedData(self.fs, sectors)
         return sectors
