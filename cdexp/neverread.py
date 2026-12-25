@@ -162,7 +162,7 @@ class Look:
         self._room: dict[int, int] = {}
         self._lock = threading.Lock()
         self._volume = volume
-        self.top, self.caches = self, {}    # its own of each _Apart
+        self.caches: dict = {}              # its own of each _Apart
         if found is not None:
             self.gap = _placed_gap(recorded(disk), found, start, length)
 
@@ -188,6 +188,10 @@ class Look:
             return self._watching(read)
         finally:
             self._told()
+
+    @property
+    def top(self):
+        return self
 
     def _watching(self, read):
         """In this thread, and those it hands reads to (account.handed): what another reads meanwhile is not this
@@ -277,19 +281,22 @@ class _MadeFrom:
 class making:
     """`with making(reader, key):` around the reads that make what `reader` keeps under `key`."""
 
-    __slots__ = ("reader", "key", "asker", "top", "caches", "token")
+    __slots__ = ("reader", "key", "asker", "caches", "token")
 
     def __init__(self, reader, key):
         self.reader, self.key = reader, key
 
     def __enter__(self):
         self.asker = _reading.get()
-        self.top = self if self.asker is None else self.asker.top
         self.caches: dict = {}
         self.token = _reading.set(self)
 
     def __exit__(self, *_):
         _reading.reset(self.token)
+
+    @property
+    def top(self):      # (not kept: an object that holds itself would hold the reader, and its open file, past its use)
+        return self if self.asker is None else self.asker.top
 
     def asked(self, disk, offset: int, length: int) -> None:
         # before it is kept, so whoever finds it there finds this too

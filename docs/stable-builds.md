@@ -164,6 +164,10 @@ said, and never taken for "there is none". 53 commits after `stable-20261224b`. 
 - `check-volume` on FAT and exFAT ends at the first FAT, folder or bitmap that cannot be read*.
 - `stat`, `hashset`, a bookmark's hash and the GUI's details do not say that a file was read through the second FAT*.
 - An index build whose source goes away replaces a whole earlier index by a shorter one*.
+- **Can affect results:** `clock-changes` lists the sessions by their boots' times, so where a clock was wrong a session can have another's
+  end. `--check-time` goes by the log's order, and is right where the two differ*.
+- **Can affect results:** nothing says that a file lies on sectors the image's acquisition could not read, and it is hashed like any other*.
+- **Can affect results:** a deleted NTFS file does not say that another deleted file names its clusters*.
 - A cancelled job whose source does not answer can take minutes to end.
 - For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
 
@@ -174,13 +178,13 @@ Commit `c7f5d05ec665f2c255e6ff49adcbd43472cb4f47`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 7,918 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 896 of 896 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | about 1 hour |
 | Windows 11 x64, Azure VM (a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 7,961 passed, 0 failed, 0 errors, 117 skipped (one more: a file over 4 GiB, only when asked for), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261224b`'s | 896 of 896 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 110 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run`, at `84c9ce86`, two commits earlier | 7,964 passed, 0 failed. At this commit, the three files that the two commits touch: 128 passed, 0 failed, 2 skipped | passed | passed | passed | |
-| Windows 11 ARM64 | 2 | (running) | | | | | |
+| Windows 11 ARM64 (uv's Python 3.13.18) | 2 | `tools/ci.py run` | 7,964 passed, 0 failed, 0 errors, 106 skipped, 0 ResourceWarnings | 15 reports, the same as at `84c9ce86` | 896 of 896 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | 131 min |
 
 Not verified: the whole run on Linux ARM64 was two commits earlier, as the table says. The cloud commands were not run against live accounts
 for this build.
 
 The MCP server's build for it is `c0a401af` (`mcp-stable-20261224c`, tag object `51b9837d`), whose suite passed against it on macOS (10,345 passed, 75 skipped, 0 failed), Windows x64
-(10,323 passed, 97 skipped, 0 failed) and Linux ARM64 (10,337 passed, 83 skipped, 0 failed).
+(10,323 passed, 97 skipped, 0 failed), Linux ARM64 (10,337 passed, 83 skipped, 0 failed) and Windows ARM64 (10,352 passed, 68 skipped, 0 failed).
 
 Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
 
@@ -188,6 +192,9 @@ Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok): bo
 `pcap` and `persistence` give as many rows in CSV as in JSON there.
 
 Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
+builds, clean, and an export check's file had its known SHA-256.
+
+Deployed the same day with its pair on Windows ARM64 (the RTX laptop: `doctor` 21 ok, 2 missing): both tags verified, the server reports both
 builds, clean, and an export check's file had its known SHA-256.
 
 ### stable-20261224b: 2108a855 (named 2026-12-24, tag object `c9a112df`)
