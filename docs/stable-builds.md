@@ -197,8 +197,10 @@ a changed first copy, a changed second copy and both changed were each read and 
 Not verified: the cloud commands were not run against live accounts for this build. The six cases of `mft-search` on a volume that `mkntfs`
 formatted again were skipped on macOS and Windows, which have no `mkntfs`.
 
-The MCP server's build for it is `e2b04265`, whose suite passed against it on macOS (10,721 passed, 75 skipped, 0 failed) and Windows x64
-(10,699 passed, 97 skipped, 0 failed).
+The MCP server's build for it is `e2b04265` (`mcp-stable-20261225b`, tag object `debfc204`), whose suite passed against it on macOS (10,721 passed,
+75 skipped, 0 failed) and Windows x64 (10,699 passed, 97 skipped, 0 failed).
+
+Deployed on macOS (2026-12-25): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both builds, clean.
 
 ### stable-20261225: de977f96 (named 2026-12-25, tag object `17321780`)
 
