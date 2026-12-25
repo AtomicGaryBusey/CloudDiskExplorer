@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from cdexp import blob
+from cdexp import blob, crterror
 
 
 def test_an_error_with_no_windows_number_is_left_as_it_was():
@@ -44,7 +44,7 @@ def test_a_number_left_by_an_earlier_call_is_not_this_errors(monkeypatch, sets, 
     """An absent file opened earlier left 2 in the C runtime; the read fails with an error that did not come through it,
     or through it, with its own number."""
     kept, given = [2], []
-    monkeypatch.setattr(blob, "_doserrno", lambda: lambda: kept)
+    monkeypatch.setattr(crterror, "_doserrno", lambda: lambda: kept)
     monkeypatch.setattr(blob, "_with_windows_error", lambda exc, code: given.append(code) or exc)
 
     def read(size):

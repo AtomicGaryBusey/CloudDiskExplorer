@@ -12,21 +12,26 @@ import errno
 import sys
 import time
 
+from . import crterror
+
 LOCK_AT = (1 << 31) - 1     # Windows: a byte no reader reads (a byte-range lock there stops reads of the bytes it covers)
+LOCK_VIOLATION = 33         # Windows: ERROR_LOCK_VIOLATION, another handle has the byte
 
 
 def try_hold(fh) -> bool:
     """Take the lock on the open file `fh` if nobody holds it: True when taken (and held until released, or until
     this process ends), False when another holder has it. Never waits. Any other error is raised: a file system or share
-    without such locks is not one where another process holds it, which a caller would wait for without end."""
+    without such locks is not one where another process holds it, which a caller would wait for without end. On Windows a
+    lock that is held and one that is refused (access denied, 5) are both EACCES: the Windows number tells them apart."""
     if sys.platform == "win32":
         import msvcrt
 
         fh.seek(LOCK_AT)
+        number = crterror.cleared()
         try:
             msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as exc:
-            if exc.errno in (errno.EACCES, errno.EDEADLK):      # _locking's "already locked", and its "after 10 tries"
+            if number() in (LOCK_VIOLATION, 0) and exc.errno == errno.EACCES:       # 0: there is no number to ask
                 return False
             raise
         return True

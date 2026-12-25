@@ -41,7 +41,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import account, proclock, seeking, sparse, unread, winpath
+from . import account, crterror, proclock, seeking, sparse, unread, winpath
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -1562,26 +1562,6 @@ def _told(read):
 RemoteDisk._ask, RemoteDisk._ensure = _told(RemoteDisk._ask), _told(RemoteDisk._ensure)
 
 
-def _doserrno():
-    """Windows: the C runtime's errno function for the Windows error of its last failed call on this thread (None
-    where there is none to ask). Looked up once, before any read, so that asking it after a failure calls nothing else
-    of the C runtime first."""
-    global _DOSERRNO
-    if _DOSERRNO is False:
-        try:
-            import ctypes
-
-            function = ctypes.CDLL("ucrtbase").__doserrno
-            function.restype = ctypes.POINTER(ctypes.c_ulong)
-            _DOSERRNO = function
-        except (OSError, AttributeError):
-            _DOSERRNO = None
-    return _DOSERRNO
-
-
-_DOSERRNO = False
-
-
 def _with_windows_error(exc: OSError, code) -> OSError:
     """A read error through the C runtime (FileIO, os.read) with the Windows error number it was made from, as
     winerror: the C runtime gives only the errno it maps that to, EACCES for 19-36 (a CRC error and a sector not found
@@ -1595,16 +1575,12 @@ def _with_windows_error(exc: OSError, code) -> OSError:
 
 
 def _numbered(read, *args):
-    """read(*args), its OSError given the Windows number the C runtime keeps, taken from it at once. The number is that of
-    the last call that failed in the C runtime, whenever that was, so it is cleared first: an error made elsewhere has none,
-    and with the 2 of a file not found earlier a source that did not answer was "file not found"."""
-    found = _doserrno()
-    if found is not None:
-        found()[0] = 0
+    """read(*args), its OSError given the Windows number the C runtime keeps for it (crterror)."""
+    number = crterror.cleared()
     try:
         return read(*args)
     except OSError as exc:
-        error = _with_windows_error(exc, found()[0] if found is not None else 0)
+        error = _with_windows_error(exc, number())
     raise error
 
 
@@ -1643,7 +1619,7 @@ class LocalDisk(io.FileIO):
     def __init__(self, path):
         super().__init__(path, "rb")
         if winpath.on_windows():
-            _doserrno()                 # looked up now, not after a failure
+            crterror.cleared()          # looked up now, not after a failure
         self.size = os.path.getsize(path)
         self.opened_version = local_version(path, os.fstat(self.fileno()))
         note_source(self.opened_version)
