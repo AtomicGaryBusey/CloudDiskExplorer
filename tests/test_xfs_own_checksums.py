@@ -72,6 +72,21 @@ def test_a_files_inode(tmp_path, capsys):
     assert f"note: {name}: {said}" in capsys.readouterr().err
 
 
+def test_a_log_that_was_not_given_is_not_said_to_hold_changes(tmp_path):
+    """An index whose source did not give the log is made without its state (it was refused whole), and says no more
+    than that it could not be read."""
+    path = _unpack(tmp_path, "xfs-deleted.img.xz")
+    session = _session(path)
+    ino, at = _place(session, _a_file(session))
+    session.close()
+    _patch(path, at + 40, bytes(8))
+    session = _session(path)
+    said = xfscheck.Own(session.volume, ask_log=False).whole(ino)
+    assert WRONG in said and "The volume's log could not be read: changes in it that are not in place could account" in said
+    assert "log" not in xfscheck.Own(session.volume).whole(ino)
+    session.close()
+
+
 def test_a_folders_block(tmp_path, capsys):
     """One that is still listed is listed in part; one that is not says the checksum beside the reader's words."""
     path = _unpack(tmp_path, "xfs-deleted.img.xz")

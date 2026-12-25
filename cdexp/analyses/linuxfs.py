@@ -32,7 +32,6 @@ HASH_MEANS = ("a SHA-256 here is of what the blocks hold now: one that is a know
               "another file's data or of an earlier state")
 XFS_FREED_ENTRY = "perhaps an earlier file with this number"        # a name whose file is not known (xfs-log, xfs-deleted)
 EXT_SLACK_BASIS = "by the inode number only: a name can be an earlier file's with this number"     # ext-deleted's names_now
-FREE_ANOTHERS = "free now, but used again since: "    # 1 of 1 blocks is an extended attribute's value of inode N
 FREE_USED_AGAIN = "free now, but used again later in the "         # log or journal (as metadata: ...)
 
 
@@ -190,16 +189,17 @@ def run_xfs_deleted(session, opts, log) -> Result:
             if state.startswith("free now"):
                 read = data_reader(info["extents"])
                 try:
+                    if short := X.not_held(fs.fh, geo, info["extents"], span * geo.block_size):
+                        said.append(short)
                     found_type = filetype.identify(read, span * geo.block_size)
                     file_type = found_type["type"] if found_type else None
                     if hashing and span * geo.block_size <= XFS_HASH_MAX:
                         data = read(0, span * geo.block_size)
                         if whose_now := X.named_by_itself(fs.fh, geo, info["extents"], len(data), data):
-                            state, file_type = FREE_ANOTHERS + whose_now, None
-                        else:
-                            digest = hashlib.sha256(data).hexdigest()
-                            if _xfs_only_zeros(data, info["extents"]):
-                                said.append(ONLY_ZEROS)
+                            state = X.claimed(state, whose_now)
+                        digest = hashlib.sha256(data).hexdigest()
+                        if _xfs_only_zeros(data, info["extents"]):
+                            said.append(ONLY_ZEROS)
                 except Exception as exc:
                     notes.append(f"inode {number}: its blocks not read ({failed_because(exc)})")
             counts["named"] += bool(these)
@@ -746,6 +746,7 @@ def run_xfs_log(session, opts, log) -> Result:
     free = False                        # read when first asked for
     hashed: dict = {}
     anothers: dict = {}                 # by the same keys: whose the blocks say they are now
+    missing: dict = {}                  # by the same keys: what lies past the volume's end
     blank: set = set()                  # the keys of `hashed` whose bytes were only zeros
 
     def rows(result):
@@ -839,7 +840,8 @@ def run_xfs_log(session, opts, log) -> Result:
                             try:
                                 data = L.read_extents(fs.fh, geo, extents, found["size"])
                                 anothers[key] = X.named_by_itself(fs.fh, geo, extents, found["size"], data)
-                                hashed[key] = None if anothers[key] else hashlib.sha256(data).hexdigest()
+                                hashed[key] = hashlib.sha256(data).hexdigest()
+                                missing[key] = X.not_held(fs.fh, geo, extents, found["size"])
                                 if _xfs_only_zeros(data, extents):
                                     blank.add(key)
                             except Exception as exc:
@@ -847,12 +849,14 @@ def run_xfs_log(session, opts, log) -> Result:
                                 notes.append(f"inode {ino}: its blocks not read ({failed_because(exc)})")
                         row["sha256"] = hashed[key]
                         if whose_now := anothers.get(key):
-                            row["blocks_state"] = FREE_ANOTHERS + whose_now
-                        elif freed_times.get((ino, found["generation"]), found["modified"]) > found["modified"]:
+                            row["blocks_state"] = X.claimed(row["blocks_state"], whose_now)
+                        if freed_times.get((ino, found["generation"]), found["modified"]) > found["modified"]:
                             row["blocks_state"] += ("; modified again after this copy: "
                                                     f"{_ns_text(freed_times[ino, found['generation']])} in the freed inode")
                         if key in blank:
                             row["blocks_state"] += f"; {ONLY_ZEROS}"
+                        if missing.get(key):
+                            row["blocks_state"] += f"; {missing[key]}"
             elif kind == "directory block":
                 row.update(block=found["daddr"] * L.BB,
                            directory=path_of(found["owner"], generation_at(found["owner"], index, trans.ordinal)

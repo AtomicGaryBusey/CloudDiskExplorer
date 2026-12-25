@@ -7075,12 +7075,13 @@ the inode's free; which of them is not checked), `modified`, `accessed`, `create
 is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
 `export_range`), and `blocks_state`, from the free space B+tree and the log, in `xfs-log`'s words: `free now (they may
 still have been overwritten while free, and the file may have been changed after this copy)` (here the copy is the list of
-extents), `free now, but used again since: 1 of 3 blocks is an extended attribute's value of inode N` (the block's own
-header says it), `free now, but used again later in the log (as metadata: ...)`, `used again
-later in the log (inode N, generation G)` (free now, but another file had them since), `partly free` or `reused`. For
-the first and the third, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
+extents), `free now, but used again later in the log (as metadata: ...)`, `used again
+later in the log (inode N, generation G)` (free now, but another file had them since), `partly free` or `reused`. The first two can end with `by their own headers, 1 of 3 blocks is an extended
+attribute's value of inode N: used again since, or the file's own data made to look so`: that is only what the blocks
+say of themselves. For the first two, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
 of what the blocks hold now, which may not be the file's, unless `--no-hash`. What such a hash
-proves is under [`xfs-log`](#xfs-log). `note` says when the freed inode was modified after the log's last copy of the file.
+proves is under [`xfs-log`](#xfs-log). Where blocks lie past the end of the volume (an image cut short), `note` (in
+`xfs-log`, `blocks_state`) says `not whole` and how many bytes are given as zeros. `note` says when the freed inode was modified after the log's last copy of the file.
 
 `names` comes from the log, where it still has the file's name, and from the entries XFS leaves in block, leaf and node
 directories: a freed entry keeps its name and the low 32 bits of its inode number (the whole number when it is inside a

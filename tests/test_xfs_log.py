@@ -930,10 +930,32 @@ def test_a_block_that_names_its_inode_is_not_the_deleted_files(images, tmp_path,
                 if r["inode"] == row["inode"] and r["generation"] == row["generation"] and r["kind"] == "file" and r["extents"]}
 
     good = _named(kind, uuid, place, 9999)
-    assert states(good) == {(f"free now, but used again since: 1 of {blocks} blocks is {what} of inode 9999", True)}
+    # said, with the hash of what is there: whoever wrote the file could have put such a header in it (the Daybreak
+    # review, 2026-12-25)
+    assert states(good) == {(f"{FREE_NOW}; by their own headers, 1 of {blocks} blocks is {what} of inode 9999: used again "
+                             f"since, or the file's own data made to look so", False)}
     # one of another volume, or copied from elsewhere on this one, is a file's data
     assert states(_named(kind, bytes(16), place, 9999)) == {(FREE_NOW, False)}
     assert states(_named(kind, uuid, place + BLOCK, 9999)) == {(FREE_NOW, False)}
+
+
+def test_blocks_past_the_end_of_the_volume_are_said(images, tmp_path, monkeypatch):
+    """An image cut short: its missing bytes read as zeros, with no word of it (the Daybreak review, 2026-12-25)."""
+    from types import SimpleNamespace
+
+    geo = SimpleNamespace(block_size=512, fsb_to_byte=lambda fsb: fsb * 512)
+    fh = io.BytesIO(bytes(512 * 4 + 100))
+    assert X.not_held(fh, geo, [(0, 1, 3, 0)], 1536) == ""
+    assert X.not_held(fh, geo, [(0, 3, 3, 0)], 1400) == \
+        "not whole: 788 of its 1400 bytes lie past the end of the volume, and are given as zeros"
+    assert X.not_held(fh, geo, [(0, 50, 1, 1), (9, 50, 1, 0)], 1024) == ""      # never written; past the file's end
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    row = next(r for r in rows if r["sha256"] == MANIFEST["/block/gone.txt"][0]["sha256"])
+    assert "whole" not in row["blocks_state"]
+    monkeypatch.setattr(X, "not_held", lambda fh, geo, extents, size: f"not whole: of {size}")
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    assert next(r for r in rows if r["lsn"] == row["lsn"] and r["inode"] == row["inode"] and r["sha256"])[
+        "blocks_state"].endswith(f"; not whole: of {row['size']}")
 
 
 def test_every_block_that_names_its_inode_is_counted():
@@ -979,3 +1001,8 @@ def test_a_file_modified_after_its_last_copy(images, tmp_path, monkeypatch):
     rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
     said = {r["blocks_state"] for r in _copies(rows, gone) if r["sha256"]}
     assert len(said) == 1 and said.pop().startswith(FREE_NOW + "; modified again after this copy: 20")
+    # nor does a header in its first block take the place of that (the commit security review, 2026-12-25)
+    monkeypatch.setattr(X, "named_by_itself", lambda *_: "1 of 1 blocks is a folder's entries of inode 7")
+    rows, _ = _rows(images["clean"], tmp_path, monkeypatch)
+    said, = {r["blocks_state"] for r in _copies(rows, gone) if r["sha256"]}
+    assert said.startswith(FREE_NOW + "; by their own headers, 1 of 1 blocks") and "; modified again after this copy: 20" in said

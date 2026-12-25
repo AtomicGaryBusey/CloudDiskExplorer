@@ -5,6 +5,15 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Deleted XFS files: a block's header no longer takes the hash away (2026-12-25)
+
+- **Security:** `xfs-deleted` and `xfs-log` gave no file type and no hash for a deleted file when one of its blocks began with a header of
+  XFS's own that named another inode, and said the blocks were used again since. Whoever wrote the file could have put those 64 bytes in
+  it. The type and the hash of what is there are always given now, and `blocks_state` says what the headers claim, as a claim.
+- **Fixed:** an XFS index of a remote disk was refused whole when one read of the volume's log got no answer; nothing listed rests on it
+  (in no stable build).
+- **Fixed:** blocks past the end of the volume (an image cut short) were hashed as zeros without a word: the row says `not whole`.
+
 ### A recovered file that is cut short says so (2026-12-25)
 
 - **Fixed:** `udf-history` gave a file whose extents end early, or lie past the end of the disc, as `recorded`, with `runs_complete` true

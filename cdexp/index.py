@@ -1678,7 +1678,13 @@ def _build_xfs(volume: Volume, disk, index: Index, log) -> dict:
             log(f"xfs prefetch stopped early ({exc}); walking directories")
     from . import xfscheck
 
-    return _walk(fs.root, index, log, kind_of=_generic_kind, unix_of=_unix_of, own=answered()(xfscheck.Own)(volume, xfscheck.MAX_BLOCKS))
+    try:
+        own = answered()(xfscheck.Own)(volume, xfscheck.MAX_BLOCKS)
+    except Exception as exc:        # the log's state words what is wrong with an inode: nothing listed rests on it
+        if unanswered(exc) is None:
+            raise
+        own = answered()(xfscheck.Own)(volume, xfscheck.MAX_BLOCKS, ask_log=False)
+    return _walk(fs.root, index, log, kind_of=_generic_kind, unix_of=_unix_of, own=own)
 
 
 def _xfs_prefetch(volume: Volume, disk, fs, log) -> None:

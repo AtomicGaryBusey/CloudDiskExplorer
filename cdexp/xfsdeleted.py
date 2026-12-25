@@ -273,11 +273,32 @@ OWNED_DA = {0x3DF1: ("a folder's index", *_DA_BLOCK), 0x3DFF: ("a folder's index
 _OWNED_AT_8 = {struct.pack(">H", magic) for magic in OWNED_DA}
 
 
+def claimed(state: str, words: str) -> str:
+    """A blocks_state with what named_by_itself says after it: a claim, which takes the place of nothing the volume and
+    its log show."""
+    return f"{state}; by their own headers, {words}: used again since, or the file's own data made to look so"
+
+
+def not_held(fh, geo: Geometry, extents, size: int) -> str:
+    """What is said of a file whose extents name blocks past the volume's end, which read as zeros here, or ""."""
+    from .filetype import runs_held
+
+    missing = 0
+    for file_block, fsb, count, unwritten in extents:
+        length = min(count * geo.block_size, size - file_block * geo.block_size)
+        if not unwritten and length > 0:
+            missing += length - runs_held(fh, [(geo.fsb_to_byte(fsb), length)], length)
+    return (f"not whole: {missing} of its {size} bytes lie past the end of the volume, and are given as zeros"
+            if missing else "")
+
+
 def named_by_itself(fh, geo: Geometry, extents, size: int, data: bytes) -> str | None:
     """What a deleted file's blocks say themselves that they are now, where that is no file's data: "2 of its 3 blocks
     are an extended attribute's value of inode N". On a version 5 volume a block of an attribute's value, a link's
     target, a folder or a list of extents has a header with the volume's UUID, its own place and its inode. The first
     two do not go through the log, so the log cannot tell of them; the others may be older than what it still holds.
+    It is the blocks' word only: whoever wrote the file could have put such a header in it, so the hash and the type of
+    what is there are given with it (the Daybreak review, 2026-12-25: 64 bytes took them away).
     `data`: the file's first `size` bytes, as already read."""
     if not geo.uuids:
         return None

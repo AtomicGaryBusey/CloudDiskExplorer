@@ -50,7 +50,7 @@ class XfsCheckError(Exception):
 
 
 class _Check:
-    def __init__(self, fs, size: int, name, dirty: bool, log, most: int | None = None):
+    def __init__(self, fs, size: int, name, dirty: bool | None, log, most: int | None = None):
         self.size, self.most, self.attributes = size, MAX_BLOCKS if most is None else most, most is None
         self.fh, self.geo, self.name, self.dirty, self.log = fs.fh, Geometry(fs.sb), name, dirty, log
         if not self.geo.v5:
@@ -109,9 +109,11 @@ class _Check:
         return False
 
     def severity(self) -> str:
-        return "note" if self.dirty else "inconsistent"
+        return "note" if self.dirty is not False else "inconsistent"
 
     def maybe(self) -> str:
+        if self.dirty is None:
+            return ". The volume's log could not be read: changes in it that are not in place could account for it"
         return (". The volume's log holds changes that are not in place, which can account for it"
                 if self.dirty else "")
 
@@ -407,9 +409,14 @@ class _Check:
                 self.findings.append({"check": kind, "severity": "note",
                                       "detail": f"{n - MAX_LISTED} more finding(s) of this kind, not listed"})
         coverage = {"allocation groups": self.geo.agcount, **{f"{k} checked": n for k, n in self.count.items()}}
-        if self.dirty:
+        if self.dirty is not False:
             coverage["log"] = "holds changes that are not in place, or could not be read"
         return self.findings, coverage
+
+
+def _dirty(found) -> bool | None:
+    """Of notreplayed.read's answer: whether the log holds changes not in place; None where that is not known."""
+    return found is not None and (None if found.state == "unknown" else found.state != "clean")
 
 
 class Own:
@@ -420,7 +427,8 @@ class Own:
     `total`: for an index, the blocks checked of all its folders together, and one budget of failed reads for them. The
     folders not checked whole are then counted in `unchecked`, and not called damaged. Else each answer has its own bound."""
 
-    def __init__(self, volume, total: int | None = None):
+    def __init__(self, volume, total: int | None = None, ask_log: bool = True):
+        """Without `ask_log` (its source did not give the log) the log is taken as not clean, as an unread one is."""
         from . import notreplayed
 
         self.fs, self.size, self.dirty = volume.fs, volume.size, False
@@ -432,9 +440,11 @@ class Own:
                 self._new()
             except XfsCheckError:
                 self.none = True
-        if not self.none:
+        if not ask_log:
+            self.dirty = None
+        elif not self.none:
             found = notreplayed.read(volume)
-            self.dirty = found is not None and found.state != "clean"
+            self.dirty = _dirty(found)
 
     def _new(self) -> _Check:
         check = _Check(self.fs, self.size, lambda ino: None, self.dirty, lambda message: None,
@@ -493,4 +503,4 @@ def check(volume, name, log) -> tuple[list[dict], dict]:
         raise XfsCheckError(f"{volume.label} is the volume with its log's changes laid over it, whose checksums Linux "
                             f"would write anew. Check the volume as it lies, {volume.label.removesuffix('@replayed')}")
     found = notreplayed.read(volume)
-    return _Check(volume.fs, volume.size, name, found is not None and found.state != "clean", log).run()
+    return _Check(volume.fs, volume.size, name, _dirty(found), log).run()

@@ -978,13 +978,14 @@ def test_xfs_log_does_not_say_a_blocks_data_is_the_files(analysis):
     assert data[at:at + 7] == b"second " and first["sha256"] == hashlib.sha256(data[at:at + 9000]).hexdigest()
     assert first["blocks_state"] == "free now (they may still have been overwritten while free, " \
         "and the file may have been changed after this copy)"
-    at = int(victim["extents"].split("@")[1])               # and the blocks say so themselves: no hash of them
+    at = int(victim["extents"].split("@")[1])               # and the blocks say so themselves
     assert data[at + 8:at + 10] == b"\x3b\xee"              # xfs_attr3_leafblock
-    assert re.fullmatch(r"free now, but used again since: 9 of 9 blocks are extended attributes of inode \d+ \(the first\)",
-                        victim["blocks_state"]) and victim["sha256"] is None
+    assert re.fullmatch(r"free now[^;]*; by their own headers, 9 of 9 blocks are extended attributes of inode \d+ "
+                        r"\(the first\): used again since, or the file's own data made to look so", victim["blocks_state"])
+    assert victim["sha256"] == hashlib.sha256(data[at:at + victim["size"]]).hexdigest()
     deleted, _ = analysis("xfs-log", "xfs-deleted")         # and xfs-deleted says it as xfs-log does
     same = next(r for r in deleted if r["inode"] == victim["inode"])
-    assert same["blocks_state"] == victim["blocks_state"] and same["blocks_sha256"] is None and same["note"]
+    assert same["blocks_state"] == victim["blocks_state"] and same["blocks_sha256"] and same["note"]
 
 
 def test_ext_deleted_blocks_used_as_metadata_since(analysis):
