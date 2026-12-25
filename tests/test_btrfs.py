@@ -537,11 +537,15 @@ def budget(monkeypatch):
 
 
 def _zeroed_sector() -> bytes:
-    """The plain image with one sector of its root tree zeroed: the root item of the top level is lost, so its tree's
+    """The plain image with one sector of its root tree zeroed in both copies: the root item of the top level is lost, so its tree's
     root is address 0."""
     data = bytearray(_image())
-    assert any(data[0x2533a00:0x2533c00])
-    data[0x2533a00:0x2533c00] = bytes(512)
+    fs = BtrfsFS(io.BytesIO(_image())).fs
+    chunk = next(c for c in fs._logical_fh.chunks if c.offset <= fs.sb.root < c.offset + c.length)
+    first, second = (s.offset for s in chunk.stripes)
+    for at in (0x2533a00, 0x2533a00 + second - first):                  # in both copies
+        assert any(data[at:at + 512])
+        data[at:at + 512] = bytes(512)
     return bytes(data)
 
 

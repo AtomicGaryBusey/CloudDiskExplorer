@@ -475,6 +475,14 @@ marked deleted when one was deleted and not yet cleaned up (no references, and t
 deletion; a subvolume a folder of it leads to keeps its own state); when a real folder already has that name, the
 subvolume is listed beside it as `/(subvolume ID) #2` and a note says so; `info` counts them, read-only ones too), VMFS 5 and 6, and
 UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
+
+Each of Btrfs' tree blocks, which hold its folders, names, times and the places of its files, is checked as Linux checks it:
+its checksum (CRC32C, XXH64, SHA-256 or BLAKE2b), its address, the file system's ID and its generation. Where the first copy is
+wrong or cannot be read and there is another (the `DUP` and `RAID1` profiles), that one is read, and the index and `volinfo` say
+how many blocks and what was wrong. A block that is damaged in every copy is still read as far as it goes. Then the folders read
+through it are among the unreadable ones ("in part"), and `cat`, `stat`, `hash` and an export say it of each file whose size or
+place it holds. The checksums of the files' own contents are not checked.
+
 ZFS is read by cdexp's own reader (`zfs/`): each dataset and each snapshot of a pool is a volume of its own,
 `PART:zfsID` (ID the dataset's object number, as `zdb` gives it), and the pool's partition names the pool, its
 last transaction group and when it was written, and the host that last imported it. Files, folders, symlinks,
@@ -1757,7 +1765,7 @@ Serial numbers are shown as Windows shows them: on NTFS, FAT32 and exFAT volumes
 | ISO 9660 | System, volume, volume set, publisher, data preparer and application identifiers (also Joliet's), and the creation, modification, expiration and effective dates with their recorded UTC offsets |
 | HFS+ | Label, the Volume UUID macOS shows (derived from the volume ID as macOS does), who last mounted it (Mac OS X, fsck, Linux), attributes, the creation date (which HFS+ keeps in local time, without an offset) and the modification, backup and check dates, counts |
 | APFS | Name, UUID, role, volume group, case sensitivity, encryption, counts, last modification and unmount, and `formatted_by` and `modified_by`: the software (`newfs_apfs`, `apfs_kext` with versions) and the times it formatted and last modified the volume |
-| Btrfs | Label, UUID, generation, total and used bytes, devices, sector and node size, checksum type, the default subvolume, and each subvolume: `subvolume_ID`, its path from the top level (its names escaped as the listing escapes them), and `subvolume_ID_state`: top level, default, read-only (as snapshots are), deleted and not yet cleaned up, or read-write. A back-reference that loops or is damaged leaves that path null, with a note. When the default is not the top level, a note says where the listing puts the others (`/(subvolume ID)`) |
+| Btrfs | Label, UUID, generation, total and used bytes, devices, sector and node size, checksum type, the default subvolume, and each subvolume: `subvolume_ID`, its path from the top level (its names escaped as the listing escapes them), and `subvolume_ID_state`: top level, default, read-only (as snapshots are), deleted and not yet cleaned up, or read-write. A back-reference that loops or is damaged leaves that path null, with a note. Notes also say when the superblock's checksum is wrong, and which tree blocks read so far were damaged. When the default is not the top level, a note says where the listing puts the others (`/(subvolume ID)`) |
 
 Times are UTC (`...Z`) unless the volume records a local time without its offset, which is shown as recorded; a
 `..._utc_offset` field gives the offset where one was recorded. UDF and ISO 9660 record the writer's offset, which

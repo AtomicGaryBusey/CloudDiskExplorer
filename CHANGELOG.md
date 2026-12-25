@@ -5,6 +5,15 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Damaged tree blocks on Btrfs (2026-12-25)
+
+- **Fixed, can affect results:** Btrfs' tree blocks (its folders, names, times and the places of its files) were read from their first
+  copy with no check, so a damaged one was listed as it was. Each is now checked as Linux checks it, with all four kinds of checksum,
+  and the other copy is read where the first is damaged. The index's `problems` and `volinfo` say so.
+- **Added:** where every copy is damaged, the folders read through the block are listed as unreadable in part, and `cat`, `stat`,
+  `hash` and an export say it of the files it describes. A superblock whose checksum is wrong is said too.
+- A Btrfs volume's index is built again once. The checksums of the files' own contents are not checked yet.
+
 ### The checksums of an XFS volume's own structures (2026-12-25)
 
 - **Added:** `check-volume` on XFS version 5 checks the checksum that Linux wrote into every block of the volume's structures (allocation

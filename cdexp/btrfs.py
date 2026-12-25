@@ -17,6 +17,8 @@ never returns another inode's bytes; the walked inodes are kept for the read.
 from __future__ import annotations
 
 import bisect
+import contextvars
+import hashlib
 import io
 import lzma
 import struct
@@ -29,6 +31,7 @@ from dissect.btrfs.exceptions import Error as _DissectBtrfsError
 from dissect.util.stream import AlignedStream
 
 from .names import escape_component
+from .bounded import Table
 from .unread import unanswered
 
 if TYPE_CHECKING:
@@ -140,6 +143,118 @@ _install_decoder()
 MAX_LEVEL = 7                       # BTRFS_MAX_LEVEL - 1: the highest level a tree's root can have
 
 
+# Each tree block has a checksum of its own, and on one device mostly a second copy (the DUP profile). dissect.btrfs reads
+# the first and checks nothing, so a damaged one was listed as it was. Linux checks the checksum, the block's address, the
+# file system's ID and the generation the block above gives, and reads the other copy where one is wrong
+# (btrfs_validate_extent_buffer, verify_parent_transid).
+MAX_BLOCKS_KEPT = 1 << 16           # damaged tree blocks told apart, for their number
+MAX_BLOCKS_SHOWN = 3
+METADATA_UUID = 1 << 10             # BTRFS_FEATURE_INCOMPAT_METADATA_UUID: btrfstune -m gave the volume another ID
+_XXH = (0x9E3779B185EBCA87, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9, 0x85EBCA77C2B2AE63, 0x27D4EB2F165667C5)
+# the tree blocks with no sound copy a piece of work was led through: a set, where someone wants to know
+_led_through: contextvars.ContextVar = contextvars.ContextVar("cdexp_btrfs_led_through", default=None)
+
+
+def _xxhash64(data: bytes) -> int:
+    """XXH64, seed 0, of 32 bytes or more in whole 8-byte words, as a tree block and a superblock are."""
+    mask = (1 << 64) - 1
+    p1, p2, p3, p4, p5 = _XXH
+    words = struct.unpack(f"<{len(data) // 8}Q", data)
+    lanes = [(p1 + p2) & mask, p2, 0, -p1 & mask]
+    whole = len(words) // 4 * 4
+    for n in range(4):
+        v = lanes[n]
+        for word in words[n:whole:4]:
+            v = (v + word * p2) & mask
+            v = ((v << 31 | v >> 33) & mask) * p1 & mask
+        lanes[n] = v
+    h = sum((v << r | v >> 64 - r) & mask for v, r in zip(lanes, (1, 7, 12, 18))) & mask
+    for v in lanes:
+        k = v * p2 & mask
+        h = ((h ^ ((k << 31 | k >> 33) & mask) * p1 & mask) * p1 + p4) & mask
+    h = (h + len(data)) & mask
+    for word in words[whole:]:
+        k = word * p2 & mask
+        h ^= ((k << 31 | k >> 33) & mask) * p1 & mask
+        h = (((h << 27 | h >> 37) & mask) * p1 + p4) & mask
+    h = (h ^ h >> 33) * p2 & mask
+    h = (h ^ h >> 29) * p3 & mask
+    return h ^ h >> 32
+
+
+def _checksum(kind: int, data: bytes) -> bytes | None:
+    """A block's checksum as Btrfs stores it (its superblock's csum_type), or None for a type not known here."""
+    if kind == 0:
+        from dissect.util.hash import crc32c
+
+        return struct.pack("<I", crc32c.crc32c(data))
+    if kind == 1:
+        return struct.pack("<Q", _xxhash64(data))
+    if kind == 2:
+        return hashlib.sha256(data).digest()
+    if kind == 3:
+        return hashlib.blake2b(data, digest_size=32).digest()
+    return None
+
+
+class _Blocks:
+    """The damage met in a volume's tree blocks: those read from another copy, and those with no sound copy."""
+
+    def __init__(self, sb):
+        self.kind, self.size = sb.csum_type, sb.nodesize
+        # the ID its blocks have: the superblock's own field for it holds zeros unless the flag is set
+        self.id = bytes(sb.metadata_uuid if sb.incompat_flags & METADATA_UUID else sb.fsid)
+        self.mended = Table(MAX_BLOCKS_KEPT)    # logical address: what is wrong with the first copy
+        self.unsound = Table(MAX_BLOCKS_KEPT)   # ... with every copy
+
+    def wrong(self, raw: bytes, address: int, generation: int | None) -> str | None:
+        """What is wrong with a copy of the block at a logical address, or None."""
+        if len(raw) != self.size:
+            return f"{len(raw)} of its {self.size} bytes could be read"
+        want = _checksum(self.kind, raw[32:])
+        if want is not None and raw[:len(want)] != want:
+            return "only zeros" if not any(raw) else "its checksum is wrong"
+        there, = struct.unpack_from("<Q", raw, 48)
+        if there != address:
+            return f"its header gives its address as {there:#x}"
+        if raw[32:48] != self.id:
+            return "its header has another file system's ID"
+        made, = struct.unpack_from("<Q", raw, 80)
+        if generation is not None and made != generation:
+            return f"it is of generation {made}, not {generation}"
+        return None
+
+    def headed(self, raw: bytes, address: int) -> bool:
+        return len(raw) == self.size and struct.unpack_from("<Q", raw, 48)[0] == address and raw[32:48] == self.id
+
+    @staticmethod
+    def note(where: Table, address: int, why: str):
+        where.put(address, where.get(address, why))
+
+    @staticmethod
+    def _some(where: dict) -> str:
+        shown = [f"{address:#x}: {why}" for address, why in list(where.items())[:MAX_BLOCKS_SHOWN]]
+        return "; ".join(shown + ([f"and {len(where) - len(shown)} more"] if len(where) > len(shown) else []))
+
+    def said(self) -> list[str]:
+        """In words, for the volume's notes and the index's problems."""
+        out = []
+        for where, what in ((self.mended, "damaged in the first copy and read from another, which is sound"),
+                            (self.unsound, "damaged in every copy there is: what was read through them can be wrong, and "
+                                           "entries can be missing")):
+            if where:
+                least = "at least " if where.full else ""
+                out.append(f"tree blocks {what}: {least}{len(where)} (logical address {self._some(where)})")
+        return out
+
+
+def _blocks(btrfs) -> _Blocks | None:
+    """The volume's _Blocks; None for one without a superblock (tests' trees)."""
+    if getattr(btrfs, "cdexp_blocks", None) is None and getattr(btrfs, "sb", None) is not None:
+        btrfs.cdexp_blocks = _Blocks(btrfs.sb)
+    return getattr(btrfs, "cdexp_blocks", None)
+
+
 class _TreeDamage(_DissectBtrfsError):
     """A tree that cannot be walked further. Never a ValueError: dissect.btrfs takes one for the end of the tree."""
 
@@ -149,7 +264,7 @@ def _key(key) -> tuple[int, int, int]:
 
 
 def _tree_classes():
-    from dissect.btrfs.c_btrfs import c_btrfs
+    from dissect.btrfs.c_btrfs import BTRFS_BLOCK_GROUP_RAID1_MASK, c_btrfs
     from dissect.btrfs.stream import ChunkStream
     from dissect.btrfs.tree import BTree, Cursor
 
@@ -175,6 +290,7 @@ def _tree_classes():
             above = None if self._node is None else (self._header.level, _key(self._read_key(self._index)))
             self._at_root = above is None
             chunks = self.btree.btrfs._logical_fh
+            self.btree.expected = self.btree.root_generation() if above is None else self._read_item(self._index).generation
             k = bisect.bisect_right(chunks._chunk_offsets, address) - 1
             node_size = self.btree.btrfs.node_size
             if k < 0 or address + node_size > chunks.chunks[k].offset + chunks.chunks[k].length:
@@ -188,6 +304,9 @@ def _tree_classes():
             self._addresses.append(self._address)
             self._address = address
             header, items = self._header, self._header.nritems
+            blocks, led = _blocks(self.btree.btrfs), _led_through.get()
+            if led is not None and blocks is not None and address in blocks.unsound:
+                led.add(address)
             if len(self._node) != node_size:
                 raise self._damage(address, f"{len(self._node)} of its {node_size} bytes could be read")
             if header.bytenr != address:
@@ -229,8 +348,60 @@ def _tree_classes():
                 yield from super().walk(objectid, type, offset)
 
     class CheckedTree(BTree):
+        expected = None             # the generation the block read next must have
+
         def cursor(self):
             return CheckedCursor(self)
+
+        def root_generation(self) -> int | None:
+            sb = getattr(self.btrfs, "sb", None)
+            if self.root_item is not None or sb is None:
+                return getattr(self.root_item, "generation", None)
+            return sb.chunk_root_generation if self.root_offset == sb.chunk_root else sb.generation
+
+        def _read_node(self, address: int):
+            blocks = _blocks(self.btrfs)
+            if blocks is None:
+                return super()._read_node(address)
+            first = failed = None
+            try:
+                first = bytes(self.btrfs._read_node(address))
+                why = blocks.wrong(first, address, self.expected)
+            except OSError as exc:              # a bad sector; a source that does not answer says nothing of the block
+                if unanswered(exc) is not None:
+                    raise
+                failed, why = exc, f"not readable ({exc})"
+            node, headed = first, first is not None and blocks.headed(first, address)
+            if why is not None:
+                for fh, place in self._other_copies(address):
+                    try:
+                        fh.seek(place)
+                        raw = fh.read(blocks.size)
+                    except OSError as exc:
+                        if unanswered(exc) is not None:
+                            raise
+                        continue
+                    if blocks.wrong(raw, address, self.expected) is None:
+                        blocks.note(blocks.mended, address, why)
+                        node = raw
+                        break
+                    if not headed and blocks.headed(raw, address):      # damaged too, but it is that block
+                        node, headed = raw, True
+                else:
+                    blocks.note(blocks.unsound, address, why)
+                    if node is None:
+                        raise failed
+            node = memoryview(node)
+            return node, c_btrfs.btrfs_header(node)
+
+        def _other_copies(self, address: int):
+            """(device, place) of each copy of a tree block but the one dissect.btrfs reads."""
+            chunks = self.btrfs._logical_fh
+            chunk = chunks.chunks[bisect.bisect_right(chunks._chunk_offsets, address) - 1]
+            if not chunk.type & (c_btrfs.BTRFS_BLOCK_GROUP.DUP | BTRFS_BLOCK_GROUP_RAID1_MASK):
+                return []
+            here = [s for s in chunk.stripes if s.fh is not None]
+            return [(s.fh, s.offset + address - chunk.offset) for s in here[1:]]
 
     class CheckedChunks(ChunkStream):
         def add(self, offset: int, chunk) -> None:
@@ -397,10 +568,54 @@ class BtrfsFS:
                                     uid=root.uid, gid=root.gid)
         except _READ_ERRORS as exc:
             raise BtrfsError(_damage(exc)) from exc
+        self._check_superblock()
         self._root_inode = root
         self._by_ref: dict[int, Entry] = {0: self.root_entry}
         self._inodes: dict[int, INode] = {0: root}
         self._entries: list[Entry] | None = None
+
+    def _check_superblock(self):
+        kind = self.fs.sb.csum_type
+        try:
+            self._fh.seek(SB_OFFSET)
+            raw = self._fh.read(4096)
+        except OSError as exc:
+            _damage(exc)
+            return
+        want = _checksum(kind, raw[32:])
+        if want is None:
+            self.problems.append(f"checksum type {kind} is not known here: the volume's tree blocks were not checked")
+        elif raw[:len(want)] != want:
+            self.problems.append("the superblock's checksum is wrong: something in it was changed or is damaged")
+
+    def tree_damage(self) -> list[str]:
+        """What is damaged in the tree blocks read so far, in words."""
+        blocks = _blocks(self.fs)
+        return blocks.said() if blocks is not None else []
+
+    def damage_said(self, ref: int) -> str:
+        """What to say beside a file's contents where a tree block with no sound copy led to them, or \"\"."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        blocks = _blocks(self.fs)
+        self.entries()
+        inode = self._inodes.get(ref)
+        if blocks is None or inode is None or not blocks.unsound:
+            return ""
+        led: set[int] = set()
+        token = _led_through.set(led)
+        try:
+            tree = inode.subvolume.tree
+            tree.find(inode.inum, c_btrfs.BTRFS_INODE_ITEM_KEY)
+            for _ in tree.cursor().iter(inode.inum, c_btrfs.BTRFS_EXTENT_DATA_KEY, 0, ignore_offset=True):
+                pass
+        except _READ_ERRORS as exc:
+            _damage(exc)                # what it was led through before is said
+        finally:
+            _led_through.reset(token)
+        return led and (f"{len(led)} of the tree blocks that say what this file holds and where are damaged in every copy "
+                        f"(logical address {', '.join(hex(a) for a in sorted(led)[:MAX_BLOCKS_SHOWN])}): its size and "
+                        "contents can be wrong") or ""
 
     def describe(self) -> str:
         items = self.subvolume_items()
@@ -521,7 +736,9 @@ class BtrfsFS:
             def again():
                 del self.problems[said:]            # of a walk its source cut short
                 self.unreadable.clear()
-                return self._list()
+                out = self._list()
+                self.problems += self.tree_damage()
+                return out
 
             # an index build asks again itself (index._entries_of)
             self._entries = again() if building() else retry_remote(again)
@@ -576,7 +793,26 @@ class BtrfsFS:
         """List the trees under `stack`'s folders (path, inode, depth, in a deleted subvolume) into `out`. Whether
         an entry is deleted is its own subvolume's state, never inherited from the subvolume a folder of which leads
         to it. False once MAX_ENTRIES is passed."""
+        led: set[int] = set()           # the tree blocks with no sound copy the folder in hand was read through
+        token = _led_through.set(led)
+        try:
+            return self._walk_led(stack, out, walked, led)
+        finally:
+            _led_through.reset(token)
+
+    def _led(self, path: str, led: set[int]):
+        """Say of a folder that it was read through such blocks."""
+        if led:
+            self.unreadable.setdefault(path or "/", f"in part: read through {len(led)} tree block"
+                                       f"{'s' if len(led) > 1 else ''} damaged in every copy (logical address "
+                                       f"{', '.join(hex(a) for a in sorted(led)[:MAX_BLOCKS_SHOWN])}), so what is listed "
+                                       "can be wrong")
+            led.clear()
+
+    def _walk_led(self, stack: list, out: list[Entry], walked: set[tuple], led: set[int]) -> bool:
+        parent_path = ""
         while stack:
+            self._led(parent_path, led)
             parent_path, node, depth, deleted = stack.pop()
             children: list = []
             try:
@@ -645,6 +881,7 @@ class BtrfsFS:
                     else:
                         walked.add(key)
                         stack.append((path, child, depth + 1, deleted_here))
+        self._led(parent_path, led)
         return True
 
     def _children(self, node):
