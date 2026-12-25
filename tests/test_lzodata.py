@@ -88,7 +88,7 @@ def _damaged(name: str, start: bytes, skip: int) -> bytes:
     return image.replace(start, start[:skip] + DAMAGED + start[skip + len(DAMAGED):])
 
 
-def _contents(fs, error) -> dict:
+def _contents(fs, error, problem=None) -> dict:
     out = {}
     for e in fs.entries():
         if e.kind == "file":
@@ -96,7 +96,7 @@ def _contents(fs, error) -> dict:
                 out[e.path] = fs.open(e).read()
             except error as exc:
                 out[e.path] = str(exc)
-    assert not fs.problems
+    assert [p.startswith(problem or "none") for p in fs.problems] == [True] * bool(problem)
     return out
 
 
@@ -105,7 +105,8 @@ def test_btrfs_damaged_lzo_data_is_an_error_of_that_file():
     assert whole["/big.bin"] == BIG
     # /repeat.txt's inline extent: a total of 93 bytes, then one segment of 85
     image = _damaged("btrfs-lzo.img.gz", bytes.fromhex("5d00000055000000000d7468"), 8)
-    got = _contents(btrfs.BtrfsFS(io.BytesIO(image)), btrfs.BtrfsError)
+    # an inline extent is in a tree block, whose checksum is wrong now, in both copies
+    got = _contents(btrfs.BtrfsFS(io.BytesIO(image)), btrfs.BtrfsError, "tree blocks damaged in every copy")
     assert got.pop("/repeat.txt").startswith("damaged LZO data") and whole.pop("/repeat.txt")
     assert got == whole
 

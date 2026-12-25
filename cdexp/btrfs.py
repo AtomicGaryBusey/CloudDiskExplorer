@@ -31,6 +31,7 @@ from dissect.btrfs.exceptions import Error as _DissectBtrfsError
 from dissect.util.stream import AlignedStream
 
 from .names import escape_component
+from .bounded import Table
 from .unread import unanswered
 
 if TYPE_CHECKING:
@@ -203,8 +204,8 @@ class _Blocks:
         self.kind, self.size = sb.csum_type, sb.nodesize
         # the ID its blocks have: the superblock's own field for it holds zeros unless the flag is set
         self.id = bytes(sb.metadata_uuid if sb.incompat_flags & METADATA_UUID else sb.fsid)
-        self.mended: dict[int, str] = {}        # logical address: what is wrong with the first copy
-        self.unsound: dict[int, str] = {}       # ... with every copy
+        self.mended = Table(MAX_BLOCKS_KEPT)    # logical address: what is wrong with the first copy
+        self.unsound = Table(MAX_BLOCKS_KEPT)   # ... with every copy
 
     def wrong(self, raw: bytes, address: int, generation: int | None) -> str | None:
         """What is wrong with a copy of the block at a logical address, or None."""
@@ -227,9 +228,8 @@ class _Blocks:
         return len(raw) == self.size and struct.unpack_from("<Q", raw, 48)[0] == address and raw[32:48] == self.id
 
     @staticmethod
-    def note(where: dict, address: int, why: str):
-        if len(where) < MAX_BLOCKS_KEPT:
-            where.setdefault(address, why)
+    def note(where: Table, address: int, why: str):
+        where.put(address, where.get(address, why))
 
     @staticmethod
     def _some(where: dict) -> str:
@@ -243,7 +243,7 @@ class _Blocks:
                             (self.unsound, "damaged in every copy there is: what was read through them can be wrong, and "
                                            "entries can be missing")):
             if where:
-                least = "at least " if len(where) >= MAX_BLOCKS_KEPT else ""
+                least = "at least " if where.full else ""
                 out.append(f"tree blocks {what}: {least}{len(where)} (logical address {self._some(where)})")
         return out
 
