@@ -47,7 +47,7 @@ READ = 4 << 20                  # bytes read at a time
 SIZES = (1024, 2048, 4096)      # of a record
 NUMBERED = 0x30                 # where the update sequence array of a record that has its own number begins (Windows XP on)
 BATCH = 5000                    # records written at a time
-MAX_EXTENTS = 100_000           # runs held before they are written: a record can have over a thousand
+EXTENT_BATCH = 100_000          # runs held before they are written: a record can have over a thousand
 MAX_PATH = 32767                # characters, as index.MAX_PATH
 MAX_DEPTH = 1000                # folders above a record
 MAX_KEPT = 16 << 20             # characters of folders' paths kept in memory
@@ -332,7 +332,7 @@ class Search:
         totals["in_use" if record.in_use else "not_in_use"] += 1
         totals["folders"] += record.is_dir and own
         totals["extension_records"] += not own
-        if len(self._records) >= BATCH or len(self._extents) >= MAX_EXTENTS:
+        if len(self._records) >= BATCH or len(self._extents) >= EXTENT_BATCH:
             self._flush()
 
     def _data(self, record, data: list, at: int) -> dict:

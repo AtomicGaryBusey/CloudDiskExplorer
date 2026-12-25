@@ -619,7 +619,7 @@ def test_the_times_are_the_records_own():
 
 def test_the_runs_held_in_memory_are_bounded_by_their_number(monkeypatch):
     """A record of 4 KiB can name over a thousand runs, so the number of records held bounds nothing."""
-    monkeypatch.setattr(mftsearch, "MAX_EXTENTS", 10)
+    monkeypatch.setattr(mftsearch, "EXTENT_BATCH", 10)
     table = Table()
     for number in range(30, 50):
         table.file(number, f"f{number}", (5, 5), data=[_runs([(100, 1), (200, 1), (300, 1)], 3 * 4096, 3 * 4096)])
