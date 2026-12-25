@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### The sessions of a Windows volume whose clock was wrong (2026-12-24)
+
+- **Fixed:** `clock-changes` listed the sessions by their boots' times. A boot on a wrong clock has a time before or after its
+  neighbours', so a session could have another's end, and `--check-time` named a different session than the list. The sessions
+  are now in the order in which the logs wrote them. `until` is the next boot's time by its own clock, and can be earlier than `boot`.
+- **Fixed:** two boots less than five minutes apart were one session, which hid that the first had no correction logged.
+- **Fixed:** `--check-time` and the clock notes named, for a time after a wrong clock was corrected, the session of that clock where the
+  records of another ran past that time.
+- **Added:** `last_logged`, the last time a session's records show, for every session where it is known (feature
+  `clock-sessions-log-order`).
+
 ### Deleted NTFS files that name the same clusters (2026-12-24)
 
 - **Added:** a deleted NTFS file says when another deleted file's MFT record names some of its clusters too. One was written over

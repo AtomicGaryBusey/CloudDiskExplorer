@@ -3904,14 +3904,16 @@ within 2 s of each other) keeps both rows, each naming the other in `also_in`; `
 once. Neither row's process or account is taken for the other's: a record can be written by whoever controls the
 machine, so compare them.
 `summary.sessions` is the plain reading, one row per session from a boot to the next (a boot's several start
-events, seconds apart, are one): `boot`, `until`, the `corrections` logged in it (when, how many seconds, whether the
+events are one). The rows are in the order the logs' records have the boots, not by time: a boot on a wrong clock has a
+time before or after its neighbours'. Each has `boot`, `until` (the next boot by its own clock, so it can read earlier
+than `boot`), `last_logged` (the last time its records show on the clock it ended on, where known), the `corrections` logged in it (when, how many seconds, whether the
 clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
 was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
 of that offset, labelled as not measured there, `estimate_seconds` (positive: the clock was fast) and
 `estimate_within_seconds`, how far those sessions differ from it (at least 1). No estimate is given where it would put the
 boot before a time that a clock already set by a logged change had reached, by the log's record order: the session then has
 that time as `set_clock_read`, and `most_fast_seconds`, the most its clock can have been fast (negative: the least it was
-slow). On the Windows 10 image all four sessions with no correction logged are such, each booted 53 to 1,700 s after a set
+slow). On the Windows 10 image four of the five sessions with no correction logged are such, each booted 53 to 1,700 s after a set
 clock, where the others' 7,198 s had been given before. Each session has one `verdict` in a few words, and the first note gives
 them as a table, a line a session, before the prose: `set forward|back N s at boot (T)` where its first correction came
 within two minutes of the boot (its times after that on the corrected clock), `N s fast|slow from boot until T, then
@@ -3931,7 +3933,8 @@ for: `offset_seconds` (the guest's clock less the host's), `guest_shutdown`, `ho
 `until`, or, where it stands for no session's times, the reason in `not_offered`.
 
 `summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
-time (empty for the last), `clock_moved_seconds` (how far the change moved the clock), and the change's record: a
+time (empty for the last), `clock_moved_seconds` (how far the change moved the clock, not how wrong the window's times are:
+`summary.sessions` says that, as far as it is known), and the change's record: a
 time recorded inside a window was written on the clock that change set. Which clock was right is what
 `wrong_since`, `already_past_old` and `stamped_early` weigh; the windows only say which times one change touched.
 

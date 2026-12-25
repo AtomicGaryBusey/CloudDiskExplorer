@@ -430,9 +430,11 @@ text) had these already. Left:
 - [ ] ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
 - [x] (done 2026-12-23) The GUI shows `exfat_recovery` and its `shared_with` in the properties pane.
 - [x] (done 2026-12-24) NTFS says when two deleted files claim the same clusters, as FAT and exFAT do.
-- [ ] From the MCP server's evaluation of 2026-12-24, not reproduced yet: `clock-changes`' `check_times` places two times in a session
-  that the session list ends earlier or gives to another, and `affected_windows` gives a figure for days that `sessions` calls
-  unknown. Its output is very long.
+- [x] From the MCP server's evaluation of 2026-12-24: `clock-changes`' `check_times` places two times in a session that the session
+  list ends earlier or gives to another. (done 2026-12-24: the list was by time, and is now in the logs' record order.)
+- [ ] From the same: `affected_windows` gives a figure for days that `sessions` calls unknown. (Its note now says that the figure is
+  how far the change moved the clock.) Left: a session with no correction gets the bound `most_fast_seconds` only where the other
+  sessions agree on an offset; and the output is very long.
 - [ ] From the same: the change journal's `wipe_renames` is null with no word on whether the renames were looked for.
 - [ ] From the same: "MFT segment N could not be parsed" does not say what segment 12 to 23 are for (kept by NTFS, never used), and
   an event log of 0 records does not say what the audit policy in the registry was.

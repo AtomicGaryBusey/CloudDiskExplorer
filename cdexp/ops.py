@@ -1793,22 +1793,41 @@ class Estimates:
         self.rows = sorted(((start, row) for row in sessions if row.get("boot")
                             and (start := _printed_ns(row["boot"])) is not None), key=lambda r: r[0])
         self.starts = [start for start, _ in self.rows]
-        self.ends = [_printed_ns(row["until"]) if row.get("until") else None for _, row in self.rows]
+        # by time: a row's own `until` is the next boot in the logs' order, on that boot's clock
+        self.ends = [*self.starts[1:], None]
+        if self.rows and (row := self.rows[-1][1]).get("until"):      # not the last by its log: to its last record
+            self.ends[-1] = max(self.starts[-1], _printed_ns(row.get("last_logged") or row["boot"]) or 0)
+        # of the sessions with no correction that begin at or before each, the one whose records reach furthest: it can
+        # have run past the time of a boot on another clock
+        self.reach: list = []
+        for _, row in self.rows:
+            last = _printed_ns(row["last_logged"]) if row.get("last_logged") and not row.get("corrections") else None
+            best = self.reach[-1] if self.reach else (None, None)
+            self.reach.append((last, row) if last is not None and (best[0] is None or last >= best[0]) else best)
+
+    def logged_past(self, ns) -> dict | None:
+        """The session with no correction whose records run from before a time to it or later."""
+        i = bisect.bisect_right(self.starts, ns) - 1
+        last, row = self.reach[i] if i >= 0 else (None, None)
+        return row if last is not None and ns <= last else None
 
     def corrected(self, ns) -> dict | None:
         """The corrected session a time lies in, by its time."""
         i = bisect.bisect_right(self.starts, ns) - 1
         row, end = (self.rows[i][1], self.ends[i]) if i >= 0 else (None, None)
-        return row if row and row.get("corrections") and not (ns >= end if end is not None else row.get("until")) else None
+        if row is None or not row.get("corrections") or (end is not None and ns >= end):
+            return None
+        return None if self.logged_past(ns) else row
 
     def of(self, ns) -> dict | None:
         i = bisect.bisect_right(self.starts, ns) - 1 if ns is not None else -1
         if i < 0:
             return None
         row, end = self.rows[i][1], self.ends[i]
-        # a session whose end cannot be read is not taken as one that never ended
-        if (ns >= end if end is not None else row.get("until")) or row.get("corrections"):
-            return None
+        if row.get("corrections") or (end is not None and ns >= end):
+            row = self.logged_past(ns)
+            if row is None:
+                return None
         return row if row.get("estimate") or row.get("set_clock_read") else None
 
 
