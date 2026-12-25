@@ -179,7 +179,7 @@ Commit `46a4f212ffc26aa027122df72ce8e4ba86e1573f`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,189 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 914 of 914 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 70 min |
 | Windows 11 x64, Azure VM (a standard user) | 1 | `tools/ci.py run` | 8,234 passed, 0 failed, 0 errors, 129 skipped, 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261224c`'s | 914 of 914 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 122 min |
-| Linux ARM64 (the ZGX) | 2 | to come. The suite at `dbb2fa29`, the last fix's own branch: 8,235 passed, 0 failed | | | | | |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 8,237 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 914 of 914 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; locked and unpinned installs passed | 55 min |
 | Windows 11 ARM64 | 2 | to come | | | | | |
 
 Of the skips on both tier-1 platforms, 12 are new: a test of an index that is not used again after a file of its disk changed, on 12 kinds of disk whose
@@ -187,13 +187,15 @@ test image has no file system. That their version changes with each of their fil
 
 Not verified: the cloud commands were not run against live accounts for this build.
 
-The MCP server's build for it is `e8ade9f9` (`mcp-stable-20261224d`, tag object `f0749224`), whose suite passed against it on macOS (10,476 passed, 75 skipped, 0 failed) and Windows x64
-(10,450 passed, 101 skipped, 0 failed).
+The MCP server's build for it is `e8ade9f9` (`mcp-stable-20261224d`, tag object `f0749224`), whose suite passed against it on macOS (10,476 passed, 75 skipped, 0 failed), Windows x64
+(10,450 passed, 101 skipped, 0 failed) and Linux ARM64 (10,468 passed, 83 skipped, 0 failed).
 
 Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
 
 Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
 builds, clean, and an export check's file had the same hash as with `stable-20261224c`.
+
+Deployed the same day with its pair on Linux ARM64 (the ZGX).
 
 ### stable-20261224c: c7f5d05e (named 2026-12-24, tag object `5eacef18`)
 
