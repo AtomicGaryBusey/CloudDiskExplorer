@@ -2065,6 +2065,10 @@ def test_a_time_is_in_the_session_whose_records_ran_past_another_boots_time():
     assert known.of(after) is None and known.corrected(after) is None
     assert known.corrected(cli._when("2024-03-01T12:00:00Z")) is None       # its records ran to 14:00, so either
     assert ops.Estimates([corrected]).corrected(cli._when("2024-03-01T12:00:00Z")) is None
+    # with a boot after it by time, the corrected one has the times the other's records do not reach, and only those
+    later = {"boot": "2024-03-02T00:00:00Z", "until": None, "corrections": []}
+    known = ops.Estimates([corrected, ran_on, later])
+    assert known.corrected(inside) is None and known.corrected(after) is corrected
 
 
 def test_the_session_list_and_check_times_name_the_same_session(monkeypatch, tmp_path):
