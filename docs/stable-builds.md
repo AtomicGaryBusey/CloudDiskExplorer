@@ -193,7 +193,7 @@ Not verified: the cloud commands were not run against live accounts for this bui
 The MCP server's build for it is `9f15b3e4` (`mcp-stable-20261225`, tag object `39456727`), whose suite passed against it on macOS (10,591 passed, 75 skipped,
 0 failed) and Windows x64 (10,569 passed, 97 skipped, 0 failed).
 
-Deployed on macOS (2026-12-25): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
+Deployed on macOS and Windows x64 (2026-12-25): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both builds, clean.
 
 ### stable-20261224d: 46a4f212 (named 2026-12-24, tag object `911b47f4`)
 
