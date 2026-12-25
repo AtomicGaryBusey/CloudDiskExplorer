@@ -172,7 +172,7 @@ def test_a_place_not_written_yet_is_a_note_where_the_log_says_more(tmp_path, cap
 
 def test_blocks_that_name_each_other_end(tmp_path, capsys, monkeypatch):
     """A crafted tree with right checksums: each block is checked once."""
-    monkeypatch.setattr(xfscheck, "_good", lambda raw, at: True)
+    _all_right(monkeypatch)
     path = _unpack(tmp_path, "kernel-xfs-v5.img.xz")
     (_, size), root = _volume(path), struct.unpack(">I", _read(path, 2 * 512 + 20, 4))[0]
     _patch(path, 2 * 512 + 24, struct.pack(">I", 2))                                    # two levels
@@ -184,14 +184,86 @@ def test_blocks_that_name_each_other_end(tmp_path, capsys, monkeypatch):
     assert said.count("twice") == 2 and said.count("pointer") == 1 and coverage["inodes checked"] == 0
 
 
+def _all_right(monkeypatch):
+    monkeypatch.setattr(xfscheck, "_good", lambda raw, at: True)        # as whoever crafts a volume can make them
+
+
+def test_a_block_named_again_is_charged_to_the_bound(tmp_path, capsys, monkeypatch):
+    """The commit security review's case: one folder's extent, a million blocks long and named by many inodes."""
+    path = _unpack(tmp_path, "xfs-deleted.img.xz")
+    _, before = _check(path, capsys)
+    first, (start, size) = _blocks(path, b"XDB3", b"XDD3")[0], _volume(path)
+    group, log2 = struct.unpack(">I", _read(path, start + 84, 4))[0], _read(path, start + 124, 1)[0]
+    number, block = divmod((first - start) // size, group)
+    raw, seen = path.read_bytes(), []
+    for i in range(0, len(raw) - 512, 512):                             # every folder with extents: all to that block
+        if raw[i:i + 2] == b"IN" and raw[i + 2] >> 4 == 4 and raw[i + 5] == 2:
+            fork = b"".join(struct.pack(">QQ", n << 9, ((number << log2 | block) << 21) | 1) for n in range(20))
+            _patch(path, i + 176, fork)
+            _patch(path, i + 76, struct.pack(">I", 20))
+            seen.append(i)
+    _all_right(monkeypatch)
+    monkeypatch.setattr(xfscheck, "MAX_BLOCKS", 45)                     # 16 headers, 20 of trees, 9 of folders
+    findings, coverage = _check(path, capsys)
+    assert seen and coverage["folder blocks checked"] <= 1 < before["folder blocks checked"]
+    assert sum(f["check"] == "twice" for f in findings) >= 1
+    assert "more than 45 blocks: the rest not checked" in [f["detail"] for f in findings]
+
+
+def test_inodes_named_twice_are_read_once(tmp_path, capsys, monkeypatch):
+    path = _unpack(tmp_path, "xfs-deleted.img.xz")
+    leaf = next(b for b in _blocks(path, b"IAB3") if struct.unpack(">HH", _read(path, b + 4, 4))[1] > 1)
+    _, before = _check(path, capsys)
+    _patch(path, leaf + 56 + 16, _read(path, leaf + 56, 16))
+    _all_right(monkeypatch)
+    findings, coverage = _check(path, capsys)
+    assert "twice" in [f["check"] for f in findings] and coverage["inodes checked"] == before["inodes checked"] - 64
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"sb_dirblklog": 31}, "folder blocks of 8796093022208 bytes"),        # its parts were gathered in memory for ever
+    ({"sb_agblocks": 1}, "allocation groups of 1 blocks"),
+])
+def test_a_superblock_that_xfs_does_not_have_is_refused(change, said):
+    from types import SimpleNamespace
+
+    sb = SimpleNamespace(**{"sb_blocksize": 4096, "sb_sectsize": 512, "sb_agblocks": 4096, "sb_agcount": 1,
+                            "sb_agblklog": 12, "sb_inopblog": 3, "sb_inodesize": 512, "sb_dirblklog": 0,
+                            "sb_versionnum": 0xB4A5, "sb_dblocks": 4096, "sb_uuid": bytes(range(16)),
+                            "sb_features_ro_compat": 0, "sb_features_incompat": 0, **change})
+    with pytest.raises(xfscheck.XfsCheckError, match=said):
+        xfscheck._Check(SimpleNamespace(fh=None, sb=sb), 1 << 24, None, False, print)
+
+
+def test_groups_the_volume_does_not_have(tmp_path, capsys):
+    """sb_agcount of a crafted volume can be 2^32 - 1."""
+    path = _unpack(tmp_path, "kernel-xfs-v5.img.xz")
+    _patch(path, 88, struct.pack(">I", 0xFFFFFFFF))
+    findings, coverage = _check(path, capsys)
+    assert "gives 4294967295 allocation groups, where its" in findings[0]["detail"] and coverage["inodes checked"] == 64
+    _patch(path, 88, struct.pack(">I", 1000))
+    _patch(path, 8, struct.pack(">Q", 1000 * struct.unpack(">I", _read(path, 84, 4))[0]))
+    findings, coverage = _check(path, capsys)
+    assert "allocation groups 1 to 999 are past the end of the volume" in " ".join(f["detail"] for f in findings)
+    assert coverage["group headers checked"] == 4
+
+
 def test_the_bounds_are_said(tmp_path, capsys, monkeypatch):
     path = _unpack(tmp_path, "xfs-deleted.img.xz")
     monkeypatch.setattr(xfscheck, "MAX_INODES", 128)
     findings, _ = _check(path, capsys)
     assert [f["detail"] for f in findings] == ["more than 128 inodes: the rest not checked"]
-    monkeypatch.setattr(xfscheck, "MAX_BLOCKS", 3)
+    monkeypatch.setattr(xfscheck, "MAX_BLOCKS", 7)                      # with the group's four headers
     findings, coverage = _check(path, capsys)
-    assert findings[0]["detail"] == "more than 3 blocks: the rest not checked" and coverage["B+tree blocks checked"] == 3
+    assert findings[0]["detail"] == "more than 7 blocks: the rest not checked" and coverage["B+tree blocks checked"] == 3
+
+
+def test_an_inodes_extents_are_bounded(tmp_path, capsys, monkeypatch):
+    path = _unpack(tmp_path, "xfs-btree-dirs.img.xz")
+    monkeypatch.setattr(xfscheck, "MAX_EXTENTS", 5)
+    findings, coverage = _check(path, capsys)
+    assert any(f["check"] == "limit" and "more than 5 extents: the rest not followed" in f["detail"] for f in findings)
+    assert coverage["folder blocks checked"] < 1691
 
 
 def test_the_gui_says_what_the_command_says(env, server, tmp_path):  # noqa: F811

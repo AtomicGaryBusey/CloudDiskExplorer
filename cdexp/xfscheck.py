@@ -22,11 +22,15 @@ from __future__ import annotations
 import stat
 import struct
 
+from .bounded import Capped
 from .damaged import MAX_FAILED, Budget, pieces
 from .xfsdeleted import MAX_INODES, Geometry, bmbt_record
 from .xfsreplay import DA_FIELDS, DA_MAGICS, FIELDS, INODE_FIELDS, _good
 
-MAX_BLOCKS = 1 << 21        # blocks of trees, folders and attributes checked
+MAX_BLOCKS = 1 << 21        # blocks of group headers, trees, folders and attributes checked, each time one is named
+MAX_FOLDER_BLOCK = 1 << 16  # bytes: XFS's own limit
+MIN_GROUP = 64              # blocks: XFS's own limit
+PROGRESS = 1 << 14          # blocks and inodes between two words of progress (where a cancelled job ends)
 MAX_EXTENTS = 1 << 22       # extents followed of one inode
 MAX_LISTED = 50             # findings of one kind listed one by one; the rest counted
 MAX_LEVELS = 9
@@ -44,14 +48,19 @@ class XfsCheckError(Exception):
 
 
 class _Check:
-    def __init__(self, fs, name, dirty: bool, log):
+    def __init__(self, fs, size: int, name, dirty: bool, log):
+        self.size = size
         self.fh, self.geo, self.name, self.dirty, self.log = fs.fh, Geometry(fs.sb), name, dirty, log
         if not self.geo.v5:
             raise XfsCheckError("this XFS volume is version 4, whose blocks have no checksums: there is nothing to check")
         sb = fs.sb
+        if self.geo.dir_block > MAX_FOLDER_BLOCK or self.geo.agblocks < MIN_GROUP:
+            raise XfsCheckError(f"the superblock gives folder blocks of {self.geo.dir_block} bytes and allocation groups "
+                                f"of {self.geo.agblocks} blocks, which XFS does not have")
         self.ro, self.incompat = int(sb.sb_features_ro_compat), int(sb.sb_features_incompat)
         self.budget, self.findings, self.listed = Budget(MAX_FAILED), [], {}
         self.seen: set[int] = set()
+        self.chunks: set[int] = set()
         self.slots = self.blocks = 0
         self.stopped = False
         self.count = dict.fromkeys(("group headers", "B+tree blocks", "inodes", "extent list blocks", "folder blocks",
@@ -109,19 +118,26 @@ class _Check:
                      + self.maybe(), ino)
 
     def take(self, block: int, what: str, ino: int | None = None) -> bool:
-        """Whether a block (by its number in the volume) is to be checked: once, and within the bound."""
-        if self.stopped:
-            return False
-        if self.blocks >= MAX_BLOCKS:
-            self.stopped = True
-            self.finding("limit", "note", f"more than {MAX_BLOCKS} blocks: the rest not checked")
+        """Whether a block (by its number in the volume) is to be checked: once, and within the bound, which one named
+        again is charged to too."""
+        if not self.charge():
             return False
         if block in self.seen:
             self.finding("twice", self.severity(), f"{what} at byte {block * self.geo.block_size} of the volume: another structure has "
                                                    f"this block too{self.maybe()}", ino)
             return False
         self.seen.add(block)
+        return True
+
+    def charge(self) -> bool:
+        if not self.stopped and self.blocks >= MAX_BLOCKS:
+            self.stopped = True
+            self.finding("limit", "note", f"more than {MAX_BLOCKS} blocks: the rest not checked")
+        if self.stopped:
+            return False
         self.blocks += 1
+        if self.blocks % PROGRESS == 0:
+            self.log(f"check-volume: {self.blocks} blocks and {self.slots} inodes checked")
         return True
 
     # -- allocation groups --
@@ -133,6 +149,8 @@ class _Check:
         for i, (magic, what) in enumerate(((b"XFSB", "superblock"), (b"XAGF", "free space header (AGF)"),
                                            (b"XAGI", "inode header (AGI)"), (b"XAFL", "free list (AGFL)"))):
             at, what = base + i * sector, f"allocation group {agno}'s {what}"
+            if not self.charge():
+                return
             raw = self.read([at], sector, what)
             if raw is None:
                 continue
@@ -206,11 +224,18 @@ class _Check:
             self.stopped = True
             self.finding("limit", "note", f"more than {MAX_INODES} inodes: the rest not checked")
             return
+        if self.slots % PROGRESS == 0:
+            self.log(f"check-volume: {self.blocks} blocks and {self.slots} inodes checked")
         if (first + 63) >> geo.inopblog >= geo.agblocks:
             self.finding("pointer", self.severity(), f"allocation group {agno}'s B+tree of inodes names inodes past the "
                                                      f"group's end{self.maybe()}")
             return
         size, start = geo.inode_size, geo.inode_byte(agno, first)
+        if start in self.chunks:
+            self.finding("twice", self.severity(), f"allocation group {agno}'s B+tree of inodes names the inodes at byte "
+                                                   f"{start} of the volume twice{self.maybe()}")
+            return
+        self.chunks.add(start)
         data, gaps = pieces(self.fh, [start], 64 * size, self.budget)
         for i in range(64):
             if self.incompat & 0x2 and holes >> i // 4 & 1:
@@ -251,9 +276,9 @@ class _Check:
                         break
                     self.one(fsb + i, 1, (b"XARM",), "attribute blocks", "its extended attributes", ino)
 
-    def extents(self, fork: bytes, form: int, count: int, ino: int) -> list:
+    def extents(self, fork: bytes, form: int, count: int, ino: int) -> Capped:
         """A fork's extents: (file block, file system block, count, unwritten). The blocks of its list are checked."""
-        geo, out = self.geo, []
+        geo, out = self.geo, Capped(MAX_EXTENTS)
 
         def records(raw, at, n):
             for i in range(n):
@@ -261,12 +286,10 @@ class _Check:
                 if not geo.fsb_valid(run[1], run[2]):
                     self.finding("pointer", self.severity(), f"inode {ino}: an extent of {run[2]} blocks at file system "
                                                              f"block {run[1]} is not in the volume{self.maybe()}", ino)
-                elif len(out) >= MAX_EXTENTS:
+                elif not out.add(run):
                     self.finding("limit", "note", f"inode {ino}: more than {MAX_EXTENTS} extents: the rest not followed",
                                  ino)
                     return
-                else:
-                    out.append(run)
 
         if form == 2:
             records(fork, 0, min(count, len(fork) // 16))
@@ -279,7 +302,7 @@ class _Check:
                                                      f"records, which cannot be{self.maybe()}", ino)
             return out
         stack = [(p, level - 1) for p in reversed(struct.unpack_from(f">{n}Q", fork, 4 + 8 * most))]
-        while stack and not self.stopped and len(out) < MAX_EXTENTS:
+        while stack and not self.stopped and not out.dropped:
             fsb, level = stack.pop()
             raw = self.one(fsb, 1, (b"BMA3",), "extent list blocks", "its list of extents", ino)
             if raw is None:
@@ -298,19 +321,22 @@ class _Check:
                 records(raw, 72, n)
         return out
 
-    def folder(self, runs: list, ino: int) -> None:
+    def folder(self, runs: Capped, ino: int) -> None:
         """A folder's blocks, each of one or more file system blocks that need not lie together."""
-        per, waiting = self.geo.dir_block // self.geo.block_size, {}
+        geo, what = self.geo, f"inode {ino}: a block of its entries"
+        per, waiting = geo.dir_block // geo.block_size, {}
         for first, fsb, count, _ in runs:
             for i in range(count):
                 if self.stopped:
                     return
                 number, within = divmod(first + i, per)
+                mine = self.take(geo.fsb_to_byte(fsb + i) // geo.block_size, what, ino)     # charged before it is kept
                 parts = waiting.setdefault(number, {})
-                parts[within] = fsb + i
+                parts[within] = fsb + i if mine else None
                 if len(parts) == per:
                     del waiting[number]
-                    self.block([parts[x] for x in range(per)], 1, _DIR, "folder blocks", "its entries", ino)
+                    if None not in parts.values():
+                        self.block([parts[x] for x in range(per)], 1, _DIR, "folder blocks", "its entries", ino, True)
         for number in sorted(waiting):
             self.finding("pointer", self.severity(), f"inode {ino}: its folder block {number} has only "
                                                      f"{len(waiting[number])} of its {per} parts{self.maybe()}", ino)
@@ -318,14 +344,15 @@ class _Check:
     def one(self, fsb: int, count: int, magics, kind: str, what: str, ino: int) -> bytes | None:
         return self.block([fsb], count, magics, kind, what, ino)
 
-    def block(self, fsbs: list[int], count: int, magics, kind: str, what: str, ino: int) -> bytes | None:
+    def block(self, fsbs: list[int], count: int, magics, kind: str, what: str, ino: int,
+              taken: bool = False) -> bytes | None:
         """One of an inode's own blocks: `count` file system blocks at each of `fsbs`. Its bytes if it is right."""
         geo, what = self.geo, f"inode {ino}: a block of {what}"
         if not all(geo.fsb_valid(fsb, count) for fsb in fsbs):
             self.finding("pointer", self.severity(), f"{what} is not in the volume{self.maybe()}", ino)
             return None
         places = [geo.fsb_to_byte(fsb) for fsb in fsbs]
-        if not all([self.take(place // geo.block_size, what, ino) for place in places]):
+        if not taken and not all([self.take(place // geo.block_size, what, ino) for place in places]):
             return None
         raw = self.read(places, count * geo.block_size, what, ino)
         if raw is None:
@@ -342,10 +369,19 @@ class _Check:
         return raw if self.right(raw, fields, place_at, places[0], what, ino) else None
 
     def run(self) -> tuple[list[dict], dict]:
-        for agno in range(self.geo.agcount):
+        geo = self.geo
+        due = -(-geo.dblocks // geo.agblocks)
+        if geo.agcount != due:
+            self.finding("pointer", "inconsistent", f"the superblock gives {geo.agcount} allocation groups, where its "
+                                                    f"{geo.dblocks} blocks make {due}")
+        for agno in range(min(geo.agcount, due)):
             if self.stopped:
                 break
-            self.log(f"check-volume: allocation group {agno + 1} of {self.geo.agcount}")
+            if agno * geo.agblocks * geo.block_size >= self.size:
+                self.finding("unread", "inconsistent", f"allocation groups {agno} to {min(geo.agcount, due) - 1} are past the "
+                                                       "end of the volume: not checked")
+                break
+            self.log(f"check-volume: allocation group {agno + 1} of {geo.agcount}")
             self.group(agno)
         if self.below:
             self.finding("not checked", "note", f"{self.below} block(s) of B+trees could not be used: what lies below "
@@ -371,4 +407,4 @@ def check(volume, name, log) -> tuple[list[dict], dict]:
         raise XfsCheckError(f"{volume.label} is the volume with its log's changes laid over it, whose checksums Linux "
                             f"would write anew. Check the volume as it lies, {volume.label.removesuffix('@replayed')}")
     found = notreplayed.read(volume)
-    return _Check(volume.fs, name, found is not None and found.state != "clean", log).run()
+    return _Check(volume.fs, volume.size, name, found is not None and found.state != "clean", log).run()
