@@ -145,7 +145,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261224d: 46a4f212 (named 2026-12-24)
+### stable-20261224d: 46a4f212 (named 2026-12-24, tag object `911b47f4`)
 
 The thirtieth named build, named on my own judgment under the owner's standing word of 2026-12-19: a file on sectors that nobody read says
 so. 68 commits after `stable-20261224c`. CHANGELOG.md has every change; what matters most:
