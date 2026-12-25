@@ -5,6 +5,16 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A disk's source that does not answer (2026-12-24)
+
+- **Fixed:** a cancel is heard while a disk's source does not answer: between tries, in the waits, before the source is asked
+  whether it is still there, and while a request is out. The job ends as cancelled, with its rows and failed reads. It took up to
+  498 seconds, and the job then ended as done.
+- **Added:** after the first failed try the job and the command line say what failed, that it is tried again and the longest it can
+  take (`source_trying`); `cancel_requested` says that a cancel was asked for.
+- **Changed:** what is fetched ahead is asked for once, so a source that is gone is found out sooner.
+- **Fixed:** "1 directory could not be read", not "1 directories".
+
 ### Answers that were empty with no reason (2026-12-24)
 
 - **Added:** `diff --format csv` and `-o FILE`; the GUI's Save as has CSV for it too (feature `diff-csv`).
