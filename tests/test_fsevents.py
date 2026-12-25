@@ -194,6 +194,13 @@ def test_no_rows_says_which_of_four_reasons(tmp_path, monkeypatch):
     what, said = run({"/.fseventsd/fseventsd-uuid": b"X", page: good},
                      change=("UPDATE entries SET deleted = 1 WHERE path = ?", (page,)))
     assert what == "not found" and "1 deleted page file(s) are listed there" in said
+    # the folder itself there as a deleted one, with its page files or without: not "no such folder"
+    for change, words in (("UPDATE entries SET deleted = 1 WHERE path LIKE '/.fseventsd%'", "; 1 deleted page file(s) are listed in it"),
+                          ("UPDATE entries SET deleted = 1, name = 'x' || name WHERE path LIKE '/.fseventsd%'",
+                           ", with no page file in it")):
+        what, said = run({page: good}, change=(change,))
+        assert what == "not found" and "the folder was deleted, and is listed as a deleted one only" + words in said
+        assert "no such folder" not in said
     # the folder, or one above it, not readable when the index was made
     for folder in ("/.fseventsd", "/"):
         what, said = run({"/x/a": b"x"}, change=("INSERT OR REPLACE INTO meta VALUES ('unreadable_paths', ?)",

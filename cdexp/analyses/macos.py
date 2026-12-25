@@ -631,7 +631,15 @@ def _no_page_files(session, folder: str) -> tuple[str, str]:
     if (above := index.unread_above(folder)) is not None:
         return (f"{start} could be looked for: {cli._printable(above[0])} could not be read when the volume was indexed "
                 f"({cli._printable(str(above[1]))[:200]}), so whether it holds any is not known"), "not read"
-    there = [r for r in index.lookup_all(folder, case_insensitive=session.case_insensitive) if not r["deleted"]]
+    named = index.lookup_all(folder, case_insensitive=session.case_insensitive)
+    there = [r for r in named if not r["deleted"]]
+    held = index.db.execute("SELECT name, deleted FROM entries WHERE parent_path = ?"
+                            + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)).fetchall()
+    gone = sum(1 for r in held if r["deleted"] and fsevents.NAME.match(r["name"]))
+    if not there and any(r["kind"] == "dir" for r in named):
+        return (f"{start}: the folder was deleted, and is listed as a deleted one only"
+                + (f"; {gone} deleted page file(s) are listed in it, and not read here (export them to read them)" if gone
+                   else ", with no page file in it")), "not found"
     if not there:
         return (f"{start}: there is no such folder on this volume (each volume macOS mounts keeps its own: open the Data "
                 f"volume for the user's files, or an external drive's volume)"
@@ -639,9 +647,6 @@ def _no_page_files(session, folder: str) -> tuple[str, str]:
                    if (n := index.unread_unnamed()) else "")), "not found"
     if there[0]["kind"] != "dir":
         return f"{start}: it is a {there[0]['kind']}, not a folder", "not found"
-    held = index.db.execute("SELECT name, deleted FROM entries WHERE parent_path = ?"
-                            + (" COLLATE NOCASE" if session.case_insensitive else ""), (folder,)).fetchall()
-    gone = sum(1 for r in held if r["deleted"] and fsevents.NAME.match(r["name"]))
     live = sorted(r["name"] for r in held if not r["deleted"])
     return (f"{start}: the folder is there and holds "
             + (", ".join(cli._printable(n)[:80] for n in live[:5]) + (f" and {len(live) - 5} more" if len(live) > 5 else "")

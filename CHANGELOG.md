@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### `fsevents` where the folder of page files was deleted (2026-12-25)
+
+- **Fixed:** with no page files to read, `fsevents` said that there is no `/.fseventsd` folder, also where the volume lists it as deleted. It
+  says so now, and how many deleted page files are listed in it. (Asked by the MCP server.)
+
 ### A FAT or exFAT root folder that was overwritten with zeros (2026-12-25)
 
 - **Fixed:** the index said that such a folder is damaged on the disk, and `volinfo` that it reads as zeros. The index's messages say now that
