@@ -575,6 +575,7 @@ class EwfDisk(io.RawIOBase):
             data = self._cache.get(i)
             if data is not None:
                 self._cache.move_to_end(i)
+                neverread.again(self, i)
                 return data
         c = self.chunks[i]
         want = min(self.chunk_size, self.size - i * self.chunk_size)
@@ -583,7 +584,8 @@ class EwfDisk(io.RawIOBase):
         if c.compressed:
             if stored > self.chunk_size + (1 << 16) + 64:   # deflate's worst case for a chunk, plus zlib's framing
                 raise EwfReadError(f"{where}: {stored} compressed bytes for a {self.chunk_size}-byte chunk")
-            raw = self._segment_read(c.segment, c.offset, stored, where)
+            with neverread.making(self, i):
+                raw = self._segment_read(c.segment, c.offset, stored, where)
             engine = zlib.decompressobj()
             try:
                 data = engine.decompress(raw, self.chunk_size)
@@ -594,7 +596,8 @@ class EwfDisk(io.RawIOBase):
         else:
             if stored < want + 4:
                 raise EwfReadError(f"{where}: {stored} bytes stored for {want} bytes and a checksum")
-            raw = self._segment_read(c.segment, c.offset, want + 4, where)
+            with neverread.making(self, i):
+                raw = self._segment_read(c.segment, c.offset, want + 4, where)
             data = raw[:want]
             if _adler(data) != struct.unpack_from("<I", raw, want)[0]:
                 raise EwfReadError(f"{where} fails its Adler-32 checksum: damaged")

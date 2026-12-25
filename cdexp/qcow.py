@@ -32,6 +32,7 @@ import threading
 import zlib
 from collections import OrderedDict
 
+from . import neverread
 from .unread import answered
 
 MAGIC = b"QFI\xfb"
@@ -339,11 +340,13 @@ class QcowDisk(io.RawIOBase):
         table = self._tables.get(offset)
         if table is not None:
             self._tables.move_to_end(offset)
+            neverread.again(self, ("table", offset))
             return table
         self._aligned(offset, "an L2 table")
         if offset + 8 * self.l2_entries > self.file_size:
             raise QcowReadError(f"an L2 table at {offset} runs past the image")
-        table = struct.unpack(f">{self.l2_entries}Q", self._read(offset, 8 * self.l2_entries))
+        with neverread.making(self, ("table", offset)):
+            table = struct.unpack(f">{self.l2_entries}Q", self._read(offset, 8 * self.l2_entries))
         self._tables[offset] = table
         while len(self._tables) > TABLE_CACHE:
             self._tables.popitem(last=False)
@@ -361,6 +364,7 @@ class QcowDisk(io.RawIOBase):
         data = self._clusters.get(number)
         if data is not None:
             self._clusters.move_to_end(number)
+            neverread.again(self, number)
             return data
         if self.compression not in (0, 1):
             raise QcowReadError(f"compression type {self.compression}: not read (qcow2 has 0, deflate, and 1, zstd)")
@@ -375,11 +379,13 @@ class QcowDisk(io.RawIOBase):
             length = min(sectors * 512 - (offset & 511), self.file_size - offset)
         if length <= 0:
             raise QcowReadError(f"compressed cluster {number} lies past the image")
+        with neverread.making(self, number):
+            stored = self._read(offset, length)
         if self.compression == 1:          # one Zstandard frame, then padding to the sector
             from . import zstdframe
 
             try:
-                data = zstdframe.decompress(self._read(offset, length), self.cluster)
+                data = zstdframe.decompress(stored, self.cluster)
             except zstdframe.ZstdUnavailable as exc:
                 raise QcowReadError(f"compressed cluster {number}: {exc}") from None
             except ValueError as exc:
@@ -387,7 +393,7 @@ class QcowDisk(io.RawIOBase):
         else:
             engine = zlib.decompressobj(-15)
             try:
-                data = engine.decompress(self._read(offset, length), self.cluster)
+                data = engine.decompress(stored, self.cluster)
             except zlib.error as exc:
                 raise QcowReadError(f"compressed cluster {number} does not decompress: {exc}") from None
         if len(data) < self.cluster:

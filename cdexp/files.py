@@ -191,7 +191,14 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     if before_recall and (volume.fs_type != "ntfs" or stream or attr_type is not None):
         raise ContentsUnavailable("earlier contents are kept only for deduplicated NTFS files")
     if volume.fs_type == "ntfs":
-        record = fs.mft.get(entry["ref"])
+        try:
+            record = fs.mft.get(entry["ref"])
+        except ValueError as exc:
+            if str(exc) != "Fixup mismatch":
+                raise
+            raise ContentsUnavailable(
+                f"MFT record {entry['ref']} is damaged: its update sequence does not match (one of its sectors is torn, "
+                "changed or was never read). What it says of the file's data, or holds of it, is not used") from None
         if attr_type is not None:
             # A raw NTFS attribute other than $DATA, e.g. a directory's $I30 $INDEX_ALLOCATION.
             from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE

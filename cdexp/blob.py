@@ -24,6 +24,7 @@ import contextvars
 import functools
 import hashlib
 import io
+import itertools
 import re
 import json
 import mmap
@@ -881,6 +882,71 @@ def _disjoint(ranges):
     return [(start, end) for start, end in out]
 
 
+class Pages:
+    """Pages kept in memory, `limit` bytes of them for all the files that share it, the longest unused dropped first. Until
+    2026-12-24 each file had 256 MiB of its own: a scan of an image split into 8 parts held 2.7 GB, and one of 50 would have
+    asked for 13."""
+
+    def __init__(self, limit: int):
+        self.limit, self.bytes = limit, 0
+        self.pages: OrderedDict[tuple[int, int], bytes] = OrderedDict()     # (whose, which)
+        self.lock = threading.RLock()       # a file that the garbage collector closes in here drops its own
+
+    def get(self, key):
+        with self.lock:
+            data = self.pages.get(key)
+            if data is not None:
+                self.pages.move_to_end(key)
+            return data
+
+    def put(self, key, data: bytes) -> None:
+        with self.lock:
+            self.drop([key])
+            size = len(data)
+            self.pages[key] = data
+            self.bytes += size
+            while self.bytes > self.limit and self.pages:
+                size = len(self.pages.popitem(last=False)[1])
+                self.bytes -= size
+
+    def drop(self, keys) -> None:
+        with self.lock:
+            for key in keys:
+                size = len(self.pages.pop(key, b""))
+                self.bytes -= size
+
+
+class _Own:
+    """One file's pages in a Pages, by page number."""
+
+    _numbers = itertools.count(1)
+
+    def __init__(self, shared: Pages):
+        self.shared, self.whose = shared, next(self._numbers)
+
+    def get(self, page: int):
+        return self.shared.get((self.whose, page))
+
+    def __contains__(self, page: int) -> bool:
+        return (self.whose, page) in self.shared.pages
+
+    def __setitem__(self, page: int, data: bytes) -> None:
+        self.shared.put((self.whose, page), data)
+
+    def _keys(self) -> list:
+        with self.shared.lock:
+            return [key for key in self.shared.pages if key[0] == self.whose]
+
+    def __len__(self) -> int:
+        return len(self._keys())
+
+    def clear(self) -> None:
+        self.shared.drop(self._keys())
+
+
+MEMORY = Pages(256 << 20)           # of every remote file open in this process, the parts of a split image among them
+
+
 class RemoteDisk(io.RawIOBase):
     """Seekable, read-only file object over a blob SAS URL (or any HTTP server with Range support)."""
 
@@ -891,6 +957,7 @@ class RemoteDisk(io.RawIOBase):
     # reads an immutable source: its bytes are kept and given again. Without this default every such reader failed
     # at its first read (the whole run on the merge of the security fixes, 2026-12-04: 11 tests, all AWS).
     reuse = True
+    _memory = None
     _answered = (0, 511)        # the last range the source gave; before any, its first bytes
     _ahead_failed = False       # the last request was one made ahead, and failed: the next read asks for its own page only
 
@@ -902,7 +969,7 @@ class RemoteDisk(io.RawIOBase):
         readahead: int = READAHEAD,
         max_request: int = MAX_REQUEST,
         workers: int = DEFAULT_WORKERS,
-        memory_pages: int = 4096,
+        memory_pages: int | None = None,        # of its own; None: it shares MEMORY
         use_page_ranges: bool = True,
         cache_key: str | None = None,
         auth=None,
@@ -923,9 +990,7 @@ class RemoteDisk(io.RawIOBase):
         self.stats = Stats()
         self._local = threading.local()
         self._pos = 0
-        self._memory: OrderedDict[int, bytes] = OrderedDict()
-        self._memory_max = memory_pages
-        self._memory_lock = threading.Lock()
+        self._memory = _Own(MEMORY if memory_pages is None else Pages(memory_pages * page))
         self._inflight: dict[int, threading.Event] = {}
         self._inflight_lock = threading.Lock()
         self.store = None
@@ -1382,11 +1447,7 @@ class RemoteDisk(io.RawIOBase):
         return self.reuse and (self._cached(page) or self._is_unwritten(page))
 
     def _remember(self, page: int, data: bytes) -> None:
-        with self._memory_lock:
-            self._memory[page] = data
-            self._memory.move_to_end(page)
-            while len(self._memory) > self._memory_max:
-                self._memory.popitem(last=False)
+        self._memory[page] = data
 
     def _runs(self, pages) -> list[tuple[int, int]]:
         """Group sorted page numbers into (first, count) runs of consecutive pages, capped in size."""
@@ -1538,10 +1599,7 @@ class RemoteDisk(io.RawIOBase):
         if not self.reuse:
             return self._ask(page * self.page, self._page_length(page))
         for _ in range(3):
-            with self._memory_lock:
-                data = self._memory.get(page)
-                if data is not None:
-                    self._memory.move_to_end(page)
+            data = self._memory.get(page)
             if data is not None:
                 with self.stats.lock:
                     self.stats.cache_hits += 1
@@ -1678,6 +1736,8 @@ class RemoteDisk(io.RawIOBase):
             self.store.close()
         if self.audit is not None and not self.audit.closed:
             self.audit.close()
+        if not self.closed and self._memory is not None:
+            self._memory.clear()
         super().close()
 
 

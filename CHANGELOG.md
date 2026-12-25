@@ -5,6 +5,23 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### An NTFS file whose own record is damaged (2026-12-24)
+
+- **Changed:** `cat`, `cp` and the GUI say that the file's MFT record is damaged, and which one. They said "Fixup mismatch" only.
+
+### Memory for remote disks (2026-12-24)
+
+- **Fixed:** all the remote files open in one cdexp share 256 MiB of memory for the pages they read. Before, each had 256 MiB of its
+  own, so a scan of a whole image split into 8 parts held 2.7 GB, and one of many parts could take all of the computer's memory.
+
+### NTFS file records of a lost or older MFT (2026-12-24)
+
+- **Added:** `cdexp mft-search` (analysis and feature `mft-search`): the MFT records that lie anywhere on a volume, for an NTFS volume
+  whose `$MFT` is lost and for what is left of one from before a format. It reads the whole volume and needs no index. A path is given
+  only as far as the records prove it, and what is likely but not proved says so.
+- **Changed:** the description of an NTFS volume that does not open names `cdexp mft-search`.
+- **Changed:** the GUI's Analyze menu opens on a volume with no index or no file system, for the analyses that need neither.
+
 ### Files on sectors that nobody read (2026-12-24)
 
 - **Added:** an acquisition that meets a bad sector puts something in its place, mostly zeros, and E01, Ex01, AFF and AFF4 images

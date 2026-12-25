@@ -701,13 +701,12 @@ export function ExplorerTree(props: Props) {
               {!locked && (
                 <Menu>
                   <MenuTrigger disableButtonEnhancement>
-                    <MenuItem icon={<Beaker16Regular />} disabled={!v.indexed || !openable}>
-                      Analyze
-                    </MenuItem>
+                    <MenuItem icon={<Beaker16Regular />}>Analyze</MenuItem>
                   </MenuTrigger>
                   <MenuPopover>
                     <MenuList>
-                      <AnalyzeMenuItems fsType={v.fs_type} onPick={(kind) => props.onAnalyze(disk, v, kind)} />
+                      <AnalyzeMenuItems fsType={v.fs_type} disabled={!v.indexed || !openable}
+                                        onPick={(kind) => props.onAnalyze(disk, v, kind)} />
                     </MenuList>
                   </MenuPopover>
                 </Menu>

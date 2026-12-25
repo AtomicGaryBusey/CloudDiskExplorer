@@ -244,12 +244,14 @@ def _sound_sectors(raw: bytes) -> int:
     return sound
 
 
-def parse_record(segment: int, raw: bytes, readable: int | None = None) -> Record | None:
+def parse_record(segment: int, raw: bytes, readable: int | None = None, runs: list | None = None) -> Record | None:
     """Parse one MFT record. Returns None for a segment that holds no record (no FILE signature). Raises
     DamagedRecord for one torn in its first sector. One torn after that keeps what lies wholly in the sectors before
     (`readable`: its bytes before one that cannot be read), and a record whose attributes stop short of their end marker is returned with what was
     read before the damage and `damaged` saying where. parse_mft counts both, so a damaged record is never dropped
-    silently (found by the black-box tests: tests/blackbox, finding 6)."""
+    silently (found by the black-box tests: tests/blackbox, finding 6). `runs`, for a caller that wants to know where the
+    main data lies: each non-resident unnamed $DATA attribute is added to it as (lowest VCN, highest VCN, its flags, its
+    allocated size, the bytes of its mapping pairs)."""
     if raw[:4] != b"FILE" or len(raw) < 64:
         return None
     buf = bytearray(raw)
@@ -336,6 +338,10 @@ def parse_record(segment: int, raw: bytes, readable: int | None = None) -> Recor
                     interix = head
         elif attr_type == DATA and name_length == 0:
             lowest_vcn = struct.unpack_from("<Q", buf, offset + 16)[0]
+            if runs is not None:
+                highest_vcn, pairs = struct.unpack_from("<QH", buf, offset + 24)
+                runs.append((lowest_vcn, highest_vcn, _flags, struct.unpack_from("<Q", buf, offset + 40)[0],
+                             bytes(buf[offset + pairs : offset + length])))
             if lowest_vcn == 0:
                 _allocated, real, _initialized = _NONRES_SIZES.unpack_from(buf, offset + 40)
                 record.size = real
