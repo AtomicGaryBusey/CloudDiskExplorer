@@ -379,6 +379,97 @@ def test_no_hash_of_a_deleted_files_blocks_that_a_live_file_has(tmp_path, capsys
     assert row["held_now_by"] == path and row["recovery"].startswith("reallocated") and row["sha256"] is None
 
 
+def test_a_hash_of_blocks_in_use_only_where_the_inode_is_too():
+    """The commit security review: with no index, no live file is named, and the hash was given again."""
+    data, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    fs = _fs(data)
+    group, bs = fs._read_group_desc(0), fs.block_size
+    slot = group.bg_inode_table_lo * bs + (first - 1) * fs.sb.s_inode_size
+    block, = struct.unpack_from("<I", data, slot + 0x28)
+    bit = block - fs.sb.s_first_data_block
+    data[group.bg_block_bitmap_lo * bs + bit // 8] |= 1 << bit % 8
+    row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == first)
+    assert row["recovery"].startswith("partly reallocated: 1 of 3") and row["held_now_by"] is None and row["sha256"] is None
+    data[group.bg_inode_bitmap_lo * bs + (first - 1) // 8] |= 1 << (first - 1) % 8      # deleted while open: its own
+    row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == first)
+    assert row["inode_in_use"] and row["sha256"]
+
+
+def test_blocks_not_looked_at_give_no_hash(monkeypatch):
+    from cdexp.analyses import linuxfs
+
+    data, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    monkeypatch.setattr(linuxfs, "MAX_BITMAP_CHECKS", 2)
+    row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == first)
+    assert row["recovery"].startswith("3 blocks: only the first 2 checked") and row["sha256"] is None
+
+
+@pytest.mark.parametrize("gone, metadata", [(DTIME - 60, True), (DTIME + 60, False)])
+def test_what_the_journal_shows_is_not_hidden_by_another_deleted_inode(gone, metadata):
+    """The same review: an inode deleted earlier that names the file's block kept the journal's later use of it unsaid."""
+    data, facts = _deleted_image()
+    fs = _fs(data)
+    size, bs, block = fs.sb.s_inode_size, facts["bs"], facts["runs"][0][0]
+    table = fs._read_group_desc(0).bg_inode_table_lo * bs
+    other = next(n for n in range(12, fs.sb.s_inodes_per_group) if not any(data[table + (n - 1) * size:table + n * size]))
+    struct.pack_into("<H", data, (fs.sb.s_first_data_block + 1) * bs + 0x1C, 0)
+    raw = bytearray(data[table + (facts["inode"] - 1) * size:table + facts["inode"] * size])
+    flags, = struct.unpack_from("<I", raw, 0x20)
+    struct.pack_into("<I", raw, 0x20, flags & ~(extdeleted.EXTENTS_FL | extdeleted.INLINE_DATA_FL))
+    struct.pack_into("<II", raw, 0x04, bs, 0)
+    struct.pack_into("<I", raw, 0x14, gone)
+    struct.pack_into("<15I", raw, 0x28, block, *[0] * 14)
+    data[table + (other - 1) * size:table + other * size] = raw
+    where = _jmap(fs)
+    old = [bytes(data[where[j] * bs:where[j] * bs + bs]) for j in range(2, 4)]
+    folder = bytearray(old[1])                              # a later transaction logs the block as a folder's
+    _put_journal(data, fs, {1: _descriptor(5, [facts["table_block"], facts["dir"]], bs, False), 2: old[0], 3: old[1],
+                            4: _commit(5, bs), 5: _descriptor(6, [block], bs, False), 6: bytes(folder),
+                            7: _commit(6, bs)}, sequence=8)
+    said = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == facts["inode"])["recovery"]
+    if metadata:
+        assert said.startswith("free now, but used again later in the journal (as metadata: ")
+    else:
+        assert said.startswith("overwritten: 1 of 1 blocks") and f"inode {other}'s, which was deleted later" in said
+
+
+def test_of_several_that_name_a_block_the_one_deleted_last_is_said():
+    data, first, second, free = _two_deleted_with_their_blocks(DTIME + 60, second_from=1)
+    fs = _fs(data)
+    size = fs.sb.s_inode_size
+    table = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size
+    third = next(n for n in range(12, fs.sb.s_inodes_per_group) if not any(data[table + (n - 1) * size:table + n * size]))
+    raw = bytearray(data[table + (second - 1) * size:table + second * size])
+    struct.pack_into("<I", raw, 0x14, DTIME + 120)
+    struct.pack_into("<15I", raw, 0x28, free + 1, *[0] * 14)
+    data[table + (third - 1) * size:table + third * size] = raw
+    rows = {r["inode"]: r["recovery"] for r in _run(data, "ext-deleted")[0]}
+    assert "2 of 3 blocks" in rows[first] and f"inode {third}'s" in rows[first]
+    assert "1 of 3 blocks" in rows[second] and f"inode {third}'s" in rows[second]
+    assert rows[third].startswith("recoverable")
+
+
+def test_too_many_ranges_to_compare_give_no_hash(monkeypatch):
+    data, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=2)
+    monkeypatch.setattr(ops, "MAX_TOTAL_BITMAP_CHECKS", 0)
+    row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == first)
+    assert "; 3 of its blocks were not compared with those other deleted inodes name (too many)" in row["recovery"]
+    assert row["sha256"] is None
+
+
+def test_one_with_no_time_is_not_hidden_by_one_deleted_before():
+    data, first, second, free = _two_deleted_with_their_blocks(DTIME - 60)
+    fs = _fs(data)
+    size = fs.sb.s_inode_size
+    table = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size
+    third = next(n for n in range(12, fs.sb.s_inodes_per_group) if not any(data[table + (n - 1) * size:table + n * size]))
+    raw = bytearray(data[table + (second - 1) * size:table + second * size])
+    struct.pack_into("<I", raw, 0x14, 0)                    # on no list, and with no time
+    data[table + (third - 1) * size:table + third * size] = raw
+    rows = {r["inode"]: r["recovery"] for r in _run(data, "ext-deleted")[0]}
+    assert f"; 3 of its blocks are named by another deleted inode too ({third}), and nothing here tells" in rows[first]
+
+
 def test_two_deleted_in_one_second_name_the_same_blocks():
     data, first, second, _ = _two_deleted_with_their_blocks(DTIME, second_from=1)
     rows = {r["inode"]: r["recovery"] for r in _run(data, "ext-deleted")[0]}

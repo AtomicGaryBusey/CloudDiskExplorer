@@ -2037,7 +2037,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         return None, ("not known: the inode's is the deletion's, which Linux sets as it frees the blocks (see "
                       "changed), and the journal holds no copy from before it")
 
-    budget = {"checks": _ops.MAX_TOTAL_BITMAP_CHECKS, "bytes": _ops.MAX_TOTAL_HASHED}
+    budget = {"checks": _ops.MAX_TOTAL_BITMAP_CHECKS, "bytes": _ops.MAX_TOTAL_HASHED,
+              "rivals": _ops.MAX_TOTAL_BITMAP_CHECKS}         # its own: many of them do not use up the others
     other_files = {"rows": 0, "omitted": 0}
 
     def earlier_files(number, files, own, keys):
@@ -2079,7 +2080,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                 recovery = f"inline data: held in the journal's copy of the inode ({_tx_text(data_tx)})"
                 runs = inline_runs(data, data.get("at"), inline)
             elif data["size"] and data is not inode or extdeleted.extents(data):
-                recovery, runs, _, holder, _, _ = recover(data, [], data_tx.order, number)
+                recovery, runs, _, holder, *_ = recover(data, [], data_tx.order, number)
             if later is not None and recovery:
                 recovery = older_state(later_tx, later, recovery)
             modified, modified_from = own_modified(number, inode)
@@ -2157,17 +2158,34 @@ def run_ext_deleted(session, opts, log) -> Result:
         return (f"; block {block}, its first in use, is no live file's the index has (the file system's own "
                 f"structures, a directory, or an unindexed file)"), None
 
-    def named_by_others(start, count, number):
-        """[(first, end, inode, deleted)]: the parts of a block range that another deleted inode still names."""
+    def named_by_others(start, count, number, deleted):
+        """[(first, end, inode, deleted)]: the parts of a block range that another deleted inode still names, in order and
+        apart from each other: where several name one, the one that was deleted last (one with no time comes after those
+        deleted before `deleted`). None where there are too many to compare."""
         import bisect
+        import heapq
 
-        out, at = [], bisect.bisect_left(place_starts, start + count) - 1
-        while at >= 0 and place_ends[at] > start and budget["checks"] > 0:
-            budget["checks"] -= 1
+        found, at = [], bisect.bisect_left(place_starts, start + count) - 1
+        while at >= 0 and place_ends[at] > start:
+            if budget["rivals"] <= 0:
+                return None
+            budget["rivals"] -= 1
             first, end, other, gone = in_place[at]
             if end > start and other != number:
-                out.append((max(first, start), min(end, start + count), other, gone))
+                found.append((max(first, start), min(end, start + count), other, gone))
             at -= 1
+        found.sort(key=lambda x: x[:3])
+        out, open_, i = [], [], 0
+        edges = sorted({edge for part in found for edge in part[:2]})
+        for low, high in zip(edges, edges[1:]):
+            while i < len(found) and found[i][0] <= low:
+                _, end, other, gone = found[i]
+                heapq.heappush(open_, (-(gone or deleted or 0), other, end))
+                i += 1
+            while open_ and open_[0][2] <= low:
+                heapq.heappop(open_)
+            if open_:
+                out.append((low, high, open_[0][1], -open_[0][0]))
         return out
 
     def recover(inode, tree_notes, order, number, deleted=None):
@@ -2187,19 +2205,15 @@ def run_ext_deleted(session, opts, log) -> Result:
         in_use = checked = total = 0
         first_used = None               # the first block in use now: whose it is, named below
         later = 0                       # of `taken`: free now
+        uncompared = 0                  # blocks not compared with what other deleted inodes name
         rivals: dict = {}               # another deleted inode that names blocks of it: how many, where no time tells whose
         for logical, block, count, uninit in extents:
             if logical * bs != position or uninit:
                 whole = False
             others = used_since(block, count, order, number, inode["generation"], own) if order is not None else []
-            named: dict = {}        # a block: the deleted inode that had it last, of those that still name it
-            for first, end, other, gone in named_by_others(block, count, number):
-                for b in range(first, min(end, first + max(0, MAX_BITMAP_CHECKS - checked))):
-                    if budget["checks"] <= 0:
-                        break
-                    budget["checks"] -= 1
-                    if b not in named or (gone or 0) > (named[b][1] or 0):
-                        named[b] = other, gone
+            named = named_by_others(block, count, number, deleted)
+            if named is None:
+                named, uncompared = [], uncompared + count
             places: dict = {}       # blocks of its data that only the journal has
             for b in range(block, block + count):
                 if order is not None and b in nodes and inode["kind"] == "file" and checked < MAX_BITMAP_CHECKS:
@@ -2218,6 +2232,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                     continue
                 while others and others[0][1] <= b:
                     others.pop(0)
+                while named and named[0][1] <= b:
+                    named.pop(0)
+                rival, gone = named[0][2:] if named and named[0][0] <= b else (None, 0)
                 if others and others[0][0] <= b:
                     again += 1
                     as_metadata = False
@@ -2225,19 +2242,18 @@ def run_ext_deleted(session, opts, log) -> Result:
                     later += b not in places
                     whose = whose or ((f"inode {others[0][3]}'s" if others[0][3] else "another file's"),
                                       f"by {_tx_text(others[0][2])}")
-                elif b in named and deleted and named[b][1] and named[b][1] != deleted:
-                    if named[b][1] > deleted:       # else the other was deleted first, and this file had them after it
-                        again += 1
-                        as_metadata = False
-                        taken += b not in places
-                        later += b not in places
-                        whose = whose or (f"inode {named[b][0]}'s", f"which was deleted later, {_ext_dtime(named[b][1])}, "
-                                                                   "and still names them")
-                elif b in named:
-                    rivals[named[b][0]] = rivals.get(named[b][0], 0) + 1
+                elif rival and deleted and gone > deleted:
+                    again += 1
+                    as_metadata = False
+                    taken += b not in places
+                    later += b not in places
+                    whose = whose or (f"inode {rival}'s", f"which was deleted later, {_ext_dtime(gone)}, and still names "
+                                                          "them")
                 elif order is not None and logged_last.get(b, order) > order and inode["kind"] != "directory":
                     again += 1
                     whose = whose or ("a folder's or another structure's", f"by {_tx_text(by_order[logged_last[b]])}")
+                elif rival and not (deleted and gone and gone < deleted):       # one deleted first had them before this file
+                    rivals[rival] = rivals.get(rival, 0) + 1
             total += count
             length = min(count * bs, max(0, size - logical * bs))
             from_journal += len(places)
@@ -2252,6 +2268,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             position = (logical + count) * bs
         if position < size:
             whole = False
+        missed = max(total - checked, uncompared)       # not looked at: not known to be the file's
+        taken, later = taken + missed, later + missed
         if checked < total:
             text = f"{total} blocks: only the first {checked} checked against the block bitmap"
         elif in_use == 0 and again and as_metadata:
@@ -2268,6 +2286,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                 text += f", and {again} more held other data since"
         else:
             text = f"reallocated: all {total} blocks are in use now"
+        if uncompared:
+            text += f"; {uncompared} of its blocks were not compared with those other deleted inodes name (too many)"
         if rivals:
             other = next(iter(rivals))
             text += (f"; {sum(rivals.values())} of its blocks are named by another deleted inode too ({other}"
@@ -2284,7 +2304,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             text += "; sparse, uninitialized or cut short, so data_runs do not give the file byte for byte"
         if tree_notes:
             text += "; " + "; ".join(dict.fromkeys(tree_notes))
-        return text, runs if whole else None, extents, holder, taken, later
+        return text, runs if whole else None, extents, holder, taken, later, in_use
 
     listed = {"rows": 0, "numbers": 0, "hashed": False}
 
@@ -2466,13 +2486,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                 order = max((t.order for t in txs if t.commit_ns is not None and t.commit_ns <= deleted_ns),
                             default=min(by_order, default=0) - 1) if deleted_ns is not None else None
                 gone = now["dtime"] if deleted_ns is not None else None
-                recovery, runs, _, holder, _, later_use = recover(now, [], order, number, gone)
-                # in use now: its own blocks still, or a live file's; free now: another file's since. No hash of those
-                taken = later_use + (holder is not None)
+                recovery, runs, _, holder, _, later_use, used = recover(now, [], order, number, gone)
+                # No hash of what can be another file's: blocks free now that one had since, and blocks in use now but
+                # where the inode is in use too (deleted while open, on the orphan list: they are its own still)
+                own_still = layout.inode_in_use(number) is True and holder is None
+                taken = later_use + (0 if own_still else used)
                 recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks") \
                     .replace(f", {CHANGED_AFTER}", "")
             elif then is not None:
-                recovery, runs, found_extents, holder, taken, _ = recover(
+                recovery, runs, found_extents, holder, taken, *_ = recover(
                     then, [], tx.order, number, now["dtime"] if deleted_ns is not None else None)
                 earlier_extents = extdeleted.extents_text(found_extents)
             elif now["kind"] == "symlink":
