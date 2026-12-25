@@ -1345,8 +1345,8 @@ class Sweep:
         page.wait_for_timeout(700)
         self.shot(page, "fat-check-volume-dialog")
         self.record("fat-check", "Check volume on FAT says what it checks, without NTFS's options",
-                    page.get_by_text(re.compile("Compares the FAT copies")).count() > 0
-                    and page.get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
+                    page.get_by_role("dialog").get_by_text(re.compile("Compares the FAT copies")).count() > 0
+                    and page.get_by_role("dialog").get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
         page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
         page.wait_for_timeout(5000)
         self.shot(page, "fat-check-volume-results")
@@ -1359,8 +1359,8 @@ class Sweep:
         page.wait_for_timeout(700)
         self.shot(page, "exfat-check-volume-dialog")
         self.record("fat-check", "Check volume on exFAT says what it checks, without NTFS's options",
-                    page.get_by_text(re.compile("Checks the boot region.s checksums")).count() > 0
-                    and page.get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
+                    page.get_by_role("dialog").get_by_text(re.compile("Checks the boot region.s checksums")).count() > 0
+                    and page.get_by_role("dialog").get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
         page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
         page.wait_for_timeout(5000)
         self.shot(page, "exfat-check-volume-results")
