@@ -94,6 +94,27 @@ def test_a_swap_after_the_check_cannot_move_a_single_write(tmp_path):
     print(f"renames refused while held (folder, parent, root): {refused}; a child's rename went: {child_moved}")
 
 
+def test_a_held_folder_is_neither_renamed_nor_removed(tmp_path):
+    """While an OutputDir is held Windows refuses to rename its folder or the folder above it, and to remove it, so no
+    other folder can be put at its path. test_manifest_custody.py skips its folder swaps on Windows for this reason."""
+    out = tmp_path / "case" / "export"
+    out.mkdir(parents=True)                                      # empty: only the hold can refuse its removal
+    attempts = {"rename": lambda: os.rename(out, out.with_name("moved")),
+                "rename its parent": lambda: os.rename(out.parent, tmp_path / "moved"),
+                "remove": lambda: os.rmdir(out)}
+    with outdir.OutputDir(out, _identity(out)) as held:
+        for what, attempt in attempts.items():
+            try:
+                attempt()
+            except PermissionError:
+                pass
+            else:
+                pytest.fail(f"Windows let another caller {what} the held folder")
+            assert held.names_it() is True, what
+    attempts["rename"]()                                         # closed: the same rename goes
+    assert not out.exists() and out.with_name("moved").is_dir()
+
+
 def test_no_component_is_ever_a_link(tmp_path):
     out = tmp_path / "export"
     out.mkdir()
