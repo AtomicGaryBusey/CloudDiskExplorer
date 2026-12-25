@@ -145,7 +145,7 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
-### stable-20261225b: e9a1adac (named 2026-12-25)
+### stable-20261225b: e9a1adac (named 2026-12-25, tag object `493e6dcf`)
 
 The thirty-second named build, named on my own judgment under the owner's standing word of 2026-12-19: what Btrfs' own checksums say of its
 tree blocks and of the files' contents. 30 commits after `stable-20261225`. CHANGELOG.md has every change; what matters most:
