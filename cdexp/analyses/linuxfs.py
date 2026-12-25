@@ -2126,7 +2126,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             held += layout.fh.read(length)
         return runs if runs and held == data else None
 
-    holders = {"table": None, "looked": 0}
+    holders = {"table": None, "looked": 0, "not_covered": None}
 
     def holder_of(block):
         """(words, path or None): which live file holds `block` now, by owner's extent table (built once, when first needed; the MCP
@@ -2157,6 +2157,33 @@ def run_ext_deleted(session, opts, log) -> Result:
             return f"; block {block}, its first in use, is {cli._printable(live[0]['path'])}'s now ({what})", live[0]["path"]
         return (f"; block {block}, its first in use, is no live file's the index has (the file system's own "
                 f"structures, a directory, or an unindexed file)"), None
+
+    def no_live_file_holds(extents):
+        """True only where the whole of a file's extents was looked up, and no live file or folder has any of it: not
+        without an index, nor when it cannot be read, lacks a file's location, or the lookups are used up."""
+        from .. import owner
+
+        index = getattr(session, "index", None)
+        if index is None or holders.get("unknown"):
+            return False
+        try:
+            for _, block, count, _ in extents:
+                if holders["looked"] >= MAX_HOLDER_LOOKUPS:
+                    holders["cut"] = holders.get("cut", 0) + 1
+                    return False
+                holders["looked"] += 1
+                if holders["table"] is None:
+                    holders["table"] = owner.build(session.volume, index, lambda m: None)
+                if holders["not_covered"] is None:
+                    holders["not_covered"] = owner.not_covered(holders["table"])
+                if holders["not_covered"] or owner.live_bytes(index, holders["table"], block * bs, (block + count) * bs):
+                    return False
+        except owner.NotBuilt:
+            holders["unknown"] = True
+            return False
+        except Exception:      # noqa: BLE001 - not looked up, so not shown to be the file's
+            return False
+        return True
 
     def named_by_others(start, count, number, deleted):
         """[(first, end, inode, deleted)]: the parts of a block range that another deleted inode still names, in order and
@@ -2192,7 +2219,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         """`order`: the transaction of the copy `inode` is, or for the volume's own the last before its deletion; None
         where that is not known. (recovery text, data runs [(volume offset, length)] covering the size, or None when not contiguous, the
         extents, the live file holding the first of its blocks in use now, or None, how many blocks are in use now or
-        were another file's since, and are not read from the journal, and how many of those are free now). `deleted`: when
+        were another file's since, and are not read from the journal, how many of those are free now or named by another
+        deleted inode too, and how many blocks are in use now). `deleted`: when
         the file was, in seconds, or None where that is not known."""
         own: set = set()
         extents = extdeleted.extents(inode, node_reader(order, tree_notes, own), tree_notes)
@@ -2204,7 +2232,7 @@ def run_ext_deleted(session, opts, log) -> Result:
         runs, position, whole = [], 0, True
         in_use = checked = total = 0
         first_used = None               # the first block in use now: whose it is, named below
-        later = 0                       # of `taken`: free now
+        later = 0                       # of `taken`: free now, or in use and named by another deleted inode too
         uncompared = 0                  # blocks not compared with what other deleted inodes name
         rivals: dict = {}               # another deleted inode that names blocks of it: how many, where no time tells whose
         for logical, block, count, uninit in extents:
@@ -2224,17 +2252,20 @@ def run_ext_deleted(session, opts, log) -> Result:
                     break
                 checked += 1
                 budget["checks"] -= 1
-                if layout.block_in_use(b) is not False:
-                    in_use += 1
-                    taken += b not in places
-                    if first_used is None:
-                        first_used = b
-                    continue
                 while others and others[0][1] <= b:
                     others.pop(0)
                 while named and named[0][1] <= b:
                     named.pop(0)
                 rival, gone = named[0][2:] if named and named[0][0] <= b else (None, 0)
+                if layout.block_in_use(b) is not False:
+                    in_use += 1
+                    taken += b not in places
+                    if rival and not (deleted and gone and gone < deleted):
+                        later += b not in places
+                        rivals[rival] = rivals.get(rival, 0) + 1
+                    if first_used is None:
+                        first_used = b
+                    continue
                 if others and others[0][0] <= b:
                     again += 1
                     as_metadata = False
@@ -2487,10 +2518,15 @@ def run_ext_deleted(session, opts, log) -> Result:
                             default=min(by_order, default=0) - 1) if deleted_ns is not None else None
                 gone = now["dtime"] if deleted_ns is not None else None
                 recovery, runs, _, holder, _, later_use, used = recover(now, [], order, number, gone)
-                # No hash of what can be another file's: blocks free now that one had since, and blocks in use now but
-                # where the inode is in use too (deleted while open, on the orphan list: they are its own still)
-                own_still = layout.inode_in_use(number) is True and holder is None
+                # No hash of what can be another file's: blocks free now that one had since, and blocks in use now, but
+                # of a file deleted while open (on the orphan list, its inode in use too: they are its own still) where
+                # no live file has any of them. Its inode alone proves nothing: the number can be in use again
+                still_open = (deleted_ns is None and not now["links"] and layout.inode_in_use(number) is True)
+                own_still = used and still_open and no_live_file_holds(current)
                 taken = later_use + (0 if own_still else used)
+                if used and still_open and not own_still and holder is None:
+                    recovery += ("; not hashed: the file was deleted while open, and it was not shown that no live file "
+                                 "has its blocks (the volume's index tells)")
                 recovery = recovery.replace("the journal gives its blocks", "its inode still gives its blocks") \
                     .replace(f", {CHANGED_AFTER}", "")
             elif then is not None:

@@ -379,20 +379,61 @@ def test_no_hash_of_a_deleted_files_blocks_that_a_live_file_has(tmp_path, capsys
     assert row["held_now_by"] == path and row["recovery"].startswith("reallocated") and row["sha256"] is None
 
 
-def test_a_hash_of_blocks_in_use_only_where_the_inode_is_too():
-    """The commit security review: with no index, no live file is named, and the hash was given again."""
-    data, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+def _with_block_and_inode_in_use(data, number, dtime, blocks=3):
+    """The inode's blocks and its number marked in use, its links 0 and its deletion time `dtime`."""
     fs = _fs(data)
     group, bs = fs._read_group_desc(0), fs.block_size
-    slot = group.bg_inode_table_lo * bs + (first - 1) * fs.sb.s_inode_size
-    block, = struct.unpack_from("<I", data, slot + 0x28)
-    bit = block - fs.sb.s_first_data_block
-    data[group.bg_block_bitmap_lo * bs + bit // 8] |= 1 << bit % 8
+    slot = group.bg_inode_table_lo * bs + (number - 1) * fs.sb.s_inode_size
+    for block in struct.unpack_from(f"<{blocks}I", data, slot + 0x28):
+        bit = block - fs.sb.s_first_data_block
+        data[group.bg_block_bitmap_lo * bs + bit // 8] |= 1 << bit % 8
+    data[group.bg_inode_bitmap_lo * bs + (number - 1) // 8] |= 1 << (number - 1) % 8
+    struct.pack_into("<I", data, slot + 0x14, dtime)
+    struct.pack_into("<H", data, slot + 0x1A, 0)
+    return data
+
+
+def _by_cli(data, number, tmp_path, capsys):
+    image = tmp_path / "ext.img"
+    image.write_bytes(data)
+    cli.main(["ext-deleted", "--format", "json", str(image)])
+    return next(r for r in map(json.loads, capsys.readouterr().out.splitlines()) if r["inode"] == number)
+
+
+def test_a_file_deleted_while_open_has_a_hash_where_no_live_file_has_its_blocks(tmp_path, capsys, monkeypatch):
+    """The commit security review: that the inode is in use does not show whose its blocks are."""
+    made, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    data = _with_block_and_inode_in_use(bytearray(made), first, 0)          # on the orphan list
+    row = _by_cli(data, first, tmp_path, capsys)
+    assert row["inode_in_use"] and row["recovery"].startswith("reallocated: all 3") and row["sha256"]
+    # with no index, nothing shows that no live file has them
     row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == first)
-    assert row["recovery"].startswith("partly reallocated: 1 of 3") and row["held_now_by"] is None and row["sha256"] is None
-    data[group.bg_inode_bitmap_lo * bs + (first - 1) // 8] |= 1 << (first - 1) % 8      # deleted while open: its own
-    row = next(r for r in _run(data, "ext-deleted")[0] if r["inode"] == first)
-    assert row["inode_in_use"] and row["sha256"]
+    assert row["sha256"] is None and "; not hashed: the file was deleted while open" in row["recovery"]
+    # nor where the table lacks a file's location
+    from cdexp import owner
+    monkeypatch.setattr(owner, "not_covered", lambda path: 1)
+    assert _by_cli(data, first, tmp_path, capsys)["sha256"] is None
+    monkeypatch.undo()
+    # one with a deletion time is on no such list: its number is in use again
+    row = _by_cli(_with_block_and_inode_in_use(bytearray(made), first, DTIME), first, tmp_path, capsys)
+    assert row["inode_in_use"] and row["sha256"] is None
+
+
+def test_a_file_deleted_while_open_has_no_hash_where_a_live_file_has_a_later_block(tmp_path, capsys):
+    """Only the first block in use was looked up."""
+    data, first, _, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=3)
+    fs = _fs(data)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (first - 1) * fs.sb.s_inode_size
+    struct.pack_into("<I", data, slot + 0x28 + 8, fs.get("/etc/passwd").dataruns()[0][0])      # its third block
+    row = _by_cli(_with_block_and_inode_in_use(data, first, 0), first, tmp_path, capsys)
+    assert row["held_now_by"] is None and row["sha256"] is None
+
+
+def test_a_file_deleted_while_open_has_no_hash_where_another_deleted_inode_names_its_blocks(tmp_path, capsys):
+    data, first, second, _ = _two_deleted_with_their_blocks(DTIME + 60, second_from=2)
+    row = _by_cli(_with_block_and_inode_in_use(data, first, 0), first, tmp_path, capsys)
+    assert f"; 1 of its blocks are named by another deleted inode too ({second})" in row["recovery"]
+    assert row["sha256"] is None
 
 
 def test_blocks_not_looked_at_give_no_hash(monkeypatch):

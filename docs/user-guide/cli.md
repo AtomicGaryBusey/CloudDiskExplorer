@@ -7295,7 +7295,9 @@ file's data. It is empty when the volume is not indexed, or no indexed file hold
 `ext-deleted-holder`). Nothing is extracted. An inode whose extents were not zeroed (debugfs
 `rm` leaves them, and so did older Linux on ext2) is checked the same way from the inode itself. Two such inodes can name
 the same blocks: the file deleted first is then `overwritten`, with the other inode's number and deletion time, and where the
-times do not tell which file had the blocks last, both rows say so. Only blocks named in the inode itself are compared,
+times do not tell which file had the blocks last, both rows say so. Blocks in use now are hashed for one kind of file only:
+one deleted while open (on the orphan list, its inode in use too), where the volume's index shows that no live file has any of
+them and no other deleted inode names them. Where that cannot be shown, `recovery` says `not hashed`. Only blocks named in the inode itself are compared,
 not those named through an indirect block or a node of an extent tree.
 
 The limits are real ones. The journal is a ring of a few thousand blocks (128 MiB on most volumes), and holds only

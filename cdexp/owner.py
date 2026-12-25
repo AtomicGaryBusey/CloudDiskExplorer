@@ -551,6 +551,15 @@ def live_spans(index, path: Path, lo: int, hi: int) -> list[tuple[int, int]]:
     return [(start, end) for start, end in joined]
 
 
+def not_covered(path: Path) -> int:
+    """How many files' locations the table does not have, because they could not be read."""
+    db = sqlite3.connect(sqlite_path(path))
+    try:
+        return int(dict(db.execute("SELECT key, value FROM meta")).get("unknown") or 0)
+    finally:
+        db.close()
+
+
 def live_bytes(index, path: Path, lo: int, hi: int) -> int:
     """How many of the volume's bytes [lo, hi) are in live entries' extents (live_spans), shared bytes once."""
     return sum(end - start for start, end in live_spans(index, path, lo, hi))

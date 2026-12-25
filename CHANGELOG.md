@@ -10,8 +10,8 @@
 - **Fixed, can affect results:** where deleted inodes keep their block lists (ext2 volumes written by older Linux), two of them can name
   the same blocks. `ext-deleted` called both files recoverable, with a hash each. The one deleted first is now said to be overwritten, by
   which inode, and has no hash. Where the times do not tell which was last, both rows say so.
-- **Fixed, can affect results:** nor is a hash given of a deleted file whose blocks are in use now, but where its inode is in use too (a
-  file deleted while open), nor of one whose blocks could not all be compared (`recovery` says so).
+- **Fixed, can affect results:** nor is a hash given of a deleted file whose blocks are in use now, but for a file deleted while open
+  of whose blocks no live file has any, nor of one whose blocks could not all be compared (`recovery` says so).
 
 ### Damaged tree blocks on Btrfs (2026-12-25)
 
