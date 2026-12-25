@@ -182,16 +182,12 @@ def test_part_of_a_file_a_neighbour_and_slack_are_told_apart(env):  # noqa: F811
     assert many.spots.dropped == 0 and len(many.spots) == 5
 
 
-def test_a_small_file_whose_record_lost_a_sector_is_refused_by_name(env, capsysbinary):  # noqa: F811
-    """Its record holds it, and is not used where a sector of the record is not what was written: no zeros are given
-    for the file, and the message names the record."""
+def test_a_file_is_read_from_the_sound_part_of_its_damaged_record(env, capsysbinary):  # noqa: F811
+    """Records whose second sector is not what was written: what the first holds of them is given, and it is said. Not
+    where the lost part could say that the contents are elsewhere, nor from a first sector that is itself torn."""
     image, out = env / "ntfs.img", env / "out"
     with gzip.open(FIX / "ntfs-meta.img.gz") as src:
-        raw = bytearray(src.read())
-    first = 4 * 4096 + 64 * 1024                # record 64, /ea.txt, in this volume's one piece of $MFT
-    assert raw[first:first + 4] == b"FILE" and "ea.txt".encode("utf-16-le") in raw[first:first + 512]
-    raw[first + 512:first + 1024] = bytes(512)
-    image.write_bytes(raw)
+        whole = src.read()
 
     def ran(*argv):
         capsysbinary.readouterr()
@@ -202,12 +198,44 @@ def test_a_small_file_whose_record_lost_a_sector_is_refused_by_name(env, capsysb
         output, said = capsysbinary.readouterr()
         return code, output, said.decode() + (code if isinstance(code, str) else "")
 
-    code, output, said = ran("cat", image, "/ea.txt")
-    assert code and not output and "MFT record 64 is damaged" in said and "never read" in said
+    # record 64 goes on after its first sector, 68 ends with it, and 66, 70 (in clusters of its own) end before
+    paths = {64: "/ea.txt", 66: "/objid.txt", 68: "/Long File Name.txt", 70: "/slack.bin"}
+    first = {n: 4 * 4096 + n * 1024 for n in paths}         # in this volume's one piece of $MFT
+    image.write_bytes(whole)
+    sound = {n: ran("cat", image, path)[1] for n, path in paths.items()}
+    raw = bytearray(whole)
+    for at in first.values():
+        assert raw[at:at + 4] == b"FILE"
+        raw[at + 512:at + 1024] = bytes(512)
+    image.write_bytes(raw)
+    for n, path in paths.items():
+        code, output, said = ran("cat", image, path)
+        assert not code and output == sound[n] != b"" and f"MFT record {n} is damaged from byte 512 on" in said
+    assert "damaged from byte 512 on" not in ran("cat", image, "/stomped.txt")[2]
     code, _, said = ran("cp", image, "/ea.txt", "-o", out)
-    assert code and "MFT record 64 is damaged" in said and not list(out.rglob("ea.txt"))
-    code, output, _ = ran("cat", image, "/objid.txt")
-    assert not code and len(output) == 7
+    row, = _rows(out).values()
+    assert not code and "MFT record 64 is damaged from byte 512 on" in row["notes"]
+    assert "its MFT record 64 is damaged from byte 512 on" in ran("stat", image, "/ea.txt")[1].decode()
+
+    def refused(n, change, words):
+        torn = bytearray(raw)
+        change(torn, first[n])
+        image.write_bytes(torn)
+        code, output, said = ran("cat", image, paths[n])
+        assert code and not output and f"MFT record {n} is damaged" in said and words in said
+
+    refused(64, lambda torn, at: torn.__setitem__(at + 336 + 13, 0x80), "does not tell where all of these")     # sparse
+    refused(64, lambda torn, at: torn.__setitem__(at + 56 + 24 + 33, 0x04), "does not tell where all")  # a reparse point's
+    refused(64, lambda torn, at: torn.__setitem__(at + 336 + 4, 0xF0), "does not tell where all of these")      # past it
+
+    def broken(segment):
+        raise ValueError("Fixup mismatch")
+
+    torn = bytearray(whole)
+    torn[first[64] + 510] ^= 0xFF               # (an index made now does not list it; one made before does)
+    fs = SimpleNamespace(_record_size=1024, mft=SimpleNamespace(get=broken, fh=io.BytesIO(torn[4 * 4096:])))
+    with pytest.raises(files.ContentsUnavailable, match="record 64 is damaged: .* in its first sector"):
+        files.ntfs_record(fs, 64)
 
 
 def test_places_past_the_first_eight_are_counted():

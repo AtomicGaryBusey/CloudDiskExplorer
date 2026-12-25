@@ -1435,7 +1435,7 @@ class App:
                 try:
                     sha256 = neverread.hash_of(state.open_volume(), state.disk_state.disk, row)
                     doubt = files.recovery_said(files.deleted_clusters(state.open_volume(), row), "SHA-256") or \
-                        files.second_fat_said(state.open_volume(), row)
+                        files.damage_passed_said(state.open_volume(), row)
                 except files.CutShort as exc:
                     raise ApiError(502, f"cannot hash {row['path']}: {scrub(exc)}", "read_failed") from None
                 except files.NeverRead as exc:      # no failed read: asked again, it is the same
@@ -1480,7 +1480,7 @@ class App:
         try:
             with fs_locked(state):
                 result["folder_classes"] = desktopini.of_entry(state.open_volume(), row)
-                if second := files.second_fat_said(state.open_volume(), row):
+                if second := files.damage_passed_said(state.open_volume(), row):
                     result["entry_note"] = second
                 origin = getattr(state.open_volume().fs, "origin", None)
                 found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None

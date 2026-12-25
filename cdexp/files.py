@@ -58,6 +58,50 @@ _DEDUP, _CLOUD_MASK = 0x80000013, 0x9000001A
 DEDUP_TAG = _DEDUP
 
 
+def ntfs_record(fs, segment: int):
+    """An MFT record, `cdexp_kept` 0. One that is damaged after its first sector (its update sequence tells which) is given
+    as far as that: the attributes that lie wholly in its sound sectors, and in `cdexp_kept` how many bytes those are.
+    `cdexp_ended`: all of its attributes do."""
+    from . import mftfast
+
+    try:
+        record = fs.mft.get(segment)
+        record.cdexp_kept, record.cdexp_ended = 0, True
+        return record
+    except ValueError as exc:
+        if str(exc) != "Fixup mismatch":
+            raise
+    from dissect.ntfs.c_ntfs import c_ntfs
+    from dissect.ntfs.mft import MftRecord
+
+    fs.mft.fh.seek(segment * fs._record_size)
+    raw = fs.mft.fh.read(fs._record_size)
+    kept = mftfast.sound_sectors(raw) * 512
+    if not kept:
+        raise ContentsUnavailable(
+            f"MFT record {segment} is damaged: its update sequence does not match in its first sector (torn, changed or "
+            "never read), so nothing in it is used")
+    data, end = mftfast.cut_record(raw, kept)
+    record = MftRecord()
+    record.ntfs, record.segment, record.offset, record.data = fs, segment, segment * fs._record_size, data
+    record.header = c_ntfs._FILE_RECORD_SEGMENT_HEADER(data)
+    record.cdexp_kept, record.cdexp_ended = kept, end
+    return record
+
+
+def _whole_in_record(record, entry, stream: str, attr_type: int | None) -> None:
+    """ContentsUnavailable unless what is left of a damaged record tells all there is to know of the contents asked for:
+    where the lost part could say that they are elsewhere (a reparse point comes after them), they are not given."""
+    if record.cdexp_ended:
+        return
+    held = attr_type is None and record.has_stream(stream) and record.attributes.find(stream, DATA_ATTRIBUTE)[0].header
+    if not held or not stream and (held.flags & 0x8000 or (entry["attributes"] or 0) & 0x400):  # sparse; a reparse point
+        raise ContentsUnavailable(
+            f"MFT record {record.segment} is damaged from byte {record.cdexp_kept} on: its update sequence does not match "
+            "there (a sector torn, changed or never read), and what is before that does not tell where all of these "
+            "contents are")
+
+
 def _special_ntfs_contents(fs, record, entry, before_recall: bool = False):
     """Handle NTFS files whose unnamed $DATA is not their real contents.
 
@@ -191,14 +235,9 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
     if before_recall and (volume.fs_type != "ntfs" or stream or attr_type is not None):
         raise ContentsUnavailable("earlier contents are kept only for deduplicated NTFS files")
     if volume.fs_type == "ntfs":
-        try:
-            record = fs.mft.get(entry["ref"])
-        except ValueError as exc:
-            if str(exc) != "Fixup mismatch":
-                raise
-            raise ContentsUnavailable(
-                f"MFT record {entry['ref']} is damaged: its update sequence does not match (one of its sectors is torn, "
-                "changed or was never read). What it says of the file's data, or holds of it, is not used") from None
+        record = ntfs_record(fs, entry["ref"])
+        if record.cdexp_kept:
+            _whole_in_record(record, entry, stream, attr_type)
         if attr_type is not None:
             # A raw NTFS attribute other than $DATA, e.g. a directory's $I30 $INDEX_ALLOCATION.
             from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
@@ -521,11 +560,19 @@ def second_fat(volume, entry) -> tuple[int, int] | None:
     return (used, links) if used else None
 
 
-def second_fat_said(volume, entry) -> str:
-    """second_fat() in words, for an export's notes, a hash's, stat and cat's line on stderr; "" where there is nothing
-    to say."""
+def damage_passed_said(volume, entry) -> str:
+    """What damage a file was read past, in words, for an export's notes, a hash's, stat and cat's line on stderr: its FAT
+    chain's (second_fat), or its MFT record's (ntfs_record). "" where there is nothing to say."""
     from dissect.fat.exceptions import Error
 
+    if volume.fs_type == "ntfs" and entry["ref"] is not None:
+        try:
+            record = ntfs_record(volume.fs, entry["ref"])
+        except Exception:       # noqa: BLE001 - its contents were read or refused: what is not known here is not said
+            return ""
+        return record.cdexp_kept and (
+            f"its MFT record {record.segment} is damaged from byte {record.cdexp_kept} on: what was read of it is what "
+            "the record's sound part holds or tells the place of") or ""
     try:
         found = second_fat(volume, entry)
     except (ContentsUnavailable, OSError, ValueError, Error):       # its contents were read: what is not known here is not said
@@ -585,8 +632,10 @@ def slack(volume: Volume, entry, stream: str = "") -> bytes:
     attributes = (entry["attributes"] if "attributes" in entry.keys() else 0) or 0
     if attributes & (0x200 | 0x800 | 0x4000):
         raise ValueError("sparse, compressed or encrypted streams have no plain file slack")
-    record = volume.fs.mft.get(entry["ref"])
+    record = ntfs_record(volume.fs, entry["ref"])
     attrs = [a for a in record.attributes.get(0x80, []) if a.name == stream]  # $DATA
+    if not attrs and not record.cdexp_ended:
+        raise ValueError(f"MFT record {record.segment} is damaged, and where the stream lies is lost with it")
     if not attrs or attrs[0].header.resident:
         raise ValueError("the stream is resident in the MFT record, so it has no file slack")
     size, allocated = record.size(stream), record.size(stream, allocated=True)
@@ -600,7 +649,7 @@ def slack_layout(volume: Volume, entry, data: bytes, stream: str = "") -> dict:
     sector's sector size) and its last cluster's, with the non-zero bytes in each part. RAM slack, from the file's
     end to its sector's, is what Windows wrote with the file's last sector (zeros since Windows 2000's NTFS, or what
     the writer's buffer held); the rest of the cluster is what the clusters held before."""
-    record = volume.fs.mft.get(entry["ref"])
+    record = ntfs_record(volume.fs, entry["ref"])
     size, allocated = record.size(stream), record.size(stream, allocated=True)
     try:
         volume.fh.seek(0x0B)
@@ -775,7 +824,9 @@ def _ntfs_deleted_clusters(fs, entry, stream: str) -> tuple[int, int] | str | No
 
     if entry["ref"] is None:
         return RECOVERY_UNKNOWN
-    record = fs.mft.get(entry["ref"])
+    record = ntfs_record(fs, entry["ref"])
+    if not record.cdexp_ended:
+        return RECOVERY_UNKNOWN
     if not stream and record.attributes.get(ATTRIBUTE_TYPE_CODE.REPARSE_POINT):
         from . import wof
 
@@ -1172,7 +1223,7 @@ def efs_tail(volume: Volume, entry) -> bytes:
     if volume.fs_type == "refs":
         return _refs_efs_tail(volume, entry, size, end)
     try:
-        runs = volume.fs.mft.get(entry["ref"]).dataruns("")
+        runs = ntfs_record(volume.fs, entry["ref"]).dataruns("")
     except Exception:
         return b""  # resident data: no blocks on disk beyond the size
     unit = volume.fs.cluster_size
@@ -1462,7 +1513,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                      f"key blobs in the $EFS attribute")
     if volume is not None and volume.fs_type == "ntfs" and entry["ref"] is not None:
         try:
-            valid = valid_data_length(volume.fs.mft.get(entry["ref"]), ads)
+            valid = valid_data_length(ntfs_record(volume.fs, entry["ref"]), ads)
         except Exception:
             valid = None
         logical = entry["size"] if not ads else size
@@ -1491,7 +1542,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                      else "Interix symlink: its stored bytes, not the target")
     from .replayed import rests_on
 
-    notes += filter(None, (rests_on(volume, entry), second_fat_said(volume, entry)) if volume is not None else ())
+    notes += filter(None, (rests_on(volume, entry), damage_passed_said(volume, entry)) if volume is not None else ())
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
             "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,
             "not_whole": "; ".join(missing), "zeros": zeros}

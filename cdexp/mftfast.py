@@ -233,7 +233,7 @@ class Corrupt(list):
         self.budget = damaged.Budget(damaged.MAX_TABLE)     # `spent`: some of `unread` were not looked at
 
 
-def _sound_sectors(raw: bytes) -> int:
+def sound_sectors(raw: bytes) -> int:
     """How many of a record's sectors, from its first, end in its update sequence number: those are its own."""
     usa_offset, usa_count = struct.unpack_from("<HH", raw, 4)
     if usa_count < 2 or usa_offset + usa_count * 2 > min(len(raw), 510):
@@ -242,6 +242,25 @@ def _sound_sectors(raw: bytes) -> int:
     while sound + 1 < usa_count and raw[(sound + 1) * 512 - 2 : (sound + 1) * 512] == usn:
         sound += 1
     return sound
+
+
+def cut_record(raw: bytes, whole: int) -> tuple[bytes, bool]:
+    """A record of which only the first `whole` bytes are sound (sound_sectors), fixed up, that ends after the last
+    attribute that lies wholly in them; and whether that is its own end."""
+    buf = bytearray(raw)
+    apply_fixups(buf)               # (as far as they match)
+    offset, = struct.unpack_from("<H", buf, 20)
+    ended = False
+    while offset + 16 <= whole:
+        attr_type, length, non_resident, *_ = _ATTR.unpack_from(buf, offset)
+        if attr_type == END:
+            ended = True
+            break
+        if length < (64 if non_resident else 24) or offset + length > whole:
+            break
+        offset += length
+    offset = min(offset, len(buf) - 8)
+    return bytes(buf[:offset]) + struct.pack("<I", END) + bytes(len(buf) - offset - 4), ended
 
 
 def parse_record(segment: int, raw: bytes, readable: int | None = None, runs: list | None = None) -> Record | None:
@@ -257,7 +276,7 @@ def parse_record(segment: int, raw: bytes, readable: int | None = None, runs: li
     buf = bytearray(raw)
     torn = None
     if not apply_fixups(buf) or readable is not None:
-        whole = min(_sound_sectors(raw) * 512, len(raw) if readable is None else readable)
+        whole = min(sound_sectors(raw) * 512, len(raw) if readable is None else readable)
         if whole < 512:
             raise DamagedRecord("its update sequence does not match (a torn or changed record)")
         torn = (f"its update sequence does not match from byte {whole} on (torn or changed)" if readable is None else

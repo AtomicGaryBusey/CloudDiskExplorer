@@ -7,7 +7,9 @@
 
 ### An NTFS file whose own record is damaged (2026-12-24)
 
-- **Changed:** `cat`, `cp` and the GUI say that the file's MFT record is damaged, and which one. They said "Fixup mismatch" only.
+- **Added:** a file whose MFT record is damaged after its first sector (a bad sector, a torn write) is read where the sound part
+  holds its contents or tells where they are. `stat`, `cat`, an export's `notes`, a bookmark's hash and the GUI's properties say so.
+- **Changed:** where it does not, `cat`, `cp` and the GUI say which MFT record is damaged. They said "Fixup mismatch" only.
 
 ### Memory for remote disks (2026-12-24)
 

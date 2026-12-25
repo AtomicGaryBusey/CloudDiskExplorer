@@ -3313,7 +3313,7 @@ def cmd_stat(args):
 
     for name, gap in neverread.of_entry(session.volume, session.disk, row):
         fields.append((f"never read (stream {name})" if name else "never read", gap.said() if gap else neverread.NOT_KNOWN))
-    if second := files.second_fat_said(session.volume, row):    # (a file's chain was followed for its type, above)
+    if second := files.damage_passed_said(session.volume, row):    # (a file's chain was followed for its type, above)
         fields.append(("note", second))
     if _ntfs_extra(row).get("recovery_note"):     # what a deleted entry was read from; what is odd in a live one
         fields.append(("recovered" if row["deleted"] else "note", _ntfs_extra(row)["recovery_note"]))
@@ -4910,7 +4910,7 @@ def _bookmark_item(args) -> dict:
         except files.NeverRead as exc:
             raise SystemExit(f"{_printable(args.path)}: {exc}") from None
         doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256") or \
-            files.second_fat_said(session.volume, row)
+            files.damage_passed_said(session.volume, row)
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
 
@@ -5631,7 +5631,7 @@ def cmd_cat(args):
                   zeros)
     if look.gap:
         log(f"warning: {_printable(args.path)}: {look.gap.said()}")
-    if second := files.second_fat_said(session.volume, entry):
+    if second := files.damage_passed_said(session.volume, entry):
         log(f"  note: {_printable(entry['path'])}: {second}")
     log(str(session.disk.stats))
     session.close()

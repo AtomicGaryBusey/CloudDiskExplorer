@@ -1226,7 +1226,7 @@ def run_hashset(session, opts, log) -> Result:
                     if onlyzeros.all_zeros(zeros, recovery):
                         unproven.add(n - 1)
                 else:
-                    item["note"] = files.second_fat_said(session.volume, row) or None
+                    item["note"] = files.damage_passed_said(session.volume, row) or None
             except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
                 item["note"] = f"not hashed: {_cli._printable(str(exc))[:200]}"
                 cut.append(row["path"])
