@@ -594,6 +594,8 @@ def place_damage_said(volume, entry) -> str:
     """Of damage_passed_said, what is of the file's place on the volume."""
     from dissect.fat.exceptions import Error
 
+    if volume is None:          # a file of no volume has no place on one
+        return ""
     if volume.fs_type == "ntfs" and entry["ref"] is not None:
         try:
             record = ntfs_record(volume.fs, entry["ref"])
