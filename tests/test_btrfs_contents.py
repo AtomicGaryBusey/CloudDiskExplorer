@@ -268,6 +268,27 @@ def test_the_api_says_it_beside_the_bytes_and_in_the_record(server, env):  # noq
     assert row["damage_passed"] == sent["damage_passed"]
 
 
+def test_what_is_found_past_the_headers_is_in_the_entry_afterwards(server, env, monkeypatch):  # noqa: F811
+    """A download is read ahead only so far: past that, the header cannot tell, and the entry read again does."""
+    from cdexp.gui import server as module
+
+    path = env / "changed.img"
+    path.write_bytes(_harmed(255))
+    real = files.stream
+    monkeypatch.setattr(module, "READ_AHEAD", 0)
+    monkeypatch.setattr(files, "stream", lambda volume, disk, entry, **how: (
+        piece for at in range(0, len(BIG), 1 << 16)
+        for piece in real(volume, disk, entry, **{**how, "start": at, "length": 1 << 16})))
+    server.json("POST", "/api/disks", {"name": "web01", "url": str(path)}, expect=201)
+    label = next(v for v in server.json("GET", "/api/disks/web01")["volumes"] if v["fs_type"])["label"]
+    server.wait_job(server.json("POST", vol_url("web01", label, "index"), {}, expect=202)["job"]["id"])
+    entry = vol_url("web01", label, "entry", path="/big.bin")
+    assert not server.json("GET", entry).get("entry_note")
+    answer, body = server.request("GET", vol_url("web01", label, "download", path="/big.bin"))
+    assert len(body) == len(BIG) and answer.getheader("X-Cdexp-Damage-Passed") is None
+    assert WRONG in server.json("GET", entry)["entry_note"]
+
+
 @pytest.mark.parametrize("leaves", [False, True])
 def test_the_record_has_what_was_found_after_the_headers_went(monkeypatch, leaves):
     """Asked with the volume's lock held, as it reads the volume; and a client that goes away changes nothing."""
