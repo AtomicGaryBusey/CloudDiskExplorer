@@ -28,7 +28,7 @@ FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "src"
 
 class _FakeVolumeState:
     fs_lock = threading.RLock()
-    disk_state = SimpleNamespace(name="d")      # what state.fs_locked names in a 503
+    disk_state = SimpleNamespace(name="d", disk=None)       # what state.fs_locked names in a 503; no image under it
     label = "0"
 
     def open_volume(self):

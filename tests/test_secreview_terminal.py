@@ -347,11 +347,13 @@ def test_diff_reports_a_second_entry_at_one_path(tmp_path):
     for other, path in ((exact, "/Windows/svchost.exe"), (case, "/Windows/SVCHOST.EXE")):
         result = ops.run_diff(session(a), session(other), types.SimpleNamespace(only=None))
         rows = list(result.rows)
-        assert result.summary["counts"] == {"added": 1, "removed": 0, "modified": 0, "moved": 0, "deleted": 0}, rows
+        assert result.summary["counts"] == {"added": 1, "removed": 0, "modified": 0, "moved": 0, "deleted": 0,
+                                            "undetermined": 0}, rows
         assert rows[0]["change"] == "added" and rows[0]["path"] == path and rows[0]["size"] == 666666
         assert "2 entries share this path" in rows[0]["detail"]
     same = ops.run_diff(session(a), session(_index(tmp_path / "d.sqlite", base)), types.SimpleNamespace(only=None))
-    assert same.summary["counts"] == {"added": 0, "removed": 0, "modified": 0, "moved": 0, "deleted": 0}
+    assert same.summary["counts"] == {"added": 0, "removed": 0, "modified": 0, "moved": 0, "deleted": 0,
+                                      "undetermined": 0}
 
 
 def test_export_manifest_cells_are_guarded_against_formulas(tmp_path):

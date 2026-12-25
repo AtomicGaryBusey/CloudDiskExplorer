@@ -67,7 +67,7 @@ def test_two_backups_are_compared_from_inside_their_own_folders(tmp_path):
     a = _index(tmp_path / "a.db", _tree("/2026-10-20-165411.backup", first, ACL))
     b = _index(tmp_path / "b.db", _tree("/2026-10-20-165427.backup", second, ACL))   # unchanged: the same records
     rows, result = _diff(_session(a, "1:apfs0@snap2", False), _session(b, "1:apfs0@snap3", False))
-    assert result.summary["counts"] == {"added": 1, "removed": 1, "modified": 1, "moved": 0, "deleted": 0}, rows
+    assert result.summary["counts"] == {"added": 1, "removed": 1, "modified": 1, "moved": 0, "deleted": 0, "undetermined": 0}, rows
     changed = {(c, p) for c, p, _ in rows}
     assert changed == {("added", "/2026-10-20-165427.backup/Data/Users/Shared/tmtest/c.txt"),
                        ("removed", "/2026-10-20-165411.backup/Data/Users/Shared/tmtest/b.txt"),

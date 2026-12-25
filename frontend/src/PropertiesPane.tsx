@@ -306,6 +306,10 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         <Prop key={`folder-class-${c.key}`} name="Shows its folder as"
               value={`${c.name ?? "A CLSID cdexp has no name for"} (${c.key} {${c.clsid}})`} prose />
       ))}
+      {(entry.never_read ?? []).map((gap) => (
+        <Prop key={`never-read-${gap.stream}`} name={gap.stream ? `Never read (${printable(gap.stream)})` : "Never read"}
+          value={gap.bytes === null ? "Not known" : `${formatCount(gap.bytes)} bytes`} warn={gap.said} />
+      ))}
       {entry.entry_note && <Prop name="Note" value={entry.entry_note} prose />}
       {entry.recovery_note && <Prop name="Recovered" value={entry.recovery_note} prose />}
       {(entry.attribute_history ?? []).map((h, i) => (

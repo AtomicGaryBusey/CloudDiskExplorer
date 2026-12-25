@@ -5,6 +5,17 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Files on sectors that nobody read (2026-12-24)
+
+- **Added:** an acquisition that meets a bad sector puts something in its place, mostly zeros, and E01, Ex01, AFF and AFF4 images
+  record where. A file on such sectors now says so, with how many bytes and where: in an export's `notes` and `not_whole`, `stat`,
+  `cat`, the GUI's properties, viewer and downloads (feature `never-read`).
+- **Changed:** `hashset` and a bookmark give such a file no hash, as it would not be the file's. `diff --hash` calls a pair of files
+  that differ in nothing else `undetermined`, a new change that is always in the `counts`.
+- **Added:** on RAID, LVM, storage spaces, shadow copies, images inside images and compressed files, it is told by what is read for
+  the file, as "up to N bytes". A file beside such a sector may then be marked too.
+- **Fixed:** of an E01 set with error tables in several segments, only the last table was used.
+
 ### The sessions of a Windows volume whose clock was wrong (2026-12-24)
 
 - **Fixed:** `clock-changes` listed the sessions by their boots' times. A boot on a wrong clock has a time before or after its
