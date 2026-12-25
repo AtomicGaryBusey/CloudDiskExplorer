@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from . import bulkhash
 from . import private
 from .damaged import MAX_TABLE, Budget, around
-from .mftfast import apply_fixups
+from .mftfast import apply_fixups, decode_runs
 from .mftmirror import boot_sector
 from .unread import damage
 from .winpath import io_path
@@ -51,27 +51,6 @@ def mark(bits: bytearray, start: int, end: int) -> None:
     bits[first:last] = b"\xff" * (last - first)
     if end & 7:
         bits[last] |= (1 << (end & 7)) - 1
-
-
-def decode_runs(raw: bytes, offset: int, end: int):
-    """Yield (lcn, count) from NTFS mapping pairs; lcn None for a sparse run."""
-    lcn = 0
-    while offset < end:
-        header = raw[offset]
-        if header == 0:
-            return
-        length_size, offset_size = header & 0x0F, header >> 4
-        offset += 1
-        if not length_size or offset + length_size + offset_size > end:
-            return
-        count = int.from_bytes(raw[offset:offset + length_size], "little")
-        offset += length_size
-        if offset_size:
-            lcn += int.from_bytes(raw[offset:offset + offset_size], "little", signed=True)
-            offset += offset_size
-            yield lcn, count
-        else:
-            yield None, count
 
 
 @dataclass

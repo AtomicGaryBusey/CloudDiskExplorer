@@ -28,7 +28,7 @@ from .blob import RemoteError, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
-from .index import build_index, open_index, other_kind, other_source, recorded_problems
+from .index import build_index, meta_try_again, open_index, other_kind, other_source, recorded_problems
 from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
@@ -1467,7 +1467,7 @@ class Session:
                     if meta.get("unreadable_dirs") not in (None, "0"):
                         log(f"warning: {meta['unreadable_dirs']} directories could not be read when this index was "
                             f"built, so what they hold is missing from it (cdexp index lists them in "
-                            f"unreadable_paths); index the volume again to try them again")
+                            f"unreadable_paths); {meta_try_again(meta)}")
                     return index
                 index.db.close()
             if not self.volume.fs_type:
@@ -2944,12 +2944,14 @@ def unread_note(index, path: str, unnamed: bool = True) -> str | None:
             return None
         return (f"{more} directories the index build could not read are not named in the index (it keeps the first "
                 f"{len(index.unreadable())}): this path may be one of them or under one, so what is missing here may "
-                f"be missing from the index, not absent from the volume; index the volume again to try them again")
+                f"be missing from the index, not absent from the volume; {meta_try_again(index.meta())}")
     directory, why = found
     here = "/" + path.strip("/") if path.strip("/") else "/"
     return (f"{'this directory' if directory.casefold() == here.casefold() else directory[:300]} "
             f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
-            f"absent from the volume; index the volume again to try it again")
+            f"absent from the volume; " + ("index the volume again to try it again"
+                                           if index.meta().get("unanswered_dirs") is None or index.unanswered(directory, below=False)
+                                           else "indexing again would not bring it back: it is damaged on the disk"))
 
 
 def empty_listing_note(entry, rows, fs_type) -> str | None:
@@ -3094,7 +3096,8 @@ def reused_note(session, row) -> str | None:
 
 
 def _shared_said(state: dict) -> list[tuple[str, str]]:
-    """stat's line for a deleted FAT or exFAT file whose clusters another deleted entry claims too (fatdeleted.Claims)."""
+    """stat's line for a deleted file whose clusters another deleted entry claims too (FAT and exFAT: fatdeleted.Claims;
+    NTFS: index._mark_claims)."""
     other = state.get("shared_with")
     if not other:
         return []
@@ -3239,6 +3242,20 @@ def cmd_stat(args):
             fields.append(("type mismatch", kind["type_mismatch"]))
         fields.extend(("shows its folder as", desktopini.said(r)) for r in desktopini.of_entry(session.volume, row))
         fields.extend(_exif_fields(session, row, kind["file_type"]))
+    if session.volume.fs_type == "ntfs" and row["deleted"] and row["ref"] is not None:
+        shared = files.ntfs_shared_with(row, session.index)
+        if row["kind"] == "file" and row["size"]:       # whether its clusters are its own still
+            try:
+                state = files.ntfs_clusters_in_use(session.volume.fs, session.volume.fs.mft.get(row["ref"]),
+                                                   files.ntfs_shared(row))
+            except Exception as exc:
+                state = {"contents": f"whether its clusters are in use again: {account.NOT_READ}"} \
+                    if unanswered(exc) else None
+            if state:
+                fields.append(("contents", state["contents"]))
+        for stream, other in shared.items():
+            for what, who in _shared_said({"shared_with": other}):
+                fields.append((f"{_printable(stream)}: {what}" if stream else what, who))
     exfat_state = _ntfs_extra(row).get("exfat_deleted") if session.volume.fs_type == "exfat" else None
     if exfat_state:   # a deleted exFAT entry: what can be said of its contents (index._exfat_deleted_state)
         fields.append(("first cluster", exfat_state.get("cluster")))

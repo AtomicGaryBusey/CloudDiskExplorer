@@ -145,6 +145,51 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261224c: c7f5d05e (named 2026-12-24, tag object `5eacef18`)
+
+The twenty-ninth named build, named on my own judgment under the owner's standing word of 2026-12-19: what a disk's source did not give is
+said, and never taken for "there is none". 53 commits after `stable-20261224b`. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can hide evidence:** when the disk's source does not answer (a network fault, a bad sector), every analysis, `cp`, `collect` and
+  the exports say what they did not read, and the command ends with status 3. Before, some of it was reported as absent, unknown or removed.
+- **Fixed:** `pcap`, and `persistence` on macOS volumes, no longer end with a `KeyError` with `--format csv`.
+- **Fixed, can hide evidence:** a crafted task key in the registry can no longer hide other scheduled tasks or take their place.
+- **Fixed, can affect results:** `mail` no longer lists a deleted Outlook Express message that never was.
+- **Fixed:** a crafted VHDX log can no longer keep cdexp busy for hours.
+- **Changed:** a file read through a FAT volume's second FAT says so, in `cat`, an export and a download.
+- **Changed:** on Windows ARM64 the hashes of disks, files and exports are Windows' own where those are faster.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- `check-volume` on FAT and exFAT ends at the first FAT, folder or bitmap that cannot be read*.
+- `stat`, `hashset`, a bookmark's hash and the GUI's details do not say that a file was read through the second FAT*.
+- An index build whose source goes away replaces a whole earlier index by a shorter one*.
+- A cancelled job whose source does not answer can take minutes to end.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `c7f5d05ec665f2c255e6ff49adcbd43472cb4f47`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 7,918 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 896 of 896 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | about 1 hour |
+| Windows 11 x64, Azure VM (a standard user, no 7-Zip) | 1 | `tools/ci.py run --jobs 5` | 7,961 passed, 0 failed, 0 errors, 117 skipped (one more: a file over 4 GiB, only when asked for), 0 ResourceWarnings | 15 reports, all met or partly met, the same as `stable-20261224b`'s | 896 of 896 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; both installs passed | 110 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run`, at `84c9ce86`, two commits earlier | 7,964 passed, 0 failed. At this commit, the three files that the two commits touch: 128 passed, 0 failed, 2 skipped | passed | passed | passed | |
+| Windows 11 ARM64 | 2 | (running) | | | | | |
+
+Not verified: the whole run on Linux ARM64 was two commits earlier, as the table says. The cloud commands were not run against live accounts
+for this build.
+
+The MCP server's build for it is `c0a401af` (`mcp-stable-20261224c`, tag object `51b9837d`), whose suite passed against it on macOS (10,345 passed, 75 skipped, 0 failed), Windows x64
+(10,323 passed, 97 skipped, 0 failed) and Linux ARM64 (10,337 passed, 83 skipped, 0 failed).
+
+Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok, 2 missing), and the server reports both builds, clean.
+
+Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok): both tags verified, and an export check's two files verified.
+`pcap` and `persistence` give as many rows in CSV as in JSON there.
+
+Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
+builds, clean, and an export check's file had its known SHA-256.
+
 ### stable-20261224b: 2108a855 (named 2026-12-24, tag object `c9a112df`)
 
 The twenty-eighth named build, named on my own judgment under the owner's standing word of 2026-12-19: LVM, Linux RAID and LUKS volumes

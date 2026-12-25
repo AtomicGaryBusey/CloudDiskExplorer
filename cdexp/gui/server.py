@@ -50,7 +50,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import (__version__, account, applesparse, bulkhash, cli, desktopini, files, neverread, optional, parallels,
                 private, zoneofrecord)
-from ..index import build_index
+from ..index import build_index, meta_try_again
 from .export import collect_targets, export
 from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
@@ -60,7 +60,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -986,10 +986,8 @@ class App:
                         lost = meta.get("unanswered_dirs")      # None: the file system's reader does not tell the two apart
                         if lost is not None:
                             job.meta["unanswered_dirs"] = int(lost)
-                        again = ("; they are damaged on the disk, and indexing again would not bring them back"
-                                 if lost is not None and not int(lost) else "; index again to try them again")
                         gaps = (f"{missing} directories could not be read (e.g. {paths[0] if paths else '?'}), so "
-                                f"what they hold is missing{again}")
+                                f"what they hold is missing; {meta_try_again(meta)}")
                     if index.kept_before:
                         job.meta.update(kept_before=True)
                         return f"Not replaced: {index.kept_before}" + (f". It has gaps of its own: {gaps}" if gaps else "")
@@ -1504,6 +1502,11 @@ class App:
                 raise
         except Exception:
             pass  # details only
+        if fs_type == "ntfs" and row["deleted"]:
+            with state.index_lock:
+                shared = files.ntfs_shared_with(row, state.require_index())
+            if shared:
+                result["clusters_shared_with"] = shared     # by stream, "" the file's own contents
         result["valid_data_length"] = None
         result["dedup"] = None
         if row["kind"] == "file" and row["ref"] is not None and row["size"] and \
@@ -1534,7 +1537,8 @@ class App:
                             result["valid_data_length"] = valid
                         if row["deleted"]:
                             # whether its clusters are its own still (the MCP server's round r1218)
-                            result["ntfs_recovery"] = files.ntfs_clusters_in_use(volume.fs, record)
+                            result["ntfs_recovery"] = files.ntfs_clusters_in_use(
+                                volume.fs, record, files.ntfs_shared(row))
             except ApiError as exc:
                 if exc.code == "source_waiting":   # never an answer with its details silently missing
                     raise
@@ -1870,7 +1874,7 @@ class App:
                     (f"; {unnamed} more on the volume are not named and may be under it" if unnamed and root != "/"
                      else "") +
                     ": what they hold is missing from the index, so a match there is not found and no match is not "
-                    "an absence; index the volume again to try them again")
+                    "an absence; " + meta_try_again(index.meta()))
 
     # -- time zone and registry -----------------------------------------------------------------
 

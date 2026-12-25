@@ -141,9 +141,12 @@ REFS_READER = "2"
 MAX_LOG_DELETED = 100_000            # files deleted within the metadata log listed in the index (a crafted log is long)
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 # NTFS volumes with damaged MFT records: 1: what is left around one is listed, with its note, and the entries of a lost
-# folder are kept together. 2: the build's warnings are among the index's problems. Indexes that counted no such record
-# stay as they are
-NTFS_READER = "2"
+# folder are kept together. 2: the build's warnings are among the index's problems. 3: a deleted file says when another
+# deleted one claims its clusters. 4: that one by its record's number, and where not all was compared. Indexes that
+# counted no deleted and no damaged record stay as they are
+NTFS_READER = "4"
+MAX_CLAIMED_RUNS = 2_000_000         # runs of deleted NTFS files compared with each other
+MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
 RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
@@ -324,7 +327,7 @@ class Index:
         # every reader's version, by the end of its name: one left out of a list here was never found equal, and its
         # volumes were indexed again at each opening
         meta = dict(self.db.execute("SELECT key, value FROM meta WHERE key IN ('complete', 'schema', 'volume', "
-                                    "'fs_type', 'corrupt_records') OR substr(key, -7) = '_reader'"))
+                                    "'fs_type', 'corrupt_records', 'deleted_records') OR substr(key, -7) = '_reader'"))
         if meta.get("complete") != "1" or meta.get("schema") != SCHEMA_VERSION:
             return False
         if meta.get("fs_type") == "exfat" and meta.get("exfat_reader") != EXFAT_READER:
@@ -337,9 +340,10 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
-        if meta.get("fs_type") == "ntfs" and meta.get("corrupt_records", "0") != "0" and \
-                meta.get("ntfs_reader") != NTFS_READER:
-            return False   # what lies beside a damaged MFT record was left out: built again (such volumes only)
+        if meta.get("fs_type") == "ntfs" and meta.get("ntfs_reader") != NTFS_READER and \
+                (meta.get("corrupt_records", "0") != "0" or meta.get("deleted_records") != "0"):
+            return False   # what lies beside a damaged MFT record was left out, or no word of the clusters two deleted
+            #                files claim: built again (such volumes only)
         if meta.get("fs_type") in ("hfs", "apfs") and meta.get("apple_reader") != APPLE_READER:
             return False   # no Finder information, or 1969 read as 2554: built again (HFS+ and APFS volumes only)
         if meta.get("fs_type") == "iso9660" and meta.get("optical_reader") != OPTICAL_READER:
@@ -622,12 +626,38 @@ def open_index(path: Path) -> Index:
     return index
 
 
+TRY_AGAIN = "index the volume again to try them again"
+
+
+def try_again(count: int, unanswered: int | None) -> str:
+    """What to do about `count` directories an index build could not read, `unanswered` of them because the disk's source
+    did not answer (None: not known). A new index brings back only those: the others are damaged on the disk, and one
+    message said to index again where another said not to (the MCP server's evaluation, 2026-12-24)."""
+    if unanswered is None or unanswered >= count:
+        return TRY_AGAIN
+    if not unanswered:
+        return "indexing again would not bring them back: they are damaged on the disk"
+    return (f"index the volume again to try again the {unanswered} the disk's source did not give (the rest are damaged on "
+            f"the disk)")
+
+
+def meta_try_again(*metas: dict) -> str:
+    """try_again of an index, or of several, by their meta."""
+    try:
+        gaps = [(int(m["unreadable_dirs"]), m.get("unanswered_dirs")) for m in metas if int(m.get("unreadable_dirs") or 0)]
+        return try_again(sum(count for count, _ in gaps),
+                         None if not gaps or any(lost is None for _, lost in gaps) else sum(int(lost) for _, lost in gaps))
+    except ValueError:
+        return TRY_AGAIN
+
+
 def meta_problems(meta: dict) -> list[str]:
     try:
         found = json.loads(meta.get("problems") or "[]")
     except ValueError:
         return []
-    return [str(problem) for problem in found] if isinstance(found, list) else []
+    # (an index made before 2026-12-24 holds the old words)
+    return [str(problem).replace(TRY_AGAIN, meta_try_again(meta)) for problem in found] if isinstance(found, list) else []
 
 
 def recorded_problems(path: Path, volume) -> list[str]:
@@ -1247,7 +1277,8 @@ class _Unreadable:
             info["unanswered_paths"] = json.dumps(self.unanswered[:MAX_UNREADABLE_KEPT])
         if self.count:
             self.log(f"warning: {self.count} directories could not be read, so what they hold is missing from the "
-                     f"index (e.g. {next(iter(self.paths))}); index the volume again to try them again")
+                     f"index (e.g. {next(iter(self.paths))}); "
+                     + try_again(self.count, None if self.unanswered is None else len(self.unanswered)))
         return info
 
 
@@ -1295,6 +1326,50 @@ def _missing_parts(parsed: dict, lost: set[int]) -> set[int]:
         if record.damaged and record.in_use and not record.names and segment != 5:
             unnamed.add(segment)
     return unnamed
+
+
+def _mark_claims(index: Index, parsed: dict, log) -> None:
+    """Each deleted NTFS file with a stream whose clusters another deleted record names too, marked `shared_with`
+    {stream: that one's record number}, or `shared_unchecked` where not all was compared. $Bitmap has such clusters as free, and only one of the two can be right: the later file
+    was written over the earlier, then deleted too (fatdeleted.Claims, for FAT and exFAT). A deleted folder's index, or
+    any other attribute, claims clusters as well."""
+    from .fatdeleted import _overlaps
+    from .mftfast import decode_runs
+
+    rows, left_out = [], False
+    for segment, record in parsed.items():
+        for stream, pairs in record.claims:
+            for lcn, count in decode_runs(pairs, 0, len(pairs)):
+                if lcn is None or lcn < 0 or not count:
+                    continue
+                if len(rows) >= MAX_CLAIMED_RUNS:
+                    left_out = True
+                    break
+                rows.append((lcn, lcn + count, segment, (segment, stream), segment))
+    if left_out:
+        log(f"warning: the deleted files name more than {MAX_CLAIMED_RUNS} runs of clusters: the rest are not compared, "
+            f"so whether another deleted file names a deleted file's clusters too is not known")
+    rows.sort(key=lambda row: row[:2])
+    shared: dict[int, dict[str, int]] = {}
+    unchecked = {segment for segment, record in parsed.items() if record.claims} if left_out else set()
+    for (segment, stream), other in _overlaps(rows, 2):
+        if stream is not None:
+            streams = shared.setdefault(segment, bounded.Table(MAX_SHARED_STREAMS))
+            if stream not in streams and not streams.put(stream, other):
+                unchecked.add(segment)
+    marked = 0
+    for segment in sorted(shared.keys() | unchecked):
+        # the other by its record's number, not its path: a path can be long, and a record can have many streams and names
+        found = {**({"shared_with": shared[segment]} if segment in shared else {}),
+                 **({"shared_unchecked": True} if segment in unchecked else {})}
+        for row, extra in index.db.execute("SELECT id, ntfs FROM entries WHERE ref = ? AND deleted = 1",
+                                           (segment,)).fetchall():
+            index.db.execute("UPDATE entries SET ntfs = ? WHERE id = ?",
+                             (json.dumps({**json.loads(extra or "{}"), **found}), row))
+            marked += segment in shared
+    if marked:
+        log(f"note: {marked} deleted files name clusters that other deleted files name too (one was written over the "
+            f"other), so what is read of them may be another file's; stat says which")
 
 
 @answered()             # a request that fails is no damage: never a listing that is short
@@ -1423,6 +1498,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         rows.append((path, ORPHAN_DIR, path.rsplit("/", 1)[1], "dir", 0, None, 0, None, None, None, None, None, None,
                      None, None, None, None, json.dumps({"recovery_note": note})))
     index._insert(rows)
+    _mark_claims(index, parsed, log)
     deleted = sum(1 for _, in_use, _ in records.values() if not in_use)
     log(f"indexed {len(names)} names from {len(records)} MFT records ({deleted} not in use, {orphans} orphaned)")
     if corrupt:
