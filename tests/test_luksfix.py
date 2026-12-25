@@ -172,6 +172,29 @@ def test_a_second_header_left_under_something_else_is_no_luks_volume(tmp_path):
         assert "a LUKS2 volume's second header is whole at byte 16384: left from an earlier use" in listed.description
 
 
+def test_a_second_header_left_under_what_a_listing_only_names(tmp_path):
+    """A Storage Spaces member, a pool or a file system known by its superblock with an old header left in it read as a
+    locked LUKS volume, and was not looked at further (the Daybreak review, 2026-12-25)."""
+    from cdexp.disk import UNREAD_FILESYSTEMS
+    from cdexp.zfs import label
+
+    path, = members(tmp_path, "luks2-small")
+    marks = [(0, b"SPACEDB "), *((at, magic) for at, magic, _ in UNREAD_FILESYSTEMS)]
+    pool = label.NVLIST_AT + label.NVLIST_SIZE - label.ECK_SIZE, label.ECK_MAGIC.to_bytes(8, "little")
+    assert len(marks) > 5
+    with open(path, "rb") as f:
+        kept = f.read()
+    for at, mark in (*marks, pool):
+        if 0x4000 <= at < 0x8000:
+            continue                    # it would lie in the header itself
+        with open(path, "wb") as f:
+            f.write(bytes(0x4000) + kept[0x4000:])
+        change(path, at, mark)
+        with open(path, "rb") as f:
+            assert luks_by_second_header(f) == 0x4000 and luks_left(f) is None, mark
+            assert encryption_left(f) is None, mark
+
+
 @pytest.mark.parametrize("at, data", [(6, b"\0\1"), (8, b"\xff" * 8), (8, bytes(8)), (256, b"\1"), (72, b"md5\0\0\0"),
                                       (448, b"\0" * 32), (5000, b"#")])
 def test_a_second_header_that_is_not_whole_makes_no_luks_volume(tmp_path, at, data):

@@ -103,13 +103,17 @@ def second_copy(fh) -> int | None:
 
 def other_there(fh) -> bool:
     """Whether anything else is known on a volume that has only its second header: that can be left from a LUKS volume
-    that was there before. The file system readers were asked already."""
-    from . import disk, lvmvg, mdraid, partsaid
+    that was there before. The file system readers were asked already; what a listing names without reading it (a Storage
+    Spaces or ZFS member, a file system known by its superblock) was not, and read as a locked LUKS volume (the Daybreak
+    review, 2026-12-25)."""
+    from . import disk, lvmvg, mdraid, partsaid, spaces
     from .unread import soft
+    from .zfs.volume import looks_like_zfs
 
     fh = soft(fh)
     return bool(partsaid.known_at(fh, 0, fh.seek(0, io.SEEK_END)) or disk.describe_swap(fh) or lvmvg.is_pv(fh)
-                or mdraid.is_md(fh) or mdraid.is_ddf(fh))
+                or mdraid.is_md(fh) or mdraid.is_ddf(fh) or spaces.is_member(fh) or disk.recognize_unread(fh)
+                or looks_like_zfs(fh))
 
 
 class _WithHeader:
