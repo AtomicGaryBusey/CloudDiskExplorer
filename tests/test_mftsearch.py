@@ -604,6 +604,13 @@ def test_the_command_and_the_job_on_a_volume_that_does_not_open(tmp_path, capsys
     assert [c["key"] for c in page["columns"]] == ops.MFT_SEARCH_COLUMNS and page["rows"][0]["record"] == rows[0]["record"]
 
 
+def test_info_names_the_search_for_a_volume_that_does_not_open(tmp_path, capsys):
+    image = tmp_path / "lost.img"
+    image.write_bytes(_wiped(_fixture("ntfs-traps.img.gz")))
+    cli.main(["info", str(image)])
+    assert "`cdexp mft-search` looks for its records all over the volume" in capsys.readouterr().out
+
+
 def test_the_times_are_the_records_own():
     row, = _search(_on_a_volume((0, Table().file(40, "f", (5, 5), made=60, changed=30).bytes())))[0]
     assert row["created"] == ops._ns_text(NS_2020) and row["changed"] == ops._ns_text(NS_2020 + 30 * 10 ** 9)

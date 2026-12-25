@@ -355,7 +355,8 @@ def _detect(fh, seen: Soft, tree: str | None):
         fh.cdexp_unreadable, fh.cdexp_udf_reason = udf_reason, True
     kind, fs = _by_boot_copy(fh, seen)
     if kind is None and no_records and not getattr(fh, "cdexp_note", None):
-        fh.cdexp_note = f"an NTFS boot sector, but no volume opens by it: {no_records}"
+        fh.cdexp_note = (f"an NTFS boot sector, but no volume opens by it: {no_records}. `cdexp mft-search` looks for its "
+                         f"records all over the volume")
     return kind, fs
 
 
