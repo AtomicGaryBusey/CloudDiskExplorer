@@ -21,6 +21,32 @@ GONE = "example.org did not answer in time"
 PACKAGE = Path(account.__file__).parent
 
 
+def test_very_many_files_not_read_are_counted_without_their_names(monkeypatch):
+    """Each was looked for in a list of all those before it, and every path was kept twice (the Daybreak review,
+    2026-12-25)."""
+    run, failure = account.Account(), blob.RemoteError(GONE)
+    for n in range(3000):
+        for _ in range(2):
+            run.failed(failure, f"/folder/{n}\udcff")
+    found = run.summary()
+    assert (found["reads"], found["files"], len(found["paths"])) == (6000, 3000, 100) and "files_at_least" not in found
+    assert len(run.files.names) == len(run._row.names) == account.MAX_PATHS         # no other path is held
+    assert not any(isinstance(key, str) for key in (*run.files._keys.values, *run._row._keys.values))
+    assert "3000 files were not read" in run.note() and " and 2997 more" in run.note()
+    mark = run.mark()
+    run.failed(failure, "/again")
+    run.forget(mark)                                        # asked again, and given
+    assert len(run.files) == 3000 and "/again" not in run.files and "/folder/7\udcff" in run.files
+    run.forget((1, failure, 2, 1, 0))
+    assert list(run.files) == ["/folder/0\udcff", "/folder/1\udcff"] and len(run.files) == 2 and len(run._row) == 1
+    monkeypatch.setattr(account, "MAX_COUNTED", 2)
+    run = account.Account()
+    for name in "abc":
+        run.failed(failure, name)
+    assert run.summary()["files"] == 2 and run.summary()["files_at_least"] is True
+    assert "at least 2 files were not read" in run.note()
+
+
 class _Source(io.BytesIO):
     """Gives no answer for what lies from `bad` on, once `bad` is set."""
     bad, there, threads = None, True, ()

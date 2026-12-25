@@ -30,6 +30,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import hashlib
 import math
 import sqlite3
 import sys
@@ -37,7 +38,10 @@ import threading
 import time
 import weakref
 
+from . import bounded
+
 MAX_PATHS = 100             # files named in source_failures; the count goes on
+MAX_COUNTED = 1_000_000     # files not read that are told apart, so that each is counted once; "at least" past them
 MAX_NAMED = 3               # and in the note
 MAX_IN_A_ROW = 25           # files not read, one after the other, though the source answers: the run stops
 PATIENT_FILES = 3           # of them, the first ones: only these are waited for as a source that is away is
@@ -57,6 +61,53 @@ NOT_READ = f"not read: {NO_ANSWER}"    # what a row says of a file, or of a part
 def named(paths: list[str]) -> str:
     """The first MAX_NAMED of `paths`, as printed, and how many more."""
     return ", ".join(paths[:MAX_NAMED]) + (f" and {len(paths) - MAX_NAMED} more" if len(paths) > MAX_NAMED else "")
+
+
+class _Files:
+    """Files that were not read, each once, in order. The first ones by name; the rest by a digest, as a path from the
+    evidence can take 32,767 characters and a million files can fail (the Daybreak review, 2026-12-25: they were kept in a
+    list that was searched for each)."""
+
+    __slots__ = ("_keys", "_names")
+
+    def __init__(self):
+        self._keys = bounded.Distinct(MAX_COUNTED)
+        self._names = bounded.Capped(MAX_PATHS)
+
+    @staticmethod
+    def _key(path: str) -> bytes:
+        return hashlib.sha256(path.encode("utf-8", "surrogatepass")).digest()[:16]
+
+    @property
+    def names(self) -> list[str]:
+        return self._names.items
+
+    @property
+    def over(self) -> bool:
+        """Whether more failed than are told apart."""
+        return self._keys.dropped > 0
+
+    def add(self, path: str) -> None:
+        if path not in self and self._keys.add(self._key(path)):
+            self._names.add(path)
+
+    def __contains__(self, path: str) -> bool:
+        return self._key(path) in self._keys.values
+
+    def __len__(self) -> int:
+        return len(self._keys.values)
+
+    def __iter__(self):
+        return iter(self.names)
+
+    def cut(self, length: int) -> None:
+        """Only the first `length` stay."""
+        while len(self) > length:
+            self._keys.values.popitem()
+        del self.names[length:]
+
+    def count(self) -> str:
+        return f"{'at least ' if self.over else ''}{len(self)}"
 
 
 _current: contextvars.ContextVar = contextvars.ContextVar("cdexp_account", default=None)
@@ -206,7 +257,7 @@ class Account:
         self.reads = 0                      # failed reads
         self.first: OSError | None = None   # the first one's error
         self.later = ""                     # another error, which ended the run after it: `first` is raised in its place
-        self.files: dict[str, bool] = {}    # each file a failed read was for, in order
+        self.files = _Files()               # each file a failed read was for, in order
         self.others = 0                     # failed reads that were for no file: the file system's own structures
         self.stopped = ""                   # why the run was ended early, in words
         self.stopped_reason = ""            # and in one: GONE, ...
@@ -216,7 +267,7 @@ class Account:
         self.progress = ""                  # said beside the run's progress, while file after file is not read
         self.log = None                     # where a command prints that
         self._answers = False               # whether the source answered when it was asked after the last failed read
-        self._row: list[str] = []           # files not read, since one was read well
+        self._row = _Files()                # files not read, since one was read well
         self._last: str | None = None       # the file opened last
         self._handles: dict[int, tuple] = {}    # id(open file): (a weak reference to it, its path)
 
@@ -224,8 +275,8 @@ class Account:
 
     def opened(self, fh, path: str) -> None:
         """`fh` is `path`'s contents, opened to be read. The file opened before it was read well if nothing failed."""
-        if self._last is not None and self._last != path and self._last not in self._row:
-            self._row.clear()
+        if self._last is not None and self._last != path and self._row and self._last not in self._row:
+            self._row.cut(0)
             self.say_progress("")
         self._last = path
         try:
@@ -289,7 +340,7 @@ class Account:
         if not self.in_vain:
             return True
         path = self.path_of(frame) or self.part
-        return path is None or path in self._row[:PATIENT_FILES]
+        return path is None or path in self._row.names[:PATIENT_FILES]
 
     def over(self) -> None:
         """The run has ended, and the account of it may be kept: its first error without the way it came, which holds the
@@ -309,9 +360,8 @@ class Account:
     def forget(self, mark: tuple) -> None:
         """What failed since `mark` was asked for again, and given: nothing of it is missing."""
         self.reads, self.first, files, row, self.others = mark
-        for path in list(self.files)[files:]:
-            del self.files[path]
-        del self._row[row:]
+        self.files.cut(files)
+        self._row.cut(row)
         if len(self._row) < PATIENT_FILES and self.progress:
             self.say_progress("")
 
@@ -319,18 +369,17 @@ class Account:
         self.reads += 1
         self.first = self.first or exc
         if path is not None:
-            self.files[path] = True
-            if path not in self._row:
-                self._row.append(path)
+            self.files.add(path)
+            self._row.add(path)
         else:
             self.others += 1
-            if self.part is not None and self.part not in self._row:
-                self._row.append(self.part)
+            if self.part is not None:
+                self._row.add(self.part)
 
     def listed(self) -> None:
         """A build: `part` was given."""
         if self._row:
-            self._row.clear()
+            self._row.cut(0)
             self.say_progress("")
 
     def path_of(self, frame) -> str | None:
@@ -361,7 +410,9 @@ class Account:
         return bool(self.reads or self.index_folders)
 
     def summary(self) -> dict:
-        found = {"reads": self.reads, "files": len(self.files), "paths": list(self.files)[:MAX_PATHS]}
+        found = {"reads": self.reads, "files": len(self.files), "paths": list(self.files.names)}
+        if self.files.over:
+            found["files_at_least"] = True
         if self.index_folders:
             found["index_folders"] = self.index_folders
         if self.later:
@@ -376,8 +427,8 @@ class Account:
 
         said = []
         if self.files:
-            said.append(named([_printable(path) for path in list(self.files)[:MAX_NAMED]]
-                              + list(self.files)[MAX_NAMED:]))
+            said.append(", ".join(_printable(path) for path in self.files.names[:MAX_NAMED])
+                        + (f" and {len(self.files) - MAX_NAMED} more" if len(self.files) > MAX_NAMED else ""))
         if self.others:
             said.append(f"{self.others} {'other ' if self.files else ''}read{'s' if self.others > 1 else ''} of the disk")
         return said
@@ -399,7 +450,7 @@ class Account:
                        if self.later else "") + "Run it again")
         said = []
         if count:
-            said.append(f"{count} file{'s were' if count > 1 else ' was'} not read because the source did not answer: "
+            said.append(f"{self.files.count()} file{'s were' if count > 1 else ' was'} not read because the source did not answer: "
                         + ", and ".join(missing)
                         + (f" (source_failures lists the first {MAX_PATHS} files only)" if count > MAX_PATHS else ""))
         elif self.reads:

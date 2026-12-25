@@ -11,6 +11,8 @@
   minutes to open. They are sorted once; a set that lists more than 16,777,216 in all is refused, as one section with more was.
 - **Security:** `mft-search` compared each name of a record that continues a file with every name before it: 4 MiB of made-up records took
   minutes. Names are looked up.
+- **Security:** a run over very many files that the source did not give searched a list of them for each, and kept every path twice. It keeps
+  100 names and tells up to 1,000,000 files apart; past that `source_failures` has `files_at_least: true`, and the last line says "at least".
 
 ### A journal of very many files (2026-12-25)
 
