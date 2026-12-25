@@ -187,6 +187,9 @@ Deployed on macOS (2026-12-24): both tags verified, `cdexp doctor` exit 0 (23 ok
 Deployed the same day with its pair on Linux ARM64 (the ZGX: `doctor` 25 ok): both tags verified, and an export check's two files verified.
 `pcap` and `persistence` give as many rows in CSV as in JSON there.
 
+Deployed the same day with its pair on Windows x64 (the ASUS laptop: `doctor` 23 ok, 2 missing): both tags verified, the server reports both
+builds, clean, and an export check's file had its known SHA-256.
+
 ### stable-20261224b: 2108a855 (named 2026-12-24, tag object `c9a112df`)
 
 The twenty-eighth named build, named on my own judgment under the owner's standing word of 2026-12-19: LVM, Linux RAID and LUKS volumes
