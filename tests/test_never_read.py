@@ -69,9 +69,29 @@ def test_many_lists_of_unread_ranges_are_sorted_once(tmp_path, monkeypatch):
     disk.close()
     assert found == sorted({(8 * m, 2) for m in range(100)} | {(800 - n, 1) for n in range(1, 12)})
     assert sum(size >= 100 for size in sorts) == 1
-    monkeypatch.setattr(ewf, "MAX_UNREAD_RANGES", 105)      # more than a set may list is refused, never left out
-    with pytest.raises(SystemExit, match="list more than 105 ranges that could not be read"):
+    monkeypatch.setattr(ewf, "MAX_UNREAD_RANGES", 121)      # 122 are listed, some twice: refused, never left out
+    with pytest.raises(SystemExit, match="list more than 121 ranges that could not be read"):
         cli.open_any(str(source))
+    monkeypatch.setattr(ewf, "MAX_UNREAD_RANGES", 122)
+    cli.open_any(str(source)).close()
+
+
+def test_an_ex01s_error_table_named_by_many_sections_is_not_read_for_each(monkeypatch):
+    """What the sections list is counted, not what is new in it, and before the entries are read (the commit security
+    review, 2026-12-25)."""
+    from cdexp import ewf, ewf2
+
+    entries = b"".join(struct.pack("<QI4x", 8 * n, 1) for n in range(50))
+    head = struct.pack("<I12x", 50)
+    raw = (head + struct.pack("<I", zlib.adler32(head))).ljust(32, b"\0") + entries + struct.pack("<I", zlib.adler32(entries))
+    fh, section, unread = io.BytesIO(raw), SimpleNamespace(size=len(raw), data=0), ewf.UnreadRanges()
+    monkeypatch.setattr(ewf, "MAX_UNREAD_RANGES", 120)
+    for _ in range(2):
+        ewf2._error_table(fh, section, unread)
+    assert len(unread.found) == 50 and (392, 1) in unread.found
+    with pytest.raises(ewf.EwfError, match="list more than 120 ranges"):
+        ewf2._error_table(fh, section, unread)
+    assert fh.tell() == 20                                  # refused by its header, its entries not read again
 
 
 def _where(image, path: str) -> int:

@@ -40,7 +40,7 @@ from dataclasses import dataclass
 
 from . import bounded, neverread
 from .ewf import (CACHE_BYTES, MAX_CHUNK, MAX_HEADER, MAX_SECTIONS, MAX_SEGMENTS, Chunk, EwfDisk, EwfError,
-                  EwfReadError, Evidence, Media, _adler, _read, _short, more_errors)
+                  EwfReadError, Evidence, Media, UnreadRanges, _adler, _read, _short)
 
 MAGIC = b"EVF2\x0d\x0a\x81\x00"
 LOGICAL = b"LEF2\x0d\x0a\x81\x00"
@@ -180,7 +180,7 @@ def _hash(fh, section: Section, length: int) -> str | None:
     return data[:length].hex() if any(data[:length]) else None
 
 
-def _error_table(fh, section: Section) -> list[tuple[int, int]]:
+def _error_table(fh, section: Section, unread: UnreadRanges) -> None:
     if section.size < 32:
         raise EwfError(f"the error table is too small ({section.size} bytes)")
     head = _read(fh, section.data, 20, "error table header")
@@ -189,10 +189,11 @@ def _error_table(fh, section: Section) -> list[tuple[int, int]]:
         raise EwfError("the error table's header fails its checksum")
     if count > MAX_TABLE_ENTRIES or 32 + count * 16 + 4 > section.size:
         raise EwfError(f"the error table lists {count} ranges in {section.size} bytes")
+    unread.room(count)
     raw = _read(fh, section.data + 32, count * 16 + 4, "error table entries")
     if _adler(raw[:-4]) != struct.unpack_from("<I", raw, count * 16)[0]:
         raise EwfError("the error table's entries fail their checksum")
-    return [struct.unpack_from("<QI", raw, 16 * n) for n in range(count)]
+    unread.found.update(struct.unpack_from("<QI", raw, 16 * n) for n in range(count))
 
 
 @dataclass
@@ -239,7 +240,7 @@ class Ewf2Disk(EwfDisk):
         self.segments, self.names = segments, names
         if not segments:
             raise EwfError("no segment files")
-        device, case, md5, sha1, errors = {}, {}, None, None, set()
+        device, case, md5, sha1, errors = {}, {}, None, None, UnreadRanges()
         chunks: dict[int, Chunk2] = {}
         guid = None
         compression = None
@@ -284,7 +285,7 @@ class Ewf2Disk(EwfDisk):
                     for n, chunk in enumerate(found):
                         chunks.setdefault(first + n, chunk)
                 elif kind == 5:
-                    more_errors(errors, _error_table(fh, section))
+                    _error_table(fh, section, errors)
                 elif kind == 8:
                     md5 = _hash(fh, section, 16) or md5
                 elif kind == 9:
@@ -335,7 +336,7 @@ class Ewf2Disk(EwfDisk):
         self.chunks = [chunks[i] for i in range(needed)]
         from .ewf import for_media
 
-        errors = sorted(errors)
+        errors = sorted(errors.found)
         self.evidence = Evidence(len(segments), media, for_media(details, media.media_type), md5, sha1, errors, 0)
         self._error_starts = [first for first, _ in errors]
         self._cache: OrderedDict[int, bytes] = OrderedDict()

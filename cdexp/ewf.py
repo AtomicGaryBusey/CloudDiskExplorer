@@ -401,7 +401,7 @@ class EwfDisk(io.RawIOBase):
         if not segments:
             raise EwfError("no segment files")
         self.segments, self.names = segments, names
-        media, details, md5, sha1, errors, repairs = None, {}, None, None, set(), 0
+        media, details, md5, sha1, errors, repairs = None, {}, None, None, UnreadRanges(), 0
         chunks: list[Chunk] = []
         guid = None
         smart = False               # SMART (EWF-S01): no table footers
@@ -456,7 +456,7 @@ class EwfDisk(io.RawIOBase):
                 elif kind in ("table", "table2"):
                     pending.append((kind, section))
                 elif kind == "error2":
-                    more_errors(errors, _error2(fh, section))     # a set can have one in several segments
+                    _error2(fh, section, errors)     # a set can have one in several segments
                 elif kind == "ltree" and magic == LOGICAL:
                     if ltree is not None:
                         raise EwfError("the L01 has two ltree sections")
@@ -511,7 +511,7 @@ class EwfDisk(io.RawIOBase):
         self.chunks = chunks[:needed]
         self.smart = smart
         self.logical = magic == LOGICAL
-        errors = sorted(errors)
+        errors = sorted(errors.found)
         self.evidence = Evidence(len(segments), media, for_media(details, media.media_type), md5, sha1, errors,
                                  repairs)
         self._error_starts = [first for first, _ in errors]
@@ -680,16 +680,23 @@ def _short(name: str) -> str:
     return name.split("?", 1)[0].rsplit("/", 1)[-1]
 
 
-def more_errors(errors: set, found: list) -> None:
-    """Add a section's unread ranges to the set's: sorted once, after the last section. They were sorted again after
-    each, so a small file with one long list and many short ones took minutes to open (the Daybreak review, 2026-12-25)."""
-    errors.update(found)
-    if len(errors) > MAX_UNREAD_RANGES:
-        raise EwfError(f"its error sections list more than {MAX_UNREAD_RANGES} ranges that could not be read when it was "
-                       "acquired: not read")
+class UnreadRanges:
+    """The ranges of sectors that a set's error sections list. They are sorted once, after the last section: sorted again
+    after each, a small file with one long list and many short ones took minutes to open (the Daybreak review,
+    2026-12-25). The limit is on what the sections list, one range listed twice counted twice, and is asked before a
+    section's entries are read: sections of an Ex01 can name the same bytes."""
+
+    def __init__(self):
+        self.listed, self.found = 0, set()
+
+    def room(self, count: int) -> None:
+        self.listed += count
+        if self.listed > MAX_UNREAD_RANGES:
+            raise EwfError(f"its error sections list more than {MAX_UNREAD_RANGES} ranges that could not be read when it "
+                           "was acquired: not read")
 
 
-def _error2(fh, section: Section) -> list[tuple[int, int]]:
+def _error2(fh, section: Section, unread: UnreadRanges) -> None:
     data = _section_data(fh, section, 520, "error2", 520)
     count, = struct.unpack_from("<I", data, 0)
     if _adler(data[:516]) != struct.unpack_from("<I", data, 516)[0]:
@@ -697,10 +704,11 @@ def _error2(fh, section: Section) -> list[tuple[int, int]]:
     length = (section.size or (section.next - section.offset)) - DESCRIPTOR - 520
     if count * 8 + 4 > length or count > MAX_UNREAD_RANGES:
         raise EwfError(f"the error2 section lists {count} ranges in {length} bytes")
+    unread.room(count)
     entries = _read(fh, section.data + 520, count * 8 + 4, "error2 entries")
     if _adler(entries[:-4]) != struct.unpack_from("<I", entries, count * 8)[0]:
         raise EwfError("the error2 section's entries fail their checksum")
-    return [struct.unpack_from("<II", entries, 8 * n) for n in range(count)]
+    unread.found.update(struct.unpack_from("<II", entries, 8 * n) for n in range(count))
 
 
 def _table(fh, section: Section, number: int, smart: bool = False) -> tuple[int, list[int]] | str:
