@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Files on sectors that a floppy image lacks (2026-12-24)
+
+- **Fixed, can affect results:** a file on sectors that an ImageDisk, Teledisk or MSA image does not hold says so, and gets no hash, as
+  with E01 images. It was zeros there with no word of it at the file. That is so too of sectors Teledisk left out because DOS called
+  them free, which a deleted file can be on.
+
 ### An NTFS file whose own record is damaged (2026-12-24)
 
 - **Added:** a file whose MFT record is damaged after its first sector (a bad sector, a torn write) is read where the sound part

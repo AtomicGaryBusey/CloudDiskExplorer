@@ -5,6 +5,7 @@ ImageDisk and plain Teledisk files are written by libdsk, an implementation inde
 Teledisk file is checked against libdsk's reader when it is made.
 """
 
+import argparse
 import hashlib
 import io
 import json
@@ -13,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, files, index
+from cdexp import cli, files, index, neverread
 from cdexp.disk import get_volume
-from cdexp.floppy import FloppyError, _td_crc, lzhuf_decode, read_imd, read_td0
+from cdexp.floppy import FloppyError, _td_crc, lzhuf_decode, read_imd, read_msa, read_td0
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
@@ -42,6 +43,65 @@ def test_cli_reads_inside_containers(capsys):
         assert ("ImageDisk image" in out or "Teledisk image" in out) and "fat" in out
         cli.main(["cat", str(HERE / name), "/README.TXT"])
         assert capsys.readouterr().out == "hello from a floppy\r\n"
+
+
+def _sectors(data: bytes):
+    """(cylinder, head, sector number, where its record begins, its size) of an ImageDisk file of plain tracks."""
+    pos = data.index(b"\x1a") + 1
+    while pos < len(data):
+        _, cylinder, head, count, code = data[pos:pos + 5]
+        numbers, pos = data[pos + 5:pos + 5 + count], pos + 5 + count
+        for number in numbers:
+            yield cylinder, head, number, pos, 128 << code
+            pos += 1 + ((128 << code) if data[pos] & 1 else 1)
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_a_file_on_a_sector_the_container_lacks_says_so(tmp_path, lost):
+    """It is zeros there, and was hashed and exported like any other file."""
+    data = (HERE / "f720.imd").read_bytes()
+    plain, _ = read_imd(data)
+    at = plain.index(b"hello from a floppy")
+    assert at % 512 == 0
+    cylinder, side, number = at // 9216, at // 4608 % 2, at // 512 % 9 + 1
+    where, size = next((p, n) for c, h, s, p, n in _sectors(data) if (c, h, s) == (cylinder, side, number))
+    held = 1 + (size if data[where] & 1 else 1)
+    path = tmp_path / "worn.imd"
+    path.write_bytes(data[:where] + b"\0" + data[where + held:] if lost else data)
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="auto"))
+    try:
+        row, = session.index.lookup_all("/README.TXT")
+        gap = neverread.of_file(session.volume, session.disk, row)
+        if not lost:
+            assert gap is None and neverread.recorded(session.disk) is not None
+            assert neverread.hash_of(session.volume, session.disk, row)
+            return
+        assert (gap.bytes, gap.of, list(gap.spots)) == (21, 21, [(0, at, 21)])
+        with pytest.raises(files.NeverRead, match="21 of its 21 bytes"):
+            neverread.hash_of(session.volume, session.disk, row)
+        assert session.disk.unread_sectors(0, session.disk.size) == [(at // 512, 1)]
+        assert not session.disk.unread_sectors(0, at)
+        look = neverread.Look(session.volume, session.disk, row, before_recall=True)      # its place not asked for
+        session.disk.seek(at)
+        look.during(lambda: session.disk.read(100))
+        assert look.gap.watched and look.gap.bytes == 100
+    finally:
+        session.close()
+
+
+def test_what_teledisk_and_msa_images_lack_is_known():
+    held = bytes([1, 0, 0, 0, 0, 0, 1, 2, 0, 0]) + struct.pack("<HB", 513, 0) + b"x" * 512
+    skipped, unread = bytes([0, 0, 2, 2, 0x10, 0]), bytes([0, 0, 3, 0, 0x20, 0])     # free as DOS said; no data
+    head = b"TD\0\0" + bytes([21, 0, 0, 0, 0, 1])
+    lost = []
+    image, _ = read_td0(head + struct.pack("<H", _td_crc(head)) + bytes([3]) + held[1:] + skipped + unread + b"\xff", lost)
+    assert image == b"x" * 512 + bytes(1024) and lost == [(512, 512), (1024, 512)]
+    lost, track = [], b"y" * 512
+    image, _ = read_msa(struct.pack(">HHHHH", 0x0E0F, 1, 0, 2, 2) + struct.pack(">H", 512) + track, lost)
+    assert image == bytes(1024) + track and lost == [(0, 1024)]
+    lost = []
+    read_msa(struct.pack(">HHHHH", 0x0E0F, 1, 0, 0, 0) + struct.pack(">H", 512) + track, lost)
+    assert lost == []
 
 
 def test_dos1_floppy_without_a_parameter_block(tmp_path, capsys):

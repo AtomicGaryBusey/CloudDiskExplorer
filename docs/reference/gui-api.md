@@ -1283,7 +1283,7 @@ index builds on the same volume wait. Browsing (which uses only the index) conti
 ### GET /api/disks/{disk}/unread
 
 The parts of a range of the disk, or of a volume, that the disk image says its acquisition could not read (EWF's
-error2 section, AFF's missing pages, AFF4's unreadable data): zeros in the image, not the evidence's bytes. A hash or
+error2 section, AFF's missing pages, AFF4's unreadable data, the sectors a floppy image lacks): zeros in the image, not the evidence's bytes. A hash or
 an export of any range can then say whether it holds such bytes. It reads nothing of the evidence: the record is the
 image's own (feature `unread-route`).
 
