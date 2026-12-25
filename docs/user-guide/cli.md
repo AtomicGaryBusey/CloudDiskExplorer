@@ -137,6 +137,7 @@ PowerShell and `cmd.exe` read the same way. On Windows:
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
 | [`logfile`](#logfile) | NTFS: list the `$LogFile`: each logged operation, the MFT record it acts on, and the names and times it writes | yes |
 | [`mlog`](#mlog) | ReFS 3.x: list the metadata log as a timeline of creates, renames, moves, hard links and deletes | yes |
+| [`mft-search`](#mft-search) | NTFS: the MFT records that lie anywhere on a volume, for one whose `$MFT` is lost and for what is left of one from before a format | no |
 | [`udf-history`](#udf-history) | UDF: files and folders earlier directory versions name that the current tree no longer reaches, with their data | yes |
 | [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
 | [`ext-deleted`](#ext-deleted) | ext2/3/4: deleted inodes from every inode table, with the names and earlier extents the journal still holds | yes |
@@ -1300,7 +1301,7 @@ NTFS details:
 - The first four records are read from `$MFTMirr` where `$MFT`'s copy is damaged. A volume whose `$Secure` or change
   journal cannot be looked up is opened without it, and the build says so.
 - An NTFS boot sector with no record in `$MFT` past those `$MFTMirr` has is not opened as a volume, as nothing could be
-  listed. Its description says so.
+  listed. Its description says so. [`mft-search`](#mft-search) looks for records all over such a volume.
 - Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
   number) are placed under `/$Orphan`.
 - An extension record is merged into its base record only if the base is in use, has the sequence
@@ -6831,6 +6832,70 @@ The summary also gives `volume_size`, `volume_disk_offset`, `scanned_from`, `sca
 block never written) or as holes of a sparse local file (macOS and Linux; Windows has no way to ask). Those bytes
 read as zeros, so the map is the same as with them read. A zero block says only that its bytes are zero: an
 unwritten block, a wiped one and a file's own zeros read alike.
+
+### mft-search
+
+NTFS: the MFT records (`FILE`) that lie anywhere on a volume. For a volume whose `$MFT` is lost: neither copy of the record
+that says where it is can be used, so no command lists a file, while pieces of the table can still be there. And for what
+is left of an older `$MFT`, from before a format, on a volume that opens. It reads the whole volume, but for what its image
+never stored: from a remote disk that is as much as downloading it (it says how much before it starts). It needs no index.
+
+```
+cdexp mft-search [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+The volume can be any: one that opens, one whose partition is listed without a file system, or `-v at:OFFSET`. A record is
+looked for at every multiple of 512 bytes: it begins with `FILE`, says it is 1, 2 or 4 KiB long, and each of its sectors ends
+in its update sequence number. One that is torn, overwritten or partly in a place that cannot be read is not listed; the
+summary counts those (`not_intact`, `in_unread`) and gives the first places. On a volume that opens, the records of its own
+`$MFT` are not listed again (`live_records` counts them).
+
+One row for each record, in the order of their places:
+
+| Column | What it holds |
+|---|---|
+| `offset`, `disk_offset`, `record_size` | Where the record lies, in bytes of the volume and of the disk (empty where the volume is not one range of the disk) |
+| `piece` | The piece of a table it is in: records that follow each other with numbers that rise as their places do |
+| `place` | On a volume that opens: `$MFTMirr`, `$LogFile`, `clusters in use` or `free clusters` ([`owner`](#owner) names the file). On another: `$MFTMirr` by the boot sector, or `$LogFile` where its own record was found. Empty: not known |
+| `record`, `sequence`, `state`, `kind`, `base_record` | The record's own number (not in one written before Windows XP: none is made up), its sequence number, `in use` or `not in use`, and `file`, `dir` or `extension` (a part of the record `base_record`, as RECORD-SEQUENCE). `in use` says what the record said when it was last written, not that the file is there now |
+| `name`, `path`, `path_whole`, `path_note`, `other_paths`, `short_name` | Its name, and its path as far as the records found give it (below); other hard links' paths; the 8.3 name |
+| `size`, `data`, `clusters`, `runs` | The size of its main data, and where it is: `in the record`, or `in runs`, as LCN+COUNT and as BYTE+LENGTH of the volume, joined by `;` in the file's order. A part that was never written is `hole+LENGTH` |
+| `streams` | Its alternate data streams, with their sizes |
+| `created` to `accessed`, `fn_created` to `fn_accessed` | The times of `$STANDARD_INFORMATION` and of the name's `$FILE_NAME`, in UTC |
+| `lsn`, `copies`, `by_lsn` | Its `$LogFile` sequence number; how many records with its number were found; and whether its sequence number is the `highest` of theirs, `lower`, or the `same` in all. The highest is the newest among the records of one file system: a format starts the numbers again |
+| `note` | What is odd: a damaged record, clusters of another size than the volume's, runs that do not lie in the volume, compressed or encrypted data, a link's target |
+
+**Paths.** A record names its folder by record number and sequence number, and every format starts sequence numbers at 1
+again, so the two alone do not tell a table's folder from another one's. A path goes on only where more fits:
+
+- The folder's record is looked for in the place that the record's own piece gives it. If it has another sequence number
+  there, the folder was deleted or its record used again, and the path stops.
+- If no record was found in that place, one in another piece is taken, but only if it can be of the same table: the pieces have
+  no record number in common, or the other one has this very file too (the same number, sequence number, name and creation
+  time: a copy of the table, as shadow copies keep), both records were last changed in the time of the same format (the creation times of the
+  system files' records), and all the copies that fit give the same name and folder. `path_note` then says that a folder was found in another piece.
+  That it is of the same table is likely, not proved.
+- A folder made after the record was last changed is not taken. A format writes its new `$MFT` over the first records of the
+  old one, so that the records of both lie in one row. (A clock that was set back stops a path this way too.)
+
+A path that reaches the root begins with `/`. Any other begins with the record that is missing, `(MFT record 40, sequence
+2)/notes.txt`, and `path_note` says why. `path_whole` tells the two apart.
+
+**Pieces.** The summary counts them and has the 100 largest (`largest_pieces`): where each begins and ends, its first and
+last record number, how many records it has, and `in_runs_of`: the records found (in use) whose data runs hold its first
+record. That is how a table inside a file shows, such as a disk image's, and the pieces of a table whose own record 0 was
+found. Where no such record was found, that a piece is not in a file's data is not known. `formats` has the times the
+records of system files were made, where they are more than an hour apart: more than one means more than one format, or
+another volume's records.
+
+**The files' contents** are not exported. `runs` says where they were: [`read`](#read) gives a run's bytes, with `-v`, the run's
+BYTE and its LENGTH, and the last run is longer than the file's end (`size`). What lies there now may be another file's.
+The bytes of a run are the volume's only if the cluster size is right: it is the record's own where the record tells it, else the
+boot sector's, and the note says so. Contents `in the record` are in its bytes at `offset`, but for the last two bytes of each 512,
+which NTFS keeps in the update sequence array.
+
+What it does not find: records in what BitLocker or another layer encrypts (unlock the volume first), records inside
+compressed files or archives, and a record that does not begin at a sector of the volume.
 
 ### free-search
 

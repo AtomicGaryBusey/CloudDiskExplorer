@@ -100,6 +100,7 @@ KINDS = {
     "nonzero-map": (None, {"start": None, "min_run": None, "granularity": None, "max_runs": None, "live": False,
                            "format": "csv",
                            "output": None}),
+    "mft-search": (None, {"format": "csv", "output": None}),
     "free-search": (("ext", "ntfs", "fat", "exfat"), {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
                            "output": None}),
     "search-index": (None, {"path": None, "stores": None, "grep": None, "text": False, "format": "csv",
@@ -1065,8 +1066,8 @@ class Analyses:
             names = [FS_NAMES.get(f, f) for f in allowed]
             listed = " and ".join(names) if len(names) < 3 else ", ".join(names[:-1]) + " and " + names[-1]
             raise ApiError(400, f"{kind} works on {listed} volumes only", "bad_request")
-        # (nonzero-map reads no index, but for its `live`)
-        needs_index = kind not in ("nonzero-map", "carve") or (isinstance(body, dict) and body.get("live") is True
+        # (nonzero-map reads no index, but for its `live`; mft-search is for volumes that have none)
+        needs_index = kind not in ("nonzero-map", "carve", "mft-search") or (isinstance(body, dict) and body.get("live") is True
                                                                 and kind == "nonzero-map")
         if needs_index and (not state.is_indexed() or self.app.index_running(state)):
             raise ApiError(409, f"volume {label} is not indexed yet, or its index is being rebuilt", "not_indexed",
@@ -1076,7 +1077,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "mft-search": "MFT records", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
             + f" {inner_title(name, state.disk_state.source)} / {label}"    # an inner disk by its file, not its hash
 
         if kind in ("diff", "mail-diff"):
@@ -1204,6 +1205,8 @@ class Analyses:
                 return ops.run_google_drive(session, opts, log)
             if kind == "nonzero-map":
                 return ops.run_nonzero_map(session, opts, log)
+            if kind == "mft-search":
+                return ops.run_mft_search(session, opts, log)
             if kind == "free-search":
                 return ops.run_free_search(session, opts, log)
             if kind == "sqlite":
