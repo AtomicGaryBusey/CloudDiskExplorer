@@ -29,7 +29,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from dataclasses import dataclass
 
-from . import plists
+from . import neverread, plists
 from .blob import RemoteError
 from .unread import answered
 
@@ -368,6 +368,7 @@ class UdifDisk(io.RawIOBase):
             data = self._cache.get(i)
             if data is not None:
                 self._cache.move_to_end(i)
+                neverread.again(self, i)
                 return data
         c = self.chunks[i]
         size = c.sectors * SECTOR
@@ -375,9 +376,10 @@ class UdifDisk(io.RawIOBase):
             raise UdifReadError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk of {size} bytes ({c.length} stored) is larger "
                             f"than any hdiutil writes; refused (at most {MAX_CHUNK >> 20} MiB)")
         raw = b""
-        for start, length in self._in_file(c.offset, c.length):   # a chunk may span two segments
-            self.fh.seek(start)
-            raw += self.fh.read(length)
+        with neverread.making(self, i):
+            for start, length in self._in_file(c.offset, c.length):   # a chunk may span two segments
+                self.fh.seek(start)
+                raw += self.fh.read(length)
         if len(raw) < c.length:
             raise UdifReadError(f"short read of a chunk at {c.offset}")
         try:

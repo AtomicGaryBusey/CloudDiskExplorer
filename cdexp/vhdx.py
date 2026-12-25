@@ -38,6 +38,7 @@ from collections import OrderedDict
 from .refs.minstore import crc32c
 from .blob import RemoteError
 from .vhd import clip, parent_search
+from . import neverread
 from .unread import answered
 
 MB = 1 << 20
@@ -464,9 +465,12 @@ class VhdxDisk(io.RawIOBase):
         with self.lock:
             bitmap = self._bitmaps.get(chunk)
             if bitmap is None:   # through the log, which can hold sector bitmap writes as well as BAT ones
-                bitmap = self._bitmaps[chunk] = self.overlay.read_at((value >> 20) * MB, MB)
+                with neverread.making(self, chunk):
+                    bitmap = self._bitmaps[chunk] = self.overlay.read_at((value >> 20) * MB, MB)
                 while len(self._bitmaps) > 8:
                     self._bitmaps.popitem(last=False)
+            else:
+                neverread.again(self, chunk)
         return bitmap
 
     def block_runs(self, offset: int, length: int):
