@@ -197,6 +197,18 @@ def test_an_answer_that_drips_is_given_up(serve, monkeypatch, limit, what):
     assert time.monotonic() - started < 10
 
 
+def test_an_answer_that_begins_fast_and_then_drips_is_given_up(serve, monkeypatch):
+    """What came before the last window does not count for it."""
+    monkeypatch.setattr(paced, "SLOW_WINDOW", 0.5)
+    head = f"HTTP/1.1 206 X\r\nContent-Length: {len(DATA)}\r\nContent-Range: bytes 0-{len(DATA) - 1}/*\r\n\r\n".encode()
+    server = serve(lambda *asked: (0, {}, _drip(head + DATA[:len(DATA) // 2], b"x", 200)))
+    started = time.monotonic()
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        blob.ask(blob.http_session(), "GET", server.url, len(DATA), (206,), headers={"Range": f"bytes=0-{len(DATA) - 1}"},
+                 timeout=(5, 5))
+    assert time.monotonic() - started < 5
+
+
 def test_what_is_not_the_body_has_a_limit_too(serve):
     """Interim answers without end, as fast as they come."""
     server = serve(lambda *asked: (0, {}, (b"HTTP/1.1 100 X\r\n\r\n" * 4096 for _ in range(4096))))
