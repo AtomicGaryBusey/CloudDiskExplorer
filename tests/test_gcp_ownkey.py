@@ -175,7 +175,10 @@ def test_a_call_has_the_time_it_is_given(monkeypatch):
 
     from cdexp import winpath
 
+    given = []
+
     def run(command, **options):
+        given.append(options["timeout"])
         raise subprocess.TimeoutExpired(command, options["timeout"])
     monkeypatch.setattr(winpath, "cli_command", lambda name: ["gcloud"])
     monkeypatch.setattr(gcp.subprocess, "run", run)
@@ -183,6 +186,7 @@ def test_a_call_has_the_time_it_is_given(monkeypatch):
         gcp.gcloud("compute", "x", "list", timeout=7)
     with pytest.raises(gcp.NoAnswer, match="no answer in 30 minutes"):
         gcp.gcloud("compute", "x", "list")
+    assert given == [7, gcp.CLI_TIMEOUT]
 
 
 def test_one_who_stops_the_wait_leaves_no_vm(cloud):                                # noqa: F811
