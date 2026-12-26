@@ -14,7 +14,7 @@ import pytest
 
 from cdexp import files
 from cdexp.archive import ArchiveError, Member, external, open_archive, rar, room
-from test_archives import HERE, _open, _read
+from test_archives import HERE, _read
 
 NAMES = ["rar4_encrypted.rar", "rar5_encrypted.rar", "rar5_solid_encrypted.rar", "rar5_encrypted_filenames.rar"]
 
@@ -31,7 +31,7 @@ def for_a_tool(monkeypatch, tmp_path):
 
 
 def _members(name, passwords=("password", "password2")):
-    fs = open_archive(_open(HERE / "libarchive" / name, "rb"), password=list(passwords))
+    fs = open_archive(io.BytesIO((HERE / "libarchive" / name).read_bytes()), password=list(passwords))
     return fs, {m.path[1]: m for m in fs.entries()}
 
 
@@ -152,3 +152,13 @@ def test_no_copy_of_an_archive_is_written_for_a_tool_into_a_full_disk(for_a_tool
     fs = types.SimpleNamespace(kind=kind, volumes=volumes, fh=io.BytesIO(bytes(100)))
     with pytest.raises(ArchiveError, match="takes 110 bytes"):
         getattr(external, tool)(fs, Member(stored="a", kind="file", size=10, ref=1), "a")
+
+
+def test_no_decrypted_copy_is_written_into_a_full_disk(for_a_tool, monkeypatch):
+    fs, members = _members("rar5_solid_encrypted.rar")
+    size = sum(length for name in "ab" for _, length in members[name].info["_segments"])        # b is unpacked from a
+    usage = collections.namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage(0, 0, files.FREE_RESERVE + 2 * size - 1))
+    with pytest.raises(ArchiveError, match=f"takes {2 * size} bytes"), fs._plain_copy(members["b"], "password"):
+        pytest.fail("written")
+    assert not os.listdir(for_a_tool)
