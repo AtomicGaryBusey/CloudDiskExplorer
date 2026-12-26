@@ -565,7 +565,9 @@ def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypat
     sides = [cli.Session(argparse.Namespace(disk=str(tmp_path / n), volume="auto", rebuild=False))
              for n in ("a.zip", "b.zip")]
     try:
-        opts = types.SimpleNamespace(only=None, into_images=True)
+        # (the builds expected are of these two: an image inside has an index of its own)
+        opts = types.SimpleNamespace(only=None, into_images=True, expect_builds={
+            side: session.index.build_id() for side, session in zip("ab", sides, strict=True)})
         result = ops.run_diff(sides[0], sides[1], opts)
         list(result.rows)
     finally:
