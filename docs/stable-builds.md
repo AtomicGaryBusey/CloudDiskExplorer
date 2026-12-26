@@ -145,6 +145,51 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261226b: 3c6d4728 (named 2026-12-26, tag object `890120ab`)
+
+The thirty-fourth named build, named on my own judgment under the owner's standing word of 2026-12-19. 28 commits after `stable-20261226`. CHANGELOG.md
+has every change; what matters most:
+
+- **Fixed, can affect results:** the manifest of a carve started in the GUI or through the MCP server names only the carved disk's own source. It could
+  name another case's disk (see `stable-20261226`, Known in it).
+- **New:** `diff --fetch-limit` (in the GUI too) stops a hashed comparison before it asks remote sources for more than a given amount. Each try is counted
+  before it is sent, also those that Amazon's library makes by itself. The estimate says whether what is fetched is kept.
+- **Security:** four limits on crafted or unlucky input are whole: the room asked for before an encrypted RAR member is unpacked, the runs of deleted
+  files that an NTFS index looks at, the folder of an `mft-search` that stands still as it starts, and the note on a RAID member's partition table.
+- **Fixed:** the wait for a Google Cloud reader's certificate ends within its 5 minutes.
+- **Fixed, can affect results:** every analysis that finds its files by the index says why it gives no row: nothing found, files not read, or files left out.
+  Damaged files and logs cut at a limit are named. `unified-log` counts the events that a time window leaves out for want of a time.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `3c6d47289fac94dabe1cda061723a7902a38c4b3`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,906 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 938 of 938 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 70 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 jobs | 8,942 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 938 of 938 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 129 min |
+| Linux ARM64 | 2 | (pending) | | | | | |
+| Windows ARM64 | 2 | (pending) | | | | | |
+
+Two earlier candidates, `0df6a778` and `dd1f791b`, were not named: the whole run on macOS found a fault in each (the GUI kept one comparison's download
+limit for the next; the carve's manifest).
+
+Not verified: no cloud command was run against a live account for this build. The download limit was tested with Amazon's library against a server on the
+same computer, and the Google Cloud changes with a stand-in only.
+
+The MCP server's build for it is `0dbc2241` (`mcp-stable-20261226b`, tag object `MCPTAG`), whose suite passed against it on macOS (11,612 passed, 88 skipped,
+0 failed) and Windows x64 (11,577 passed, 123 skipped, 0 failed).
+
 ### stable-20261226: b6c07863 (named 2026-12-26, tag object `b1ea2573`)
 
 The thirty-third named build, named on my own judgment under the owner's standing word of 2026-12-19: the first with the fixes for the security
