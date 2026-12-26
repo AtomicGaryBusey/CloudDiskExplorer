@@ -237,7 +237,7 @@ def test_the_body_of_a_redirect_is_not_read(serve, packed):
 def test_a_readers_connection_has_the_same_limits():
     from cdexp import gcptls
 
-    session = gcptls.session(gcptls.context(gcptls.make_certificate("vm", 1)[0]), "vm")
+    session = gcptls.session(gcptls.context(gcptls.make_certificate("vm", 1)[0], "".join(gcptls.make_client(1))), "vm")
     pool = session.get_adapter("https://127.0.0.1").poolmanager.connection_from_url("https://127.0.0.1:1")
     assert pool.ConnectionCls.response_class is paced._Answer
 

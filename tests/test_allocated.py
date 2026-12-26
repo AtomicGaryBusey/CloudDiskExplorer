@@ -70,7 +70,8 @@ def test_a_google_cloud_disk_says_why_its_unwritten_regions_are_read(images, tmp
 
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     certificate, _key = gcptls.make_certificate("cdexp-snap-vm", 8)
-    gcptls.save(gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", "t" * 43, certificate))
+    gcptls.save(gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", "t" * 43, certificate,
+                                 "".join(gcptls.make_client(8))))
     monkeypatch.setattr(gcp, "Tunnel", lambda *a: type("T", (), {"port": 1, "close": lambda self: None})())
     monkeypatch.setattr(blob.RemoteDisk, "__init__", lambda self, *a, **k: self.__dict__.update(store=None, audit=None))
     reader = gcp.open_reader("gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1")
