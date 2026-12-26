@@ -75,6 +75,9 @@ def client(service: str, region: str | None, profile: str | None):
 _sends: contextvars.ContextVar[list | None] = contextvars.ContextVar("cdexp_ebs_sends", default=None)
 
 
+_UNCOUNTED = "this AWS client does not tell of each request that it sends"
+
+
 def _sent_again(**_) -> None:
     """botocore is about to send a GetSnapshotBlock. The first send was counted before botocore was asked; it makes a failed
     one again by itself, and each of those can bring a whole block too. (fetchlimit.Reached is no Exception, so botocore
@@ -89,6 +92,8 @@ def _sent_again(**_) -> None:
 class EbsSnapshotDisk(RemoteDisk):
     """An EBS snapshot read block by block (see the module docstring)."""
 
+    _counted = False        # whether the client tells of each request before it sends it
+
     def __init__(self, source: str, cache_dir: Path | None = None, workers: int = DEFAULT_WORKERS,
                  memory_pages: int | None = None, ebs_client=None):
         # RemoteDisk.__init__ is not called: there is no URL to HEAD. Set up the same attributes.
@@ -98,7 +103,8 @@ class EbsSnapshotDisk(RemoteDisk):
         self.url = source
         self.snapshot, self.region, self.profile = parse(source)
         self.client = ebs_client or client("ebs", self.region, self.profile)
-        if (events := getattr(getattr(self.client, "meta", None), "events", None)) is not None:
+        self._counted = (events := getattr(getattr(self.client, "meta", None), "events", None)) is not None
+        if self._counted:
             events.register("before-send.ebs.GetSnapshotBlock", _sent_again, unique_id="cdexp-fetch-limit")
         self.workers = workers
         self.stats = Stats()
@@ -171,12 +177,17 @@ class EbsSnapshotDisk(RemoteDisk):
 
     def _ask_block(self, index: int, token: str) -> dict:
         """GetSnapshotBlock, with every send of it counted (fetchlimit.py) before it goes out."""
+        if not self._counted:
+            fetchlimit.cannot_count(_UNCOUNTED)
         fetchlimit.take(self.page)
-        mark = _sends.set([0, self.page])
+        mark = _sends.set(sends := [0, self.page])
         try:
-            return self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
+            reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
         finally:
             _sends.reset(mark)
+        if not sends[0]:            # answered, and no send was told of: a botocore that has no such event any more
+            fetchlimit.cannot_count(_UNCOUNTED)
+        return reply
 
     def _list_blocks(self) -> tuple[list[int], int, int]:
         """Every listed block's index (tokens kept in memory), the block size and the volume size in GiB."""

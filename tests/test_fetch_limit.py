@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -145,11 +146,41 @@ def test_what_is_read_ahead_on_other_threads_counts(served, asked, tmp_path):  #
     disk.close()
 
 
+class _Telling(StubEbs):
+    """The stand-in for EBS, with botocore's events: it tells of each request before it sends it."""
+
+    def __init__(self, image, tells=True):
+        super().__init__(image)
+        self.told, self.tells = [], tells
+        self.meta = SimpleNamespace(events=SimpleNamespace(register=lambda name, tell, unique_id: self.told.append(tell)))
+
+    def get_snapshot_block(self, **asked):
+        for tell in self.told if self.tells else ():
+            tell()
+        return super().get_snapshot_block(**asked)
+
+
+@pytest.mark.parametrize("client, most", [(StubEbs, 0), (lambda image: _Telling(image, tells=False), 1)], ids=["none", "silent"])
+def test_an_aws_client_whose_requests_cannot_be_counted_is_refused(ebs_image, client, most):  # noqa: F811
+    """A limit that cannot be kept ends the work: before the first request where the client has no events, and after one
+    where it has them and says nothing. With no limit nothing is in the way."""
+    from cdexp import ebs
+
+    stub = client(ebs_image)
+    disk = ebs.EbsSnapshotDisk(f"ebs://{SNAP}?region=us-east-2", ebs_client=stub)
+    at = [start for start, _ in disk.allocated]
+    with pytest.raises(fetchlimit.Reached, match="could not be kept: this AWS client does not tell"), fetchlimit.held(1 << 30):
+        for start in at:
+            disk.pread(1, start)
+    assert stub.calls["get_snapshot_block"] == most
+    assert len(disk.pread(1, at[0])) == 1
+    disk.close()
+
+
 def test_the_blocks_of_a_snapshot_count(ebs_image, tmp_path):  # noqa: F811
     from cdexp import ebs
 
-    stub = StubEbs(ebs_image)
-    disk = ebs.EbsSnapshotDisk(f"ebs://{SNAP}?region=us-east-2", cache_dir=tmp_path / "cache", ebs_client=stub)
+    disk = ebs.EbsSnapshotDisk(f"ebs://{SNAP}?region=us-east-2", cache_dir=tmp_path / "cache", ebs_client=_Telling(ebs_image))
     with pytest.raises(fetchlimit.Reached), fetchlimit.held(2 * disk.page) as limit:
         for start, end in disk.allocated:
             for at in range(start, end, disk.page):

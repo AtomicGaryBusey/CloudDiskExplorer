@@ -25,7 +25,7 @@ class Limit:
     """At most `most` bytes. Every thread that reads for the work counts in it (account.handed, a copied context)."""
 
     def __init__(self, most: int):
-        self.most, self.asked, self.reached = most, 0, False
+        self.most, self.asked, self.reached, self.why = most, 0, False, ""
         self._lock = threading.Lock()
 
     def take(self, length: int) -> None:
@@ -37,6 +37,8 @@ class Limit:
         raise self.ended()
 
     def ended(self) -> Reached:
+        if self.why:
+            return Reached(f"stopped, as the limit of {self.most} bytes could not be kept: {self.why}")
         return Reached(f"stopped before it asked the remote source for more than the {self.most} bytes allowed "
                        f"({self.asked} asked for)")
 
@@ -69,6 +71,16 @@ def still_there() -> None:
     """Raise Reached where the limit was: see account.still_there."""
     limit = _limit.get()
     if limit is not None and limit.reached:
+        raise limit.ended()
+
+
+def cannot_count(why: str) -> None:
+    """What a source is asked for cannot be counted: under a limit the work ends here, as nothing would hold it."""
+    limit = _limit.get()
+    if limit is not None:
+        with limit._lock:
+            if not limit.reached:
+                limit.reached, limit.why = True, why
         raise limit.ended()
 
 

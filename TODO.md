@@ -484,7 +484,6 @@ text) had these already. Left:
 - [x] (done 2026-12-25) `ext-deleted` says that two deleted inodes name the same blocks.
 - [x] (done 2026-12-25) The same for blocks named through an indirect block or an extent tree's node. (`@N` of a deleted ext inode says already that
   it may hold a later file's bytes.)
-- [ ] `diff --fetch-limit`: refuse an AWS client whose sends cannot be counted (one with no botocore events; cdexp itself makes none such).
 - [ ] Two versions of cdexp on one computer each rebuild the other's index (a different schema is taken for out of date).
 - [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.
