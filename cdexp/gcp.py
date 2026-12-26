@@ -347,6 +347,28 @@ def _reader_disk(disk: str, snapshot: str, zone: str, project: str, log) -> None
     _keep_number("disks", disk, project, zone, log)
 
 
+def _check_attached(vm: str, disk: str, wanted: str, zone: str, project: str) -> None:
+    """GcpError unless the disk that the reader has is the one made here, from the snapshot with the number `wanted`.
+    gcloud attaches it by its name, which another can have by then (commit security review, 2026-12-25). Asked once it
+    is attached: Google deletes no disk that a VM uses."""
+    found = _there("disks", disk, project, zone)
+    why = "it is not there" if found is None else _why_not_ours("disks", disk, project, zone, found)
+    if why is None and not any(str(u).endswith(f"/zones/{zone}/instances/{vm}") for u in found.get("users") or []):
+        why = f"Google does not say that {vm} uses it"
+    if why is None and str(found.get("sourceSnapshotId")) != wanted:
+        why = "Google does not say that it was made from this snapshot"
+    if why:
+        raise GcpError(f"disk {disk} of reader {vm} is not shown to be the copy made of the snapshot: {why}. Nothing was "
+                       f"read from it")
+
+
+def _number_of_snapshot(snapshot: str, project: str) -> str:
+    number = snapshot_id(snapshot, project)
+    if number is None:
+        raise GcpError(f"Google does not give the number of snapshot {snapshot}; nothing was made")
+    return number
+
+
 def _drop_disk(disk: str, zone: str, project: str, log) -> None:
     """Delete a disk made for a reader that did not get it; it is said where that is not done."""
     try:
@@ -375,8 +397,8 @@ DEFAULT_HOURS = 8
 
 
 def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda *_: None, hours: float = DEFAULT_HOURS,
-                 spot: bool = False) -> dict:
-    """Create a disk from the snapshot, then a reader VM with it attached read-only.
+                 spot: bool = False, number: str | None = None) -> dict:
+    """Create a disk from the snapshot (whose own number is `number`), then a reader VM with it attached read-only.
 
     Google deletes the VM after `hours` (--max-run-duration with the DELETE action), even if Cloud Disk
     Explorer is not running. The disk stays: Google allows auto-delete only on disks attached read-write,
@@ -386,6 +408,7 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     """
     base = f"cdexp-{_safe(snapshot)[:28]}-{_stamp()}"
     disk, vm = f"{base}-disk", f"{base}-vm"
+    number = number or _number_of_snapshot(snapshot, project)
     _ensure_firewall(project, log)
     reader = (Path(__file__).parent / "gcp_reader.py").read_text(encoding="utf-8")
     meta = Path(_scratch()) / f"{vm}.meta"
@@ -420,6 +443,15 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     finally:
         remove_tree(meta)
     _keep_number("instances", vm, project, zone, log)
+    try:
+        _check_attached(vm, disk, number, zone, project)
+    except GcpError:
+        for kind, name in (("instances", vm), ("disks", disk)):
+            try:
+                _delete(kind, name, project, zone, log)
+            except GcpError as exc:
+                log(f"{_one(kind)} {name} is left: {exc}")
+        raise
     return {"vm": vm, "disk": disk, "zone": zone, "device": "evidence", "expires": int(time.time()) + minutes * 60,
             "spot": spot}
 
@@ -430,8 +462,10 @@ def reader_running(vm: str, zone: str, project: str) -> bool:
     return any(f.get("status") == "RUNNING" and _why_not_ours("instances", vm, project, zone, f) is None for f in found)
 
 
-def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: str, log=lambda *_: None) -> str:
-    """Add a disk made from `snapshot` to a running reader VM, read-only, as `device`."""
+def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: str, log=lambda *_: None,
+                     number: str | None = None) -> str:
+    """Add a disk made from `snapshot` (whose own number is `number`) to a running reader VM, read-only, as `device`."""
+    number = number or _number_of_snapshot(snapshot, project)
     disk = f"cdexp-{_safe(snapshot)[:28]}-{_stamp()}-disk"
     log(f"creating disk {disk} from snapshot {snapshot} and attaching it read-only to the running reader {vm}")
     _reader_disk(disk, snapshot, zone, project, log)
@@ -441,7 +475,20 @@ def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: st
     except GcpError:
         _drop_disk(disk, zone, project, log)
         raise
+    try:
+        _check_attached(vm, disk, number, zone, project)
+    except GcpError:
+        try:
+            _detach(vm, disk, zone, project)
+        except GcpError as exc:
+            log(f"disk {disk} is left attached to {vm}: {exc}")
+        _drop_disk(disk, zone, project, log)
+        raise
     return disk
+
+
+def _detach(vm: str, disk: str, zone: str, project: str) -> None:
+    gcloud("compute", "instances", "detach-disk", vm, "--zone", zone, "--disk", disk, project=project, json_out=False)
 
 
 def _scratch() -> str:
@@ -457,8 +504,7 @@ def release_disk(vm: str, disk: str, zone: str, project: str, log=lambda *_: Non
     if _owned("instances", vm, project, zone) is not None:
         log(f"detaching disk {disk} from {vm}")
         try:
-            gcloud("compute", "instances", "detach-disk", vm, "--zone", zone, "--disk", disk, project=project,
-                   json_out=False)
+            _detach(vm, disk, zone, project)
         except GcpError as exc:
             if "not attached" not in str(exc).lower() and "not found" not in str(exc).lower():
                 raise

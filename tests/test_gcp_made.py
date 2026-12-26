@@ -8,6 +8,7 @@ import pytest
 
 from cdexp import cli, gcp, gcpmade
 
+SNAP = "77"             # the number of the snapshot that is opened
 PROJECT, ZONE, OTHER_ZONE = "case-42", "europe-west1-b", "us-central1-a"
 READER = {"created-by": "clouddiskexplorer", "cdexp-role": "reader"}
 
@@ -52,15 +53,18 @@ class Cloud:
                 return those(wanted[5:].split(" ")[0])
             return [t for t in those() if not wanted or t["labels"].get("cdexp-role") == "reader"]
         if verb == "describe":
+            if kind == "snapshots" and rest[0] == "snap":
+                return {"name": "snap", "id": SNAP}
             return those(rest[0])[0]
         if verb == "create":
             if self.fail == kind:
                 raise gcp.GcpError("no answer")
-            self.add(kind, rest[0], option("--zone"), project)
+            self.add(kind, rest[0], option("--zone"), project,
+                     **({"sourceSnapshotId": SNAP} if option("--source-snapshot") else {}))
             if option("--disk"):
                 name = option("--disk").split(",")[0].split("=")[1]
                 disk, = [t for t in self.things if (t["kind"], t["name"]) == ("disks", name)]
-                disk["users"] = [rest[0]]
+                disk["users"] = [f"https://compute.example/zones/{option('--zone')}/instances/{rest[0]}"]
             if self.fail == verb:
                 raise gcp.GcpError("no answer")
             self.after(kind, rest[0])
@@ -70,8 +74,11 @@ class Cloud:
             self.things.remove(gone)
             self.deleted.append(gone["id"])
             for t in self.things:
-                t["users"] = [u for u in t.get("users") or [] if u != gone["name"]]
-        elif verb not in ("add-labels", "attach-disk", "detach-disk"):
+                t["users"] = [u for u in t.get("users") or [] if not u.endswith("/" + gone["name"])]
+        elif verb in ("attach-disk", "detach-disk"):
+            disk, = [t for t in self.things if (t["kind"], t["name"]) == ("disks", option("--disk"))]
+            disk["users"] = [f"https://compute.example/zones/{ZONE}/instances/{rest[0]}"] if verb == "attach-disk" else []
+        elif verb != "add-labels":
             raise AssertionError(args)
         return None
 
@@ -230,11 +237,11 @@ def test_one_put_in_its_place_before_gcloud_looked_is_not_taken_for_ours(cloud, 
         with pytest.raises(gcp.GcpError, match="refusing to delete snapshot"):
             gcp.delete_snapshot(name, PROJECT)
     else:
-        made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
         try:
+            made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
             gcp.stop_reader(made["vm"], made["disk"], ZONE, PROJECT)
         except gcp.GcpError as exc:
-            assert "refusing to delete" in str(exc)
+            assert ("is not shown to be the copy" if kind == "disks" else "refusing to delete") in str(exc)
         gcp.delete_leftovers(PROJECT)
     assert others[0] in cloud.things and others[0]["id"] not in cloud.deleted
     assert any("2 operations made one of this name" in s for s in said)
@@ -282,3 +289,52 @@ def test_a_reader_that_is_not_made_leaves_no_disk(cloud):
     with pytest.raises(gcp.GcpError, match="no answer"):
         gcp.start_reader("snap", ZONE, PROJECT, "token")
     assert [t["kind"] for t in cloud.things] == ["firewall-rules"] and len(cloud.deleted) == 1
+
+
+def _open(cloud, way, said):
+    if way == "attached":
+        cloud.add("instances", "vm", ZONE)
+        return gcp.attach_to_reader("vm", "snap", ZONE, PROJECT, "evidence-2", said.append)
+    return gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)["disk"]
+
+
+@pytest.mark.parametrize("way", ["new", "attached"])
+@pytest.mark.parametrize("swap", [True, False], ids=["replaced", "from-another-snapshot"])
+def test_a_reader_with_another_disk_is_not_read(cloud, monkeypatch, way, swap):
+    """gcloud attaches a disk by its name (commit security review, 2026-12-25)."""
+    put, said = [], []
+
+    def between(*args, **more):
+        disk = next((t for t in cloud.things if t["kind"] == "disks"), None)
+        if disk and not put and args[1:3] in (("instances", "create"), ("instances", "attach-disk")):
+            if swap:                            # after its number was kept, before it is attached
+                cloud.things.remove(disk)
+                disk = cloud.add("disks", disk["name"], ZONE, sourceSnapshotId=SNAP)
+            else:
+                disk["sourceSnapshotId"] = "78"
+            put.append(disk)
+        return cloud(*args, **more)
+    monkeypatch.setattr(gcp, "gcloud", between)
+    with pytest.raises(gcp.GcpError, match="not shown to be the copy made of the snapshot.*Nothing was read"):
+        _open(cloud, way, said)
+    assert put[0]["users"] == [] and (put[0] in cloud.things) == swap       # detached; deleted only if made here
+    assert [t for t in cloud.things if t["kind"] == "instances" and t["name"] != "vm"] == []
+
+
+@pytest.mark.parametrize("way", ["new", "attached"])
+def test_a_reader_with_the_disk_made_here_is_opened(cloud, way):
+    name = _open(cloud, way, [])
+    assert next(t for t in cloud.things if t["name"] == name)["users"]
+
+
+@pytest.mark.parametrize("way", ["new", "attached"])
+def test_a_disk_that_google_does_not_say_the_reader_uses_is_not_read(cloud, monkeypatch, way):
+    def elsewhere(*args, **more):
+        answer = cloud(*args, **more)
+        if args[1:3] in (("instances", "create"), ("instances", "attach-disk")):
+            next(t for t in cloud.things if t["kind"] == "disks")["users"] = [
+                f"https://compute.example/zones/{ZONE}/instances/another"]
+        return answer
+    monkeypatch.setattr(gcp, "gcloud", elsewhere)
+    with pytest.raises(gcp.GcpError, match="does not say that .* uses it"):
+        _open(cloud, way, [])

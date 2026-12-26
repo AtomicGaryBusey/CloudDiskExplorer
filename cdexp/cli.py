@@ -7647,12 +7647,13 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
             vm, token = reuse["vm"], gcp.token_file(reuse["vm"]).read_text(encoding="ascii").strip()
             used = {e.get("device", "evidence") for e in _gcp_state().values() if e["vm"] == vm}
             device = next(f"evidence-{n}" for n in range(2, 1000) if f"evidence-{n}" not in used)
-            disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log)
+            disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log, number=snap_id)
             expires, spot = reuse["expires"], bool(reuse.get("spot"))
         else:
             token = _secrets.token_urlsafe(32)
             _warn_leftovers(project, log)
-            reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot)
+            reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot,
+                                      number=snap_id)
             vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
             write_secret(gcp.token_file(vm), token)
         source = gcp.make_source(project, zone, vm, device, snap_id)

@@ -74,7 +74,7 @@ def fake_cloud(env, image, monkeypatch):
                 os.link(image, by_id / name)
     started, attached, released = [], [], []
 
-    def start_reader(snapshot, zone, project, token, log, hours=8, spot=False):
+    def start_reader(snapshot, zone, project, token, log, hours=8, spot=False, number=None):
         vm = f"cdexp-{snapshot}-{len(started) + 1}-vm"
         server = make_server(str(by_id), 0, token, host="127.0.0.1")
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -83,7 +83,7 @@ def fake_cloud(env, image, monkeypatch):
         return {"vm": vm, "disk": f"cdexp-{snapshot}-disk", "zone": zone, "device": "evidence",
                 "expires": int(__import__("time").time() + hours * 3600), "spot": spot}
 
-    def attach_to_reader(vm, snapshot, zone, project, device, log):
+    def attach_to_reader(vm, snapshot, zone, project, device, log, number=None):
         attached.append((vm, snapshot, device))
         return f"cdexp-{snapshot}-disk2"
 

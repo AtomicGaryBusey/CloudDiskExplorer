@@ -110,7 +110,7 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
 
 | Change | How | Measured |
 |---|---|---|
-| One call | `instances create --create-disk=source-snapshot=...,mode=ro,device-name=evidence` | open: 68 s → **58 s**. Since 2026-12-25 the disk is made first, by a call of its own: one made with the VM has no operation that gives its number, and only what has one is deleted (`gcpmade.py`). Not measured since |
+| One call (until 2026-12-25) | `instances create --create-disk=source-snapshot=...,mode=ro,device-name=evidence` | open: 68 s → **58 s**. Since 2026-12-25 the disk is made first, by a call of its own: one made with the VM has no operation that gives its number, and only what has one is deleted (`gcpmade.py`). Not measured since |
 | Shared reader | a running reader in the zone (this machine's, same Spot setting, at least 10 minutes left) gets the next snapshot as another read-only disk (`attach-disk --mode ro`, device `evidence-2`, ...); the reader serves `/disk/evidence-N`; closing one detaches and deletes only its disk | second open: **29 s**; 9 requests read every NTFS file through `evidence-2` |
 | Time limit | `--max-run-duration` (`--hours`, default 8) with `--instance-termination-action=DELETE`: Google deletes the VM even if Cloud Disk Explorer is not running | a Spot reader with `--hours 0.17` (10 min) opened at 20:01 was deleted by Google at 20:12 |
 | Spot | `--provisioning-model=SPOT`, same DELETE action | `provisioningModel: SPOT`, read normally |

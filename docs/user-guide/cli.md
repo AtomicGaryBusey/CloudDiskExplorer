@@ -8808,10 +8808,14 @@ is lost or damaged.
 
 The number is the one in Google's own record of the operation that made the resource (`gcloud compute operations list`), not
 that of what has the name afterwards. When Google lists no such operation, or more than one for the name, the resource is
-used but not kept as this computer's: a warning says so and gives the command that deletes it. The account needs to be allowed
+not kept as this computer's: a warning says so and gives the command that deletes it. The account needs to be allowed
 to list operations (`compute.zoneOperations.list`, `compute.globalOperations.list`). Google's reference says that the
 operation of a snapshot can name the disk it is taken from; if it does, `gcp close --delete-snapshot` refuses and gives the
 command. This has been tested with a stand-in for Google Cloud only.
+
+Before anything is read, `gcp open` checks by those numbers that the disk the reader has is the one made here, and that Google
+says it was made from the snapshot asked for. If not, or if no number could be kept, it stops and deletes what it made. Someone
+who may edit the project can still put another disk in the reader after that check.
 
 The number is compared just before the deletion, which Google takes by name: someone who may delete and make resources in the project, and puts
 another of the same name there between those two calls, has that one deleted.

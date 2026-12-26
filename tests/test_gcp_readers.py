@@ -66,14 +66,14 @@ def gcloud(*args, project=None, json_out=True):
                 "description": option(args, "--description"), "sourceRanges": [option(args, "--source-ranges")],
                 "targetTags": [option(args, "--target-tags")],
                 "allowed": [{"IPProtocol": "tcp", "ports": [str(gcp.PORT)]}]}
-        save(kind, {**item, "sizeGb": 1})
+        save(kind, {**item, "sizeGb": 1, "sourceSnapshotId": next((s["id"] for s in listed("snapshots") if s["name"] == option(args, "--source-snapshot")), None)})
         place = f"zones/{item['zone']}" if item["zone"] else "global"
         (root / "operations").mkdir(exist_ok=True)
         save("operations", {"name": "operation-" + item["id"], "operationType": "insert", "status": "DONE", "targetId": item["id"],
              "targetLink": f"https://x/projects/{project}/{place}/{'firewalls' if kind == 'firewall-rules' else kind}/{name}"})
         if kind == "instances":
             disk = json.loads((root / "disks" / (option(args, "--disk").split(",")[0].split("=")[1] + ".json")).read_text())
-            save("disks", {**disk, "users": [name]})
+            save("disks", {**disk, "users": [f"https://x/zones/{item['zone']}/instances/{name}"]})
         return [item]
     if not path.exists():
         raise gcp.GcpError(f"{name} was not found")
@@ -81,12 +81,12 @@ def gcloud(*args, project=None, json_out=True):
     if verb == "delete":
         path.unlink()
         for disk in listed("disks") if kind == "instances" else []:
-            save("disks", {**disk, "users": [u for u in disk.get("users", []) if u != name]})
+            save("disks", {**disk, "users": [u for u in disk.get("users", []) if not u.endswith("/" + name)]})
     elif verb == "add-labels":
         save(kind, {**item, "labels": {**item["labels"], **labels(args)}})
     elif verb in ("attach-disk", "detach-disk"):
         disk = json.loads((root / "disks" / (option(args, "--disk") + ".json")).read_text())
-        save("disks", {**disk, "users": [name] if verb == "attach-disk" else []})
+        save("disks", {**disk, "users": [f"https://x/zones/{item['zone']}/instances/{name}"] if verb == "attach-disk" else []})
     else:
         raise AssertionError(args)
 
@@ -146,7 +146,7 @@ class World:
             disk = self.root / "disks" / f"{entry['disk']}.json"
             if entry["vm"] not in self.names("instances"):
                 lost.append((name, "reader"))
-            elif not disk.exists() or json.loads(disk.read_text())["users"] != [entry["vm"]]:
+            elif not disk.exists() or [u.rsplit("/", 1)[1] for u in json.loads(disk.read_text())["users"]] != [entry["vm"]]:
                 lost.append((name, "disk"))
             if not self.names("firewall-rules"):
                 lost.append((name, "firewall rule"))
