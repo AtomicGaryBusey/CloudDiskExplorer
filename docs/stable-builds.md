@@ -210,6 +210,8 @@ The MCP server's build for it is `ac7cbdbc` (`mcp-stable-20261226`, tag object `
 Deployed on macOS and Windows x64 (2026-12-26): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both
 builds, clean. On Windows x64 an export check's SHA-256 was as expected. Deployed on Linux ARM64 too (2026-12-26): the MCP suite there passed
 (11,546 passed, 95 skipped, 0 failed), `cdexp doctor` 25 ok, 0 missing, and an export check verified 2 of 2.
+Deployed on Windows ARM64 (2026-12-26): the MCP suite there passed (11,547 passed, 94 skipped, 0 failed), `cdexp doctor` 21 ok, 2 missing,
+0 warnings, and an export's SHA-256 was as expected. Not run there: the one-time XFS index rebuild on a real volume, and a real Google Cloud reader.
 
 ### stable-20261225b: e9a1adac (named 2026-12-25, tag object `493e6dcf`)
 
