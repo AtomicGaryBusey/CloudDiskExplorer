@@ -974,7 +974,8 @@ class RemoteDisk(io.RawIOBase):
         cache_key: str | None = None,
         auth=None,
     ):
-        """`auth`: an object whose sign(method, url, headers) adds credentials to a request and returns a value
+        """`auth`: an object whose session() makes the requests, whose refused(error) says that a failed one shows another
+        than the source, and whose sign(method, url, headers) adds credentials to a request and returns a value
         that check(value, response) then uses to authenticate the answer (raising RemoteError); see gcp.ReaderAuth."""
         self.url = url
         self.auth = auth
@@ -1107,7 +1108,7 @@ class RemoteDisk(io.RawIOBase):
         # requests.Session is not thread-safe, so keep one per thread.
         session = getattr(self._local, "session", None)
         if session is None:
-            session = self._local.session = http_session()
+            session = self._local.session = http_session() if self.auth is None else self.auth.session()
             session.headers["x-ms-version"] = X_MS_VERSION
         return session
 
@@ -1305,6 +1306,9 @@ class RemoteDisk(io.RawIOBase):
                         self.stats.bytes += len(response.content) if method == "GET" else 0
                     return response
             except requests.RequestException as exc:
+                if self.auth is not None and (why := self.auth.refused(exc)):    # not the reader: asked no more
+                    FAILED_REQUESTS.add(target, byte_range)
+                    raise _remote_error(why, target) from None
                 last_error = _plain_failure(exc, SOURCE) or scrub(f"{type(exc).__name__}: {exc}")
                 # The URL's query and path never reach a message, however a library quoted them (percent-encoded
                 # or not): every URL in the text becomes where()'s host and file name, and urllib3's "url: PATH" the

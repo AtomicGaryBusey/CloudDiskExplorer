@@ -10,20 +10,23 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import settings
 
-from cdexp import blob, cli, gcp, preserve
+from cdexp import blob, cli, gcp, gcptls, preserve
 from cdexp.blob import PAGE, RemoteDisk, RemoteError
 
 from test_gui import env, server  # noqa: F401 (fixtures)
 import portable
 import fixturecopy
+import gcpserver
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -151,9 +154,7 @@ def test_scrubbers_drop_a_bare_token_query():
 def test_gui_secret_of_a_gcp_source_is_its_token(env):  # noqa: F811
     from cdexp.gui.state import DiskState
 
-    token_file = gcp.token_file("cdexp-snap-vm")
-    token_file.parent.mkdir(parents=True)
-    token_file.write_text("T" * 43, encoding="ascii")
+    gcptls.save(gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", "T" * 43, "a certificate"))
     state = DiskState("ev", "gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1", object())
     assert state.secret() == "T" * 43
 
@@ -245,9 +246,9 @@ def _attacker():
 
 def test_a_listener_on_the_tunnel_port_gets_no_token_and_is_not_believed(env, monkeypatch):  # noqa: F811
     token = secrets.token_urlsafe(32)
-    token_file = gcp.token_file("cdexp-snap-vm")
-    token_file.parent.mkdir(parents=True)
-    token_file.write_text(token, encoding="ascii")
+    certificate, _key = gcptls.make_certificate("cdexp-snap-vm", 8)
+    reader = gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", token, certificate)
+    gcptls.save(reader)
     seen, httpd = _attacker()
 
     class HijackedTunnel:
@@ -264,9 +265,9 @@ def test_a_listener_on_the_tunnel_port_gets_no_token_and_is_not_believed(env, mo
             gcp.open_reader("gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1",
                             cache_dir=env / "cache")
         monkeypatch.setattr(gcp.time, "sleep", lambda s: None)
-        with pytest.raises(gcp.GcpError):
-            gcp.wait_until_serving(HijackedTunnel("vm", "z", "p"), token, timeout=0.5)
-        assert seen and all(token not in path and token not in json.dumps(headers) for path, headers in seen)
+        with pytest.raises(gcp.GcpError, match="not authenticated"):
+            gcp.wait_until_serving(HijackedTunnel("vm", "z", "p"), reader, timeout=30)
+        assert seen == []       # it speaks no TLS, so it is not sent one request
     finally:
         httpd.shutdown()
         httpd.server_close()
@@ -274,27 +275,26 @@ def test_a_listener_on_the_tunnel_port_gets_no_token_and_is_not_believed(env, mo
 
 @pytest.fixture
 def reader(tmp_path):
-    from cdexp.gcp_reader import make_server
-
     by_id = tmp_path / "by-id"
     by_id.mkdir()
     (by_id / "google-evidence").write_bytes(os.urandom(3 * PAGE))
-    token = secrets.token_urlsafe(32)
-    httpd = make_server(str(by_id), 0, token, host="127.0.0.1")
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    yield httpd.server_address[1], token, by_id / "google-evidence"
-    httpd.shutdown()
-    httpd.server_close()
+    httpd, kept = gcpserver.serve(by_id)
+    yield httpd.server_address[1], kept, by_id / "google-evidence"
+    gcpserver.stop(httpd)
+
+
+def _https(port):
+    return http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=ssl._create_unverified_context())
 
 
 def test_reader_and_client_authenticate_each_other(reader, tmp_path):
     port, token, image = reader
-    disk = RemoteDisk(f"http://127.0.0.1:{port}/disk/evidence", auth=gcp.ReaderAuth(token), cache_dir=tmp_path / "c")
+    disk = RemoteDisk(f"https://127.0.0.1:{port}/disk/evidence", auth=gcp.ReaderAuth(token), cache_dir=tmp_path / "c")
     assert disk.read() == image.read_bytes()
     with pytest.raises(RemoteError):   # a client without the token gets nothing
-        RemoteDisk(f"http://127.0.0.1:{port}/disk/evidence", auth=gcp.ReaderAuth("x" * 43))
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-    conn.request("HEAD", f"/disk/evidence?token={token}")   # the token in the URL is no longer accepted
+        RemoteDisk(f"https://127.0.0.1:{port}/disk/evidence", auth=gcp.ReaderAuth(replace(token, token="x" * 43)))
+    conn = _https(port)
+    conn.request("HEAD", f"/disk/evidence?token={token.token}")   # the token in the URL is no longer accepted
     assert conn.getresponse().status == 403
     conn.close()
 
@@ -304,27 +304,33 @@ def test_reader_refuses_a_replayed_request(reader):
 
     port, token, _ = reader
     headers = {}
-    gcp.ReaderAuth(token).sign("HEAD", f"http://127.0.0.1:{port}/disk/evidence", headers)
+    gcp.ReaderAuth(token).sign("HEAD", f"https://127.0.0.1:{port}/disk/evidence", headers)
     statuses = []
     for _ in range(2):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn = _https(port)
         conn.request("HEAD", "/disk/evidence", headers={AUTH_HEADER: headers[AUTH_HEADER]})
         statuses.append(conn.getresponse().status)
         conn.close()
     assert statuses == [200, 403]
 
 
-def test_reader_serves_only_the_allowed_network(tmp_path):
+def test_reader_serves_only_the_allowed_network(tmp_path, monkeypatch):
     from cdexp.gcp_reader import make_server
 
     (tmp_path / "google-evidence").write_bytes(b"x" * 512)
-    httpd = make_server(str(tmp_path), 0, "t" * 43, host="127.0.0.1", allow_from="35.235.240.0/20")
+    context = gcpserver.tls(*gcptls.make_certificate("cdexp-snap-vm", 8))
+    httpd = make_server(str(tmp_path), 0, "t" * 43, context, host="127.0.0.1", allow_from="35.235.240.0/20")
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
-        conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=10)
+        conn = _https(httpd.server_address[1])
         with pytest.raises((ConnectionError, http.client.HTTPException, OSError)):
             conn.request("HEAD", "/disk")
             conn.getresponse()
+        monkeypatch.setattr(httpd, "verify_request", lambda *_: True)      # the network alone was why
+        conn = _https(httpd.server_address[1])
+        conn.request("HEAD", "/disk")
+        assert conn.getresponse().status == 403
+        conn.close()
     finally:
         httpd.shutdown()
         httpd.server_close()

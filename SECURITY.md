@@ -340,17 +340,23 @@ index, status and time), and are renewed before they expire.
 `gcp` commands run `gcloud` with its existing sign-in; nothing is stored. Each reader VM gets a random
 token (32 bytes, URL-safe):
 
-- It is stored locally in `CONFIG/gcp/VM.token` (0600) and is **never sent**. Each request through the
+- It is stored locally in `CONFIG/gcp/VM.json` (0600) and is **never sent**. Each request through the
   tunnel carries `X-Cdexp-Auth: NONCE MAC`, an HMAC-SHA256 made with the token over a fresh nonce, the
   method, the path and the range; the reader accepts each nonce once. Each answer carries
   `X-Cdexp-Proof`, the reader's HMAC over that nonce, the status, the length, the range and the SHA-256
   of the body, and Cloud Disk Explorer checks it before it uses a byte. So a program that holds the
   tunnel's local port instead of `gcloud` (another user of the computer, before `gcloud` binds it or
-  after it exits) learns no token and cannot serve its own bytes as the evidence. Readers started by
-  earlier versions expected the token as a `?token=` query: close them (`gcp close`) and open them
-  again.
-- It reaches the VM as **instance metadata** (`cdexp-token`). Anyone who can read the VM's metadata in the
-  project can read it; using it also needs network access to the reader. The firewall rule admits
+  after it exits) learns no token and cannot serve its own bytes as the evidence.
+- What passes is **encrypted from this computer to the reader VM** (TLS 1.3). Cloud Disk Explorer makes a private
+  key and a certificate for each reader before it creates it. The key goes to the VM and is not kept on this
+  computer. The certificate is kept, with the VM's own number, and is the only one trusted, for that reader's name
+  only: no public authority, `REQUESTS_CA_BUNDLE`, proxy or first use adds another. The reader answers no plain
+  HTTP, and Cloud Disk Explorer sends none. So a program that holds the tunnel's local port and passes everything on
+  cannot read the evidence either. Readers started by earlier versions do not encrypt and are refused: close them
+  (`gcp close`) and open them again.
+- The token and the private key reach the VM as **instance metadata** (`cdexp-token`, `cdexp-key`). Anyone who can
+  read the VM's metadata in the project (`compute.instances.get`), and any program on the VM that can ask for it, can
+  have both, and TLS does not protect from them; using them also needs network access to the reader. The firewall rule admits
   only Google's IAP range, and the reader itself drops connections from any other address (other VMs of
   the network included), so it also needs permission to open IAP tunnels in the project.
 - The firewall rule `cdexp-allow-iap-to-reader` is reused only if it is exactly the one Cloud Disk
@@ -364,7 +370,8 @@ The reader VM has no external IP and no service account (so it cannot call Googl
 block server as a throwaway systemd user that can only read block devices, in a read-only view of the file
 system, and serves only devices named `evidence` or `evidence-N`. The disk made from the snapshot is
 attached **read-only** (a hypervisor guarantee). Between the investigator's machine and Google the IAP
-tunnel is encrypted; between IAP and the VM inside Google's network the reader speaks plain HTTP.
+tunnel is encrypted; what is in it is encrypted besides, up to the reader VM. This has been tested on one computer,
+not yet with a real Google Cloud project.
 
 ### Encryption keys
 
@@ -404,7 +411,7 @@ characters.
 | `sas/NAME` | 0600 | SAS URLs from `azure open` |
 | `azure.json` | 0600 | Snapshot resource IDs (they include subscription IDs) |
 | `keys/*.json` | 0600 | Decryption keys, and archive passwords as given to `unlock` |
-| `gcp/VM.token` | 0600 | The token of a Google Cloud reader VM |
+| `gcp/VM.json` | 0600 | The token and the certificate of a Google Cloud reader VM (not its private key) |
 | `gui/launch-*.html` | 0600 | The GUI session token, for up to 15 seconds |
 
 Cloud Disk Explorer sets its umask to 077, so these modes also apply to anything else it creates. If you set

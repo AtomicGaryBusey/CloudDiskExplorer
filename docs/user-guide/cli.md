@@ -8669,12 +8669,15 @@ disk. Opening under a CMEK has not been tested.
 
 A new reader serves in about a minute. If a reader this machine started is already running in the zone
 (same Spot setting, at least 10 minutes left), the snapshot is attached to it as another read-only disk
-instead (about 30 seconds). The reader's token is kept in `$CDEXP_CONFIG/gcp/VM.token` (mode 0600) and
+instead (about 30 seconds). The reader's token and certificate are kept in `$CDEXP_CONFIG/gcp/VM.json` (mode 0600), and the token
 reaches the VM through its instance metadata. It never travels with a request: each request carries an HMAC
 made with it, and each answer must carry the reader's HMAC over the request and the bytes sent, so nothing
 else that listens on the tunnel's local port can learn the token or pass off its own bytes as the disk.
-Readers started by earlier versions of Cloud Disk Explorer took the token as a `?token=` query and do not
-answer this way: `gcp close` them and `gcp open` again. The local cache follows the snapshot, so opening it again
+What passes through the tunnel is also encrypted from this computer to the reader (TLS 1.3), with a certificate made for that
+reader, the only one trusted; its private key goes to the VM and is not kept here. A program that holds the tunnel's
+local port cannot read it. Anyone who may read the VM's metadata in the project can have the key and the token. Readers
+started by earlier versions of Cloud Disk Explorer do not encrypt, and are refused: `gcp close` them and `gcp open`
+again. The local cache follows the snapshot, so opening it again
 through another reader reuses it.
 
 **Several at once.** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, whether they run in
@@ -9177,7 +9180,7 @@ its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](..
 | `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
 | `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}`; `"closing": true` from when `gcp close` begins to delete the reader |
 | `gcp-made.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | `{"KIND/PROJECT/ZONE/NAME": {"kind", "project", "zone", "name", "id", "at"}}`: Google's number (`id`) of each resource made here, `null` for one asked for and not seen made. The only proof a deletion takes: do not delete this file while a reader is open |
-| `gcp/VM.token` | 0600 (directory 0700) | `gcp open` | The reader VM's random token. Deleted when its reader is closed. |
+| `gcp/VM.json` | 0600 (directory 0700) | `gcp open` | `{"project", "zone", "vm", "id", "token", "certificate"}`: Google's number of the reader VM, its random token and the one certificate trusted for it. Deleted when its reader is closed. (`VM.token`: from an earlier version, whose reader is refused) |
 | `gcp/project-ID.lock` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | Empty: the lock by which these take turns in a project. Stays; it holds nothing up when no command runs |
 | `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |
 | `seal-key.json` | 0600 | `seal key` | Your seal key pair (ML-DSA-87 and Ed25519), encrypted under your passphrase (scrypt, AES-256-GCM); its public keys in clear. Never replaced |

@@ -2,7 +2,7 @@
 
 Google Cloud has no API that reads snapshot data, so `cdexp gcp open` attaches a disk made from the
 snapshot, read-only, to a small VM that runs this file and nothing else of Cloud Disk Explorer's. It
-serves the raw block device over HTTP, as an Azure page blob is served over a SAS URL:
+serves the raw block device over HTTPS, as an Azure page blob is served over a SAS URL:
 
 - `HEAD /disk/NAME`: the size (`Content-Length`) of /dev/disk/by-id/google-NAME, where NAME is a device name
   Cloud Disk Explorer gave an attached disk (`evidence`, `evidence-2`, ...; nothing else is served);
@@ -11,9 +11,10 @@ serves the raw block device over HTTP, as an Azure page blob is served over a SA
 - the token is never sent. Each request carries `X-Cdexp-Auth: NONCE MAC`, an HMAC with the token over the
   nonce, method, path and range (a nonce is accepted once); anything else gets 403 or 404. Each answer to an
   authenticated request carries `X-Cdexp-Proof`, an HMAC with the token over that nonce, the status, the length,
-  the range and the SHA-256 of the body, which the client checks before it believes a byte. So a program that
-  holds the tunnel's local port instead of gcloud (another user of the computer) learns no token and cannot
-  serve its own bytes as the evidence;
+  the range and the SHA-256 of the body, which the client checks before it believes a byte;
+- only TLS 1.3 is spoken, with a certificate made for this one reader, the only one its client trusts (gcptls.py). So
+  a program that holds the tunnel's local port instead of gcloud (another user of the computer) cannot read the
+  evidence that passes through it, learns no token and cannot serve its own bytes as the evidence;
 - only connections from Google's IAP range are served (`main`): not other VMs of the network.
 
 It parses nothing on the disk, so hostile evidence runs through no parser on the VM. The device is opened
@@ -21,8 +22,8 @@ read-only, and the disk is attached read-only besides. Each request is logged (w
 stderr; on the reader VM the server runs under systemd-run, so that is the cdexp-reader unit's journal
 (not checked on a VM; the VM is deleted with its journal when the reader is closed).
 
-Standard library only: it runs on a stock Debian image as `python3 gcp_reader.py DIRECTORY PORT TOKEN_FILE`
-(DIRECTORY holds the devices: /dev/disk/by-id on the VM). Disks attached later are served as they appear.
+Standard library only: it runs on a stock Debian image as `python3 gcp_reader.py DIRECTORY PORT TOKEN_FILE
+CERTIFICATE_FILE KEY_FILE` (DIRECTORY holds the devices: /dev/disk/by-id on the VM). Disks attached later are served as they appear.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ import hmac
 import ipaddress
 import os
 import re
+import ssl
 import sys
 import threading
 import time
@@ -48,6 +50,7 @@ IAP_RANGE = "35.235.240.0/20"  # where IAP TCP forwarding connects from
 AUTH_HEADER = "X-Cdexp-Auth"
 PROOF_HEADER = "X-Cdexp-Proof"
 NONCES_KEPT = 1 << 16
+HANDSHAKE = 20.0        # seconds a connection may take to become a TLS one
 
 
 def request_mac(token: str, nonce: str, method: str, path: str, byte_range: str) -> str:
@@ -62,9 +65,16 @@ def response_mac(token: str, nonce: str, status: int, length: str, content_range
     return hmac.new(token.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
-def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0",
+def tls_context(certificate_file: str, key_file: str) -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(certificate_file, key_file)
+    return context
+
+
+def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host: str = "0.0.0.0",
                 allow_from: str | None = None) -> ThreadingHTTPServer:
-    """`allow_from`: the only network clients may connect from (None: any)."""
+    """`allow_from`: the only network clients may connect from (None: any). There is no server without `tls`."""
     devices: dict[str, tuple[int, int]] = {}  # name -> (fd, size), opened read-only on first use
     lock = threading.Lock()
     seen: OrderedDict[str, None] = OrderedDict()   # nonces already used, so a captured request cannot be replayed
@@ -190,19 +200,36 @@ def make_server(directory: str, port: int, token: str, host: str = "0.0.0.0",
             except ValueError:
                 return False
 
+        def finish_request(self, request, client_address):
+            # In the connection's own thread, so one that says nothing holds nobody else up
+            request.settimeout(HANDSHAKE)
+            try:
+                secured = tls.wrap_socket(request, server_side=True)
+            except (OSError, ValueError) as exc:    # no TLS, an alert, silence: not one byte of HTTP is answered
+                with lock:
+                    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {client_address[0]} no TLS: "
+                          f"{type(exc).__name__}", file=sys.stderr, flush=True)
+                return
+            with secured:
+                secured.settimeout(None)
+                try:
+                    self.RequestHandlerClass(secured, client_address, self)
+                except (ConnectionError, ssl.SSLError):     # the client went away
+                    pass
+
     return Server((host, port), Handler)
 
 
 def main(argv=None):
     argv = argv or sys.argv[1:]
-    if len(argv) != 3:
-        raise SystemExit("usage: gcp_reader.py DIRECTORY PORT TOKEN_FILE")
-    directory, port, token_file = argv
+    if len(argv) != 5:
+        raise SystemExit("usage: gcp_reader.py DIRECTORY PORT TOKEN_FILE CERTIFICATE_FILE KEY_FILE")
+    directory, port, token_file, certificate_file, key_file = argv
     with open(token_file, encoding="ascii") as fh:
         token = fh.read().strip()
     if len(token) < 32:
         raise SystemExit("the token is too short")
-    server = make_server(directory, int(port), token, allow_from=IAP_RANGE)
+    server = make_server(directory, int(port), token, tls_context(certificate_file, key_file), allow_from=IAP_RANGE)
     print(f"serving {directory}/{PREFIX}evidence* read-only on port {port}", file=sys.stderr, flush=True)
     server.serve_forever()
 

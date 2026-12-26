@@ -61,6 +61,14 @@ def made(kind: str, name: str, project: str, zone: str | None, number) -> bool:
     return number is not None
 
 
+def number(kind: str, name: str, project: str, zone: str | None = None) -> str | None:
+    """The number kept of the one made here, or None."""
+    from . import private
+
+    receipt = private.load(path()).get(_key(kind, name, project, zone))
+    return _id(receipt.get("id")) if isinstance(receipt, dict) else None
+
+
 def forget(kind: str, name: str, project: str, zone: str | None = None) -> None:
     from . import private
 

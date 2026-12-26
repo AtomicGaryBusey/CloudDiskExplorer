@@ -6,16 +6,15 @@ import gzip
 import io
 import json
 import os
-import secrets
 import threading
 from pathlib import Path
 
 import pytest
 
-from cdexp import cli, files, gcp, index, placement, winpath
+from cdexp import cli, files, gcp, gcpmade, gcptls, index, placement, winpath
 from cdexp.disk import get_volume, open_source
-from cdexp.gcp_reader import make_server
 import fixturecopy
+import gcpserver
 import portable
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -76,12 +75,12 @@ def fake_cloud(env, image, monkeypatch):
 
     def start_reader(snapshot, zone, project, token, log, hours=8, spot=False, number=None):
         vm = f"cdexp-{snapshot}-{len(started) + 1}-vm"
-        server = make_server(str(by_id), 0, token, host="127.0.0.1")
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        servers[vm] = server
+        servers[vm], reader = gcpserver.serve(by_id, vm, token, project, zone, number=str(900 + len(started)))
+        gcpmade.made("instances", vm, project, zone, reader.number)
         started.append((vm, hours, spot))
         return {"vm": vm, "disk": f"cdexp-{snapshot}-disk", "zone": zone, "device": "evidence",
-                "expires": int(__import__("time").time() + hours * 3600), "spot": spot}
+                "expires": int(__import__("time").time() + hours * 3600), "spot": spot,
+                "id": reader.number, "certificate": reader.certificate}
 
     def attach_to_reader(vm, snapshot, zone, project, device, log, number=None):
         attached.append((vm, snapshot, device))
@@ -134,11 +133,12 @@ def test_open_read_every_file_and_close(fake_cloud, env):
     cli.gcp_open("nightly", "web", False, None, None, lambda *_: None)
     state = cli._gcp_state()["web"]
     assert made == [] and state["snapshot"] == "nightly" and state["zone"] == ZONE and not state["created_by_cdexp"]
-    token_path = gcp.token_file(state["vm"])
+    token_path = gcptls.reader_file(state["vm"])
     portable.assert_private(token_path)
     source = cli._load_sources()["web"]
     assert source == f"gcp://{PROJECT}/{ZONE}/{state['vm']}/evidence?snapshot=1234"
-    assert token_path.read_text() not in source
+    kept = gcptls.load(PROJECT, ZONE, state["vm"])
+    assert kept.token not in source and "PRIVATE KEY" not in token_path.read_text()
 
     disk = open_source(cli.resolve_source("web"), cache_dir=env / "cache")
     for label, fs_type in (("0", "ext"), ("1", "xfs"), ("2", "ntfs")):
@@ -225,7 +225,7 @@ def test_gui_open_read_and_close(gui, fake_cloud):
     assert disk["placement"]["cloud"] == "gcp" and disk["placement"]["instance"] == "web-1"
     layout = gui.json("GET", "/api/disks/web")
     assert [v["fs_type"] for v in layout["volumes"]] == ["ext", "xfs", "ntfs"]
-    token = gcp.token_file(gui.json("GET", "/api/gcp/opened")["web"]["vm"]).read_text()
+    token = gcptls.load(PROJECT, ZONE, gui.json("GET", "/api/gcp/opened")["web"]["vm"]).token
     assert all(token.encode() not in body for body in gui.bodies)
     gui.json("POST", "/api/gcp/opened/web/close", {"delete_snapshot": True}, expect=409)
     job = gui.json("POST", "/api/gcp/opened/web/close", {}, expect=202)["job"]
@@ -282,7 +282,7 @@ def test_gui_passes_options_and_cleans_up(gui, fake_cloud, monkeypatch):
     assert gui.json("POST", "/api/gcp/cleanup", {"project": PROJECT}) == {"deleted": [disk]}
     assert deleted == [disk] and "s" not in gui.json("GET", "/api/gcp/opened")
     assert all(d["name"] != "s" for d in gui.json("GET", "/api/disks"))
-    assert not gcp.token_file(vm).exists()
+    assert not gcptls.reader_file(vm).exists()
 
 
 def test_compute_disabled_is_short_and_named(monkeypatch):

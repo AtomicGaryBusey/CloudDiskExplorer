@@ -5,8 +5,8 @@ import gzip
 import http.client
 import io
 import json
-import secrets
-import threading
+import ssl
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,8 +15,9 @@ from cdexp import files, index
 from cdexp.blob import RemoteDisk
 from cdexp.disk import get_volume
 from cdexp.gcp import ReaderAuth
-from cdexp.gcp_reader import AUTH_HEADER, MAX_RANGE, make_server
+from cdexp.gcp_reader import AUTH_HEADER, MAX_RANGE
 import fixturecopy
+import gcpserver
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
@@ -29,20 +30,18 @@ def served(tmp_path_factory):
     with gzip.open(FIXTURES / "multi-fs.img.gz") as src, open(image, "wb") as dst:
         fixturecopy.copyfileobj(src, dst)
     (by_id / "google-persistent-disk-0").write_bytes(b"the boot disk")  # never served
-    token = secrets.token_urlsafe(32)
-    server = make_server(str(by_id), 0, token, host="127.0.0.1")
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield server.server_address[1], token, image
-    server.shutdown()
-    server.server_close()
+    server, reader = gcpserver.serve(by_id)
+    yield server.server_address[1], reader, image
+    gcpserver.stop(server)
 
 
 def _request(port, method, path, headers=None, token=None):
-    """A request, signed with `token` when given (the token itself never travels)."""
+    """A request, signed with the reader's token when given (the token itself never travels). TLS here checks nothing:
+    tests/test_gcp_tls.py is about that."""
     headers = dict(headers or {})
     if token:
-        ReaderAuth(token).sign(method, f"http://127.0.0.1:{port}{path}", headers)
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        ReaderAuth(token).sign(method, f"https://127.0.0.1:{port}{path}", headers)
+    conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=ssl._create_unverified_context())
     conn.request(method, path, headers=headers)
     response = conn.getresponse()
     body = response.read()
@@ -52,7 +51,7 @@ def _request(port, method, path, headers=None, token=None):
 
 def test_every_file_through_remote_disk(served, tmp_path):
     port, token, _ = served
-    disk = RemoteDisk(f"http://127.0.0.1:{port}/disk", cache_dir=tmp_path / "cache", auth=ReaderAuth(token))
+    disk = RemoteDisk(f"https://127.0.0.1:{port}/disk", cache_dir=tmp_path / "cache", auth=ReaderAuth(token))
     for label, fs_type in (("0", "ext"), ("1", "xfs"), ("2", "ntfs")):
         volume = get_volume(disk, label)
         assert volume.fs_type == fs_type
@@ -60,20 +59,20 @@ def test_every_file_through_remote_disk(served, tmp_path):
         idx = index.open_index(tmp_path / f"{label}.sqlite")
         for path, digest in MANIFEST["files"].items():
             assert files.extract(volume, disk, idx.lookup(path), io.BytesIO())["sha256"] == digest
-    assert token not in (disk.cache_path / "source.json").read_text(encoding="utf-8")
+    assert token.token not in (disk.cache_path / "source.json").read_text(encoding="utf-8")
 
 
 def test_token_is_required(served):
     port, token, _ = served
     assert _request(port, "HEAD", "/disk")[0].status == 403
-    assert _request(port, "HEAD", "/disk", token="x" * len(token))[0].status == 403
-    assert _request(port, "HEAD", f"/disk?token={token}")[0].status == 403   # the token itself is not accepted
+    assert _request(port, "HEAD", "/disk", token=replace(token, token="x" * 43))[0].status == 403
+    assert _request(port, "HEAD", f"/disk?token={token.token}")[0].status == 403   # the token itself is not accepted
     assert _request(port, "HEAD", "/other", token=token)[0].status == 404
     assert _request(port, "HEAD", "/disk/other")[0].status == 403  # no probing without the token
     assert _request(port, "HEAD", "/disk", token=token)[0].status == 200
     assert _request(port, "HEAD", "/disk/evidence", token=token)[0].status == 200
     signed = {}
-    ReaderAuth(token).sign("HEAD", f"http://127.0.0.1:{port}/disk", signed)
+    ReaderAuth(token).sign("HEAD", f"https://127.0.0.1:{port}/disk", signed)
     assert _request(port, "GET", "/disk", {AUTH_HEADER: signed[AUTH_HEADER], "Range": "bytes=0-9"})[0].status == 403
 
 
@@ -121,7 +120,8 @@ def test_a_refused_requests_body_is_not_read_as_another_request(served):
     inner = b"GET /disk HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
     raw = (b"POST /disk HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: " + str(len(inner)).encode() + b"\r\n\r\n"
            + inner)
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+    plain = socket.create_connection(("127.0.0.1", port), timeout=5)
+    with ssl._create_unverified_context().wrap_socket(plain) as conn:
         conn.sendall(raw)
         answer = b""
         try:

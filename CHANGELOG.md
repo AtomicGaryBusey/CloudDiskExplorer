@@ -5,6 +5,15 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Google Cloud readers speak TLS (2026-12-25)
+
+- **Security:** what a Google Cloud reader sends is encrypted up to this computer. It was authenticated but in plain HTTP inside `gcloud`'s
+  tunnel, so another user's program that had taken the tunnel's local port could pass it on and read the evidence. Each reader
+  now has a certificate made for it alone, the only one trusted, and nothing is sent without it. Somebody who may read the VM's metadata in the
+  project can still have its key.
+- **Changed:** a reader started by an earlier version is refused: `cdexp gcp close` it and `gcp open` it again. `gcp/VM.json` replaces
+  `gcp/VM.token`.
+
 ### Which build of an index an answer is from (2026-12-25)
 
 - **Added:** each build of an index has a random ID. The GUI's API gives it as a volume's `index_build`, and `diff`'s summary gives those of

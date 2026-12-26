@@ -7574,7 +7574,7 @@ def cmd_gcp_open(args):
 
 def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
     """A reader this machine started that is still running in the zone (the newest), to attach another disk to."""
-    from . import gcp
+    from . import gcp, gcpmade, gcptls
 
     entries = _gcp_state().values()
     closing = {e["vm"] for e in entries if e.get("closing")}    # its close was cut short: it may be on its way out
@@ -7584,6 +7584,11 @@ def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
                          and e.get("expires", 0) > time.time() + 600),
                         key=lambda e: e.get("started", 0), reverse=True)
     for entry in candidates:
+        try:        # one of an earlier version has no TLS; the record must be of the VM made here, by its number
+            if gcptls.load(project, zone, entry["vm"]).number != gcpmade.number("instances", entry["vm"], project, zone):
+                continue
+        except (gcp.GcpError, ValueError, OSError):
+            continue
         if gcp.reader_running(entry["vm"], zone, project):
             return entry
     return None
@@ -7599,8 +7604,7 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
     check_disk_name(name)
     import secrets as _secrets
 
-    from . import gcp, placement
-    from .azure import write_secret
+    from . import gcp, gcptls, placement
 
     if name in _load_sources():
         raise SystemExit(f"{name!r} is already a saved name; choose another, or `remove` it first")
@@ -7644,7 +7648,8 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
                              + (f" (the snapshot {snapshot_name} was made: open that)" if created else ""))
         reuse = None if new_reader else _reusable_reader(project, zone, spot)
         if reuse is not None:
-            vm, token = reuse["vm"], gcp.token_file(reuse["vm"]).read_text(encoding="ascii").strip()
+            vm = reuse["vm"]
+            keys = gcptls.load(project, zone, vm)
             used = {e.get("device", "evidence") for e in _gcp_state().values() if e["vm"] == vm}
             device = next(f"evidence-{n}" for n in range(2, 1000) if f"evidence-{n}" not in used)
             disk = gcp.attach_to_reader(vm, snapshot_name, zone, project, device, log, number=snap_id)
@@ -7655,7 +7660,8 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
             reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot,
                                       number=snap_id)
             vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
-            write_secret(gcp.token_file(vm), token)
+            keys = gcptls.Reader(project, zone, vm, reader["id"], token, reader["certificate"])
+            gcptls.save(keys)
         source = gcp.make_source(project, zone, vm, device, snap_id)
         with private.changing(_sources_file()) as sources:
             sources[name] = source
@@ -7666,7 +7672,7 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
     placement.record(name, placement.from_gcp(project, zone, snapshot_name, instance, source_disk))
     tunnel = gcp.Tunnel(vm, zone, project, log=log)
     try:
-        size = gcp.wait_until_serving(tunnel, token, log=log, device=device)
+        size = gcp.wait_until_serving(tunnel, keys, log=log, device=device)
     finally:
         tunnel.close()
     log(f"the reader serves {size} bytes; saved as {name!r}; try: cdexp info {name}")
@@ -7730,12 +7736,12 @@ def gcp_cleanup(project: str, log, wait: float | None = None) -> list[str]:
 
 
 def _forget_gcp(name: str) -> None:
-    from . import gcp, placement
+    from . import gcptls, placement
 
     with private.changing(_gcp_state_file()) as state:
         entry = state.pop(name, None)
         if entry is not None and not any(e["vm"] == entry["vm"] for e in state.values()):
-            gcp.token_file(entry["vm"]).unlink(missing_ok=True)
+            gcptls.forget(entry["vm"])
     with private.changing(_sources_file()) as sources:
         sources.pop(name, None)
     placement.forget(name)
@@ -7768,7 +7774,7 @@ def gcp_close(name: str, delete_snapshot: bool, log) -> None:
 
 def _gcp_close_held(name: str, entry: dict, state: dict, delete_snapshot: bool, log) -> None:
     """The work of `gcp close`, with gcp.readers_held."""
-    from . import gcp, placement
+    from . import gcp, gcptls, placement
 
     sharing = [n for n, e in state.items() if n != name and e["vm"] == entry["vm"]]
     if sharing:
@@ -7778,7 +7784,7 @@ def _gcp_close_held(name: str, entry: dict, state: dict, delete_snapshot: bool, 
         with private.changing(_gcp_state_file()) as saved:      # cut short from here on, no open shares this reader
             saved[name]["closing"] = True
         gcp.stop_reader(entry["vm"], entry["disk"], entry["zone"], entry["project"], log)
-        gcp.token_file(entry["vm"]).unlink(missing_ok=True)
+        gcptls.forget(entry["vm"])
     if delete_snapshot:
         gcp.delete_snapshot(entry["snapshot"], entry["project"])
         log(f"deleted snapshot {entry['snapshot']}")

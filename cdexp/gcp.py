@@ -2,7 +2,7 @@
 
 Google Cloud has no API that reads snapshot data. `open` therefore makes a disk from the snapshot and
 attaches it read-only to a small reader VM (no external IP, no service account) that runs
-cdexp/gcp_reader.py: it serves the raw disk by HTTP range reads to clients that prove they hold a random token
+cdexp/gcp_reader.py: it serves the raw disk by HTTPS range reads, with a certificate made for it here (gcptls.py), to clients that prove they hold a random token
 (the token itself never travels, and every answer is authenticated with it too). Cloud Disk Explorer
 reaches it through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`) and reads it with RemoteDisk.
 
@@ -24,7 +24,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import gcpmade
+from . import gcpmade, gcptls
 from .winpath import remove_tree
 
 LABEL = "created-by=clouddiskexplorer"
@@ -416,13 +416,17 @@ M=http://metadata.google.internal/computeMetadata/v1/instance/attributes
 install -d -m 0755 /opt/cdexp
 curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-reader" -o /opt/cdexp/reader.py
 install -d -m 0700 /run/cdexp
-curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-token" -o /run/cdexp/token
+for SECRET in token certificate key; do
+  curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-$SECRET" -o "/run/cdexp/$SECRET"
+done
 chmod 0644 /opt/cdexp/reader.py
 systemctl stop cdexp-reader 2>/dev/null || true
 # A throwaway user that can only read block devices, in a read-only file system view, no new privileges.
 systemd-run --unit cdexp-reader -p DynamicUser=yes -p SupplementaryGroups=disk -p LoadCredential=token:/run/cdexp/token \\
+  -p LoadCredential=certificate:/run/cdexp/certificate -p LoadCredential=key:/run/cdexp/key \\
   -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes \\
-  /bin/sh -c 'exec python3 /opt/cdexp/reader.py /dev/disk/by-id {port} "$CREDENTIALS_DIRECTORY/token"'
+  /bin/sh -c 'exec python3 /opt/cdexp/reader.py /dev/disk/by-id {port} "$CREDENTIALS_DIRECTORY/token" \\
+  "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key"'
 """
 
 DEFAULT_HOURS = 8
@@ -446,14 +450,14 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     meta = Path(_scratch()) / f"{vm}.meta"
     from . import private
 
-    private.mkdir(meta)     # the token goes in it
+    private.mkdir(meta)     # the token and the reader's private key go in it
     minutes = max(10, int(hours * 60))
     try:
         (meta / "startup").write_text(STARTUP.format(port=PORT), encoding="utf-8")
         (meta / "reader").write_text(reader, encoding="utf-8")
-        token_file = meta / "token"
-        token_file.write_text(token, encoding="ascii")
-        token_file.chmod(0o600)
+        certificate, key = gcptls.make_certificate(vm, minutes / 60)
+        for part, text in (("token", token), ("certificate", certificate), ("key", key)):
+            private.write_text(meta / part, text)
         log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account) with "
             f"disk {disk} from snapshot {snapshot}, read-only; Google deletes the VM after {minutes // 60}h{minutes % 60:02d}m")
         gcpmade.asked("instances", vm, project, zone)
@@ -467,7 +471,8 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
                    "--max-run-duration", f"{minutes}m", "--instance-termination-action", "DELETE",
                    *(["--provisioning-model", "SPOT"] if spot else []),
                    "--metadata-from-file",
-                   f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={token_file}",
+                   f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={meta / 'token'},"
+                   f"cdexp-certificate={meta / 'certificate'},cdexp-key={meta / 'key'}",
                    project=project)
         except GcpError:
             _drop_disk(disk, zone, project, log)
@@ -485,7 +490,7 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
                 log(f"{_one(kind)} {name} is left: {exc}")
         raise
     return {"vm": vm, "disk": disk, "zone": zone, "device": "evidence", "expires": int(time.time()) + minutes * 60,
-            "spot": spot}
+            "spot": spot, "id": gcpmade.number("instances", vm, project, zone), "certificate": certificate}
 
 
 def reader_running(vm: str, zone: str, project: str) -> bool:
@@ -715,13 +720,30 @@ class Tunnel:
 
 
 class ReaderAuth:
-    """Mutual authentication with a reader VM over its tunnel (see gcp_reader.py): each request carries an HMAC made
-    with the token, never the token, and each answer must carry the reader's HMAC over the request's nonce and the
-    bytes. Whatever listens on the tunnel's local port (gcloud, or another user's program that took the port first
-    or after gcloud exited) therefore learns no token, and its answers are refused."""
+    """Mutual authentication with a reader VM over its tunnel (see gcp_reader.py): TLS to the certificate made for that
+    reader and to no other (gcptls), and in it each request carries an HMAC made with the token, never the token, and
+    each answer must carry the reader's HMAC over the request's nonce and the bytes. Whatever listens on the tunnel's
+    local port (gcloud, or another user's program that took the port first or after gcloud exited) therefore reads
+    nothing that passes, learns no token, and its answers are refused."""
 
-    def __init__(self, token: str):
-        self._token = token
+    NOT_THE_READER = ("what answers on the tunnel's local port is not authenticated as the reader VM (another program "
+                      "may hold the port); nothing it sent is used")
+
+    def __init__(self, reader: gcptls.Reader):
+        self._token, self._vm = reader.token, reader.vm
+        try:
+            self._tls = gcptls.context(reader.certificate)
+        except (OSError, ValueError):
+            raise GcpError(f"the certificate kept of reader VM {reader.vm} is damaged: `cdexp gcp close` it and `gcp "
+                           f"open` it again") from None
+
+    def session(self):
+        """What its requests are to be made with, and nothing else: one per thread."""
+        return gcptls.session(self._tls, self._vm)
+
+    def refused(self, exc: BaseException) -> str | None:
+        """What to say when a failed request shows that the other end is not the reader; None for any other failure."""
+        return self.NOT_THE_READER if gcptls.refused(exc) else None
 
     def __repr__(self) -> str:
         return "ReaderAuth(<redacted>)"
@@ -749,31 +771,32 @@ class ReaderAuth:
         expected = response_mac(self._token, nonce, response.status_code, response.headers.get("Content-Length", ""),
                                 response.headers.get("Content-Range", ""), hashlib.sha256(response.content).hexdigest())
         if not hmac.compare_digest(response.headers.get(PROOF_HEADER, "").encode(), expected.encode()):
-            raise RemoteError("the answer on the tunnel's local port is not authenticated by the reader VM (another "
-                              "program may hold the port); nothing it sent is used")
+            raise RemoteError(self.NOT_THE_READER)
 
 
-def wait_until_serving(tunnel: Tunnel, token: str, timeout: float = 240, log=lambda *_: None,
+def wait_until_serving(tunnel: Tunnel, reader: gcptls.Reader, timeout: float = 240, log=lambda *_: None,
                        device: str = "evidence") -> int:
     """Wait for the reader to answer through the tunnel; returns the disk size."""
     import requests
 
     from .blob import RemoteError
 
-    auth = ReaderAuth(token)
+    auth = ReaderAuth(reader)
     deadline = time.monotonic() + timeout
     told = False
     while time.monotonic() < deadline:
         try:
-            url = f"http://127.0.0.1:{tunnel.port}/disk/{device}"
+            url = f"https://127.0.0.1:{tunnel.port}/disk/{device}"
             headers: dict = {}
             nonce = auth.sign("HEAD", url, headers)
-            response = requests.head(url, headers=headers, timeout=10)
+            with auth.session() as session:
+                response = session.head(url, headers=headers, timeout=10)
             if response.status_code == 200:
                 auth.check(nonce, response)
                 return int(response.headers["Content-Length"])
-        except requests.RequestException:
-            pass
+        except requests.RequestException as exc:
+            if auth.refused(exc):
+                raise GcpError(auth.refused(exc)) from None
         except RemoteError as exc:   # something that is not the reader answers on the port: stop here
             raise GcpError(str(exc)) from None
         if not told:
@@ -812,12 +835,6 @@ def parse_full(source: str) -> tuple[str, str, str, str, str | None]:
             or (snapshot_id and not snapshot_id.isdigit())):
         raise GcpError(f"not a Cloud Disk Explorer GCP reader source: {source}")
     return parts[0], parts[1], parts[2], parts[3], snapshot_id
-
-
-def token_file(vm: str) -> Path:
-    from . import cli
-
-    return cli.CONFIG / "gcp" / f"{vm}.token"
 
 
 READERS_WAIT = CLI_TIMEOUT      # seconds a command waits for another's: as long as one gcloud call may take
@@ -902,10 +919,7 @@ def open_reader(source: str, cache_dir: Path | None = None):
 
     project, zone, vm, device, snapshot_id = parse_full(source)
     try:
-        token = token_file(vm).read_text(encoding="ascii").strip()
-    except OSError:
-        raise RemoteError(f"no token for reader VM {vm}; it was not opened with `cdexp gcp open` here") from None
-    try:
+        auth = ReaderAuth(gcptls.load(project, zone, vm))
         tunnel = Tunnel(vm, zone, project)
     except GcpError as exc:
         raise RemoteError(str(exc)) from None
@@ -922,8 +936,8 @@ def open_reader(source: str, cache_dir: Path | None = None):
     try:
         # The cache follows the snapshot (immutable), so opening it again through a new reader reuses it.
         key = f"gcp-snapshot:{project}/{snapshot_id}" if snapshot_id else source
-        return ReaderDisk(f"http://127.0.0.1:{tunnel.port}/disk/{device}", cache_dir=cache_dir, cache_key=key,
-                          workers=8, auth=ReaderAuth(token))
+        return ReaderDisk(f"https://127.0.0.1:{tunnel.port}/disk/{device}", cache_dir=cache_dir, cache_key=key,
+                          workers=8, auth=auth)
     except Exception:
         tunnel.close()
         raise

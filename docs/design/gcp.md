@@ -89,6 +89,12 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   tcp:8443 on VMs tagged `cdexp-reader` and carries Cloud Disk Explorer's description, and is deleted only
   if it carries the description. Readers started before this change expect the query: close them and open
   them again.
+- **TLS to the reader (2026-12-25).** The requests were authenticated and in plain HTTP inside the tunnel, so whatever
+  held the tunnel's local port could pass a real reader's answers on and read the evidence in them. Now the reader
+  speaks TLS 1.3 only, with a P-256 key and a self-signed certificate made on this computer for each reader and given
+  to it as metadata, as the token is. The client trusts that certificate alone, for the name `VM.reader.cdexp.invalid`.
+  The key is not kept; the certificate is, with the VM's number. The HMACs stay inside it. Not protected: somebody
+  who may read the VM's metadata, or a program on the VM. Not yet run on a real VM.
 - In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
   multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
   and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.

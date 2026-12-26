@@ -1431,10 +1431,10 @@ class DiskState:
         if self.source.startswith(("http://", "https://")):
             return urlsplit(self.source).query or None
         if self.source.startswith("gcp://"):
-            from .. import gcp
+            from .. import gcp, gcptls
 
             try:
-                return gcp.token_file(gcp.parse(self.source)[2]).read_text(encoding="ascii").strip() or None
+                return gcptls.load(*gcp.parse(self.source)).token
             except (OSError, gcp.GcpError, ValueError):
                 return None
         return None
