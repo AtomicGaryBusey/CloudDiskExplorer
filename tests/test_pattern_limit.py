@@ -115,6 +115,15 @@ def test_the_limit_is_of_one_answer_not_of_the_whole_search(limited, monkeypatch
         time.sleep(0.02)
 
 
+def test_the_time_between_two_texts_is_not_the_patterns(limited, monkeypatch):
+    """A log's next line can be long in coming (its file is read from far away): only an answer waited for counts."""
+    monkeypatch.setattr(matching, "TEXT_SECONDS", 0.5)
+    ours = limited("b$")
+    assert ours.search("ab")
+    time.sleep(1.2)
+    assert ours.search("ab") and not ours.search("ba")
+
+
 def test_nothing_is_left_running_when_it_is_dropped():
     ours = matching.Limited(re.compile("a"))
     watch = ours._watch
