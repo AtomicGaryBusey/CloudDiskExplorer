@@ -878,6 +878,20 @@ def test_a_log_that_cannot_be_dated_or_read_loses_neither_the_accounts_nor_the_o
     assert any("could not be linked (ZeroDivisionError" in n for n in finding["notes"])
 
 
+def test_a_login_log_past_the_limits_says_so(tmp_path, monkeypatch):
+    from cdexp import textlogs
+
+    lines = len(AUTH.splitlines())
+    for name in "ab":
+        (tmp_path / name).mkdir()
+    finding = _logged(tmp_path / "a", monkeypatch, {"/var/log/auth.log": AUTH.encode()})
+    assert not any("not read in full" in n for n in finding["account_logs"]["notes"])
+    monkeypatch.setattr(textlogs, "MAX_LINES", lines - 1)
+    finding = _logged(tmp_path / "b", monkeypatch, {"/var/log/auth.log": AUTH.encode()})
+    assert f"/var/log/auth.log: not read in full: {lines} lines, of which the first {lines - 1} are read" in \
+        finding["account_logs"]["notes"]
+
+
 def test_compressed_logs_and_wtmp_are_not_made_past_the_budget(tmp_path, monkeypatch):
     from cdexp import accountlog, seeking
 

@@ -687,7 +687,11 @@ def run_text_logs(session, opts, log) -> Result:
                 unread_logs.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 problems.append(unread_logs[-1])
                 continue
-            lines = textlogs.parse(data.decode("utf-8", "replace"))
+            cut: list[str] = []
+            lines = textlogs.parse(data.decode("utf-8", "replace"), cut)
+            if cut:
+                unread_logs.append(f"{cli._printable(path)}: not read whole: {'; '.join(cut)}")
+                problems.append(unread_logs[-1])
             mtime = row["mtime"]
             mtime_local, basis = None, "the file's last-write time"
 

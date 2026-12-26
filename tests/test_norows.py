@@ -1,6 +1,7 @@
 """Why an analysis gives no row (cdexp/norows.py): not read, left out, not found or empty, said one way by all of them, and
 never "empty" while something of what was looked for, or a folder that may hold it, was not read."""
 
+import io
 import json
 import sqlite3
 import struct
@@ -406,3 +407,33 @@ def test_documents_that_were_not_looked_into(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "open_entry", lambda *_: (_ for _ in ()).throw(gone))
     what, said = _run(session, "doc-meta", path=["/x"], by_content=True)
     assert what == "not read" and "/x/plan: " in said and "whether it is a document is not known" in said
+
+
+@pytest.mark.parametrize("kind", ["doc-meta", "exif"])
+def test_a_damaged_file_that_may_be_one_is_named(tmp_path, monkeypatch, kind):
+    session = _session(tmp_path, monkeypatch, {"/x/plan": b"text", "/x/other": b"plain text"})
+
+    def open_entry(volume, row):
+        if row["path"] == "/x/plan":
+            raise ValueError("bad sector")
+        return io.BytesIO(b"plain text"), None, None
+    monkeypatch.setattr(files, "open_entry", open_entry)
+    result = getattr(ops, "run_" + kind.replace("-", "_"))(
+        session, types.SimpleNamespace(**{**KINDS[kind][1], "path": ["/x"], "by_content": True}), lambda message: None)
+    assert list(result.rows) == [] and result.summary["no_rows"] == "not read"
+    note, = [n for n in result.notes if "their first bytes could not be read" in n]
+    assert note.startswith("1 file(s) without ") and "/x/plan (bad sector)" in note and "/x/other" not in note
+
+
+def test_a_log_past_the_limits_is_not_read_whole(tmp_path, monkeypatch):
+    from cdexp import textlogs
+
+    monkeypatch.setattr(textlogs, "MAX_LINES", 3)
+    monkeypatch.setattr(textlogs, "MAX_LINE", 60)
+    short, long = b"Oct  5 13:06:38 web01 a: b\n", b"Oct  5 13:06:38 web01 a: " + b"c" * 60 + b"needle\n"
+    for log, why in ((short * 3 + b"needle\n", "4 lines, of which the first 3 are read"),
+                     (short + long, "1 line(s) longer than 60 characters")):
+        what, said = _run(_session(tmp_path, monkeypatch, {"/var/log/syslog": log}), "text-logs", grep="needle")
+        assert what == "not read" and "/var/log/syslog: not read whole: " + why in said
+    what, said = _run(_session(tmp_path, monkeypatch, {"/var/log/syslog": short * 3}), "text-logs", grep="needle")
+    assert what == "left out"

@@ -39,6 +39,18 @@ def _mtp_devices(session) -> str:
             f"opened, and when")
 
 
+def _start_unread(session, row) -> str | None:
+    """Why a file's first bytes cannot be read, or None where they can: files.file_type gives None for both a file it
+    could not read and one of a type it does not know."""
+    from .. import files
+
+    try:
+        files.open_entry(session.volume, row)[0].read(8)
+    except Exception as exc:
+        return cli._printable(failed_because(exc))
+    return None
+
+
 def run_exif(session, opts, log) -> Result:
     """EXIF and GPS from photos (exif.py), and the metadata of MP4 and QuickTime videos (mp4meta.py): each file named,
     or every image and video under each folder named (by extension, or by its first bytes for the rest, both capped),
@@ -61,6 +73,7 @@ def run_exif(session, opts, log) -> Result:
     # Quick Crypto's ciphertext, was only counted as "1 file without an image extension … none is an image")
     not_images = Capped(10)
     not_given: list[str] = []       # files whose type the disk's source did not give: they may be images
+    damaged: list[str] = []         # and those whose first bytes could not be read: they may be too
     if not opts.path:       # every file the index has with an image's extension, live and deleted (no content read)
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND size > 0 ORDER BY path, deleted"):
             if other_video(row["name"]):
@@ -102,6 +115,9 @@ def run_exif(session, opts, log) -> Result:
                 read_as = files.file_type(session.volume, row)["file_type"]
                 if read_as == NOT_READ:
                     not_given.append(cli._printable(row["path"]))
+                    continue
+                if read_as is None and (why := _start_unread(session, row)):
+                    damaged.append(f"{cli._printable(row['path'])} ({why})")
                     continue
                 if read_as not in exif.IMAGE_TYPES + mp4meta.VIDEO_TYPES:
                     not_images.add(f"{cli._printable(row['path'])}{' (deleted)' if row['deleted'] else ''} "
@@ -187,6 +203,9 @@ def run_exif(session, opts, log) -> Result:
         if not_given:
             result.notes.append(f"{len(not_given)} file(s) without an image extension may be images: their first bytes "
                                 f"were {NOT_READ}: {named_first(not_given)}")
+        if damaged:
+            result.notes.append(f"{len(damaged)} file(s) without an image extension may be images: their first bytes "
+                                f"could not be read: {named_first(damaged)}")
         if checks >= exif.MAX_EXIF_TYPE_CHECKS:
             result.notes.append(f"only {exif.MAX_EXIF_TYPE_CHECKS} files without an image extension were read for "
                                 f"their type; the rest were taken by extension only")
@@ -200,6 +219,7 @@ def run_exif(session, opts, log) -> Result:
 
     def not_looked_into():
         yield from (f"{path}: {NOT_READ}, so whether it is an image is not known" for path in not_given)
+        yield from (f"{path}: not read, so whether it is an image is not known" for path in damaged)
         yield from (f"{cli._printable(path)}: a video format that exif does not read" for path, _ in skipped)
         if checks >= exif.MAX_EXIF_TYPE_CHECKS:
             yield f"more than {exif.MAX_EXIF_TYPE_CHECKS} files without an image's name: the rest were not read for their type"
@@ -355,6 +375,7 @@ def run_doc_meta(session, opts, log) -> Result:
         passed = sum(1 for key in every if key not in found and not recyclebin.I_NAME.match(key[0]))
     sniffed = set()
     not_given: list[str] = []       # files whose first bytes the source did not give: they may be documents
+    damaged: list[str] = []         # and those whose first bytes could not be read: they may be too
     if by_content:          # files named for something else whose first bytes are an OLE file's, a zip's or a PDF's
         others = [key for key, row in found.items() if not named(row["name"])]
         log(f"reading the first bytes of {len(others)} file(s) without a document's extension")
@@ -370,6 +391,8 @@ def run_doc_meta(session, opts, log) -> Result:
                 except Exception as exc:
                     if unanswered(exc):
                         not_given.append(cli._printable(row["path"]))
+                    else:
+                        damaged.append(f"{cli._printable(row['path'])} ({cli._printable(failed_because(exc))})")
             if docmeta.is_document_start(head):
                 sniffed.add(key)
             else:
@@ -481,6 +504,9 @@ def run_doc_meta(session, opts, log) -> Result:
         if not_given:
             result.notes.append(f"{len(not_given)} file(s) without a document's name may be documents: their first bytes "
                                 f"were {NOT_READ}: {named_first(not_given)}")
+        if damaged:
+            result.notes.append(f"{len(damaged)} file(s) without a document's name may be documents: their first bytes "
+                                f"could not be read: {named_first(damaged)}")
         if created_after_saved[0]:
             result.summary["created_after_last_save"] = created_after_saved[0]
             result.notes.append(f"{created_after_saved[0]} document(s) created after their last save, by their own "
@@ -525,6 +551,7 @@ def run_doc_meta(session, opts, log) -> Result:
 
     def not_looked_into():
         yield from (f"{path}: {NOT_READ}, so whether it is a document is not known" for path in not_given)
+        yield from (f"{path}: not read, so whether it is a document is not known" for path in damaged)
         if unread_too := (recovered or {}).get("unread", 0):
             yield f"{unread_too} recovered file(s) could not be read, so whether they are documents is not known"
         if (recovered or {}).get("capped"):

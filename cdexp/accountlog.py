@@ -237,7 +237,10 @@ def read(volume, disk, index, notes: list[str]) -> dict:
             if (row["size"] or 0) > limit:
                 raise ValueError(f"more than {limit} bytes of logs")
             data = _decompress(b"".join(files.stream(volume, disk, row)), row["name"], limit, spent)
-            _read_one(out, events, row, data, zone, boots)
+            cut: list[str] = []
+            _read_one(out, events, row, data, zone, boots, cut)
+            if cut:
+                notes.append(f"{path}: not read in full: {'; '.join(cut)}")
         except Exception as exc:        # noqa: BLE001
             notes.append(f"{path}: not read in full: {type(exc).__name__}: {str(exc)[:200]}")
         finally:
@@ -252,10 +255,10 @@ def read(volume, disk, index, notes: list[str]) -> dict:
     return out
 
 
-def _read_one(out: dict, events, row, data: bytes, zone, boots: list) -> None:
+def _read_one(out: dict, events, row, data: bytes, zone, boots: list, cut: list) -> None:
     """One log's account lines into `events`, and the file and its first and last times into `out`."""
     path = row["path"]
-    lines = textlogs.parse(data.decode("utf-8", "replace"))
+    lines = textlogs.parse(data.decode("utf-8", "replace"), cut)
     said: set = set()
 
     def local_of(ns):

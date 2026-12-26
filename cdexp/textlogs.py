@@ -25,6 +25,7 @@ from __future__ import annotations
 import datetime
 import gzip
 import io
+import itertools
 import re
 from dataclasses import dataclass, field
 
@@ -232,12 +233,18 @@ def address_matcher(value: str):
     return wanted, how
 
 
-def parse(text: str) -> list[Line]:
-    """Each line, recognised by its form (no years or zones applied yet)."""
+def parse(text: str, cut: list | None = None) -> list[Line]:
+    """Each line, recognised by its form (no years or zones applied yet). What the limits left out is said in `cut`."""
     out = []
     before: dict = {}       # host -> the fields of its last line that was not a repeat count
     session = None          # mIRC: [date (y, m, d), the last line's time of day, the session's ident]
-    for number, raw in enumerate(text.splitlines(), 1):
+    raws = text.splitlines()
+    if cut is not None:
+        if len(raws) > MAX_LINES:
+            cut.append(f"{len(raws)} lines, of which the first {MAX_LINES} are read")
+        if long := sum(len(raw) > MAX_LINE for raw in itertools.islice(raws, MAX_LINES)):
+            cut.append(f"{long} line(s) longer than {MAX_LINE} characters, each read that far")
+    for number, raw in enumerate(raws, 1):
         if number > MAX_LINES:
             break
         line = Line(number, raw[:MAX_LINE])
