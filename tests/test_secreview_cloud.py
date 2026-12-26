@@ -350,6 +350,7 @@ def _fake_gcloud(monkeypatch, rule, readers=()):
         return None
 
     monkeypatch.setattr(gcp, "gcloud", fake)
+    monkeypatch.setattr(gcp, "OPERATION_WAIT", 0)
     return calls
 
 
@@ -375,7 +376,7 @@ def test_our_firewall_rule_is_reused_and_deleted(monkeypatch, tmp_path):
     assert not any("create" in call for call in calls)
     gcp.drop_firewall_if_unused("p")            # its description is ours, and anyone can write that
     assert not any("delete" in call for call in calls)
-    gcpmade.made("firewall-rules", gcp.FIREWALL, "p", None, ours)
+    gcpmade.made("firewall-rules", gcp.FIREWALL, "p", None, ours["id"])
     gcp.drop_firewall_if_unused("p")
     assert ("compute", "firewall-rules", "delete", gcp.FIREWALL) in calls
     widened = {**ours, "sourceRanges": [gcp.IAP_RANGE, "10.0.0.0/8"]}
