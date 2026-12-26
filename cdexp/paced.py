@@ -73,10 +73,15 @@ def nearness(address: str) -> int | None:
     return PUBLIC if ip.is_global else PRIVATE
 
 
+def is_self(host: str) -> bool:
+    """Whether a name is this computer's by rule (localhost), whatever a look-up says."""
+    host = host.rstrip(".").lower()
+    return host == "localhost" or host.endswith(".localhost")
+
+
 def nearest(host: str, port: int | None = None) -> int | None:
     """The nearest of the addresses that a URL's host stands for here; None when this computer cannot look it up."""
-    host = host.rstrip(".").lower()
-    if host == "localhost" or host.endswith(".localhost"):
+    if is_self(host):
         return SELF
     near = nearness(host)
     if near is not None:

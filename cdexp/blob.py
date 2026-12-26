@@ -310,9 +310,11 @@ def _next_place(response, floor: int, proxied) -> str:
         near = paced.nearest(host, port)
         if near is not None and near < floor:
             raise NotFollowed(_TOO_NEAR, where(target))
-        if near is None and host != urlsplit(response.url).hostname and proxied(target):    # (with none, connecting fails)
-            raise NotFollowed("it redirects to a server whose address this computer cannot look up, so the proxy could be sent "
-                              "into its own network. If the disk is there, open it by that server's address", where(target))
+        if now.scheme == "http" and proxied(target) and paced.nearness(host) is None:
+            # the proxy looks the name up again, and whose name it is can answer it otherwise. With https the server has to
+            # prove the name before it is asked anything
+            raise NotFollowed("it redirects to a server's name over http, through a proxy: that could lead into the proxy's own "
+                              "network, and nothing would show it. If the disk is there, open it by that address", where(target))
     return target
 
 
@@ -357,8 +359,9 @@ def _follow(session, method, url, options, here) -> requests.Response:
             if len(hops) == MAX_REDIRECTS:
                 raise NotFollowed(f"it redirects more than {MAX_REDIRECTS} times")
             reached = here.reached
-            if reached is None:         # through a proxy: as the name is here, and one not known here is of the internet
-                reached = paced.nearest(urlsplit(response.url).hostname or "")
+            if reached is None:         # through a proxy: what the URL says. A name is taken for one of the internet: what it
+                host = urlsplit(response.url).hostname or ""        # is looked up as is its owner's word
+                reached = paced.SELF if paced.is_self(host) else paced.nearness(host)
             here.floor = max(here.floor, paced.PUBLIC if reached is None else reached)
             before, url = response.url, _next_place(response, here.floor, proxied)
             hops.append(where(url))

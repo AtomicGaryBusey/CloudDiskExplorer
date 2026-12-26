@@ -316,9 +316,8 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
   Addresses are looked at before a connection is made and again once it is. No password, cookie or `.netrc` entry goes to
   another server, and a request that changes something, or asks for a timestamp, is not sent on at all. The address that
   the examiner names may be anywhere. Azure's own address for its machines (168.63.129.16), this computer's own public address
-  and its own IPv6 network count as near. **Through a proxy** the name is looked up on this computer too, and a redirect to
-  another server whose name is not known here is refused. The proxy looks the name up itself, so it can still get another
-  answer than this computer did,
+  and its own IPv6 network count as near. **Through a proxy**, which looks names up itself, a redirect to a name is followed only
+  with https, where the server has to prove the name before it is asked anything; with http only to an address,
 - in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
   without its query string. The top-level error handler prints every unexpected error as one line,
   `cdexp: error: ...`, after removing URL query strings with `blob.scrub` (which also catches the

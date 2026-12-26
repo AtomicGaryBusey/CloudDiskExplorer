@@ -175,7 +175,8 @@ def test_an_address_of_the_internet_can_be_ones_own(there, here, near_):
 
 @pytest.mark.parametrize("place, why", [
     ("http://192.168.1.1/x", "nearer"), ("http://2130706433/x", "nearer"), ("http://inner.example/x", "nearer"),
-    ("http://nowhere.example/x", "cannot look up"), ("http://far.example/x", None), ("http://web01/other", None)])
+    ("http://nowhere.example/x", "over http"), ("http://far.example/x", "over http"), ("http://web01/other", "over http"),
+    ("https://inner.example/x", "nearer"), ("http://8.8.8.8/x", None)])
 def test_a_proxy_is_not_sent_into_its_own_network(serve, monkeypatch, place, why):  # noqa: F811
     """It looks the names up itself, and the address reached is its own."""
     found, known = socket.getaddrinfo, {"inner.example": "10.0.0.5", "far.example": "8.8.8.8", "127.0.0.1": "127.0.0.1"}
@@ -195,7 +196,31 @@ def test_a_proxy_is_not_sent_into_its_own_network(serve, monkeypatch, place, why
     with pytest.raises(blob.NotFollowed, match=why):
         _ask("http://web01/disk.img")
     assert len(proxy.asked) == 1
-    assert _ask(place).content == DATA[:10]         # named by the examiner
+    if place.startswith("http:"):
+        assert _ask(place).content == DATA[:10]     # named by the examiner
+
+
+def test_with_https_the_proxy_is_asked_for_the_server_that_proves_its_name(serve, monkeypatch):  # noqa: F811
+    asked = []
+    proxy = serve(lambda method, *more: asked.append(method) or (_to("https://nowhere.example/x")(method) if len(asked) == 1 else
+                                                                 (502, {"Content-Length": 0}, ())))
+    monkeypatch.setenv("http_proxy", proxy.url.removesuffix("/disk.img"))
+    monkeypatch.setenv("https_proxy", proxy.url.removesuffix("/disk.img"))
+    monkeypatch.setenv("no_proxy", "")
+    with pytest.raises(requests.exceptions.ProxyError):
+        _ask("http://web01/disk.img")
+    assert asked == ["GET", "CONNECT"]
+
+
+def test_a_look_up_does_not_say_how_near_the_first_server_is(serve, monkeypatch):  # noqa: F811
+    """Its name's owner could say 127.0.0.1 as well, and be let through to anywhere."""
+    found = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, *a, **k: found("127.0.0.1", port, *a, **k))
+    proxy = serve(_to("http://10.0.0.5/x"))
+    monkeypatch.setenv("http_proxy", proxy.url.removesuffix("/disk.img"))
+    monkeypatch.setenv("no_proxy", "")
+    with pytest.raises(blob.NotFollowed, match="nearer"):
+        _ask("http://web01/disk.img")
 
 
 def test_a_timestamp_request_is_not_sent_on(serve):  # noqa: F811
