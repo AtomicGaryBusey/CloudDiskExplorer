@@ -378,6 +378,10 @@ class Index:
     def meta(self) -> dict:
         return dict(self.db.execute("SELECT key, value FROM meta"))
 
+    def build_id(self) -> str | None:
+        """What this build of the index is known by (build_of)."""
+        return build_of(self.meta())
+
     def problems(self) -> list[str]:
         """What the build noted as not read, odd, or not as the system that wrote the volume would show it (the
         reader's problems, and a journal not replayed): `info`, the GUI's volume list and an export's manifest say it,
@@ -617,6 +621,7 @@ class Index:
         info["folder_reader"] = FOLDER_READER
         info["source_rule"] = SOURCE_RULE
         info["built_at"] = str(int(time.time()))
+        info["build_id"] = secrets.token_hex(16)        # another for every build: its time is to the second only
         from . import build
 
         info["tool_version"] = build.version()          # the exact build (build.py) and its parsers
@@ -630,6 +635,13 @@ def open_index(path: Path) -> Index:
     index = Index(path)
     index.db.row_factory = row_factory(index.db)
     return index
+
+
+def build_of(meta: dict) -> str | None:
+    """A value that another build of the index does not have: a random one, or for an index made before there was one
+    (2026-12-25) the second it was built in. The GUI's API gives it, so that a client can tell that what it worked out from
+    an index is of an earlier one: the command line can build it again at any time (the MCP server, 2026-12-25)."""
+    return meta.get("build_id") or (f"time-{meta['built_at']}" if meta.get("built_at") else None)
 
 
 IN_PART = "in part: "               # what the why of a folder that was read, but not whole or not surely right, starts with

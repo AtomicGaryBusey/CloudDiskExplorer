@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Which build of an index an answer is from (2026-12-25)
+
+- **Added:** each build of an index has a random ID. The GUI's API gives it as a volume's `index_build`, and `diff`'s summary gives those of
+  both sides as `index_builds`, so a client can tell that a volume was indexed again, by the command line too (feature `index-build`).
+
 ### A case report's manifests (2026-12-25)
 
 - **Security:** `case report` hashed each manifest by its path and opened it again to read its rows, so a folder put there in between had its

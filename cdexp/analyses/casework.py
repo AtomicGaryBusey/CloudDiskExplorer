@@ -259,6 +259,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                                      "label_b": getattr(opts, "label_a", None)})
         order = {"older": None, "likely_older": "A", "basis": order["basis"]} if by_inference else \
             {"older": "A", "basis": order["basis"]}
+    builds = {"a": a.index.build_id(), "b": b.index.build_id()}         # of the indexes that are read here
     case_insensitive = a.case_insensitive and b.case_insensitive
     into_images = bool(getattr(opts, "into_images", False))
     images: list = []               # changed disk images, (row in A, row in B)
@@ -709,6 +710,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             return Result("diff", [], [], {})
         result = _estimate(plan, labels, opts, if_changed, inside, unread, not_compared)
         result.notes.extend(nothing_under())
+        result.summary["index_builds"] = builds
         return result
     moved_ids, moved_rows = set(), []
     for gone, arrived, how in moves:
@@ -928,6 +930,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     # Where each side was compared from, and whether diff chose it (a Time Machine side's backup folder, with no
     # root given): paths in the rows, and under and exclude, are relative to these (asked by the MCP server,
     # 2026-11-11: an absolute-path exclude does not match a side compared from inside a folder)
+    result.summary["index_builds"] = builds
     result.summary["roots"] = {
         "a": roots[0], "b": roots[1],
         "a_chosen": roots[0] != "/" and not getattr(opts, "root_a", None),
