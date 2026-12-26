@@ -302,7 +302,7 @@ def _next_place(response, floor: int, proxied) -> str:
         host, port = now.hostname, now.port
     except (ValueError, requests.exceptions.InvalidURL):
         raise NotFollowed("it redirects to a place that is not a URL") from None
-    if now.scheme not in ("http", "https") or not host:
+    if now.scheme not in ("http", "https") or not host or ("%" in host and ":" not in host):
         raise NotFollowed("it redirects to a place that is not a web address")
     if now.scheme == "http" and urlsplit(response.url).scheme == "https":
         raise NotFollowed("it redirects from https to http, where anyone on the way could change what is read", where(target))
@@ -310,6 +310,9 @@ def _next_place(response, floor: int, proxied) -> str:
         near = paced.nearest(host, port)
         if near is not None and near < floor:
             raise NotFollowed(_TOO_NEAR, where(target))
+        if near is None and host != urlsplit(response.url).hostname and proxied(target):    # (with none, connecting fails)
+            raise NotFollowed("it redirects to a server whose address this computer cannot look up: it could be one of the "
+                              "proxy's own network. If the disk is there, open it by that address", where(target))
         if now.scheme == "http" and proxied(target) and paced.nearness(host) is None:
             # the proxy looks the name up again, and whose name it is can answer it otherwise. With https the server has to
             # prove the name before it is asked anything

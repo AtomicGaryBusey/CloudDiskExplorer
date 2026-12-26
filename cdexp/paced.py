@@ -53,7 +53,8 @@ def nearness(address: str) -> int | None:
     """SELF to PUBLIC of an IP address as text, in every form that a system's own look-up takes (2130706433, 127.1, 0x7f.1);
     None for what is not one."""
     try:
-        ip = ipaddress.ip_address(address.partition("%")[0])
+        # (a zone belongs to an IPv6 address: "8.8.8.8%x.example" is a name)
+        ip = ipaddress.ip_address(address.partition("%")[0] if ":" in address else address)
     except ValueError:
         try:
             ip = ipaddress.ip_address(socket.inet_aton(address)) if address and not address.split()[1:] else None

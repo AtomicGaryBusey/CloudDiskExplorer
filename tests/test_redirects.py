@@ -46,7 +46,7 @@ def near(monkeypatch):
     ("::ffff:10.0.0.1", paced.PRIVATE), ("64:ff9b::a9fe:a9fe", paced.LINK), ("64:ff9b::808:808", paced.PUBLIC),
     ("8.8.8.8", paced.PUBLIC), ("2606:4700::1111", paced.PUBLIC), ("web01", None), ("", None), ("2130706433", paced.SELF),
     ("127.1", paced.SELF), ("0x7f.1", paced.SELF), ("0251.0376.0251.0376", paced.LINK), ("168.63.129.16", paced.LINK),
-    ("8.8.8.8 x", None), ("wéb", None)])
+    ("8.8.8.8 x", None), ("8.8.8.8%é.example", None), ("8.8.8.8%1", None), ("wéb", None)])
 def test_how_near_an_address_is(address, near_):
     assert paced.nearness(address) == near_
 
@@ -130,7 +130,7 @@ def test_the_same_server_still_gets_its_password(serve):  # noqa: F811
 
 
 @pytest.mark.parametrize("place, why", [("ftp://web01/x", "not a web address"), ("file:///etc/passwd", "not a web address"),
-                                        ("http://[bad/x", "not a URL"), ("{own}", "more than 10 times")])
+                                        ("http://[bad/x", "not a URL"), ("http://8.8.8.8%25x.example/x", "not a web address"), ("{own}", "more than 10 times")])
 def test_a_redirect_to_nowhere_is_refused(serve, place, why):  # noqa: F811
     server = serve(lambda *asked: _to(place.replace("{own}", server.url))(*asked))
     with pytest.raises(blob.NotFollowed, match=why):
@@ -175,7 +175,7 @@ def test_an_address_of_the_internet_can_be_ones_own(there, here, near_):
 
 @pytest.mark.parametrize("place, why", [
     ("http://192.168.1.1/x", "nearer"), ("http://2130706433/x", "nearer"), ("http://inner.example/x", "nearer"),
-    ("http://nowhere.example/x", "over http"), ("http://far.example/x", "over http"), ("http://web01/other", "over http"),
+    ("http://nowhere.example/x", "cannot look up"), ("https://nowhere.example/x", "cannot look up"), ("http://far.example/x", "over http"), ("http://web01/other", "over http"),
     ("https://inner.example/x", "nearer"), ("http://8.8.8.8/x", None)])
 def test_a_proxy_is_not_sent_into_its_own_network(serve, monkeypatch, place, why):  # noqa: F811
     """It looks the names up itself, and the address reached is its own."""
@@ -188,7 +188,8 @@ def test_a_proxy_is_not_sent_into_its_own_network(serve, monkeypatch, place, why
     monkeypatch.setattr(socket, "getaddrinfo", look_up)
     proxy = serve(lambda method, first, last, headers: _to(place)(method) if len(proxy.asked) == 1 else
                   good(method, first, last, headers))
-    monkeypatch.setenv("http_proxy", proxy.url.removesuffix("/disk.img"))
+    for scheme in ("http", "https"):
+        monkeypatch.setenv(f"{scheme}_proxy", proxy.url.removesuffix("/disk.img"))
     monkeypatch.setenv("no_proxy", "")
     if why is None:
         assert _ask("http://web01/disk.img").content == DATA[:10] and len(proxy.asked) == 2
@@ -201,8 +202,10 @@ def test_a_proxy_is_not_sent_into_its_own_network(serve, monkeypatch, place, why
 
 
 def test_with_https_the_proxy_is_asked_for_the_server_that_proves_its_name(serve, monkeypatch):  # noqa: F811
-    asked = []
-    proxy = serve(lambda method, *more: asked.append(method) or (_to("https://nowhere.example/x")(method) if len(asked) == 1 else
+    asked, found = [], socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *more, **options:
+                        found("8.8.8.8" if host == "far.example" else host, *more, **options))
+    proxy = serve(lambda method, *more: asked.append(method) or (_to("https://far.example/x")(method) if len(asked) == 1 else
                                                                  (502, {"Content-Length": 0}, ())))
     monkeypatch.setenv("http_proxy", proxy.url.removesuffix("/disk.img"))
     monkeypatch.setenv("https_proxy", proxy.url.removesuffix("/disk.img"))
