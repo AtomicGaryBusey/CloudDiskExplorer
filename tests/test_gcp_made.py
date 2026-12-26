@@ -127,6 +127,7 @@ def test_no_private_key_is_handed_to_google(cloud, monkeypatch):
             for part in args[args.index("--metadata-from-file") + 1].split(","):
                 name, _, path = part.partition("=")
                 handed[name] = Path(path).read_text(encoding="utf-8")
+                assert name != "startup-script" or b"\r" not in Path(path).read_bytes()      # bash refuses CRLF
         handed[len(handed)] = repr((args, options))
         return real(*args, **options)
 

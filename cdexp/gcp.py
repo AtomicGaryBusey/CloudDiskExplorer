@@ -540,8 +540,8 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     private.mkdir(meta)     # the token goes in it
     minutes = max(10, int(hours * 60))
     try:
-        (meta / "startup").write_text(startup_script(vm, minutes / 60), encoding="utf-8")
-        (meta / "reader").write_text(reader, encoding="utf-8")
+        (meta / "startup").write_bytes(startup_script(vm, minutes / 60).encode())      # write_text gives CRLF on Windows
+        (meta / "reader").write_bytes(reader.encode())
         client, client_key = gcptls.make_client(minutes / 60)      # the VM gets the certificate alone
         for part, text in (("token", token), ("client", client)):
             private.write_text(meta / part, text)
@@ -951,8 +951,9 @@ def readers_held(project: str, log=lambda *_: None, wait: float | None = None):
 
     The system lets the lock go when its holder ends, however it ends. A second waits, saying so, for up to `wait`
     seconds (READERS_WAIT), then ReadersBusy. Always taken before private.changing's lock, never inside it, and never
-    two projects' at once, so no two commands can wait for each other. Snapshots are made outside it,
-    and what a new reader serves is waited for outside it; its certificate, without which it is no reader, inside. Where the file system has no locks it holds for this process's threads only, and says so."""
+    two projects' at once, so no two commands can wait for each other. Snapshots are made outside it, and a reader is
+    waited for outside it once its certificate is here. Where the file system has no locks it holds for this process's
+    threads only, and says so."""
     from . import private, proclock
     from .winpath import io_path
 

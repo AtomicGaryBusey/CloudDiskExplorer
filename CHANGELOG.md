@@ -11,6 +11,7 @@
   also take the tunnel's place. Now each reader makes its key itself, and it never leaves the VM. Its certificate comes to this computer through Google's API, with
   your own sign-in. Readers of earlier versions are refused: `gcp close` them, then `gcp open` again. `gcp open` now needs the permission
   `compute.instances.getGuestAttributes`, and cannot open a reader where an organization policy turns guest attributes off. Not tried on a real VM yet.
+- **Fixed:** on Windows, a reader VM's startup script was sent with Windows line ends, which `bash` on the VM refuses.
 
 ### Remote disks past 16 TiB, and holes on Windows (2026-12-25)
 
