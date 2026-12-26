@@ -140,8 +140,8 @@ class Record:
     ea_count: int | None = None       # EAs with FILE_NEED_EA set, from $EA_INFORMATION
     ea_names: list[str] | None = None  # names, when $EA is resident (it nearly always is)
     txf: bool = False                 # a $TXF_DATA logged utility stream (Transactional NTFS)
-    # not in use: (stream, None for an attribute that is no $DATA; its mapping pairs) of what lay in clusters
-    claims: list[tuple[str | None, bytes]] = field(default_factory=list)
+    # not in use: (stream, None for an attribute that is no $DATA; its mapping pairs) of what lay in clusters, or NOT_KEPT
+    claims: list[tuple[str | None, bytes | None]] = field(default_factory=list)
     damaged: str | None = None        # why its attributes stop short of their end marker; what came before is kept
 
     def ntfs_extra(self) -> dict:
@@ -416,6 +416,11 @@ def _unread_records(bad: list[tuple[int, int]], record_size: int) -> dict[int, i
     return found
 
 
+MAX_CLAIMS = 2_000_000          # of deleted files, kept in all
+MAX_CLAIM_BYTES = 64 << 20      # of their mapping pairs
+NOT_KEPT = (None, None)         # in place of a record's claims past those
+
+
 def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | None = None,
               unmerged: list | None = None) -> dict[int, Record]:
     """Parse a whole $MFT data stream, merging extension records into their base records.
@@ -432,6 +437,7 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
     pending: dict[int, Record] = {}
     extensions: list[Record] = []
     leftover = b""
+    claims = claimed = 0
     around = isinstance(corrupt, Corrupt)
     want = block - block % record_size
     while True:
@@ -469,6 +475,11 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
                 corrupt.append(segment)
             if record is not None and record.damaged:
                 corrupt.append(segment)          # counted and warned of; what it held before the damage is kept
+            if record is not None and record.claims:
+                claims += len(record.claims)
+                claimed += sum(len(pairs) for _, pairs in record.claims)
+                if claims > MAX_CLAIMS or claimed > MAX_CLAIM_BYTES:
+                    record.claims = [NOT_KEPT]
             if record is not None:
                 # by the whole base reference: an extension of $MFT (segment 0) has base segment 0 and a sequence,
                 # and was taken for a record of its own (the engineering review's D-515)

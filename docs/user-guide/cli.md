@@ -3802,7 +3802,7 @@ then deleted too. The index compares the clusters that the records of deleted fi
 ones, `stat` says `clusters also claimed by` with the other's path, and `cat`, `cp` and `hashset` say that the bytes may
 be another file's. In the public Data Leakage image (Windows 7), that is so for 236 of its 887 deleted files that have a
 size, and for 207 of them every cluster is free. On a volume whose deleted files name more than 2,000,000 runs of
-clusters, not all are compared, and `stat`, `cat`, `cp` and `hashset` then say of a deleted file that it is not known. A
+clusters (or have more than 64 MiB of them recorded), not all are compared, and `stat`, `cat`, `cp` and `hashset` then say of a deleted file that it is not known. A
 file whose record was used again leaves nothing to compare, so a
 deleted file with no such line can still hold another file's bytes.
 

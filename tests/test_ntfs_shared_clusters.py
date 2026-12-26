@@ -215,6 +215,37 @@ def test_more_runs_than_are_compared_are_said(tmp_path, monkeypatch):
     assert rows.of(0) == {} and any("the rest are not compared" in line for line in rows.said)
 
 
+def test_runs_that_are_not_compared_are_counted_too(tmp_path, monkeypatch):
+    """Sparse runs, runs of no cluster and runs of no length: 50 records of them had 5,050 looked at for a limit of 2 (the
+    Daybreak review)."""
+    looked, real = [], mftfast.decode_runs
+
+    def counted(*args):
+        for run in real(*args):
+            looked.append(run)
+            yield run
+    monkeypatch.setattr(mftfast, "decode_runs", counted)
+    monkeypatch.setattr(index, "MAX_CLAIMED_RUNS", 2)
+    records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, f"{n}")), _runs(b"\x01\x01" * 100)]) for n in range(50)]
+    records += [make_record(4, 0, [_attr(0x30, file_name(5, 5, n)), _runs(b"\x11\x04\x0a")]) for n in "ab"]
+    rows = Rows(tmp_path, mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024))
+    assert len(looked) <= index.MOST_DECODED * 2 + 1
+    assert any("the rest are not compared" in line for line in rows.said)
+    assert {files.ntfs_shared(_row(rows.idx, n)) for n in (0, 50, 51)} == {files.SHARED_UNKNOWN}
+
+
+@pytest.mark.parametrize("limit, value", [("MAX_CLAIMS", 2), ("MAX_CLAIM_BYTES", 20)])
+def test_claims_past_what_is_kept_are_said_to_be_unchecked(tmp_path, monkeypatch, limit, value):
+    monkeypatch.setattr(mftfast, limit, value)
+    records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, n)), _runs(b"\x11\x04\x0a")]) for n in "abcd"]
+    parsed = mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024)
+    kept = [mftfast.NOT_KEPT not in record.claims for record in parsed.values()]
+    assert kept == [True, True, False, False]
+    rows = Rows(tmp_path, parsed)
+    assert rows.of(0) == {"": "/1"} and any("the rest are not compared" in line for line in rows.said)
+    assert {files.ntfs_shared(_row(rows.idx, n)) for n in (2, 3)} == {files.SHARED_UNKNOWN}
+
+
 def test_a_records_own_streams_are_no_other_file(tmp_path):
     records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, "a")), _runs(b"\x11\x04\x0a"), _runs(b"\x11\x04\x0a", name="s")])]
     rows = Rows(tmp_path, mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024))

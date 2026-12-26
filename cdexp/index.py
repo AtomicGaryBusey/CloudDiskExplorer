@@ -148,6 +148,7 @@ FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 # counted no deleted and no damaged record stay as they are
 NTFS_READER = "4"
 MAX_CLAIMED_RUNS = 2_000_000         # runs of deleted NTFS files compared with each other
+MOST_DECODED = 4                     # times that many are looked at: with the sparse ones, and those of no cluster
 MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
@@ -1397,23 +1398,27 @@ def _mark_claims(index: Index, parsed: dict, log) -> None:
     was written over the earlier, then deleted too (fatdeleted.Claims, for FAT and exFAT). A deleted folder's index, or
     any other attribute, claims clusters as well."""
     from .fatdeleted import overlaps
-    from .mftfast import decode_runs
+    from .mftfast import NOT_KEPT, decode_runs
 
     # First cluster, one past the last, the record's number, which of its claims (its stream's name is there): big-endian, so
     # they sort as numbers do. As tuples, 2,000,000 took 560 MB (the Daybreak review, 2026-12-25)
     packed = struct.Struct(">QQQI")
-    rows, left_out = [], False
-    for segment, record in parsed.items():
-        for number, (_, pairs) in enumerate(record.claims):
-            for lcn, count in decode_runs(pairs, 0, len(pairs)):
-                if lcn is None or not 0 <= lcn < 1 << 63 or not count:        # (no volume has a cluster past that)
-                    continue
-                if len(rows) >= MAX_CLAIMED_RUNS:
-                    left_out = True
-                    break
-                rows.append(packed.pack(lcn, min(lcn + count, 1 << 63), segment, number))
+    rows, left_out, looked = [], any(NOT_KEPT in record.claims for record in parsed.values()), 0
+    for lcn, count, segment, number in ((*run, segment, number) for segment, record in parsed.items()
+                                        for number, (_, pairs) in enumerate(record.claims) if pairs is not None
+                                        for run in decode_runs(pairs, 0, len(pairs))):
+        looked += 1
+        if looked > MOST_DECODED * MAX_CLAIMED_RUNS:        # those skipped below cost time too (the Daybreak review)
+            left_out = True
+            break
+        if lcn is None or not 0 <= lcn < 1 << 63 or not count:        # (no volume has a cluster past that)
+            continue
+        if len(rows) >= MAX_CLAIMED_RUNS:
+            left_out = True
+            break
+        rows.append(packed.pack(lcn, min(lcn + count, 1 << 63), segment, number))
     if left_out:
-        log(f"warning: the deleted files name more than {MAX_CLAIMED_RUNS} runs of clusters: the rest are not compared, "
+        log(f"warning: the deleted files name more runs of clusters than the {MAX_CLAIMED_RUNS} that cdexp compares: the rest are not compared, "
             f"so whether another deleted file names a deleted file's clusters too is not known")
     rows.sort()
     shared: dict[int, dict[str, int]] = {}
