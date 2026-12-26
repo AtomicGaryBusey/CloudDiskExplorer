@@ -145,6 +145,68 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261226: b6c07863 (named 2026-12-26, tag object `b1ea2573`)
+
+The thirty-third named build, named on my own judgment under the owner's standing word of 2026-12-19: the first with the fixes for the security
+review of 2026-12-25. 105 commits after `stable-20261225b`. CHANGELOG.md has every change; what matters most:
+
+- **Before you update:** close open Google Cloud readers (`cdexp gcp close`). This build refuses readers that an earlier one started, and does not
+  delete what it has no record of having made; it gives the `gcloud` command instead. `gcp open` needs one more permission,
+  `compute.instances.getGuestAttributes`.
+- **Security:** Google Cloud: only resources shown by Google's own number to be made here are read from or deleted. A reader speaks TLS, answers only the
+  computer that made it, and gives a connection 20 seconds to prove itself. It makes its private key itself, and Google's API brings its certificate.
+- **Security:** remote disks: an answer is read no further than what was asked for, a redirect leads no nearer than the server that gives it, and a claimed
+  size costs nothing by itself.
+- **Security:** a regular expression given to the GUI's API is checked, and matched in a process of its own with a time limit. A `diff` can be held to the
+  index builds that were looked at, and then reads no file past its size there.
+- **Security:** crafted FAT, exFAT, NTFS, XFS, E01 and RAR data cost bounded memory, reads and disk space. An encrypted RAR archive is no longer copied
+  whole in the clear for an outside tool.
+- **Security:** `case report` certifies only the manifest and copies that it hashed, through the held folder.
+- **Fixed, can affect results:** `ext-deleted` on ext2 compares blocks named through lists of blocks too; XFS says of a file or folder that its
+  inode or block fails its checksum; thirteen analyses say when a folder that could not be read may hold what they look for.
+- **Fixed, can affect results:** a recovered file that is cut short says how many of its bytes there are. An event log's damaged chunk and a `-wal` with a
+  damaged header are read.
+- **Fixed:** with the cache on ext4 or NTFS, a remote disk could not be read past 16 TiB. On Windows, one page of zeros far into a remote disk, or an export
+  that ends in zeros, took gigabytes of real disk space. `stable-20261225b` has both faults.
+- An XFS volume's index is built again once.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- One hanging call to Google can make the wait for a reader's certificate last half an hour, not 5 minutes*.
+- Three limits on crafted or unlucky input have gaps*: the room asked for before an encrypted RAR member is unpacked leaves out its headers; an NTFS
+  volume's index looks at more runs of deleted files than its limit; and an `mft-search` that stands still for a minute as it starts can lose its folder.
+- The indexes of images inside are not held by `expect_builds`. What a hashed `diff` fetches can be more than its files' sizes,
+  and more than its estimate where the cache's disk is full, of which the estimate says nothing*.
+  Nothing holds a run to an estimate*, so the MCP server's build asks before each hashed `diff` with a side that may be remote.
+- After an error in reading a RAID member's superblock a second time, the note on its partition table can call the table the array's when it is not*.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `b6c07863d58e93bec173047ff59d50f6d4511811`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,837 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 938 of 938 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 74 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 jobs | 8,873 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 938 of 938 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 130 min |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run --jobs 3` | 8,891 passed, 129 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 938 of 938 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; locked and unpinned installs passed | 58 min |
+| Windows 11 ARM64 (the RTX laptop, Python 3.13.17) | 2 | `tools/ci.py run` | 8,877 passed, 135 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 938 of 938 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed, 1 skipped each; locked and unpinned installs passed | 143 min |
+
+The reader's start script and its service ran in a Debian 12 virtual machine on the Mac (systemd 252), with a stand-in for Google's metadata server: it
+served its own client only, before and after a restart. On Linux ARM64 the reader's server, one version earlier, ran by its own command line with the system's Python 3.12 and with 3.11: only the right certificate and token read
+anything, also under 20 silent connections a second. On Windows x64 a page of zeros at 1 GiB took 0.06 MiB, and an export of 525 MB with 500 MiB of zeros
+1.19 MiB, its SHA-256 the source's. Made-up disks of 32 and 64 TiB were read past 16 TiB on Linux and Windows.
+
+Not verified: no cloud command was run against a live account for this build. All of the Google Cloud changes were tested with a stand-in only, never on a
+real reader VM.
+
+The MCP server's build for it is `ac7cbdbc` (`mcp-stable-20261226`), whose suite passed against it on macOS (11,553 passed, 88 skipped, 0 failed) and
+Windows x64 (11,518 passed, 123 skipped, 0 failed).
+
 ### stable-20261225b: e9a1adac (named 2026-12-25, tag object `493e6dcf`)
 
 The thirty-second named build, named on my own judgment under the owner's standing word of 2026-12-19: what Btrfs' own checksums say of its
