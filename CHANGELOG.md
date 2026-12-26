@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A hash estimate says whether pages are kept (2026-12-26)
+
+- **Added:** the summary of a `diff`'s `hash_estimate` has `fetch_pages_kept`: false where a page that several files share is fetched again for each, so that a run
+  can fetch more than the estimate (feature `diff-estimate-kept`). A full cache disk now has a note too, not only a source without a strong version marker.
+
 ### A hashed diff of held indexes keeps to their sizes (2026-12-26)
 
 - **Security:** a client of the API that starts a hashed `diff` for given index builds (`expect_builds`) reckons from the sizes in those indexes what it will read. A

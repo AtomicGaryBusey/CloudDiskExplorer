@@ -7936,7 +7936,7 @@ What it cannot know: a file's own metadata and the reader's read-ahead (up to 1 
 knowing its place) can add to the fetch; a file that turns out unreadable is read less far; and a disk image of the same
 size and times on both sides is looked inside only if its contents turn out to differ, which a note says, naming the
 first 5. Its files are then not in the table. On a source with no strong version marker nothing read is kept, so a page
-several files share is fetched for each (a note says so).
+several files share is fetched for each (a note says so). The same where the cache's disk is full.
 
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and

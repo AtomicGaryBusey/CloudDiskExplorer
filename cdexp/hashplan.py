@@ -24,6 +24,12 @@ MAX_PAGE_VISITS = 50_000_000    # pages looked at for it: crafted files can each
 CHUNK = 1 << 12                 # pages in one piece of a reader's marks
 
 
+def keeps_pages(reader) -> bool:
+    """Whether what a remote reader fetches is kept, so that a page is fetched once: not from a source with no strong
+    version marker, one larger than any cloud's disk, or once the cache's disk refused a page."""
+    return reader.reuse and reader.store is not None and reader.store.failed is None
+
+
 class _Pages:
     """For each page of the remote readers, the smallest limit (its number in Plan.limits, from 1) that fetches it for
     side A (the low 4 bits) and for side B (the high 4), 0 when that side does not."""
@@ -85,6 +91,7 @@ class Plan:
         self.placed = self.visits = 0
         self.remote = False         # a remote source was found under a disk
         self.asks_again = False     # one whose pages are not kept: a shared page is fetched each time it is read
+        self.not_kept = False       # one that keeps no pages, whatever the reason: the same
         self.stopped = False        # a bound was hit: the rest of the files count as not placed
 
     def place(self, where: str) -> Place:
@@ -166,6 +173,7 @@ class Place:
             remote = self._remote[id(disk)] = bool(readers)
             plan.remote |= remote
             plan.asks_again |= any(not reader.reuse for reader in readers)
+            plan.not_kept |= any(not keeps_pages(reader) for reader in readers)
         if not remote:
             return
         ranges = None

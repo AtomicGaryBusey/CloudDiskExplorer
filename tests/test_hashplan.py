@@ -108,6 +108,32 @@ def test_a_run_reads_and_fetches_what_the_estimate_said(tmp_path, own_cache, rea
     assert "an estimate, no file's contents read" in said
 
 
+@pytest.mark.parametrize("why, kept", [("", True), ("unversioned", False), ("disk full", False), ("too large", False)])
+def test_whether_what_is_fetched_is_kept_is_said(tmp_path, own_cache, served, capsys, monkeypatch, why, kept):
+    """The MCP server starts a run by itself on the estimate's figure, which holds only where a page is fetched once."""
+    from cdexp.analyses import casework
+
+    summaries, table = [], casework._table_csv
+    monkeypatch.setattr(casework, "_table_csv", lambda result: (summaries.append(result.summary), table(result)))
+    sources = [served(path) for path in _moves(tmp_path)]
+    _run(capsys, *sources)
+    made = blob.RemoteDisk.__init__
+
+    def init(self, *args, **kwargs):
+        made(self, *args, **kwargs)
+        if why == "unversioned":
+            self.reuse = False
+        elif why == "disk full":
+            self.store.failed = "No space left on device"
+    monkeypatch.setattr(blob.RemoteDisk, "__init__", init)
+    if why == "too large":
+        monkeypatch.setattr(blob, "MAX_CACHED_PAGES", 0)
+    _rows, said = _run(capsys, *sources, "--hash-estimate")
+    assert summaries[-1]["fetch_pages_kept"] is kept
+    assert ("a page several files share is fetched again for each" in " ".join(said.split())) is not kept
+    assert ("a source here is not strongly versioned, so what is read is not kept" in said) is (why == "unversioned")
+
+
 def test_an_image_inside_is_estimated_as_it_is_then_read(tmp_path, own_cache, reads, served, capsys):
     """Nothing gave per-file sizes for what is inside an inner image: here a VHD in each of two ZIPs."""
     sources = []
@@ -206,7 +232,7 @@ def test_files_matched_by_contents_are_possible_reads_each_once(tmp_path, monkey
     last = rows[-1]
     assert (last["files_a"], last["bytes_a"], last["files_b"], last["bytes_b"]) == (1, 9, 1, 9)
     assert (last["possible_files"], last["possible_bytes"]) == (6, 600)
-    assert result.summary["possible_bytes"] == 600
+    assert result.summary["possible_bytes"] == 600 and result.summary["fetch_pages_kept"] is None     # nothing remote
     different = {f"/{side}{n}": f"{side}{n}".encode() for side in ("old", "new") for n in range(3)}
     _, read = _hashed(monkeypatch, a, b, different)
     assert len(read) == len(set(read)) == 8                     # the most: none is any other's

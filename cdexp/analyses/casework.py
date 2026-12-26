@@ -182,7 +182,8 @@ def _estimate(plan, labels, opts, if_changed, inside: dict, unread, not_compared
                      "bytes": size, "possible_files": whole["possible_files"],
                      "possible_bytes": whole["possible_bytes"], "fetch_bytes": whole["fetch_both"],
                      "fetch_unknown_files": whole["fetch_unknown_files"],
-                     "fetch_unknown_bytes": whole["fetch_unknown_bytes"]})
+                     "fetch_unknown_bytes": whole["fetch_unknown_bytes"],
+                     "fetch_pages_kept": not plan.not_kept if plan.remote else None})
     _table_csv(result)
     note = result.notes.append
     note(f"an estimate, no file's contents read: --hash with "
@@ -204,6 +205,9 @@ def _estimate(plan, labels, opts, if_changed, inside: dict, unread, not_compared
         if plan.asks_again:
             note("a source here is not strongly versioned, so what is read is not kept: a page several files share is "
                  "fetched again for each, and the fetch can be more than this")
+        elif plan.not_kept:
+            note("the cache keeps no pages of a source here, or not all (its disk refused one, or the source is larger than "
+                 "any cloud's disk): a page several files share is fetched again for each, and the fetch can be more than this")
         if plan.stopped:
             note("the estimate stopped looking for where files lie at its limit, so the rest are among those whose "
                  "fetch is not known")
