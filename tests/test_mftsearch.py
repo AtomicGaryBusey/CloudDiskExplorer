@@ -681,14 +681,14 @@ def test_what_was_found_is_kept_in_a_private_folder_and_removed(cache):
     rows, _ = _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), log)
     assert len(rows) == 1 and seen
     assert (0o700, ["in-use", "records.sqlite"]) in seen or sys.platform == "win32"
-    assert list(cache.iterdir()) == []
+    assert _folders(cache) == []
 
     def cancelled(message):
         if message.startswith("putting"):
             raise KeyboardInterrupt
     with pytest.raises(KeyboardInterrupt):
         _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), cancelled)
-    assert list(cache.iterdir()) == []
+    assert _folders(cache) == []
 
 
 def test_what_a_killed_search_left_is_removed_by_the_next_and_a_live_ones_is_not(cache):
@@ -723,7 +723,42 @@ with mftsearch.opened(volume, pathlib.Path(sys.argv[2])) as search:
     assert (folder / "records.sqlite").exists() and not any("killed" in line for line in said)
     os.utime(folder, (older_than_a_minute, older_than_a_minute))
     _search(_on_a_volume((0, Table().folder(40, "dir").bytes())), said.append)
-    assert list(cache.iterdir()) == [older] and any("removed what 1 search(es)" in line for line in said)
+    assert _folders(cache) == [older] and any("removed what 1 search(es)" in line for line in said)
+
+
+def _folders(cache):
+    return [path for path in cache.iterdir() if path.name != mftsearch.SEARCHES_LOCK]
+
+
+def test_a_search_that_stands_still_before_it_holds_its_lock_keeps_its_folder(cache, monkeypatch):
+    """Another cdexp's search came between the lock file's making and its holding, over a minute after the folder's: it took
+    the folder for one left behind, and removed it (the Daybreak review)."""
+    sweep = [sys.executable, "-c", "import pathlib, sys; from cdexp import mftsearch; mftsearch.SEARCHES_WAIT = 0.2; "
+             "print(mftsearch.remove_left(pathlib.Path(sys.argv[1]))[0])", str(cache)]
+    real, said = mftsearch.proclock.try_hold, []
+
+    def late(fh):
+        if Path(str(getattr(fh, "name", ""))).name == mftsearch.LOCK:       # made, and not held yet
+            old = time.time() - 2 * mftsearch.YOUNG
+            os.utime(Path(fh.name).parent, (old, old))
+            said.append(subprocess.run(sweep, capture_output=True, text=True, timeout=60).stdout.strip())
+        return real(fh)
+    monkeypatch.setattr(mftsearch.proclock, "try_hold", late)
+    rows, _ = _search(_on_a_volume((0, Table().folder(40, "dir").bytes())))
+    assert said == ["0"] and len(rows) == 1 and _folders(cache) == []
+
+
+def test_a_folder_of_searches_that_stays_held_gives_no_lock_that_could_be_taken(cache, monkeypatch):
+    cache.mkdir(parents=True, exist_ok=True)
+    folder = cache / f"{mftsearch.PREFIX}x"
+    folder.mkdir()
+    monkeypatch.setattr(mftsearch, "SEARCHES_WAIT", 0.05)
+    with mftsearch.proclock.alone(cache / mftsearch.SEARCHES_LOCK, 1) as held:
+        assert held and mftsearch.remove_left(cache, folder) == (0, None)
+    assert not (folder / mftsearch.LOCK).exists()
+    gone, lock = mftsearch.remove_left(cache, folder)
+    assert gone == 0 and lock is not None
+    lock.close()
 
 
 def test_a_folder_whose_database_another_program_has_open_is_left_for_the_next_search(cache, monkeypatch):
@@ -739,15 +774,15 @@ def test_a_folder_whose_database_another_program_has_open_is_left_for_the_next_s
     with monkeypatch.context() as other:
         other.setattr(Path, "unlink", held)
         _search(volume, said.append)                        # its own end
-        (folder,) = cache.iterdir()
+        (folder,) = _folders(cache)
         assert sorted(path.name for path in folder.iterdir()) == ["in-use", "records.sqlite"]
         assert any("could not be removed" in line and str(folder) in line for line in said)
-        assert mftsearch.remove_left(cache) == 0            # not a minute old
+        assert mftsearch.remove_left(cache)[0] == 0            # not a minute old
         old = time.time() - 2 * mftsearch.YOUNG
         os.utime(folder, (old, old))
-        assert mftsearch.remove_left(cache) == 0 and (folder / "in-use").exists()       # tried, and still held
+        assert mftsearch.remove_left(cache)[0] == 0 and (folder / "in-use").exists()       # tried, and still held
     os.utime(folder, (old, old))
-    assert mftsearch.remove_left(cache) == 1 and list(cache.iterdir()) == []
+    assert mftsearch.remove_left(cache)[0] == 1 and _folders(cache) == []
 
 
 def test_a_full_cache_ends_the_search_and_says_so(monkeypatch):

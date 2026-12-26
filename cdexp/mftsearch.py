@@ -716,7 +716,9 @@ def _shown(name) -> str:
     return escape_component(escape_lone_surrogates(_text(name)))
 
 
-YOUNG = 60                      # seconds: a folder changed since is not looked at, as its search may not hold its lock yet
+YOUNG = 60                      # seconds: a folder changed since is not looked at: a cdexp before SEARCHES_LOCK may not hold its lock yet
+SEARCHES_LOCK = "searches.lock"  # of the folder of searches: held while one gets its lock, and while those left behind are looked for
+SEARCHES_WAIT = 10.0            # seconds
 LOCK = "in-use"                 # a file in a search's folder, whose lock the search holds as long as its process lives
 
 
@@ -758,10 +760,10 @@ def _remove(folder: Path, lock) -> bool:
     return not folder.exists()
 
 
-def remove_left(root: Path) -> int:
-    """Remove the folders of searches whose process ended without removing its own (it was killed): they have names from
-    the evidence in them. One whose lock is held, or that has none, or that is YOUNG, is let be. Returns how many went."""
-    gone = 0
+def _left(root: Path) -> list:
+    """The folders of searches whose process ended without removing its own (it was killed), each with its lock, taken. One
+    whose lock is held, or that has none, or that is YOUNG, is let be. Asked with SEARCHES_LOCK held."""
+    found = []
     for folder in root.glob(PREFIX + "*"):
         try:
             if folder.is_symlink() or not (folder / LOCK).is_file() or (folder / LOCK).is_symlink() \
@@ -774,13 +776,32 @@ def remove_left(root: Path) -> int:
             dead = proclock.try_hold(lock)
         except OSError:
             dead = False
-        if not dead:
+        if dead:
+            found.append((folder, lock))
+        else:
             lock.close()
-            continue
+    return found
+
+
+def remove_left(root: Path, folder: Path | None = None):
+    """Remove what searches that were killed left: it has names from the evidence in it. Returns how many folders went, and the
+    lock of `folder`, a new search's own (None where it could not be had: no search then takes the folder for one left).
+
+    A search's lock file was made and then held, and only a folder's age kept another search from taking it in between for one
+    left behind: a search that stood still for a minute there, or a clock set forward, lost its folder (the Daybreak review)."""
+    left, lock, gone = [], None, 0
+    try:
+        with proclock.alone(root / SEARCHES_LOCK, SEARCHES_WAIT) as alone:
+            if alone:
+                left = _left(root)
+                lock = _held(folder) if folder is not None else None
+    except OSError:                         # a file system without locks
+        pass
+    for each, its in left:                  # their locks are held here now: the removing keeps nobody waiting
         with contextlib.suppress(OSError):
-            gone += _remove(folder, lock)
-        lock.close()
-    return gone
+            gone += _remove(each, its)
+        its.close()
+    return gone, lock
 
 
 @contextlib.contextmanager
@@ -789,12 +810,12 @@ def opened(volume, cache: Path, log=lambda message: None, prefetch=None):
     killed left there is removed first."""
     root = Path(cache) / "mft-search"
     private.make_dirs(root)
-    if gone := remove_left(root):
-        log(f"removed what {gone} search(es) left in the cache folder whose process was killed")
     folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
-    lock = _held(folder)
-    search = None
+    lock = search = None
     try:
+        gone, lock = remove_left(root, folder)
+        if gone:
+            log(f"removed what {gone} search(es) left in the cache folder whose process was killed")
         search = Search(volume, folder, log, prefetch)
         yield search
     finally:

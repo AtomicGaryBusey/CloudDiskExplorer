@@ -8,7 +8,9 @@ safe way to be wrong: nothing removed). cdexp has no fork-based workers today; s
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import os
 import sys
 import time
 
@@ -54,6 +56,21 @@ def hold(fh, wait: float) -> bool:
             return False
         time.sleep(0.001)
     return True
+
+
+@contextlib.contextmanager
+def alone(path, wait: float):
+    """Held while the file `path` is locked by this caller, made if it is not there: gives False when another holder kept it for
+    `wait` seconds. For a folder of folders that have a lock each: held while a new one gets its lock, and while others look
+    for those whose lock nobody holds, which could otherwise find a lock file just made and not held yet."""
+    # (O_BINARY: without it, Windows' C runtime takes a last byte of 0x1A off a file opened so)
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600), "r+b", buffering=0) as fh:
+        held = hold(fh, wait)
+        try:
+            yield held
+        finally:
+            if held:
+                release(fh)
 
 
 def release(fh) -> None:

@@ -673,13 +673,8 @@ def _sessions(root: Path):
     """Held while a session's folder gets its lock, and while a sweep looks for folders whose lock nobody holds: a sweep could
     otherwise find a lock file just made and not held yet, and empty a live session's folder. Gives whether it is held."""
     root.mkdir(parents=True, exist_ok=True)
-    with _open_shared(root / SESSIONS_LOCK) as fh:
-        held = proclock.hold(fh, STORE_WAIT)
-        try:
-            yield held
-        finally:
-            if held:
-                proclock.release(fh)
+    with proclock.alone(root / SESSIONS_LOCK, STORE_WAIT) as held:
+        yield held
 
 
 def _forget_at_exit(directory: Path) -> None:
