@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, files, ops
+from cdexp.analyses import casework
 from cdexp.index import Index
 
 SEC = 1_000_000_000
@@ -910,6 +911,57 @@ def test_hash_max_size_leaves_large_files_unread_and_says_so(tmp_path, monkeypat
     status = {r["path"]: (r["change"], r["hash"]) for r in rows}
     assert status["/old/big.iso"] == ("moved", "same")                   # without the cap: read as before
     assert status["/old/copy.bin"] == ("moved", "same")                  # and moved by its contents
+
+
+def test_hash_changed_reads_only_what_already_shows_a_change(tmp_path, monkeypatch):
+    """The MCP server's round r1229: where a whole --hash is refused as too much, a "modified" row rested on size and time."""
+    a = _index(tmp_path / "a", [("/touched.txt", "file", 4, 60, SEC, SEC, 0), ("/edited.txt", "file", 4, 61, SEC, SEC, 0),
+                                ("/forged.txt", "file", 4, 62, SEC, SEC, 0), ("/grown.txt", "file", 4, 63, SEC, SEC, 0),
+                                ("/vm.vhdx", "file", 900, 64, SEC, SEC, 0), ("/was.bin", "file", 7, 65, SEC, SEC, 0),
+                                ("/copy.bin", "file", 8, 66, None, SEC, 0)])
+    b = _index(tmp_path / "b", [("/touched.txt", "file", 4, 60, SEC, 9 * SEC, 0), ("/edited.txt", "file", 4, 61, SEC, 9 * SEC, 0),
+                                ("/forged.txt", "file", 4, 62, SEC, SEC, 0), ("/grown.txt", "file", 5, 63, SEC, 9 * SEC, 0),
+                                ("/vm.vhdx", "file", 900, 64, SEC, 9 * SEC, 0), ("/is.bin", "file", 7, 65, SEC, SEC, 0),
+                                ("/copied.bin", "file", 8, 76, None, SEC, 0)])
+    read = []
+
+    def stream(volume, disk, row, **_):
+        read.append(row["path"])
+        changed = volume.label == "b" and row["path"] in ("/edited.txt", "/forged.txt")
+        return iter([b"new" if changed else b"old"])
+    monkeypatch.setattr(files, "stream", stream)
+    monkeypatch.setattr(casework, "_diff_into_images", lambda *_: [])
+    sides = _session(a, "ext", "a"), _session(b, "ext", "b")
+    _, rows, result = _diff(*sides, hash_changed=True, into_images=True)
+    assert {r["path"]: (r["change"], r["hash"]) for r in rows} == {
+        "/touched.txt": ("modified", "same"), "/edited.txt": ("modified", "differs"),
+        "/grown.txt": ("modified", "not hashed: sizes differ"), "/is.bin": ("moved", "same"),
+        "/vm.vhdx": ("modified", "not hashed: an image, compared inside"),
+        "/copy.bin": ("removed", None), "/copied.bin": ("added", None)}
+    assert sorted(set(read)) == ["/edited.txt", "/is.bin", "/touched.txt", "/was.bin"]
+    assert any(n.startswith("--hash-changed: ") and "was NOT read" in n for n in result.notes)
+    # an image that is not compared inside is read as any file is
+    read.clear()
+    _, rows, _ = _diff(*sides, hash_changed=True)
+    assert {r["path"]: r["hash"] for r in rows}["/vm.vhdx"] == "same" and "/vm.vhdx" in read
+    # the estimate counts what this run reads, not what --hash would
+    read.clear()
+    planned = ops.run_diff(*sides, types.SimpleNamespace(only=None, hash_changed=True, hash_estimate=True))
+    assert planned.summary["files"] == 8 and planned.summary["possible_files"] == 0 and read == []
+    assert any("--hash-changed with no --hash-max-size" in n for n in planned.notes)
+    with pytest.raises(SystemExit, match="give one of them"):
+        _diff(*sides, hash_changed=True, hash=True)
+
+
+def test_the_api_takes_hash_changed():
+    from cdexp.gui import analysis, server
+
+    options = analysis.Analyses._options
+    assert options("diff", {"hash_changed": True}).hash_changed is True and options("diff", {}).hash_changed is False
+    assert "diff-hash-changed" in server.FEATURES
+    for bad in ({"hash_changed": "yes"}, {"hash_changed": 1}, {"hash_changed": True, "hash": True}):
+        with pytest.raises(Exception, match="hash_changed"):
+            options("diff", bad)
 
 
 def test_the_api_takes_hash_max_size():

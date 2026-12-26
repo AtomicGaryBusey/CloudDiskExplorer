@@ -2301,7 +2301,13 @@ class Sweep:
         self.shot(page, "diff-estimate")
         self.record("diff_estimate", "the dialog says what would be read, with a row for each size",
                     "would read" in said and table.locator("tbody tr").count() >= 1, said)
-        dialog.get_by_role("checkbox", name=re.compile(r"\(--hash:")).check()
+        whole, changed = (dialog.get_by_role("checkbox", name=re.compile(rf"\({option}:")) for option in ("--hash", "--hash-changed"))
+        whole.check()
+        changed.check()
+        only_changed = changed.is_checked() and not whole.is_checked()
+        whole.check()
+        self.record("diff_estimate", "comparing all contents and only the changed files' are one choice",
+                    only_changed and whole.is_checked() and not changed.is_checked())
         dialog.get_by_role("textbox", name=re.compile(r"\(--fetch-limit\)")).fill("50")
         page.wait_for_timeout(300)
         self.record("diff_estimate", "an estimate of other options is not left standing",

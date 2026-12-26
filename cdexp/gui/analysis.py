@@ -140,7 +140,7 @@ KINDS = {
     "timeline": (None, {"no_deleted": False, "fractions": False, "clock_corrected": False, "output": None}),
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
-    "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
+    "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "hash_changed": False, "noise": "include",
                     "hash_max_size": None, "hash_estimate": False, "fetch_limit": None, "folder_depth": 3, "into_images": False, "older_first": False,
                     "atime": False, "expect_builds": None, "label_a": None,
                     "label_b": None, "json": False}),
@@ -1033,6 +1033,11 @@ class Analyses:
                     raise ApiError(400, "expect_builds must give the index_build of each side: {\"a\": ..., \"b\": ...}",
                                    "bad_request")
                 opts["expect_builds"] = builds
+            if not isinstance(body.get("hash_changed", False), bool):
+                raise ApiError(400, "hash_changed must be true or false", "bad_request")
+            opts["hash_changed"] = body.get("hash_changed", False)
+            if opts["hash_changed"] and opts["hash"]:
+                raise ApiError(400, "hash reads what hash_changed does, and more: give one of them", "bad_request")
             opts["into_images"] = body.get("into_images") is True
             opts["atime"] = body.get("atime") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True

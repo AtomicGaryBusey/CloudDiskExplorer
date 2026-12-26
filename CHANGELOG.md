@@ -13,6 +13,8 @@
   reader. Close it and open it again.
 - **Security:** `gcp open` gives another disk only to a running reader that shows once more, just before, that it is the one made here. One that
   does not is left alone, with a warning, and a new reader is started. Readers started by earlier versions are refused: close them and open again.
+- **Added:** `diff --hash-changed` (API `hash_changed`, feature `diff-hash-changed`; in the GUI too) compares the contents of only the files whose
+  entries differ already, inside disk images too. It reads far less than `--hash`, and does not find a file whose contents alone changed.
 - **Added:** `fat-orphans` tries the boot sectors of earlier FAT file systems outside the partitions on the directories that do not fit the volume, and
   names the volume (`at:OFFSET:SIZE`) that opens one that fits (`summary.unplaced_boot_sectors`).
 - **Added:** `clock-changes` says what each row rests on (`basis`), so that a step back in a log's records is not counted as a change of its own, and

@@ -390,6 +390,7 @@ export function AnalysisDialog({
   const [diffExclude, setDiffExclude] = useState("");
   const [diffDeleted, setDiffDeleted] = useState(false);
   const [diffHash, setDiffHash] = useState(false);
+  const [diffHashChanged, setDiffHashChanged] = useState(false);
   const [diffHashMiB, setDiffHashMiB] = useState("");
   const [diffFetchMiB, setDiffFetchMiB] = useState("");
   const [diffInto, setDiffInto] = useState(false);
@@ -487,6 +488,7 @@ export function AnalysisDialog({
     setDiffExclude("");
     setDiffDeleted(false);
     setDiffHash(false);
+    setDiffHashChanged(false);
     setDiffInto(false);
     setLabelA("");
     setLabelB("");
@@ -683,7 +685,7 @@ export function AnalysisDialog({
       }
       case "diff": {
         if (!otherDisk || !otherVolume) return "Choose the disk and volume to compare with.";
-        const cap = diffHash ? hashCap() : {};
+        const cap = diffHash || diffHashChanged ? hashCap() : {};
         if (typeof cap === "string") return cap;
         const most = fetchLimit();
         if (typeof most === "string") return most;
@@ -691,7 +693,7 @@ export function AnalysisDialog({
                  ...(rootA.trim() ? { root_a: rootA.trim() } : {}), ...(rootB.trim() ? { root_b: rootB.trim() } : {}),
                  ...(diffUnder.trim() ? { under: diffUnder.trim() } : {}),
                  ...(diffExclude.trim() ? { exclude: diffExclude.split("\n").map((x) => x.trim()).filter(Boolean) } : {}),
-                 ...(diffDeleted ? { deleted: true } : {}), ...(diffHash ? { hash: true } : {}),
+                 ...(diffDeleted ? { deleted: true } : {}), ...(diffHash ? { hash: true } : diffHashChanged ? { hash_changed: true } : {}),
                  ...(diffInto ? { into_images: true } : {}),
                  ...(diffQuiet ? { noise: "exclude" } : {}),
                  ...(labelA.trim() ? { label_a: labelA.trim() } : {}), ...(labelB.trim() ? { label_b: labelB.trim() } : {}) };
@@ -1783,9 +1785,11 @@ export function AnalysisDialog({
                   </div>
                   <Checkbox checked={diffDeleted} onChange={(_, d) => setDiffDeleted(!!d.checked)}
                             label="Include deleted entries: what was deleted in B, and what was made and deleted between them (--deleted)" />
-                  <Checkbox checked={diffHash} onChange={(_, d) => setDiffHash(!!d.checked)}
+                  <Checkbox checked={diffHash} onChange={(_, d) => { setDiffHash(!!d.checked); if (d.checked) setDiffHashChanged(false); }}
                             label="Compare contents where size and times match, and find moved copies by contents (--hash: reads those files)" />
-                  <Field label="Largest file to hash, in MiB (--hash-max-size)" hint="With --hash: larger files are not read. Empty: no limit.">
+                  <Checkbox checked={diffHashChanged} onChange={(_, d) => { setDiffHashChanged(!!d.checked); if (d.checked) setDiffHash(false); }}
+                            label="Compare contents only of files that already show a change, and of moved ones (--hash-changed: reads far less, but does not find a file whose contents alone changed)" />
+                  <Field label="Largest file to hash, in MiB (--hash-max-size)" hint="With either of the two above: larger files are not read. Empty: no limit.">
                     <Input className="mono" value={diffHashMiB} inputMode="numeric" onChange={(_, d) => setDiffHashMiB(d.value)} />
                   </Field>
                   <DiffEstimate disk={request.disk} volume={request.volume} options={estimateOptions()} />

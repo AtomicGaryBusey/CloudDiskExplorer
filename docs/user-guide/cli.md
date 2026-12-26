@@ -7864,7 +7864,7 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES]
+           [--deleted] [--hash | --hash-changed] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES]
            [--hash-estimate] [--fetch-limit BYTES] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--format txt|csv|json] [-o FILE] DISK_A DISK_B
 ```
@@ -7923,7 +7923,7 @@ the inner disks for certain (an inner disk shows a moment no later than its imag
 
 `--hash` reads whole files on both sides, and with `--into-images` inside each changed image too: hours, or money, for
 large files on a cloud disk. `--hash-estimate` (API `hash_estimate`) says how much before it is run. Give it the options
-the run will have (`--into-images`, `--deleted`, `--under`, `--exclude`, ...); `--hash` itself is not needed. It reads no
+the run will have (`--hash-changed`, `--into-images`, `--deleted`, `--under`, `--exclude`, ...); `--hash` itself is not needed. It reads no
 file's contents. It opens and indexes the images inside as the run would, reading their file systems' tables, and the run
 then uses the same indexes.
 
@@ -7978,7 +7978,8 @@ counts the entries (`not_compared` and `unread_directories` in the JSON summary)
 | `--exclude PATTERN` | Leave out entries whose whole path matches (`*` and `?`, ignoring case), as [`find --exclude`](#find); repeatable. `--exclude '*/AppData/*'` leaves out every profile's AppData |
 | `--deleted` | Include deleted entries (see below) |
 | `--hash` | Compare contents (SHA-256) where kind, size and times agree, and find moved copies by contents. Reads those files on both sides |
-| `--hash-max-size BYTES` | With `--hash`, read no file larger than this: its `hash` column says `not hashed: larger than BYTES bytes (--hash-max-size)`, and no move is matched by its contents |
+| `--hash-changed` | Compare contents only of the files whose entries differ already (time, record or streams, with the same size) and of moved ones, inside images too with `--into-images`. Far less to read than `--hash`, but a file whose contents alone changed is not found, and no move is matched by contents. A changed image that is compared inside is not itself read |
+| `--hash-max-size BYTES` | With `--hash` or `--hash-changed`, read no file larger than this: its `hash` column says `not hashed: larger than BYTES bytes (--hash-max-size)`, and no move is matched by its contents |
 | `--hash-estimate` | Read no file's contents and compare nothing: print what `--hash` would read under each maximum size (see [below](#what-a-hashed-diff-would-read)) |
 | `--fetch-limit BYTES` | Stop, with an error, before the remote sources are asked for more than this many bytes (see [below](#what-a-hashed-diff-would-read)). `0`: read only what the cache holds. Without it there is no limit |
 | `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |

@@ -8390,10 +8390,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--hash", action="store_true",
                    help="compare contents (SHA-256) where size and times are the same, and match moves by contents "
                         "(reads those files on both sides)")
+    p.add_argument("--hash-changed", action="store_true",
+                   help="compare contents (SHA-256) only of the files whose entries differ already (their time, record or "
+                        "streams, with the same size) and of moved ones, inside images too with --into-images: far less to "
+                        "read than --hash, but a file whose contents alone changed is not found")
     p.add_argument("--hash-max-size", type=int, metavar="BYTES",
-                   help="with --hash, do not read files larger than this; their hash column says so")
+                   help="with --hash or --hash-changed, do not read files larger than this; their hash column says so")
     p.add_argument("--hash-estimate", action="store_true",
-                   help="read no file's contents and compare nothing: print how many files and bytes --hash would read "
+                   help="read no file's contents and compare nothing: print how many files and bytes --hash (or --hash-changed, if given) would read "
                         "under each maximum size, on each side and (with --into-images) inside each image, and for a "
                         "remote source how many bytes would be fetched")
     p.add_argument("--fetch-limit", type=int, metavar="BYTES",

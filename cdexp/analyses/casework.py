@@ -186,7 +186,7 @@ def _estimate(plan, labels, opts, if_changed, inside: dict, unread, not_compared
                      "fetch_pages_kept": not plan.not_kept if plan.remote else None})
     _table_csv(result)
     note = result.notes.append
-    note(f"an estimate, no file's contents read: --hash with "
+    note(f"an estimate, no file's contents read: {'--hash-changed' if getattr(opts, 'hash_changed', False) else '--hash'} with "
          + ("no --hash-max-size" if plan.cap is None else f"--hash-max-size {plan.cap}")
          + f" would read {files} files, {size} bytes ({cli._size(size)}), both sides together"
          + (f", and at most {whole['possible_files']} more, {whole['possible_bytes']} bytes "
@@ -309,7 +309,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         nested_plan = getattr(opts, "_plan", None) is not None
         place = plan.place(where)
     if_changed = Capped(MAX_ESTIMATE_NAMED)     # images only their contents can tell apart, named by --hash-estimate
-    hashing = bool(getattr(opts, "hash", False)) or plan is not None
+    # --hash-changed: only the pairs whose entries differ already are read (the MCP server's round r1229: where --hash reads
+    # too much, a "modified" file inside an image rested on its size and time)
+    only_changed = bool(getattr(opts, "hash_changed", False))
+    if only_changed and getattr(opts, "hash", False):
+        raise SystemExit("--hash reads what --hash-changed does, and more: give one of them")
+    hashing = bool(getattr(opts, "hash", False)) or only_changed or plan is not None
     # --hash-max-size: files larger than this are not read for --hash (the MCP server's round r1205, item 1: a hashed
     # diff of two large images spent its time on a few big files); each says so in its hash column
     hash_cap = getattr(opts, "hash_max_size", None)
@@ -612,16 +617,19 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                     what.append(f"record {before['ref']} -> {after['ref']}")
                 if streams(before) != streams(after):
                     what.append("streams changed")
-                if hashing and before["kind"] == after["kind"] == "file" and before["size"] != after["size"]:
+                to_hash = hashing and before["kind"] == after["kind"] == "file" and (bool(what) or not only_changed)
+                if to_hash and before["size"] != after["size"]:
                     hashed[id(after)] = "not hashed: sizes differ"
-                elif hashing and before["kind"] == after["kind"] == "file" and too_big(after):
+                elif to_hash and only_changed and into_images and after["name"].lower().endswith(INNER_IMAGES):
+                    hashed[id(after)] = "not hashed: an image, compared inside"
+                elif to_hash and too_big(after):
                     hashed[id(after)] = over_cap
-                elif plan is not None and before["kind"] == after["kind"] == "file":
+                elif to_hash and plan is not None:
                     place.add(a, before, 0, after["size"])
                     place.add(b, after, 1, after["size"])
                     if not what and after["name"].lower().endswith(INNER_IMAGES):
                         if_changed.add(after["path"])
-                elif hashing and before["kind"] == after["kind"] == "file":
+                elif to_hash:
                     # The same size and times can hide new contents (a forged timestamp): compare them.
                     first, second = digest(a, before), digest(b, after)
                     if first is None or second is None:
@@ -709,7 +717,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                                " (no created time on both sides to check it by)" if found else "")
         if not found and row["btime"] is not None and alike[row["size"], row["btime"]] == 1:
             found, how = [c for c in candidates if c[1]["btime"] == row["btime"]], "same created time and size"
-        if not found and hashing and candidates and len(candidates) <= 16 and not too_big(row):
+        if not found and hashing and not only_changed and candidates and len(candidates) <= 16 and not too_big(row):
             if plan is not None:
                 by_contents.add(row["size"])
                 continue
@@ -1020,9 +1028,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     if hashing:
         tally = collections.Counter(r["hash"] for r in rows if r.get("hash"))
         result.summary["hash"] = dict(tally)
-        result.notes.append("--hash: " + (", ".join(f"{n} {what}" for what, n in sorted(tally.items())) or
-                                          "no file pair of the same size changed in another way")
-                            + "; a file with the same size and times is hashed too, and listed only if it differs")
+        result.notes.append(("--hash-changed: " if only_changed else "--hash: ") + (
+            ", ".join(f"{n} {what}" for what, n in sorted(tally.items())) or
+            "no file pair of the same size changed in another way") + (
+            "; a file with the same size, times and record on both sides was NOT read, so one whose contents alone changed is not "
+            "listed, and no move is matched by contents (--hash does both)" if only_changed else
+            "; a file with the same size and times is hashed too, and listed only if it differs"))
     shown = [f"{counts[c]} {c}" for c in ("added", "removed", "modified")] + \
         [f"{counts[c]} {c}" for c in ("moved", "deleted") if counts[c] or (c == "deleted" and with_deleted)]
     result.notes.append(", ".join(shown))
