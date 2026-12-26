@@ -76,8 +76,9 @@
 - **Security:** the number kept of a snapshot, disk, reader VM or firewall rule was that of what had its name after it was made, so another
   put there in those seconds was taken for ours, and could be deleted. It is taken from Google's record of the operation that made it. With
   no such record, or two, nothing is kept and cdexp does not delete it: a warning gives the command.
-- **Security:** `gcp open` reads nothing until Google says that the disk the reader has is the one made here, from the snapshot asked
-  for. It was attached by its name only.
+- **Security:** `gcp open` reads nothing until Google says that the reader and its disk are the ones made here, that the disk is from
+  the snapshot asked for, read-only, and that no other VM has or had it. A new snapshot must be of the disk asked for. All were known by
+  their names only.
 - **Changed:** the reader's disk is made by a call of its own, before the VM. The account must be allowed to list Compute Engine operations.
   Tested with a stand-in for Google Cloud only.
 

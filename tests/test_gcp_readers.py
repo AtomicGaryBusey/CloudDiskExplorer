@@ -31,6 +31,9 @@ def listed(kind):
 def save(kind, item):
     (root / kind / (item["name"] + ".json")).write_text(json.dumps(item))
 
+def attached(vm, disk, device):
+    return {"deviceName": device, "mode": "READ_ONLY", "source": f"https://x/zones/{vm['zone']}/disks/{disk}"}
+
 def option(args, name, default=""):
     return args[args.index(name) + 1] if name in args else default
 
@@ -74,6 +77,7 @@ def gcloud(*args, project=None, json_out=True):
         if kind == "instances":
             disk = json.loads((root / "disks" / (option(args, "--disk").split(",")[0].split("=")[1] + ".json")).read_text())
             save("disks", {**disk, "users": [f"https://x/zones/{item['zone']}/instances/{name}"]})
+            save("instances", {**item, "disks": [attached(item, disk["name"], "evidence")]})
         return [item]
     if not path.exists():
         raise gcp.GcpError(f"{name} was not found")
@@ -87,6 +91,9 @@ def gcloud(*args, project=None, json_out=True):
     elif verb in ("attach-disk", "detach-disk"):
         disk = json.loads((root / "disks" / (option(args, "--disk") + ".json")).read_text())
         save("disks", {**disk, "users": [f"https://x/zones/{item['zone']}/instances/{name}"] if verb == "attach-disk" else []})
+        disks = [d for d in item["disks"] if not d["source"].endswith("/" + disk["name"])]
+        save("instances", {**item, "disks": disks + ([attached(item, disk["name"], option(args, "--device-name"))]
+                                                     if verb == "attach-disk" else [])})
     else:
         raise AssertionError(args)
 

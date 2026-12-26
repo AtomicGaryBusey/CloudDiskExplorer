@@ -32,6 +32,12 @@ class Cloud:
                                                    f"{'firewalls' if kind == 'firewall-rules' else kind}/{name}"})
         return thing
 
+    def attach(self, vm, disk, device, mode="READ_ONLY"):
+        disk["users"] = [f"https://compute.example/zones/{ZONE}/instances/{vm}"]
+        machine, = [t for t in self.things if (t["kind"], t["name"]) == ("instances", vm)]
+        machine.setdefault("disks", []).append(
+            {"deviceName": device, "mode": mode, "source": f"https://compute.example/zones/{ZONE}/disks/{disk['name']}"})
+
     def __call__(self, *args, project=None, json_out=True):
         kind, verb, rest = args[1], args[2], list(args[3:])
 
@@ -64,7 +70,7 @@ class Cloud:
             if option("--disk"):
                 name = option("--disk").split(",")[0].split("=")[1]
                 disk, = [t for t in self.things if (t["kind"], t["name"]) == ("disks", name)]
-                disk["users"] = [f"https://compute.example/zones/{option('--zone')}/instances/{rest[0]}"]
+                self.attach(rest[0], disk, "evidence")
             if self.fail == verb:
                 raise gcp.GcpError("no answer")
             self.after(kind, rest[0])
@@ -77,7 +83,10 @@ class Cloud:
                 t["users"] = [u for u in t.get("users") or [] if not u.endswith("/" + gone["name"])]
         elif verb in ("attach-disk", "detach-disk"):
             disk, = [t for t in self.things if (t["kind"], t["name"]) == ("disks", option("--disk"))]
-            disk["users"] = [f"https://compute.example/zones/{ZONE}/instances/{rest[0]}"] if verb == "attach-disk" else []
+            if verb == "attach-disk":
+                self.attach(rest[0], disk, option("--device-name"), "READ_ONLY" if option("--mode") == "ro" else "READ_WRITE")
+            else:
+                disk.update(users=[], lastDetachTimestamp="2026-12-25T17:00:00Z")
         elif verb != "add-labels":
             raise AssertionError(args)
         return None
@@ -241,7 +250,7 @@ def test_one_put_in_its_place_before_gcloud_looked_is_not_taken_for_ours(cloud, 
             made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
             gcp.stop_reader(made["vm"], made["disk"], ZONE, PROJECT)
         except gcp.GcpError as exc:
-            assert ("is not shown to be the copy" if kind == "disks" else "refusing to delete") in str(exc)
+            assert ("refusing to delete" if kind == "firewall-rules" else "is not shown to be the copy") in str(exc)
         gcp.delete_leftovers(PROJECT)
     assert others[0] in cloud.things and others[0]["id"] not in cloud.deleted
     assert any("2 operations made one of this name" in s for s in said)
@@ -293,7 +302,8 @@ def test_a_reader_that_is_not_made_leaves_no_disk(cloud):
 
 def _open(cloud, way, said):
     if way == "attached":
-        cloud.add("instances", "vm", ZONE)
+        vm = cloud.add("instances", "vm", ZONE)
+        gcpmade.made("instances", "vm", PROJECT, ZONE, vm["id"])
         return gcp.attach_to_reader("vm", "snap", ZONE, PROJECT, "evidence-2", said.append)
     return gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)["disk"]
 
@@ -327,14 +337,48 @@ def test_a_reader_with_the_disk_made_here_is_opened(cloud, way):
     assert next(t for t in cloud.things if t["name"] == name)["users"]
 
 
+def _other_vm(cloud, vm, disk):
+    cloud.things.remove(vm)
+    cloud.add("instances", vm["name"], ZONE, disks=vm["disks"])
+
+
 @pytest.mark.parametrize("way", ["new", "attached"])
-def test_a_disk_that_google_does_not_say_the_reader_uses_is_not_read(cloud, monkeypatch, way):
-    def elsewhere(*args, **more):
+@pytest.mark.parametrize("change, why", [
+    (lambda cloud, vm, disk: disk.update(users=[f"https://x/zones/{ZONE}/instances/another"]), "does not say that .* uses it"),
+    (lambda cloud, vm, disk: disk["users"].append(f"https://x/zones/{ZONE}/instances/another"), "and nothing else"),
+    (lambda cloud, vm, disk: disk.update(lastDetachTimestamp="2026-12-25T01:00:00Z"), "could have written to it"),
+    (_other_vm, "of the reader itself, .*(another now has its name|did not see it made)"),
+    (lambda cloud, vm, disk: vm["disks"][-1].update(mode="READ_WRITE"), "has it read-only as evidence"),
+    (lambda cloud, vm, disk: vm["disks"][-1].update(deviceName="else"), "has it read-only as evidence"),
+    (lambda cloud, vm, disk: vm["disks"][-1].update(source=f"https://x/zones/{ZONE}/disks/else"), "has it read-only as"),
+], ids=["another-vm", "two-vms", "was-attached", "vm-replaced", "writable", "another-device", "another-source"])
+def test_a_reader_that_google_does_not_show_to_be_as_made_is_not_read(cloud, monkeypatch, way, change, why):
+    def then(*args, **more):
         answer = cloud(*args, **more)
         if args[1:3] in (("instances", "create"), ("instances", "attach-disk")):
-            next(t for t in cloud.things if t["kind"] == "disks")["users"] = [
-                f"https://compute.example/zones/{ZONE}/instances/another"]
+            change(cloud, *(next(t for t in cloud.things if t["kind"] == kind) for kind in ("instances", "disks")))
         return answer
-    monkeypatch.setattr(gcp, "gcloud", elsewhere)
-    with pytest.raises(gcp.GcpError, match="does not say that .* uses it"):
+    monkeypatch.setattr(gcp, "gcloud", then)
+    with pytest.raises(gcp.GcpError, match=why):
         _open(cloud, way, [])
+
+
+@pytest.mark.parametrize("change, why", [
+    ({}, None), ({"sourceDiskId": "6"}, "of the disk web-1 that was asked for"), ({"sourceDiskId": None}, "of the disk web-1"),
+    ({"id": "9"}, "another now has its name"),
+], ids=["ours", "of-another-disk", "not-said", "replaced"])
+@pytest.mark.parametrize("receipt", [True, False])
+def test_a_snapshot_made_here_is_opened_only_when_it_is_of_the_disk_asked_for(cloud, change, why, receipt):
+    """Its number was asked for by its name, and everything after was compared with that."""
+    snapshot = cloud.add("snapshots", "cdexp-1", sourceDiskId="5")
+    gcpmade.asked("snapshots", "cdexp-1", PROJECT)
+    if receipt:
+        gcpmade.made("snapshots", "cdexp-1", PROJECT, None, snapshot["id"])
+    snapshot.update(change)
+    if why is None or (not receipt and "id" in change):
+        assert gcp.number_of_new_snapshot("cdexp-1", "web-1", "5", PROJECT) == snapshot["id"]
+        with pytest.raises(gcp.GcpError, match="not shown to be the one made here"):
+            gcp.number_of_new_snapshot("cdexp-1", "web-1", None, PROJECT)
+    else:
+        with pytest.raises(gcp.GcpError, match=why):
+            gcp.number_of_new_snapshot("cdexp-1", "web-1", "5", PROJECT)

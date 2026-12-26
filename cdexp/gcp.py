@@ -157,7 +157,7 @@ def resources(project: str) -> list[dict]:
     found = []
     for d in gcloud("compute", "disks", "list", project=project) or []:
         labels = d.get("labels", {})
-        found.append({"kind": "disk", "name": d["name"], "zone": _short(d.get("zone")),
+        found.append({"kind": "disk", "name": d["name"], "id": d.get("id"), "zone": _short(d.get("zone")),
                       "region": _short(d.get("region")), "sizeGb": int(d.get("sizeGb", 0)),
                       "state": d.get("status"), "instance": _short((d.get("users") or [None])[0]),
                       "source": _short(d.get("sourceSnapshot") or d.get("sourceImage")),
@@ -347,16 +347,27 @@ def _reader_disk(disk: str, snapshot: str, zone: str, project: str, log) -> None
     _keep_number("disks", disk, project, zone, log)
 
 
-def _check_attached(vm: str, disk: str, wanted: str, zone: str, project: str) -> None:
-    """GcpError unless the disk that the reader has is the one made here, from the snapshot with the number `wanted`.
-    gcloud attaches it by its name, which another can have by then (commit security review, 2026-12-25). Asked once it
+def _check_attached(vm: str, disk: str, device: str, wanted: str, zone: str, project: str) -> None:
+    """GcpError unless the reader is the one made here and has, read-only and as `device`, the disk made here from the
+    snapshot with the number `wanted`, which nothing else has or had: a VM that had it could have written to it.
+    gcloud attaches it by its name, which another can have by then (commit security reviews, 2026-12-25). Asked once it
     is attached: Google deletes no disk that a VM uses."""
     found = _there("disks", disk, project, zone)
     why = "it is not there" if found is None else _why_not_ours("disks", disk, project, zone, found)
-    if why is None and not any(str(u).endswith(f"/zones/{zone}/instances/{vm}") for u in found.get("users") or []):
-        why = f"Google does not say that {vm} uses it"
+    users = [] if found is None else found.get("users") or []
+    if why is None and not (len(users) == 1 and str(users[0]).endswith(f"/zones/{zone}/instances/{vm}")):
+        why = f"Google does not say that {vm} uses it, and nothing else"
+    if why is None and found.get("lastDetachTimestamp"):
+        why = f"it was detached from a VM before ({found['lastDetachTimestamp']}), which could have written to it"
     if why is None and str(found.get("sourceSnapshotId")) != wanted:
         why = "Google does not say that it was made from this snapshot"
+    if why is None:
+        reader = _there("instances", vm, project, zone)
+        why = "the reader is not there" if reader is None else _why_not_ours("instances", vm, project, zone, reader)
+        why = f"of the reader itself, {why}" if why else None
+        if why is None and [d.get("mode") for d in reader.get("disks") or [] if d.get("deviceName") == device
+                            and str(d.get("source")).endswith(f"/zones/{zone}/disks/{disk}")] != ["READ_ONLY"]:
+            why = f"Google does not say that {vm} has it read-only as {device}"
     if why:
         raise GcpError(f"disk {disk} of reader {vm} is not shown to be the copy made of the snapshot: {why}. Nothing was "
                        f"read from it")
@@ -367,6 +378,23 @@ def _number_of_snapshot(snapshot: str, project: str) -> str:
     if number is None:
         raise GcpError(f"Google does not give the number of snapshot {snapshot}; nothing was made")
     return number
+
+
+def number_of_new_snapshot(name: str, disk: str, disk_number: str | None, project: str) -> str:
+    """The number of a snapshot just made here of the disk with the number `disk_number`; GcpError unless Google says
+    that the one with its name now is of that very disk, and it is not another than the one made here. With no
+    receipt it can still be one that somebody else made in its place, but then of the same disk, moments later."""
+    found = describe("snapshots", name, project)
+    why = _why_not_ours("snapshots", name, project, None, found)
+    if why == gcpmade.NOT_SEEN:         # there is no receipt, which was said when it was made
+        why = None
+    if why is None and (not disk_number or str(found.get("sourceDiskId")) != disk_number):
+        why = f"Google does not say that it is of the disk {disk} that was asked for"
+    if why is None and not found.get("id"):
+        why = "Google does not give its number"
+    if why:
+        raise GcpError(f"snapshot {name} is not shown to be the one made here: {why}. Nothing was read from it")
+    return str(found["id"])
 
 
 def _drop_disk(disk: str, zone: str, project: str, log) -> None:
@@ -444,7 +472,7 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
         remove_tree(meta)
     _keep_number("instances", vm, project, zone, log)
     try:
-        _check_attached(vm, disk, number, zone, project)
+        _check_attached(vm, disk, "evidence", number, zone, project)
     except GcpError:
         for kind, name in (("instances", vm), ("disks", disk)):
             try:
@@ -476,7 +504,7 @@ def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: st
         _drop_disk(disk, zone, project, log)
         raise
     try:
-        _check_attached(vm, disk, number, zone, project)
+        _check_attached(vm, disk, device, number, zone, project)
     except GcpError:
         try:
             _detach(vm, disk, zone, project)

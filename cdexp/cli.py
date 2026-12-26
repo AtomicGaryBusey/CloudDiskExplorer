@@ -7627,7 +7627,7 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
         created = True
         zone = zone or target["zone"]
         source_disk, instance = target["name"], target["instance"]
-        snap_id = gcp.snapshot_id(snapshot_name, project)
+        snap_id = gcp.number_of_new_snapshot(snapshot_name, target["name"], target.get("id"), project)
     else:
         if target["state"] != "READY":
             raise SystemExit(f"snapshot {target['name']} is {target['state']}, not READY")

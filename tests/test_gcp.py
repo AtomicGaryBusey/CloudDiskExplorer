@@ -110,7 +110,7 @@ def fake_cloud(env, image, monkeypatch):
     monkeypatch.setattr(gcp, "attach_to_reader", attach_to_reader)
     monkeypatch.setattr(gcp, "release_disk", lambda vm, disk, zone, project, log: released.append(disk))
     monkeypatch.setattr(gcp, "reader_running", lambda vm, zone, project: vm in servers)
-    monkeypatch.setattr(gcp, "snapshot_id", lambda snapshot, project: "4242")
+    monkeypatch.setattr(gcp, "number_of_new_snapshot", lambda name, disk, number, project: "4242")
     fake_cloud_extra.update(started=started, attached=attached, released=released)
     monkeypatch.setattr(gcp, "delete_snapshot", lambda snapshot, project: deleted.append(snapshot))
     yield made, stopped, deleted
