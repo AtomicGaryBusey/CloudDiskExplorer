@@ -6775,7 +6775,7 @@ Where there are such directories, the boot sectors of earlier FAT file systems o
 its `.` entry names. Its rows then name the volume (`at:OFFSET:SIZE`) that opens the earlier file system, with the
 folder's files; `fat-orphans` itself still reads nothing by it. `summary.unplaced_boot_sectors` lists each boot sector tried
 (`offset`, `fs`, `volume`, `cluster_size`, `data_start` as a byte of this volume, and `directories`, how many fit it), those that fit
-first, and a note says it, also where none was found, none fits, or some of that space could not be read. At most 64 that fit and 32
+first, and a note says it, also where none was found, none fits, or some of that space could not be read. The 64 that fit the most and 32
 that do not are listed; `summary.unplaced_boot_sectors_more` counts the rest (`fitting`, `others`), each of them tried too. Both are `null` where they were not looked for: more than 2 GiB
 written outside the partitions, or a volume that is not one run of the disk; the note says which.
 

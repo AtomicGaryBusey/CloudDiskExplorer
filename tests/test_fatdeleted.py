@@ -8,6 +8,7 @@ with no parent when Windows reused its parent's cluster."""
 import json
 import re
 import struct
+import types
 import tarfile
 from pathlib import Path
 
@@ -881,6 +882,23 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
     assert [(t["offset"], t["directories"]) for t in tried] == [(boot_at, 2), (2 * 512, 0), (3 * 512, 0)]
     assert "3 more boot sector(s) that place none (each tried) are counted, not named" in notes
     assert "the FAT16 one at byte 1024 of the disk places none of the 3 listed (tried, and does not fit)" in notes
+    # a copy with one field changed does not stand for the whole one, and of more that fit than are kept, those that place the
+    # most are (the commit security review of 67e41593)
+    places = [(at, (at - data) // 1024 + 2) for at in fitting]
+    short = bytearray(boot)                                     # as many clusters as reach the first directory only
+    struct.pack_into("<I", short, 32, layout["data"] // 512 + 2 * (places[0][1] - 1))
+    held = bytearray(size)
+    held[boot_at:boot_at + 512], held[boot_at + 512:boot_at + 1024] = short, boot
+    disk = types.SimpleNamespace(size=size, allocated=None)
+    with monkeypatch.context() as patched:
+        patched.setattr(diskcheck, "_partitions", lambda _: [(boot_at + 1024, size, "0")])
+        patched.setattr(diskcheck, "_read", lambda _, start, end: bytes(held[start:end]))
+        patched.setattr(diskcheck.Boots, "_main", lambda *_: boot_at)               # both say they are of the one file system
+        got = diskcheck.earlier_fats(disk, places, 1 << 30)
+        assert [f["directories"] for f in got["fitting"]] == [2, 1] and got["fitting_more"] == 0
+        patched.setattr(diskcheck, "MAX_FITTING", 1)
+        got = diskcheck.earlier_fats(disk, places, 1 << 30)
+        assert [f["directories"] for f in got["fitting"]] == [2] and got["fitting_more"] == 1
     # what was not looked for is not said to be absent, and what could not be read there is said
     monkeypatch.setattr(recovery, "MAX_OUTSIDE", 0)
     rows, tried, notes = run()

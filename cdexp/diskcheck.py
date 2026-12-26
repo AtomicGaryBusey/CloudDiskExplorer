@@ -33,6 +33,7 @@ is listed with its offset and size, and all of them can be exported, not only th
 from __future__ import annotations
 
 import bisect
+import heapq
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -260,8 +261,9 @@ def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
     none, as `survey` names file systems, with `directories`; `unread`: bytes that could not be read; `too_much`: the bytes
     to read, where they are more than `most` (nothing is then read). One pass, with a set of look-ups for each boot sector:
     however many there are, of whatever kind, they neither slow it nor hide one that fits (the commit security review of
-    42e72ada)."""
-    found = {"fitting": bounded.Capped(MAX_FITTING), "others": bounded.Capped(MAX_TRIED), "unread": 0, "too_much": None}
+    42e72ada). Two copies are one only where all that is read of them is the same: a changed one does not hide the other."""
+    found = {"fitting": [], "fitting_more": 0, "others": bounded.Capped(MAX_TRIED), "unread": 0, "too_much": None}
+    best: list = []         # a heap of those that place some: the ones that place the most are kept, whatever their order
     partitions = _partitions(disk)
     outside, (allocated, _) = _outside(disk.size, partitions), _allocation(disk)
     ranges = outside if allocated is None else _written(disk, outside, allocated)
@@ -269,7 +271,7 @@ def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
     if size > most:
         found["too_much"] = size
         return found
-    listed, place = {start for start, _, _ in partitions}, Boots(partitions)._main
+    listed, place, order = {start for start, _, _ in partitions}, Boots(partitions)._main, 0
     starts: dict = {}       # cluster size -> {where a data area would start: the clusters named there, in order}
     kept = set()
     for start, end in ranges:
@@ -285,8 +287,9 @@ def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
                     continue
                 main, layout = place(position + i, info), info["layout"]
                 cluster, first = layout["cluster_size"], main + layout["data"]
-                if main in listed or (main, first, cluster) in kept:
-                    continue                    # a listed volume's own copy, or the copy of one named already
+                key = main, first, cluster, layout["clusters"], info["size"], info["fs"]
+                if key in kept:
+                    continue
                 if cluster not in starts:       # (at most one for each power of two that a cluster can be)
                     by_start: dict = {}
                     for at, named in places:
@@ -294,10 +297,21 @@ def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
                             by_start.setdefault(at - (named - 2) * cluster, []).append(named)
                     starts[cluster] = {at: sorted(named) for at, named in by_start.items()}
                 directories = bisect.bisect_left(starts[cluster].get(first, ()), layout["clusters"] + 2)
-                if found["fitting" if directories else "others"].add(
-                        {"offset": main, "size": info["size"], "fs": info["fs"], "volume": f"at:{main}:{info['size']}",
-                         "layout": layout, "directories": directories}):
-                    kept.add((main, first, cluster))
+                if not directories and main in listed:
+                    continue                    # a listed volume's own copy
+                named = {"offset": main, "size": info["size"], "fs": info["fs"], "volume": f"at:{main}:{info['size']}",
+                         "layout": layout, "directories": directories}
+                if not directories:
+                    if found["others"].add(named):
+                        kept.add(key)
+                    continue
+                order += 1
+                kept.add(key)
+                heapq.heappush(best, (directories, -order, key, named))
+                if len(best) > MAX_FITTING:
+                    kept.discard(heapq.heappop(best)[2])
+                    found["fitting_more"] += 1
+    found["fitting"] = [named for _, _, _, named in sorted(best, key=lambda b: (-b[0], -b[1]))]
     return found
 
 

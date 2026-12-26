@@ -140,7 +140,10 @@ def run_fat_orphans(session, opts, log) -> Result:
         if stats.get("unplaced"):
             earlier["found"], earlier["why_not"] = _earlier_fats(
                 session, [(fatdeleted.cluster_offset(fs, c), named) for c, named, _ in stats["unplaced"]], log)
-        fitting = list(earlier["found"]["fitting"]) if earlier.get("found") else []
+        fitting = earlier["found"]["fitting"] if earlier.get("found") else []
+        if earlier.get("found") and earlier["found"]["fitting_more"]:
+            no_read += (f" ({earlier['found']['fitting_more']} more boot sectors that place some of these directories were found than "
+                        f"are kept: one of them may place this one)")
         for cluster, named, parent in stats.get("unplaced") or ():
             start = fatdeleted.cluster_offset(fs, cluster)
             here = f"/(unplaced directory at byte {start}: name lost)"
@@ -162,7 +165,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                    "contents": f"does not fit this volume's geometry: its \".\" entry names cluster {named}, and it lies at "
                                f"this volume's cluster {cluster}; {len(entries)} entr"
                                f"{'y' if len(entries) == 1 else 'ies'} listed from it, none of whose contents "
-                               + (f"are read here; {there}" if fit else "can be placed"),
+                               + (f"are read here; {there}" if fit else "can be placed" if not (earlier.get("found") or {}).get("fitting_more")
+                                  else "is placed: more boot sectors that place some of these directories were found than are kept"),
                    "name_from": "unrecoverable: no parent of it can be told; times from its own \".\" entry",
                    "created": cli._time_local(_time(dot, "ctime")), "modified": cli._time_local(_time(dot, "mtime")),
                    "accessed": cli._time_local(_time(dot, "atime")), "entry_offset": start}
@@ -336,7 +340,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                   "a cluster of this volume is not found")
             tried, why_not = earlier.get("found"), earlier.get("why_not")
             boots = [*tried["fitting"], *tried["others"]] if tried else []
-            uncounted = (tried["fitting"].dropped, tried["others"].dropped) if tried else (0, 0)
+            uncounted = (tried["fitting_more"], tried["others"].dropped) if tried else (0, 0)
             result.summary["unplaced_boot_sectors"] = None if tried is None else [
                 {"offset": f["offset"], "fs": f["fs"], "volume": f["volume"], "cluster_size": f["layout"]["cluster_size"],
                  "data_start": f["offset"] + f["layout"]["data"] - session.volume.offset, "directories": f["directories"]}
