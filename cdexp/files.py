@@ -1497,7 +1497,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                 if len(head) < keep:
                     head += data[:keep - len(head)]
         if pending:
-            out.truncate()      # a file that ends in zeros: set its size, since nothing was written there
+            sparse.set_size(out, out.tell())        # a file that ends in zeros: set its size, since nothing was written there
             sparse.punch_hole(out, out.tell() - pending, pending)       # which APFS fills too
             pending = 0
         return bytes(head)

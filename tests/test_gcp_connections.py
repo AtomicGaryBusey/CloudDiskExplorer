@@ -4,6 +4,7 @@ them, it lets wait."""
 import http.client
 import socket
 import ssl
+import sys
 import threading
 import time
 
@@ -105,6 +106,7 @@ def test_refused_requests_buy_no_time(reader, monkeypatch):
     conn.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows wakes no read when another thread shuts its socket down (the reader runs on Linux)")
 def test_the_client_gets_in_past_any_number_that_wait(reader, monkeypatch):
     """300 connections that said nothing held 302 threads (the Daybreak review, 2026-12-25)."""
     monkeypatch.setattr(gcp_reader, "UNPROVEN", 8)

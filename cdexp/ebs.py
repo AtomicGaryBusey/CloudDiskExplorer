@@ -221,8 +221,7 @@ class EbsSnapshotDisk(RemoteDisk):
             with self.stats.lock:
                 self.stats.requests += 1
                 self.stats.bytes += len(data)
-            if self.store:
-                self.store.put_run(index, data)
+            self._keep(index, data)
             self._remember(index, data)
             self._answered = index
 

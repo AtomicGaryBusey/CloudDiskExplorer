@@ -5,6 +5,14 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Remote disks past 16 TiB, and holes on Windows (2026-12-25)
+
+- **Fixed:** with the cache on ext4 or NTFS, a read past 16 TiB of a remote disk failed, because the cache's own file cannot be that long. It is read now, and
+  asked for again each time. The same for a cache whose disk is full. The audit log says so (`pages not kept`).
+- **Fixed:** on Windows, a page of zeros far into a remote disk, or a file exported with zeros at its end, was written out as real zeros: 2 GiB on the
+  disk for one page at 2 GiB. It is a hole now.
+- **Fixed:** a cache disk that became full in the middle of a page could leave it half written and counted as whole, its rest read as zeros.
+
 ### A Google Cloud reader answers the computer that made it (2026-12-25)
 
 - **Security:** whoever could read a reader VM's metadata in the project had what it takes to read the disk that it served. A reader now requires a

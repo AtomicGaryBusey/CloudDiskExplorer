@@ -32,6 +32,22 @@ def mark_sparse(f) -> bool:
         return False
 
 
+# Python's truncate lengthens a file there with the C runtime's _chsize_s, which writes the zeros out, also in a file marked
+# sparse: one page of zeros kept 2 GiB into a remote disk took 2 GiB (found by the Windows ARM64 engineer, 2026-12-25)
+WRITES_ZEROS = sys.platform == "win32"
+
+
+def set_size(f, size: int) -> None:
+    """Make `f` `size` bytes long, its position left where it was. What it grows by is a hole, in a file that can have one."""
+    at = f.tell()
+    if WRITES_ZEROS and f.seek(0, 2) < size:
+        f.seek(size - 1)
+        f.write(b"\0")
+    else:
+        f.truncate(size)
+    f.seek(at)
+
+
 # Windows opened the page cache's file as text until 2026-12-22, and so took a last byte of 0x1A (Ctrl-Z) off it at
 # each open: a page written after it left zeros there (found by the Windows x64 engineer). blob.PageStore reads such
 # pages of an older cache again.

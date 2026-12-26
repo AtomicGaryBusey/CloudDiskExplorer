@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import errno
 import functools
 import hashlib
 import io
@@ -850,6 +851,7 @@ class PageStore:
         self.data_path = directory / "chunks.bin"
         self.map_path = directory / f"pages-{page}.map"
         self.lock = threading.Lock()
+        self.failed: str | None = None      # why pages were not kept, the first time
         self.data = _open_shared(self.data_path)
         # pages are written at their disk offsets: without this, NTFS allocates the whole remote disk (a 1 TiB disk's
         # backup GPT, read by `info`, would allocate 1 TiB)
@@ -865,7 +867,7 @@ class PageStore:
                 raise OSError(f"the page cache {directory.name} is held by another cdexp process that does not let it go")
             try:
                 if self.guard.seek(0, 2) < 2 * self.half + 1:
-                    self.guard.truncate(2 * self.half + 1)
+                    sparse.set_size(self.guard, 2 * self.half + 1)
                 self.map = mmap.mmap(self.guard.fileno(), 2 * self.half + 1)
                 if self.map[-1] != 1:       # new, or its first process ended before an older cache was gone through
                     # (only what an older cache held is written: the map of a size that a server claimed is all hole)
@@ -959,12 +961,17 @@ class PageStore:
 
     def put_run(self, first: int, data: bytes) -> None:
         """Store pages `first`... Pages of zeros are not written, but left as holes (a mostly empty remote disk would
-        otherwise be cached as gigabytes of zeros); the file's size still covers them."""
+        otherwise be cached as gigabytes of zeros); the file's size still covers them.
+
+        Pages that the cache's own file system does not take (the disk is full; ext4 and NTFS with 4 KiB blocks end a file at
+        16 TiB) are read, only not kept: they are the source's, and the source gave them."""
         with self.lock:
             if not self._held():
                 return              # another process stopped while it wrote: the pages are read, only not kept
             try:
                 self._put(first, data)
+            except OSError as exc:
+                self.failed = self.failed or f"{type(exc).__name__}: {exc.strerror or exc}"
             finally:
                 proclock.release(self.guard)
 
@@ -985,10 +992,12 @@ class PageStore:
         for off, length in zero + [(len(data), 0)]:
             if off > written:
                 self.data.seek(at + written)
-                self.data.write(view[written:off])
+                if (n := self.data.write(view[written:off])) != off - written:
+                    # a full disk takes a part and says so at the next write only: such a page read as whole, its rest zeros
+                    raise OSError(errno.ENOSPC, f"{n} of {off - written} bytes were written")
             written = off + length
         if self.data.seek(0, 2) < at + len(data):
-            self.data.truncate(at + len(data))      # a run that ends in zeros: its size, so get reads it whole
+            sparse.set_size(self.data, at + len(data))      # a run that ends in zeros: its size, so get reads it whole
         if sparse.PUNCHES:
             for off, length in zero:                # APFS filled them behind the writes after them
                 sparse.punch_hole(self.data, at + off, length)
@@ -1686,14 +1695,24 @@ class RemoteDisk(io.RawIOBase):
                 runs.append([page, 1])
         return [tuple(r) for r in runs]
 
+    def _keep(self, first: int, data: bytes) -> None:
+        """Store fetched pages, where they are kept. The first that cannot be is said in the audit log: each such page is asked
+        for again at its next read."""
+        if self.store is None:
+            return
+        before = self.store.failed
+        self.store.put_run(first, data)
+        if before is None and self.store.failed is not None and self.audit is not None:
+            self.audit.write(json.dumps({"t": time.time(), "event": "pages not kept", "why": self.store.failed,
+                                         "first": first * self.page}) + "\n")
+
     def _fetch_run(self, first: int, count: int) -> None:
         start = first * self.page
         end = min((first + count) * self.page, self.size)
         data = self._request("GET", (start, end - 1)).content
         if len(data) != end - start:
             raise RemoteError(f"short read at {start}: {len(data)} of {end - start} bytes")
-        if self.store:
-            self.store.put_run(first, data)
+        self._keep(first, data)
         for i in range(count):
             self._remember(first + i, data[i * self.page : (i + 1) * self.page])
 

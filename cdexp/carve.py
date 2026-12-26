@@ -235,7 +235,7 @@ def write_raw(fh, size: int, target: Path, log, keep: list[tuple[int, int]] | No
                         raise CarveError(f"stopped after {written} bytes: only {free} bytes free where the copy "
                                          f"is written")
                     log(f"  copied {at + n >> 20} of {size >> 20} MiB for PhotoRec")
-            out.truncate(size)
+            sparse.set_size(out, size)
         except BaseException:
             out.close()
             target.unlink(missing_ok=True)
