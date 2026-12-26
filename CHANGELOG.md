@@ -16,6 +16,9 @@
   own rows and copies certified by the first one's hash. The folder is held open and the manifest opened once; what is read as rows
   is hashed itself, and where that is not what was recorded nothing of it is certified. Copies below the folder are read through
   it, and not through a link.
+- **Security:** the statement to be signed said that each copy was hashed again also when some were missing or could not be read. It gives
+  how many were hashed, and a warning at the top says that the others are not certified. Copies of several exports into one folder are
+  counted once.
 - **Changed:** a copy that is there but cannot be read (another program holds it, or it is a link) is `unreadable`, counted in the new
   `copies_unreadable`; it was counted as missing.
 

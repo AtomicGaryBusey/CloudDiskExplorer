@@ -227,7 +227,7 @@ def _top(text: str) -> str:
 def test_the_draft_says_it_at_its_top_and_at_the_row(env):  # noqa: F811
     manifest = _manifest(env / "m", [{"not_whole": ""}, {"not_whole": CUT, "notes": CUT_NOTE}, {"not_whole": USED}])
     data = _drafted(env / "case", manifest, manifest)               # two exports into one folder: counted once
-    assert data["copies"] == {"copies": 3, "not_whole": 2, "not_known_whole": 0, "not_read": 0, "untied": 0, "unrecorded": 0, "unaccounted": 0}
+    assert data["copies"] == {"copies": 3, "not_whole": 2, "not_known_whole": 0, "missing": 0, "unreadable": 0, "not_read": 0, "untied": 0, "unrecorded": 0, "unaccounted": 0}
     assert [(r["copy"], r["not_whole"]) for r in data["exports"][0]["rows"]] == [
         ("matches", None), ("matches", CUT), ("matches", USED)]
     text = casereport.markdown(data)

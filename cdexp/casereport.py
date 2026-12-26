@@ -315,17 +315,41 @@ def _checked(export: dict, held: _Manifest) -> dict:
     return out
 
 
+def _last_of_each(exports: list) -> list:
+    """The exports with each manifest once, as it is now: several exports into one folder share one, and each lists all
+    its rows so far."""
+    return list({x["manifest"]: x for x in exports}.values())
+
+
+def _hashed_now(x: dict) -> int:
+    """How many copies of a checked export were hashed again: `copies_checked` counts those looked for, so the ones not
+    found and the ones that could not be read are in it (Codex's review of 689d20c7, 2026-12-26)."""
+    return x["copies_checked"] - x["copies_missing"] - x["copies_unreadable"]
+
+
+def _not_hashed(missing: int, unreadable: int) -> str:
+    return " and ".join(f"{n} {what}" for n, what in ((missing, "not found"), (unreadable, "there but not read")) if n)
+
+
 def _rehash_sentence(exports: list) -> str:
     """Statement 2's end, from the counts: "each copy was hashed again" only when every export's manifest was read in
-    full and each of its copies re-hashed; otherwise what was, and that the rest is not certified."""
+    full and each of its copies was found, read and hashed; otherwise what was, and that the rest is not certified."""
     if not exports:
         return "no export is recorded, so no copy was hashed again for this draft."
-    if all(x.get("complete") for x in exports):
-        checked = sum(x["copies_checked"] for x in exports)
-        return f"each copy ({checked} in all) was then hashed again for this draft, as the table shows."
+    each = _last_of_each([x for x in exports if x.get("complete")])
+    looked = sum(x["copies_checked"] for x in each)
+    left = _not_hashed(sum(x["copies_missing"] for x in each), sum(x["copies_unreadable"] for x in each))
     short = sum(1 for x in exports if not x.get("complete"))
-    return (f"the copies were hashed again for this draft where the table says so; {short} of {len(exports)} "
-            f"export(s) could not be checked in full, and their copies are not certified by this draft.")
+    if not short and not left:
+        return f"each copy ({looked} in all) was then hashed again for this draft, as the table shows."
+    said = (f"{sum(map(_hashed_now, each))} of the {looked} copies" + (" of the other export(s)" if short else "")
+            + " were then hashed again for this draft, as the table shows") if each else "no copy is certified"
+    if left:
+        said += f"; the others were not ({left}), and this draft does not certify them"
+    if short:
+        said += (f"; {short} of {len(exports)} export(s) could not be checked in full, and their copies are not "
+                 f"certified by this draft")
+    return said + "."
 
 
 def _check_row(row: dict, held: _Manifest, out: dict) -> None:
@@ -398,9 +422,10 @@ def _copies(exports: list[dict]) -> dict:
     """The copies of all exports, those not whole files and those not known to be: each manifest counted once, as it
     is now (several exports into one folder share one, and each lists all its rows). `untied`: the exports whose
     manifest is not shown to be the one there now, each counted, whatever a later export into that folder says."""
-    each = {x["manifest"]: x for x in exports if not x.get("untied")}.values()
+    each = _last_of_each([x for x in exports if not x.get("untied")])
     return {"copies": sum(x["copies_checked"] for x in each), "not_whole": sum(x["not_whole"] for x in each),
             "not_known_whole": sum(x["not_known_whole"] for x in each),
+            "missing": sum(x["copies_missing"] for x in each), "unreadable": sum(x["copies_unreadable"] for x in each),
             "not_read": sum(1 for x in each if not x.get("complete")),
             "untied": sum(1 for x in exports if x.get("untied")),
             "unrecorded": sum(x["rows_unrecorded"] for x in each),
@@ -420,6 +445,9 @@ def warnings(data: dict) -> list[str]:
     if c["not_known_whole"]:
         out.append(f"{c['not_known_whole']} of the {c['copies']} copies listed are of deleted files, and whether they hold "
                    f"those files' own bytes is not known")
+    if c["missing"] or c["unreadable"]:
+        out.append(f"{c['missing'] + c['unreadable']} of the {c['copies']} copies listed were not hashed again "
+                   f"({_not_hashed(c['missing'], c['unreadable'])}), and are not certified")
     if c["untied"]:
         out.append(f"the manifest of {c['untied']} export(s) is not shown to be the one recorded (another file is there "
                    f"now, or it was edited), so their copies were not checked and are not certified")
@@ -817,7 +845,8 @@ def markdown(data: dict) -> str:
                      f"certified**" if x["rows_unrecorded"] else "")
                   + (f" (**{x['rows_unaccounted']} more than the exports in this record added; which ones is not known**)"
                      if x["rows_unaccounted"] else "") + ". "
-                  f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
+                  f"Copies hashed again now: {_hashed_now(x)} of {x['copies_checked']}; {x['copies_matching']} match "
+                  f"their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
                   + (f", {x['copies_missing']} not found" if x["copies_missing"] else "")
                   + (f", {x['copies_unreadable']} there but not read" if x["copies_unreadable"] else "") + "."

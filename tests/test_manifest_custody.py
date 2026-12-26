@@ -7,6 +7,7 @@ import json
 import shutil
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
@@ -438,3 +439,67 @@ def test_a_manifest_that_could_not_be_hashed_ties_no_file_to_its_export(server, 
     assert recorded["manifest_sha256"] is None and recorded["manifest_size"] is None and recorded["rows_added"] == 2
     data = casereport.draft(env / "case")
     assert data["exports"][0]["untied"] and data["exports"][0]["copies_checked"] == 0 and data["copies"]["untied"] == 1
+
+
+def _folder(tmp_path, name, copies):
+    """An export's record and folder: one copy for each letter, r (read), m (not there), u (there, not readable) or d
+    (another than the manifest says)."""
+    folder = tmp_path / name
+    folder.mkdir()
+    rows = [",".join(["output", "size", "sha256", "notes"])]
+    for number, kind in enumerate(copies):
+        data = f"{name} {number}".encode()
+        rows.append(f"{kind}{number}.bin,{len(data)},{hashlib.sha256(data).hexdigest()},")
+        if kind != "m":
+            (folder / f"{kind}{number}.bin").write_bytes(b"other" if kind == "d" else data)
+    text = ("\n".join(rows) + "\n").encode()
+    (folder / "cdexp-manifest.csv").write_bytes(text)
+    return {"manifest": str(folder / "cdexp-manifest.csv"), "manifest_sha256": hashlib.sha256(text).hexdigest(),
+            "manifest_size": len(text), "rows_added": len(copies)}
+
+
+@pytest.mark.parametrize("folders, sentence, warned", [
+    (["r"], "each copy (1 in all) was then hashed again for this draft, as the table shows.", None),
+    (["rd"], "each copy (2 in all) was then hashed again for this draft, as the table shows.", None),
+    (["u"], "0 of the 1 copies were then hashed again for this draft, as the table shows; the others were not "
+            "(1 there but not read), and this draft does not certify them.", "1 of the 1 copies listed were not hashed"),
+    (["m"], "0 of the 1 copies were then hashed again for this draft, as the table shows; the others were not "
+            "(1 not found), and this draft does not certify them.", "1 of the 1 copies listed were not hashed"),
+    (["rr", "rmu"], "3 of the 5 copies were then hashed again for this draft, as the table shows; the others were not "
+                    "(1 not found and 1 there but not read), and this draft does not certify them.",
+     "2 of the 5 copies listed were not hashed again (1 not found and 1 there but not read), and are not certified"),
+    (["r!", "ru"], "1 of the 2 copies of the other export(s) were then hashed again for this draft, as the table shows; "
+                   "the others were not (1 there but not read), and this draft does not certify them; 1 of 2 export(s) "
+                   "could not be checked in full, and their copies are not certified by this draft.", "1 of the 2 copies"),
+    (["r!"], "no copy is certified; 1 of 1 export(s) could not be checked in full, and their copies are not certified "
+             "by this draft.", None),
+], ids=["read", "differs", "unreadable", "missing", "mixed", "mixed-and-untied", "untied"])
+def test_a_draft_says_hashed_only_of_the_copies_that_were(tmp_path, monkeypatch, folders, sentence, warned):
+    """Codex's review of 689d20c7 (2026-12-26): with a copy that could not be read, the statement to be signed still said
+    that each copy was hashed again."""
+    directory = tmp_path / "case"
+    directory.mkdir()
+    for number, copies in enumerate(folders):
+        record = _folder(tmp_path, f"out{number}", copies.rstrip("!"))
+        if copies.endswith("!"):                # edited since
+            Path(record["manifest"]).write_bytes(b"x" + Path(record["manifest"]).read_bytes()[1:])
+        case.append(directory, {"event": "command", "command": "cp", "exports": [record], "at": "2026-12-25T00:00:00Z"})
+    real = outdir.OutputDir.open_read
+
+    def held(self, parts):
+        if parts[-1].startswith("u"):
+            raise PermissionError(13, "held by another program")
+        return real(self, parts)
+    monkeypatch.setattr(outdir.OutputDir, "open_read", held)
+    data = casereport.draft(directory)
+    text = casereport.markdown(data)
+    assert sentence in text and ("each copy (" in text) == sentence.startswith("each copy")
+    said = [w for w in casereport.warnings(data) if "not hashed again" in w]
+    assert (len(said) == 1 and warned in said[0]) if warned else not said
+
+
+def test_copies_of_one_folder_are_counted_once_in_the_statement(tmp_path):
+    """Each export into a folder lists all the rows so far."""
+    one, two = ({"manifest": "m", "complete": True, "copies_checked": n, "copies_missing": 0, "copies_unreadable": 0}
+                for n in (1, 3))
+    assert "each copy (3 in all)" in casereport._rehash_sentence([one, two])

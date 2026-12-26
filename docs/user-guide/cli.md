@@ -8918,12 +8918,13 @@ the draft could not check. `case report` prints the same on stderr.
   (actions no report covers are listed), and the limits the tool does not report at the time.
 - **Certification drafts** (FRE 902(14) for copied data, 902(13) for records the process generates): the build, the
   hash algorithm and each export's manifest. Each manifest's SHA-256 is checked against the one recorded, and each
-  copy is hashed again against its manifest row (`matches`, `differs` or `missing`): every row, however many,
+  copy is hashed again against its manifest row (`matches`, `differs`, `missing` or `unreadable`): every row, however many,
   counted (the table lists 200; the JSON data lists up to 100,000 and counts the rest). A copy that matches and is not the
   whole file reads `matches its manifest row, but the copy is not the whole file: REASON`: such rows are listed after
   the first 200 too, and statement 4 counts them. The GUI's exports are checked like `cp`'s; one recorded before
   2026-12-23 is named as not checked, since the record did not name its manifest then. The draft says each copy was
-  hashed again only when every manifest was read in full; an export that could not be is named, and its copies are
+  hashed again only when every manifest was read in full and every copy was found and read; else it gives how many were, and a
+  warning at its top says that the others are not certified. An export that could not be is named, and its copies are
   not certified by the draft. A manifest that no longer begins with what was recorded (another file at its path, or
   one edited) is said to be that, and none of its copies is checked; rows that no
   export in the record added (another tool, or cdexp with no case open) are counted and said, and not checked; when more
