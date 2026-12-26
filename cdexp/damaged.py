@@ -89,7 +89,8 @@ def exact(stream, at: int, size: int, budget: Budget | None = None) -> bytes:
             stream.seek(at)
             return stream.read(size)
         except OSError as exc:
-            if size <= SECTOR and damage(exc) is not None:
+            # of a read that lies in two sectors, one may be good: it is divided, or asked for again
+            if at // SECTOR == (at + size - 1) // SECTOR and damage(exc) is not None:
                 budget.failed(stream, at, size)
             raise
     end = min(at + size, stream.size)
@@ -132,6 +133,8 @@ def around(stream, at: int, size: int, budget: Budget | None = None) -> tuple[by
             data = exact(stream, start, length, budget)
         except (OSError, _Known) as exc:
             half = (start + length // 2) // SECTOR * SECTOR
+            if half <= start and (start // SECTOR + 1) * SECTOR < start + length:
+                half = (start // SECTOR + 1) * SECTOR       # less than two sectors, and yet in two
             known = isinstance(exc, _Known)
             if known:
                 left = 1

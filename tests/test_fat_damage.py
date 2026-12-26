@@ -1,9 +1,11 @@
 """FAT and exFAT volumes with a damaged part (cdexp/bootcopy.py, fatfix.py, fatdeleted.py, exfat.py): the copies these
 file systems keep are read, a folder loses only what lies in the damage, and what was lost is said."""
 
+import errno
 import gzip
 import io
 import json
+import random
 import struct
 from types import SimpleNamespace
 
@@ -424,6 +426,28 @@ def test_a_bad_sector_is_asked_for_once_whatever_names_it():
     assert disk.failed == failed and budget.left == left and not budget.spent
     again = damaged.around(Counted(whole, range(512)), 0, 1024, budget)
     assert again[1] == [(0, 512)] and budget.left < left                # another stream's bytes are its own
+
+
+def test_a_read_in_two_sectors_does_not_make_the_good_one_bad():
+    """The commit security review, 2026-12-25: the whole of a short read was remembered as bad."""
+    disk, budget = Counted(b"\x07" * 4096, range(512)), damaged.Budget(100)
+    assert damaged.around(disk, 511, 2, budget) == (b"\0\x07", [(511, 512)])
+    assert damaged.around(RangeStream(disk, 100, 2000), 200, 300, budget)[1] == [(200, 500)]    # in one sector of the stream
+    assert damaged.around(disk, 512, 512, budget) == (b"\x07" * 512, [])                         # and in two of the disk
+    # whatever is asked for, and in whatever order, only bytes of a bad sector are ever given as bad
+    class Bad(io.BytesIO):
+        def read(self, n=-1):
+            if {0, 3, 4, 9, 40} & set(range(self.tell() // 512, (self.tell() + n - 1) // 512 + 1)):
+                raise OSError(errno.EIO, "bad sector")
+            return super().read(n)
+
+    pick, disk, budget = random.Random(7), Bad(b"\x07" * 65536), damaged.Budget(1 << 16)
+    for _ in range(3000):
+        at = pick.randrange(65000) if pick.random() < 0.3 else pick.randrange(6000)
+        data, bad = damaged.around(disk, at, min(pick.choice((1, 2, 300, 512, 700, 5000)), 65536 - at), budget)
+        lost = {n for start, end in bad for n in range(start, end)}
+        assert all((at + n in lost) == (byte == 0) for n, byte in enumerate(data)) and \
+            {n // 512 for n in lost} <= {0, 3, 4, 9, 40}
 
 
 def test_nothing_is_read_past_twice_the_budget():
