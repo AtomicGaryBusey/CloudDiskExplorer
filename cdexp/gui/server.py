@@ -1769,8 +1769,9 @@ class App:
         """diff-root's images=1: the disk images under the root a diff with into_images may open (a live file named
         as ops.INNER_IMAGES names them; diff opens the ones changed on both sides), each with its file size and its
         logical size, read by opening it as diff opens it (inner:SOURCE#VOLUME:PATH: headers and tables, no
-        contents). A hashed into_images diff reads up to that logical size inside each (the MCP server's round
-        r1212: one ran at 2 MB/s inside a VM image its sizing never saw). The biggest DIFF_ROOT_IMAGES files, for
+        contents). That size is no limit on what a hashed into_images diff reads inside: files there can be sparse,
+        compressed or share clusters, and each is hashed at its own size (the MCP server's round r1212: one ran at
+        2 MB/s inside a VM image its sizing never saw). The biggest DIFF_ROOT_IMAGES files, for
         DIFF_ROOT_IMAGES_SECONDS at most; the rest counted as not sized, with why."""
         import time
 

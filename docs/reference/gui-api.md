@@ -814,10 +814,11 @@ With `images=1` (feature `diff-root-images`), `images` lists the disk images und
 `.dd`, `.img`, `.raw`, `.iso`, `.dmg`; diff opens those changed on both sides). `count` is how many there are;
 `listed` gives the 100 largest, biggest first, each `{"path", "size", "logical_size", "error"}`. `logical_size` is
 the image's own disk size, read by opening it as diff opens it (`inner:SOURCE#VOLUME:PATH`: its headers and tables,
-none of its contents). A hashed `into_images` diff reads up to that much inside it, which a sparse or compressed image
-can make far larger than its file. `logical_bytes` sums the sizes read. `unsized` counts the images with none: past
-the 100, not opened once 30 seconds of sizing have passed, or failing to open (`error` says which). Size a side by
-`bytes` plus `logical_bytes`, and treat `unsized` above 0 as not known.
+none of its contents), which can be far larger than its file. It says how large the image is, and is **no limit** on what a
+hashed `into_images` diff reads: files inside can be sparse, compressed or share clusters, and each is hashed at its own
+size. `logical_bytes` sums the sizes read. `unsized` counts the images with none: past
+the 100, not opened once 30 seconds of sizing have passed, or failing to open (`error` says which). `bytes` plus
+`logical_bytes` is a guess at a side's size, not a bound; with `unsized` above 0 not even that.
 
 ### GET /api/disks/{disk}/volumes/{label}/metadata
 
