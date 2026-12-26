@@ -207,7 +207,8 @@ real reader VM.
 The MCP server's build for it is `ac7cbdbc` (`mcp-stable-20261226`, tag object `23f58fbe`), whose suite passed against it on macOS (11,553 passed,
 88 skipped, 0 failed) and Windows x64 (11,518 passed, 123 skipped, 0 failed).
 
-Deployed on macOS (2026-12-26): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both builds, clean.
+Deployed on macOS and Windows x64 (2026-12-26): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both
+builds, clean. On Windows x64 an export check's SHA-256 was as expected.
 
 ### stable-20261225b: e9a1adac (named 2026-12-25, tag object `493e6dcf`)
 

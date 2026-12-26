@@ -1391,9 +1391,9 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
   removed too (see [Exit status](#exit-status)).
 - **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `ds-store`,
-  `evtx`, `execution`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `installs`, `jumplists`, `launched`, `lnk`,
+  `evtx`, `execution`, `exif`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `grep`, `installs`, `jumplists`, `launched`, `lnk`,
   `logins`, `mail`, `pcap`, `prefetch`, `ps-history`, `quarantine`, `recent`, `recycle-bin`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
-  `srum`, `sticky-notes`, `tasks` and `tcc`) say why when they give no row: a first note that starts `0 rows:`, with what
+  `srum`, `sticky-notes`, `tasks`, `tcc` and `yara`) say why when they give no row: a first note that starts `0 rows:`, with what
   was looked for and how much of it was found, and one word in the summary's `no_rows`:
 
   | `no_rows` | Meaning |
@@ -1401,13 +1401,12 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   | `not read` | Something of the kind is there and was not read, or perhaps not whole; or a folder that may hold it could not be read when the volume was indexed. |
   | `left out` | There are records or files of the kind, all outside what was asked for (a filter, or the default places). |
   | `not found` | Nothing of the kind was found on the volume. |
-  | `empty` | All that was found was read whole, and holds no record. |
+  | `empty` | All that was found was read whole, and holds no record (`grep`, `yara`: no match). |
 
   Where several reasons apply, `no_rows` is the first of them in this order, and the note gives each: a volume is not
   called `empty` while anything that was looked for was not read. `launched` gives the reasons of the analyses it joins.
   `not found` and `empty` say what the volume holds now, not that something never was there. `crypto-inventory`, `doc-meta`,
-  `exif`, `grep`, `packages`, `persistence`, `systemd-journal`, `text-logs`, `unified-log`, `webapps` and
-  `yara` have the `0 rows:` note and `no_rows` only where a folder that may hold what they look for could not be read when the
+  `packages`, `persistence`, `systemd-journal`, `text-logs`, `unified-log` and `webapps` have the `0 rows:` note and `no_rows` only where a folder that may hold what they look for could not be read when the
   volume was indexed.
 
 ### Timestamps

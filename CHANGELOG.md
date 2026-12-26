@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Why a search of files found nothing (2026-12-26)
+
+- **Added:** `grep`, `yara` and `exif` say why when they give no row, in the first note and the summary's `no_rows`: files that could not be read, files left out by
+  `--max-size` or `--max-bytes`, no file of the name asked for, or files read whole with no match in them.
+
 ### A limit on what a diff downloads (2026-12-26)
 
 - **Added:** `cdexp diff --fetch-limit BYTES` (API `fetch_limit`, feature `diff-fetch-limit`; **Most to download from remote disks** in the GUI): the comparison

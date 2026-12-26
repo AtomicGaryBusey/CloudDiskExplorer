@@ -33,7 +33,7 @@ READS = {
     "tasks": "/Windows/System32/config/SOFTWARE", "execution": "/Windows/System32/config/SYSTEM",
     "launched": "/Windows/System32/config/SYSTEM", "logins": "/var/log/wtmp",
     "recycle-bin": "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$IABCDEF.txt"}
-KINDS_SAID = [*READS, "lnk", "burns"]
+KINDS_SAID = [*READS, "lnk", "burns", "exif"]
 
 
 def _session(tmp_path, monkeypatch, contents, unread=None, streams=None):
@@ -325,11 +325,53 @@ def test_a_folder_not_read_elsewhere_is_not_told(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, {"/a/b": b"x"}, {"/Users": "damaged node"})
     session._index, session.disk_name = session.index, "web01"
     for path, told in (("/a", False), ("/Users/x", True)):
-        result = ops.run_exif(session, types.SimpleNamespace(**{**KINDS["exif"][1], "path": path}), lambda message: None)
+        result = ops.run_doc_meta(session, types.SimpleNamespace(**{**KINDS["doc-meta"][1], "path": [path]}), lambda message: None)
         assert not list(result.rows) and ("no_rows" in result.summary) == told
         result = ops.run_grep(session, types.SimpleNamespace(**{**KINDS["grep"][1], "text": ["none"], "under": path}),
                               lambda message: None)
-        assert not list(result.rows) and ("no_rows" in result.summary) == told
+        assert not list(result.rows) and result.summary["no_rows"] == ("not read" if told else "empty")
     with pytest.raises(SystemExit, match=r"not found: /Users/a.logarchive \(.*/Users.*damaged node"):
         ops.run_unified_log(session, types.SimpleNamespace(**{**KINDS["unified-log"][1], "path": "/Users/a.logarchive"}),
                             lambda message: None)
+
+
+SEARCHES = [("grep", {"text": ["needle"]}), ("yara", {"rules_text": 'rule r { strings: $a = "needle" condition: $a }'})]
+
+
+@pytest.mark.parametrize("kind,asked", SEARCHES)
+def test_a_search_with_no_match(kind, asked, tmp_path, monkeypatch):
+    """Files searched whole are "empty" of it only where no file was skipped, unreadable or in a folder not listed."""
+    if kind == "yara":
+        pytest.importorskip("yara_x")
+
+    def run(contents, unread=None, **more):
+        return _run(_session(tmp_path, monkeypatch, contents, unread), kind, **asked, **more)
+    whole = {"/x/a.txt": b"hay", "/x/b.txt": b"more hay"}
+    what, said = run(whole)
+    assert what == "empty" and "2 file(s) searched to their end, and no match in them" in said
+    assert run({**whole, "/x/c.txt": b"a needle"})[0] is None
+    what, said = run({**whole, "/x/c.txt": None})
+    assert what == "not read" and "/x/c.txt: " in said and "bad sector" in said and "2 file(s) searched" in said
+    for more in ({"max_size": 3}, {"max_bytes": 3}):
+        what, said = run(whole, **more)
+        assert what == "left out" and "1 file(s) not searched" in said and "1 file(s) searched to their end" in said
+    assert run(whole, name="*.log")[0] == run(whole, under="/y")[0] == "not found"
+    what, said = run(whole, {"/z": "damaged index"})
+    assert what == "not read" and "damaged index" in said
+    assert run(whole, {"/z": "damaged index"}, under="x")[0] == "empty"         # not a folder that was looked in
+
+
+def test_exif_says_which_files_it_did_not_look_into(tmp_path, monkeypatch):
+    from cdexp.account import NOT_READ
+
+    monkeypatch.setattr(files, "file_type", lambda volume, row: {"file_type": NOT_READ if row["name"] == "odd" else "text"})
+    what, said = _run(_session(tmp_path, monkeypatch, {"/x/clip.avi": b"RIFF"}), "exif")
+    assert what == "not read" and "/x/clip.avi: a video format that exif does not read" in said
+    session = _session(tmp_path, monkeypatch, {"/x/note": b"abc", "/y/odd": b"abc"})
+    what, said = _run(session, "exif", path=["/x"])
+    assert what == "not found" and "1 other file(s) read for their type" in said
+    what, said = _run(session, "exif", path=["/y"])
+    assert what == "not read" and "/y/odd" in said and "whether it is an image is not known" in said
+    what, said = _run(session, "exif", path=["/none"])
+    assert what == "not found" and "/none" in said
+    assert _run(_session(tmp_path, monkeypatch, {"/x/a.jpg": None}), "exif")[0] is None     # a row says that it was not read

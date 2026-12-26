@@ -5,7 +5,7 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
-from .. import rawread, unread
+from .. import norows, rawread, unread
 from ..account import NOT_READ, named as named_first
 from ..bounded import Capped, Distinct
 from ..unread import failed_because, unanswered
@@ -198,10 +198,20 @@ def run_exif(session, opts, log) -> Result:
         for r in rows:
             yield _csv_line([r[c] if r[c] is not None else "" for c in EXIF_COLUMNS])
 
+    def not_looked_into():
+        yield from (f"{path}: {NOT_READ}, so whether it is an image is not known" for path in not_given)
+        yield from (f"{cli._printable(path)}: a video format that exif does not read" for path, _ in skipped)
+        if checks >= exif.MAX_EXIF_TYPE_CHECKS:
+            yield f"more than {exif.MAX_EXIF_TYPE_CHECKS} files without an image's name: the rest were not read for their type"
+
     result = Result("exif", [(c, c.replace("_", " ")) for c in EXIF_COLUMNS], [], {})
     result.rows = rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    # (each image found has a row, also one that could not be read)
+    return norows.explained(session, result, lambda: [norows.Looked(
+        "photo(s) and video(s)", trouble=not_looked_into(), missing=missing, places=norows.asked_places(opts.path),
+        hint="looked for by name, those of no bytes left out" if not opts.path else
+        f"by name, and {checks} other file(s) read for their type")])
 
 
 def run_zipscan(session, opts, log) -> Result:
@@ -622,6 +632,8 @@ def run_yara(session, opts, log) -> Result:
             result.notes.append(f"{counts['over_max_bytes']} file(s) not scanned: past --max-bytes")
         result.notes.extend(f"rules: {cli._printable(w[:300])}" for w in warnings[:20])
         _said_unread(result, problems, unexpected)
+        if not counts["matches"]:
+            _no_match(session, opts, result, counts["scanned"], counts["unreadable"] + counts["timed_out"], problems)
 
     return _simple_result("yara", YARA_COLUMNS, rows)
 
@@ -639,6 +651,22 @@ def _said_unread(result, named: Capped, unexpected: Counter) -> None:
     result.notes.extend(named)
     if named.dropped:
         result.notes.append(f"and {named.dropped} more file(s) not searched to their end")
+
+
+def _no_match(session, opts, result, searched: int, failed: int, named: Capped) -> None:
+    """Why a search of files' contents gives no row: `searched` files read to their end, `failed` not."""
+    reasons = []
+    if failed:
+        reasons.append(("not read", f"{failed} file(s) could not be searched to their end: "
+                        + "; ".join(words[:norows.MAX_WORDS] for words in list(named)[:norows.SHOWN])
+                        + (" and more" if failed > norows.SHOWN else "")))
+    if skipped := result.summary.get("too_big", 0) + result.summary.get("over_max_bytes", 0):
+        reasons.append(("left out", f"{skipped} file(s) not searched, as they are over --max-size or past --max-bytes"))
+    if searched:
+        reasons.append(("empty", f"{searched} file(s) searched to their end, and no match in them"))
+    if not result.summary["selected"]:
+        reasons.append(("not found", "no file has the name, folder and state (deleted or not) asked for"))
+    norows.no_rows(result, reasons + norows.of_folders(session, norows.asked_places(getattr(opts, "under", None))))
 
 
 def run_grep(session, opts, log) -> Result:
@@ -728,5 +756,7 @@ def run_grep(session, opts, log) -> Result:
         if counts["over_max_bytes"]:
             result.notes.append(f"{counts['over_max_bytes']} file(s) not searched: past --max-bytes")
         _said_unread(result, unreadable, unexpected)
+        if not hits:
+            _no_match(session, opts, result, counts["searched"] - counts["unreadable"], counts["unreadable"], unreadable)
 
     return _simple_result("grep", GREP_COLUMNS, rows)
