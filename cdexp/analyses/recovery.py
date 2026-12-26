@@ -155,6 +155,10 @@ def run_fat_orphans(session, opts, log) -> Result:
             fit = [f for size, by_start in fitting.items() if (f := by_start.get(on_disk - (named - 2) * size)) is not None
                    and fatdeleted.fits(f, on_disk, named)]
             others = "".join(f" (or volume {v}, whose boot sector gives the same place)" for f in fit for v in f["alike"])
+            unnamed = sum(f["alike"].dropped for f in fit)
+            if unnamed:
+                others += (f" (and {unnamed} more boot sectors that give the same place, not named here, one of which can be the real "
+                           "one: `check-disk` lists the file systems it finds)")
             there = "; ".join(f"it is cluster {named} of the {f['fs']} file system whose boot sector is at byte {f['offset']} of the "
                               f"disk: open volume {f['volume']} for its files" for f in fit) + others
             why_not = (f"not read by this volume's geometry: it fits the earlier file system at volume "
@@ -353,6 +357,9 @@ def run_fat_orphans(session, opts, log) -> Result:
                 said.append(f"{len(boots) - MAX_BOOTS_SAID} more are in summary.unplaced_boot_sectors")
             said += [f"{n} more boot sector(s) that {what} are counted, not named" for n, what in zip(
                 uncounted, ("place some (the rows name them)", "place none (each tried)")) if n]
+            unnamed = sum(f["alike"].dropped for f in tried["fitting"]) if tried else 0
+            if unnamed:
+                said.append(f"{unnamed} more give the same places as those named (alike_more; the rows say which)")
             if tried and tried["unread"]:
                 said.append(f"{tried['unread']} bytes there could not be read, so one can have been missed")
             result.notes.append("earlier file systems' boot sectors (outside the partitions): " + (

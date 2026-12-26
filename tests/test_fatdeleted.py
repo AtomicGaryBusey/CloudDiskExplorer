@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, fatdeleted, files, validation
+from cdexp import bounded, cli, fatdeleted, files, validation
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
@@ -906,6 +906,21 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
         lone = (data + 1024 + 50 * 1024, 52)
         got = diskcheck.earlier_fats(disk, [*places, lone], 1 << 30)["fitting"]
         assert [f["directories"] for f in got] == [2, 1] and fatdeleted.fits(got[1], *lone)
+    # and more alike than are named are said, in the row and in the note (the commit security review of f4a98c07)
+    found = diskcheck.earlier_fats
+
+    def crowded(*a):
+        got = found(*a)
+        for f in got["fitting"]:
+            f["alike"] = bounded.Capped(1)
+            for v in ("at:1:1", "at:2:2", "at:3:3"):
+                f["alike"].add(v)
+        return got
+    with monkeypatch.context() as patched:
+        patched.setattr(diskcheck, "earlier_fats", crowded)
+        rows, tried, notes = run()
+    assert sum("and 2 more boot sectors that give the same place, not named here" in r["contents"] for r in rows) == 2
+    assert tried[0]["alike_more"] == 2 and "2 more give the same places as those named" in notes
     # what was not looked for is not said to be absent, and what could not be read there is said
     monkeypatch.setattr(recovery, "MAX_OUTSIDE", 0)
     rows, tried, notes = run()
