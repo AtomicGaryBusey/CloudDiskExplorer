@@ -570,6 +570,17 @@ def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypat
             side: session.index.build_id() for side, session in zip("ab", sides, strict=True)})
         result = ops.run_diff(sides[0], sides[1], opts)
         list(result.rows)
+        # and its files are read to the sizes in that index, as the outer ones to those in theirs
+        from cdexp import files
+
+        asked, stream = [], files.stream
+        monkeypatch.setattr(files, "stream", lambda *a, **how: asked.append((a[2]["size"], how.get("length"))) or stream(*a, **how))
+        for held in (True, False):
+            asked.clear()
+            opts.hash, opts.expect_builds = True, opts.expect_builds if held else None
+            list(ops.run_diff(sides[0], sides[1], opts).rows)
+            assert len(asked) >= 2 and all(length == (size + 1 if held else None) for size, length in asked), asked
+        monkeypatch.setattr(files, "stream", stream)
     finally:
         for side in sides:
             side.close()

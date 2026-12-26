@@ -97,7 +97,8 @@ def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None) -> list:
     # (the engineering review's D-720)
     nested = argparse.Namespace(**{**vars(opts), "into_images": False, "root_a": None, "root_b": None,
                                    "under": None, "exclude": None, "label_a": None, "label_b": None,
-                                   "older_first": False, "expect_builds": None})
+                                   "older_first": False, "expect_builds": None,
+                                   "held_sizes": getattr(opts, "expect_builds", None) is not None})
     looked = images[:MAX_INNER_DIFFS]
     for number, (before, after) in enumerate(looked, 1):
         sides = []
@@ -252,6 +253,7 @@ class IndexChanged(Exception):
 
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
     expected = getattr(opts, "expect_builds", None)
+    keep_sizes = expected is not None or getattr(opts, "held_sizes", False)     # held_sizes: from _diff_into_images
     if expected is not None:
         # Before anything of the volumes is read, and held to the end: whoever asked had allowed what a diff of those
         # indexes would read, and one built again in between, just after it had looked, could make it read far more (the
@@ -434,11 +436,12 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     def digest(session, row) -> str | None:
         """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there.
 
-        With expect_builds, whoever asked had allowed what the sizes in those indexes come to. An entry's size and what
+        With expect_builds, whoever asked had allowed what the sizes in those indexes come to (inside an image, those of
+        the index made of it). An entry's size and what
         opens as its contents can differ (an MFT record whose attribute list could not be read when the index was built, a
         crafted one), so no more than one byte past that size is read, and such a file has no digest."""
         found, held, got = bulkhash.sha256(), row["size"] or 0, 0
-        limit = {} if expected is None else {"length": held + 1}
+        limit = {"length": held + 1} if keep_sizes else {}
         try:
             look = neverread.Look(session.volume, session.disk, row)
             for data in look.over(files.stream(session.volume, session.disk, row, **limit)) if look.gap is None else ():

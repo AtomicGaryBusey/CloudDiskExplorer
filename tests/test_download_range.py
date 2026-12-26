@@ -112,3 +112,22 @@ def test_a_download_says_what_the_entry_is(server, fat_image, tmp_path):
     response, _ = server.request("GET", vol_url("c", label, "download", path=plain))
     assert response.getheader("X-Cdexp-Kind") == "file" and response.getheader("X-Cdexp-Link") is None
     assert "download-kind-header" in server.json("GET", "/api/info")["features"]
+
+
+@pytest.mark.parametrize("length", [None, 11, 100])
+def test_no_more_of_a_compressed_file_is_fetched_ahead_than_its_contents_can_take(length):
+    """The security review of 1ce2b3de: a crafted file of 10 bytes with 1 GiB of compressed ones was fetched whole."""
+    import io
+    from types import SimpleNamespace
+
+    def fetched(size, stored):
+        fh, asked = io.BytesIO(b"x" * size), []
+        fh.prefetch_size = stored
+        disk = SimpleNamespace(prefetch_ranges=lambda ranges: asked.extend(ranges))
+        read = files._stream_open(SimpleNamespace(offset=0, fs_type="ntfs"), disk, {"size": size}, fh,
+                                  [(0, stored // 4096)], 4096, None, None, 0, length)
+        assert b"".join(read) == b"x" * min(size, length or size)
+        return sum(count for _, count in asked)
+    assert 0 < fetched(10, 1 << 30) <= 80 << 10
+    if length is None:
+        assert fetched(4 << 20, 4 << 20) == 4 << 20         # chunks that did not compress: all of them

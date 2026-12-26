@@ -1087,6 +1087,13 @@ def stream(volume: Volume, disk, entry, size: int | None = None, ads: str = "",
             fh.close()
 
 
+def _packed(fh, upto: int) -> int:
+    """How much of a compressed file's stored bytes to fetch ahead for its first `upto` bytes. They are a little more than
+    the contents at most (chunks that did not compress, and their table), so the rest is not theirs: a crafted file can have
+    any length of it. What is needed and not fetched here is read when it is come to."""
+    return min(fh.prefetch_size, upto + (upto >> 7) + (64 << 10))
+
+
 def _stream_open(volume, disk, entry, fh, runs, unit, size, attr_type, start, length) -> Iterator[bytes]:
     if size is None:
         size = getattr(fh, "size", None) if attr_type is not None else entry["size"]
@@ -1095,7 +1102,7 @@ def _stream_open(volume, disk, entry, fh, runs, unit, size, attr_type, start, le
         yield from _stream_range(volume, disk, fh, runs, unit, size, start, length)
         return
     if hasattr(fh, "prefetch_size"):  # WOF: the runs describe the compressed stream
-        disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
+        disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, _packed(fh, size))))
         runs = []
     fetch_limit = min(size, fh.valid) if isinstance(getattr(fh, "valid", None), int) else size
     offset = 0
@@ -1131,8 +1138,8 @@ def _stream_range(volume, disk, fh, runs, unit, size: int, start: int, length: i
     need = size if stop is None else min(size, stop)        # the recorded bytes of it: fewer is a short read
     if stop is not None and start >= stop:
         return
-    if hasattr(fh, "prefetch_size"):    # WOF: the runs describe the compressed stream, read all of it once
-        disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, fh.prefetch_size)))
+    if hasattr(fh, "prefetch_size"):    # WOF: the runs describe the compressed stream, read once up to the range's end
+        disk.prefetch_ranges(list(_disk_ranges(volume, runs, unit, 0, _packed(fh, need))))
         runs = []
     try:
         fh.seek(start)
