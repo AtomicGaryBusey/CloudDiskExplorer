@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** `unified-log --after` and `--before` say how many events have no time, as no timesync record of their boot was
+  read: they were left out with no word, though they may be in the window (`without_time` in the summary).
 - **Fixed:** `diff --fetch-limit` counts each request to AWS that Amazon's library makes again by itself after a failure, before it goes out:
   only the first was counted, so an EBS snapshot could be asked for more than the limit. The command closes both disks when the limit ends it.
 - **Added:** `grep`, `yara` and `exif` say why when they give no row, in the first note and the summary's `no_rows`: files that could not be read, files left out by

@@ -3123,6 +3123,7 @@ It reads `/private/var/db/diagnostics` (Persist, Special, Signpost, HighVolume a
 and `pid`, `euid`, `subsystem`, `category`, `message`, `sender` (the library that logged it), `thread`,
 `activity` and `parent`, the signpost's `signpost_name`, `signpost_type`, `signpost_scope` and `signpost_id`, the
 `format` string, the `boot` and the `file`. The filters are applied to each event as it is read, by its own time.
+An event with no time (its boot has no `timesync` record) is not shown in a time window: a note counts those.
 Reading all of a VM's 450 MB of logs takes about 6 minutes. With `--fast` and a time window, the parts of the logs
 their catalogs date wholly outside the window are not even decompressed (that 25-second window in 6 s, the same
 events). That trusts the catalogs' dates, which anyone who edits a file can change, so it is not the default: each

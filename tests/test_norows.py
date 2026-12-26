@@ -463,7 +463,15 @@ def test_a_unified_log_with_no_event_shown(tmp_path, monkeypatch):
     what, said = run(grep="other")
     assert what == "left out" and "1 read, and 1 record(s) in them" in said
     what, said = run(after="2026-01-01")
-    assert what == "not read" and "no event has a time to be found by" in said
+    assert what == "not read" and "1 event(s) otherwise as asked for have no time" in said
+    assert run(after="2026-01-01", process="other")[0] == "left out"
+    # beside events that are in the window too
+    given.append({**event, "time": 1_800_000_000_000_000_000})
+    session = _session(tmp_path, monkeypatch, {f"{root}/Persist/1.tracev3": b"x"})
+    result = ops.run_unified_log(session, types.SimpleNamespace(**{**KINDS["unified-log"][1], "after": "2026-01-01"}), lambda m: None)
+    assert len(list(result.rows)) == 1 and result.summary["without_time"] == 1
+    assert any(n.startswith("1 event(s) otherwise as asked for have no time") for n in result.notes)
+    given.pop()
     lost.append("uuidtext A")
     what, said = run(grep="other")
     assert what == "not read" and "--grep could not look in those messages" in said

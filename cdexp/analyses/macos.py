@@ -75,8 +75,6 @@ def run_unified_log(session, opts, log) -> Result:
                     trouble.append(notes[-1])
     else:
         notes.append("no timesync folder: times cannot be given")
-        if after is not None or before is not None:
-            trouble.append("no timesync folder: no event has a time to be found by")
     tracev3 = []
     for folder in UNIFIED_LOG_FOLDERS:
         found_folder = entry(f"{root}/{folder}")
@@ -93,6 +91,7 @@ def run_unified_log(session, opts, log) -> Result:
 
     def rows(result):
         counts: Counter = Counter()
+        no_time = [0]
         for row in tracev3:
             told: list = []
             try:
@@ -101,8 +100,9 @@ def run_unified_log(session, opts, log) -> Result:
                                                                               before is not None) else None
                 for e in unifiedlog.events(data, boots, strings, told, window=window):
                     counts["events"] += 1
-                    if after is not None and (e["time"] is None or e["time"] < after) or \
-                            before is not None and (e["time"] is None or e["time"] >= before):
+                    # one with no time is told apart from one outside the window: it may be in it
+                    untimed = e["time"] is None and (after is not None or before is not None)
+                    if not untimed and (after is not None and e["time"] < after or before is not None and e["time"] >= before):
                         continue
                     if kinds and e["kind"] not in kinds or levels and (e["level"] or "").lower() not in levels:
                         continue
@@ -111,6 +111,9 @@ def run_unified_log(session, opts, log) -> Result:
                     if subsystem and not (e["subsystem"] or "").startswith(subsystem):
                         continue
                     if pattern and not pattern.search(e["message"] or ""):
+                        continue
+                    if untimed:
+                        no_time[0] += 1
                         continue
                     counts["shown"] += 1
                     counts[e["kind"]] += 1
@@ -134,6 +137,11 @@ def run_unified_log(session, opts, log) -> Result:
                                 "have no text (format None)" + ("" if not_given else
                                                                 f"; e.g. {', '.join(sorted(strings.missing)[:3])}"))
         result.notes.extend(notes)
+        if no_time[0]:
+            result.summary["without_time"] = no_time[0]
+            trouble.append(f"{no_time[0]} event(s) otherwise as asked for have no time (no timesync record of their boot was read), so "
+                           f"whether they are in the time window is not known: not shown. Without --after and --before they are")
+            result.notes.append(trouble[-1])
         if pattern and strings.missing:
             trouble.append(f"{len(strings.missing)} file(s) of message texts not here or not read: --grep could not look in those "
                            f"messages")
