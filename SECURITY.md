@@ -407,8 +407,8 @@ The reader VM has no external IP and no service account (so it cannot call Googl
 block server as a throwaway systemd user that can only read block devices, in a read-only view of the file
 system, and serves only devices named `evidence` or `evidence-N`. The disk made from the snapshot is
 attached **read-only** (a hypervisor guarantee). Between the investigator's machine and Google the IAP
-tunnel is encrypted; what is in it is encrypted besides, up to the reader VM. This has been tested on one computer,
-not yet with a real Google Cloud project.
+tunnel is encrypted; what is in it is encrypted besides, up to the reader VM. This has been tested in a real Google Cloud
+project (2026-12-26; what was and was not shown is in [the design notes](docs/design/gcp.md)).
 
 ### Encryption keys
 

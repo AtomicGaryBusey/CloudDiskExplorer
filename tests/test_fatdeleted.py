@@ -899,6 +899,12 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
             (got,) = diskcheck.earlier_fats(disk, places, 1 << 30)["fitting"]
             assert got["directories"] == 2 and got["size"] == (size - 512 - boot_at) // 512 * 512
             assert [*got["alike"]] == [f"at:{boot_at}:{(layout['data'] // 512 + 2 * (places[0][1] - 1)) * 512}"]
+        tiny = bytearray(boot)                                  # one that ends before them all is tried, and hides nothing
+        struct.pack_into("<I", tiny, 32, layout["data"] // 512 + 2 * (places[0][1] - 3))
+        held[boot_at:boot_at + 512], held[boot_at + 512:boot_at + 1024] = tiny, boot
+        got = diskcheck.earlier_fats(disk, places, 1 << 30)
+        assert [f["directories"] for f in got["fitting"]] == [2] and len(got["others"]) == 1
+        held[boot_at:boot_at + 512] = boot
         # a third directory, which only a boot sector with another data area places
         moved = bytearray(boot)
         struct.pack_into("<H", moved, 14, 3)                                        # its data area 1024 bytes on
@@ -919,7 +925,7 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
     with monkeypatch.context() as patched:
         patched.setattr(diskcheck, "earlier_fats", crowded)
         rows, tried, notes = run()
-    assert sum("and 2 more boot sectors that give the same place, not named here" in r["contents"] for r in rows) == 2
+    assert sum("and 2 more boot sectors that give the same place, not named here" in r["contents"] for r in rows) == 4          # 2, and their entries
     assert tried[0]["alike_more"] == 2 and "2 more give the same places as those named" in notes
     # what was not looked for is not said to be absent, and what could not be read there is said
     monkeypatch.setattr(recovery, "MAX_OUTSIDE", 0)

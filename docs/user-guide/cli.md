@@ -8711,7 +8711,7 @@ through another reader reuses it.
 The certificate is read through Google's API, as a guest attribute of the VM. The account needs the permission
 `compute.instances.getGuestAttributes` (it is in Compute Instance Admin (v1)). If an organization policy turns guest
 attributes off, or no certificate comes within 5 minutes, `gcp open` stops, says so, and deletes the VM and the disk that it
-made. This has been tested with a stand-in for Google Cloud only.
+made. This has been tested on Google Cloud (2026-12-26), with guest attributes turned off on the VM and not by a policy.
 
 The VM starts without the evidence: the disk made from the snapshot is attached when the certificate has come. Do not restart a
 reader. Its key is in its memory only, so what it serves after a restart is refused: `gcp close` it and `gcp open` again.
@@ -8850,7 +8850,8 @@ that of what has the name afterwards. When Google lists no such operation, or mo
 not kept as this computer's: a warning says so and gives the command that deletes it. The account needs to be allowed
 to list operations (`compute.zoneOperations.list`, `compute.globalOperations.list`). Google's reference says that the
 operation of a snapshot can name the disk it is taken from; if it does, `gcp close --delete-snapshot` refuses and gives the
-command. This has been tested with a stand-in for Google Cloud only.
+command. On Google Cloud (2026-12-26) the numbers were found and `gcp close --delete-snapshot` deleted a snapshot made by `gcp open`; the
+refusals have been tested with a stand-in only.
 
 Before anything is read, `gcp open` checks by those numbers that the reader and its disk are the ones made here. Google must also
 say that the disk was made from the snapshot asked for, that only this reader uses it and has it read-only, and that no VM had it

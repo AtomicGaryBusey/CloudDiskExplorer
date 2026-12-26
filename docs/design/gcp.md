@@ -111,8 +111,7 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   can write guest attributes; and from someone who swaps VMs of one name between two questions, since Google gives
   the attribute by name. The start script and the service ran in a virtual machine with
   Debian 12's own cloud image (2026-12-26; systemd 252, OpenSSL 3.0.22, Python 3.11.2, with a stand-in for Google's
-  metadata server): the service gets the key as a user of its own, no other user reads it, and the certificate is the
-  same after a restart. Not yet run on Google's own VM.
+  metadata server): the service gets the key as a user of its own, and no other user reads it. On Google's own VM: below.
 - **The evidence is attached after the start (2026-12-26).** The first run of the above on Google's own VM published no
   certificate in 5 minutes: `gcp open` stopped, and deleted the VM and the disk. The evidence was made from the same Debian 12
   image as the reader. Two disks with the same partition IDs in a local virtual machine (Debian 12's own cloud image, UEFI, virtio-scsi):
@@ -121,7 +120,15 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   disk made from the snapshot is attached when the certificate is here. In the same local machine, with the evidence attached
   after the start: the root stayed the VM's own, nothing of the evidence was mounted, it was read-only, and its first MiB was the same as read outside.
   The key and the certificate are in `/run/cdexp-own` now, so they are not the same after a restart, and the VM is made with
-  `--no-restart-on-failure`. This order has not run on Google yet.
+  `--no-restart-on-failure`.
+- **Run on Google (2026-12-26, build 5ee9e0a0, one project and zone, e2-small, a 10 GB snapshot made from the reader's own Debian 12 image):**
+  30 of 30 checks passed, and everything made was deleted. The reader started from its own disk; the evidence was attached after, read-only and
+  not mounted. A second VM hashed the snapshot by itself: the size and each MiB compared (10, across the 10 GB) were the same. Through Google's
+  tunnel the reader refused a client with no certificate, one with another reader's, and a wrong token. A second certificate published in its
+  place was not believed. A second snapshot's disk went to the running reader and was read. With guest attributes off the open stopped after 300
+  seconds, attached nothing, and deleted the VM and the disk. After a restart, with the evidence still attached, the VM was refused, as its key was gone. That time it
+  had started from its own disk (by its console, the writable one of the two): so that the evidence's system can start there has been seen in the
+  local machine only. Not shown on Google: an organization policy, a Spot reader, a customer-managed key, two computers.
 - In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
   multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
   and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.
@@ -200,7 +207,8 @@ delete. Anyone who may edit the project can write those, so a disk of evidence t
 - **What is left:** the comparison and the deletion are two calls, and the deletion is by name. Google's API takes the
   number in the name's place, which would close that gap; whether `gcloud` passes it on has not been tried.
 
-Tested with a stand-in for gcloud, not with Google Cloud.
+On Google Cloud (2026-12-26): what `gcp open` made was recorded with its number and deleted by it. The refusals (no match, no file, another's
+resource) are tested with a stand-in for gcloud only.
 
 ## Preserving a snapshot (2026-10-16)
 
