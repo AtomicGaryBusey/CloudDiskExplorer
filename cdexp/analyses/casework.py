@@ -97,7 +97,7 @@ def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None) -> list:
     # (the engineering review's D-720)
     nested = argparse.Namespace(**{**vars(opts), "into_images": False, "root_a": None, "root_b": None,
                                    "under": None, "exclude": None, "label_a": None, "label_b": None,
-                                   "older_first": False})
+                                   "older_first": False, "expect_builds": None})
     looked = images[:MAX_INNER_DIFFS]
     for number, (before, after) in enumerate(looked, 1):
         sides = []
@@ -243,7 +243,20 @@ def _inner_source(session, path: str, placeholder: str) -> str | None:
     return shlex.quote(f"inner:{disk}#{volume}:{path}")
 
 
+class IndexChanged(Exception):
+    """A diff was asked for of other builds of the indexes than those that are there now."""
+
+
 def run_diff(a, b, opts, log=lambda message: None) -> Result:
+    expected = getattr(opts, "expect_builds", None)
+    if expected is not None:
+        # Before anything of the volumes is read, and held to the end: whoever asked had allowed what a diff of those
+        # indexes would read, and one built again in between, just after it had looked, could make it read far more (the
+        # Daybreak review of the cdexp MCP server, 2026-12-25)
+        for side, session in (("a", a), ("b", b)):
+            if session.index.hold() != expected[side]:
+                raise IndexChanged(f"the index of side {side} is not the one this diff was asked for: the volume was indexed "
+                                   f"again. No file was read; look at the volumes again before you repeat it")
     order = diff_order(a, b)
     swapped = False
     likely = getattr(opts, "older_first", False) == "likely"

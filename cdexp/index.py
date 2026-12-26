@@ -382,6 +382,13 @@ class Index:
         """What this build of the index is known by (build_of)."""
         return build_of(self.meta())
 
+    def hold(self) -> str | None:
+        """build_id, and this build stays the one that is read here until the connection is closed: a new one is put in the
+        place of an open index too, between two reads of it (_put, which waits for a read that has not ended)."""
+        if not self.db.in_transaction:
+            self.db.execute("BEGIN")
+        return self.build_id()
+
     def problems(self) -> list[str]:
         """What the build noted as not read, odd, or not as the system that wrote the volume would show it (the
         reader's problems, and a journal not replayed): `info`, the GUI's volume list and an export's manifest say it,

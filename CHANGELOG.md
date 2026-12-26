@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A comparison of the indexes that were looked at (2026-12-25)
+
+- **Security:** a `diff` asked for in the GUI's API takes `expect_builds`, the index build of each side. When a volume was indexed again since, the job ends
+  with `index_changed` and has read nothing of the volumes. A client that had worked out what a hashed diff would read, and was allowed that much, had no
+  way to keep it from reading more.
+
 ### Google Cloud: a new snapshot that is not shown to be ours is not read (2026-12-25)
 
 - **Security:** `gcp open DISK --snapshot` stops when Google has no record of which snapshot it made. It went on with a warning when the snapshot was of the

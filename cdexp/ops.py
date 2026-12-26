@@ -2228,7 +2228,7 @@ from .analyses.content import (_selected_files, run_doc_meta, run_exif, run_grep
 from .analyses.checks import (_duration, run_check_archive, run_check_disk, run_check_image, run_check_times, run_check_volume)  # noqa: E402,F401
 from .analyses.ntfs import (_deleted_as, _lifecycles, _lifecycles_with, _refs_index_slack, _replacement, run_dedup, run_index_slack, run_journal, run_logfile, run_mlog)  # noqa: E402,F401
 from .analyses.volumes import (run_free_search, run_mft_search, run_nonzero_map, run_pageranges, run_zfs_history)  # noqa: E402,F401
-from .analyses.casework import (_diff_by_folder, _diff_category, _diff_into_images, _diff_root, run_collect_dry, run_diff, run_hashset, run_timeline)  # noqa: E402,F401
+from .analyses.casework import (IndexChanged, _diff_by_folder, _diff_category, _diff_into_images, _diff_root, run_collect_dry, run_diff, run_hashset, run_timeline)  # noqa: E402,F401
 from .analyses.winruns import (_clock_sessions, _command_folders, _count_after, _uninstall_of, run_clock_changes, run_launched, run_ps_history)  # noqa: E402,F401
 from .analyses.inventory import (run_crypto_inventory, run_explorer, run_owner, run_sqlite)  # noqa: E402,F401
 

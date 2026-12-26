@@ -142,7 +142,7 @@ KINDS = {
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
                     "hash_max_size": None, "hash_estimate": False, "folder_depth": 3, "into_images": False, "older_first": False,
-                    "atime": False, "label_a": None,
+                    "atime": False, "expect_builds": None, "label_a": None,
                     "label_b": None, "json": False}),
 }
 TIMES_CHECKS = {"mftmirr", "i30", "records", "usn", "logfile", "history"}
@@ -1019,6 +1019,13 @@ class Analyses:
             if not isinstance(body.get("hash_estimate", False), bool):      # refused, not run as a whole hashed diff
                 raise ApiError(400, "hash_estimate must be true or false", "bad_request")
             opts["hash_estimate"] = body.get("hash_estimate", False)
+            if "expect_builds" in body:
+                builds = body["expect_builds"]
+                if not isinstance(builds, dict) or set(builds) != {"a", "b"} or not all(
+                        isinstance(build, str) and 0 < len(build) <= 200 for build in builds.values()):
+                    raise ApiError(400, "expect_builds must give the index_build of each side: {\"a\": ..., \"b\": ...}",
+                                   "bad_request")
+                opts["expect_builds"] = builds
             opts["into_images"] = body.get("into_images") is True
             opts["atime"] = body.get("atime") is True
             opts["older_first"] = "likely" if body.get("older_first") == "likely" else body.get("older_first") is True
@@ -1335,6 +1342,9 @@ class Analyses:
                     raise ApiError(400, f"{ended}: the search did not end, so what it did not list may be there all the "
                                         f"same. Give a simpler pattern", "pattern_timeout") from None
                 raise
+            except ops.IndexChanged as exc:
+                job.meta["error_code"] = "index_changed"
+                raise ApiError(409, str(exc), "index_changed") from None
             except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
                 said = str(exc.code)
                 if failures["count"]:       # "there is none" of what could not be looked for is no answer
