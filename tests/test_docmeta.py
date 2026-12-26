@@ -341,7 +341,8 @@ def test_recovered_documents_are_read_from_their_data_runs(monkeypatch):
     rows.append({"path": "/tr/none", "size": 10, "data_runs": None})
     monkeypatch.setattr(ops, "run_udf_history", lambda session, opts, log: types.SimpleNamespace(rows=iter(rows)))
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({}, []))
-    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="udf", fh=io.BytesIO(volume)))
+    index = types.SimpleNamespace(unreadable=dict, unread_unnamed=int, unread_above=lambda path: None)
+    session = types.SimpleNamespace(index=index, volume=types.SimpleNamespace(fs_type="udf", fh=io.BytesIO(volume)))
     result = ops.run_doc_meta(session, types.SimpleNamespace(path=None, recovered=True), lambda m: None)
     found = {r["file"]: r for r in result.rows}
     assert set(found) == {"/tr/file0.txt", "/tr/file1.txt"}                  # not the plain zip, nor the picture
@@ -365,7 +366,7 @@ def test_recovered_documents_are_read_from_their_data_runs(monkeypatch):
     monkeypatch.setattr(ops, "run_udf_history", lambda session, opts, log: types.SimpleNamespace(rows=iter(holed)))
     item, = ops.recovered_documents(session, types.SimpleNamespace(path=None), lambda m: None)["items"]
     assert item["read"]() == ole[:len(ole) // 2]
-    ntfs = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs", fh=None))
+    ntfs = types.SimpleNamespace(index=index, volume=types.SimpleNamespace(fs_type="ntfs", fh=None))
     result = ops.run_doc_meta(ntfs, types.SimpleNamespace(path=None, recovered=True), lambda m: None)
     assert list(result.rows) == [] and any("in the index already" in n for n in result.notes)
 

@@ -375,7 +375,16 @@ def test_a_file_that_cannot_be_read_stops_nothing(tmp_path, monkeypatch):
 
     monkeypatch.setattr(files, "open_entry", lambda volume, row: (Breaks(), [], 1))
     result, rows = _run(session)
-    assert rows == [] and sum("not read: a bad sector" in n for n in result.notes) == 2
+    assert rows == [] and sum("not read: a bad sector" in n for n in result.notes[1:]) == 2
+    assert result.summary["no_rows"] == "not read" and result.notes[0].startswith("0 rows: systemd journal file(s): 2 found")
+
+
+def test_why_there_is_no_entry(tmp_path, monkeypatch):
+    whole = {f"{FOLDER}/a.journal": _made(2).bytes()}
+    result, rows = _run(_session(tmp_path, monkeypatch, whole), grep="nobody wrote this")
+    assert rows == [] and result.summary["no_rows"] == "left out" and "1 read, and 2 record(s) in them" in result.notes[0]
+    result, rows = _run(_session(tmp_path, monkeypatch, {"/etc/hosts": b"x"}))
+    assert rows == [] and result.summary["no_rows"] == "not found"
 
 
 def test_the_command_and_the_api_take_the_same_options():

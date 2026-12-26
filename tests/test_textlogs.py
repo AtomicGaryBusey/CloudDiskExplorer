@@ -885,7 +885,7 @@ def test_one_address_across_the_logs_in_time_order(tmp_path, monkeypatch):
     assert [r["line"] for r in run(address="10.0.0.5", after="2019-10-05T11:00:11Z", before="2019-10-05T11:00:31Z",
                                    grep="login|password")[0]] == [0, 2, 0]
     out, result = run(address="10.9.9.9")
-    assert out == [] and "in none of the logs read" in result.notes[0]
+    assert out == [] and "in none of the logs read" in result.notes[1] and result.summary["no_rows"] == "left out"
     # past the cap the rest come as they are read, none lost
     monkeypatch.setattr(ops, "MAX_ADDRESS_ROWS", 2)
     out, result = run(address="10.0.0.5")

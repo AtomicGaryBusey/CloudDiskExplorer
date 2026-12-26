@@ -1390,10 +1390,10 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
 - **SAS tokens are not printed.** URLs are shown without their query string, for example
   `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
   removed too (see [Exit status](#exit-status)).
-- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `ds-store`,
+- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `doc-meta`, `ds-store`,
   `evtx`, `execution`, `exif`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `grep`, `installs`, `jumplists`, `launched`, `lnk`,
   `logins`, `mail`, `pcap`, `prefetch`, `ps-history`, `quarantine`, `recent`, `recycle-bin`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
-  `srum`, `sticky-notes`, `tasks`, `tcc` and `yara`) say why when they give no row: a first note that starts `0 rows:`, with what
+  `srum`, `sticky-notes`, `systemd-journal`, `tasks`, `tcc`, `text-logs` and `yara`) say why when they give no row: a first note that starts `0 rows:`, with what
   was looked for and how much of it was found, and one word in the summary's `no_rows`:
 
   | `no_rows` | Meaning |
@@ -1405,8 +1405,8 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
 
   Where several reasons apply, `no_rows` is the first of them in this order, and the note gives each: a volume is not
   called `empty` while anything that was looked for was not read. `launched` gives the reasons of the analyses it joins.
-  `not found` and `empty` say what the volume holds now, not that something never was there. `crypto-inventory`, `doc-meta`,
-  `packages`, `persistence`, `systemd-journal`, `text-logs`, `unified-log` and `webapps` have the `0 rows:` note and `no_rows` only where a folder that may hold what they look for could not be read when the
+  `not found` and `empty` say what the volume holds now, not that something never was there. `crypto-inventory`,
+  `packages`, `persistence`, `unified-log` and `webapps` have the `0 rows:` note and `no_rows` only where a folder that may hold what they look for could not be read when the
   volume was indexed.
 
 ### Timestamps

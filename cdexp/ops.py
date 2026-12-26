@@ -428,7 +428,8 @@ def recovered_documents(session, opts, log) -> dict:
         notes.append(f"{len(unread) + unread.dropped} recovered file(s) looked at could not be read from their data "
                      f"runs: " + unread.said(show=cli._printable))
     return {"items": items, "notes": notes, "source": source, "checked": checked,
-            "not_documents": len(not_documents) + not_documents.dropped, "unread": len(unread) + unread.dropped}
+            "not_documents": len(not_documents) + not_documents.dropped, "unread": len(unread) + unread.dropped,
+            "capped": bool(capped)}
 
 
 SEARCH_INDEX_COLUMNS = ["database", "doc_id", "store", "path", "url", "item_type", "size", "created", "modified",

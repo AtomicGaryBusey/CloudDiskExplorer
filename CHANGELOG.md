@@ -9,6 +9,7 @@
 
 - **Added:** `grep`, `yara` and `exif` say why when they give no row, in the first note and the summary's `no_rows`: files that could not be read, files left out by
   `--max-size` or `--max-bytes`, no file of the name asked for, or files read whole with no match in them.
+- **Added:** `doc-meta`, `text-logs` and `systemd-journal` say why too: logs that were read and whose lines a filter left out are told from logs that were not read.
 
 ### A limit on what a diff downloads (2026-12-26)
 

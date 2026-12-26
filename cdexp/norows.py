@@ -18,8 +18,8 @@ NO_ROWS = ("not read", "left out", "not found", "empty")
 # analyses that find their files in the index and give no reason of their own yet: with no row, account.py says at least
 # that a folder could not be read (never of one that reads the volume itself, which a folder missing from the index
 # takes nothing from)
-BY_INDEX = frozenset(("crypto-inventory", "doc-meta", "packages", "persistence",
-                      "systemd-journal", "text-logs", "unified-log", "webapps"))
+BY_INDEX = frozenset(("crypto-inventory", "packages", "persistence",
+                      "unified-log", "webapps"))
 SHOWN = 5               # troubles given by their words; the notes after have each
 MAX_WORDS = 300
 

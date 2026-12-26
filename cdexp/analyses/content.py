@@ -523,7 +523,18 @@ def run_doc_meta(session, opts, log) -> Result:
                             f"body read that far")
         result.notes.extend(_ops.not_read_paths(session, missing))
 
-    return _simple_result("doc-meta", DOC_META_COLUMNS, rows)
+    def not_looked_into():
+        yield from (f"{path}: {NOT_READ}, so whether it is a document is not known" for path in not_given)
+        if unread_too := (recovered or {}).get("unread", 0):
+            yield f"{unread_too} recovered file(s) could not be read, so whether they are documents is not known"
+        if (recovered or {}).get("capped"):
+            yield "more recovered files than are looked at"
+
+    # (each document found has a row, also one that could not be read)
+    return norows.explained(session, _simple_result("doc-meta", DOC_META_COLUMNS, rows), lambda: [norows.Looked(
+        "document(s)", trouble=not_looked_into(), missing=missing, places=norows.asked_places(opts.path),
+        hint="looked for by the first bytes" if by_content else "looked for by name"
+        + (f"; {passed} other file(s) there, which --by-content reads for their type" if passed else ""))])
 
 
 def _selected_files(index, opts) -> list:

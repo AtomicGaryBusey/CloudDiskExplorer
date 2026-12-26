@@ -592,7 +592,7 @@ def run_text_logs(session, opts, log) -> Result:
         zone = zoneinfo.ZoneInfo(zone_name) if zone_name else None
     except Exception as exc:
         zone, zone_unknown = None, unread_because(exc, zone_unknown)
-    problems = []
+    problems, unread_logs, said_logins = [], [], []
     boots = accountlog.boots_local(session.volume, session.disk, index, zone, problems)
     log(f"reading {len(found)} text log(s); time zone {zone_name or zone_unknown}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
@@ -678,12 +678,14 @@ def run_text_logs(session, opts, log) -> Result:
     def rows(result):
         for path, row in sorted(found.items()):
             if (row["size"] or 0) > textlogs.MAX_FILE:
-                problems.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {textlogs.MAX_FILE}")
+                unread_logs.append(f"{cli._printable(path)}: {row['size']} bytes, larger than {textlogs.MAX_FILE}")
+                problems.append(unread_logs[-1])
                 continue
             try:
                 data = textlogs.decompress(b"".join(files.stream(session.volume, session.disk, row)), row["name"])
             except Exception as exc:
-                problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
+                unread_logs.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
+                problems.append(unread_logs[-1])
                 continue
             lines = textlogs.parse(data.decode("utf-8", "replace"))
             mtime = row["mtime"]
@@ -895,15 +897,25 @@ def run_text_logs(session, opts, log) -> Result:
         raise SystemExit("give --collapse (runs of lines one after another) or --group (alike lines anywhere in a "
                          "file), not both")
     if wanted is not None:
-        rows = _one_address(rows, session, wanted, names_it, (after, before, grep), bool(getattr(opts, "path", None)), log)
-    return _simple_result("text-logs", TEXT_LOG_COLUMNS,
-                          _collapsed(rows) if getattr(opts, "collapse", False) else
-                          _grouped(rows) if getattr(opts, "group", False) else rows)
+        rows = _one_address(rows, session, wanted, names_it, (after, before, grep), bool(getattr(opts, "path", None)), log,
+                            said_logins)
+    result = _simple_result("text-logs", TEXT_LOG_COLUMNS,
+                            _collapsed(rows) if getattr(opts, "collapse", False) else
+                            _grouped(rows) if getattr(opts, "group", False) else rows)
+
+    def looked():
+        more = [f"more than {_ops.MAX_MIRC_LOGS} mIRC logs: the rest were not read"] if mirc_capped[0] else []
+        return [Looked("text log(s)", len(found), unread_logs + more, passed=counts["lines"],
+                       asked="--grep, --after, --before, --address or --no-kernel", missing=missing,
+                       places=norows.asked_places(getattr(opts, "path", None)),
+                       hint="live files with a log's name" + ("" if getattr(opts, "path", None) else
+                                                              ", in the usual folders: name a file or a folder for others"))]
+    return norows.explained(session, result, looked, said_logins)
 
 
-def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_given: bool, log):
+def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_given: bool, log, said: list):
     """text-logs --address: the text logs' lines naming one address and the login records (wtmp, btmp, utmp, lastlog,
-    lastlog2) from it, as one list in time order, and summary.address (the MCP server's round r1224: one attacker's
+    lastlog2) from it, as one list in time order, and summary.address. `said` is given why no login record is shown (the MCP server's round r1224: one attacker's
     events took three jobs and a merge by hand)."""
     after, before, grep = kept_by
     untimed = [0]
@@ -915,7 +927,9 @@ def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_giv
 
     def logins(result):
         told = _ops.run_logins(session, types.SimpleNamespace(path=None, remote=False), log)
+        read = shown = 0
         for r in told.rows:
+            read += 1
             if names_it(r["host"], "") is None and names_it(r["address"], "") is None:
                 continue
             message = f"{r['event'] or r['type']}: user {r['user'] or '?'} on {r['line'] or '?'}"
@@ -935,7 +949,11 @@ def _one_address(rows, session, wanted: str, names_it, kept_by: tuple, paths_giv
             row.update(file=r["file"], line=r["record"], time=r["time"], time_from="this line" if r["time"] else None,
                        year_from="the record's own time" if r["time"] else None, kind="login-record", pid=r["pid"],
                        address=r["address"] or r["host"], user=r["user"], message=message, note=r["note"])
+            shown += 1
             yield row
+        if not shown:
+            said.extend(norows.of_result("login records", told) or
+                        [("left out", f"login records: {read} read, none of them what was asked for")])
         failed = told.summary.get("problems") or 0
         result.notes.extend(told.notes[-failed:] if failed else [])
 
@@ -1536,5 +1554,13 @@ def run_systemd_journal(session, opts, log) -> Result:
             result.notes.append(f"summary.journal_files: the first {told.limit} files, and {told.dropped} more not in it")
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
+        trouble.extend(problems)
+        if unsure:
+            trouble.append(f"{unsure} entr(ies) have a field that could not be read, which might have matched")
 
-    return _simple_result("systemd-journal", SYSTEMD_JOURNAL_COLUMNS, rows)
+    trouble: list[str] = []
+    result = _simple_result("systemd-journal", SYSTEMD_JOURNAL_COLUMNS, rows)
+    return norows.explained(session, result, lambda: [
+        Looked("systemd journal file(s)", len(found), trouble, passed=result.summary["entries"], aside=deleted,
+               asked="live files, with --unit, --grep, --after and --before", missing=missing,
+               places=norows.asked_places(getattr(opts, "path", None)))])

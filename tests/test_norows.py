@@ -32,8 +32,9 @@ READS = {
     "search-index": "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
     "tasks": "/Windows/System32/config/SOFTWARE", "execution": "/Windows/System32/config/SYSTEM",
     "launched": "/Windows/System32/config/SYSTEM", "logins": "/var/log/wtmp",
-    "recycle-bin": "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$IABCDEF.txt"}
-KINDS_SAID = [*READS, "lnk", "burns", "exif"]
+    "recycle-bin": "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$IABCDEF.txt",
+    "text-logs": "/var/log/syslog", "systemd-journal": "/var/log/journal/0123456789abcdef0123456789abcdef/system.journal"}
+KINDS_SAID = [*READS, "lnk", "burns", "exif", "doc-meta"]
 
 
 def _session(tmp_path, monkeypatch, contents, unread=None, streams=None):
@@ -67,8 +68,9 @@ def _session(tmp_path, monkeypatch, contents, unread=None, streams=None):
         raise OSError("bad sector")
     monkeypatch.setattr(files, "stream", stream)
     monkeypatch.setattr(files, "open_entry", open_entry)
+    monkeypatch.setattr(files, "prefetch_entries", lambda *_, **__: None)
     monkeypatch.setattr(ops, "run_journal", _no_journal)
-    return types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, zone=lambda: None,
+    return types.SimpleNamespace(index=ix, case_insensitive=True, disk=None, zone=lambda: None, matcher=lambda regex: regex,
                                  volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
 
 
@@ -326,7 +328,7 @@ def test_a_folder_not_read_elsewhere_is_not_told(tmp_path, monkeypatch):
     session._index, session.disk_name = session.index, "web01"
     for path, told in (("/a", False), ("/Users/x", True)):
         result = ops.run_doc_meta(session, types.SimpleNamespace(**{**KINDS["doc-meta"][1], "path": [path]}), lambda message: None)
-        assert not list(result.rows) and ("no_rows" in result.summary) == told
+        assert not list(result.rows) and result.summary["no_rows"] == ("not read" if told else "not found")
         result = ops.run_grep(session, types.SimpleNamespace(**{**KINDS["grep"][1], "text": ["none"], "under": path}),
                               lambda message: None)
         assert not list(result.rows) and result.summary["no_rows"] == ("not read" if told else "empty")
@@ -375,3 +377,32 @@ def test_exif_says_which_files_it_did_not_look_into(tmp_path, monkeypatch):
     what, said = _run(session, "exif", path=["/none"])
     assert what == "not found" and "/none" in said
     assert _run(_session(tmp_path, monkeypatch, {"/x/a.jpg": None}), "exif")[0] is None     # a row says that it was not read
+
+
+def test_a_filter_that_leaves_every_log_line_out(tmp_path, monkeypatch):
+    line = b"Oct  5 13:06:38 web01 sshd[411]: Failed password for root from 192.0.2.7 port 4022 ssh2\n"
+    logs = {"/var/log/auth.log": line * 3}
+
+    def run(contents=logs, **more):
+        return _run(_session(tmp_path, monkeypatch, contents), "text-logs", **more)
+    assert run()[0] is run(grep="root")[0] is None
+    what, said = run(grep="nobody")
+    assert what == "left out" and "1 read, and 3 record(s) in them" in said and "--grep" in said
+    what, said = run(address="192.0.2.8")
+    assert what == "left out" and "3 record(s)" in said and "login records: " in said       # which it looks in too
+    assert run({"/var/log/syslog": b""})[0] == "empty"
+    what, said = run({**logs, "/var/log/syslog": None}, grep="nobody")
+    assert what == "not read" and "/var/log/syslog: not read: bad sector" in said and "3 record(s)" in said
+    what, said = run({"/srv/app.txt": line}, path=["/srv"])
+    assert what == "not found" and "live files with a log's name" in said
+
+
+def test_documents_that_were_not_looked_into(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/x/plan": b"text", "/x/b": b"text"})
+    what, said = _run(session, "doc-meta", path=["/x"])
+    assert what == "not found" and "2 other file(s) there, which --by-content reads" in said
+    gone = OSError("no answer")
+    monkeypatch.setattr("cdexp.analyses.content.unanswered", lambda exc: True)
+    monkeypatch.setattr(files, "open_entry", lambda *_: (_ for _ in ()).throw(gone))
+    what, said = _run(session, "doc-meta", path=["/x"], by_content=True)
+    assert what == "not read" and "/x/plan: " in said and "whether it is a document is not known" in said
