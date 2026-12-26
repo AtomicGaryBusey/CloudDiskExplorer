@@ -41,7 +41,7 @@ from urllib.parse import quote, urlsplit
 import requests
 
 from . import bulkhash
-from .blob import http_session
+from .blob import MAX_LIST, Oversized, ask, http_session, range_refused
 
 API_VERSION = "2023-11-03"
 SAMPLE = 1 << 20
@@ -83,7 +83,9 @@ class Storage:
         sent.update(headers or {})
         for attempt in range(4):
             try:
-                response = self.session.request(method, url, headers=sent, data=data, timeout=60)
+                response = ask(self.session, method, url, MAX_LIST, expect, headers=sent, data=data, timeout=60)
+            except Oversized as exc:
+                raise PreserveError(f"{method} {_plain(url)}: {exc}") from None
             except requests.RequestException as exc:
                 if attempt == 3:
                     raise PreserveError(f"{method} {_plain(url)}: {type(exc).__name__}") from None
@@ -207,10 +209,15 @@ def digests_of(disk, log=None, label: str = "copy", chunk: int = 8 << 20, worker
                 headers = {"Range": f"bytes={offset}-{offset + length - 1}", "x-ms-version": API_VERSION}
                 if getattr(disk, "etag_header", None):   # the version opened, or HTTP 412: no hash of a mix
                     headers["If-Match"] = disk.etag_header
-                response = session.get(disk.url, headers=headers, timeout=120)
-                if response.status_code == 206 and len(response.content) == length:
-                    return response.content
+                response = ask(session, "GET", disk.url, length, (206,), headers=headers, timeout=120)
                 problem = f"HTTP {response.status_code}, {len(response.content)} bytes"
+                if response.status_code == 206:
+                    refused = range_refused(response, offset, offset + length - 1)
+                    if not refused and len(response.content) == length:
+                        return response.content
+                    problem = refused or problem
+            except Oversized as exc:
+                raise PreserveError(f"reading the {label} at {offset}: {exc}") from None
             except requests.RequestException as exc:
                 problem = type(exc).__name__
             if attempt == 3:

@@ -759,6 +759,9 @@ Checked against the code on 2026-12-21: most were fixed in later rounds and neve
   the unpinned install; the tested and untested platforms stated; the cloud tools' platforms as recorded (Linux
   session); PowerShell 5.1 and 7.7 re-checked (Windows x64 session: non-ASCII names corrupted through 5.1's `>` and
   any pipe into a cmdlet); the Node version stated.
+- **XFS's planner leaves folder blocks out under load** (seen 2026-12-25; reads are right, only slower): with ten copies of
+  `tests/test_xfs_btree_dirs.py -k planner` at once the walk after the plan asks for 1 to 800 more pages, before and after that day's change of
+  `blob.py` alike; alone it asks for none. Find out what the planner gives up on, and when.
 - [ ] **Wall-clock bounds in tests** (found 2026-12-14): 28 asserts in 17 files bound a call's time (`perf_counter() -
   started < N`). One (forteagent's) failed under load on Windows ARM64 and could not fail on what it guarded (0.39 s
   with its cap, 0.42 s without): replaced by a count in 2da68830. Check each of the others: does removing what it

@@ -421,6 +421,7 @@ class _FolderHandler(http.server.BaseHTTPRequestHandler):
             f.seek(start)
             data = f.read(end - start + 1)
         self.send_response(206)
+        self.send_header("Content-Range", f"bytes {start}-{end}/*")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("ETag", '"test"')
         self.end_headers()

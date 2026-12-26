@@ -49,6 +49,7 @@ class Source:
                 failing = source.gone or any(first < end and start <= last for start, end in source.bad)
                 data = b"" if failing else source.data[first:last + 1]
                 self.send_response(503 if failing else 206)
+                self.send_header("Content-Range", f"bytes {first}-{last}/{len(source.data)}")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)

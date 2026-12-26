@@ -170,7 +170,7 @@ def test_pages_of_a_file_read_in_parallel_count_when_the_file_is_read(source):  
 
 def test_a_whole_disks_hash_that_a_thread_could_not_read_for_ends_with_an_error(monkeypatch):
     class Session:
-        def get(self, *args, **kwargs):
+        def request(self, *args, **kwargs):
             raise blob.requests.ConnectionError("gone")
     monkeypatch.setattr(preserve, "http_session", Session)
     monkeypatch.setattr(preserve.time, "sleep", lambda s: None)

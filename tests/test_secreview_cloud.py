@@ -47,6 +47,8 @@ class _Quiet(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         for key, value in (headers or {}).items():
             self.send_header(key, value)
+        if status == 206:
+            self.send_header("Content-Range", self.headers["Range"].replace("=", " ") + "/*")
         if "Content-Length" not in (headers or {}):
             self.send_header("Content-Length", str(len(body)))
         self.end_headers()

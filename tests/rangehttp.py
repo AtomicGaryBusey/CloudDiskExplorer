@@ -35,6 +35,7 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
             f.seek(start)
             data = f.read(end - start + 1)
         self.send_response(206)
+        self.send_header("Content-Range", f"bytes {start}-{end}/*")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

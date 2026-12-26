@@ -307,6 +307,9 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
   memory while its volume is open,
 - follows Get Page Ranges continuations (`NextMarker`), so a long list of written ranges is never cut
   short and the rest read as zeros; a continuation that makes no progress means "read everything",
+- reads no more of an answer than was asked for (`blob.ask`): its status, length and `Content-Range` are looked at first, a longer
+  one or one of another range is refused, nothing in it is unpacked, and one that comes slower than 64 KiB in 30 seconds is given up.
+  The answer's headers are bounded by Python's own limits (100 lines of 64 KiB), with the time limit between two reads only,
 - in the CLI, reports network and HTTP errors as `blob.RemoteError`, whose message names the URL
   without its query string. The top-level error handler prints every unexpected error as one line,
   `cdexp: error: ...`, after removing URL query strings with `blob.scrub` (which also catches the

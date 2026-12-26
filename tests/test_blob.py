@@ -141,6 +141,7 @@ def _faulty_server(path, fault):
                 self.end_headers()
                 return
             self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/*")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             if what == "cut":

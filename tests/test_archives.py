@@ -548,6 +548,7 @@ class _Folder(http.server.BaseHTTPRequestHandler):
         m = re.match(r"bytes=(\d+)-(\d+)", self.headers.get("Range", ""))
         data = p.read_bytes()[int(m[1]):int(m[2]) + 1]
         self.send_response(206)
+        self.send_header("Content-Range", f"bytes {m[1]}-{m[2]}/*")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

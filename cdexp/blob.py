@@ -76,6 +76,12 @@ PATIENT_WAITS = (15, 30, 60, 120)
 # One request's timeouts, in seconds: to connect, and between bytes of the answer. A source that takes the connection
 # and never answers costs this much an attempt (a test shortens it: tests/test_outage_real.py).
 TIMEOUT = (10, 30)
+# An answer's body is read while it arrives, no further than the bytes that were asked for, and with a floor to its pace: a
+# server that sends a byte now and then held a read for as long as it liked, since TIMEOUT is only between bytes. The floor
+# is far below any line a disk can be examined over (2 KiB a second for each request).
+SLOW_WINDOW, SLOW_BYTES = 30.0, 64 << 10
+MAX_LIST = 16 << 20         # an answer of page ranges (Azure gives at most 10,000 in one: under 1 MiB)
+MAX_ERROR = 64 << 10        # an error's body, read only so that its connection can be used again
 # A raw download (the GUI's /raw route) is patient too, but within this many seconds from its read's first attempt:
 # a client waits for each read of the body, and the cdexp MCP server's waits 600 s. A wait that would end past it
 # is not begun, and within a round no attempt, back-off or Retry-After sleep goes past it either: a read is given up
@@ -266,6 +272,70 @@ def http_session() -> requests.Session:
     session.headers["User-Agent"] = user_agent()
     session.mount("https://", _SharedTLS())
     return session
+
+
+class Oversized(requests.exceptions.InvalidSchema):
+    """An answer longer than what was asked for, or of another range: a server that does not do what it says. Not asked
+    again."""
+
+
+def ask(session, method: str, url: str, most: int, wanted=(200,), until: float | None = None, **options) -> requests.Response:
+    """The answer to one request, its body (`content`) read here: at most `most` bytes of one whose status is in `wanted`, as
+    they are stored (nothing is unpacked: a small answer could become any size, and a blob's own Content-Encoding is a
+    property of it, not of the transfer). requests reads a whole body before its status or length can be looked at, so a
+    server decided how much memory a read of 1 MiB took (the Daybreak review, 2026-12-25). A longer one is Oversized; one
+    that comes slower than SLOW_BYTES in SLOW_WINDOW, or is not whole by `until` (time.monotonic()), is a Timeout."""
+    import urllib3
+
+    headers = {**(options.pop("headers", None) or {}), "Accept-Encoding": "identity"}
+    response = session.request(method, url, headers=headers, stream=True, **options)
+    try:
+        length = response.headers.get("Content-Length", "")
+        length = int(length) if length.isascii() and length.isdigit() else None
+        body = bytearray()
+        if method == "HEAD" or response.status_code not in wanted and (length is None or length > MAX_ERROR):
+            response.close()
+        else:
+            if response.status_code not in wanted:
+                most = MAX_ERROR
+            elif length is not None and length > most:
+                raise Oversized(f"it answered with {length} bytes where at most {most} were asked for")
+            window, had = time.monotonic(), 0
+            try:
+                while part := response.raw.read1(min(1 << 20, most + 1 - len(body)), decode_content=False):
+                    body += part
+                    if len(body) > most:
+                        raise Oversized(f"it sent more than the {most} bytes that were asked for")
+                    now = time.monotonic()
+                    if until is not None and now > until:
+                        raise requests.exceptions.ReadTimeout("the answer was not whole in the time there was for it")
+                    if now - window > SLOW_WINDOW:
+                        if len(body) - had < SLOW_BYTES:
+                            raise requests.exceptions.ReadTimeout("the answer came too slowly")
+                        window, had = now, len(body)
+            except urllib3.exceptions.ReadTimeoutError as exc:
+                raise requests.exceptions.ConnectionError(exc) from None
+            except urllib3.exceptions.SSLError as exc:
+                raise requests.exceptions.SSLError(exc) from None
+            except urllib3.exceptions.HTTPError as exc:
+                raise requests.exceptions.ChunkedEncodingError(exc) from None
+        response._content, response._content_consumed = bytes(body), True      # what .content gives from here on
+        return response
+    except BaseException:
+        response.close()            # what was not read must not be taken for the next answer
+        raise
+
+
+def range_refused(response, first: int, last: int) -> str:
+    """Why a 206 is not the answer to a request for the bytes `first` to `last`; "" when it is. An answer's bytes were taken
+    for those asked for by their number alone."""
+    said = response.headers.get("Content-Range", "")
+    match = re.fullmatch(r"bytes (\d{1,20})-(\d{1,20})/(\d{1,20}|\*)", said.strip(), re.ASCII | re.IGNORECASE)
+    if match is None:
+        return f"gave no byte range with its answer to one ({said[:60]!r})" if said else "did not say which bytes it answered with"
+    if int(match[1]) != first or int(match[2]) > last:
+        return f"answered with the bytes {match[1]}-{match[2]} where {first}-{last} were asked for"
+    return ""
 
 
 def _remote_error(message: str, target: str, status: int | None = None, retry: bool = False) -> RemoteError:
@@ -1257,7 +1327,9 @@ class RemoteDisk(io.RawIOBase):
             tried = attempt + 1
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
-                response = self._sent(asker, unanswered, method, url or self.url, headers=headers, timeout=timeout)
+                response = self._sent(asker, unanswered, method, url or self.url,
+                                      MAX_LIST if byte_range is None else byte_range[1] - byte_range[0] + 1,
+                                      (200,) if byte_range is None else (206,), deadline, headers=headers, timeout=timeout)
                 status = response.status_code
                 if status == 429 or "Retry-After" in response.headers:
                     most = RETRIES          # too many requests: that is no answer about the place, and to be waited for
@@ -1286,6 +1358,9 @@ class RemoteDisk(io.RawIOBase):
                     if method == "GET" and byte_range is not None and status != 206:
                         FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} ignored the Range header (HTTP {status})", target, status)
+                    if method == "GET" and byte_range is not None and (why := range_refused(response, *byte_range)):
+                        FAILED_REQUESTS.add(target, byte_range)
+                        raise _remote_error(f"{SOURCE} {why}", target, status)
                     answered = response.headers.get("ETag")
                     if self.etag_header and method == "GET" and answered and answered != self.etag_header:
                         FAILED_REQUESTS.add(target, byte_range)
@@ -1305,6 +1380,9 @@ class RemoteDisk(io.RawIOBase):
                         self.stats.requests += 1
                         self.stats.bytes += len(response.content) if method == "GET" else 0
                     return response
+            except Oversized as exc:
+                FAILED_REQUESTS.add(target, byte_range)
+                raise _remote_error(f"{SOURCE} did not answer the request: {exc}", target) from None
             except requests.RequestException as exc:
                 if self.auth is not None and (why := self.auth.refused(exc)):    # not the reader: asked no more
                     FAILED_REQUESTS.add(target, byte_range)
@@ -1347,12 +1425,12 @@ class RemoteDisk(io.RawIOBase):
         goes nowhere, and this thread gets a session, so a connection, of its own for the next request."""
         session = self._session
         if asker is None or asker.cancel is None:
-            return session.request(*request, **options)
+            return ask(session, *request, **options)
         done, got = threading.Event(), []
 
         def send():
             try:
-                got.append((session.request(*request, **options), None))
+                got.append((ask(session, *request, **options), None))
             except BaseException as exc:
                 got.append((None, exc))
             finally:

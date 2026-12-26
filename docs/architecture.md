@@ -246,7 +246,8 @@ requested length.
 **Retries and errors.** Each request is tried up to 5 times, with backoff of 0.5, 1, 2 and 4
 seconds, or as long as a `Retry-After` in seconds asks (at most 60). `408`, `429`, `500`, `502`, `503`
 and `504` responses (those Azure's own SDKs retry) and network errors (`requests.RequestException`,
-which includes a body cut short) are retried. Any other status of 400 or more fails at once, without
+which includes a body cut short, and one slower than 64 KiB in 30 seconds) are retried. An answer longer than what was asked
+for, or of another range, is refused at once (`blob.ask`, `range_refused`; `tests/test_bounded_answers.py`). Any other status of 400 or more fails at once, without
 retries. A file `cp` cannot read is named on standard error, left out of the manifest and removed,
 and `cp` exits 1 (`tests/test_blob.py`). Failures raise
 `blob.RemoteError` (an `OSError`), whose message never contains a SAS token: it names the URL
@@ -842,6 +843,7 @@ cancellation between files.
 | `dissect.ntfs`, `dissect.extfs`, `dissect.xfs`, `dissect.fat` | Filesystems |
 | `dissect.fve` (4.6 or later, `needs.py`) | BitLocker and LUKS (patched by `fvefix.py` and `luksfix.py`) |
 | `requests` | HTTP |
+| `urllib3` (2.6 or later) | An answer's body read as it arrives (`blob.ask`: `read1`) |
 | `defusedxml` | Parsing Get Page Ranges XML responses |
 | `pycdlib` | ISO 9660, Joliet and Rock Ridge trees (LGPL-2.1) |
 | `cryptography` | AES-XTS for BitLocker and LUKS (`fastcrypto.py`) |

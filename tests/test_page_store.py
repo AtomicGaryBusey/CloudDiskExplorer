@@ -91,6 +91,8 @@ def served(tmp_path):
             self.send_response(code)
             self.send_header("ETag", '"one"')
             self.send_header("Accept-Ranges", "bytes")
+            if code == 206:
+                self.send_header("Content-Range", f"{self.headers['Range'].replace('=', ' ')}/{len(data)}")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             if self.command == "GET":

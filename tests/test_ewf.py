@@ -287,6 +287,7 @@ def test_a_split_set_at_a_url_is_found_and_read(env, tmp_path, capsys):
                 f.seek(start)
                 data = f.read(end - start + 1)
             self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/*")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("ETag", f'"{path.name}"')
             self.end_headers()
@@ -553,6 +554,7 @@ def test_a_remote_segment_s_probe_that_gets_no_answer_is_not_a_missing_segment(a
             start, end = map(int, self.headers["Range"].split("=")[1].split("-"))
             data = first.read_bytes()[start:end + 1]
             self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/*")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

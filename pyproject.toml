@@ -28,6 +28,7 @@ dependencies = [
     "defusedxml>=0.7",
     "pycdlib>=1.14",
     "requests>=2.31",
+    "urllib3>=2.6",
     "dissect-squashfs>=1",
     "dissect-btrfs>=1",
     "dissect-vmfs>=3",
