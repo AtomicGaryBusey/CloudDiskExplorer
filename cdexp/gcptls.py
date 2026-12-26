@@ -91,13 +91,10 @@ class _Pinned(HTTPAdapter):
         return super().init_poolmanager(*args, ssl_context=self._tls, server_hostname=self._name, **kwargs)
 
     def cert_verify(self, conn, url, verify, cert):
-        """requests has urllib3 load its bundle of public authorities into the context: none is wanted."""
+        """requests has urllib3 load its bundle of public authorities into the context: none is wanted. And whatever a
+        caller says of `verify`, the certificate is checked."""
         super().cert_verify(conn, url, True, None)
         conn.ca_certs = conn.ca_cert_dir = None
-
-    def send(self, request, stream=False, timeout=None, verify=True, cert=None, proxies=None):
-        # whatever the session, the environment (REQUESTS_CA_BUNDLE, HTTPS_PROXY) or the caller says
-        return super().send(request, stream=stream, timeout=timeout, verify=True, cert=None, proxies={})
 
 
 def session(tls: ssl.SSLContext, vm: str) -> requests.Session:
