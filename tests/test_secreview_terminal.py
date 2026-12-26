@@ -361,7 +361,8 @@ def test_export_manifest_cells_are_guarded_against_formulas(tmp_path):
 
     from cdexp import files as files_mod
 
-    handle, write_row = files_mod.open_manifest(tmp_path / "cdexp-manifest.csv")
+    # `sources`: none, whatever disks other tests opened in this process
+    handle, write_row = files_mod.open_manifest(tmp_path / "cdexp-manifest.csv", sources=lambda: [])
     with handle:
         write_row(["src", "0", "/=cmd|' /C calc'!A0", 5, "m", "s1", "s256", 0, "", "", "", "", "t",
                    "=HYPERLINK(\"http://x\")", 7, "cp", "@SUM(1)"])
