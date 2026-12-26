@@ -35,7 +35,7 @@ def env(tmp_path, monkeypatch):
 def _zip(comment: bytes = b"") -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
-        z.writestr("inside.txt", b"in the zip")
+        z.writestr(zipfile.ZipInfo("inside.txt"), b"in the zip")    # a fixed time: the same bytes at each call
         z.comment = comment
     return out.getvalue()
 
