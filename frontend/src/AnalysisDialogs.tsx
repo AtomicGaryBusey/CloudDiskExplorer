@@ -542,6 +542,7 @@ export function AnalysisDialog({
     setCarveFree(false);
     setDiffQuiet(false);
     setDiffHashMiB("");
+    setDiffFetchMiB("");
     setDiskOffset(false);
     setExtractDeleted(false);
     setFreeCase(false);

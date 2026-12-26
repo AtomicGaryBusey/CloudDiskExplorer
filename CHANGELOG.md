@@ -7,6 +7,7 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed:** the GUI's **Most to download from remote disks** starts empty for each comparison: it kept the amount given for the one before.
 - **Fixed, can affect results:** `unified-log --after` and `--before` say how many events have no time, as no timesync record of their boot was
   read: they were left out with no word, though they may be in the window (`without_time` in the summary).
 - **Fixed:** `diff --fetch-limit` counts each request to AWS that Amazon's library makes again by itself after a failure, before it goes out:
