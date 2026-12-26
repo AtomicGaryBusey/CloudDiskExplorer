@@ -129,12 +129,12 @@ def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None, compared
                 log(f"opening the image {cli._printable(row['path'])} on side {'A' if session is a else 'B'}")
                 sides.append(cli.Session(argparse.Namespace(disk=source, volume="auto", rebuild=False)))
             if plan is not None:
-                nested._plan = (plan, after["path"])
+                nested._plan = (plan, name)
             result = _ops.run_diff(*sides, nested, inner_log)
             found = list(result.rows)
         except (SystemExit, Exception) as exc:   # a damaged or locked image: said, the rest of the diff kept
             if plan is not None:
-                plan.drop(after["path"])
+                plan.drop(name)            # its own place only, not that of another entry of its path
             message = exc.code if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
             # a side's source can be a URL with a SAS token, which an error can quote (the commit security review)
             inside[name] = {"error": cli._printable(cli.scrub(str(message)))[:300]}

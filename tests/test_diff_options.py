@@ -991,6 +991,23 @@ def test_two_entries_of_one_image_path_are_each_said_as_they_turned_out(tmp_path
     assert "another entry has the same path" in error and "(record 65)" in error and len(opened) == 2
 
 
+def test_an_image_left_out_of_the_estimate_takes_only_its_own_place_with_it(monkeypatch):
+    """The commit security review of 6bb5bebe: a second entry of one path, not opened, took the first one's counts out."""
+    from cdexp import hashplan
+    side = types.SimpleNamespace(source="disk", volume=types.SimpleNamespace(label="0"), case_insensitive=True,
+                                 index=types.SimpleNamespace(lookup_all=lambda path, case_insensitive: [{"id": 7}]))
+    monkeypatch.setattr(cli, "Session", lambda args: types.SimpleNamespace(close=lambda: None, volume=side.volume))
+
+    def counted(a, b, opts, log):
+        opts._plan[0].place(opts._plan[1])
+        return types.SimpleNamespace(rows=[], summary={})
+    monkeypatch.setattr(ops, "run_diff", counted)
+    plan, inside = hashplan.Plan(), {}
+    pairs = [({"path": "/vm.vhdx", "id": n, "ref": n}, {"path": "/vm.vhdx", "id": n, "ref": n}) for n in (7, 8)]
+    ops._diff_into_images(side, side, pairs, types.SimpleNamespace(), inside, lambda m: None, plan)
+    assert [p.where for p in plan.places] == ["/vm.vhdx"] and len(inside) == 2
+
+
 def test_the_api_takes_hash_changed():
     from cdexp.gui import analysis, server
 
