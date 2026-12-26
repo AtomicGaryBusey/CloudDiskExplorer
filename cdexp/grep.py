@@ -388,9 +388,16 @@ def refused(pattern: str, any_case: bool = False, as_bytes: bool = False, work: 
     promise of an end: .*foo.*bar passes, and is slow on a long line full of foo (TODO: a time limit)."""
     if len(pattern) > MAX_PATTERN:
         return f"at most {MAX_PATTERN} characters"
+    import re._parser as parser
+
     try:
-        if regex_risky(pattern) or as_bytes and regex_risky(pattern.encode("utf-8")):
-            return RISKY
+        for form in (pattern, pattern.encode("utf-8")) if as_bytes else (pattern,):
+            try:
+                parser.parse(form)
+            except re.error as exc:         # said as what it is: regex_risky takes it for one that repeats without end
+                return f"not a valid regular expression: {exc}"
+            if regex_risky(form):
+                return RISKY
         why = regex_slow(pattern, any_case, as_bytes, work)
     except RecursionError:
         return "its groups are nested too deep"

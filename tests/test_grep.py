@@ -199,6 +199,10 @@ def test_every_option_of_the_api_that_takes_a_pattern_refuses_a_slow_one(kind, k
         assert refused.value.args and "bad_request" in repr(vars(refused.value)), bad[:40]
     for good in QUICK:
         assert options(good) == ([good] if whole else good)
+    # one that is no pattern at all is said to be that, not to repeat too much (the Linux run on Python 3.14, 2026-12-25)
+    for wrong, why in (("foo(", "unterminated subpattern"), ("a**", "multiple repeat"), ("[z-a]", "bad character range")):
+        with pytest.raises(ApiError, match=why):
+            options(wrong)
 
 
 def test_a_pattern_with_either_case_is_checked_so():
@@ -281,6 +285,8 @@ def test_the_check_of_a_pattern_ends():
     wide = "[" + "".join(chr(0x4e00 + 3 * n) + "-" + chr(0x4e01 + 3 * n) for n in range(250)) + "]"
     assert "nested too deep" in grep.refused("(" * 2000 + "a" + ")" * 2000)
     assert "too many times" in grep.refused("a{99999999999999999999}")
+    assert "not a valid regular expression: bad escape" in grep.refused(r"\u00e9", as_bytes=True)     # one of text only
+    assert not grep.refused(r"\u00e9")
     work = [grep.WORK_MAX]                                              # shared by the patterns of one request
     assert not grep.refused(wide + "x", work=work) and work[0] < grep.WORK_MAX - 1000       # by what they take, not one each
     assert "too many to follow" in [grep.refused(wide + "x", work=work) for _ in range(100)][-1]
