@@ -6,6 +6,7 @@ The volumes are written here byte by byte, so what each cluster holds is known."
 import json
 import random
 import struct
+import tracemalloc
 
 import pytest
 
@@ -163,12 +164,12 @@ def test_the_claims_found_shared_are_those_that_overlap(seed):
         rows = [(ref, r.randrange(clusters), r.randrange(1, r.choice((3, 9))), r.randrange(3), r.random() < .8)
                 for ref in range(r.randrange(12))]
         for ref, first, count, made, mark in rows + rows[::2]:                   # the walk may meet an entry twice
-            claims.add(first, count, ref, made, f"{ref}", mark)
+            claims.add(first, count, ref, made, mark)
         told = list(claims.shared())
         found = {ref: (name, same) for ref, name, same in told}
         assert len(told) == len(found)                                          # each is marked once
         for ref, first, count, made, mark in rows:
-            over = {f"{q}": (f, m) == (first, made) for q, f, c, m, _ in rows if q != ref and f < first + count and first < f + c}
+            over = {q: (f, m) == (first, made) for q, f, c, m, _ in rows if q != ref and f < first + count and first < f + c}
             assert (ref in found) == (mark and bool(over))
             if ref in found:
                 name, same = found[ref]
@@ -179,9 +180,41 @@ def test_many_entries_of_one_cluster_are_gone_through_once():
     """100,000 entries of one cluster, each met three times: one mark each, by a pass over them, not each against each."""
     claims = fatdeleted.Claims()
     for ref in list(range(100_000)) * 3:
-        claims.add(5, 1, ref, 1, "x")
-    assert len(claims.rows) == 100_000
-    assert sum(1 for _ in claims.shared()) == 100_000
+        claims.add(5, 1, ref, 1)
+    assert sum(1 for _ in claims.shared()) == len(claims.rows) == 100_000
+
+
+def test_the_claims_of_a_large_volume_are_small():
+    claims = fatdeleted.Claims()
+    tracemalloc.start()
+    try:
+        for ref in range(50_000):
+            claims.add(ref // 2, 1, ref, ref)
+        kept = tracemalloc.get_traced_memory()[0]
+        told = sum(1 for _ in claims.shared())
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert told == 50_000 and kept < 100 * told and most < 140 * told
+
+
+def test_past_the_number_compared_it_is_not_known(env, tmp_path, monkeypatch, capsysbinary):  # noqa: F811
+    """Not "free, so still its own": nothing was compared to say so."""
+    monkeypatch.setattr(fatdeleted, "MAX_CLAIMS", 3)
+    image = _written_over(tmp_path)
+    disk, volume, rows, said = _index(image, tmp_path)
+    try:
+        states = {path: json.loads(row["ntfs"])["fat_deleted"] for (path, deleted), row in rows.items() if deleted}
+        assert states["/?IRST.TXT"]["shared_with"] == "/?ECOND.TXT"             # what was compared is still said
+        assert states["/?EFORE.TXT"].get("shared_with") is None
+        for path, state in states.items():
+            assert state.get("shared_unchecked", False) is (state["contents"] == fatdeleted.READABLE)
+            assert state["contents"] != fatdeleted.READABLE or files.deleted_clusters(volume, rows[path, 1]) == "unknown"
+        assert any(line.startswith("warning: there are more than 3 deleted entries to compare") for line in said)
+    finally:
+        disk.close()
+    cli.main(["stat", str(image), "/?EFORE.TXT"])
+    assert "not known: the volume has more deleted entries" in capsysbinary.readouterr().out.decode()
 
 
 def test_an_entry_of_an_unknown_geometry_claims_nothing():
@@ -189,7 +222,7 @@ def test_an_entry_of_an_unknown_geometry_claims_nothing():
     claims = fatdeleted.Claims()
     entry = fatdeleted.Deleted.__new__(fatdeleted.Deleted)
     entry.placed, entry.cluster = False, 5
-    entry.claim(claims, "/x", fatdeleted.READABLE)
+    entry.claim(claims, fatdeleted.READABLE)
     assert not claims.rows
 
 

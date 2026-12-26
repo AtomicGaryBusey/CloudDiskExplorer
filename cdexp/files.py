@@ -830,7 +830,8 @@ def deleted_clusters(volume, entry, stream: str = "", variant: str = "") -> tupl
             state = json.loads(entry["ntfs"] or "{}")
             state = state.get("exfat_deleted" if volume.fs_type == "exfat" else "fat_deleted") or {}
             # free, but claimed by another deleted entry too (fatdeleted.Claims): the bytes may be that one's
-            if state.get("contents") == fatdeleted.READABLE and not state.get("shared_with"):
+            if state.get("contents") == fatdeleted.READABLE and not state.get("shared_with") and \
+                    not state.get("shared_unchecked"):
                 return -(-entry["size"] // volume.fs.cluster_size), 0
         if volume.fs_type in ("udf", "qnx", "jffs2") and not stream:
             return volume.fs.in_use_again(volume.fs.entry(entry["ref"]))

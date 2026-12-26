@@ -81,9 +81,17 @@ function Prop({
 
 /** Another deleted entry claims some of this one's clusters, in cdexp stat's words (cli.py, _shared_said). */
 function SharedClusters({ state, stream }: {
-  state: { shared_with?: string; shared_same_time?: boolean }; stream?: string;
+  state: { shared_with?: string; shared_same_time?: boolean; shared_unchecked?: boolean }; stream?: string;
 }) {
-  if (!state.shared_with) return null;
+  if (!state.shared_with) {
+    return state.shared_unchecked ? (
+      <Prop
+        name="Clusters also claimed by"
+        value="not known"
+        warn="The volume has more deleted entries than cdexp compares, so these contents may be another deleted file's"
+      />
+    ) : null;
+  }
   return (
     <Prop
       name={stream ? `${printable(stream)}: clusters also claimed by` : "Clusters also claimed by"}

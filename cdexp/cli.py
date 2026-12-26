@@ -3105,7 +3105,8 @@ def _shared_said(state: dict) -> list[tuple[str, str]]:
     NTFS: index._mark_claims)."""
     other = state.get("shared_with")
     if not other:
-        return []
+        return [("clusters also claimed by", "not known: the volume has more deleted entries than cdexp compares, so these "
+                 "contents may be another deleted file's")] if state.get("shared_unchecked") else []
     why = "deleted too, with the same first cluster and time created: an earlier name of this file, or another file, " \
           "whose contents these may be" if state.get("shared_same_time") else \
           "deleted too: one was written over the other, so these contents may be that one's"

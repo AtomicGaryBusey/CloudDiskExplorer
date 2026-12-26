@@ -1396,26 +1396,31 @@ def _mark_claims(index: Index, parsed: dict, log) -> None:
     {stream: that one's record number}, or `shared_unchecked` where not all was compared. $Bitmap has such clusters as free, and only one of the two can be right: the later file
     was written over the earlier, then deleted too (fatdeleted.Claims, for FAT and exFAT). A deleted folder's index, or
     any other attribute, claims clusters as well."""
-    from .fatdeleted import _overlaps
+    from .fatdeleted import overlaps
     from .mftfast import decode_runs
 
+    # First cluster, one past the last, the record's number, which of its claims (its stream's name is there): big-endian, so
+    # they sort as numbers do. As tuples, 2,000,000 took 560 MB (the Daybreak review, 2026-12-25)
+    packed = struct.Struct(">QQQI")
     rows, left_out = [], False
     for segment, record in parsed.items():
-        for stream, pairs in record.claims:
+        for number, (_, pairs) in enumerate(record.claims):
             for lcn, count in decode_runs(pairs, 0, len(pairs)):
-                if lcn is None or lcn < 0 or not count:
+                if lcn is None or not 0 <= lcn < 1 << 63 or not count:        # (no volume has a cluster past that)
                     continue
                 if len(rows) >= MAX_CLAIMED_RUNS:
                     left_out = True
                     break
-                rows.append((lcn, lcn + count, segment, (segment, stream), segment))
+                rows.append(packed.pack(lcn, min(lcn + count, 1 << 63), segment, number))
     if left_out:
         log(f"warning: the deleted files name more than {MAX_CLAIMED_RUNS} runs of clusters: the rest are not compared, "
             f"so whether another deleted file names a deleted file's clusters too is not known")
-    rows.sort(key=lambda row: row[:2])
+    rows.sort()
     shared: dict[int, dict[str, int]] = {}
     unchecked = {segment for segment, record in parsed.items() if record.claims} if left_out else set()
-    for (segment, stream), other in _overlaps(rows, 2):
+    for row, other in overlaps(rows, lambda row: row[16:24]):
+        *_, segment, number = packed.unpack(rows[row])
+        stream, other = parsed[segment].claims[number][0], packed.unpack(rows[other])[2]
         if stream is not None:
             streams = shared.setdefault(segment, bounded.Table(MAX_SHARED_STREAMS))
             if stream not in streams and not streams.put(stream, other):
@@ -1918,7 +1923,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             if child.deleted:
                 details["exfat_deleted"] = deleted_state or {"contents": account.NOT_READ}
                 if deleted_state is not None:       # (read a moment ago: the bitmap is kept in memory)
-                    _exfat_claim(fs, child, deleted_state["contents"], claims, child_path)
+                    _exfat_claim(fs, child, deleted_state["contents"], claims)
                 if details["exfat_deleted"]["contents"] == "first cluster in use again":
                     reused.append((child_path, child.offset, details, child.first_cluster))
             rows.append((child_path, parent_path, name, kind, 0 if child.is_dir else child.size, child.offset,
@@ -1959,9 +1964,19 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
 def _mark_shared(index: Index, claims, state: str, log) -> None:
     """Each deleted entry whose clusters another deleted entry claims too, marked `shared_with` that one's path in its
     `state` (fat_deleted, exfat_deleted): its contents may be the other's. `shared_same_time`: the other has the same
-    first cluster and time created, so it may be this file under an earlier name."""
+    first cluster and time created, so it may be this file under an earlier name. `shared_unchecked`: not all were compared."""
+    from .fatdeleted import MAX_CLAIMS, READABLE
+
+    if claims.kept.dropped:
+        log(f"warning: there are more than {MAX_CLAIMS} deleted entries to compare: the rest are not compared, so whether another "
+            f"deleted entry names a deleted file's clusters too is not known")
+        index.db.execute(f"UPDATE entries SET ntfs = json_set(ntfs, '$.{state}.shared_unchecked', json('true')) "
+                         f"WHERE deleted = 1 AND json_extract(ntfs, '$.{state}.contents') = ?", (READABLE,))
     marked = 0
-    for ref, other, maybe_same in claims.shared():
+    for ref, other_ref, maybe_same in claims.shared():
+        # Its path from the index, not kept for every entry until here. The first, where the walk met it more than once
+        found = index.db.execute("SELECT path FROM entries WHERE ref = ? AND deleted = 1 ORDER BY id LIMIT 1", (other_ref,)).fetchone()
+        other = found[0] if found else f"@{other_ref}"
         for row, extra in index.db.execute("SELECT id, ntfs FROM entries WHERE ref = ? AND deleted = 1", (ref,)).fetchall():
             details = json.loads(extra)
             details[state]["shared_with"] = other
@@ -2003,15 +2018,15 @@ READ_UNCHECKED = ("read with no free check: the volume has no allocation bitmap 
                   "may belong to another file now")
 
 
-def _exfat_claim(fs, entry, contents: str, claims, path: str) -> None:
+def _exfat_claim(fs, entry, contents: str, claims) -> None:
     """As fatdeleted.Deleted.claim: a contiguous file's run, and of a fragmented file or a folder the clusters its
     chain still gives, as far as they are free."""
     from .fatdeleted import READABLE
 
     if contents == READABLE:
-        claims.add(entry.first_cluster, -(-entry.size // fs.cluster_size), entry.offset, entry.btime, path)
+        claims.add(entry.first_cluster, -(-entry.size // fs.cluster_size), entry.offset, entry.btime)
     elif entry.allocated and entry.size and fs.has_bitmap() and fs.is_free(entry.first_cluster):
-        claims.add(entry.first_cluster, 1, entry.offset, entry.btime, path, mark=False)
+        claims.add(entry.first_cluster, 1, entry.offset, entry.btime, mark=False)
 
 
 def _exfat_deleted_state(fs, entry) -> dict:
@@ -2760,7 +2775,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
             lost = facts.lost
             if extra is not None:
                 claimed = _Asked(True)      # (what it reads was read for `extra`, but for a folder's first cluster)
-                claimed(lambda: child.claim(claims, child_path, extra["fat_deleted"]["contents"]), _raised)
+                claimed(lambda: child.claim(claims, extra["fat_deleted"]["contents"]), _raised)
                 lost = lost or claimed.lost
             if lost is not None:
                 unreadable.record(child_path, lost, "its inode could not be read, so whether it is a directory is not known: "

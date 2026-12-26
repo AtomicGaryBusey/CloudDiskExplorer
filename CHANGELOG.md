@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Memory for deleted files that name the same clusters (2026-12-25)
+
+- **Security:** to tell which deleted files name each other's clusters, cdexp kept the path of every deleted FAT and exFAT entry, with no limit: 1.25 MiB of
+  crafted folders took 472 MiB. An entry takes about 100 bytes now, whatever its path, and at most 2,000,000 are compared, as on NTFS, where each takes a
+  third of what it did (71 bytes, not 210). Past that, `stat` and the GUI say that it is not known whether another file's bytes are read (`shared_unchecked`).
+
 ### Connections to a Google Cloud reader (2026-12-25)
 
 - **Security:** the server on a reader VM kept every connection, and a thread for it, for as long as the other side liked, before any proof of the token. A

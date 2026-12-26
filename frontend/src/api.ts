@@ -74,6 +74,8 @@ export interface Entry {
     shared_with?: string;
     /** That entry has the same first cluster and time created: it may be this file under an earlier name. */
     shared_same_time?: boolean;
+    /** Not all deleted entries were compared (there are too many): `shared_with` missing says nothing. */
+    shared_unchecked?: boolean;
   };
   /** exFAT: a deleted entry's first cluster and what can be said of its contents; `now_at`, a live directory that
    * starts at that cluster now; `shared_with` and `shared_same_time` as in fat_recovery. */
@@ -83,6 +85,8 @@ export interface Entry {
     now_at?: string;
     shared_with?: string;
     shared_same_time?: boolean;
+    /** Not all deleted entries were compared (there are too many): `shared_with` missing says nothing. */
+    shared_unchecked?: boolean;
   };
   /** An entry read where it is, not from the index: what it was read from and how far to trust it. */
   carved?: string;

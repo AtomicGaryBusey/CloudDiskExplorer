@@ -25,7 +25,9 @@ checksum matched, how the first cluster was found, and whether the contents can 
 
 from __future__ import annotations
 
+import hashlib
 import struct
+from array import array
 from datetime import datetime
 
 from . import bounded
@@ -386,21 +388,21 @@ class Deleted:
                                                           "when it deletes on FAT32")
         return found
 
-    def claim(self, claims: Claims, path: str, contents: str) -> None:
+    def claim(self, claims: Claims, contents: str) -> None:
         """Add the clusters this entry says were its own, where they are free now: a file's run as it is read, the
         first cluster of one that is not read, or a folder's, where its "." entry still is."""
-        _known(lambda: self._claim(claims, path, contents), None)
+        _known(lambda: self._claim(claims, contents), None)
 
-    def _claim(self, claims: Claims, path: str, contents: str) -> None:
+    def _claim(self, claims: Claims, contents: str) -> None:
         if not self.placed or self.cluster is None or not 2 <= self.cluster < data_clusters(self.fs):
             return          # (not placed: its cluster number means nothing on this volume)
         if self.is_directory():
             if _dot_names(self.fs, self.cluster):
-                claims.add(self.cluster, 1, self.offset, ("folder",), path, mark=False)
+                claims.add(self.cluster, 1, self.offset, ("folder",), mark=False)
         elif contents == READABLE:
-            claims.add(self.cluster, -(-self._size // self.fs.cluster_size), self.offset, self.made, path)
+            claims.add(self.cluster, -(-self._size // self.fs.cluster_size), self.offset, self.made)
         elif contents == IN_USE and cluster_is_free(self.fs, self.cluster):
-            claims.add(self.cluster, 1, self.offset, self.made, path, mark=False)
+            claims.add(self.cluster, 1, self.offset, self.made, mark=False)
 
     def extra(self) -> dict:
         return {"fat_short": self.short_name, "fat_deleted": self.recovery()}
@@ -457,53 +459,71 @@ def contents_state(fs, candidates: list[int], size: int) -> str:
     return READABLE if run_is_free(fs, candidates[0], needed) else IN_USE
 
 
+MAX_CLAIMS = 2_000_000       # deleted entries' runs compared with each other (about 200 MB; 64 MB of directories name as many)
+
+
 class Claims:
     """The clusters deleted entries say were theirs, to tell which two entries claim. Deleting a file frees its
     clusters, the next file is written over them, and deleting that one frees them again: each then reads as
     "contiguous and free", and only one can be right (of random volumes written by macOS, most of the files read
     wrong with nothing to say so were such pairs, 2026-12-23). An entry is known by its own place on the volume (`ref`)
-    and counts once, however often the walk meets it. Used for FAT and exFAT."""
+    and counts once, however often the walk meets it. Used for FAT and exFAT.
+
+    Each claim is a few bytes, and at most MAX_CLAIMS are kept (`kept.dropped`: how many more there were). With each entry's path beside it,
+    1.25 MiB of crafted directories took 472 MiB (the Daybreak review, 2026-12-25)."""
+
+    # first cluster, one past the last, when made (a digest), ref, whether to mark it: big-endian, so they sort as numbers do
+    ROW = struct.Struct(">QQ8sQ?")
 
     def __init__(self):
-        self.rows: dict = {}        # ref: (first cluster, one past the last, when made, whether to mark it, name)
+        self.kept = bounded.Capped(MAX_CLAIMS)
+        self.rows: list[bytes] = self.kept.items
 
-    def add(self, first: int, count: int, ref, made, name: str, mark: bool = True) -> None:
-        self.rows.setdefault(ref, (first, first + count, made, mark, name))
+    def add(self, first: int, count: int, ref: int, made, mark: bool = True) -> None:
+        self.kept.add(self.ROW.pack(first, first + count, hashlib.blake2b(repr(made).encode(), digest_size=8).digest(), ref, mark))
 
     def shared(self):
-        """(ref, name of another entry that claims one of its clusters, whether the two may be one file) of each entry
+        """(ref, ref of another entry that claims one of its clusters, whether the two may be one file) of each entry
         to mark that has one. An entry with the same first cluster and time created may be this file under an earlier
         name (renamed or moved, then deleted), or a copy that kept its time: named only where there is no other."""
-        rows = sorted(((first, end, (first, made), ref, name) for ref, (first, end, made, _, name) in self.rows.items()),
-                      key=lambda row: row[:2])
-        told = set()
-        for who, maybe_same in ((2, False), (3, True)):
-            for ref, name in _overlaps(rows, who):
-                if ref not in told and self.rows[ref][3]:
-                    told.add(ref)
-                    yield ref, name, maybe_same
+        self.rows.sort()
+        last, kept = None, 0
+        for row in self.rows:                   # each entry once, in the same list
+            if row != last:
+                self.rows[kept] = last = row
+                kept += 1
+        del self.rows[kept:]
+        told = bytearray(len(self.rows))
+        for who, maybe_same in ((lambda row: row[:8] + row[16:24], False), (lambda row: row[24:32], True)):
+            for i, other in overlaps(self.rows, who):
+                *_, ref, mark = self.ROW.unpack(self.rows[i])
+                if mark and not told[i]:
+                    told[i] = True
+                    yield ref, self.ROW.unpack(self.rows[other])[3], maybe_same
 
 
-def _overlaps(rows: list[tuple], who: int):
-    """(ref, name of one) of each row (first, end, ..., ref, name), in order of their start, that overlaps a row whose
-    `who` column differs, in one pass each way."""
-    after = [None] * len(rows)          # the next row of another: of those that start later, the first
+def overlaps(rows: list[bytes], who):
+    """(number of a row, number of one that overlaps it and is another's by `who`(row)) of each row that has one. The rows
+    are sorted, and begin with their first cluster and the one past their last, 8 bytes each, big-endian. One pass each way."""
+    after = array("q", bytes(8 * len(rows)))    # the next row of another: of those that start later, the first (-1: none)
+    if rows:
+        after[-1] = -1
     for i in range(len(rows) - 2, -1, -1):
-        after[i] = i + 1 if rows[i + 1][who] != rows[i][who] else after[i + 1]
+        after[i] = i + 1 if who(rows[i + 1]) != who(rows[i]) else after[i + 1]
     furthest = second = None            # of those that start earlier: the one that ends last, and another's
     for i, row in enumerate(rows):
-        first, end, me = row[0], row[1], row[who]
-        before = second if furthest is not None and furthest[who] == me else furthest
-        other = before if before is not None and before[1] > first else \
-            rows[after[i]] if after[i] is not None and rows[after[i]][0] < end else None
+        first, end, me = row[:8], row[8:16], who(row)
+        before = second if furthest is not None and who(rows[furthest]) == me else furthest
+        other = before if before is not None and rows[before][8:16] > first else \
+            after[i] if after[i] >= 0 and rows[after[i]][:8] < end else None
         if other is not None:
-            yield row[3], other[4]
-        if furthest is None or end > furthest[1]:
-            if furthest is not None and furthest[who] != me:
+            yield i, other
+        if furthest is None or end > rows[furthest][8:16]:
+            if furthest is not None and who(rows[furthest]) != me:
                 second = furthest
-            furthest = row
-        elif me != furthest[who] and (second is None or end > second[1]):
-            second = row
+            furthest = i
+        elif me != who(rows[furthest]) and (second is None or end > rows[second][8:16]):
+            second = i
 
 
 def scan(fs, data: bytes, offset_of, everything: bool = False, placed: bool = True):
