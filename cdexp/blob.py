@@ -277,7 +277,15 @@ class Oversized(requests.exceptions.InvalidSchema):
 
 
 class NotFollowed(Oversized):
-    """A redirect to a place it may not lead to."""
+    """A redirect to a place it may not lead to. `place` is apart from the text, which can go into a report."""
+
+    def __init__(self, text: str, place: str | None = None):
+        super().__init__(text)
+        self.place = place
+
+
+_TOO_NEAR = ("it redirects to an address nearer to this computer than its own: this computer, or its own network. If the disk is "
+             "there, open it by that address")
 
 
 MAX_REDIRECTS = 10
@@ -285,31 +293,26 @@ MAX_REDIRECTS = 10
 _FOR_ANY_SERVER = re.compile(r"range|accept-encoding|if-[a-z-]+|x-ms-[a-z-]+", re.IGNORECASE)
 
 
-def _near(url: str) -> int | None:
-    """How near the host of a URL is, as far as the URL says it (paced.nearness); None for a name."""
-    host = (urlsplit(url).hostname or "").rstrip(".").lower()
-    return paced.SELF if host == "localhost" or host.endswith(".localhost") else paced.nearness(host)
-
-
-def _too_near(place: str) -> NotFollowed:
-    return NotFollowed(f"it redirects to an address nearer to this computer than its own ({place}): this computer, or its own "
-                       f"network. If the disk is there, open it by that address")
-
-
-def _next_place(response, floor: int) -> str:
-    """The URL that a redirect leads to. NotFollowed for one that no answer could make right."""
+def _next_place(response, floor: int, proxied) -> str:
+    """The URL that a redirect leads to; NotFollowed for one that may not be asked. `proxied(url)`: whether a proxy would be."""
     try:
         target = response.leads_to.encode("latin-1").decode("utf-8")        # http.client reads headers as Latin-1
         target = urljoin(response.url, requests.utils.requote_uri(target))
-        now, near = urlsplit(target), _near(target)
+        now = urlsplit(target)
+        host, port = now.hostname, now.port
     except (ValueError, requests.exceptions.InvalidURL):
         raise NotFollowed("it redirects to a place that is not a URL") from None
-    if now.scheme not in ("http", "https") or not now.hostname:
+    if now.scheme not in ("http", "https") or not host:
         raise NotFollowed("it redirects to a place that is not a web address")
     if now.scheme == "http" and urlsplit(response.url).scheme == "https":
-        raise NotFollowed(f"it redirects from https to http ({where(target)}), where anyone on the way could change what is read")
-    if near is not None and near < floor:
-        raise _too_near(where(target))
+        raise NotFollowed("it redirects from https to http, where anyone on the way could change what is read", where(target))
+    if floor > paced.SELF:
+        near = paced.nearest(host, port)
+        if near is not None and near < floor:
+            raise NotFollowed(_TOO_NEAR, where(target))
+        if near is None and host != urlsplit(response.url).hostname and proxied(target):    # (with none, connecting fails)
+            raise NotFollowed("it redirects to a server whose address this computer cannot look up, so the proxy could be sent "
+                              "into its own network. If the disk is there, open it by that server's address", where(target))
     return target
 
 
@@ -338,8 +341,14 @@ def _follow(session, method, url, options, here) -> requests.Response:
     review, 2026-12-25). Never from https to http, and no name or password goes to another server."""
     headers = {**(options.pop("headers", None) or {}), "Accept-Encoding": "identity"}
     hops: list[str] = []
+
+    def proxied(url: str) -> bool:
+        settings = session.merge_environment_settings(url, {}, None, None, None)
+        return requests.utils.select_proxy(url, settings["proxies"]) is not None
+
     try:
         while True:
+            here.reached = None
             response = session.request(method, url, headers=headers, stream=True, allow_redirects=False,
                                        hooks={"response": drop_body}, **options)
             response.hops = hops
@@ -348,10 +357,10 @@ def _follow(session, method, url, options, here) -> requests.Response:
             if len(hops) == MAX_REDIRECTS:
                 raise NotFollowed(f"it redirects more than {MAX_REDIRECTS} times")
             reached = here.reached
-            if reached is None:         # through a proxy: what the URL says, and a name is taken for one of the internet
-                reached = _near(response.url)
+            if reached is None:         # through a proxy: as the name is here, and one not known here is of the internet
+                reached = paced.nearest(urlsplit(response.url).hostname or "")
             here.floor = max(here.floor, paced.PUBLIC if reached is None else reached)
-            before, url = response.url, _next_place(response, here.floor)
+            before, url = response.url, _next_place(response, here.floor, proxied)
             hops.append(where(url))
             if session.should_strip_auth(before, url):
                 headers = {name: value for name, value in headers.items() if _FOR_ANY_SERVER.fullmatch(name)}
@@ -359,7 +368,7 @@ def _follow(session, method, url, options, here) -> requests.Response:
                 headers = {**headers, "Authorization": response.request.headers["Authorization"]}
             options["auth"] = lambda request: request       # none of the URL's or of .netrc's
     except paced.Elsewhere:
-        raise _too_near(hops[-1]) from None         # (the first request goes anywhere)
+        raise NotFollowed(_TOO_NEAR, hops[-1]) from None        # (the first request goes anywhere)
 
 
 def _ask(session, method, url, most, wanted, options, here) -> requests.Response:
@@ -1453,7 +1462,9 @@ class RemoteDisk(io.RawIOBase):
                     return response
             except Oversized as exc:
                 FAILED_REQUESTS.add(target, byte_range)
-                raise _remote_error(f"{SOURCE} did not answer the request: {exc}", target) from None
+                place = getattr(exc, "place", None)
+                raise _remote_error(f"{SOURCE} did not answer the request: {exc}",
+                                    f"{target}, which redirects to {place}" if place else target) from None
             except requests.RequestException as exc:
                 if self.auth is not None and (why := self.auth.refused(exc)):    # not the reader: asked no more
                     FAILED_REQUESTS.add(target, byte_range)

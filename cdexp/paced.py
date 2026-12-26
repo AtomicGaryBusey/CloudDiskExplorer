@@ -44,12 +44,23 @@ class _Limits:
 _LIMITS: contextvars.ContextVar = contextvars.ContextVar("cdexp_answer_limits")
 
 
+# Azure's own service for each of its virtual machines (DHCP, DNS, the agent's settings): an address of the internet by its
+# number, and one that only the machine itself reaches
+AZURE_HOST = ipaddress.ip_address("168.63.129.16")
+
+
 def nearness(address: str) -> int | None:
-    """SELF to PUBLIC of an IP address as text; None for what is not one."""
+    """SELF to PUBLIC of an IP address as text, in every form that a system's own look-up takes (2130706433, 127.1, 0x7f.1);
+    None for what is not one."""
     try:
         ip = ipaddress.ip_address(address.partition("%")[0])
     except ValueError:
-        return None
+        try:
+            ip = ipaddress.ip_address(socket.inet_aton(address)) if address and not address.split()[1:] else None
+        except (OSError, ValueError):       # (ValueError: letters that are not ASCII)
+            ip = None
+        if ip is None:
+            return None
     if ip.version == 6:
         if ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
@@ -57,9 +68,37 @@ def nearness(address: str) -> int | None:
             ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
     if ip.is_loopback or ip.is_unspecified:
         return SELF
-    if ip.is_link_local:
+    if ip.is_link_local or ip == AZURE_HOST:
         return LINK
     return PUBLIC if ip.is_global else PRIVATE
+
+
+def nearest(host: str, port: int | None = None) -> int | None:
+    """The nearest of the addresses that a URL's host stands for here; None when this computer cannot look it up."""
+    host = host.rstrip(".").lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return SELF
+    near = nearness(host)
+    if near is not None:
+        return near
+    try:
+        found = {nearness(entry[4][0]) for entry in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError):
+        return None
+    return min((SELF if each is None else each for each in found), default=None)
+
+
+def _peer(sock) -> int:
+    """How near the other end of a connection is. An address of the internet can be this computer's own, or its network's."""
+    there, here = sock.getpeername()[0], sock.getsockname()[0]
+    near = nearness(there)
+    if near is None or there == here:
+        return SELF
+    if near == PUBLIC and ":" in there:
+        network = ipaddress.ip_network(f"{here.partition('%')[0]}/64", strict=False)
+        if ipaddress.ip_address(there.partition("%")[0]) in network:
+            return PRIVATE
+    return near
 
 
 @contextlib.contextmanager
@@ -117,18 +156,9 @@ class _Placed:
     """Of a connection: it is made, and used, only where the limits let it lead."""
 
     def _new_conn(self):
-        here = _LIMITS.get(None)
-        if here is not None and here.floor > SELF and self.proxy is None:
-            # asked first, so that nothing near is even connected to; and the address reached is looked at below, since
-            # the name can stand for another one a moment later
-            try:
-                found = socket.getaddrinfo(self._dns_host, self.port, type=socket.SOCK_STREAM)
-            except OSError:
-                found = []          # said by the connection's own attempt
-            self._look(here, [entry[4][0] for entry in found])
         made = super()._new_conn()
         try:
-            self._reached(here, made)
+            self._reached(_LIMITS.get(None), made)
         except BaseException:
             made.close()
             raise
@@ -140,21 +170,13 @@ class _Placed:
         return super().putrequest(*args, **kwargs)
 
     def _reached(self, here, sock) -> None:
-        if here is None:
+        """The name was looked up before (blob._next_place), and can stand for another address a moment later."""
+        if here is None or self.proxy is not None:      # the address is the proxy's; what it connects to is not known here
             return
-        if self.proxy is not None:      # the address is the proxy's; what it connects to is not known here
-            here.reached = None
-            return
-        address = sock.getpeername()[0]
-        self._look(here, [address])
-        here.reached = nearness(address)
-
-    @staticmethod
-    def _look(here, addresses) -> None:
-        for address in addresses:
-            near = nearness(address)
-            if near is None or near < here.floor:
-                raise Elsewhere(address)
+        near = _peer(sock)
+        if near < here.floor:
+            raise Elsewhere
+        here.reached = near
 
 
 class _Plain(HTTPConnectionPool):
