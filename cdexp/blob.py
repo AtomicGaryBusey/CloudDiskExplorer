@@ -36,7 +36,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlencode, urlsplit, unquote
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 
 import requests
 import requests.adapters
@@ -276,9 +276,47 @@ class Oversized(requests.exceptions.InvalidSchema):
     again."""
 
 
-def _drop_body(response, *args, **kwargs) -> None:
+class NotFollowed(Oversized):
+    """A redirect to a place it may not lead to."""
+
+
+MAX_REDIRECTS = 10
+# What of a request goes to another server that a redirect names: what is asked for, and nothing that says who asks.
+_FOR_ANY_SERVER = re.compile(r"range|accept-encoding|if-[a-z-]+|x-ms-[a-z-]+", re.IGNORECASE)
+
+
+def _near(url: str) -> int | None:
+    """How near the host of a URL is, as far as the URL says it (paced.nearness); None for a name."""
+    host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    return paced.SELF if host == "localhost" or host.endswith(".localhost") else paced.nearness(host)
+
+
+def _too_near(place: str) -> NotFollowed:
+    return NotFollowed(f"it redirects to an address nearer to this computer than its own ({place}): this computer, or its own "
+                       f"network. If the disk is there, open it by that address")
+
+
+def _next_place(response, floor: int) -> str:
+    """The URL that a redirect leads to. NotFollowed for one that no answer could make right."""
+    try:
+        target = response.leads_to.encode("latin-1").decode("utf-8")        # http.client reads headers as Latin-1
+        target = urljoin(response.url, requests.utils.requote_uri(target))
+        now, near = urlsplit(target), _near(target)
+    except (ValueError, requests.exceptions.InvalidURL):
+        raise NotFollowed("it redirects to a place that is not a URL") from None
+    if now.scheme not in ("http", "https") or not now.hostname:
+        raise NotFollowed("it redirects to a place that is not a web address")
+    if now.scheme == "http" and urlsplit(response.url).scheme == "https":
+        raise NotFollowed(f"it redirects from https to http ({where(target)}), where anyone on the way could change what is read")
+    if near is not None and near < floor:
+        raise _too_near(where(target))
+    return target
+
+
+def drop_body(response, *args, **kwargs) -> None:
     """A redirect's body is nobody's, and requests reads all of it, unpacked, before it goes where that points."""
-    if response.is_redirect:
+    response.leads_to = response.headers.pop("Location", None) if response.is_redirect else None
+    if response.leads_to is not None:       # (without the header requests does nothing about it: _follow does)
         response.close()
         response._content, response._content_consumed = b"", True
 
@@ -289,15 +327,45 @@ def ask(session, method: str, url: str, most: int, wanted=(200,), until: float |
     property of it, not of the transfer). requests reads a whole body before its status or length can be looked at, so a
     server decided how much memory a read of 1 MiB took (the Daybreak review, 2026-12-25). A longer one is Oversized; one
     that comes too slowly (paced.py), or is not whole by `until` (time.monotonic()), is a Timeout."""
-    with paced.limits(most, until):
-        return _ask(session, method, url, most, wanted, options)
+    with paced.limits(most, until) as here:
+        return _ask(session, method, url, most, wanted, options, here)
 
 
-def _ask(session, method, url, most, wanted, options) -> requests.Response:
+def _follow(session, method, url, options, here) -> requests.Response:
+    """The answer to a request, redirects followed by hand (`hops` of it: where they led). A server that the examiner named
+    may be anywhere. Where one sends the request on to may be no nearer to this computer than it is itself: a server on
+    the internet could have cdexp ask one of the examiner's own network, or a cloud's metadata service (the Daybreak
+    review, 2026-12-25). Never from https to http, and no name or password goes to another server."""
+    headers = {**(options.pop("headers", None) or {}), "Accept-Encoding": "identity"}
+    hops: list[str] = []
+    try:
+        while True:
+            response = session.request(method, url, headers=headers, stream=True, allow_redirects=False,
+                                       hooks={"response": drop_body}, **options)
+            response.hops = hops
+            if response.leads_to is None or method not in ("GET", "HEAD"):       # what changes something goes nowhere else
+                return response
+            if len(hops) == MAX_REDIRECTS:
+                raise NotFollowed(f"it redirects more than {MAX_REDIRECTS} times")
+            reached = here.reached
+            if reached is None:         # through a proxy: what the URL says, and a name is taken for one of the internet
+                reached = _near(response.url)
+            here.floor = max(here.floor, paced.PUBLIC if reached is None else reached)
+            before, url = response.url, _next_place(response, here.floor)
+            hops.append(where(url))
+            if session.should_strip_auth(before, url):
+                headers = {name: value for name, value in headers.items() if _FOR_ANY_SERVER.fullmatch(name)}
+            elif "Authorization" in response.request.headers:
+                headers = {**headers, "Authorization": response.request.headers["Authorization"]}
+            options["auth"] = lambda request: request       # none of the URL's or of .netrc's
+    except paced.Elsewhere:
+        raise _too_near(hops[-1]) from None         # (the first request goes anywhere)
+
+
+def _ask(session, method, url, most, wanted, options, here) -> requests.Response:
     import urllib3
 
-    headers = {**(options.pop("headers", None) or {}), "Accept-Encoding": "identity"}
-    response = session.request(method, url, headers=headers, stream=True, hooks={"response": _drop_body}, **options)
+    response = _follow(session, method, url, options, here)
     try:
         length = response.headers.get("Content-Length", "")
         length = int(length) if length.isascii() and length.isdigit() else None
@@ -1327,12 +1395,13 @@ class RemoteDisk(io.RawIOBase):
                 timeout = (min(TIMEOUT[0], max(1, left)), min(TIMEOUT[1], max(1, left)))
                 until = time.monotonic() + max(1, left)     # the first try has a second, however late it is
             tried = attempt + 1
+            hops: list[str] = []
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
                 response = self._sent(asker, unanswered, method, url or self.url,
                                       MAX_LIST if byte_range is None else byte_range[1] - byte_range[0] + 1,
                                       (200,) if byte_range is None else (206,), until, headers=headers, timeout=timeout)
-                status = response.status_code
+                status, hops = response.status_code, response.hops
                 if status == 429 or "Retry-After" in response.headers:
                     most = RETRIES          # too many requests: that is no answer about the place, and to be waited for
                 if status in RETRY_STATUS and attempt < most - 1:
@@ -1408,7 +1477,7 @@ class RemoteDisk(io.RawIOBase):
                     # no answer (a timeout, the connection lost): trying again can clear it
                     raise _remote_error(f"request to {SOURCE} failed: {last_error}", target, retry=True) from None
             finally:
-                self._log(method, byte_range, status, time.perf_counter() - start, headers)
+                self._log(method, byte_range, status, time.perf_counter() - start, headers, hops)
             if deadline is not None:
                 wait = min(wait, max(0, deadline - time.monotonic()))
             failed()
@@ -1453,12 +1522,14 @@ class RemoteDisk(io.RawIOBase):
         finally:
             del error               # (its traceback holds this frame, so this disk: open until the next garbage collection)
 
-    def _log(self, method, byte_range, status, seconds, headers):
+    def _log(self, method, byte_range, status, seconds, headers, hops=()):
         entry = {"t": time.time(), "method": method, "status": status, "seconds": round(seconds, 4)}
         if byte_range is not None:
             entry["range"] = list(byte_range)
         if "x-ms-range" in headers:
             entry["x-ms-range"] = headers["x-ms-range"]
+        if hops:
+            entry["redirected_to"] = hops       # each a scheme, host and file name, with no query
         line = json.dumps(entry) + "\n"
         if self.audit is None:
             self._pending_log.append(line)

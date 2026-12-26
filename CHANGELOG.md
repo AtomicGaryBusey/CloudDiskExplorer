@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Where a redirect may lead (2026-12-25)
+
+- **Security:** a disk's server can send a request on only to an address that is no nearer to this computer than its own, never from https to http, and at
+  most 10 times. One on the internet could have cdexp ask a server of the examiner's own network, or a cloud's metadata service. No password or `.netrc`
+  entry goes to another server. If a disk's address leads to an internal server, name that server's address yourself.
+- `audit.jsonl` says where a request was sent on to (`redirected_to`). A timestamp service that sends the request on is refused.
+
 ### A comparison of the indexes that were looked at (2026-12-25)
 
 - **Security:** a `diff` asked for in the GUI's API takes `expect_builds`, the index build of each side. When a volume was indexed again since, the job ends

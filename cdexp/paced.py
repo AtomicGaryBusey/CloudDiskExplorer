@@ -4,6 +4,9 @@ requests' read timeout is only between two bytes, and http.client reads an answe
 and the lengths between chunks itself: a server that sent a byte of any of them now and then held a request for as long as it
 liked (the commit security review of 2026-12-25). Every byte of an answer is read from the socket through `_Paced`, so the
 limits hold for all of it.
+
+They also know where they lead: a redirect may not take a request from a server on the internet to one on the examiner's own
+computer or network (blob._ask), and which address a name stands for is only sure once the connection is made.
 """
 
 from __future__ import annotations
@@ -12,6 +15,8 @@ import contextlib
 import contextvars
 import http.client
 import io
+import ipaddress
+import socket
 import time
 
 from requests.adapters import HTTPAdapter
@@ -22,22 +27,56 @@ from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 SLOW_WINDOW, SLOW_BYTES = 30.0, 64 << 10
 OVERHEAD = 1 << 20      # what an answer may have besides its body: headers, and the lengths between chunks
 
-_LIMITS: contextvars.ContextVar = contextvars.ContextVar("cdexp_answer_limits", default=(None, None))
+SELF, LINK, PRIVATE, PUBLIC = range(4)      # how near an address is: this computer, its link, a private network, the internet
+
+
+class Elsewhere(Exception):
+    """A redirect leads nearer than it may. (Not an OSError: urllib3 would take it for a connection to try again.)"""
+
+
+class _Limits:
+    def __init__(self, most: int | None = None, until: float | None = None):
+        self.most, self.until = most, until
+        self.floor = SELF               # the nearest that a connection may lead
+        self.reached: int | None = None     # where the last one led; None through a proxy
+
+
+_LIMITS: contextvars.ContextVar = contextvars.ContextVar("cdexp_answer_limits")
+
+
+def nearness(address: str) -> int | None:
+    """SELF to PUBLIC of an IP address as text; None for what is not one."""
+    try:
+        ip = ipaddress.ip_address(address.partition("%")[0])
+    except ValueError:
+        return None
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in ipaddress.ip_network("64:ff9b::/96"):        # NAT64: the last 32 bits are an IPv4 address
+            ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
+    if ip.is_loopback or ip.is_unspecified:
+        return SELF
+    if ip.is_link_local:
+        return LINK
+    return PUBLIC if ip.is_global else PRIVATE
 
 
 @contextlib.contextmanager
 def limits(most: int, until: float | None):
-    """For the answers to requests made in this block: `most` bytes of body each, all by `until` (time.monotonic())."""
-    token = _LIMITS.set((most + most // 4 + OVERHEAD, until))
+    """Gives a _Limits for the answers to requests made in this block: `most` bytes of body each, all by `until` (time.monotonic())."""
+    here = _Limits(most + most // 4 + OVERHEAD, until)
+    token = _LIMITS.set(here)
     try:
-        yield
+        yield here
     finally:
         _LIMITS.reset(token)
 
 
 class _Paced(io.RawIOBase):
     def __init__(self, source):
-        self._source, (self._most, self._until) = source, _LIMITS.get()
+        here = _LIMITS.get(None) or _Limits()
+        self._source, self._most, self._until = source, here.most, here.until
         self._total = self._had = 0
         self._since: float | None = None
 
@@ -74,13 +113,57 @@ class _Answer(http.client.HTTPResponse):
         self.fp = io.BufferedReader(_Paced(self.fp.detach()))
 
 
+class _Placed:
+    """Of a connection: it is made, and used, only where the limits let it lead."""
+
+    def _new_conn(self):
+        here = _LIMITS.get(None)
+        if here is not None and here.floor > SELF and self.proxy is None:
+            # asked first, so that nothing near is even connected to; and the address reached is looked at below, since
+            # the name can stand for another one a moment later
+            try:
+                found = socket.getaddrinfo(self._dns_host, self.port, type=socket.SOCK_STREAM)
+            except OSError:
+                found = []          # said by the connection's own attempt
+            self._look(here, [entry[4][0] for entry in found])
+        made = super()._new_conn()
+        try:
+            self._reached(here, made)
+        except BaseException:
+            made.close()
+            raise
+        return made
+
+    def putrequest(self, *args, **kwargs):
+        if self.sock is not None:       # one kept from an earlier request
+            self._reached(_LIMITS.get(None), self.sock)
+        return super().putrequest(*args, **kwargs)
+
+    def _reached(self, here, sock) -> None:
+        if here is None:
+            return
+        if self.proxy is not None:      # the address is the proxy's; what it connects to is not known here
+            here.reached = None
+            return
+        address = sock.getpeername()[0]
+        self._look(here, [address])
+        here.reached = nearness(address)
+
+    @staticmethod
+    def _look(here, addresses) -> None:
+        for address in addresses:
+            near = nearness(address)
+            if near is None or near < here.floor:
+                raise Elsewhere(address)
+
+
 class _Plain(HTTPConnectionPool):
-    class ConnectionCls(HTTPConnectionPool.ConnectionCls):
+    class ConnectionCls(_Placed, HTTPConnectionPool.ConnectionCls):
         response_class = _Answer
 
 
 class _Secure(HTTPSConnectionPool):
-    class ConnectionCls(HTTPSConnectionPool.ConnectionCls):
+    class ConnectionCls(_Placed, HTTPSConnectionPool.ConnectionCls):
         response_class = _Answer
 
 

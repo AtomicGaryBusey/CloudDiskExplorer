@@ -120,14 +120,18 @@ def ask(url: str, digest: bytes, timeout: float = 30) -> tuple[bytes, int]:
     this computer (and the service sees the address and the time)."""
     import requests
 
-    from .blob import http_session
+    from .blob import drop_body, http_session
 
     body, nonce = request(digest)
     try:
         # streamed, and read no further than MAX_TOKEN and a byte: the whole answer was read before its size was
         # checked, so a service could send any amount (the engineering review's D-307)
-        with http_session().post(url, data=body, timeout=timeout, stream=True,
+        # a redirect is not followed: the service is the one that the examiner named
+        with http_session().post(url, data=body, timeout=timeout, stream=True, allow_redirects=False,
+                                 hooks={"response": drop_body},
                                  headers={"Content-Type": "application/timestamp-query"}) as reply:
+            if reply.leads_to is not None:
+                raise TspError("the timestamp service sent the request on to another address, which is not followed: name that one")
             if reply.status_code != 200:
                 raise TspError(f"the timestamp service answered HTTP {reply.status_code}")
             content = bytearray()

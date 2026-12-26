@@ -9324,6 +9324,7 @@ of zeros are read from the source again.
 | `seconds` | Duration |
 | `range` | Inclusive byte range requested, for data reads |
 | `x-ms-range` | The window of a Get Page Ranges request |
+| `redirected_to` | Where the server sent the request on to: each step's scheme, host and file name |
 
 Each time the disk is opened, the first line written names the build that makes the requests after it:
 `{"t": ..., "event": "session", "tool": "Cloud Disk Explorer", "version": "0.1.0.dev0+g9c8f1be0", "commit": "...",
