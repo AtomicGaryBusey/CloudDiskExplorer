@@ -50,26 +50,25 @@ def _with_zeros(contents: str, zeros, clusters: int | None = None) -> str:
     return f"{contents}; {blank}" if blank else contents
 
 
+MAX_BOOTS_SAID = 8          # boot sectors a note names; the summary has more
 MAX_OUTSIDE = 2 << 30       # bytes outside the partitions that fat-orphans reads for an earlier format's boot sector
 
 
-def _earlier_fats(session, log) -> tuple[list, str | None]:
-    """(the FAT file systems whose boot sectors lie outside the partitions, as check-disk names them; why they were not
-    looked for, or None)."""
+def _earlier_fats(session, places: list, log) -> tuple[dict | None, str | None]:
+    """(diskcheck.earlier_fats for `places`, bytes of the volume; why they were not looked for, or None)."""
     from .. import diskcheck
 
     if not session.volume.is_contiguous:
-        return [], "this volume's place on the disk is not one run"
+        return None, "this volume's place on the disk is not one run"
+    log("looking outside the partitions for the boot sector of an earlier FAT file system")
     try:
-        size = diskcheck.to_survey(session.disk)
-        if size > MAX_OUTSIDE:
-            return [], (f"{size} bytes are written outside the partitions, more than the {MAX_OUTSIDE} read for this: `check-disk` "
-                        f"reads them all")
-        log("looking outside the partitions for the boot sector of an earlier FAT file system")
-        found = diskcheck.survey(session.disk)["file_systems"]
+        found = diskcheck.earlier_fats(session.disk, [(session.volume.offset + at, named) for at, named in places], MAX_OUTSIDE)
     except Exception as exc:                # the volume's own rows are given, whatever this meets
-        return [], f"the space outside the partitions could not be read: {failed_because(exc)}"
-    return [f for f in found if f["fs"].startswith("FAT") and f.get("layout")], None
+        return None, f"the space outside the partitions could not be read: {failed_because(exc)}"
+    if found["too_much"] is not None:
+        return None, (f"{found['too_much']} bytes are written outside the partitions, more than the {MAX_OUTSIDE} read for this: "
+                      f"`check-disk` reads them all")
+    return found, None
 
 
 def run_fat_orphans(session, opts, log) -> Result:
@@ -132,14 +131,16 @@ def run_fat_orphans(session, opts, log) -> Result:
             return known[cluster]
         return f"orphan@{cluster}" if cluster in orphans else f"cluster {cluster} (no directory found there)"
 
-    earlier, earlier_unread, fitting = [], [None], Counter()
+    earlier: dict = {}              # what _earlier_fats found, and why not
 
     def unplaced_rows():
         """The free clusters that hold a directory whose "." names another cluster: the directory and its entries,
         listed by name and time, with nothing read by the cluster numbers they record."""
         no_read = "not read: does not fit this volume's geometry, so where its clusters are cannot be told"
         if stats.get("unplaced"):
-            earlier[:], earlier_unread[0] = _earlier_fats(session, log)
+            earlier["found"], earlier["why_not"] = _earlier_fats(
+                session, [(fatdeleted.cluster_offset(fs, c), named) for c, named, _ in stats["unplaced"]], log)
+        fitting = list(earlier["found"]["fitting"]) if earlier.get("found") else []
         for cluster, named, parent in stats.get("unplaced") or ():
             start = fatdeleted.cluster_offset(fs, cluster)
             here = f"/(unplaced directory at byte {start}: name lost)"
@@ -148,13 +149,13 @@ def run_fat_orphans(session, opts, log) -> Result:
                                                           "long_name_status": "none", "first_char_status": "kept"},
                                      start, False)
             entries = fatdeleted.unplaced_entries(fs, cluster)
-            fit = [f for f in earlier if fatdeleted.fits(f, session.volume.offset + start, named)]
-            for f in fit:
-                fitting[f["volume"]] += 1
+            fit = [f for f in fitting if fatdeleted.fits(f, session.volume.offset + start, named)]
+            others = f" (and {len(fit) - 3} more: summary.unplaced_boot_sectors)" if len(fit) > 3 else ""
+            fit = fit[:3]
             there = "; ".join(f"it is cluster {named} of the {f['fs']} file system whose boot sector is at byte {f['offset']} of the "
-                              f"disk: open volume {f['volume']} for its files" for f in fit)
+                              f"disk: open volume {f['volume']} for its files" for f in fit) + others
             why_not = (f"not read by this volume's geometry: it fits the earlier file system at volume "
-                       f"{' or '.join(f['volume'] for f in fit)}, where it can be read") if fit else no_read
+                       f"{' or '.join(f['volume'] for f in fit)}{others}, where it can be read") if fit else no_read
             yield {**dict.fromkeys(ORPHAN_COLUMNS), "directory": f"unplaced@{start}",
                    "parent": f"cluster {parent} of its own geometry", "name": "", "path": here, "kind": "dir",
                    "first_cluster": named, "data_offset": start,
@@ -333,16 +334,26 @@ def run_fat_orphans(session, opts, log) -> Result:
                   "they record. A format with another cluster size or data start leaves such directories, and so does "
                   "a directory's cluster copied elsewhere. Only each cluster's start was looked at, so one that begins inside "
                   "a cluster of this volume is not found")
-            result.summary["unplaced_boot_sectors"] = None if earlier_unread[0] else [
+            tried, why_not = earlier.get("found"), earlier.get("why_not")
+            boots = [*tried["fitting"], *tried["others"]] if tried else []
+            uncounted = (tried["fitting"].dropped, tried["others"].dropped) if tried else (0, 0)
+            result.summary["unplaced_boot_sectors"] = None if tried is None else [
                 {"offset": f["offset"], "fs": f["fs"], "volume": f["volume"], "cluster_size": f["layout"]["cluster_size"],
-                 "data_start": f["offset"] + f["layout"]["data"] - session.volume.offset,
-                 "directories": fitting[f["volume"]]} for f in earlier]
-            result.notes.append("earlier file systems' boot sectors (outside the partitions, as check-disk names them): " + (
-                f"not looked for: {earlier_unread[0]}" if earlier_unread[0] else
-                "none of a FAT file system was found" if not earlier else
-                "; ".join(f"the {f['fs']} one at byte {f['offset']} of the disk places {fitting[f['volume']] or 'none'} of the "
-                          f"{listed} listed" + (f": volume {f['volume']} opens it, with those folders' files"
-                                                if fitting[f["volume"]] else " (tried, and does not fit)") for f in earlier)))
+                 "data_start": f["offset"] + f["layout"]["data"] - session.volume.offset, "directories": f["directories"]}
+                for f in boots]
+            result.summary["unplaced_boot_sectors_more"] = None if tried is None else {"fitting": uncounted[0], "others": uncounted[1]}
+            said = [f"the {f['fs']} one at byte {f['offset']} of the disk places {f['directories'] or 'none'} of the {listed} listed"
+                    + (f": volume {f['volume']} opens it, with those folders' files" if f["directories"] else
+                       " (tried, and does not fit)") for f in boots[:MAX_BOOTS_SAID]]
+            if len(boots) > MAX_BOOTS_SAID:
+                said.append(f"{len(boots) - MAX_BOOTS_SAID} more are in summary.unplaced_boot_sectors")
+            said += [f"{n} more boot sector(s) that {what} are counted, not named" for n, what in zip(
+                uncounted, ("place some", "place none (each tried)")) if n]
+            if tried and tried["unread"]:
+                said.append(f"{tried['unread']} bytes there could not be read, so one can have been missed")
+            result.notes.append("earlier file systems' boot sectors (outside the partitions): " + (
+                f"not looked for: {why_not}" if tried is None else
+                ("" if boots else "none of a FAT file system was found" + ("; " if said else "")) + "; ".join(said)))
             result.notes.append("the geometry of those directories: " + ("; ".join(
                 f"{n} that name different clusters lie where a file system with clusters of {size} bytes, whose data area starts "
                 f"at byte {start} of this volume, has them" for size, start, n in geometries)
@@ -351,7 +362,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                 "no two that name different clusters agree on one (FAT's cluster sizes, 512 bytes to 256 KiB, were tried), so "
                 "none can be told"))
         else:
-            result.summary.update(unplaced_directories=0, unplaced_geometries=[], unplaced_boot_sectors=[])
+            result.summary.update(unplaced_directories=0, unplaced_geometries=[], unplaced_boot_sectors=[],
+                                  unplaced_boot_sectors_more={"fitting": 0, "others": 0})
         impossible = stats.get("impossible") or 0
         result.notes.append(f"searched {stats.get('checked', 0)} clusters (the first 64 bytes of each): the "
                             f"{stats.get('free', 0)} the first FAT marks free"

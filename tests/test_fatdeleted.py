@@ -6,6 +6,7 @@ deleted by Windows after their data was flushed, a FAT32 image kept before the d
 with no parent when Windows reused its parent's cluster."""
 
 import json
+import re
 import struct
 import tarfile
 from pathlib import Path
@@ -821,7 +822,7 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
     free = [c for c in fatdeleted.free_clusters(fs) if c > 30]
     places = [base + fatdeleted.cluster_offset(fs, c) for c in free[:200]]
     session.close()
-    boot_at = 2 * 512                           # between the partition table and the partition
+    boot_at = 60 * 512                          # between the partition table and the partition
     assert base > boot_at + 512
     boot = bytearray(512)                       # FAT16, clusters of 1024 bytes, FATs of 64 sectors
     boot[0:3], boot[3:11], boot[510:512] = b"\xeb\x3c\x90", b"MSDOS5.0", b"\x55\xaa"
@@ -861,13 +862,34 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
     assert all("cannot be told" in r["contents"] or "can be placed" in r["contents"] for r in rows
                if r["directory"] == f"unplaced@{odd - base}")
     assert f"places 2 of the 3 listed: volume {label} opens it" in notes
-    # one that fits none is said to have been tried, and what was not looked for is not said to be absent
-    monkeypatch.setattr(fatdeleted, "fits", lambda *_: False)
+    # crafted boot sectors before it, of FAT and of other kinds and more than are named, do not hide it (the commit security
+    # review of 42e72ada); each FAT one is said to have been tried
+    other = bytearray(512)
+    other[3:11], other[510:512] = b"NTFS    ", b"\x55\xaa"
+    struct.pack_into("<H", other, 11, 512)
+    struct.pack_into("<Q", other, 0x28, 5000)
+    assert diskcheck.boot_sector(bytes(other))["fs"] == "NTFS"
+    with open(image, "r+b") as f:
+        for k in range(40):
+            wrong = bytearray(boot)
+            struct.pack_into("<H", wrong, 14, 4 + 2 * k)                    # an odd number of sectors on: no data area fits
+            struct.pack_into("<I", wrong, 28, 2 + k)
+            f.seek((2 + k) * 512)
+            f.write(wrong if k < 5 else other)
+    monkeypatch.setattr(diskcheck, "MAX_TRIED", 2)
     rows, tried, notes = run()
-    assert tried[0]["directories"] == 0 and "places none of the 3 listed (tried, and does not fit)" in notes
+    assert [(t["offset"], t["directories"]) for t in tried] == [(boot_at, 2), (2 * 512, 0), (3 * 512, 0)]
+    assert "3 more boot sector(s) that place none (each tried) are counted, not named" in notes
+    assert "the FAT16 one at byte 1024 of the disk places none of the 3 listed (tried, and does not fit)" in notes
+    # what was not looked for is not said to be absent, and what could not be read there is said
     monkeypatch.setattr(recovery, "MAX_OUTSIDE", 0)
     rows, tried, notes = run()
     assert tried is None and len(rows) == 6 and "not looked for:" in notes and "check-disk` reads them all" in notes
+    monkeypatch.setattr(recovery, "MAX_OUTSIDE", 1 << 30)
+    monkeypatch.setattr(diskcheck, "_pieces", lambda *_: iter([(512, 1536, b"", "damaged")]))
+    rows, tried, notes = run()
+    assert tried == []
+    assert re.search(r"none of a FAT file system was found; \d+ bytes there could not be read, so one can have been missed", notes)
 
 
 def test_a_directory_of_another_geometry_is_capped_and_fat16s_high_word_ignored(env, windows, tmp_path,

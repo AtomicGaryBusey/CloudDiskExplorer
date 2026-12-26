@@ -32,6 +32,7 @@ is listed with its offset and size, and all of them can be exported, not only th
 
 from __future__ import annotations
 
+import bisect
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -250,11 +251,54 @@ def _read(disk, start: int, end: int) -> bytes:
     return disk.read(end - start)
 
 
-def to_survey(disk) -> int:
-    """The bytes outside the partitions that `survey` reads: the written ones where the disk or its image names them, else all."""
-    outside = _outside(disk.size, _partitions(disk))
-    allocated, _ = _allocation(disk)
-    return sum(end - start for start, end in (outside if allocated is None else _written(disk, outside, allocated)))
+MAX_FITTING, MAX_TRIED = 64, 32     # boot sectors that earlier_fats names: those that place a directory, and the others
+
+
+def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
+    """The boot sectors of FAT file systems outside the partitions, each tried on `places` as it is found: (the disk byte a
+    directory lies at, the cluster its "." names). `fitting` and `others`: those that place some of them and those that place
+    none, as `survey` names file systems, with `directories`; `unread`: bytes that could not be read; `too_much`: the bytes
+    to read, where they are more than `most` (nothing is then read). One pass, with a set of look-ups for each boot sector:
+    however many there are, of whatever kind, they neither slow it nor hide one that fits (the commit security review of
+    42e72ada)."""
+    found = {"fitting": bounded.Capped(MAX_FITTING), "others": bounded.Capped(MAX_TRIED), "unread": 0, "too_much": None}
+    partitions = _partitions(disk)
+    outside, (allocated, _) = _outside(disk.size, partitions), _allocation(disk)
+    ranges = outside if allocated is None else _written(disk, outside, allocated)
+    size = sum(end - start for start, end in ranges)
+    if size > most:
+        found["too_much"] = size
+        return found
+    listed, place = {start for start, _, _ in partitions}, Boots(partitions)._main
+    starts: dict = {}       # cluster size -> {where a data area would start: the clusters named there, in order}
+    kept = set()
+    for start, end in ranges:
+        for position, stop, data, why in _pieces(disk, start, end):
+            if why:
+                found["unread"] += stop - position
+                continue
+            for i in range(0, len(data) - SECTOR + 1, SECTOR):
+                if data[i + 510:i + 512] != b"\x55\xaa":
+                    continue
+                info = boot_sector(data[i:i + SECTOR])
+                if info is None or not info["fs"].startswith("FAT"):
+                    continue
+                main, layout = place(position + i, info), info["layout"]
+                cluster, first = layout["cluster_size"], main + layout["data"]
+                if main in listed or (main, first, cluster) in kept:
+                    continue                    # a listed volume's own copy, or the copy of one named already
+                if cluster not in starts:       # (at most one for each power of two that a cluster can be)
+                    by_start: dict = {}
+                    for at, named in places:
+                        if named >= 2:
+                            by_start.setdefault(at - (named - 2) * cluster, []).append(named)
+                    starts[cluster] = {at: sorted(named) for at, named in by_start.items()}
+                directories = bisect.bisect_left(starts[cluster].get(first, ()), layout["clusters"] + 2)
+                if found["fitting" if directories else "others"].add(
+                        {"offset": main, "size": info["size"], "fs": info["fs"], "volume": f"at:{main}:{info['size']}",
+                         "layout": layout, "directories": directories}):
+                    kept.add((main, first, cluster))
+    return found
 
 
 def survey(disk) -> dict:
