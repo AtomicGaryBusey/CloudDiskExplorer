@@ -187,7 +187,7 @@ def test_startup_script_serves_read_only():
 def test_stop_reader_refuses_what_it_did_not_make(monkeypatch, env):
     calls = []
 
-    def fake(*args, project=None, json_out=True):
+    def fake(*args, project=None, json_out=True, timeout=None):
         calls.append(args)
         if args[:3] == ("compute", "instances", "list"):
             return [{"name": "web-1", "id": "7", "zone": ZONE, "labels": {"created-by": "clouddiskexplorer"}}]
@@ -360,7 +360,7 @@ def test_the_listing_says_whose_key_and_what_it_takes(monkeypatch, capsys, key, 
         disk["diskEncryptionKey"] = snap["snapshotEncryptionKey"] = key
     asked = []
 
-    def fake(*args, project=None, json_out=True):
+    def fake(*args, project=None, json_out=True, timeout=None):
         asked.append(args)
         return {"disks": [disk], "snapshots": [snap]}[args[1]]
 

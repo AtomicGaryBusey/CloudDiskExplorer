@@ -41,7 +41,7 @@ def option(args, name, default=""):
 def labels(args):
     return dict(pair.split("=") for pair in option(args, "--labels").split(",") if pair)
 
-def gcloud(*args, project=None, json_out=True):
+def gcloud(*args, project=None, json_out=True, timeout=None):
     global stop_at
     assert args[0] == "compute", args
     kind, verb, rest = args[1], args[2], args[3:]

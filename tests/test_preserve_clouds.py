@@ -172,7 +172,7 @@ class FakeGcloud:
                                                             "creationTimestamp": "2026-10-16T00:00:00Z"}}
         self.disks = {}
 
-    def __call__(self, *args, project=None, json_out=True):
+    def __call__(self, *args, project=None, json_out=True, timeout=None):
         self.calls.append((args, project))
         if args[:2] == ("config", "get-value"):
             return "examiner@contoso.example\n"

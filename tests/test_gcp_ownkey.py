@@ -139,6 +139,52 @@ def test_it_is_not_waited_for_without_end(cloud, monkeypatch, answer, why):     
     assert _left(cloud) == []
 
 
+def test_a_look_that_hangs_is_stopped_and_done_again_within_the_wait(cloud, monkeypatch):         # noqa: F811
+    """One look could take gcloud's half hour (Codex)."""
+    real, given = gcp.gcloud, []
+
+    def gcloud(*args, timeout=None, **options):
+        if "get-guest-attributes" in args or (given and args[1:3] == ("instances", "list")):
+            given.append(timeout)
+            if len(given) == 1:
+                raise gcp.NoAnswer("gave no answer")
+        return real(*args, timeout=timeout, **options)
+    monkeypatch.setattr(gcp, "gcloud", gcloud)
+    monkeypatch.setattr(gcp, "CERTIFICATE_WAIT", 40.0)
+    monkeypatch.setattr(gcp, "CERTIFICATE_AGAIN", 0.02)
+    cloud.published = _good
+    assert gcp.start_reader("snap", ZONE, PROJECT, "token")["certificate"]
+    assert len(given) >= 3 and all(0 < each <= 40 for each in given[:2]) and given[2] == gcp.CERTIFICATE_CALL
+
+
+def test_looks_that_all_hang_end_with_the_wait(cloud, monkeypatch):         # noqa: F811
+    real = gcp.gcloud
+
+    def never(*args, timeout=None, **options):
+        if "get-guest-attributes" in args:
+            raise gcp.NoAnswer("gave no answer")
+        return real(*args, timeout=timeout, **options)
+    monkeypatch.setattr(gcp, "gcloud", never)
+    monkeypatch.setattr(gcp, "CERTIFICATE_WAIT", 0.05)
+    with pytest.raises(gcp.GcpError, match="in 0 s: gave no answer"):
+        gcp.start_reader("snap", ZONE, PROJECT, "token")
+
+
+def test_a_call_has_the_time_it_is_given(monkeypatch):
+    import subprocess
+
+    from cdexp import winpath
+
+    def run(command, **options):
+        raise subprocess.TimeoutExpired(command, options["timeout"])
+    monkeypatch.setattr(winpath, "cli_command", lambda name: ["gcloud"])
+    monkeypatch.setattr(gcp.subprocess, "run", run)
+    with pytest.raises(gcp.NoAnswer, match="no answer in 7 seconds"):
+        gcp.gcloud("compute", "x", "list", timeout=7)
+    with pytest.raises(gcp.NoAnswer, match="no answer in 30 minutes"):
+        gcp.gcloud("compute", "x", "list")
+
+
 def test_one_who_stops_the_wait_leaves_no_vm(cloud):                                # noqa: F811
     def stopped(vm):
         raise KeyboardInterrupt

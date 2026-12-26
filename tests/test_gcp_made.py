@@ -41,7 +41,7 @@ class Cloud:
         machine.setdefault("disks", []).append(
             {"deviceName": device, "mode": mode, "source": f"https://compute.example/zones/{ZONE}/disks/{disk['name']}"})
 
-    def __call__(self, *args, project=None, json_out=True):
+    def __call__(self, *args, project=None, json_out=True, timeout=None):
         kind, verb, rest = args[1], args[2], list(args[3:])
 
         def option(name):

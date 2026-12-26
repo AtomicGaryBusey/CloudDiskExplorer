@@ -45,6 +45,10 @@ class ComputeDisabled(GcpError):
     """The project does not have the Compute Engine API enabled."""
 
 
+class NoAnswer(GcpError):
+    """gcloud was still running when its time was up."""
+
+
 class ReadersBusy(GcpError):
     """Another open, close or cleanup kept the project's readers for as long as this one would wait."""
 
@@ -56,7 +60,8 @@ BATCH_GCLOUD = ("the Google Cloud CLI here is gcloud.cmd, a batch file, and no P
 
 CLI_TIMEOUT = 30 * 60      # seconds one gcloud call may take: longer than any it makes (a snapshot, an image)
 
-def gcloud(*args: str, project: str | None = None, json_out: bool = True):
+def gcloud(*args: str, project: str | None = None, json_out: bool = True, timeout: float | None = None):
+    """What gcloud says. `timeout`: seconds for a call that something waits for, in place of CLI_TIMEOUT."""
     from .winpath import cli_command, program
 
     found = cli_command("gcloud")
@@ -73,9 +78,10 @@ def gcloud(*args: str, project: str | None = None, json_out: bool = True):
     # not a credential helper's, and a stalled network hung the call with no end
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                                stdin=subprocess.DEVNULL, timeout=CLI_TIMEOUT)
+                                stdin=subprocess.DEVNULL, timeout=timeout or CLI_TIMEOUT)
     except subprocess.TimeoutExpired:
-        raise GcpError(f"gcloud {' '.join(args[:3])} gave no answer in {CLI_TIMEOUT // 60} minutes: stopped") from None
+        within = f"{timeout:.0f} seconds" if timeout else f"{CLI_TIMEOUT // 60} minutes"
+        raise NoAnswer(f"gcloud {' '.join(args[:3])} gave no answer in {within}: stopped") from None
     if result.returncode != 0:
         lines = [line for line in result.stderr.strip().splitlines()
                  if line.strip() and "environment' tag" not in line and not line.startswith(("Please", "  $"))]
@@ -275,9 +281,9 @@ def _why_not_ours(kind: str, name: str, project: str, zone: str | None, found: d
         return str(exc)
 
 
-def _there(kind: str, name: str, project: str, zone: str | None) -> dict | None:
+def _there(kind: str, name: str, project: str, zone: str | None, timeout: float | None = None) -> dict | None:
     """The resource of that name (and zone) as Google lists it now, or None."""
-    found = gcloud("compute", kind, "list", "--filter", f"name={name}", project=project) or []
+    found = gcloud("compute", kind, "list", "--filter", f"name={name}", project=project, timeout=timeout) or []
     return next((f for f in found if f.get("name") == name and (zone is None or _short(f.get("zone")) == zone)), None)
 
 
@@ -471,6 +477,7 @@ def startup_script(vm: str, hours: float) -> str:
 
 CERTIFICATE_WAIT = 300.0        # seconds for the VM to start and publish its certificate
 CERTIFICATE_AGAIN = 10.0        # seconds between two looks: Google allows 10 in a minute
+CERTIFICATE_CALL = 60.0         # seconds for one look, or for what is left of the wait
 
 
 def _published_certificate(vm: str, zone: str, project: str, log=lambda *_: None) -> str:
@@ -486,7 +493,9 @@ def _published_certificate(vm: str, zone: str, project: str, log=lambda *_: None
         found = None
         try:
             found = gcloud("compute", "instances", "get-guest-attributes", vm, "--zone", zone, "--query-path", PUBLISHED,
-                           project=project)
+                           project=project, timeout=max(1.0, min(CERTIFICATE_CALL, until - time.monotonic())))
+        except NoAnswer as exc:
+            late = str(exc)
         except GcpError as exc:
             if "not found" not in str(exc).lower():         # there is none yet; anything else is not cured by waiting
                 raise GcpError(f"the certificate of reader VM {vm} cannot be read ({exc}). It takes the permission "
@@ -510,7 +519,7 @@ def _published_certificate(vm: str, zone: str, project: str, log=lambda *_: None
             log("waiting for the reader VM to start and to make its key (about a minute)")
             told = True
         time.sleep(CERTIFICATE_AGAIN)
-    reader = _there("instances", vm, project, zone)
+    reader = _there("instances", vm, project, zone, timeout=CERTIFICATE_CALL)
     why = "it is not there" if reader is None else _why_not_ours("instances", vm, project, zone, reader)
     if why:
         raise GcpError(f"the certificate is not shown to be of the reader VM {vm} made here: {why}. Nothing was read from it")

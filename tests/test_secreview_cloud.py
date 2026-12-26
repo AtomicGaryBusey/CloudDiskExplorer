@@ -345,7 +345,7 @@ def test_reader_main_allows_only_iap():
 def _fake_gcloud(monkeypatch, rule, readers=()):
     calls = []
 
-    def fake(*args, project=None, json_out=True):
+    def fake(*args, project=None, json_out=True, timeout=None):
         calls.append(args)
         if args[:3] == ("compute", "firewall-rules", "list"):
             return [rule] if rule else []
