@@ -1,0 +1,141 @@
+"""The reader VM's server against clients that may reach it and hold no token (cdexp/gcp_reader.py): how long, and how many of
+them, it lets wait."""
+
+import http.client
+import socket
+import ssl
+import threading
+import time
+
+import pytest
+
+import gcpserver
+from cdexp import gcp_reader
+from cdexp.gcp import ReaderAuth
+
+DATA = bytes(range(256)) * 16
+
+
+@pytest.fixture
+def reader(tmp_path):
+    (tmp_path / "google-evidence").write_bytes(DATA)
+    server, made = gcpserver.serve(tmp_path)
+    opened = []
+
+    def connect(tls=True):
+        sock = socket.create_connection(server.server_address[:2], timeout=10)
+        if tls:
+            sock = ssl._create_unverified_context().wrap_socket(sock)
+        opened.append(sock)
+        return sock
+    connect.port, connect.token = server.server_address[1], made
+    yield connect
+    for sock in opened:
+        sock.close()
+    gcpserver.stop(server)
+
+
+def _read(reader, conn=None):
+    """(status, body, connection) of a signed request."""
+    conn = conn or http.client.HTTPSConnection("127.0.0.1", reader.port, timeout=10, context=ssl._create_unverified_context())
+    headers = {"Range": "bytes=0-99"}
+    ReaderAuth(reader.token).sign("GET", f"https://127.0.0.1:{reader.port}/disk", headers)
+    conn.request("GET", "/disk", headers=headers)
+    answer = conn.getresponse()
+    return answer.status, answer.read(), conn
+
+
+def _ends(sock, within: float) -> bool:
+    """Whether the server ends the connection in that time."""
+    sock.settimeout(within)
+    try:
+        return sock.recv(1) == b""
+    except TimeoutError:
+        return False
+    except OSError:
+        return True
+
+
+def _threads() -> int:
+    return sum("process_request_thread" in thread.name for thread in threading.enumerate())
+
+
+def _settles(wanted: int) -> bool:
+    until = time.monotonic() + 10
+    while _threads() > wanted and time.monotonic() < until:
+        time.sleep(0.05)
+    return _threads() <= wanted
+
+
+@pytest.mark.parametrize("tls", [False, True])
+def test_one_that_says_nothing_is_ended(reader, monkeypatch, tls):
+    monkeypatch.setattr(gcp_reader, "HANDSHAKE", 0.5)
+    before = _threads()
+    assert _ends(reader(tls), 10)
+    assert _settles(before)
+
+
+def test_one_that_sends_a_byte_now_and_then_is_ended_too(reader, monkeypatch):
+    """Each byte began the wait again: it was a limit for one read, and after the TLS there was none."""
+    monkeypatch.setattr(gcp_reader, "HANDSHAKE", 1.0)
+    sock, began = reader(), time.monotonic()
+    ended = False
+    while not ended and time.monotonic() - began < 15:
+        try:
+            sock.sendall(b"G")
+        except OSError:
+            ended = True
+        time.sleep(0.1)
+    assert ended
+
+
+def test_refused_requests_buy_no_time(reader, monkeypatch):
+    monkeypatch.setattr(gcp_reader, "HANDSHAKE", 1.0)
+    conn, began, answers = http.client.HTTPSConnection("127.0.0.1", reader.port, timeout=10,
+                                                       context=ssl._create_unverified_context()), time.monotonic(), 0
+    with pytest.raises((OSError, http.client.HTTPException)):
+        conn.connect()
+        conn.auto_open = 0
+        while time.monotonic() - began < 15:
+            conn.request("GET", "/disk")
+            assert conn.getresponse().read() == b""
+            answers += 1
+            time.sleep(0.1)
+    assert answers
+    conn.close()
+
+
+def test_the_client_gets_in_past_any_number_that_wait(reader, monkeypatch):
+    """300 connections that said nothing held 302 threads (the Daybreak review, 2026-12-25)."""
+    monkeypatch.setattr(gcp_reader, "UNPROVEN", 8)
+    before = _threads()
+    waiting = [reader(tls=False) for _ in range(40)]
+    status, body, conn = _read(reader)
+    assert (status, body) == (206, DATA[:100])
+    assert _settles(before + 9)
+    assert _ends(waiting[0], 5) and not _ends(waiting[-1], 0.2)         # the oldest gave way
+    waiting += [reader(tls=False) for _ in range(20)]
+    assert _ends(waiting[-10], 5)
+    conn.auto_open = 0                          # and the one that proved itself never does: no new connection
+    assert _read(reader, conn)[1] == DATA[:100]
+    conn.close()
+
+
+def test_one_that_holds_the_token_stays_until_it_is_idle(reader, monkeypatch):
+    monkeypatch.setattr(gcp_reader, "HANDSHAKE", 1.0)
+    monkeypatch.setattr(gcp_reader, "IDLE", 3.0)
+    conn = _read(reader)[2]
+    time.sleep(2)
+    assert _read(reader, conn)[0] == 206                # past HANDSHAKE, on the same connection
+    assert _ends(conn.sock, 10)
+    conn.close()
+
+
+def test_as_many_as_may_hold_the_token_at_once(reader, monkeypatch):
+    monkeypatch.setattr(gcp_reader, "PROVEN", 2)
+    first, second = _read(reader)[2], _read(reader)[2]
+    assert _read(reader)[0] == 503
+    assert _read(reader, first)[0] == 206
+    first.close()
+    assert _settles(_threads() - 1)
+    second.close()

@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Connections to a Google Cloud reader (2026-12-25)
+
+- **Security:** the server on a reader VM kept every connection, and a thread for it, for as long as the other side liked, before any proof of the token. A
+  connection has 20 seconds for that now, at most 256 wait at a time (the oldest gives way), and one with the token is closed after 15 idle minutes. A
+  reader made by an earlier version keeps the old server until it is closed. Not tried on a real VM yet.
+
 ### Two sessions and their cache folders (2026-12-25)
 
 - One cdexp could empty the cache folder that another had made in the same instant, taking it for one of an ended session: the reads after it failed. Making

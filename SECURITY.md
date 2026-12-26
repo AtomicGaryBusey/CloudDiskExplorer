@@ -362,6 +362,10 @@ token (32 bytes, URL-safe):
   of the body, and Cloud Disk Explorer checks it before it uses a byte. So a program that holds the
   tunnel's local port instead of `gcloud` (another user of the computer, before `gcloud` binds it or
   after it exits) learns no token and cannot serve its own bytes as the evidence.
+- A connection has 20 seconds in all, however slowly it sends, to bring a first request that proves the token. At most 256
+  wait for that at a time, and the oldest gives way to a new one; one that has proved it is closed after 15 minutes without a
+  request. So someone who may open an IAP tunnel but has no token cannot fill the VM with waiting connections. They can still
+  slow it down with a flood of new ones.
 - What passes is **encrypted from this computer to the reader VM** (TLS 1.3). Cloud Disk Explorer makes a private
   key and a certificate for each reader before it creates it. The key goes to the VM and is not kept on this
   computer. The certificate is kept, with the VM's own number, and is the only one trusted, for that reader's name

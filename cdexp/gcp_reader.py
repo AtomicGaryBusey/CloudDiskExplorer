@@ -15,7 +15,10 @@ serves the raw block device over HTTPS, as an Azure page blob is served over a S
 - only TLS 1.3 is spoken, with a certificate made for this one reader, the only one its client trusts (gcptls.py). So
   a program that holds the tunnel's local port instead of gcloud (another user of the computer) cannot read the
   evidence that passes through it, learns no token and cannot serve its own bytes as the evidence;
-- only connections from Google's IAP range are served (`main`): not other VMs of the network.
+- only connections from Google's IAP range are served (`main`): not other VMs of the network;
+- a connection has HANDSHAKE seconds in all, however slowly it sends, to bring its first request that proves the token. At most
+  UNPROVEN of them wait for that at a time, and the oldest gives way to a new one: whoever may use IAP but has no token
+  can neither fill the VM with threads nor keep the client out. One that has proved it is closed when unused for IDLE seconds.
 
 It parses nothing on the disk, so hostile evidence runs through no parser on the VM. The device is opened
 read-only, and the disk is attached read-only besides. Each request is logged (without the token) to
@@ -33,6 +36,7 @@ import hmac
 import ipaddress
 import os
 import re
+import socket
 import ssl
 import sys
 import threading
@@ -50,7 +54,10 @@ IAP_RANGE = "35.235.240.0/20"  # where IAP TCP forwarding connects from
 AUTH_HEADER = "X-Cdexp-Auth"
 PROOF_HEADER = "X-Cdexp-Proof"
 NONCES_KEPT = 1 << 16
-HANDSHAKE = 20.0        # seconds a connection may take to become a TLS one
+HANDSHAKE = 20.0        # seconds a connection has to become a TLS one and prove that it holds the token
+UNPROVEN = 256          # connections that have not yet (cdexp opens 16 for a disk at once)
+PROVEN = 1024           # those that have
+IDLE = 900.0            # seconds one of these may go without a request (cdexp makes a new one then)
 
 
 def request_mac(token: str, nonce: str, method: str, path: str, byte_range: str) -> str:
@@ -72,6 +79,20 @@ def tls_context(certificate_file: str, key_file: str) -> ssl.SSLContext:
     return context
 
 
+class _Connection:
+    def __init__(self, sock):
+        self.sock, self.proven, self.dropped = sock, False, False
+        self.until = time.monotonic() + HANDSHAKE
+
+    def drop(self) -> None:
+        """Ends whatever its thread waits for. (socket's own shutdown: SSLSocket's takes the TLS state from under the thread.)"""
+        self.dropped = True
+        try:
+            socket.socket.shutdown(self.sock, socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host: str = "0.0.0.0",
                 allow_from: str | None = None) -> ThreadingHTTPServer:
     """`allow_from`: the only network clients may connect from (None: any). There is no server without `tls`."""
@@ -79,6 +100,8 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
     lock = threading.Lock()
     seen: OrderedDict[str, None] = OrderedDict()   # nonces already used, so a captured request cannot be replayed
     allowed = ipaddress.ip_network(allow_from) if allow_from else None
+    held: OrderedDict = OrderedDict()       # the connection as accepted -> _Connection, oldest first
+    mine = threading.local()                # .connection: the one that this thread serves
 
     def device(name: str):
         with lock:
@@ -89,6 +112,14 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
                     return None
                 devices[name] = (fd, os.lseek(fd, 0, os.SEEK_END))
             return devices[name]
+
+    def proven(connection: _Connection) -> bool:
+        """Its request holds the token: it may stay. False when as many as may be here have proved it."""
+        with lock:
+            if not connection.proven and sum(each.proven for each in held.values()) >= PROVEN:
+                return False
+            connection.proven, connection.until = True, time.monotonic() + IDLE
+        return True
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -141,6 +172,10 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
                 self._reply(403)
                 return None
             self.nonce = nonce
+            if not proven(mine.connection):
+                self.close_connection = True
+                self._reply(503, headers={"Connection": "close"})
+                return None
             name = "evidence" if url.path == "/disk" else url.path[len("/disk/"):] if url.path.startswith("/disk/") else ""
             found = device(name) if _DEVICE.match(name) else None
             if found is None:
@@ -200,11 +235,46 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
             except ValueError:
                 return False
 
+        def process_request(self, request, client_address):
+            with lock:
+                waiting = [each for each in held.values() if not each.proven and not each.dropped]
+                if len(waiting) >= UNPROVEN:
+                    waiting[0].drop()
+                held[request] = _Connection(request)
+            super().process_request(request, client_address)
+
+        def service_actions(self):          # twice a second (serve_forever)
+            super().service_actions()
+            now = time.monotonic()
+            with lock:
+                for connection in held.values():
+                    if connection.until < now:
+                        connection.drop()
+
         def finish_request(self, request, client_address):
             # In the connection's own thread, so one that says nothing holds nobody else up
+            with lock:
+                mine.connection = held[request]
+            try:
+                self._serve(request, client_address, mine.connection)
+            finally:
+                with lock:
+                    held.pop(request, None)
+
+        def _serve(self, request, client_address, connection):
             request.settimeout(HANDSHAKE)
             try:
-                secured = tls.wrap_socket(request, server_side=True)
+                secured = tls.wrap_socket(request, server_side=True, do_handshake_on_connect=False)
+                with lock:                  # `request` has given its socket away: this is the one to drop now
+                    connection.sock = secured
+                    gone = connection.dropped
+                try:
+                    if gone:
+                        raise TimeoutError
+                    secured.do_handshake()
+                except BaseException:
+                    secured.close()
+                    raise
             except (OSError, ValueError) as exc:    # no TLS, an alert, silence: not one byte of HTTP is answered
                 with lock:
                     print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {client_address[0]} no TLS: "
@@ -214,7 +284,7 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
                 secured.settimeout(None)
                 try:
                     self.RequestHandlerClass(secured, client_address, self)
-                except (ConnectionError, ssl.SSLError):     # the client went away
+                except OSError:             # the client went away, or was dropped
                     pass
 
     return Server((host, port), Handler)
