@@ -292,3 +292,12 @@ def test_the_hash_of_a_copy_takes_the_same_care(serve, monkeypatch, wrong):
         preserve.digests_of(disk, chunk=1 << 18)
     assert server.sent < 64 << 20
     disk.close()
+
+
+def test_a_read_without_time_left_still_has_its_one_try(serve):
+    """What is there is read: only the tries after the first need time that is left."""
+    server = serve(good)
+    with blob.FAILED_REQUESTS.counted(patient=True, budget=0):
+        far = blob.RemoteDisk(server.url, memory_pages=64)
+        far.seek(100)
+        assert far.read(50) == DATA[100:150]

@@ -1319,18 +1319,19 @@ class RemoteDisk(io.RawIOBase):
             start = time.perf_counter()
             status = None
             wait = 0.5 * 2**attempt
-            timeout = TIMEOUT
+            timeout, until = TIMEOUT, None
             if deadline is not None:
                 left = deadline - time.monotonic()
                 if attempt and left <= 0:
                     break           # out of time: given up below, as after the last attempt
                 timeout = (min(TIMEOUT[0], max(1, left)), min(TIMEOUT[1], max(1, left)))
+                until = time.monotonic() + max(1, left)     # the first try has a second, however late it is
             tried = attempt + 1
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
                 response = self._sent(asker, unanswered, method, url or self.url,
                                       MAX_LIST if byte_range is None else byte_range[1] - byte_range[0] + 1,
-                                      (200,) if byte_range is None else (206,), deadline, headers=headers, timeout=timeout)
+                                      (200,) if byte_range is None else (206,), until, headers=headers, timeout=timeout)
                 status = response.status_code
                 if status == 429 or "Retry-After" in response.headers:
                     most = RETRIES          # too many requests: that is no answer about the place, and to be waited for
