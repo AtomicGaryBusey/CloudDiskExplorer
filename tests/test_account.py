@@ -419,6 +419,7 @@ def test_an_ebs_snapshot_is_asked_for_a_block_it_gave():
     asked = []
     far = ebs.EbsSnapshotDisk.__new__(ebs.EbsSnapshotDisk)
     far.store = far.audit = None
+    far.page = 1
     far._answered, far._tokens = 7, {3: "t", 7: "u"}
     far._token = far._tokens.__getitem__
     far._check_block = lambda index, reply, data: None
