@@ -626,12 +626,20 @@ def source_version(disk) -> str | None:
     return hashlib.sha256("\n".join(sorted(said)).encode("utf-8", "surrogateescape")).hexdigest()[:24]
 
 
+MOST_LOOKED = 10_000        # objects under one disk looked at for them: an E01 set or a split image can have hundreds of files
+
+
 def readers_under(disk) -> list:
-    """The remote readers an opened disk reads through (a VHD over a blob, a split image's parts, an inner image's
+    """As readers_found, without whether these are all."""
+    return readers_found(disk)[0]
+
+
+def readers_found(disk) -> tuple[list, bool]:
+    """(readers, whether the look for them went to its end). The remote readers an opened disk reads through (a VHD over a blob, a split image's parts, an inner image's
     parent), found by the attributes the disk classes keep them in. For saying of one disk how its own source was
     read; a disk whose readers are not found this way is spoken for by not_pinned_lines()."""
     found, seen, todo = [], set(), [disk]
-    while todo and len(seen) < 256:
+    while todo and len(seen) < MOST_LOOKED:
         one = todo.pop()
         if one is None or id(one) in seen:
             continue
@@ -643,10 +651,10 @@ def readers_under(disk) -> list:
                      "children", "segments", "files"):
             value = getattr(one, name, None)
             if isinstance(value, (list, tuple)):
-                todo.extend(v for v in value[:64] if hasattr(v, "read") or hasattr(v, "fh"))
+                todo.extend(v for v in value if hasattr(v, "read") or hasattr(v, "fh"))
             elif value is not None and (hasattr(value, "read") or hasattr(value, "fh")):
                 todo.append(value)
-    return found
+    return found, not todo
 
 
 def disk_lines(disk) -> list[str] | None:

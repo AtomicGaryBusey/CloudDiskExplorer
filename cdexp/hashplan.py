@@ -91,8 +91,18 @@ class Plan:
         self.placed = self.visits = 0
         self.remote = False         # a remote source was found under a disk
         self.asks_again = False     # one whose pages are not kept: a shared page is fetched each time it is read
-        self.not_kept = False       # one that keeps no pages, whatever the reason: the same
+        self.not_kept = False       # one that keeps no pages, whatever the reason (look): the same
+        self.readers: dict = {}     # id -> each remote reader found under a disk, or asked for a file's pages
         self.stopped = False        # a bound was hit: the rest of the files count as not placed
+
+    def look(self, *readers) -> None:
+        """Whether these readers keep their pages; with none given, all seen so far once more, as the cache's disk can
+        have refused a page since."""
+        for reader in readers:
+            self.readers[id(reader)] = reader
+        for reader in readers or self.readers.values():
+            self.asks_again |= not reader.reuse
+            self.not_kept |= not keeps_pages(reader)
 
     def place(self, where: str) -> Place:
         found = Place(self, where)
@@ -110,6 +120,7 @@ class Plan:
     def rows(self) -> list[dict]:
         """One row per place and limit, up to the first limit that takes every file, and the caller's own; then
         "(all)", the places together, when there are images."""
+        self.look()
         top = max([place.top for place in self.places] or [0])
         out = []
         for place in self.places:
@@ -169,11 +180,10 @@ class Place:
         plan, disk = self.plan, session.disk
         remote = self._remote.get(id(disk))
         if remote is None:
-            readers = blob.readers_under(disk)
-            remote = self._remote[id(disk)] = bool(readers)
+            readers, whole = blob.readers_found(disk)
+            remote = self._remote[id(disk)] = bool(readers) or not whole     # not all looked at: one can be remote
             plan.remote |= remote
-            plan.asks_again |= any(not reader.reuse for reader in readers)
-            plan.not_kept |= any(not keeps_pages(reader) for reader in readers)
+            plan.look(*readers)
         if not remote:
             return
         ranges = None
@@ -209,6 +219,7 @@ class Place:
         """The pages a remote reader would fetch for the file being mapped (blob.planning)."""
         plan = self.plan
         self._told = True
+        plan.look(reader)
         key = (getattr(reader, "identity", None) or id(reader), reader.page)
         self.pages.marks.setdefault(key, {})
         self.pages.sizes[key] = reader.size

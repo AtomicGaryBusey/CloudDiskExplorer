@@ -204,6 +204,19 @@ def test_the_remote_parts_of_a_split_image_are_found(range_server, tmp_path):
     assert {id(r) for r in found} == {id(r) for r in remote}
 
 
+def test_the_remote_part_behind_many_others_is_found(range_server, tmp_path):
+    """Of a list only the first 64 were looked at: a disk with a remote part behind them passed for a local one."""
+    from cdexp import parts
+
+    path = tmp_path / "d"
+    path.write_bytes(bytes(1000))
+    local = [blob.LocalDisk(str(path)) for _ in range(300)]
+    remote = blob.RemoteDisk(range_server(path), None)
+    assert blob.readers_found(parts.ConcatDisk([*local, remote], ["p"] * 301)) == ([remote], True)
+    for disk in (*local, remote):
+        disk.close()
+
+
 def _estimate(a, b, **opts):
     result = ops.run_diff(a, b, argparse.Namespace(only=None, hash_estimate=True, **opts))
     return list(result.rows), result
@@ -334,6 +347,28 @@ def test_a_layer_that_cannot_map_is_not_counted_as_free(monkeypatch):
     place.add(argparse.Namespace(disk=Unmapped(_Remote(100)), volume=None), {"path": "/a", "size": 5}, 0, 5)
     place.finish()
     assert plan.rows()[-1]["fetch_a"] is None and plan.rows()[-1]["fetch_unknown_files"] == 1
+
+
+def test_pages_no_longer_kept_by_the_estimates_end_are_said(monkeypatch):
+    """Whether a reader keeps its pages was asked once, before the first file, and only of the readers found by a look
+    through the disk (a commit's security review, 2026-12-26)."""
+    monkeypatch.setattr(files, "fetch_ranges", lambda volume, row: [(0, 5)])
+    store = argparse.Namespace(failed=None)
+    disk = _Remote(100)
+    disk.store = store
+    for fails, found in ((False, True), (True, True), (False, False)):
+        with monkeypatch.context() as m:
+            if not found:
+                m.setattr(blob, "readers_found", lambda disk: ([], False))
+                disk.store = None
+            plan = hashplan.Plan()
+            place = plan.place("(volumes)")
+            place.add(argparse.Namespace(disk=disk, volume=None), {"path": "/a", "size": 5}, 0, 5)
+            assert plan.not_kept is not found
+            store.failed = "No space left on device" if fails else None
+            place.finish()
+            assert plan.rows()[-1]["fetch_a"] == 10 and plan.not_kept is (fails or not found)
+        store.failed = None
 
 
 def test_crafted_files_that_each_name_the_whole_disk_are_bounded(monkeypatch):
