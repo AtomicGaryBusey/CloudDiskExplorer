@@ -8679,7 +8679,7 @@ disk. Opening under a CMEK has not been tested.
 
 A new reader serves in about a minute. If a reader this machine started is already running in the zone
 (same Spot setting, at least 10 minutes left), the snapshot is attached to it as another read-only disk
-instead (about 30 seconds). The reader's token and certificate, and this computer's own key for that reader, are kept in `$CDEXP_CONFIG/gcp/VM.json` (mode 0600), and the token
+instead (about 30 seconds), once it has shown again that it is the one made here; if it does not, a new reader is started, with a warning. The reader's token and certificate, and this computer's own key for that reader, are kept in `$CDEXP_CONFIG/gcp/VM.json` (mode 0600), and the token
 reaches the VM through its instance metadata. It never travels with a request: each request carries an HMAC
 made with it, and each answer must carry the reader's HMAC over the request and the bytes sent, so nothing
 else that listens on the tunnel's local port can learn the token or pass off its own bytes as the disk.
@@ -8687,7 +8687,7 @@ What passes through the tunnel is also encrypted from this computer to the reade
 private key, which never leaves the VM, and a certificate, the only one trusted for it. A program that holds the tunnel's
 local port cannot read what passes. Anyone who may read the VM's metadata in the project can have the token, but
 the reader answers only the computer that made it: the key for that never leaves it. So a reader cannot be read from another
-computer. Readers started by earlier versions of Cloud Disk Explorer do not encrypt, do not check this, or have a key that can be read in the project, and are refused:
+computer. Readers started by earlier versions of Cloud Disk Explorer do not encrypt, do not check this, have a key that can be read in the project, or start with the evidence attached, and are refused:
 `gcp close` them and `gcp open` again. The local cache follows the snapshot, so opening it again
 through another reader reuses it.
 

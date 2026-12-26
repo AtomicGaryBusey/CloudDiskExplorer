@@ -11,6 +11,8 @@
   made from the same public image as the reader has the same partition IDs, and the VM could start the evidence's system in place of its own.
   The reader's private key is now in the VM's memory only, and Google does not restart the VM: one that starts again cannot pass for the
   reader. Close it and open it again.
+- **Security:** `gcp open` gives another disk only to a running reader that shows once more, just before, that it is the one made here. One that
+  does not is left alone, with a warning, and a new reader is started. Readers started by earlier versions are refused: close them and open again.
 - **Added:** `srum --clock-corrected` (API `clock_corrected`, feature `srum-clock-corrected`; in the GUI too): beside each time that Windows wrote on a
   wrong clock, the corrected time or an estimate, and why, as `tasks` and the other analyses do.
 - **Fixed, can affect results:** the manifest of a carve started in the GUI (or through the MCP server) names only the

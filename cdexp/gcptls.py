@@ -229,7 +229,8 @@ def _old_token(vm: str) -> Path:
     return _folder() / f"{vm}.token"        # what versions before TLS kept
 
 
-ITS_OWN = "made on the reader, and only there"      # what a record says of the reader's private key
+ITS_OWN = "made on the reader, in its memory only"      # what a record says of the reader's private key
+ON_ITS_DISK = "made on the reader, and only there"      # the same of 2026-12-26's: started with the evidence attached
 
 
 def save(reader: Reader) -> None:
@@ -259,6 +260,9 @@ def load(project: str, zone: str, vm: str) -> Reader:
     if isinstance(kept, dict) and "certificate" in kept and "client" not in kept:
         raise GcpError(f"reader VM {vm} was started by an earlier version, whose readers do not check which computer reads "
                        f"from them: {again}")
+    if isinstance(kept, dict) and "certificate" in kept and kept.get("key") == ON_ITS_DISK:
+        raise GcpError(f"reader VM {vm} was started by an earlier version, whose readers start with the evidence attached, so that "
+                       f"its system can have started in place of the reader's: {again}")
     if isinstance(kept, dict) and "certificate" in kept and kept.get("key") != ITS_OWN:
         raise GcpError(f"reader VM {vm} was started by an earlier version, whose readers' private keys can be read in the "
                        f"project: {again}")

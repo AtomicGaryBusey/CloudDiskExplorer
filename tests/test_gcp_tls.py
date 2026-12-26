@@ -431,6 +431,9 @@ def test_the_record_is_private_whole_and_of_that_reader(reader, monkeypatch):
         path.write_text(damage, encoding="utf-8")
         with pytest.raises(RemoteError, match="cannot be read|damaged"):
             gcp.open_reader(SOURCE)
+    path.write_text(json.dumps({**json.loads(text), "key": "made on the reader, and only there"}), encoding="utf-8")
+    with pytest.raises(RemoteError, match="earlier version, whose readers start with the evidence attached.*gcp close"):
+        gcp.open_reader(SOURCE)
     old = json.loads(text)
     del old["key"]                      # its private key was in the project's metadata
     path.write_text(json.dumps(old), encoding="utf-8")
@@ -463,6 +466,7 @@ def test_a_disk_is_attached_only_to_the_reader_the_record_is_of(reader, monkeypa
     entry = {"project": kept.project, "zone": kept.zone, "vm": VM, "spot": False, "expires": time.time() + 9999}
     monkeypatch.setattr(cli, "_gcp_state", lambda: {"one": entry})
     monkeypatch.setattr(gcp, "reader_running", lambda *_: True)
+    monkeypatch.setattr(gcp, "not_the_reader", lambda *_: None)
     assert cli._reusable_reader(kept.project, kept.zone, False) is None         # no record: an earlier version's
     gcptls.save(kept)
     assert cli._reusable_reader(kept.project, kept.zone, False) is None         # its making was not seen

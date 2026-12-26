@@ -7586,8 +7586,9 @@ def cmd_gcp_open(args):
              new_reader=args.new_reader)
 
 
-def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
-    """A reader this machine started that is still running in the zone (the newest), to attach another disk to."""
+def _reusable_reader(project: str, zone: str, spot: bool, log=lambda *_: None) -> dict | None:
+    """A reader this machine started that is still running in the zone (the newest), to attach another disk to. It has just
+    shown that it is the one made here."""
     from . import gcp, gcpmade, gcptls
 
     entries = _gcp_state().values()
@@ -7599,12 +7600,17 @@ def _reusable_reader(project: str, zone: str, spot: bool) -> dict | None:
                         key=lambda e: e.get("started", 0), reverse=True)
     for entry in candidates:
         try:        # one of an earlier version has no TLS; the record must be of the VM made here, by its number
-            if gcptls.load(project, zone, entry["vm"]).number != gcpmade.number("instances", entry["vm"], project, zone):
+            keys = gcptls.load(project, zone, entry["vm"])
+            if keys.number != gcpmade.number("instances", entry["vm"], project, zone):
                 continue
         except (gcp.GcpError, ValueError, OSError):
             continue
         if gcp.reader_running(entry["vm"], zone, project):
-            return entry
+            why = gcp.not_the_reader(keys, entry.get("device", "evidence"))
+            if why is None:
+                return entry
+            log(f"warning: reader {entry['vm']} runs, and does not show that it is the one made here: {why}. It is not given "
+                f"another disk. `cdexp gcp close` each name that it serves")
     return None
 
 
@@ -7660,7 +7666,7 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
         if name in _load_sources():         # saved while this one snapshotted or waited
             raise SystemExit(f"{name!r} was saved by another cdexp command meanwhile; choose another name"
                              + (f" (the snapshot {snapshot_name} was made: open that)" if created else ""))
-        reuse = None if new_reader else _reusable_reader(project, zone, spot)
+        reuse = None if new_reader else _reusable_reader(project, zone, spot, log)
         if reuse is not None:
             vm = reuse["vm"]
             keys = gcptls.load(project, zone, vm)
@@ -7684,11 +7690,15 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
                            "device": device, "created_by_cdexp": created, "started": int(time.time()),
                            "expires": expires, "spot": spot}
     placement.record(name, placement.from_gcp(project, zone, snapshot_name, instance, source_disk))
-    tunnel = gcp.Tunnel(vm, zone, project, log=log)
     try:
-        size = gcp.wait_until_serving(tunnel, keys, log=log, device=device)
-    finally:
-        tunnel.close()
+        tunnel = gcp.Tunnel(vm, zone, project, log=log)
+        try:
+            size = gcp.wait_until_serving(tunnel, keys, log=log, device=device)
+        finally:
+            tunnel.close()
+    except gcp.GcpError as exc:
+        raise gcp.GcpError(f"{exc}. Saved as {name!r} all the same, with disk {disk} on reader {vm}: `cdexp gcp close "
+                           f"{name}` deletes what was made for it") from None
     log(f"the reader serves {size} bytes; saved as {name!r}; try: cdexp info {name}")
     log(f"it costs while it runs: `cdexp gcp close {name}` when done. Google deletes the reader VM at "
         f"{time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(expires))}; its disk then stays until "

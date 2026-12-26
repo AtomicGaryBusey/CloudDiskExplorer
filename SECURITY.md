@@ -376,13 +376,15 @@ token (32 bytes, URL-safe):
   only: no public authority, `REQUESTS_CA_BUNDLE`, proxy or first use adds another. The reader answers no plain
   HTTP, and Cloud Disk Explorer sends none. So a program that holds the tunnel's local port and passes everything on
   cannot read the evidence either. Readers started by earlier versions do not encrypt, do not check
-  who reads from them, or have a private key that can be read in the project, and are refused: close them (`gcp close`) and open them again.
+  who reads from them, have a private key that can be read in the project, or start with the evidence attached, and are refused: close them (`gcp close`) and open them again.
 - **The reader starts without the evidence.** The disk made from the snapshot is attached, read-only, only once the VM has
   started and published its certificate. Linux finds the partition to start from by its ID, and evidence made from the same
   public image has the same IDs: attached from the start, the evidence's own system could run on the reader. So Google does
   not restart the VM either, and it stays down after a kernel panic. If somebody restarts it by hand, the evidence's system may
   start there, with the token, in the project's network; it does not have the key, so nothing it sends is used. `gcp close` such a
-  reader.
+  reader. A running reader gets another disk only after it has proved its key, this computer's certificate and the token once
+  more. Someone who restarts it in the seconds between that and the attaching is not seen in time: the disk is then attached,
+  read-only, to a VM that is refused a moment later, and `gcp open` says so.
 - **The reader answers this computer only.** A second certificate and key are made here for each reader. The VM gets that
   certificate alone, and requires it before it reads a request. The key stays in `CONFIG/gcp/VM.json` (0600); it is in no
   metadata, address, log or command line, and `ssl` gets it from a file encrypted for that one reading.

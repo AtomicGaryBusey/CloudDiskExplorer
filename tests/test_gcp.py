@@ -167,6 +167,43 @@ def test_open_read_every_file_and_close(fake_cloud, env):
     assert "web" not in cli._load_sources() and not token_path.exists()
 
 
+@pytest.mark.parametrize("which", ["another-key", "an-earlier-version", "silent"])
+def test_a_running_reader_that_does_not_show_what_it_is_gets_no_more_evidence(fake_cloud, monkeypatch, which):
+    """Codex's review of 8fe761ed: a VM keeps its number when it starts again, perhaps from the evidence. It got the next disk,
+    and only then was it asked who it is."""
+    cli.gcp_open("nightly", "one", False, None, None, lambda *_: None)
+    vm = cli._gcp_state()["one"]["vm"]
+    path = gcptls.reader_file(vm)
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    if which == "another-key":          # what this computer trusts is not what answers there now
+        path.write_text(json.dumps({**kept, "certificate": gcpserver.make_certificate(vm, 8)[0]}), encoding="utf-8")
+    elif which == "an-earlier-version":
+        path.write_text(json.dumps({**kept, "key": gcptls.ON_ITS_DISK}), encoding="utf-8")
+    else:
+        real = gcp.Tunnel
+
+        def tunnel(name, *args, **more):
+            if name == vm:
+                raise gcp.GcpError("no IAP tunnel")
+            return real(name, *args, **more)
+        monkeypatch.setattr(gcp, "Tunnel", tunnel)
+    said = []
+    cli.gcp_open("nightly", "two", False, None, None, said.append)
+    assert fake_cloud_extra["attached"] == [] and len(fake_cloud_extra["started"]) == 2
+    assert cli._gcp_state()["two"]["vm"] != vm
+    assert any(f"reader {vm} runs, and does not show" in s for s in said) == (which != "an-earlier-version")
+
+
+def test_a_failed_open_says_what_was_made_and_how_to_delete_it(fake_cloud, monkeypatch):
+    def refused(*args, **more):
+        raise gcp.GcpError("it is another")
+    monkeypatch.setattr(gcp, "wait_until_serving", refused)
+    with pytest.raises(gcp.GcpError, match="it is another. Saved as 'one' all the same, with disk .* `cdexp gcp close one`"):
+        cli.gcp_open("nightly", "one", False, None, None, lambda *_: None)
+    cli.gcp_close("one", False, lambda *_: None)
+    assert "one" not in cli._load_sources()
+
+
 def test_a_disk_needs_the_snapshot_flag(fake_cloud):
     made, stopped, deleted = fake_cloud
     with pytest.raises(SystemExit, match="--snapshot"):

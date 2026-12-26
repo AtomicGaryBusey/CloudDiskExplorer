@@ -599,6 +599,25 @@ def reader_running(vm: str, zone: str, project: str) -> bool:
     return any(f.get("status") == "RUNNING" and _why_not_ours("instances", vm, project, zone, f) is None for f in found)
 
 
+CHECK_WAIT = 60.0       # seconds for a running reader to show again that it is the one made here
+
+
+def not_the_reader(reader: gcptls.Reader, device: str) -> str | None:
+    """None when what runs as `reader` now shows, through a tunnel of its own, that it is the one made here: its private key,
+    this computer's certificate and the token. Else why not. Asked before more evidence is made for it: Google's number of a VM
+    stays the same when it starts again, perhaps from the evidence (Codex's review, 2026-12-26)."""
+    tunnel = None
+    try:
+        tunnel = Tunnel(reader.vm, reader.zone, reader.project, timeout=CHECK_WAIT)
+        wait_until_serving(tunnel, reader, timeout=CHECK_WAIT, device=device)
+    except GcpError as exc:
+        return str(exc)
+    finally:
+        if tunnel is not None:
+            tunnel.close()
+    return None
+
+
 def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: str, log=lambda *_: None,
                      number: str | None = None) -> str:
     """Add a disk made from `snapshot` (whose own number is `number`) to a running reader VM, read-only, as `device`."""
