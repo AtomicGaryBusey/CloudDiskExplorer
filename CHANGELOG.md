@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Google Cloud: a new snapshot that is not shown to be ours is not read (2026-12-25)
+
+- **Security:** `gcp open DISK --snapshot` stops when Google has no record of which snapshot it made. It went on with a warning when the snapshot was of the
+  right disk, but another of the same disk can be of another moment. The snapshot stays; `gcp open SNAPSHOT` opens it once you have looked at it.
+  Google's reference leaves open whether it ever gives that record for a snapshot; this has been tested with a stand-in only.
+
 ### A server's answer is bounded (2026-12-25)
 
 - **Security:** an answer from a disk's source is read no further than the bytes that were asked for. The whole body was read into memory before its

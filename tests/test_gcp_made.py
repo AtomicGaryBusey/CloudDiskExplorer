@@ -381,7 +381,12 @@ def test_a_snapshot_made_here_is_opened_only_when_it_is_of_the_disk_asked_for(cl
     if receipt:
         gcpmade.made("snapshots", "cdexp-1", PROJECT, None, snapshot["id"])
     snapshot.update(change)
-    if why is None or (not receipt and "id" in change):
+    if not receipt:
+        # with nothing that says which one was made here, neither it nor another of the same disk is read (Codex's review)
+        with pytest.raises(gcp.GcpError, match="no record of which one was made.*not deleted.*cdexp gcp open cdexp-1 --project"):
+            gcp.number_of_new_snapshot("cdexp-1", "web-1", "5", PROJECT)
+        assert snapshot in cloud.things
+    elif why is None:
         assert gcp.number_of_new_snapshot("cdexp-1", "web-1", "5", PROJECT) == snapshot["id"]
         with pytest.raises(gcp.GcpError, match="not shown to be the one made here"):
             gcp.number_of_new_snapshot("cdexp-1", "web-1", None, PROJECT)

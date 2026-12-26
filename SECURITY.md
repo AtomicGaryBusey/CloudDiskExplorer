@@ -562,7 +562,8 @@ These are known weaknesses in the current version:
   members in methods not decoded here go to `bsdtar` or 7-Zip; `lzfse`, `indexed_gzip` and `zstandard`
   are native when installed.
 - **The Google Cloud reader's token** is readable from the VM's instance metadata by project members
-  who can read instance metadata, and the IAP-to-VM leg is plain HTTP inside Google's network.
+  who can read instance metadata, and so is the reader's private key. A user who may open an IAP tunnel with
+  `gcloud` normally can read it (`compute.instances.get`), so TLS does not protect the evidence from that user.
 - **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given
   directly as `DISK` arguments, are visible in the process list.
 - **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server

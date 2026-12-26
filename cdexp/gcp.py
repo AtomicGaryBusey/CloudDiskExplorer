@@ -386,18 +386,21 @@ def _number_of_snapshot(snapshot: str, project: str) -> str:
 
 def number_of_new_snapshot(name: str, disk: str, disk_number: str | None, project: str) -> str:
     """The number of a snapshot just made here of the disk with the number `disk_number`; GcpError unless Google says
-    that the one with its name now is of that very disk, and it is not another than the one made here. With no
-    receipt it can still be one that somebody else made in its place, but then of the same disk, moments later."""
+    that the one with its name now is of that very disk, and is the one made here. With no receipt it is refused: it can
+    be another of the same disk, put in its place moments later, so of another moment of that disk (Codex's review of
+    acf_b56e9f2f, 2026-12-25). Whoever looks at it and finds it right can open it as any other snapshot, by its name."""
     found = describe("snapshots", name, project)
     why = _why_not_ours("snapshots", name, project, None, found)
-    if why == gcpmade.NOT_SEEN:         # no operation of it is listed, which was said when it was made (create_snapshot)
-        why = None
+    if why == gcpmade.NOT_SEEN:
+        why = "Google has no record of which one was made"
     if why is None and (not disk_number or str(found.get("sourceDiskId")) != disk_number):
         why = f"Google does not say that it is of the disk {disk} that was asked for"
     if why is None and not found.get("id"):
         why = "Google does not give its number"
     if why:
-        raise GcpError(f"snapshot {name} is not shown to be the one made here: {why}. Nothing was read from it")
+        raise GcpError(f"snapshot {name} is not shown to be the one made here: {why}. Nothing was read from it, and it was not "
+                       f"deleted. Look at its disk and its time (gcloud compute snapshots describe {name} --project={project}); if they "
+                       f"are right, open it by its name: cdexp gcp open {name} --project {project}")
     return str(found["id"])
 
 
