@@ -930,9 +930,10 @@ def test_hash_changed_reads_only_what_already_shows_a_change(tmp_path, monkeypat
         changed = volume.label == "b" and row["path"] in ("/edited.txt", "/forged.txt")
         return iter([b"new" if changed else b"old"])
     monkeypatch.setattr(files, "stream", stream)
-    outcome = {"added": 0, "volume_a": "0", "volume_b": "0"}
+    works = True
     monkeypatch.setattr(casework, "_diff_into_images",
-                        lambda a, b, images, opts, inside, log, plan=None: inside.update({"/vm.vhdx": dict(outcome)}) or [])
+                        lambda a, b, images, opts, inside, log, plan=None, compared=None:
+                        compared.update(id(after) for _, after in images if works) or [])
     sides = _session(a, "ext", "a"), _session(b, "ext", "b")
     _, rows, result = _diff(*sides, hash_changed=True, into_images=True)
     assert {r["path"]: (r["change"], r["hash"]) for r in rows} == {
@@ -944,10 +945,7 @@ def test_hash_changed_reads_only_what_already_shows_a_change(tmp_path, monkeypat
     assert any(n.startswith("--hash-changed: ") and "was NOT read" in n for n in result.notes)
     # what only has an image's name, or is one more than are looked inside, is not said to have been compared (the commit
     # security review of c8d81e8a)
-    outcome = {"error": "not an image"}
-    _, rows, _ = _diff(*sides, hash_changed=True, into_images=True)
-    assert {r["path"]: r["hash"] for r in rows}["/vm.vhdx"] == casework.NOT_INSIDE
-    monkeypatch.setattr(casework, "_diff_into_images", lambda *_: [])
+    works = False
     _, rows, _ = _diff(*sides, hash_changed=True, into_images=True)
     assert {r["path"]: r["hash"] for r in rows}["/vm.vhdx"] == casework.NOT_INSIDE
     # without --into-images an image is read as any file is
@@ -961,6 +959,36 @@ def test_hash_changed_reads_only_what_already_shows_a_change(tmp_path, monkeypat
     assert any("--hash-changed with no --hash-max-size" in n for n in planned.notes)
     with pytest.raises(SystemExit, match="give one of them"):
         _diff(*sides, hash_changed=True, hash=True)
+
+
+def test_two_entries_of_one_image_path_are_each_said_as_they_turned_out(tmp_path, monkeypatch):
+    """The commit security review of ba2a9320: a second entry planted under an image's path took the other's outcome."""
+    twin = [("/vm.vhdx", "file", 900, 64), ("/vm.vhdx", "file", 900, 65)]
+    a = _index(tmp_path / "a", [(*e, SEC, SEC, 0) for e in twin])
+    b = _index(tmp_path / "b", [(*e, SEC, 9 * SEC, 0) for e in twin])
+    opened = []
+
+    class Session:
+        volume = types.SimpleNamespace(label="0")
+
+        def __init__(self, opts):
+            opened.append(opts.disk)
+            if len(opened) > 2:                     # the first pair opens, the second does not
+                raise SystemExit("not an image")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(cli, "Session", Session)
+    sides = _session(a, "ext", "a"), _session(b, "ext", "b")
+    for side in sides:
+        side.source = "disk"
+    real = ops.run_diff
+    monkeypatch.setattr(ops, "run_diff", lambda *_: types.SimpleNamespace(rows=[], summary={}))
+    result = real(*sides, types.SimpleNamespace(only=None, hash_changed=True, into_images=True))
+    assert sorted(r["hash"] for r in result.rows) == sorted([casework.INSIDE, casework.NOT_INSIDE])
+    inside = result.summary["inside_images"]
+    assert len(inside) == 2 and "error" not in inside["/vm.vhdx"]
+    assert [v["error"] for k, v in inside.items() if k != "/vm.vhdx"] == ["not an image"]
 
 
 def test_the_api_takes_hash_changed():

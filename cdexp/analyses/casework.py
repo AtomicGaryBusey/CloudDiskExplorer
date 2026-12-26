@@ -82,11 +82,13 @@ def _diff_category(path: str) -> str | None:
     return next((name for name, pattern in DIFF_CATEGORIES if pattern.search(path)), None)
 
 
-def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None) -> list:
+def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None, compared: set | None = None) -> list:
     """The changes inside each changed disk image (`images`: (row in A, row in B)), one level deep: each side's
     image opened where it lies (inner:SOURCE#VOLUME:PATH), its largest file system's index built in the cache, and the
     two compared as diff compares volumes; their rows' paths IMAGE#PATH (the cdexp MCP server's carried-over ask:
-    diff into nested images). Counted per image in `inside`; an image that cannot be opened says why. With `plan`
+    diff into nested images). Counted per image in `inside`, by its path (with
+    its record too, where a path is used twice: planted entries can share one); an image that cannot be opened says why.
+    `compared` gets the id() of B's row of each image that was compared. With `plan`
     (--hash-estimate) nothing is hashed and there are no rows: the plan is told what would be."""
     import argparse
 
@@ -102,6 +104,7 @@ def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None) -> list:
     looked = images[:MAX_INNER_DIFFS]
     for number, (before, after) in enumerate(looked, 1):
         sides = []
+        name = after["path"] if after["path"] not in inside else f"{after['path']} (record {after['ref']}, image {number})"
 
         def inner_log(message: str, number=number) -> None:
             # An inner comparison's own "checked N of M" lines are of that image alone: at a line's start they
@@ -129,7 +132,7 @@ def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None) -> list:
                 plan.drop(after["path"])
             message = exc.code if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
             # a side's source can be a URL with a SAS token, which an error can quote (the commit security review)
-            inside[after["path"]] = {"error": cli._printable(cli.scrub(str(message)))[:300]}
+            inside[name] = {"error": cli._printable(cli.scrub(str(message)))[:300]}
             continue
         finally:
             for session in sides:
@@ -138,7 +141,9 @@ def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None) -> list:
         # suggest (the MCP server's round r1221: the inner disks' order left to infer, though the outer images
         # are ordered)
         order = result.summary.get("sides_order") or {}
-        inside[after["path"]] = dict(result.summary.get("counts", {}), volume_a=sides[0].volume.label,
+        if compared is not None:
+            compared.add(id(after))
+        inside[name] = dict(result.summary.get("counts", {}), volume_a=sides[0].volume.label,
                                      volume_b=sides[1].volume.label,
                                      sides_order={k: order.get(k) for k in ("older", "images_older", "likely_older",
                                                                              "basis") if k in order} or None)
@@ -834,6 +839,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     if opts.only:
         changes = [change for change in changes if change[0] in opts.only]
+    as_images: list = []        # (id() of B's row, its row here) of the images that --hash-changed left to be compared inside
     rows, noise_mode = [], getattr(opts, "noise", None) or "include"
     noise_counts: Counter = Counter()
     category_counts: Counter = Counter()
@@ -859,12 +865,15 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
             continue
         if hashing:    # what --hash did with this row: compared files only; null for the rest
             found["hash"] = hashed.get(id(row))
+            if found["hash"] == INSIDE:
+                as_images.append((id(row), found))
         rows.append(found)
     inside: dict = {}
     if into_images and images:
-        rows += _diff_into_images(a, b, images, opts, inside, log)
-        for row in rows:        # --hash-changed did not read an image as a file: said as it turned out (the commit security
-            if row.get("hash") == INSIDE and "error" in inside.get(row["path"], {"error": ""}):     # review of c8d81e8a)
+        compared: set = set()
+        rows += _diff_into_images(a, b, images, opts, inside, log, compared=compared)
+        for number, row in as_images:       # not read as a file: said as it turned out, by the entry and not by its path,
+            if number not in compared:      # which two can share (the commit security reviews of c8d81e8a and ba2a9320)
                 row["hash"] = NOT_INSIDE
     counts = {c: sum(1 for x in rows if x["change"] == c) for c in DIFF_CHANGES}
     by_folder = _diff_by_folder(rows, roots, case_insensitive, getattr(opts, "folder_depth", None) or DIFF_FOLDER_DEPTH)
