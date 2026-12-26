@@ -178,12 +178,11 @@ def test_the_environment_adds_no_authority_proxy_or_password(by_id, monkeypatch,
         gcpserver.stop(server)
 
 
-def test_no_public_authority_is_trusted():
-    certificate, _ = gcptls.make_certificate(VM, 8)
-    auth = gcp.ReaderAuth(gcptls.Reader("p", "z", VM, "1", "t" * 43, certificate))
-    with auth.session() as session:
-        with pytest.raises(Exception):      # nothing listens: it is the attempt that has requests load its bundle
-            session.get("https://127.0.0.1:9/disk", timeout=5)
+def test_no_public_authority_is_trusted(reader):
+    port, kept = reader
+    auth = gcp.ReaderAuth(kept)
+    with auth.session() as session:         # a whole request: requests' bundle is loaded as the connection is made
+        assert session.get(f"https://127.0.0.1:{port}/disk", timeout=10).status_code == 403
     assert auth._tls.cert_store_stats()["x509"] == 1
     assert auth._tls.check_hostname and auth._tls.verify_mode == ssl.CERT_REQUIRED
 
