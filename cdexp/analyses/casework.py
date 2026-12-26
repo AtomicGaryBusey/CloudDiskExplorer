@@ -248,6 +248,8 @@ def _inner_source(session, path: str, placeholder: str) -> str | None:
     return shlex.quote(f"inner:{disk}#{volume}:{path}")
 
 
+INSIDE = "not hashed: an image; its largest file system is compared inside"      # --hash-changed with --into-images
+NOT_INSIDE = "not hashed: an image that was not compared inside either, so its contents are not checked (--hash reads it)"
 OVER_SIZE = "more than its size in the index"      # why a file has no digest, in a diff with expect_builds
 
 
@@ -621,7 +623,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 if to_hash and before["size"] != after["size"]:
                     hashed[id(after)] = "not hashed: sizes differ"
                 elif to_hash and only_changed and into_images and after["name"].lower().endswith(INNER_IMAGES):
-                    hashed[id(after)] = "not hashed: an image, compared inside"
+                    hashed[id(after)] = INSIDE
                 elif to_hash and too_big(after):
                     hashed[id(after)] = over_cap
                 elif to_hash and plan is not None:
@@ -861,6 +863,9 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     inside: dict = {}
     if into_images and images:
         rows += _diff_into_images(a, b, images, opts, inside, log)
+        for row in rows:        # --hash-changed did not read an image as a file: said as it turned out (the commit security
+            if row.get("hash") == INSIDE and "error" in inside.get(row["path"], {"error": ""}):     # review of c8d81e8a)
+                row["hash"] = NOT_INSIDE
     counts = {c: sum(1 for x in rows if x["change"] == c) for c in DIFF_CHANGES}
     by_folder = _diff_by_folder(rows, roots, case_insensitive, getattr(opts, "folder_depth", None) or DIFF_FOLDER_DEPTH)
     marks = {"added": "+", "removed": "-", "modified": "M", "moved": "R", "deleted": "D", "undetermined": "?"}

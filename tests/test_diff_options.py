@@ -930,17 +930,27 @@ def test_hash_changed_reads_only_what_already_shows_a_change(tmp_path, monkeypat
         changed = volume.label == "b" and row["path"] in ("/edited.txt", "/forged.txt")
         return iter([b"new" if changed else b"old"])
     monkeypatch.setattr(files, "stream", stream)
-    monkeypatch.setattr(casework, "_diff_into_images", lambda *_: [])
+    outcome = {"added": 0, "volume_a": "0", "volume_b": "0"}
+    monkeypatch.setattr(casework, "_diff_into_images",
+                        lambda a, b, images, opts, inside, log, plan=None: inside.update({"/vm.vhdx": dict(outcome)}) or [])
     sides = _session(a, "ext", "a"), _session(b, "ext", "b")
     _, rows, result = _diff(*sides, hash_changed=True, into_images=True)
     assert {r["path"]: (r["change"], r["hash"]) for r in rows} == {
         "/touched.txt": ("modified", "same"), "/edited.txt": ("modified", "differs"),
         "/grown.txt": ("modified", "not hashed: sizes differ"), "/is.bin": ("moved", "same"),
-        "/vm.vhdx": ("modified", "not hashed: an image, compared inside"),
+        "/vm.vhdx": ("modified", casework.INSIDE),
         "/copy.bin": ("removed", None), "/copied.bin": ("added", None)}
     assert sorted(set(read)) == ["/edited.txt", "/is.bin", "/touched.txt", "/was.bin"]
     assert any(n.startswith("--hash-changed: ") and "was NOT read" in n for n in result.notes)
-    # an image that is not compared inside is read as any file is
+    # what only has an image's name, or is one more than are looked inside, is not said to have been compared (the commit
+    # security review of c8d81e8a)
+    outcome = {"error": "not an image"}
+    _, rows, _ = _diff(*sides, hash_changed=True, into_images=True)
+    assert {r["path"]: r["hash"] for r in rows}["/vm.vhdx"] == casework.NOT_INSIDE
+    monkeypatch.setattr(casework, "_diff_into_images", lambda *_: [])
+    _, rows, _ = _diff(*sides, hash_changed=True, into_images=True)
+    assert {r["path"]: r["hash"] for r in rows}["/vm.vhdx"] == casework.NOT_INSIDE
+    # without --into-images an image is read as any file is
     read.clear()
     _, rows, _ = _diff(*sides, hash_changed=True)
     assert {r["path"]: r["hash"] for r in rows}["/vm.vhdx"] == "same" and "/vm.vhdx" in read
