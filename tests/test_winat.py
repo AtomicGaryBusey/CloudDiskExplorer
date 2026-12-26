@@ -94,7 +94,8 @@ def test_a_swap_after_the_check_cannot_move_a_single_write(tmp_path):
     print(f"renames refused while held (folder, parent, root): {refused}; a child's rename went: {child_moved}")
 
 
-def test_a_held_folder_is_neither_renamed_nor_removed(tmp_path):
+@pytest.mark.parametrize("write", [True, False])
+def test_a_held_folder_is_neither_renamed_nor_removed(tmp_path, write):
     """While an OutputDir is held Windows refuses to rename its folder or the folder above it, and to remove it, so no
     other folder can be put at its path. test_manifest_custody.py skips its folder swaps on Windows for this reason."""
     out = tmp_path / "case" / "export"
@@ -102,7 +103,7 @@ def test_a_held_folder_is_neither_renamed_nor_removed(tmp_path):
     attempts = {"rename": lambda: os.rename(out, out.with_name("moved")),
                 "rename its parent": lambda: os.rename(out.parent, tmp_path / "moved"),
                 "remove": lambda: os.rmdir(out)}
-    with outdir.OutputDir(out, _identity(out)) as held:
+    with outdir.OutputDir(out, _identity(out), write) as held:
         for what, attempt in attempts.items():
             try:
                 attempt()
