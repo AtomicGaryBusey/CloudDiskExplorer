@@ -24,7 +24,7 @@ def run_unified_log(session, opts, log) -> Result:
 
     index = session.index
     after, before = cli._when(getattr(opts, "after", None)), cli._when(getattr(opts, "before", None))
-    pattern = re.compile(opts.grep, re.IGNORECASE) if getattr(opts, "grep", None) else None
+    pattern = session.matcher(re.compile(opts.grep, re.IGNORECASE)) if getattr(opts, "grep", None) else None
     process_like = (getattr(opts, "process", None) or "").lower() or None
     subsystem = getattr(opts, "subsystem", None)
     kinds = set(getattr(opts, "kinds", None) or [])

@@ -385,7 +385,8 @@ def refused(pattern: str, any_case: bool = False, as_bytes: bool = False, work: 
     """Why the GUI's API does not run this pattern of its caller's, or "": a job cannot be stopped inside one match, and
     Python's re has no time limit. Every option of the API that takes a regular expression asks it (the Daybreak review and the
     MCP server's session, 2026-12-25: three of the five did not, and a*a*a*a*b passed the check of the other two). It is no
-    promise of an end: .*foo.*bar passes, and is slow on a long line full of foo (TODO: a time limit)."""
+    promise of an end: .*foo.*bar passes, and is slow on a long line full of foo. For what passes there is the time limit of
+    matching.py; this answers at once, and says why."""
     if len(pattern) > MAX_PATTERN:
         return f"at most {MAX_PATTERN} characters"
     import re._parser as parser

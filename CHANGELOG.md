@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A time limit for a request's pattern (2026-12-25)
+
+- **Security:** a regular expression given to the GUI's API (`grep`, `text-logs`, `systemd-journal`, `search-index`, `unified-log`) is matched in a process of
+  its own, and stopped after 10 seconds on one text or 60 on one piece of a file. One that took without end held the whole server and
+  could not be cancelled; the check of patterns turned away only those it knows. The job then ends with the error code
+  `pattern_timeout`, keeps the rows it had found, and says that the search did not end (feature `pattern-timeout`). The command line is as it was.
+
 ### Google Cloud readers speak TLS (2026-12-25)
 
 - **Security:** what a Google Cloud reader sends is encrypted up to this computer. It was authenticated but in plain HTTP inside `gcloud`'s

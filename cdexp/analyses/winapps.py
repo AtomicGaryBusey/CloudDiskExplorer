@@ -104,7 +104,7 @@ def run_search_index(session, opts, log) -> Result:
         missing = []                # one of the two is expected: Windows.edb to Windows 10, Windows.db on 11
     stores = {s.lower() for s in getattr(opts, "stores", None) or []}
     try:
-        grep = _re.compile(opts.grep, _re.IGNORECASE) if getattr(opts, "grep", None) else None
+        grep = session.matcher(_re.compile(opts.grep, _re.IGNORECASE)) if getattr(opts, "grep", None) else None
     except _re.error as exc:
         raise SystemExit(f"--grep: {exc}")
     whole = bool(getattr(opts, "text", False))

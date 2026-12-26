@@ -18,7 +18,7 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import account, blob, cli, imagesample, ops, private
+from .. import account, blob, cli, imagesample, matching, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -211,12 +211,23 @@ class GuiSession(cli.Session):
         self.rebuild = False
         self._state = state
         self._index = None
+        self._matchers: list = []
         self.notes: list[str] = []  # what the CLI logs about the entry used (several share a path, ...)
         if getattr(self.volume, "replay", None) is not None:
             self.notes.append(f"volume {self.volume.label} is {self.volume.replay.short}")
 
     def note(self, message: str) -> None:
         self.notes.append(message)
+
+    def matcher(self, regex):
+        """A request's pattern, matched in a process of its own with a time limit (matching.py)."""
+        self._matchers.append(matching.Limited(regex))
+        return self._matchers[-1]
+
+    def close(self):
+        while self._matchers:
+            self._matchers.pop().close()
+        super().close()
 
     def zone(self):
         """As cli.Session.zone, after the zone the examiner set for this session only (save false), which the browsing
@@ -319,7 +330,7 @@ class StoredResult:
         self.path = results_dir() / f"{os.getpid()}-{job.id}-{secrets.token_hex(4)}.jsonl"
         self.offsets: list[int] = []
         self.lock = threading.Lock()
-        self.partial = False        # cancelled: the rows before that
+        self.partial = False        # cancelled, or a pattern past its time limit: the rows before that
 
     def fill(self, job: Job) -> None:
         fd = private.open_new(self.path, os.O_WRONLY | os.O_EXCL)
@@ -1303,20 +1314,26 @@ class Analyses:
                     stored.fill(job)
                     if kind == "hashset" and label is not None:     # asked about before a download (server.py)
                         self.app.note_known_bad(name, label, stored.rows())
-            except Cancelled:
+            except (Cancelled, matching.TooSlow) as ended:
                 # the rows found before the cancel are kept, said to be partial (the cdexp MCP server's eval runs of
                 # 2026-11-04: a cancelled free-search lost every hit it had found)
+                slow = isinstance(ended, matching.TooSlow)
                 if stored is not None:
                     stored.partial = True
                     where = job.message.strip()
                     if result.account is not None:
                         result.account.tell(result)
-                    result.summary["cancelled"] = True
-                    result.notes.insert(0, f"cancelled: these {len(stored.offsets)} row(s) are what was found before "
-                                           f"the cancel, not the whole result" + (f"; it had {where}" if where else "")
+                    result.summary["pattern_timeout" if slow else "cancelled"] = True
+                    result.notes.insert(0, (f"{ended}" if slow else "cancelled") +
+                                           f": these {len(stored.offsets)} row(s) are what was found before "
+                                           f"{'it was stopped' if slow else 'the cancel'}, not the whole result" + (f"; it had {where}" if where else "")
                                            + ". The notes after this may be missing what the end of the run says")
                     job.meta["partial_rows"] = len(stored.offsets)
                     job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
+                if slow:
+                    job.meta["error_code"] = "pattern_timeout"
+                    raise ApiError(400, f"{ended}: the search did not end, so what it did not list may be there all the "
+                                        f"same. Give a simpler pattern", "pattern_timeout") from None
                 raise
             except SystemExit as exc:  # the CLI's own message for bad input or an unreadable artifact
                 said = str(exc.code)
@@ -1432,7 +1449,7 @@ class Analyses:
         job = self.app.jobs.get(job_id)
         with self.lock:
             stored = self.results.get(job_id)
-        if stored is None or not (job.status == "done" or job.status == "cancelled" and stored.partial):
+        if stored is None or not (job.status == "done" or job.status in ("cancelled", "error") and stored.partial):
             raise ApiError(409, "the analysis has no results (still running, failed, or not an analysis)", "not_ready")
         return stored
 

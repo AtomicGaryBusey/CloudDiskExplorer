@@ -546,7 +546,7 @@ def run_text_logs(session, opts, log) -> Result:
     if pattern and len(pattern) > MAX_GREP:
         raise SystemExit(f"--grep: at most {MAX_GREP} characters")
     try:
-        grep = _re.compile(pattern, _re.IGNORECASE) if pattern else None
+        grep = session.matcher(_re.compile(pattern, _re.IGNORECASE)) if pattern else None
     except _re.error as exc:
         raise SystemExit(f"--grep: {exc}")
     found, missing = {}, []
@@ -1402,7 +1402,7 @@ def run_systemd_journal(session, opts, log) -> Result:
     if pattern and len(pattern) > MAX_GREP:
         raise SystemExit(f"--grep: at most {MAX_GREP} characters")
     try:
-        grep = _re.compile(pattern, _re.IGNORECASE) if pattern else None
+        grep = session.matcher(_re.compile(pattern, _re.IGNORECASE)) if pattern else None
     except _re.error as exc:
         raise SystemExit(f"--grep: {exc}")
     limit = getattr(opts, "limit", None)

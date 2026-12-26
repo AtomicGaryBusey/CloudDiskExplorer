@@ -1642,6 +1642,10 @@ class Session:
             found.append((vol.label, vol.offset, vol.size, run))
         return found
 
+    def matcher(self, regex: re.Pattern):
+        """What an analysis matches the caller's own pattern with. Here the pattern itself: a person can stop it."""
+        return regex
+
     def close(self):
         if self._index is not None:
             self._index.db.close()

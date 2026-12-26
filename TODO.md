@@ -81,12 +81,6 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 ### Security boundaries, network clients, secrets and ReDoS
 
-- **A time limit for a caller's regular expression** (the commit security review of 365555dc, 2026-12-25): the API refuses patterns whose
-  repeats feed on the same characters, but `.*foo.*bar` and up to three open repeats with characters of theirs between pass, and are
-  slow on a long line full of `foo`; and of 140,000 random patterns that pass, 30 did not end in 2 s on 120 letters (a chain of 12 or
-  more parts that can each take the same text in two ways). No more rules for it: the limit is the answer. Python's `re` cannot be stopped inside a match and holds the interpreter's lock meanwhile, so the
-  limit needs the matching in a process of its own (`grep`, `text-logs`, `systemd-journal`, `search-index`, `unified-log`).
-
 - [x] **D-305** (partly; fixed, see CHANGELOG 2026-12-16): gui/analysis passes rules=text('rules') for journal unchecked, and journal.load_rules opens any path. This contradicts the GUI's own rule for hashset ('an API caller never names a file on this computer') and for yara (text only). The MCP refuses anything other than default. The GUI API needs the launch token, and the file is only parsed as JSON rules, so little content leaks beyond parse or KeyError text.
   Fix: In the GUI API, accept only 'default' (or rules text) for journal rules, as for hashset and yara.
 - [x] **D-306** (partly; fixed, see CHANGELOG 2026-12-16): gcp_reader.Handler is HTTP/1.1 and _refuse (POST and the other methods) does not drain the request body, so the body bytes are parsed as the next request on that connection. Every such request still needs a valid HMAC and a fresh nonce, and Server.verify_request admits only the IAP range, so smuggling gains nothing.

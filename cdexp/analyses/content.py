@@ -654,6 +654,8 @@ def run_grep(session, opts, log) -> Result:
                                                     bool(getattr(opts, "ignore_case", False)))
     except ValueError as exc:
         raise SystemExit(f"grep: {exc}")
+    if getattr(opts, "regex", None):        # text and hex alone are plain bytes, which no search is slow with
+        regex = session.matcher(regex)
     max_size = getattr(opts, "max_size", None) or GREP_MAX_SIZE
     max_bytes = getattr(opts, "max_bytes", None)
     max_file_hits = getattr(opts, "max_file_hits", None) or grep.MAX_FILE_HITS
