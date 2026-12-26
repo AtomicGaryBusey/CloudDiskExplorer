@@ -152,10 +152,13 @@ def _open_vg(spec: str, resolve, open_disk, cache_dir, kept: list) -> LvmDisk:
         for label, pv in here.items():
             array = here.get(f"{label}:md")
             if array is not None and array.id == pv.id:
-                if array_start(streams[label]) == 0:
+                start = array_start(streams[label])
+                if start == 0:
                     continue
+                same = ("They are not the same bytes" if start else
+                        "Where the array begins could not be read, so whether they are the same bytes is not known")
                 raise LvmError(f"{name} holds two physical volumes with one id, {pv.id}: at the start of volume {label}, and "
-                               f"in the RAID1 array in it ({label}:md). They are not the same bytes, and which one belongs to "
+                               f"in the RAID1 array in it ({label}:md). {same}, and which one belongs to "
                                f"the group is not known: look at each by its own volume label (`cdexp info` lists them)")
             pvs.append(pv)
     if not pvs:

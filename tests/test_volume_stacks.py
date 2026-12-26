@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, mdraid
 from cdexp.disk import get_volume, volumes
 from cdexp.lvmread import _crc
 from cdexp.mdraid import _sum
@@ -203,7 +203,7 @@ def test_a_physical_volume_on_a_mirror_with_its_superblock_at_the_end(tmp_path):
         disk.close()
 
 
-def test_a_physical_volume_and_another_with_its_id_in_the_array_behind_it(tmp_path):
+def test_a_physical_volume_and_another_with_its_id_in_the_array_behind_it(tmp_path, monkeypatch):
     """The array begins further on: not the same bytes twice. The one at the start was left out with no word, and the
     array's was read (the Daybreak review, 2026-12-25)."""
     front, array = pv({"root": b"EVIDENCE" * 8192}), pv({"root": b"ANOTHER." * 8192})
@@ -217,6 +217,10 @@ def test_a_physical_volume_and_another_with_its_id_in_the_array_behind_it(tmp_pa
     with pytest.raises(SystemExit, match=r"two physical volumes with one id.*at the start of volume 0, and in the RAID1 "
                                          r"array in it \(0:md\)"):
         cli.open_any(f"vg:{path}#vg/root")
+    with monkeypatch.context() as m:        # a superblock that can not be read again is no array at another place
+        m.setattr(mdraid, "array_start", lambda fh: None)
+        with pytest.raises(SystemExit, match="Where the array begins could not be read, so whether they are the same"):
+            cli.open_any(f"vg:{path}#vg/root")
     disk = cli.open_any(str(path))
     found = {vol.label: vol.fh for vol in volumes(disk)}
     for label, text in (("lvm:vg/root", b"EVIDENCE"), ("0:md:lvm:vg/root", b"ANOTHER.")):     # both can be looked at
@@ -251,6 +255,22 @@ def test_whose_the_partition_table_of_a_member_is(tmp_path, level, behind):
     disk.close()
     assert ("the array begins at byte 1048576 of the disk, so the table is not the array's" in said) is behind
     assert ("the table is most likely the array's" in said) is not behind
+
+
+def test_the_table_of_a_member_is_told_from_one_reading_of_its_superblock(monkeypatch):
+    """It was read a second time for where the array begins, and an error then was taken for byte 0: the table was
+    called the array's (Codex, 2026-12-26)."""
+    disk, seen = io.BytesIO(raid1(bytes(4 << 20))), []
+    member = mdraid.Member
+
+    def once(fh):
+        seen.append(fh)
+        if len(seen) > 1:
+            raise OSError("not readable now")
+        return member(fh)
+    monkeypatch.setattr(mdraid, "Member", once)
+    said = mdraid.table_note(disk, [])
+    assert "the array begins at byte 1048576 of the disk, so the table is not the array's" in said and len(seen) == 1
 
 
 def test_the_only_volume_that_opens_is_chosen_and_the_others_named(tmp_path):

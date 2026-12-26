@@ -186,11 +186,11 @@ def table_note(disk: BinaryIO, volumes: list) -> str:
         return ""
     if any(is_md(fh) for fh in volumes):    # 0.90 does not say where it belongs: a last partition's, at the disk's end
         return ""
-    info = member_info(disk)
-    if info is None:
+    pd = _look(disk)        # read once: where the array begins is from the same bytes as the rest (Codex, 2026-12-26)
+    if pd is None:
         return " (the disk has the mark of a Linux MD RAID member, which could not be read)"
-    name, level, disks = info
-    if start := array_start(disk):
+    name, level, disks = set_label(pd), pd.level, pd.raid_disks
+    if start := pd.offset:
         how = "md:DISK1+DISK2" if level == 1 else f"md:DISK1+...+DISK{disks}"
         means = (f"the array begins at byte {start} of the disk, so the table is not the array's: it is the disk's own, "
                  f"written before the array was made or since; open the array with {how}")
