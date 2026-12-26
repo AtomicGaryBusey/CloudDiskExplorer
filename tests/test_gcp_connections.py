@@ -7,6 +7,7 @@ import ssl
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler
 
 import pytest
 
@@ -66,6 +67,20 @@ def _settles(wanted: int) -> bool:
     while _threads() > wanted and time.monotonic() < until:
         time.sleep(0.05)
     return _threads() <= wanted
+
+
+def test_an_answers_body_does_not_wait_for_its_heads_acknowledgement(reader, monkeypatch):
+    """Headers and body are two writes; without TCP_NODELAY each read could take 40 ms more (Linux, delayed ACK)."""
+    seen = []
+    finish = BaseHTTPRequestHandler.finish
+    monkeypatch.setattr(BaseHTTPRequestHandler, "finish", lambda self: (
+        seen.append(self.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)), finish(self))[1])
+    status, body, conn = _read(reader)
+    conn.close()
+    until = time.monotonic() + 10
+    while not seen and time.monotonic() < until:
+        time.sleep(0.02)
+    assert (status, body) == (206, DATA[:100]) and seen and seen[0]
 
 
 @pytest.mark.parametrize("tls", [False, True])

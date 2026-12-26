@@ -144,6 +144,7 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
         protocol_version = "HTTP/1.1"
         server_version = "cdexp-reader"
         sys_version = ""
+        disable_nagle_algorithm = True      # an answer is two writes: the second waited 40 ms for the first's ACK (measured on Linux)
 
         def log_message(self, *args):  # the default logs the request line, token included
             pass

@@ -19,6 +19,9 @@
   certificate whose key never leaves the computer that made the reader. Readers of earlier versions are refused: `gcp close` them, then `gcp open` again.
   Such a person can still pass for the reader where they can also take the tunnel's place. Not tried on a real VM yet.
 
+- **Faster:** each read from a reader could wait 40 ms for the network's delayed acknowledgement (measured on Linux ARM64, on one computer: 42 ms before,
+  1 ms now).
+
 ### Memory for deleted files that name the same clusters (2026-12-25)
 
 - **Security:** to tell which deleted files name each other's clusters, cdexp kept the path of every deleted FAT and exFAT entry, with no limit: 1.25 MiB of
