@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler
 import pytest
 
 import gcpserver
-from cdexp import gcp_reader
+from cdexp import gcp_reader, gcptls
 from cdexp.gcp import ReaderAuth
 
 DATA = bytes(range(256)) * 16
@@ -81,6 +81,23 @@ def test_an_answers_body_does_not_wait_for_its_heads_acknowledgement(reader, mon
     while not seen and time.monotonic() < until:
         time.sleep(0.02)
     assert (status, body) == (206, DATA[:100]) and seen and seen[0]
+
+
+@pytest.mark.parametrize("asks", [1, 20])
+def test_one_that_is_refused_can_read_why(reader, asks):
+    """With TLS 1.3 a client has asked before it hears that its certificate is not taken. Closed with that unread, the connection
+    is reset, and it learns only that."""
+    certificate, key = gcptls.make_client(1)
+    context = gcptls.context(reader.token.certificate, certificate + key)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    with socket.create_connection(("127.0.0.1", reader.port), timeout=10) as plain, context.wrap_socket(plain) as sock:
+        with pytest.raises(ssl.SSLError) as caught:
+            for _ in range(asks):
+                sock.sendall(b"GET /disk HTTP/1.1\r\n" + b"X: " + b"y" * 4000 + b"\r\n\r\n")
+                time.sleep(0.02)
+            time.sleep(0.3)
+            sock.recv(100)
+        assert gcptls.turned_away(caught.value), caught.value
 
 
 @pytest.mark.parametrize("tls", [False, True])
