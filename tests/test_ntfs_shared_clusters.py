@@ -213,3 +213,9 @@ def test_more_runs_than_are_compared_are_said(tmp_path, monkeypatch):
     records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, n)), _runs(b"\x11\x04\x0a")]) for n in "ab"]
     rows = Rows(tmp_path, mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024))
     assert rows.of(0) == {} and any("the rest are not compared" in line for line in rows.said)
+
+
+def test_a_records_own_streams_are_no_other_file(tmp_path):
+    records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, "a")), _runs(b"\x11\x04\x0a"), _runs(b"\x11\x04\x0a", name="s")])]
+    rows = Rows(tmp_path, mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024))
+    assert rows.of(0) == {} and files.ntfs_shared(_row(rows.idx, 0)) == ""
