@@ -246,6 +246,13 @@ def test_claims_past_what_is_kept_are_said_to_be_unchecked(tmp_path, monkeypatch
     assert {files.ntfs_shared(_row(rows.idx, n)) for n in (2, 3)} == {files.SHARED_UNKNOWN}
 
 
+def test_the_names_of_claims_are_counted_with_them(monkeypatch):
+    monkeypatch.setattr(mftfast, "MAX_CLAIM_BYTES", 150)
+    records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, n)), _runs(b"\x11\x04\x0a", name=n * 50)]) for n in "ab"]
+    parsed = mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024)
+    assert [mftfast.NOT_KEPT in record.claims for record in parsed.values()] == [False, True]
+
+
 def test_a_records_own_streams_are_no_other_file(tmp_path):
     records = [make_record(4, 0, [_attr(0x30, file_name(5, 5, "a")), _runs(b"\x11\x04\x0a"), _runs(b"\x11\x04\x0a", name="s")])]
     rows = Rows(tmp_path, mftfast.parse_mft(io.BytesIO(b"".join(records)), 1024))

@@ -417,7 +417,7 @@ def _unread_records(bad: list[tuple[int, int]], record_size: int) -> dict[int, i
 
 
 MAX_CLAIMS = 2_000_000          # of deleted files, kept in all
-MAX_CLAIM_BYTES = 64 << 20      # of their mapping pairs
+MAX_CLAIM_BYTES = 64 << 20      # of their mapping pairs and their streams' names
 NOT_KEPT = (None, None)         # in place of a record's claims past those
 
 
@@ -477,7 +477,7 @@ def parse_mft(stream, record_size: int, block: int = 16 << 20, corrupt: list | N
                 corrupt.append(segment)          # counted and warned of; what it held before the damage is kept
             if record is not None and record.claims:
                 claims += len(record.claims)
-                claimed += sum(len(pairs) for _, pairs in record.claims)
+                claimed += sum(len(pairs) + 2 * len(name or "") for name, pairs in record.claims)     # many can point at one name
                 if claims > MAX_CLAIMS or claimed > MAX_CLAIM_BYTES:
                     record.claims = [NOT_KEPT]
             if record is not None:
