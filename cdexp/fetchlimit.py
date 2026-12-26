@@ -21,6 +21,10 @@ class Reached(BaseException):
     """The next request would go over the limit. The work is not whole."""
 
 
+class NotKept(Reached):
+    """What a source is asked for cannot be counted, so no limit, however high, would be kept."""
+
+
 class Limit:
     """At most `most` bytes. Every thread that reads for the work counts in it (account.handed, a copied context)."""
 
@@ -38,7 +42,7 @@ class Limit:
 
     def ended(self) -> Reached:
         if self.why:
-            return Reached(f"stopped, as the limit of {self.most} bytes could not be kept: {self.why}")
+            return NotKept(f"stopped, as the limit of {self.most} bytes could not be kept: {self.why}")
         return Reached(f"stopped before it asked the remote source for more than the {self.most} bytes allowed "
                        f"({self.asked} asked for)")
 

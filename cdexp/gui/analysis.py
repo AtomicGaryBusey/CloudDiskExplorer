@@ -1332,7 +1332,8 @@ class Analyses:
                 # the rows found before the cancel are kept, said to be partial (the cdexp MCP server's eval runs of
                 # 2026-11-04: a cancelled free-search lost every hit it had found)
                 # what ended it, where that is not the cancel: its error_code, and the summary's word for it
-                code = {matching.TooSlow: "pattern_timeout", fetchlimit.Reached: "fetch_limit"}.get(type(ended))
+                code = {matching.TooSlow: "pattern_timeout", fetchlimit.Reached: "fetch_limit",
+                        fetchlimit.NotKept: "fetch_limit_not_kept"}.get(type(ended))
                 if stored is not None:
                     stored.partial = True
                     where = job.message.strip()
@@ -1350,7 +1351,7 @@ class Analyses:
                     raise ApiError(400, f"{ended}: the search did not end, so what it did not list may be there all the "
                                         f"same. Give a simpler pattern" if code == "pattern_timeout" else
                                    f"{ended}: the comparison is not whole, so what it does not list may have changed all "
-                                   f"the same. Allow more, or compare less", code) from None
+                                   f"the same" + (". Allow more, or compare less" if code == "fetch_limit" else ""), code) from None
                 raise
             except ops.IndexChanged as exc:
                 job.meta["error_code"] = "index_changed"

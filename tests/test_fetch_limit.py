@@ -169,7 +169,7 @@ def test_an_aws_client_whose_requests_cannot_be_counted_is_refused(ebs_image, cl
     stub = client(ebs_image)
     disk = ebs.EbsSnapshotDisk(f"ebs://{SNAP}?region=us-east-2", ebs_client=stub)
     at = [start for start, _ in disk.allocated]
-    with pytest.raises(fetchlimit.Reached, match="could not be kept: this AWS client does not tell"), fetchlimit.held(1 << 30):
+    with pytest.raises(fetchlimit.NotKept, match="could not be kept: this AWS client does not tell"), fetchlimit.held(1 << 30):
         for start in at:
             disk.pread(1, start)
     assert stub.calls["get_snapshot_block"] == most
@@ -194,17 +194,21 @@ def _job(server, label, **options):  # noqa: F811
     return server.wait_job(server.json("POST", vol_url("a", label, "analysis/diff"), body, expect=202)["job"]["id"])
 
 
-def test_the_api_ends_the_job_with_a_code_of_its_own(server, pair, weak, asked):  # noqa: F811
+def test_the_api_ends_the_job_with_a_code_of_its_own(server, pair, weak, asked, monkeypatch):  # noqa: F811
     for name, url in zip("ab", pair):
         server.json("POST", "/api/disks", {"name": name, "url": url}, expect=201)
     label = server.json("GET", "/api/disks/a")["volumes"][0]["label"]
     builds = {name: _indexed(server, name) for name in "ab"}
     asked.clear()
     done = _job(server, label, fetch_limit=0, expect_builds=builds)
-    assert done["status"] == "error" and done["error_code"] == "fetch_limit" and "is not whole" in done["message"], done
+    assert done["status"] == "error" and done["error_code"] == "fetch_limit" and "is not whole" in done["message"] and "Allow more" in done["message"], done
     assert not asked
     if "partial_rows" in done:              # (only where it had begun to give rows)
         assert server.json("GET", f"/api/jobs/{done['id']}/result")["summary"]["fetch_limit"] is True
+    with monkeypatch.context() as patched:                  # a source that does not tell of each request: no higher limit helps
+        patched.setattr(fetchlimit, "take", lambda length: fetchlimit.cannot_count("it does not tell"))
+        done = _job(server, label, fetch_limit=1 << 40)
+        assert done["error_code"] == "fetch_limit_not_kept" and "it does not tell" in done["message"] and "Allow more" not in done["message"], done
     done = _job(server, label, fetch_limit=1 << 40)         # the volumes are as usable as before
     assert done["status"] == "done" and "error_code" not in done and asked
 
