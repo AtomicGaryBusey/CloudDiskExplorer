@@ -243,6 +243,9 @@ def _inner_source(session, path: str, placeholder: str) -> str | None:
     return shlex.quote(f"inner:{disk}#{volume}:{path}")
 
 
+OVER_SIZE = "more than its size in the index"      # why a file has no digest, in a diff with expect_builds
+
+
 class IndexChanged(Exception):
     """A diff was asked for of other builds of the indexes than those that are there now."""
 
@@ -424,15 +427,25 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     unread_rows: set = set()    # id() of each row whose contents the disk's source did not give
     cut_rows: set = set()       # id() of each row whose contents end where its archive is cut short (digest)
+    over_rows: set = set()      # id() of each row whose contents go on past the size that its index has (expect_builds)
     never_read: dict = {}       # id() of each row partly on sectors its image's acquisition could not read -> how much
     archives = "archive" in (a.volume.fs_type, b.volume.fs_type)
 
     def digest(session, row) -> str | None:
-        """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there."""
-        found = bulkhash.sha256()
+        """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there.
+
+        With expect_builds, whoever asked had allowed what the sizes in those indexes come to. An entry's size and what
+        opens as its contents can differ (an MFT record whose attribute list could not be read when the index was built, a
+        crafted one), so no more than one byte past that size is read, and such a file has no digest."""
+        found, held, got = bulkhash.sha256(), row["size"] or 0, 0
+        limit = {} if expected is None else {"length": held + 1}
         try:
             look = neverread.Look(session.volume, session.disk, row)
-            for data in look.over(files.stream(session.volume, session.disk, row)) if look.gap is None else ():
+            for data in look.over(files.stream(session.volume, session.disk, row, **limit)) if look.gap is None else ():
+                got += len(data)
+                if limit and got > held:
+                    over_rows.add(id(row))
+                    return None
                 found.update(data)
                 progress["hashed"] += len(data)
                 tell()          # inside a large file too: a cancel need not wait for its end
@@ -455,6 +468,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         not known to be the same or to differ."""
         lost = [(side, never_read[id(row)]) for side, row in (("A", before), ("B", after)) if id(row) in never_read]
         why = [None if mine is not None else "cut short" if id(row) in cut_rows else NOT_READ if id(row) in unread_rows
+               else OVER_SIZE if id(row) in over_rows
                else "unreadable"
                for row, mine in ((before, first), (after, second))]
         if lost:
@@ -608,7 +622,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                             told = not what         # all else is the same: neither "modified" nor left out
                             what.append(f"whether the contents are the same {said}")
                         else:
-                            what.append(f"contents not compared: {said}" if "cut short" in said or NOT_READ in said else
+                            what.append(f"contents not compared: {said}" if any(
+                                why in said for why in ("cut short", NOT_READ, OVER_SIZE)) else
                                         f"contents not readable{said.removeprefix('unreadable')}")
                     elif first != second:
                         what.append("contents differ (SHA-256)")

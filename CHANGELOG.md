@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A hashed diff of held indexes keeps to their sizes (2026-12-26)
+
+- **Security:** a client of the API that starts a hashed `diff` for given index builds (`expect_builds`) reckons from the sizes in those indexes what it will read. A
+  damaged or crafted entry can hold more than its size there. Such a file is no longer read past that size; the row says so (feature `diff-held-sizes`).
+
 ### A Google Cloud reader makes its own key (2026-12-26)
 
 - **Security:** a reader VM's private key was in the VM's metadata, so whoever could read that in the project could pass for the reader where they could

@@ -84,6 +84,45 @@ def test_a_diff_of_an_index_built_again_reads_nothing(two, monkeypatch, capsys):
         assert not any(build in json.dumps(done) for build in (*old.values(), *builds.values())) and not looked
 
 
+@pytest.mark.parametrize("size", [None, 0, 1, -1])
+def test_a_diff_of_held_indexes_reads_no_file_past_its_size_there(two, tmp_path, monkeypatch, size):
+    """`size`: what the index has of it (-1: one byte less than there is). An entry can hold more than its size says."""
+    import sqlite3
+
+    from cdexp import files
+
+    label = _volume(two, "a")["label"]
+    builds = {"a": _indexed(two, "a"), "b": _indexed(two, "b")}
+    big, whole = None, 0
+    for path in tmp_path.rglob("index-*.sqlite"):
+        db = sqlite3.connect(path)
+        big, whole = db.execute("SELECT path, size FROM entries WHERE kind = 'file' AND deleted = 0 "
+                                "ORDER BY size DESC, path LIMIT 1").fetchone()
+        kept = whole - 1 if size == -1 else size
+        db.execute("UPDATE entries SET size = ? WHERE path = ?", (kept, big))
+        db.commit()
+        db.close()
+    assert whole > 4
+    read, real = [], files.stream
+
+    def stream(volume, disk, entry, *args, **more):
+        for data in real(volume, disk, entry, *args, **more):
+            if entry["path"] == big:
+                read.append(len(data))
+            yield data
+
+    monkeypatch.setattr(files, "stream", stream)
+
+    def row():
+        job = two.json("POST", vol_url("a", label, "analysis/diff"),
+                       {"other_disk": "b", "other_volume": label, "hash": True, "expect_builds": builds}, expect=202)["job"]
+        assert two.wait_job(job["id"])["status"] == "done"
+        return [r for r in two.json("GET", f"/api/jobs/{job['id']}/result")["rows"] if r.get("path") == big]
+    found, = row()
+    assert found["hash"] == "more than its size in the index on both sides" and "contents not compared" in json.dumps(found)
+    assert read == [(kept or 0) + 1] * 2
+
+
 def test_an_index_that_is_held_is_not_replaced(tmp_path, monkeypatch):
     monkeypatch.setattr(index, "PUT_WAIT", 0.3)
     image = tmp_path / "a.img"
