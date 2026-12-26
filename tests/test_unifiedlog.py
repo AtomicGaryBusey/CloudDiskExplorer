@@ -339,7 +339,7 @@ def test_the_unified_log_command(tmp_path, monkeypatch):
                 "/private/var/db/diagnostics/timesync/0000000000000001.timesync": sync,
                 "/private/var/db/uuidtext/D3/39377B2AD63AED8AF72A437F8C71FE": _uuidtext([(0x100, b"hello %d\0")])}
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
     opts = types.SimpleNamespace(path=None, after=None, before=None, grep=None, process=None, subsystem=None,
                                  kinds=None, levels=None)

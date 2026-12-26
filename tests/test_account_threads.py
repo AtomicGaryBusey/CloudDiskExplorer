@@ -189,6 +189,7 @@ STARTED = {
     "gui/jobs.py": 1,               # a job: it has its own account
     "gui/server.py": 3,             # a file to delete, the browser window, standard input
     "mailstore.py": 2,              # a time limit; bytes already read, to the worker process
+    "matching.py": 1,               # a time limit: it reads nothing
     "preserve.py": 1,               # the whole disk's hash: the error is raised (the test above)
 }
 

@@ -143,7 +143,7 @@ def test_the_command_filters_by_store_and_grep(tmp_path, monkeypatch):
                           System_Subject="Hi", System_Search_AutoSummary=value(1, b"Deliver the storage devices."))])
     _fake_ese(monkeypatch, {"SystemIndex_0A": table})
     monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(HEADER), None, None))
-    session = types.SimpleNamespace(index=ix, case_insensitive=True, volume=None)
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, matcher=lambda regex: regex, volume=None)
     run = lambda **kw: ops.run_search_index(session, types.SimpleNamespace(path=None, **kw), lambda m: None)
     result = run(stores=["MAPI15"], grep="storage", text=True)
     (row,) = list(result.rows)
@@ -280,7 +280,7 @@ def test_the_command_reads_windows_db_where_windows_edb_is_not(tmp_path, monkeyp
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(db.read_bytes()), None, None))
-    session = types.SimpleNamespace(index=ix, case_insensitive=True, volume=None)
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, matcher=lambda regex: regex, volume=None)
     result = ops.run_search_index(session, types.SimpleNamespace(path=None, grep="storage", text=True), lambda m: None)
     (row,) = list(result.rows)
     assert row["database"] == path and row["path"] == "C:\\Users\\alice\\plan.docx" and row["size"] == 2048
@@ -321,7 +321,7 @@ def test_an_item_only_in_the_write_ahead_log_is_read(tmp_path, monkeypatch):
     ix._finish({})
     monkeypatch.setattr(files, "open_entry", lambda volume, row: (
         io.BytesIO(copy["wal"] if row["path"].endswith("-wal") else copy["db"]), None, None))
-    session = types.SimpleNamespace(index=ix, case_insensitive=True, volume=None)
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, matcher=lambda regex: regex, volume=None)
     result = ops.run_search_index(session, types.SimpleNamespace(path=None), lambda m: None)
     assert "C:\\only-in-the-wal.txt" in [r["path"] for r in result.rows]
     assert any("its write-ahead log" in n and "applied" in n for n in result.notes)

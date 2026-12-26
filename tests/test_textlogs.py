@@ -101,7 +101,7 @@ def test_the_command_reads_the_logs_with_the_volumes_zone_and_wtmp(tmp_path, mon
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     found = list(result.rows)
@@ -175,7 +175,7 @@ def test_a_continuation_line_takes_the_time_of_the_line_before(tmp_path, monkeyp
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     found = {r["line"]: r for r in result.rows}
@@ -216,7 +216,7 @@ def test_with_no_zone_the_year_rests_on_the_last_write_time_in_utc(tmp_path, mon
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([text]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     (row,) = result.rows
@@ -327,7 +327,7 @@ def test_mirc_logs_take_their_date_from_the_session_and_their_zone_from_the_reco
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
     central = zoneofrecord.Zone("America/Chicago", "a test", zoneinfo.ZoneInfo("America/Chicago"))
     for zone, utc in ((central, "2004-08-21T05:01:00"), (None, None)):
-        session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda z=zone: z,
+        session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None, zone=lambda z=zone: z,
                                         volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
         result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
         rows_out = [r for r in result.rows if r["kind"] == "mirc"]
@@ -388,7 +388,7 @@ def test_a_crafted_mirc_year_does_not_stop_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
     monkeypatch.setattr(ops, "MAX_MIRC_LOGS", 2)
     zone = zoneofrecord.Zone("UTC+14:00", "a test", datetime.timezone(datetime.timedelta(hours=14)))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda: zone,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None, zone=lambda: zone,
                                     volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     rows_out = list(result.rows)
@@ -470,7 +470,7 @@ def test_collapse_folds_real_repeat_lines_as_parse_gives_them(tmp_path, monkeypa
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], collapse=True),
                                lambda m: None)
@@ -539,7 +539,7 @@ def test_the_nicks_seen_speaking_are_given_by_log_and_across_logs(tmp_path, monk
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda: None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None, zone=lambda: None,
                                     volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     list(result.rows)
@@ -608,7 +608,7 @@ def test_an_unread_mirc_ini_is_still_another_mircs(tmp_path, monkeypatch):
                 raise OSError("a bad sector")
             return iter([held[row["path"]]])
         monkeypatch.setattr(files, "stream", stream)
-        session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, zone=lambda: None,
+        session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None, zone=lambda: None,
                                         volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
         result = ops.run_text_logs(session, types.SimpleNamespace(path=[base]), lambda m: None)
         list(result.rows)
@@ -636,7 +636,7 @@ def test_group_folds_alike_lines_wherever_they_are_in_a_file(tmp_path, monkeypat
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     collapsed = ops.run_text_logs(session, types.SimpleNamespace(path=["/var/log/auth.log"], collapse=True),
                                   lambda m: None)
@@ -684,7 +684,7 @@ def test_group_holds_back_no_more_than_its_cap_of_rows_no_group_takes(tmp_path, 
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     monkeypatch.setattr(ops, "MAX_TEXT_GROUPS", 2)
     result = ops.run_text_logs(session, types.SimpleNamespace(path=[path], group=True), lambda m: None)
@@ -740,7 +740,7 @@ def test_a_files_time_out_of_range_is_said_and_the_run_goes_on(tmp_path, monkeyp
             raise OverflowError("date value out of range")
         return whole(seconds)
     monkeypatch.setattr(bounded, "utc", out_of_range)
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     out = list(result.rows)
@@ -766,7 +766,7 @@ def test_the_kernels_lines_can_be_left_out_and_are_counted(tmp_path, monkeypatch
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     every = list(ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert [r["program"] for r in every] == ["kernel", "kernel", "sudo", "kernel", "kernel"]
@@ -823,7 +823,7 @@ def test_a_boot_at_a_time_no_clock_holds_does_not_stop_the_logs(tmp_path, monkey
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
     monkeypatch.setattr(timezone, "unix", lambda *a: {"name": "UTC"})
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
     result = ops.run_text_logs(session, types.SimpleNamespace(path=None), lambda m: None)
     assert [r["time"][:19] for r in result.rows] == ["2019-10-05T11:00:10"]
@@ -862,7 +862,7 @@ def test_one_address_across_the_logs_in_time_order(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["path"]]]))
     monkeypatch.setattr(linuxusers, "names", lambda *a: ({0: "root"}, None))
     monkeypatch.setattr(timezone, "unix", lambda *a: {"name": "UTC"})
-    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None,
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
                                     volume=types.SimpleNamespace(fs_type="ext", label="0"))
 
     def run(**opts):
