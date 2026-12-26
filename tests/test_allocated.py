@@ -66,11 +66,11 @@ def test_check_disk_uses_the_tables(images):
 def test_a_google_cloud_disk_says_why_its_unwritten_regions_are_read(images, tmp_path, monkeypatch):
     """Google Cloud does not say which parts of a disk were written (limit gcp-no-allocation): the reader's disk
     carries that, and check-disk's written_from gives it beside the scan it falls back on."""
-    from cdexp import blob, gcp
+    from cdexp import blob, gcp, gcptls
 
-    token = tmp_path / "token"
-    token.write_text("t", encoding="ascii")
-    monkeypatch.setattr(gcp, "token_file", lambda vm: token)
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    certificate, _key = gcptls.make_certificate("cdexp-snap-vm", 8)
+    gcptls.save(gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", "t" * 43, certificate))
     monkeypatch.setattr(gcp, "Tunnel", lambda *a: type("T", (), {"port": 1, "close": lambda self: None})())
     monkeypatch.setattr(blob.RemoteDisk, "__init__", lambda self, *a, **k: self.__dict__.update(store=None, audit=None))
     reader = gcp.open_reader("gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1")
