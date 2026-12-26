@@ -206,7 +206,9 @@ def create_snapshot(disk: str, zone: str, project: str, log=lambda *_: None) -> 
     # `snapshots create`, not `disks snapshot`: the operation of that one is about the disk, so has the disk's number
     gcloud("compute", "snapshots", "create", name, "--source-disk", disk, "--source-disk-zone", zone,
            "--labels", LABEL, project=project)
-    _keep_number("snapshots", name, project, None, log)
+    against = _keep_number("snapshots", name, project, None, log)
+    if against:
+        raise GcpError(f"snapshot {name} is not shown to be the one made here: {against}. Nothing was read from it")
     return name
 
 
@@ -227,26 +229,27 @@ def _insertions(kind: str, name: str, project: str, zone: str | None) -> list[di
             and str(o.get("targetLink") or "").endswith(link)] if isinstance(found, list) else []
 
 
-def _keep_number(kind: str, name: str, project: str, zone: str | None, log, before=()) -> None:
+def _keep_number(kind: str, name: str, project: str, zone: str | None, log, before=()) -> str | None:
     """The receipt of a resource just made: the number in the operation that made it (`targetId`). Never the number of
     what has the name now: gcloud's own answer and `describe` both look the name up after the making, and whoever can
     edit the project can have put another thing there by then (Codex's review of acf_b56e9f2f, 2026-12-25). Where not
     exactly one finished operation made it, `before` (the ones known earlier) left out, there is no receipt, so it is
-    never deleted."""
-    reason = "Google lists no operation that made it"
+    never deleted. Returned: what Google lists against its being the one made here, or None; that no operation is
+    listed is not that."""
+    reason, against = "Google lists no operation that made it", None
     try:
         for again in range(OPERATION_TRIES):
             if again:
                 time.sleep(OPERATION_WAIT)
             found = [o for o in _insertions(kind, name, project, zone) if o.get("name") not in before]
             if len(found) > 1:
-                reason = f"{len(found)} operations made one of this name"
+                reason = against = f"{len(found)} operations made one of this name"
                 break
             if found and found[0].get("status") == "DONE":
                 if found[0].get("error"):
-                    reason = "the operation that made it says that it failed"
+                    reason = against = "the operation that made it says that it failed"
                 elif gcpmade.made(kind, name, project, zone, found[0].get("targetId")):
-                    return
+                    return None
                 else:
                     reason = "the operation that made it does not give its number"
                 break
@@ -254,6 +257,7 @@ def _keep_number(kind: str, name: str, project: str, zone: str | None, log, befo
         reason = str(exc)
     log(f"warning: {_one(kind)} {name} was made, but which one it is could not be kept ({reason}): Cloud Disk Explorer "
         f"will not delete it. Afterwards: {_by_hand(kind, name, project, zone)}")
+    return against
 
 
 def _one(kind: str) -> str:
@@ -386,7 +390,7 @@ def number_of_new_snapshot(name: str, disk: str, disk_number: str | None, projec
     receipt it can still be one that somebody else made in its place, but then of the same disk, moments later."""
     found = describe("snapshots", name, project)
     why = _why_not_ours("snapshots", name, project, None, found)
-    if why == gcpmade.NOT_SEEN:         # there is no receipt, which was said when it was made
+    if why == gcpmade.NOT_SEEN:         # no operation of it is listed, which was said when it was made (create_snapshot)
         why = None
     if why is None and (not disk_number or str(found.get("sourceDiskId")) != disk_number):
         why = f"Google does not say that it is of the disk {disk} that was asked for"

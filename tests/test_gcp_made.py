@@ -242,9 +242,10 @@ def test_one_put_in_its_place_before_gcloud_looked_is_not_taken_for_ours(cloud, 
     cloud.after = swap
     said = []
     if kind == "snapshots":
-        name = gcp.create_snapshot("d", ZONE, PROJECT, said.append)
+        with pytest.raises(gcp.GcpError, match="2 operations made one of this name. Nothing was read"):
+            gcp.create_snapshot("d", ZONE, PROJECT, said.append)
         with pytest.raises(gcp.GcpError, match="refusing to delete snapshot"):
-            gcp.delete_snapshot(name, PROJECT)
+            gcp.delete_snapshot(others[0]["name"], PROJECT)
     else:
         try:
             made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
@@ -272,7 +273,12 @@ def test_an_operation_that_does_not_show_it_gives_no_receipt(cloud, monkeypatch,
         monkeypatch.setattr(gcp, "gcloud", lambda *a, **k: list(cloud.operations) if a[1] == "operations" else
                             cloud(*a, **k))
     cloud.after, said = others, []
-    name = gcp.create_snapshot("d", ZONE, PROJECT, said.append)
+    if "error" in change:
+        with pytest.raises(gcp.GcpError, match="says that it failed. Nothing was read"):
+            gcp.create_snapshot("d", ZONE, PROJECT, said.append)
+        name = cloud.things[0]["name"]
+    else:
+        name = gcp.create_snapshot("d", ZONE, PROJECT, said.append)
     assert why in said[-1] and "will not delete it" in said[-1]
     with pytest.raises(gcp.GcpError, match="refusing to delete snapshot"):
         gcp.delete_snapshot(name, PROJECT)

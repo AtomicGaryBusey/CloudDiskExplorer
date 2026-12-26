@@ -8815,7 +8815,7 @@ command. This has been tested with a stand-in for Google Cloud only.
 
 Before anything is read, `gcp open` checks by those numbers that the reader and its disk are the ones made here. Google must also
 say that the disk was made from the snapshot asked for, that only this reader uses it and has it read-only, and that no VM had it
-before. A snapshot made with `--snapshot` must be of the very disk asked for. If not, or if no number of the reader or its disk
+before. A snapshot made with `--snapshot` must be of the very disk asked for, and its name must not have been made twice. If not, or if no number of the reader or its disk
 could be kept, it stops and deletes what it can show it made. Someone
 who may edit the project can still put another disk in the reader after that check.
 
