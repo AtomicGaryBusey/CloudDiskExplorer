@@ -16,11 +16,13 @@ serves the raw block device over HTTPS, as an Azure page blob is served over a S
   a program that holds the tunnel's local port instead of gcloud (another user of the computer) cannot read the
   evidence that passes through it, learns no token and cannot serve its own bytes as the evidence;
 - it answers only a client that shows the certificate made for this reader's client and has its key, which never leaves the
-  computer that made it. So the token and the reader's own key, which are in the VM's metadata, open nothing here;
+  computer that made it. So the token, which is in the VM's metadata, opens nothing here;
 - only connections from Google's IAP range are served (`main`): not other VMs of the network;
 - a connection has HANDSHAKE seconds in all, however slowly it sends, to bring its first request that proves the token. At most
-  UNPROVEN of them wait for that at a time, and the oldest gives way to a new one: whoever may use IAP but has no token
-  can neither fill the VM with threads nor keep the client out. One that has proved it is closed when unused for IDLE seconds.
+  UNPROVEN of them wait for that at a time, and the oldest gives way to a new one, so that whoever may use IAP but has no
+  token does not hold the VM's threads or keep the client out by waiting. One given way takes a moment more to end, so a
+  flood of new ones can still have more threads than that and slow the client. One that has proved it is closed when
+  unused for IDLE seconds.
 
 It parses nothing on the disk, so hostile evidence runs through no parser on the VM. The device is opened
 read-only, and the disk is attached read-only besides. Each request is logged (without the token) to

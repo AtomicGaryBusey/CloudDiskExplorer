@@ -39,17 +39,28 @@ class Relay:
                 return
             self.connections += 1
             server = socket.create_connection(("127.0.0.1", self.target))
+            ended = []
             for one, other, answers in ((client, server, False), (server, client, True)):
-                threading.Thread(target=self._pass, args=(one, other, answers), daemon=True).start()
+                threading.Thread(target=self._pass, args=(one, other, answers, ended), daemon=True).start()
 
-    def _pass(self, one, other, answers):
-        with one, other:
-            try:
-                while data := one.recv(65536):
-                    self.seen += data
-                    other.sendall(self.change(data) if answers and self.change else data)
-            except OSError:
-                pass
+    def _pass(self, one, other, answers, ended):
+        """One way. Its end is passed on, and both are closed when both ways have ended: closed at once, with bytes of the
+        client's unread, the connection was reset, and on Windows the reader's refusal was lost with it (Codex)."""
+        try:
+            while data := one.recv(65536):
+                self.seen += data
+                other.sendall(self.change(data) if answers and self.change else data)
+            other.shutdown(socket.SHUT_WR)
+        except OSError:
+            for each in (one, other):       # cut: neither way goes on
+                try:
+                    each.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        ended.append(1)                     # (list.append is one step: the second to come here sees both)
+        if len(ended) == 2:
+            one.close()
+            other.close()
 
     def close(self):
         self.listener.close()
@@ -165,7 +176,7 @@ CLIENTS = {"none": None, "one made by somebody else": lambda _: "".join(gcptls.m
 
 @pytest.mark.parametrize("which", CLIENTS)
 def test_only_this_readers_client_is_answered(by_id, which, monkeypatch):
-    """Whoever reads the VM's metadata has the token and the reader's certificate and key, and signs as the client does."""
+    """Whoever reads the VM's metadata has the token, and signs as the client does."""
     server, kept = gcpserver.serve(by_id)
     asked = []
     monkeypatch.setattr(server.RequestHandlerClass, "parse_request", lambda self: asked.append(self) or False)
@@ -183,7 +194,7 @@ def test_only_this_readers_client_is_answered(by_id, which, monkeypatch):
 
 
 def test_the_readers_own_key_opens_no_reader(by_id):
-    """The reader's certificate and key, which are in the metadata, shown as the client's."""
+    """The reader's certificate and key, had from the VM itself, shown as the client's."""
     certificate, key = gcpserver.make_certificate(VM, 8)
     client, client_key = gcptls.make_client(8)
     from cdexp.gcp_reader import make_server
