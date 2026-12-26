@@ -574,7 +574,7 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
             _drop_disk(disk, zone, project, log)
             raise
     finally:
-        remove_tree(meta)
+        remove_tree(meta.parent)
     _keep_number("instances", vm, project, zone, log)
     try:
         _check_attached(vm, disk, "evidence", number, zone, project)

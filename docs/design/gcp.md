@@ -109,7 +109,10 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   `compute.instances.getGuestAttributes`; the organization policies `compute.disableGuestAttributesAccess` and
   `compute.managed.disableGuestAttributesAccess` prevent it, and then no reader can be opened. Not protected: from a program on the VM, any of which
   can write guest attributes; and from someone who swaps VMs of one name between two questions, since Google gives
-  the attribute by name. Not yet run on a real VM.
+  the attribute by name. The start script and the service ran in a virtual machine with
+  Debian 12's own cloud image (2026-12-26; systemd 252, OpenSSL 3.0.22, Python 3.11.2, with a stand-in for Google's
+  metadata server): the service gets the key as a user of its own, no other user reads it, and the certificate is the
+  same after a restart. Not yet run on Google's own VM.
 - In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
   multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
   and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.

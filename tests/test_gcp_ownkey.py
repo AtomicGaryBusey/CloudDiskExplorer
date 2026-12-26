@@ -98,6 +98,17 @@ def _left(cloud) -> list:           # noqa: F811
     return [t["kind"] for t in cloud.things if t["kind"] != "firewall-rules"]
 
 
+def test_nothing_of_a_start_stays_in_the_temporary_folder(cloud, monkeypatch, tmp_path):         # noqa: F811
+    """The folder with the token went, and the empty one around it stayed: 977 of them on one machine (the Linux engineer)."""
+    import tempfile
+
+    (tmp_path / "t").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "t"))
+    cloud.published = _good
+    assert gcp.start_reader("snap", ZONE, PROJECT, "token")["vm"]
+    assert list((tmp_path / "t").iterdir()) == []
+
+
 def test_it_is_waited_for(cloud):   # noqa: F811
     """There is none until the VM has started; and this computer's clock can be a little behind Google's."""
     given, text = [], []
