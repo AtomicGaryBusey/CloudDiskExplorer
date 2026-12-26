@@ -76,6 +76,9 @@ PATIENT_WAITS = (15, 30, 60, 120)
 # One request's timeouts, in seconds: to connect, and between bytes of the answer. A source that takes the connection
 # and never answers costs this much an attempt (a test shortens it: tests/test_outage_real.py).
 TIMEOUT = (10, 30)
+MAX_CACHED_PAGES = 1 << 32      # a larger source's pages are not kept (256 TiB at 64 KiB: the largest disk of any cloud has 64)
+MAX_PAGE_BLOB = 64 << 40        # the largest disk that Azure has: the written ranges of a larger one are not asked for
+MAX_RANGES = 2 << 20            # written ranges kept; with more, all of the disk is read
 MAX_LIST = 16 << 20         # an answer of page ranges (Azure gives at most 10,000 in one: under 1 MiB)
 MAX_ERROR = 64 << 10        # an error's body, read only so that its connection can be used again
 # A raw download (the GUI's /raw route) is patient too, but within this many seconds from its read's first attempt:
@@ -799,6 +802,9 @@ def _open_shared(path: Path):
     return os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600), "r+b", buffering=0)
 
 
+OLDER_PIECE = 1 << 20       # bytes of an older cache's bitmap gone through at a time
+
+
 class PageStore:
     """Persistent page cache: a sparse data file (laid out like the disk) plus a map of the pages it holds.
 
@@ -822,6 +828,7 @@ class PageStore:
         sparse.mark_sparse(self.data)
         try:
             self.guard = _open_shared(self.map_path)            # the lock is held on this file, past its content
+            sparse.mark_sparse(self.guard)
         except BaseException:
             self.data.close()
             raise
@@ -833,7 +840,9 @@ class PageStore:
                     self.guard.truncate(2 * self.half + 1)
                 self.map = mmap.mmap(self.guard.fileno(), 2 * self.half + 1)
                 if self.map[-1] != 1:       # new, or its first process ended before an older cache was gone through
-                    self.map[:self.half] = bytes(self._older(directory))
+                    # (only what an older cache held is written: the map of a size that a server claimed is all hole)
+                    for at, held in self._older(directory):
+                        self.map[at:at + len(held)] = bytes(self._whole(at, held))
                     self.map[-1] = 1        # last: the map is one to believe from here on
             finally:
                 proclock.release(self.guard)
@@ -842,44 +851,51 @@ class PageStore:
             self.data.close()
             raise
 
-    def _older(self, directory: Path) -> bytearray:
-        """The pages an older cache in the folder holds, as the map's first half: a bitmap each process rewrote whole
-        (to 0.1.1), or v0.1's of 1 MiB chunks over the same data file. Which of them are zeros was not kept, so those
-        are read again (get)."""
-        held = bytearray(self.half)
+    def _older(self, directory: Path):
+        """The pages an older cache in the folder holds, as (offset, bytes) pieces of the map's first half: a bitmap each
+        process rewrote whole (to 0.1.1), or v0.1's of 1 MiB chunks over the same data file. Which of them are zeros was not
+        kept, so those are read again (get)."""
         older = directory / f"pages-{self.page}.bitmap"
         legacy = directory / "chunks.bitmap"
         meta = directory / "source.json"
         if older.exists():
-            old = older.read_bytes()[:self.half]
-            held[:len(old)] = old
+            with open(older, "rb") as fh:
+                for at in range(0, self.half, OLDER_PIECE):
+                    held = bytearray(fh.read(min(OLDER_PIECE, self.half - at)))
+                    if not held:
+                        break
+                    yield at, held
         elif legacy.exists() and meta.exists():
             chunk = json.loads(meta.read_text(encoding="utf-8")).get("chunk")
             if chunk and not chunk % self.page:
                 ratio = chunk // self.page
                 old = legacy.read_bytes()
-                for idx in range(len(old) * 8):
-                    if old[idx >> 3] & (1 << (idx & 7)):
-                        for page in range(idx * ratio, min((idx + 1) * ratio, self.count)):
-                            held[page >> 3] |= 1 << (page & 7)
-        return self._whole(held)
+                for at, eight in enumerate(old):        # eight chunks: `ratio` bytes of the map
+                    held = bytearray(ratio)
+                    for bit in range(8):
+                        if eight & (1 << bit):
+                            for page in range(bit * ratio, min((bit + 1) * ratio, self.count - at * 8 * ratio)):
+                                held[page >> 3] |= 1 << (page & 7)
+                    held = held[:max(0, self.half - at * ratio)]
+                    if eight and held:
+                        yield at * ratio, held
 
-    def _whole(self, held: bytearray) -> bytearray:
-        """`held` without the pages that may have lost their end. One that runs past the end of the data file did: a
+    def _whole(self, start: int, held: bytearray) -> bytearray:
+        """`held`, the map's bytes from `start` on, without the pages that may have lost their end. One that runs past the end of the data file did: a
         later write would fill it up with zeros. And where ends were cut (sparse.ENDS_CUT), one that ends in a zero byte may
         have ended in 0x1A; its other bytes are right, so nothing else tells it from a whole one."""
-        for at in range(self.half):
-            if held[at]:
+        for at, eight in enumerate(held):
+            if eight:
                 for bit in range(8):
-                    if held[at] & (1 << bit):
-                        self.data.seek((at * 8 + bit + 1) * self.page - 1)
+                    if eight & (1 << bit):
+                        self.data.seek(((start + at) * 8 + bit + 1) * self.page - 1)
                         last = self.data.read(1)
                         if not last or sparse.ENDS_CUT and last == b"\0":
                             held[at] &= ~(1 << bit)
         return held
 
     def has(self, page: int) -> bool:
-        return bool(self.map[page >> 3] & (1 << (page & 7)))
+        return self.map is not None and bool(self.map[page >> 3] & (1 << (page & 7)))
 
     def _mark(self, page: int, half: int, on: bool) -> None:
         at, bit = half + (page >> 3), 1 << (page & 7)
@@ -968,7 +984,7 @@ class PageStore:
     def close(self) -> None:
         with self.lock:
             if isinstance(self.map, mmap.mmap):
-                held, self.map = self.map, bytes(self.map)      # has() may still be asked
+                held, self.map = self.map, None         # has() may still be asked
                 held.close()
             self.guard.close()
             self.data.close()
@@ -1231,13 +1247,17 @@ class RemoteDisk(io.RawIOBase):
                     "last_modified": self.last_modified, "blob_type": self.blob_type,
                     "version": self.version, "reads_reused": self.reuse,
                 }, indent=2), encoding="utf-8")
-            if self.reuse:
+            fits = self.size // page <= MAX_CACHED_PAGES
+            if self.reuse and fits:
                 self.store = PageStore(directory, self.size, page)
             self.audit = open(directory / "audit.jsonl", "a", buffering=1, encoding="utf-8")
             from . import build
 
             # each session's first line names the build that made the requests after it (no "method": not one)
             self.audit.write(json.dumps({"t": time.time(), "event": "session", **build.stamp()}) + "\n")
+            if self.reuse and not fits:
+                self.audit.write(json.dumps({"t": time.time(), "event": "pages not kept", "why": "the size that the server gives "
+                                             "is larger than any cloud's disk", "size": self.size}) + "\n")
             self.audit.writelines(self._pending_log)
             self._pending_log.clear()
             self.cache_path = directory
@@ -1562,6 +1582,9 @@ class RemoteDisk(io.RawIOBase):
         sep = "&" if "?" in self.url else "?"
         url = f"{self.url}{sep}comp=pagelist"
         window = 1 << 30
+        if self.size > MAX_PAGE_BLOB:       # a request for each GiB that a server claims to have
+            return None
+        kept, counting = [0], threading.Lock()
 
         class Unfollowable(Exception):
             pass
@@ -1580,6 +1603,10 @@ class RemoteDisk(io.RawIOBase):
                     raise Unfollowable   # a continuation that makes no progress
                 markers.add(marker)
                 found += part
+                with counting:
+                    kept[0] += len(part)
+                    if kept[0] > MAX_RANGES:
+                        raise Unfollowable
                 if not marker:
                     return found
 

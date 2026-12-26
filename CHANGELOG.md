@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### What a claimed disk size costs (2026-12-25)
+
+- **Security:** the page cache of a disk took memory and time for the size that its server claimed (389 MiB and 3.7 s at 64 TiB) before anything was read.
+  Its map takes nothing now until pages are kept. The pages of a source over 256 TiB are not kept, which `audit.jsonl` says; it is read all the same.
+
 ### Encrypted RAR archives and an outside tool (2026-12-25)
 
 - **Security:** where bsdtar, 7-Zip or unrar has to unpack a member of an encrypted RAR archive, only that member is decrypted for it (in a solid archive,

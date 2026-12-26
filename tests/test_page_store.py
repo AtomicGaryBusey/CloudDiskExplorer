@@ -28,7 +28,7 @@ def test_a_write_never_blanks_or_drops_a_page_another_store_holds(tmp_path):
     finally:
         a.close()
         b.close()
-    assert b.has(90)                        # asked after it was closed
+    assert not b.has(90)                    # asked after it was closed: no error, and nothing to be had of it
     later = PageStore(tmp_path, 4096 * P, P)
     try:
         assert later.get(90, P) == b"B" * P and later.get(100, P) == b"A" * P and later.get(300, P) == bytes(P)

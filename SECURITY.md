@@ -311,6 +311,9 @@ A SAS URL's query string is the credential. Cloud Disk Explorer:
   one or one of another range is refused, nothing in it is unpacked, and one that comes slower than 64 KiB in 30 seconds is given up.
   Pace and length are held to where the bytes leave the socket (`paced.py`), so also for headers, interim answers and the lengths
   between chunks. A redirect's body is not read,
+- lets the size that a server claims cost nothing by itself: the map of the pages kept is a file of holes until a page is stored,
+  the pages of a source over 256 TiB are not kept (`audit.jsonl` says so), Azure's list of written ranges is not asked for
+  over 64 TiB, and with more than 2,097,152 ranges the disk is read whole,
 - follows a redirect only where it may lead: no nearer to this computer than the server that gave it (the internet, a private
   network, a link-local address such as a cloud's metadata service, this computer), never from https to http, and at most 10 times.
   Addresses are looked at before a connection is made and again once it is. No password, cookie or `.netrc` entry goes to
