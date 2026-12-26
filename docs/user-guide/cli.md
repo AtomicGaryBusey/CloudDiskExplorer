@@ -1392,7 +1392,7 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   removed too (see [Exit status](#exit-status)).
 - **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `ds-store`,
   `evtx`, `execution`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `installs`, `jumplists`, `launched`, `lnk`,
-  `mail`, `pcap`, `prefetch`, `ps-history`, `quarantine`, `recent`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
+  `logins`, `mail`, `pcap`, `prefetch`, `ps-history`, `quarantine`, `recent`, `recycle-bin`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
   `srum`, `sticky-notes`, `tasks` and `tcc`) say why when they give no row: a first note that starts `0 rows:`, with what
   was looked for and how much of it was found, and one word in the summary's `no_rows`:
 
@@ -1406,7 +1406,7 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   Where several reasons apply, `no_rows` is the first of them in this order, and the note gives each: a volume is not
   called `empty` while anything that was looked for was not read. `launched` gives the reasons of the analyses it joins.
   `not found` and `empty` say what the volume holds now, not that something never was there. `crypto-inventory`, `doc-meta`,
-  `exif`, `grep`, `logins`, `packages`, `persistence`, `recycle-bin`, `systemd-journal`, `text-logs`, `unified-log`, `webapps` and
+  `exif`, `grep`, `packages`, `persistence`, `systemd-journal`, `text-logs`, `unified-log`, `webapps` and
   `yara` have the `0 rows:` note and `no_rows` only where a folder that may hold what they look for could not be read when the
   volume was indexed.
 

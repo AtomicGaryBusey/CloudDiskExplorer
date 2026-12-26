@@ -31,7 +31,8 @@ READS = {
     "srum": "/Windows/System32/sru/SRUDB.dat",
     "search-index": "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb",
     "tasks": "/Windows/System32/config/SOFTWARE", "execution": "/Windows/System32/config/SYSTEM",
-    "launched": "/Windows/System32/config/SYSTEM"}
+    "launched": "/Windows/System32/config/SYSTEM", "logins": "/var/log/wtmp",
+    "recycle-bin": "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$IABCDEF.txt"}
 KINDS_SAID = [*READS, "lnk", "burns"]
 
 
@@ -281,6 +282,38 @@ def test_an_analysis_with_no_reason_of_its_own_tells_of_folders_not_read(tmp_pat
     assert result.summary["no_rows"] == "not read" and result.notes[0].startswith("0 rows: 1 folder(s) could not be read")
     assert "/Users (damaged node)" in result.notes[0]
     assert "no_rows" not in run(None).summary
+
+
+def test_login_records_and_a_bin_with_none(tmp_path, monkeypatch):
+    """An emptied btmp and Windows XP's INFO2 with its header alone are read whole, and hold nothing; --remote leaves out
+    what is there."""
+    from cdexp import linuxlogs
+
+    session = _session(tmp_path, monkeypatch, {"/var/log/btmp": b"", "/var/log/wtmp": b""})
+    assert _run(session, "logins") == ("empty", "0 rows: login record files (utmp, wtmp, btmp, lastlog, lastlog2): 2 read, "
+                                                "and no record in them")
+    session = _session(tmp_path, monkeypatch, {"/var/log/wtmp": linuxlogs.UTMP.pack(
+        7, 900, b"tty1", b"1", b"alice", b"", 0, 0, 0, 1700000000, 5, bytes(16))})
+    assert _run(session, "logins")[0] is None
+    what, said = _run(session, "logins", remote=True)
+    assert what == "left out" and "1 record(s) in them, none of them what was asked for (--remote" in said
+    assert _run(_session(tmp_path, monkeypatch, {"/a": b"x"}, {"/Users": "damaged"}), "logins")[0] == "not found"
+    session = _session(tmp_path, monkeypatch, {"/RECYCLER/S-1-5-21-1/INFO2": struct.pack("<5I", 5, 0, 0, 800, 0)})
+    assert _run(session, "recycle-bin")[0] == "empty"
+
+
+def test_a_shadow_copy_that_does_not_open_may_hold_a_bins_records(tmp_path, monkeypatch):
+    """It was passed over with no word."""
+    from cdexp import disk
+
+    def opened(*_):
+        raise OSError("bad store")
+    session = _session(tmp_path, monkeypatch, {"/x/a": b"x"})
+    session.volume.fh = None
+    monkeypatch.setattr(disk, "shadow_copies", lambda fh: [(1, None, None)])
+    monkeypatch.setattr(disk, "get_volume", opened)
+    what, said = _run(session, "recycle-bin")
+    assert what == "not read" and "shadow copy 0@vss1" in said and "bad store" in said
 
 
 def test_the_folders_asked_for():

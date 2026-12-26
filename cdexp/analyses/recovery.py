@@ -9,6 +9,7 @@ from ..unread import failed_because
 
 from .. import cli
 from .. import norows
+from ..norows import Looked
 from .. import onlyzeros
 from .. import private
 from .. import rawread
@@ -392,6 +393,7 @@ def run_recycle_bin(session, opts, log) -> Result:
             if recyclebin.INFO2_NAME.match(row["path"]) or recyclebin.I_NAME.match(row["path"])]
     log(f"reading {len(candidates)} Recycle Bin record file(s)")
     problems = []
+    shadow_files = [0]          # records read that only a shadow copy has
 
     def read(row, limit):
         if (row["size"] or 0) > limit:
@@ -429,8 +431,8 @@ def run_recycle_bin(session, opts, log) -> Result:
                 label = f"{session.volume.label}@vss{number}"
                 try:
                     shadows.append((label, get_volume(session.disk, label, getattr(session, "keys", None) or {})))
-                except Exception:
-                    continue
+                except Exception as exc:        # the records only it has are not looked for
+                    problems.append(f"shadow copy {label}: {cli._printable(failed_because(exc))}")
         return shadows
 
     def in_shadows(path) -> list[str]:
@@ -926,6 +928,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 continue
             user = path.rsplit("/", 2)[-2]
             user = None if user.lower() in ("$recycle.bin", "recycled", "recycler") else user
+            shadow_files[0] += 1
             for item in items:
                 contents = recyclebin.contents_name(item, path)
                 note = f"the record is only in shadow copy {', '.join(labels)}, not on the volume"
@@ -1029,7 +1032,9 @@ def run_recycle_bin(session, opts, log) -> Result:
     result = Result("recycle-bin", [(c, c.replace("_", " ")) for c in RECYCLE_COLUMNS], [], {})
     result.rows = all_rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("Recycle Bin record files (INFO2, $I), live, deleted and in shadow copies", len(candidates) + shadow_files[0],
+               [*problems, *journal_notes], missing=missing, places=getattr(opts, "path", None) or None)])
 
 
 def run_burns(session, opts, log) -> Result:

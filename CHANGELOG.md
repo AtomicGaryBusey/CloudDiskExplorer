@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Why there are no login records or no Recycle Bin items (2026-12-26)
+
+- **Added:** `logins` and `recycle-bin` say why when they give no row, as most analyses do: what was looked for, how much of it was found, and `not read`, `left out`,
+  `not found` or `empty` in the summary's `no_rows`.
+- **Fixed, can affect results:** `recycle-bin` passed over a shadow copy that did not open, with no word. It is named now, as records can be in it alone.
+
 ### A hash estimate says whether pages are kept (2026-12-26)
 
 - **Added:** the summary of a `diff`'s `hash_estimate` has `fetch_pages_kept`: false where a page that several files share is fetched again for each, so that a run

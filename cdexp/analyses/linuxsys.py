@@ -1388,7 +1388,10 @@ def run_logins(session, opts, log) -> Result:
     result = Result("logins", [(c, c.replace("_", " ")) for c in LOGIN_COLUMNS], [], {})
     result.rows = rows()
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("login record files (utmp, wtmp, btmp, lastlog, lastlog2)", len(found), problems,
+               passed=counts.get("local_left_out", 0), asked="--remote: records with a remote host or address", missing=missing,
+               places=opts.path or (*LOGIN_FOLDERS, *(p.rsplit("/", 1)[0] for p in LOGIN_DEFAULT)))])
 
 
 def run_systemd_journal(session, opts, log) -> Result:
