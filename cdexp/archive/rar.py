@@ -36,6 +36,7 @@ METHODS5 = {0: "store", 1: "fastest", 2: "fast", 3: "normal", 4: "good", 5: "bes
 # five derivations at count 24, or thousands at WinRAR's default 15. Real archives reuse one salt; a crafted one
 # with a salt per member would otherwise cost seconds per member.
 KDF_BUDGET = 1 << 28
+HEADER_MORE = 64          # bytes: at most what a header gets longer by in a decrypted copy, and what its first and last blocks take
 DECRYPT_CHUNK = 1 << 20   # encrypted member data is decrypted this much at a time (a multiple of 16)
 
 
@@ -909,11 +910,12 @@ class RarFS(ArchiveFS):
         chain = self._chain(member)
         end = self.fh.seek(0, 2)
         size = sum(min(length, max(end - offset, 0)) for m in chain for offset, length in m.info["_segments"])
-        room(2 * size)          # 7-Zip and unrar get a copy of the copy
+        size += len(self._main_raw) + sum(len(m.info["_raw"][0]) for m in chain) + HEADER_MORE * (len(chain) + 1)
+        room(2 * size + member.size)        # 7-Zip and unrar get a copy of the copy, and then the member is written
         with tempfile.TemporaryDirectory(prefix="cdexp-rar-") as work:
             path = os.path.join(work, "plain.rar")
-            with open(path, "wb") as out:
-                (self._write_plain5 if self.version == 5 else self._write_plain4)(out, chain, password)
+            with open(path, "wb") as copy:
+                (self._write_plain5 if self.version == 5 else self._write_plain4)(_Limited(copy, size), chain, password)
             with open(path, "rb") as fh:        # closed before the folder goes: Windows removes no open file
                 yield types.SimpleNamespace(kind="rar", volumes=None, fh=fh)
 
@@ -1088,6 +1090,19 @@ def _vint_bytes(value: int, width: int = 1) -> bytes:
         out.append(b | (0x80 if more else 0))
         if not more:
             return bytes(out)
+
+
+class _Limited:
+    """A file being written that never gets longer than what room was asked for."""
+
+    def __init__(self, out, size: int):
+        self.out, self.size = out, size
+        self.tell, self.seek, self.truncate = out.tell, out.seek, out.truncate
+
+    def write(self, data) -> None:
+        if self.out.tell() + len(data) > self.size:
+            raise ArchiveError(f"its decrypted copy would be longer than the {self.size} bytes that it can take")
+        self.out.write(data)
 
 
 class _Mismatch(Exception):

@@ -156,9 +156,41 @@ def test_no_copy_of_an_archive_is_written_for_a_tool_into_a_full_disk(for_a_tool
 
 def test_no_decrypted_copy_is_written_into_a_full_disk(for_a_tool, monkeypatch):
     fs, members = _members("rar5_solid_encrypted.rar")
-    size = sum(length for name in "ab" for _, length in members[name].info["_segments"])        # b is unpacked from a
+    asked = []
+    monkeypatch.setattr(rar, "room", asked.append)
+    with fs._plain_copy(members["b"], "password"):
+        pass
+    monkeypatch.undo()
     usage = collections.namedtuple("usage", "total used free")
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage(0, 0, files.FREE_RESERVE + 2 * size - 1))
-    with pytest.raises(ArchiveError, match=f"takes {2 * size} bytes"), fs._plain_copy(members["b"], "password"):
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: usage(0, 0, files.FREE_RESERVE + asked[0] - 1))
+    with pytest.raises(ArchiveError, match=f"takes {asked[0]} bytes"), fs._plain_copy(members["b"], "password"):
         pytest.fail("written")
     assert not os.listdir(for_a_tool)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_the_room_asked_for_is_enough_for_the_copy_a_tools_copy_and_the_member(for_a_tool, monkeypatch, name):
+    """It was twice the packed data, without the headers: 64 bytes for a copy of 101 (the Daybreak review)."""
+    fs, members = _members(name)
+    for member in members.values():
+        for password in ("password", "password2"):
+            asked = []
+            monkeypatch.setattr(rar, "room", asked.append)
+            with fs._plain_copy(member, password) as plain:
+                assert asked[0] >= 2 * plain.fh.seek(0, 2) + member.size
+
+
+def test_a_copy_never_gets_longer_than_the_room_asked_for(for_a_tool, monkeypatch):
+    fs, members = _members("rar5_encrypted.rar", ["password"])
+    monkeypatch.setattr(rar, "HEADER_MORE", -40)
+    with pytest.raises(ArchiveError, match="would be longer"), fs._plain_copy(members["b"], "password"):
+        pytest.fail("written")
+    assert not os.listdir(for_a_tool)
+
+
+def test_where_the_free_space_cannot_be_told_nothing_is_unpacked(monkeypatch):
+    def unknown(path):
+        raise OSError(78, "Function not implemented")
+    monkeypatch.setattr(shutil, "disk_usage", unknown)
+    with pytest.raises(ArchiveError, match="cannot be told"):
+        room(1)

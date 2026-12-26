@@ -80,7 +80,8 @@ class damage:
 
 def room(size: int) -> None:
     """ArchiveError when `size` bytes more, unpacked into the temporary folder, would leave less than files.FREE_RESERVE free
-    there: an archive's word for a member's size could fill the disk."""
+    there, or when what is free cannot be told: an archive's word for a member's size could fill the disk. It is a look, not a
+    reservation: what other programs write meanwhile is not counted."""
     import shutil
     import tempfile
 
@@ -88,8 +89,9 @@ def room(size: int) -> None:
 
     try:
         free = shutil.disk_usage(tempfile.gettempdir()).free
-    except OSError:
-        return
+    except OSError as exc:
+        raise ArchiveError(f"unpacking it takes {size} bytes in the temporary folder, and how much is free there cannot be "
+                           f"told ({exc})") from exc
     if free < size + FREE_RESERVE:
         raise ArchiveError(f"unpacking it takes {size} bytes in the temporary folder, whose disk has {free} free "
                            f"({FREE_RESERVE} are kept free)")
