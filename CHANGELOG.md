@@ -27,7 +27,7 @@
 ### A time limit for a request's pattern (2026-12-25)
 
 - **Security:** a regular expression given to the GUI's API (`grep`, `text-logs`, `systemd-journal`, `search-index`, `unified-log`) is matched in a process of
-  its own, and stopped after 10 seconds on one text or 60 on one piece of a file. One that took without end held the whole server and
+  its own, and stopped after 10 seconds on one text or 60 on one piece of a file. The process ends with cdexp, also when that is killed. One that took without end held the whole server and
   could not be cancelled; the check of patterns turned away only those it knows. The job then ends with the error code
   `pattern_timeout`, keeps the rows it had found, and says that the search did not end (feature `pattern-timeout`). The command line is as it was.
 

@@ -1,9 +1,14 @@
 """The time limit of a caller's regular expression (cdexp/matching.py): it is matched in a process of its own, with the
 answers Python's re gives, and one that takes without end is stopped, said, and never taken for "not found"."""
 
+import ctypes
 import gc
+import os
 import random
 import re
+import signal
+import subprocess
+import sys
 import threading
 import time
 
@@ -177,3 +182,75 @@ def test_each_analysis_that_takes_a_pattern_asks_the_session_for_it():
                       if re.search(r"\bcompile\((opts\.|pattern\b)|session\.matcher\(", line)] for p in folder.glob("*.py")}
     lines = [line for some in found.values() for line in some]
     assert len(lines) == 5 and all("session.matcher(" in line for line in lines), found
+
+
+def test_the_structures_for_windows_have_its_sizes():
+    from cdexp import winjob
+
+    if ctypes.sizeof(ctypes.c_void_p) == 8:
+        assert (ctypes.sizeof(winjob._Basic), ctypes.sizeof(winjob._Extended)) == (64, 144)
+
+
+def _running(pid: int):
+    """A function that says whether that process is still there, for one that is not a child of this one."""
+    if sys.platform != "win32":
+        def alive() -> bool:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            return True
+        return alive
+    api = ctypes.WinDLL("kernel32")
+    api.OpenProcess.restype = ctypes.c_void_p
+    api.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    handle = api.OpenProcess(0x00100000, False, pid)        # SYNCHRONIZE; held, so that the number is not given again
+    assert handle
+    return lambda: api.WaitForSingleObject(handle, 0) == 0x102
+
+
+KILLED = """
+import re, sys, threading, time
+from cdexp import matching
+matching.TEXT_SECONDS, matching.GRACE = float(sys.argv[1]), 1.0
+one = matching.Limited(re.compile(".*foo.*bar"))
+print(one._watch.process.pid, flush=True)
+one.search("foo")
+print("ready", flush=True)
+one.search("foo" * 40000)
+"""
+
+
+@pytest.mark.parametrize("busy", [True, False])
+def test_the_process_ends_when_cdexp_is_killed(busy):
+    """In a match it does not see that its stdin has ended: it went on for ever."""
+    source = KILLED if busy else KILLED.replace('one.search("foo" * 40000)', "time.sleep(60)")
+    parent = subprocess.Popen([sys.executable, "-c", source, "2"], stdout=subprocess.PIPE, text=True)
+    try:
+        pid = int(parent.stdout.readline())
+        child = _running(pid)
+        assert parent.stdout.readline() == "ready\n"
+        time.sleep(0.5)
+        assert child()
+    finally:
+        parent.kill()
+        parent.communicate()
+    until = time.monotonic() + 20
+    while child() and time.monotonic() < until:
+        time.sleep(0.1)
+    left = child()
+    if left:
+        os.kill(pid, signal.SIGTERM)
+    assert not left
+
+
+def test_a_process_that_waits_is_not_ended_by_its_alarm(monkeypatch):
+    monkeypatch.setattr(matching, "TEXT_SECONDS", 0.5)
+    monkeypatch.setattr(matching, "GRACE", 0.0)
+    one = matching.Limited(re.compile("foo"))
+    try:
+        assert one.search("foo")
+        time.sleep(1.5)
+        assert one.search("a foo") and not one.search("bar")
+    finally:
+        one.close()

@@ -23,11 +23,12 @@ import weakref
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import account
+from . import account, winjob
 from .matchchild import BATCH, LENGTH, MATCH
 
 TEXT_SECONDS = 10.0     # one text: a log line, a message, an indexed document
 DATA_SECONDS = 60.0     # one piece of a file (4 MiB and what is kept of the one before), or 256 matches in it
+GRACE = 10.0            # seconds after its limit in which the process ends itself, where nobody is left to end it
 LOOK = 0.1              # seconds between two looks at the limit and the cancel
 
 
@@ -61,7 +62,7 @@ class _Watch:
     """The process and the thread that ends it: apart from Limited, so that this thread does not keep that alive."""
 
     def __init__(self, process: subprocess.Popen):
-        self.process, self.lock = process, threading.Lock()
+        self.process, self.lock, self.tied = process, threading.Lock(), winjob.tie(process)
         self.until: float | None = None     # of the answer that is waited for
         self.cancel: threading.Event | None = None
         self.slow, self.over = False, threading.Event()
@@ -86,6 +87,8 @@ class _Watch:
             except OSError:
                 pass            # what was still to be written, to a process that has ended
         self.process.wait()
+        if self.tied is not None:
+            self.tied.close()
 
 
 class Limited:
@@ -95,9 +98,15 @@ class Limited:
         self.pattern, self.seconds = regex.pattern, TEXT_SECONDS if isinstance(regex.pattern, str) else DATA_SECONDS
         self._groups = {number: name for name, number in regex.groupindex.items()}
         text = isinstance(regex.pattern, str)
-        process = subprocess.Popen([sys.executable, "-I", "-S", str(Path(__file__).with_name("matchchild.py"))],
+        process = subprocess.Popen([sys.executable, "-I", "-S", str(Path(__file__).with_name("matchchild.py")),
+                                    str(self.seconds + GRACE)],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self._watch = _Watch(process)
+        try:
+            self._watch = _Watch(process)
+        except OSError:                 # not tied to this process: not used
+            process.kill()
+            process.communicate()
+            raise
         self._end = weakref.finalize(self, self._watch.end)
         threading.Thread(target=self._watch.run, name="cdexp-pattern-limit", daemon=True).start()
         body = regex.pattern.encode("utf-8", "surrogatepass") if text else regex.pattern
