@@ -204,8 +204,10 @@ anything, also under 20 silent connections a second. On Windows x64 a page of ze
 Not verified: no cloud command was run against a live account for this build. All of the Google Cloud changes were tested with a stand-in only, never on a
 real reader VM.
 
-The MCP server's build for it is `ac7cbdbc` (`mcp-stable-20261226`), whose suite passed against it on macOS (11,553 passed, 88 skipped, 0 failed) and
-Windows x64 (11,518 passed, 123 skipped, 0 failed).
+The MCP server's build for it is `ac7cbdbc` (`mcp-stable-20261226`, tag object `23f58fbe`), whose suite passed against it on macOS (11,553 passed,
+88 skipped, 0 failed) and Windows x64 (11,518 passed, 123 skipped, 0 failed).
+
+Deployed on macOS (2026-12-26): both tags verified, `cdexp doctor` 23 ok, 2 missing, 0 warnings, and the server reports both builds, clean.
 
 ### stable-20261225b: e9a1adac (named 2026-12-25, tag object `493e6dcf`)
 
