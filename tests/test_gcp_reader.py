@@ -41,7 +41,7 @@ def _request(port, method, path, headers=None, token=None):
     headers = dict(headers or {})
     if token:
         ReaderAuth(token).sign(method, f"https://127.0.0.1:{port}{path}", headers)
-    conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=ssl._create_unverified_context())
+    conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=gcpserver.any_server(port))
     conn.request(method, path, headers=headers)
     response = conn.getresponse()
     body = response.read()
@@ -121,7 +121,7 @@ def test_a_refused_requests_body_is_not_read_as_another_request(served):
     raw = (b"POST /disk HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: " + str(len(inner)).encode() + b"\r\n\r\n"
            + inner)
     plain = socket.create_connection(("127.0.0.1", port), timeout=5)
-    with ssl._create_unverified_context().wrap_socket(plain) as conn:
+    with gcpserver.any_server(port).wrap_socket(plain) as conn:
         conn.sendall(raw)
         answer = b""
         try:

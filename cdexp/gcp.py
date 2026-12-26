@@ -419,7 +419,7 @@ M=http://metadata.google.internal/computeMetadata/v1/instance/attributes
 install -d -m 0755 /opt/cdexp
 curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-reader" -o /opt/cdexp/reader.py
 install -d -m 0700 /run/cdexp
-for SECRET in token certificate key; do
+for SECRET in token certificate key client; do
   curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-$SECRET" -o "/run/cdexp/$SECRET"
 done
 chmod 0644 /opt/cdexp/reader.py
@@ -427,9 +427,10 @@ systemctl stop cdexp-reader 2>/dev/null || true
 # A throwaway user that can only read block devices, in a read-only file system view, no new privileges.
 systemd-run --unit cdexp-reader -p DynamicUser=yes -p SupplementaryGroups=disk -p LoadCredential=token:/run/cdexp/token \\
   -p LoadCredential=certificate:/run/cdexp/certificate -p LoadCredential=key:/run/cdexp/key \\
+  -p LoadCredential=client:/run/cdexp/client \\
   -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes \\
   /bin/sh -c 'exec python3 /opt/cdexp/reader.py /dev/disk/by-id {port} "$CREDENTIALS_DIRECTORY/token" \\
-  "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key"'
+  "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key" "$CREDENTIALS_DIRECTORY/client"'
 """
 
 DEFAULT_HOURS = 8
@@ -459,7 +460,8 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
         (meta / "startup").write_text(STARTUP.format(port=PORT), encoding="utf-8")
         (meta / "reader").write_text(reader, encoding="utf-8")
         certificate, key = gcptls.make_certificate(vm, minutes / 60)
-        for part, text in (("token", token), ("certificate", certificate), ("key", key)):
+        client, client_key = gcptls.make_client(minutes / 60)      # the VM gets the certificate alone
+        for part, text in (("token", token), ("certificate", certificate), ("key", key), ("client", client)):
             private.write_text(meta / part, text)
         log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account) with "
             f"disk {disk} from snapshot {snapshot}, read-only; Google deletes the VM after {minutes // 60}h{minutes % 60:02d}m")
@@ -475,7 +477,8 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
                    *(["--provisioning-model", "SPOT"] if spot else []),
                    "--metadata-from-file",
                    f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={meta / 'token'},"
-                   f"cdexp-certificate={meta / 'certificate'},cdexp-key={meta / 'key'}",
+                   f"cdexp-certificate={meta / 'certificate'},cdexp-key={meta / 'key'},"
+                   f"cdexp-client={meta / 'client'}",
                    project=project)
         except GcpError:
             _drop_disk(disk, zone, project, log)
@@ -493,7 +496,7 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
                 log(f"{_one(kind)} {name} is left: {exc}")
         raise
     return {"vm": vm, "disk": disk, "zone": zone, "device": "evidence", "expires": int(time.time()) + minutes * 60,
-            "spot": spot, "id": gcpmade.number("instances", vm, project, zone), "certificate": certificate}
+            "spot": spot, "id": gcpmade.number("instances", vm, project, zone), "certificate": certificate, "client": client + client_key}
 
 
 def reader_running(vm: str, zone: str, project: str) -> bool:
@@ -724,7 +727,7 @@ class Tunnel:
 
 class ReaderAuth:
     """Mutual authentication with a reader VM over its tunnel (see gcp_reader.py): TLS to the certificate made for that
-    reader and to no other (gcptls), and in it each request carries an HMAC made with the token, never the token, and
+    reader and to no other (gcptls), from this computer's own certificate for that reader, and in it each request carries an HMAC made with the token, never the token, and
     each answer must carry the reader's HMAC over the request's nonce and the bytes. Whatever listens on the tunnel's
     local port (gcloud, or another user's program that took the port first or after gcloud exited) therefore reads
     nothing that passes, learns no token, and its answers are refused."""
@@ -732,11 +735,14 @@ class ReaderAuth:
     NOT_THE_READER = ("what answers on the tunnel's local port is not authenticated as the reader VM (another program "
                       "may hold the port); nothing it sent is used")
 
+    TURNED_AWAY = ("what answers on the tunnel's local port does not take this computer's certificate: the reader VM was not "
+                   "opened with this record, or another program holds the port. `cdexp gcp close` it and `gcp open` it again")
+
     def __init__(self, reader: gcptls.Reader):
         self._token, self._vm = reader.token, reader.vm
         try:
-            self._tls = gcptls.context(reader.certificate)
-        except (OSError, ValueError):
+            self._tls = gcptls.context(reader.certificate, reader.client)
+        except (OSError, ValueError, TypeError):    # (TypeError: a key with a password)
             raise GcpError(f"the certificate kept of reader VM {reader.vm} is damaged: `cdexp gcp close` it and `gcp "
                            f"open` it again") from None
 
@@ -745,8 +751,9 @@ class ReaderAuth:
         return gcptls.session(self._tls, self._vm)
 
     def refused(self, exc: BaseException) -> str | None:
-        """What to say when a failed request shows that the other end is not the reader; None for any other failure."""
-        return self.NOT_THE_READER if gcptls.refused(exc) else None
+        """What to say when a failed request shows that the other end is not the reader, or that it does not take this
+        computer for the one it serves; None for any other failure."""
+        return self.TURNED_AWAY if gcptls.turned_away(exc) else self.NOT_THE_READER if gcptls.refused(exc) else None
 
     def __repr__(self) -> str:
         return "ReaderAuth(<redacted>)"

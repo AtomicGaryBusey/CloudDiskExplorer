@@ -7,15 +7,22 @@ created. Both reach it as its token does, in the metadata it is created with. Th
 certificate is kept, and it alone is trusted, for that reader's name alone: no public authority, no environment
 variable, no proxy and no first use adds another, and there is no plain HTTP to fall back to.
 
-It does not protect from somebody who may read the reader's metadata in the project (compute.instances.get), nor from
-a program on the reader itself: both can have the key.
+This computer proves itself the same way: a second certificate and key are made here for each reader, only the certificate
+goes to the VM, and the reader answers nobody who does not have the key. So whoever may read the reader's metadata in the
+project (compute.instances.get) has the token and the reader's key, and still reads nothing from it.
+
+They can use that key to pass for the reader, though: to someone who can also take the tunnel's place, this computer
+would speak as to the reader. Nor does it protect from a program on the reader itself.
 """
 
 from __future__ import annotations
 
 import datetime
 import json
+import os
+import secrets
 import ssl
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +41,7 @@ class Reader:
     number: str             # Google's own number for the VM, from the operation that made it
     token: str
     certificate: str        # PEM; the only one trusted
+    client: str             # PEM: the certificate this computer shows to that reader and to no other, and its private key
 
     def __repr__(self) -> str:
         return f"Reader({self.project}/{self.zone}/{self.vm}, <redacted>)"
@@ -46,6 +54,15 @@ def name_of(vm: str) -> str:
 
 def make_certificate(vm: str, hours: float) -> tuple[str, str]:
     """(certificate, private key), both PEM: a new P-256 key for this one reader, for a day longer than it may run."""
+    return _make("cdexp reader", hours, name_of(vm))
+
+
+def make_client(hours: float) -> tuple[str, str]:
+    """(certificate, private key), both PEM, with which this computer proves itself to one reader. The key stays here."""
+    return _make("cdexp client", hours)
+
+
+def _make(common_name: str, hours: float, host: str | None = None) -> tuple[str, str]:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -53,20 +70,22 @@ def make_certificate(vm: str, hours: float) -> tuple[str, str]:
 
     key = ec.generate_private_key(ec.SECP256R1())
     # a common name holds 64 characters at most; the name that is checked is the alternative one
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "cdexp reader")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.datetime.now(datetime.timezone.utc)
     day = datetime.timedelta(days=1)
     public = x509.SubjectKeyIdentifier.from_public_key(key.public_key())
-    certificate = (
+    use = ExtendedKeyUsageOID.SERVER_AUTH if host else ExtendedKeyUsageOID.CLIENT_AUTH
+    builder = (
         x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - day).not_valid_after(now + datetime.timedelta(hours=hours) + day)
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(name_of(vm))]), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+        .add_extension(x509.ExtendedKeyUsage([use]), critical=False)
         .add_extension(public, critical=False)
-        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(public), critical=False)
-        .sign(key, hashes.SHA256()))
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(public), critical=False))
+    if host:
+        builder = builder.add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+    certificate = builder.sign(key, hashes.SHA256())
     pem = serialization.Encoding.PEM
     return (certificate.public_bytes(pem).decode("ascii"),
             key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii"))
@@ -74,12 +93,33 @@ def make_certificate(vm: str, hours: float) -> tuple[str, str]:
 
 # -- the client's side --------------------------------------------------------------------------
 
-def context(certificate: str) -> ssl.SSLContext:
-    """Trusts `certificate` and nothing else; the name is checked too. The system's authorities are not loaded."""
+def context(certificate: str, client: str) -> ssl.SSLContext:
+    """Trusts `certificate` and nothing else; the name is checked too. The system's authorities are not loaded. It shows
+    `client`'s certificate. ValueError or OSError when either is damaged, or the client's key is not its certificate's."""
     made = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)      # CERT_REQUIRED and check_hostname
     made.minimum_version = ssl.TLSVersion.TLSv1_3       # both ends are ours
     made.load_verify_locations(cadata=certificate)
+    _show(made, client)
     return made
+
+
+def _show(made: ssl.SSLContext, client: str) -> None:
+    """ssl reads a key from a file only: it gets one encrypted with a password made for this one reading, so that a file left
+    behind (a crash) gives nobody the key."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import serialization
+
+    certificate = x509.load_pem_x509_certificate(client.encode())
+    key = serialization.load_pem_private_key(client.encode(), None)
+    password, pem = secrets.token_hex(32), serialization.Encoding.PEM
+    fd, path = tempfile.mkstemp(prefix="cdexp-client-")
+    try:
+        with open(fd, "wb") as fh:
+            fh.write(certificate.public_bytes(pem) + key.private_bytes(
+                pem, serialization.PrivateFormat.PKCS8, serialization.BestAvailableEncryption(password.encode())))
+        made.load_cert_chain(path, password=password)
+    finally:
+        os.unlink(path)
 
 
 class _Pinned(paced.Adapter):
@@ -114,8 +154,17 @@ _CUT = (ssl.SSLEOFError, ssl.SSLZeroReturnError, ssl.SSLSyscallError, ssl.SSLWan
 
 
 def refused(exc: BaseException) -> bool:
-    """Whether the other end is not the reader (another certificate or name, no TLS, changed bytes), as opposed to a
-    connection that was cut or did not answer: that is tried again, this is not."""
+    """Whether the other end is not the reader (another certificate or name, no TLS, changed bytes) or does not take this
+    computer's certificate, as opposed to a connection that was cut or did not answer: that is tried again, this is not."""
+    return _tls_failure(exc) is not None
+
+
+def turned_away(exc: BaseException) -> bool:
+    """Whether the other end is what refused: it does not take this computer's certificate."""
+    return "ALERT" in (getattr(_tls_failure(exc), "reason", None) or "")
+
+
+def _tls_failure(exc: BaseException) -> ssl.SSLError | None:
     seen, todo = set(), [exc]
     while todo:
         now = todo.pop()
@@ -123,10 +172,10 @@ def refused(exc: BaseException) -> bool:
             continue
         seen.add(id(now))
         if isinstance(now, ssl.SSLError) and not isinstance(now, _CUT):
-            return True
+            return now
         todo += [e for e in (now.__cause__, now.__context__, getattr(now, "reason", None), *now.args)
                  if isinstance(e, BaseException)]
-    return False
+    return None
 
 
 # -- what is kept -------------------------------------------------------------------------------
@@ -151,7 +200,7 @@ def save(reader: Reader) -> None:
     private.mkdir(_folder())
     private.write_text(reader_file(reader.vm), json.dumps(
         {"project": reader.project, "zone": reader.zone, "vm": reader.vm, "id": reader.number, "token": reader.token,
-         "certificate": reader.certificate}, indent=1) + "\n")
+         "certificate": reader.certificate, "client": reader.client}, indent=1) + "\n")
 
 
 def load(project: str, zone: str, vm: str) -> Reader:
@@ -169,12 +218,15 @@ def load(project: str, zone: str, vm: str) -> Reader:
         raise GcpError(f"no record of reader VM {vm}; it was not opened with `cdexp gcp open` here") from None
     except (OSError, ValueError) as exc:
         raise GcpError(f"the record of reader VM {vm} cannot be read ({type(exc).__name__}): {again}") from None
-    fields = ("project", "zone", "vm", "id", "token", "certificate")
+    if isinstance(kept, dict) and "certificate" in kept and "client" not in kept:
+        raise GcpError(f"reader VM {vm} was started by an earlier version, whose readers do not check which computer reads "
+                       f"from them: {again}")
+    fields = ("project", "zone", "vm", "id", "token", "certificate", "client")
     if not isinstance(kept, dict) or not all(isinstance(kept.get(f), str) and kept[f] for f in fields):
         raise GcpError(f"the record of reader VM {vm} is damaged: {again}")
     if (kept["project"], kept["zone"], kept["vm"]) != (project, zone, vm):
         raise GcpError(f"the record of reader VM {vm} is of another project or zone, not of {project}/{zone}")
-    return Reader(project, zone, vm, kept["id"], kept["token"], kept["certificate"])
+    return Reader(project, zone, vm, kept["id"], kept["token"], kept["certificate"], kept["client"])
 
 
 def forget(vm: str) -> None:

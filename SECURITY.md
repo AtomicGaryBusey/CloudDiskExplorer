@@ -48,7 +48,7 @@ maintained release branches yet.
 | The source disk and snapshot in Azure, AWS or Google Cloud | Cloud Disk Explorer must not change evidence |
 | SAS URLs | Anyone with one can read the disk until it expires or is revoked |
 | AWS and Google Cloud sign-ins | They act in the investigator's accounts; Cloud Disk Explorer uses them but never stores them |
-| A Google Cloud reader VM's token | With network access to the reader (through IAP), it reads the disk the reader serves |
+| This computer's key for a Google Cloud reader VM, with the reader's token | With network access to the reader (through IAP), they read the disk the reader serves |
 | Encryption keys (BEK files, recovery passwords, LUKS passphrases, Key Vault secrets) and archive passwords | They decrypt the volume or the archive's members |
 | The investigator's workstation | Hostile evidence must not compromise it |
 
@@ -371,11 +371,16 @@ token (32 bytes, URL-safe):
   computer. The certificate is kept, with the VM's own number, and is the only one trusted, for that reader's name
   only: no public authority, `REQUESTS_CA_BUNDLE`, proxy or first use adds another. The reader answers no plain
   HTTP, and Cloud Disk Explorer sends none. So a program that holds the tunnel's local port and passes everything on
-  cannot read the evidence either. Readers started by earlier versions do not encrypt and are refused: close them
-  (`gcp close`) and open them again.
-- The token and the private key reach the VM as **instance metadata** (`cdexp-token`, `cdexp-key`). Anyone who can
+  cannot read the evidence either. Readers started by earlier versions do not encrypt, or do not check
+  who reads from them, and are refused: close them (`gcp close`) and open them again.
+- **The reader answers this computer only.** A second certificate and key are made here for each reader. The VM gets that
+  certificate alone, and requires it before it reads a request. The key stays in `CONFIG/gcp/VM.json` (0600); it is in no
+  metadata, address, log or command line, and `ssl` gets it from a file encrypted for that one reading.
+- The token and the reader's own private key reach the VM as **instance metadata** (`cdexp-token`, `cdexp-key`). Anyone who can
   read the VM's metadata in the project (`compute.instances.get`), and any program on the VM that can ask for it, can
-  have both, and TLS does not protect from them; using them also needs network access to the reader. The firewall rule admits
+  have both. They cannot read from the reader with them. **What is left:** with the reader's key, such a person can pass for the
+  reader. If they also take the place of the tunnel's end (its local port on this computer, for one), this computer speaks to them as to the reader, and
+  they can give it false bytes. They cannot pass its requests on to the real reader, so they get no evidence that way. The firewall rule admits
   only Google's IAP range, and the reader itself drops connections from any other address (other VMs of
   the network included), so it also needs permission to open IAP tunnels in the project.
 - The firewall rule `cdexp-allow-iap-to-reader` is reused only if it is exactly the one Cloud Disk
@@ -430,7 +435,7 @@ characters.
 | `sas/NAME` | 0600 | SAS URLs from `azure open` |
 | `azure.json` | 0600 | Snapshot resource IDs (they include subscription IDs) |
 | `keys/*.json` | 0600 | Decryption keys, and archive passwords as given to `unlock` |
-| `gcp/VM.json` | 0600 | The token and the certificate of a Google Cloud reader VM (not its private key) |
+| `gcp/VM.json` | 0600 | The token and the certificate of a Google Cloud reader VM (not its private key), and this computer's certificate and private key for that reader |
 | `gui/launch-*.html` | 0600 | The GUI session token, for up to 15 seconds |
 
 Cloud Disk Explorer sets its umask to 077, so these modes also apply to anything else it creates. If you set
@@ -579,7 +584,8 @@ These are known weaknesses in the current version:
   are native when installed.
 - **The Google Cloud reader's token** is readable from the VM's instance metadata by project members
   who can read instance metadata, and so is the reader's private key. A user who may open an IAP tunnel with
-  `gcloud` normally can read it (`compute.instances.get`), so TLS does not protect the evidence from that user.
+  `gcloud` normally can read it (`compute.instances.get`). The reader answers only the computer that made it, so that user
+  cannot read the evidence from it, but can pass for the reader where they can also take the tunnel's place.
 - **Secrets as arguments**: `unlock --recovery-password` and `--passphrase`, and SAS URLs given
   directly as `DISK` arguments, are visible in the process list.
 - **Unlock rate limit in memory**: the GUI's failed-attempt count starts again when the server

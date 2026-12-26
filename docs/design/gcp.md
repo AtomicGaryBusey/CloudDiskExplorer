@@ -93,8 +93,12 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   held the tunnel's local port could pass a real reader's answers on and read the evidence in them. Now the reader
   speaks TLS 1.3 only, with a P-256 key and a self-signed certificate made on this computer for each reader and given
   to it as metadata, as the token is. The client trusts that certificate alone, for the name `VM.reader.cdexp.invalid`.
-  The key is not kept; the certificate is, with the VM's number. The HMACs stay inside it. Not protected: somebody
-  who may read the VM's metadata, or a program on the VM. Not yet run on a real VM.
+  The key is not kept; the certificate is, with the VM's number. The HMACs stay inside it. Not yet run on a real VM.
+- **The reader checks its client too (2026-12-25).** Whoever could read the VM's metadata had the token and the reader's
+  key, and could read the disk through a tunnel of their own. Now a client certificate and key are made here for each
+  reader, the VM gets the certificate (`cdexp-client`), and the server requires it (`CERT_REQUIRED`, that certificate alone, no session
+  tickets). Not protected: such a person can still pass for the reader, with the reader's key from the metadata, where they can take
+  the tunnel's place. A key made on the VM itself would end that. Nor from a program on the VM. Not yet run on a real VM.
 - In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
   multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
   and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.

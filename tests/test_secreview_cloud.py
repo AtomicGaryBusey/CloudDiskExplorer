@@ -156,7 +156,7 @@ def test_scrubbers_drop_a_bare_token_query():
 def test_gui_secret_of_a_gcp_source_is_its_token(env):  # noqa: F811
     from cdexp.gui.state import DiskState
 
-    gcptls.save(gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", "T" * 43, "a certificate"))
+    gcptls.save(gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", "T" * 43, "a certificate", "a client's"))
     state = DiskState("ev", "gcp://case-42/europe-west1-b/cdexp-snap-vm/evidence?snapshot=1", object())
     assert state.secret() == "T" * 43
 
@@ -249,7 +249,7 @@ def _attacker():
 def test_a_listener_on_the_tunnel_port_gets_no_token_and_is_not_believed(env, monkeypatch):  # noqa: F811
     token = secrets.token_urlsafe(32)
     certificate, _key = gcptls.make_certificate("cdexp-snap-vm", 8)
-    reader = gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", token, certificate)
+    reader = gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", token, certificate, "".join(gcptls.make_client(8)))
     gcptls.save(reader)
     seen, httpd = _attacker()
 
@@ -286,7 +286,7 @@ def reader(tmp_path):
 
 
 def _https(port):
-    return http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=ssl._create_unverified_context())
+    return http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=gcpserver.any_server(port))
 
 
 def test_reader_and_client_authenticate_each_other(reader, tmp_path):
@@ -317,12 +317,8 @@ def test_reader_refuses_a_replayed_request(reader):
 
 
 def test_reader_serves_only_the_allowed_network(tmp_path, monkeypatch):
-    from cdexp.gcp_reader import make_server
-
     (tmp_path / "google-evidence").write_bytes(b"x" * 512)
-    context = gcpserver.tls(*gcptls.make_certificate("cdexp-snap-vm", 8))
-    httpd = make_server(str(tmp_path), 0, "t" * 43, context, host="127.0.0.1", allow_from="35.235.240.0/20")
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    httpd, _ = gcpserver.serve(tmp_path, allow_from="35.235.240.0/20")
     try:
         conn = _https(httpd.server_address[1])
         with pytest.raises((ConnectionError, http.client.HTTPException, OSError)):

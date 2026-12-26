@@ -8,6 +8,7 @@ import ssl
 import threading
 import time
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -146,6 +147,78 @@ def test_another_certificate_is_refused_before_anything_is_asked(by_id, what, mo
         gcpserver.stop(server)
 
 
+def _without_client(kept):
+    made = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    made.load_verify_locations(cadata=kept.certificate)
+    return made
+
+
+def _another(by_id):
+    server, kept = gcpserver.serve(by_id)
+    gcpserver.stop(server)
+    return kept.client
+
+
+CLIENTS = {"none": None, "one made by somebody else": lambda _: "".join(gcptls.make_client(8)), "another reader's": _another,
+           "an expired one": lambda _: "".join(gcptls.make_client(-30))}
+
+
+@pytest.mark.parametrize("which", CLIENTS)
+def test_only_this_readers_client_is_answered(by_id, which, monkeypatch):
+    """Whoever reads the VM's metadata has the token and the reader's certificate and key, and signs as the client does."""
+    server, kept = gcpserver.serve(by_id)
+    asked = []
+    monkeypatch.setattr(server.RequestHandlerClass, "parse_request", lambda self: asked.append(self) or False)
+    relay = Relay(server.server_address[1])
+    try:
+        theirs = CLIENTS[which]
+        auth = gcp.ReaderAuth(kept)
+        auth._tls = gcptls.context(kept.certificate, theirs(by_id)) if theirs else _without_client(kept)
+        with pytest.raises(RemoteError, match="does not take this computer's certificate"):
+            RemoteDisk(f"https://127.0.0.1:{relay.port}/disk/evidence", auth=auth)
+        assert not asked and relay.connections == 1
+    finally:
+        relay.close()
+        gcpserver.stop(server)
+
+
+def test_the_readers_own_key_opens_no_reader(by_id):
+    """The reader's certificate and key, which are in the metadata, shown as the client's."""
+    certificate, key = gcptls.make_certificate(VM, 8)
+    client, client_key = gcptls.make_client(8)
+    from cdexp.gcp_reader import make_server
+
+    server = make_server(str(by_id), 0, "t" * 43, gcpserver.tls(certificate, key, client), host="127.0.0.1")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        kept = gcptls.Reader("p", "z", VM, "1", "t" * 43, certificate, certificate + key)
+        with pytest.raises(RemoteError, match="does not take this computer's certificate"):
+            _open(port, kept)
+        disk = _open(port, replace(kept, client=client + client_key))
+        assert disk.read(len(MARK)) == MARK
+        disk.close()
+    finally:
+        gcpserver.stop(server)
+
+
+def test_the_clients_key_is_in_no_file_in_the_clear(reader, monkeypatch, tmp_path):
+    import tempfile
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    before, seen, real = set(tmp_path.iterdir()), [], ssl.SSLContext.load_cert_chain
+
+    def load(self, path, keyfile=None, password=None):
+        seen.append(Path(path).read_text(encoding="ascii"))
+        return real(self, path, keyfile, password)
+
+    monkeypatch.setattr(ssl.SSLContext, "load_cert_chain", load)
+    gcp.ReaderAuth(reader[1])
+    assert len(seen) == 1 and "BEGIN ENCRYPTED PRIVATE KEY" in seen[0] and "BEGIN PRIVATE KEY" not in seen[0]
+    assert set(tmp_path.iterdir()) == before
+    assert "PRIVATE" not in repr(reader[1])
+
+
 def test_the_environment_adds_no_authority_proxy_or_password(by_id, monkeypatch, tmp_path):
     """REQUESTS_CA_BUNDLE naming the impostor's certificate, a proxy, and a .netrc password for the address."""
     server, theirs = gcpserver.serve(by_id)
@@ -192,7 +265,7 @@ def test_nothing_is_sent_in_plain_text():
     listener = socket.create_server(("127.0.0.1", 0))
     listener.settimeout(0.3)
     try:
-        with gcp.ReaderAuth(gcptls.Reader("p", "z", VM, "1", "t" * 43, certificate)).session() as session:
+        with gcp.ReaderAuth(gcptls.Reader("p", "z", VM, "1", "t" * 43, certificate, "".join(gcptls.make_client(8)))).session() as session:
             with pytest.raises(Exception, match="No connection adapters"):
                 session.get(f"http://127.0.0.1:{listener.getsockname()[1]}/disk", timeout=5)
         with pytest.raises(TimeoutError):
@@ -341,17 +414,24 @@ def test_the_record_is_private_whole_and_of_that_reader(reader, monkeypatch):
     path = gcptls.reader_file(VM)
     portable.assert_private(path)
     text = path.read_text(encoding="utf-8")
-    assert "PRIVATE KEY" not in text and kept.token not in repr(kept)
+    assert text.count("BEGIN PRIVATE KEY") == 1 and kept.token not in repr(kept)      # this computer's own, not the reader's
     assert gcptls.load(kept.project, kept.zone, VM) == kept
     tunnel = _tunnel(monkeypatch, 9)
     for project, zone in (("case-43", kept.zone), (kept.project, "us-east1-b")):
         with pytest.raises(RemoteError, match="another project or zone"):
             gcp.open_reader(f"gcp://{project}/{zone}/{VM}/evidence")
     for damage in ("{", "[]", json.dumps({**json.loads(text), "id": None}), json.dumps({**json.loads(text), "certificate": ""}),
-                   json.dumps({**json.loads(text), "certificate": "none"})):
+                   json.dumps({**json.loads(text), "certificate": "none"}), json.dumps({**json.loads(text), "client": "none"}),
+                   json.dumps({**json.loads(text), "client": gcptls.make_client(8)[0]}),            # its key is not there
+                   json.dumps({**json.loads(text), "client": gcptls.make_client(8)[0] + gcptls.make_client(8)[1]})):
         path.write_text(damage, encoding="utf-8")
         with pytest.raises(RemoteError, match="cannot be read|damaged"):
             gcp.open_reader(SOURCE)
+    old = json.loads(text)
+    del old["client"]
+    path.write_text(json.dumps(old), encoding="utf-8")
+    with pytest.raises(RemoteError, match="earlier version, whose readers do not check which computer"):
+        gcp.open_reader(SOURCE)
     gcptls.forget(VM)
     with pytest.raises(RemoteError, match="was not opened with"):
         gcp.open_reader(SOURCE)
@@ -389,11 +469,11 @@ def test_what_the_reader_runs_can_read_what_it_is_given(by_id, tmp_path, monkeyp
     from cdexp import gcp_reader
 
     certificate, key = gcptls.make_certificate(VM, 8)
-    given = {"token": "t" * 43 + "\n", "certificate": certificate, "key": key}
+    given = {"token": "t" * 43 + "\n", "certificate": certificate, "key": key, "client": gcptls.make_client(8)[0]}
     for name, text in given.items():
         (tmp_path / name).write_text(text, encoding="ascii")
         assert "cdexp-$SECRET" in gcp.STARTUP and f"LoadCredential={name}:/run/cdexp/{name}" in gcp.STARTUP
-    assert '"$CREDENTIALS_DIRECTORY/token" \\\n  "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key"' \
+    assert '"$CREDENTIALS_DIRECTORY/token" \\\n  "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key" "$CREDENTIALS_DIRECTORY/client"' \
         in gcp.STARTUP.format(port=1)
     made = []
 
@@ -408,7 +488,8 @@ def test_what_the_reader_runs_can_read_what_it_is_given(by_id, tmp_path, monkeyp
         return Server()
 
     monkeypatch.setattr(gcp_reader, "make_server", make_server)
-    gcp_reader.main([str(by_id), "8443", *(str(tmp_path / n) for n in ("token", "certificate", "key"))])
+    gcp_reader.main([str(by_id), "8443", *(str(tmp_path / n) for n in ("token", "certificate", "key", "client"))])
+    assert made[0].verify_mode == ssl.CERT_REQUIRED and made[0].cert_store_stats()["x509"] == 1
     assert len(made) == 1 and made[0].minimum_version == ssl.TLSVersion.TLSv1_3
     with pytest.raises(SystemExit, match="usage"):          # as before TLS: it does not start without a certificate
-        gcp_reader.main([str(by_id), "8443", str(tmp_path / "token")])
+        gcp_reader.main([str(by_id), "8443", *(str(tmp_path / n) for n in ("token", "certificate", "key"))])

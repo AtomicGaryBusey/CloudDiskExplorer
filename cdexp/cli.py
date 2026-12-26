@@ -7665,7 +7665,7 @@ def gcp_open(target_name: str, name: str, snapshot: bool, project: str | None, z
             reader = gcp.start_reader(snapshot_name, zone, project, token, log, hours=hours, spot=spot,
                                       number=snap_id)
             vm, disk, device, expires = reader["vm"], reader["disk"], reader["device"], reader["expires"]
-            keys = gcptls.Reader(project, zone, vm, reader["id"], token, reader["certificate"])
+            keys = gcptls.Reader(project, zone, vm, reader["id"], token, reader["certificate"], reader["client"])
             gcptls.save(keys)
         source = gcp.make_source(project, zone, vm, device, snap_id)
         with private.changing(_sources_file()) as sources:

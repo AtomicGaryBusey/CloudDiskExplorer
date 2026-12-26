@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A Google Cloud reader answers the computer that made it (2026-12-25)
+
+- **Security:** whoever could read a reader VM's metadata in the project had what it takes to read the disk that it served. A reader now requires a
+  certificate whose key never leaves the computer that made the reader. Readers of earlier versions are refused: `gcp close` them, then `gcp open` again.
+  Such a person can still pass for the reader where they can also take the tunnel's place. Not tried on a real VM yet.
+
 ### Memory for deleted files that name the same clusters (2026-12-25)
 
 - **Security:** to tell which deleted files name each other's clusters, cdexp kept the path of every deleted FAT and exFAT entry, with no limit: 1.25 MiB of

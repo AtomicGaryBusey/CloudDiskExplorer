@@ -3,6 +3,7 @@ whose number, given by Google, is the one kept when this computer made it. gclou
 Google Cloud account is used."""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -106,6 +107,27 @@ def _reader(cloud) -> tuple[dict, dict]:
     made = gcp.start_reader("snap", ZONE, PROJECT, "token")
     vm = next(t for t in cloud.things if t["name"] == made["vm"])
     return vm, next(t for t in cloud.things if t["name"] == made["disk"])
+
+
+def test_the_clients_private_key_goes_nowhere(cloud, monkeypatch):
+    """All that is handed to gcloud: the arguments, and what each file named in them holds."""
+    handed, real = {}, gcp.gcloud
+
+    def gcloud(*args, **options):
+        if "--metadata-from-file" in args:
+            for part in args[args.index("--metadata-from-file") + 1].split(","):
+                name, _, path = part.partition("=")
+                handed[name] = Path(path).read_text(encoding="utf-8")
+        handed[len(handed)] = repr((args, options))
+        return real(*args, **options)
+
+    monkeypatch.setattr(gcp, "gcloud", gcloud)
+    said = []
+    made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
+    certificate, key = made["client"].split("-----BEGIN PRIVATE KEY-----")
+    assert handed["cdexp-client"] == certificate and handed["cdexp-certificate"] == made["certificate"]
+    secret = key.split("-----")[0].strip()
+    assert len(secret) > 100 and not any(line in text for line in secret.split() for text in [*handed.values(), *said])
 
 
 def _timed_out(cloud) -> dict:

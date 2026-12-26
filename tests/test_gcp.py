@@ -80,7 +80,7 @@ def fake_cloud(env, image, monkeypatch):
         started.append((vm, hours, spot))
         return {"vm": vm, "disk": f"cdexp-{snapshot}-disk", "zone": zone, "device": "evidence",
                 "expires": int(__import__("time").time() + hours * 3600), "spot": spot,
-                "id": reader.number, "certificate": reader.certificate}
+                "id": reader.number, "certificate": reader.certificate, "client": reader.client}
 
     def attach_to_reader(vm, snapshot, zone, project, device, log, number=None):
         attached.append((vm, snapshot, device))
@@ -138,7 +138,7 @@ def test_open_read_every_file_and_close(fake_cloud, env):
     source = cli._load_sources()["web"]
     assert source == f"gcp://{PROJECT}/{ZONE}/{state['vm']}/evidence?snapshot=1234"
     kept = gcptls.load(PROJECT, ZONE, state["vm"])
-    assert kept.token not in source and "PRIVATE KEY" not in token_path.read_text()
+    assert kept.token not in source and "PRIVATE KEY" not in source and "PRIVATE KEY" not in cli._gcp_state_file().read_text()
 
     disk = open_source(cli.resolve_source("web"), cache_dir=env / "cache")
     for label, fs_type in (("0", "ext"), ("1", "xfs"), ("2", "ntfs")):

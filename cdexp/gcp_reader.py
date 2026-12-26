@@ -15,6 +15,8 @@ serves the raw block device over HTTPS, as an Azure page blob is served over a S
 - only TLS 1.3 is spoken, with a certificate made for this one reader, the only one its client trusts (gcptls.py). So
   a program that holds the tunnel's local port instead of gcloud (another user of the computer) cannot read the
   evidence that passes through it, learns no token and cannot serve its own bytes as the evidence;
+- it answers only a client that shows the certificate made for this reader's client and has its key, which never leaves the
+  computer that made it. So the token and the reader's own key, which are in the VM's metadata, open nothing here;
 - only connections from Google's IAP range are served (`main`): not other VMs of the network;
 - a connection has HANDSHAKE seconds in all, however slowly it sends, to bring its first request that proves the token. At most
   UNPROVEN of them wait for that at a time, and the oldest gives way to a new one: whoever may use IAP but has no token
@@ -26,7 +28,7 @@ stderr; on the reader VM the server runs under systemd-run, so that is the cdexp
 (not checked on a VM; the VM is deleted with its journal when the reader is closed).
 
 Standard library only: it runs on a stock Debian image as `python3 gcp_reader.py DIRECTORY PORT TOKEN_FILE
-CERTIFICATE_FILE KEY_FILE` (DIRECTORY holds the devices: /dev/disk/by-id on the VM). Disks attached later are served as they appear.
+CERTIFICATE_FILE KEY_FILE CLIENT_FILE` (DIRECTORY holds the devices: /dev/disk/by-id on the VM). Disks attached later are served as they appear.
 """
 
 from __future__ import annotations
@@ -72,11 +74,28 @@ def response_mac(token: str, nonce: str, status: int, length: str, content_range
     return hmac.new(token.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
-def tls_context(certificate_file: str, key_file: str) -> ssl.SSLContext:
+def tls_context(certificate_file: str, key_file: str, client_file: str) -> ssl.SSLContext:
+    """`client_file`: the only certificate a client may show."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(certificate_file, key_file)
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.load_verify_locations(client_file)
+    context.num_tickets = 0         # no connection rests on an earlier one's proof
     return context
+
+
+def _say_why(sock: ssl.SSLSocket) -> None:
+    """Lets a client that was refused read why: closed with its first request unread, the connection is reset, and the refusal
+    is lost with it. A few reads, a second in all but for the last."""
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_WR)
+        sock.settimeout(0.5)
+        until = time.monotonic() + 1
+        while time.monotonic() < until and socket.socket.recv(sock, 1 << 16):
+            pass
+    except (OSError, ValueError):
+        pass
 
 
 class _Connection:
@@ -225,6 +244,7 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
 
     class Server(ThreadingHTTPServer):
         daemon_threads = True
+        request_queue_size = 128        # with Python's 5, a client waited a second and more behind 300 others (Linux)
 
         def verify_request(self, request, client_address):
             # Checked before a thread is started for the connection: other VMs of the network are dropped at once.
@@ -273,6 +293,7 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
                         raise TimeoutError
                     secured.do_handshake()
                 except BaseException:
+                    _say_why(secured)
                     secured.close()
                     raise
             except (OSError, ValueError) as exc:    # no TLS, an alert, silence: not one byte of HTTP is answered
@@ -292,14 +313,14 @@ def make_server(directory: str, port: int, token: str, tls: ssl.SSLContext, host
 
 def main(argv=None):
     argv = argv or sys.argv[1:]
-    if len(argv) != 5:
-        raise SystemExit("usage: gcp_reader.py DIRECTORY PORT TOKEN_FILE CERTIFICATE_FILE KEY_FILE")
-    directory, port, token_file, certificate_file, key_file = argv
+    if len(argv) != 6:
+        raise SystemExit("usage: gcp_reader.py DIRECTORY PORT TOKEN_FILE CERTIFICATE_FILE KEY_FILE CLIENT_FILE")
+    directory, port, token_file, certificate_file, key_file, client_file = argv
     with open(token_file, encoding="ascii") as fh:
         token = fh.read().strip()
     if len(token) < 32:
         raise SystemExit("the token is too short")
-    server = make_server(directory, int(port), token, tls_context(certificate_file, key_file), allow_from=IAP_RANGE)
+    server = make_server(directory, int(port), token, tls_context(certificate_file, key_file, client_file), allow_from=IAP_RANGE)
     print(f"serving {directory}/{PREFIX}evidence* read-only on port {port}", file=sys.stderr, flush=True)
     server.serve_forever()
 

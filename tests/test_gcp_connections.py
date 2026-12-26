@@ -25,7 +25,7 @@ def reader(tmp_path):
     def connect(tls=True):
         sock = socket.create_connection(server.server_address[:2], timeout=10)
         if tls:
-            sock = ssl._create_unverified_context().wrap_socket(sock)
+            sock = gcpserver.any_server(connect.port).wrap_socket(sock)
         opened.append(sock)
         return sock
     connect.port, connect.token = server.server_address[1], made
@@ -37,7 +37,7 @@ def reader(tmp_path):
 
 def _read(reader, conn=None):
     """(status, body, connection) of a signed request."""
-    conn = conn or http.client.HTTPSConnection("127.0.0.1", reader.port, timeout=10, context=ssl._create_unverified_context())
+    conn = conn or http.client.HTTPSConnection("127.0.0.1", reader.port, timeout=10, context=gcpserver.any_server(reader.port))
     headers = {"Range": "bytes=0-99"}
     ReaderAuth(reader.token).sign("GET", f"https://127.0.0.1:{reader.port}/disk", headers)
     conn.request("GET", "/disk", headers=headers)
@@ -92,7 +92,7 @@ def test_one_that_sends_a_byte_now_and_then_is_ended_too(reader, monkeypatch):
 def test_refused_requests_buy_no_time(reader, monkeypatch):
     monkeypatch.setattr(gcp_reader, "HANDSHAKE", 1.0)
     conn, began, answers = http.client.HTTPSConnection("127.0.0.1", reader.port, timeout=10,
-                                                       context=ssl._create_unverified_context()), time.monotonic(), 0
+                                                       context=gcpserver.any_server(reader.port)), time.monotonic(), 0
     with pytest.raises((OSError, http.client.HTTPException)):
         conn.connect()
         conn.auto_open = 0
