@@ -115,8 +115,9 @@ class _Manifest:
         self.covered, self.digest = next(((size, digest) for size, digest in sorted(known, reverse=True)
                                           if self.sha256(size) == digest), (0, hashlib.sha256().hexdigest()))
 
-    def digests(self, copy: Path) -> tuple[str, str] | None:
-        """(SHA-256, SHA-384) of a copy, read once; None if it cannot be read. One below the manifest's folder is read from
+    def digests(self, copy: Path) -> tuple[str, str] | str:
+        """(SHA-256, SHA-384) of a copy, read once; "missing" where nothing of that name is, "unreadable" where something
+        is that cannot be read: another program holds it, or it is a link or no file. One below the manifest's folder is read from
         the held folder, never through a link."""
         from .files import io_path
 
@@ -128,13 +129,15 @@ class _Manifest:
                     below = Path(os.path.abspath(copy)).relative_to(self.above).parts
             fh = self.folder.open_read(below) if below else open(io_path(copy), "rb")
             if fh is None:                              # nothing of that name is there
-                return None
+                return "missing"
             with fh:
                 for block in iter(lambda: fh.read(1 << 20), b""):
                     sha256.update(block)
                     sha384.update(block)
+        except FileNotFoundError:
+            return "missing"
         except (OSError, ValueError):
-            return None
+            return "unreadable"
         return sha256.hexdigest(), sha384.hexdigest()
 
 
@@ -257,7 +260,7 @@ def _checked(export: dict, held: _Manifest) -> dict:
     out = {"manifest": str(manifest), "rows_added": export.get("rows_added"),
            "recorded_sha256": export.get("manifest_sha256"), "current_sha256": None, "manifest_unchanged": None,
            "rows": [], "rows_total": 0, "rows_unlisted": 0, "copies_checked": 0, "copies_matching": 0,
-           "copies_missing": 0, "copies_differing": 0, "copies_sha384_checked": 0, "rows_unrecorded": 0, "not_exported": 0, "not_whole": 0,
+           "copies_missing": 0, "copies_unreadable": 0, "copies_differing": 0, "copies_sha384_checked": 0, "rows_unrecorded": 0, "not_exported": 0, "not_whole": 0,
            "not_known_whole": 0, "complete": False, "problem": None}
     current = held.sha256()
     out["current_sha256"] = current
@@ -351,26 +354,27 @@ def _check_row(row: dict, held: _Manifest, out: dict) -> None:
     # the output as the export wrote it: the manifest's formula guard put a ' before a name starting with - = + @
     where = (_copy_path(uncell(row["output"]), held.path.parent, HELD_OUTPUT in (row.get("notes") or ""))
              if row.get("output") else None)
-    found = held.digests(where) if where is not None else None
+    found = held.digests(where) if where is not None else "missing"
     # A manifest with the sha384 column (from 2026-12-11) has one in every copied row: the copy is checked by both,
     # equal by each or it differs, and a blank one there is an edited row, so it differs too (the Codex lead's
     # question, 2026-12-11). A manifest without the column (an older build's) is checked by SHA-256 as before.
     new_format = "sha384" in row
     kept384 = (row.get("sha384") or "").strip().lower()
-    state = "missing" if found is None else "matches" if found[0] == row.get("sha256") and (
+    state = found if isinstance(found, str) else "matches" if found[0] == row.get("sha256") and (
         not new_format or kept384 and found[1] == kept384) else "differs"
-    if kept384 and found is not None:
+    if kept384 and not isinstance(found, str):
         out["copies_sha384_checked"] += 1
     out["copies_checked"] += 1
     out["not_whole"] += bool(partial)
     out["not_known_whole"] += bool(not_known)
-    out[{"missing": "copies_missing", "matches": "copies_matching", "differs": "copies_differing"}[state]] += 1
+    out[{"matches": "copies_matching", "differs": "copies_differing"}.get(state, f"copies_{state}")] += 1
     listed({"source": row.get("source"), "volume": row.get("volume"), "path": row.get("path"),
             "size": row.get("size"), "sha256": row.get("sha256"), "extracted_at": row.get("extracted_at"),
             "copy": state, "not_whole": partial or None, "not_known_whole": not_known or None})
 
 
-_STATES = {"matches": "matches its manifest row", "differs": "DIFFERS from its manifest row", "missing": "not found (a link in the export's folder is not followed)"}
+_STATES = {"matches": "matches its manifest row", "differs": "DIFFERS from its manifest row", "missing": "not found",
+           "unreadable": "there, but **not read** (held by another program, not a file, or a link, which is not followed)"}
 
 
 def _copy_now(row: dict) -> str:
@@ -815,7 +819,8 @@ def markdown(data: dict) -> str:
                      if x["rows_unaccounted"] else "") + ". "
                   f"Copies re-hashed now: {x['copies_matching']} of {x['copies_checked']} match their manifest row"
                   + (f", {x['copies_differing']} differ" if x["copies_differing"] else "")
-                  + (f", {x['copies_missing']} not found" if x["copies_missing"] else "") + "."
+                  + (f", {x['copies_missing']} not found" if x["copies_missing"] else "")
+                  + (f", {x['copies_unreadable']} there but not read" if x["copies_unreadable"] else "") + "."
                   + (f" {x['copies_sha384_checked']} of them checked by SHA-384 too (rows that have one)."
                      if x.get("copies_sha384_checked") else "")
                   + ("" if x.get("complete") else f" **Not checked in full: {_md(x.get('problem') or 'not read')}; "

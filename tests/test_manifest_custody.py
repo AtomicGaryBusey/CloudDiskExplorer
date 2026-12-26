@@ -303,7 +303,32 @@ def test_a_copy_is_read_below_the_held_folder_and_never_through_a_link(tmp_path)
     copy.rename(tmp_path / "elsewhere.bin")
     copy.symlink_to(tmp_path / "elsewhere.bin")
     checked = casereport._check_export(record, tmp_path)
-    assert (checked["copies_missing"], checked["copies_matching"]) == (1, 0)
+    assert (checked["copies_unreadable"], checked["copies_matching"], checked["copies_missing"]) == (1, 0, 0)
+
+
+def test_a_copy_that_is_there_and_cannot_be_read_is_not_said_to_be_missing(tmp_path, monkeypatch):
+    """Windows x64, 2026-12-25: a copy that another program held was "not found"."""
+    record, path, _ = _recorded(tmp_path / "out")
+    directory = tmp_path / "case"
+    directory.mkdir()
+    case.append(directory, {"event": "command", "command": "cp", "exports": [record], "at": "2026-12-25T00:00:00Z"})
+    real = outdir.OutputDir.open_read
+
+    def held(self, parts):
+        if list(parts) == ["copy.bin"]:
+            raise PermissionError(13, "held by another program")
+        return real(self, parts)
+    with monkeypatch.context() as patched:
+        patched.setattr(outdir.OutputDir, "open_read", held)
+        data = casereport.draft(directory)
+    found, text = data["exports"][0], casereport.markdown(data)
+    assert (found["copies_checked"], found["copies_unreadable"], found["copies_missing"]) == (1, 1, 0)
+    assert found["rows"][0]["copy"] == "unreadable"
+    assert ", 1 there but not read." in text and "there, but **not read**" in text and "not found" not in text
+    (path.parent / "copy.bin").unlink()
+    data = casereport.draft(directory)
+    assert (data["exports"][0]["copies_missing"], data["exports"][0]["copies_unreadable"]) == (1, 0)
+    assert ", 1 not found." in casereport.markdown(data)
 
 
 @pytest.fixture
@@ -359,7 +384,7 @@ def test_a_folder_that_is_read_is_opened_without_the_right_to_add_to_it():
     winat = pytest.importorskip("cdexp.winat")
     adds = winat.FILE_ADD_FILE | winat.FILE_ADD_SUBDIRECTORY
     assert not winat.DIR_READ & adds and winat.DIR_ACCESS == winat.DIR_READ | adds
-    assert winat.DIR_READ & winat.FILE_LIST_DIRECTORY   # without it Windows lets the held folder be renamed
+    assert winat.DIR_READ & winat.FILE_LIST_DIRECTORY   # without it and FILE_TRAVERSE Windows lets the held folder be renamed
 
 
 def test_rows_put_in_before_a_recorded_export_are_said(server, env, disk):  # noqa: F811

@@ -56,8 +56,8 @@ OBJ_CASE_INSENSITIVE = 0x40
 FILE_ATTRIBUTE_TAG_INFO = 9  # FILE_INFO_BY_HANDLE_CLASS FileAttributeTagInfo
 INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
-# A folder that is only read from: no right to add to it is asked for, as an export made read-only gives none. Listing stays
-# asked for: Windows keeps a folder from being renamed only for an open that asks to read, write or delete.
+# A folder that is only read from: no right to add to it is asked for, as an export made read-only gives none. Listing or
+# traversing must be asked for: Windows keeps a held folder from being renamed for either, and not without both (RTX's run).
 DIR_READ = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE
 DIR_ACCESS = DIR_READ | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
 SHARE = FILE_SHARE_READ | FILE_SHARE_WRITE  # never FILE_SHARE_DELETE: a held folder or file is not renamed or deleted
