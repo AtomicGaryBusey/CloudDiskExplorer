@@ -173,6 +173,7 @@ def test_the_room_asked_for_is_enough_for_the_copy_a_tools_copy_and_the_member(f
     """It was twice the packed data, without the headers: 64 bytes for a copy of 101 (the Daybreak review)."""
     fs, members = _members(name)
     for member in members.values():
+        member.size = 10_000                    # (more than what is asked for besides)
         for password in ("password", "password2"):
             asked = []
             monkeypatch.setattr(rar, "room", asked.append)
