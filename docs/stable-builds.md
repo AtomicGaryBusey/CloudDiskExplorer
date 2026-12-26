@@ -172,6 +172,10 @@ review of 2026-12-25. 105 commits after `stable-20261225b`. CHANGELOG.md has eve
 
 **Known in it.** Those marked * are fixed after it, on the development branch.
 
+- The manifest of a carve started in the GUI or through the MCP server names, in `notes`, every source with no strong version marker that the program has
+  opened since it started, not only the carved disk's*. It gives a source's host and the last part of its path, never its query, so a manifest handed on can
+  name another case's disk. To check one: look in `notes` for `source https://` with a host that is not the carved disk's. The files, hashes and offsets in
+  it are right. So in every build since `stable-20261215b`.
 - A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
 - One hanging call to Google can make the wait for a reader's certificate last half an hour, not 5 minutes*.
 - Three limits on crafted or unlucky input have gaps*: the room asked for before an encrypted RAR member is unpacked leaves out its headers; an NTFS
