@@ -579,6 +579,21 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
     # the step the logged set-back explains is still listed, naming it (the commit security review of 1f082e16)
     (said,) = [r for r in rows if r["source"].startswith("the log's own records step back, as a logged change")]
     assert said["source"].endswith("System log, Kernel-General 1 (record 6)")
+    # what each row rests on, in fields (the MCP server counted each step as a change of its own)
+    assert (said["basis"], said["explained_by"], said["explained_record"], said["explained_log"]) == (
+        "record order", "System log, Kernel-General 1", 6, "/Windows/System32/winevt/Logs/System.evtx")
+    assert (step["basis"], step["explained_by"], step["explained_record"], step["explained_log"]) == (
+        "record order", None, None, None)
+    (change,) = [r for r in rows if r["basis"] == "logged"]
+    assert (change["record"], change["explained_by"]) == (6, None)
+    stretches = result.summary["stretches"]
+    assert len(stretches) == len(result.summary["verdicts"])
+    (perhaps,) = [s for s in stretches if s["basis"] == "record order"]
+    assert (perhaps["from"], perhaps["until"], perhaps["clock_off_seconds"], perhaps["verdict"]) == (
+        step["new_time"], step["old_time"], 7200, "perhaps 7200 s fast; no change logged")
+    (sure,) = [s for s in stretches if s["basis"] == "logged"]
+    assert (sure["until"], sure["clock_off_seconds"]) == (change["old_time"], 960)
+    assert sure["verdict"].startswith("960 s fast; set back by a logged change")
     # a logged change that is not a set-back to about then explains nothing: a forward one stays out of it
     forward = [event(1, "EventLog", 6005, at(12)), event(2, "EventLog", 6005, at(10)),
                event(3, "Microsoft-Windows-Kernel-General", 1, at(10, 1), {"OldTime": at(9, 0), "NewTime": at(10)})]
@@ -917,6 +932,9 @@ def test_a_step_at_a_boot_beside_a_logged_change_says_what_it_most_likely_is(mon
     (line,) = [v for v in result.summary["verdicts"] if "may have been written" in v]
     assert "its low side is 5.0 s before System log, Kernel-General 1 (record 4) set the clock forward 18002 s" in line
     assert "most likely the clock came up slow at the boot" in line
+    (short,) = [s for s in result.summary["stretches"] if s["basis"] == "record order"]
+    assert short["verdict"] == "most likely not 17999 s fast: a logged change seconds away explains one end"
+    assert [s["clock_off_seconds"] for s in result.summary["stretches"] if s["basis"] == "logged"] == [-18002]
 
 
 def test_the_measured_last_session_is_offered_never_applied(monkeypatch):
@@ -1274,8 +1292,10 @@ def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkey
 
     (row,), result = run(at(6, 21, 2, 45), "late")
     assert row["source"] == ops.WRITTEN_LATE and row["large"] is False and "record 6" in row["reason"]
+    assert (row["basis"], row["explained_by"]) == ("written late", None)
     assert result.summary["unlogged_steps"] == 0 and result.summary["steps_written_late"] == 1
     assert result.summary["inferred_windows"] == [] and "verdicts" not in result.summary
+    assert "stretches" not in result.summary
     assert result.summary["last_session"]["clock_set"] is None
     assert any("no sign the session before ran fast" in n for n in result.notes)
     # the boot's start on another clock than the service's: the clock did move
@@ -1313,7 +1333,7 @@ def test_records_the_log_service_wrote_late_at_a_boot_are_no_clock_change(monkey
                _clock_record(4, "Microsoft-Windows-Kernel-General", 12, at(6, 21, 2, 45))]
     session = _clock_session(monkeypatch, tmp_path / "first", {"System": records})
     result = ops.run_clock_changes(session, None, lambda m: None)
-    assert [r["source"] for r in result.rows] == [ops.BEFORE_FIRST_BOOT]
+    assert [(r["source"], r["basis"]) for r in result.rows] == [(ops.BEFORE_FIRST_BOOT, "before first boot")]
     assert result.summary["unlogged_steps"] == 1 and result.summary["steps_written_late"] == 0
     assert result.summary["inferred_windows"] == [] and ops.clock_windows(session) == []
     # a start of the next boot's is not this one's

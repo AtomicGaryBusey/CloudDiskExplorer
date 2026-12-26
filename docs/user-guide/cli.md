@@ -4004,6 +4004,15 @@ so a crafted change record cannot make a step disappear unseen; a change whose j
 nothing. At most 200 steps of each kind a log are listed, a note counting the rest;
 `summary.unlogged_steps` counts every unexplained one, listed or not.
 
+**What a row rests on.** `basis` is `logged` (a change that a log recorded), `record order` (a step back in a log's own records),
+`before first boot` (such a step that nothing can judge) or `written late` (no clock change). Count the clock changes by the rows with
+`logged`, and `summary.changes_distinct` where both logs have one. On a step that a logged set-back explains, `explained_by`,
+`explained_record` and `explained_log` name that change's source, record and log: the step is that change seen again, not a second one.
+
+`summary.verdicts` has a sentence for each stretch of times written on a wrong clock. `summary.stretches` has the same stretches, in the
+same order, in fields: `from`, `until`, `clock_off_seconds` (positive: fast), `basis`, `logged_again` and `verdict`, a few words. Where
+`verdict` starts with `perhaps` or `most likely not`, only the record order shows the stretch.
+
 Columns not named above: `logged`, `new_time`, `source`, `user`, `log` and `record` beside `old_time`, `reason` and `process`.
 
 ### packages

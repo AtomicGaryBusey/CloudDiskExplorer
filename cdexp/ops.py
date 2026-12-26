@@ -848,7 +848,11 @@ PS_HISTORY_COLUMNS = ["history", "user", "deleted", "history_modified", "line", 
 
 
 CLOCK_COLUMNS = ["logged", "old_time", "new_time", "jump_seconds", "large", "wrong_since", "logged_again",
-                 "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "also_in", "source", "reason", "process", "user", "log", "record"]
+                 "already_past_old", "slow_since", "stamped_early", "past_old_by", "events_in_window", "also_in", "source", "reason", "process", "user", "log", "record",
+                 "basis", "explained_by", "explained_record", "explained_log"]
+# clock-changes' `basis`: a change a log recorded; a step back in a log's own record order; one before the log's first
+# boot; and one that is only the order a boot's records are written in (no clock change)
+BY_LOG, BY_ORDER, BY_FIRST_BOOT, BY_LATE = "logged", "record order", "before first boot", "written late"
 UNLOGGED_STEP_NS = 120_000_000_000   # a log's records stepping back this far in record order, with no change logged
 MAX_STEP_CANDIDATES = 64             # logged set-backs looked at for one step, at most
 MAX_UNLOGGED_STEPS = 200             # such steps listed per log

@@ -13,6 +13,9 @@
   reader. Close it and open it again.
 - **Security:** `gcp open` gives another disk only to a running reader that shows once more, just before, that it is the one made here. One that
   does not is left alone, with a warning, and a new reader is started. Readers started by earlier versions are refused: close them and open again.
+- **Added:** `clock-changes` says what each row rests on (`basis`), so that a step back in a log's records is not counted as a change of its own, and
+  names the logged change that explains one (`explained_by`, `explained_record`, `explained_log`). `summary.stretches` gives each stretch on a
+  wrong clock in fields, with a verdict of a few words (feature `clock-changes-basis`).
 - **Added:** `srum --clock-corrected` (API `clock_corrected`, feature `srum-clock-corrected`; in the GUI too): beside each time that Windows wrote on a
   wrong clock, the corrected time or an estimate, and why, as `tasks` and the other analyses do.
 - **Fixed, can affect results:** the manifest of a carve started in the GUI (or through the MCP server) names only the

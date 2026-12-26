@@ -1118,7 +1118,9 @@ def run_clock_changes(session, opts, log) -> Result:
                                  "events_in_window": None, "also_in": None,
                                  "source": source,
                                  "reason": d.get("Reason"), "process": d.get("ProcessName"),
-                                 "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record},
+                                 "user": d.get("SubjectUserName"), "log": row["path"], "record": rec.record,
+                                 "basis": _ops.BY_LOG, "explained_by": None, "explained_record": None,
+                                 "explained_log": None},
                                 old, new))
         # Steps back no change explains: a log writes its records in order, so a later record stamped well before the
         # one before it means the clock was set back between them with no change logged, as a VM's time sync does at
@@ -1291,6 +1293,7 @@ def run_clock_changes(session, opts, log) -> Result:
                     listed[None] += 1
                     steps.append(({**dict.fromkeys(CLOCK_COLUMNS), "old_time": _ns_text(t1), "new_time": _ns_text(t2),
                                    "jump_seconds": round((t2 - t1) / 1e9, 3), "large": False, "source": WRITTEN_LATE,
+                                   "basis": _ops.BY_LATE,
                                    "reason": (f"record {r1} is stamped {_ns_text(t1)} and the next, {r2}, "
                                               f"{_ns_text(t2)}: records from before the boot, written once the event "
                                               f"log service had started, then the boot's own start (record {late[0]}, "
@@ -1320,6 +1323,10 @@ def run_clock_changes(session, opts, log) -> Result:
                                  "logged_again": None, "already_past_old": None, "slow_since": None,
                                  "stamped_early": None, "past_old_by": None, "events_in_window": None,
                                  "also_in": None,
+                                 "basis": _ops.BY_ORDER if explained or not first_boot else _ops.BY_FIRST_BOOT,
+                                 "explained_by": explained["source"] if explained else None,
+                                 "explained_record": explained["record"] if explained else None,
+                                 "explained_log": explained["log"] if explained else None,
                                  "source": ("the log's own records step back, as a logged change set back: "
                                             f"{explained['source']} (record {explained['record']})") if explained
                                  else BEFORE_FIRST_BOOT if first_boot else
@@ -1615,6 +1622,14 @@ def run_clock_changes(session, opts, log) -> Result:
         # A short verdict per stretch, in the words a report needs (the MCP server's rounds r1215 and r1216: still
         # asked, after both rounds turned wrong_since, slow_since and already_past_old into it by hand)
         verdicts = []
+        # The same stretches in fields, with a verdict of a few words (the MCP server's round r1229: the sentences,
+        # each complete, were too long to be read to their end)
+        stretches = []
+
+        def stretch(start, end, seconds: int, basis: str, short: str, again=None):
+            stretches.append({"from": start, "until": end, "clock_off_seconds": seconds, "basis": basis,
+                              "logged_again": again, "verdict": short})
+
         # One verdict for one change logged by both logs (System's Kernel-General 1 and Security's 4616; the MCP
         # server's round r1217: two verdicts for one stretch). Built from whichever record of the pair dates the
         # wrong clock (each from its own log's boot): a pair whose kept record has no start but whose twin has one
@@ -1647,10 +1662,15 @@ def run_clock_changes(session, opts, log) -> Result:
                                     f"{c['old_time']}, which the clock ran again after the change"
                                     + (f" ({again} record(s) logged then)" if again else "")
                                     + ": a time there may be either"))
+                stretch(basis["wrong_since"], c["old_time"], round((old - new) / 1e9), _ops.BY_LOG,
+                        f"{round((old - new) / 1e9)} s fast; set back by a logged change"
+                        + ("" if again == 0 else "; part of it ran twice"), again)
             elif basis.get("slow_since") and new > old:
                 verdicts.append(f"times between {basis['slow_since']} and {c['old_time']} were written on a clock "
                                 f"{round((new - old) / 1e9)} s slow (set forward by {by}): each reads that much "
                                 f"earlier than the real time")
+                stretch(basis["slow_since"], c["old_time"], -round((new - old) / 1e9), _ops.BY_LOG,
+                        f"{round((new - old) / 1e9)} s slow; set forward by a logged change")
         # A step with a logged change seconds away (the MCP server's round r1217: steps at a boot read as jumps, a
         # second verdict for one stretch): its high side moments before a logged set-back (the clock that change
         # corrected), or its low side moments before a logged set-forward (a clock that came up slow at the boot).
@@ -1691,10 +1711,15 @@ def run_clock_changes(session, opts, log) -> Result:
                              f"likely the clock came up slow at the boot, times from {c['new_time']} to "
                              f"{_ns_text(o)} reading about that much early, and the session before ran right")
                 verdicts.append(line)
+                off = round((old - new) / 1e9)
+                stretch(c["new_time"], c["old_time"], off, _ops.BY_ORDER,
+                        f"perhaps {off} s fast; no change logged" if not (fast or slow) else
+                        f"most likely not {off} s fast: a logged change seconds away explains one end")
         if verdicts:
             result.summary["verdicts"] = verdicts[:_ops.MAX_UNLOGGED_STEPS * 2]
-            result.notes.append(f"{len(verdicts)} stretch(es) with a verdict (summary.verdicts): which times were "
-                                f"written on a clock how far off, in a line each"
+            result.summary["stretches"] = stretches[:_ops.MAX_UNLOGGED_STEPS * 2]
+            result.notes.append(f"{len(verdicts)} stretch(es) with a verdict (summary.verdicts; in fields, with a few words each, "
+                                f"summary.stretches): which times were written on a clock how far off, in a line each"
                                 + (f"; the first {_ops.MAX_UNLOGGED_STEPS * 2} given" if len(verdicts) >
                                    _ops.MAX_UNLOGGED_STEPS * 2 else ""))
         if windows:
