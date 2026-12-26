@@ -87,3 +87,40 @@ def test_a_lock_that_is_a_link_or_a_folder_is_not_followed(tmp_path, fresh):
         (linked / blob.SESSION_LOCK).symlink_to(target)
         blob._SWEPT.clear()
         assert blob.sweep_ended_sessions(tmp_path) == [] and (linked / "chunks.bin").exists()
+
+
+def test_a_sweep_never_finds_a_lock_made_and_not_held_yet(tmp_path, monkeypatch):
+    """Another process's sweep could come between the lock file's making and its holding, and empty a live folder."""
+    own = tmp_path / "own"
+    own.mkdir()
+    (own / "chunks.bin").write_bytes(b"live")
+    monkeypatch.setattr(blob, "_SWEPT", set())
+    monkeypatch.setattr(blob, "_SESSION_LOCKS", {})
+    monkeypatch.setattr(blob, "_SESSION_CACHES", {"another"})       # (nothing left to run at exit)
+    sweep = [sys.executable, "-c", "import sys; from cdexp import blob; blob.STORE_WAIT = 0.2; print(blob.sweep_ended_sessions(sys.argv[1]))",
+             str(tmp_path)]
+    real, said = proclock.try_hold, []
+
+    def late(fh):
+        if str(getattr(fh, "name", "")).endswith(blob.SESSION_LOCK):     # made, and not held yet
+            said.append(subprocess.run(sweep, capture_output=True, text=True, timeout=60).stdout.strip())
+        return real(fh)
+    monkeypatch.setattr(proclock, "try_hold", late)
+    blob._forget_at_exit(own)
+    held = blob._SESSION_LOCKS.pop(str(own), None)
+    if held is not None:
+        held.close()
+    assert said == ["[]"] and (own / "chunks.bin").exists() and held is not None
+    monkeypatch.undo()
+
+
+def test_a_folder_of_caches_that_stays_held_gets_no_lock_that_could_be_swept(tmp_path, monkeypatch):
+    own = tmp_path / "own"
+    own.mkdir()
+    monkeypatch.setattr(blob, "STORE_WAIT", 0.05)
+    monkeypatch.setattr(blob, "_SESSION_LOCKS", {})
+    monkeypatch.setattr(blob, "_SESSION_CACHES", {"another"})
+    with blob._sessions(tmp_path) as held:
+        assert held
+        blob._forget_at_exit(own)
+    assert not (own / blob.SESSION_LOCK).exists() and not blob._SESSION_LOCKS

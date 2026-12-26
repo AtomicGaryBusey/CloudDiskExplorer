@@ -660,10 +660,25 @@ def disk_lines(disk) -> list[str] | None:
 SESSION = os.urandom(8).hex()      # names this process's caches of sources that are not strongly versioned
 _SESSION_CACHES: set = set()
 _SESSION_DISKS = __import__("weakref").WeakSet()    # the open disks whose cache is a session's own
+SESSIONS_LOCK = "sessions.lock"     # of the folder of caches (_sessions)
 SESSION_LOCK = "session.lock"       # held by the process whose session's cache this is, for as long as it lives
 KEPT = ("audit.jsonl", "source.json")       # what a session's cache keeps when its pages go: what was asked, of what
 _SESSION_LOCKS: dict[str, object] = {}
 _SWEPT: set = set()
+
+
+@contextlib.contextmanager
+def _sessions(root: Path):
+    """Held while a session's folder gets its lock, and while a sweep looks for folders whose lock nobody holds: a sweep could
+    otherwise find a lock file just made and not held yet, and empty a live session's folder. Gives whether it is held."""
+    root.mkdir(parents=True, exist_ok=True)
+    with _open_shared(root / SESSIONS_LOCK) as fh:
+        held = proclock.hold(fh, STORE_WAIT)
+        try:
+            yield held
+        finally:
+            if held:
+                proclock.release(fh)
 
 
 def _forget_at_exit(directory: Path) -> None:
@@ -680,11 +695,13 @@ def _forget_at_exit(directory: Path) -> None:
     _SESSION_CACHES.add(str(directory))
     if str(directory) not in _SESSION_LOCKS:
         try:
-            fh = open(directory / SESSION_LOCK, "a+b")
-            if try_hold(fh):
-                _SESSION_LOCKS[str(directory)] = fh
-            else:
-                fh.close()
+            with _sessions(Path(directory).parent) as alone:
+                if alone:
+                    fh = open(directory / SESSION_LOCK, "a+b")
+                    if try_hold(fh):
+                        _SESSION_LOCKS[str(directory)] = fh
+                    else:
+                        fh.close()
         except OSError:
             pass            # no lock: this folder is not swept by another process, and is still emptied at exit
 
@@ -726,34 +743,20 @@ def sweep_ended_sessions(cache_dir) -> list[str]:
     one included) and a folder with no lock (a strongly versioned source's, kept across sessions; or one left by a
     build before this) are not touched. Each folder emptied keeps KEPT, and its audit.jsonl says when, and by which
     session, its pages were removed. Once per cache folder per process. Returns the folders emptied."""
-    from .proclock import try_hold
-
     root = Path(cache_dir)
     if str(root) in _SWEPT:
         return []
     _SWEPT.add(str(root))
-    swept = []
+    swept, ended = [], []
     try:
-        folders = [entry for entry in root.iterdir() if entry.is_dir() and not entry.is_symlink()]
+        if not any(entry.is_dir() for entry in root.iterdir()):
+            return swept
+        with _sessions(root) as alone:
+            if alone:
+                ended = _ended(root)
     except OSError:
         return swept
-    for folder in folders:
-        lock = folder / SESSION_LOCK
-        # this process's own folders need no check of their own: their lock is held through another open of the
-        # file, and flock (per open file) and Windows' byte-range locks (per handle) both refuse a second holder
-        if not lock.is_file() or lock.is_symlink():
-            continue
-        try:
-            fh = open(lock, "r+b")
-        except OSError:
-            continue
-        try:
-            if not try_hold(fh):
-                fh.close()
-                continue            # its session is alive
-        except OSError:
-            fh.close()
-            continue
+    for folder, fh in ended:            # their locks are held here now: the emptying keeps nobody waiting
         try:
             whole = _empty(folder)
             with contextlib.suppress(OSError), open(folder / "audit.jsonl", "a", encoding="utf-8") as audit:
@@ -766,6 +769,31 @@ def sweep_ended_sessions(cache_dir) -> list[str]:
         finally:
             _drop_lock(folder, fh)
     return swept
+
+
+def _ended(root: Path) -> list:
+    """The folders of sessions that have ended, each with its lock, taken."""
+    from .proclock import try_hold
+
+    found = []
+    for folder in [entry for entry in root.iterdir() if entry.is_dir() and not entry.is_symlink()]:
+        lock = folder / SESSION_LOCK
+        # this process's own folders need no check of their own: their lock is held through another open of the
+        # file, and flock (per open file) and Windows' byte-range locks (per handle) both refuse a second holder
+        if not lock.is_file() or lock.is_symlink():
+            continue
+        try:
+            fh = open(lock, "r+b")
+        except OSError:
+            continue
+        try:
+            if try_hold(fh):
+                found.append((folder, fh))
+            else:
+                fh.close()              # its session is alive
+        except OSError:
+            fh.close()
+    return found
 
 
 def forget_session_caches() -> None:

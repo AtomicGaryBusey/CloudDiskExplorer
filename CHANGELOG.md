@@ -5,6 +5,11 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Two sessions and their cache folders (2026-12-25)
+
+- One cdexp could empty the cache folder that another had made in the same instant, taking it for one of an ended session: the reads after it failed. Making
+  a folder and looking for ended ones are under one lock now.
+
 ### What a claimed disk size costs (2026-12-25)
 
 - **Security:** the page cache of a disk took memory and time for the size that its server claimed (389 MiB and 3.7 s at 64 TiB) before anything was read.

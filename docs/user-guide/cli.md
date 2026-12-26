@@ -9284,7 +9284,8 @@ and inode.
 | `index-LABEL.sqlite` | The volume's index (a label that is not plain letters, digits, `.` and `-` gets `_` for the other characters and a hash: `index-lvm_rootvg_rootlv_<hash>.sqlite`) |
 | `index-LABEL.sqlite.lock` | Held while that index is built, by the one process that builds it. Empty, and it stays |
 
-The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-audit-log)).
+The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-audit-log)), and `sessions.lock`: empty, held for an
+instant while a session's folder is made or the folders of ended sessions are looked for.
 
 The cache holds file names, metadata and parts of the evidence. It is private to you (see above),
 but keep it on storage you control.
