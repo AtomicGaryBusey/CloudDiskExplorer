@@ -177,6 +177,9 @@ class FakeGcloud:
         if args[:2] == ("config", "get-value"):
             return "examiner@contoso.example\n"
         kind, verb, name = args[1], args[2], args[3] if len(args) > 3 else None
+        if (kind, verb) == ("operations", "list"):      # which disk its making made
+            return [{"operationType": "insert", "status": "DONE", "targetId": d["id"], "targetLink":
+                     f"https://x/projects/{p}/zones/{d['zone']}/disks/{n}"} for (p, n), d in self.disks.items()]
         if (kind, verb) == ("disks", "create"):
             source = args[args.index("--source-snapshot") + 1]
             snap = self.snapshots[(source.split("/")[1], source.rsplit("/", 1)[1])]

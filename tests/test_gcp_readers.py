@@ -46,6 +46,9 @@ def gcloud(*args, project=None, json_out=True):
         (root / "stopped").touch()
         while not (root / "go").exists():
             time.sleep(0.01)
+    if kind == "operations":
+        name = option(args, "--filter").rsplit("/", 1)[1].rstrip("$")
+        return [o for o in listed("operations") if o["targetLink"].endswith("/" + name)]
     if verb == "describe":
         return next(i for i in listed(kind) if i["name"] == rest[0])
     if verb == "list":
@@ -63,10 +66,14 @@ def gcloud(*args, project=None, json_out=True):
                 "description": option(args, "--description"), "sourceRanges": [option(args, "--source-ranges")],
                 "targetTags": [option(args, "--target-tags")],
                 "allowed": [{"IPProtocol": "tcp", "ports": [str(gcp.PORT)]}]}
-        save(kind, item)
+        save(kind, {**item, "sizeGb": 1})
+        place = f"zones/{item['zone']}" if item["zone"] else "global"
+        (root / "operations").mkdir(exist_ok=True)
+        save("operations", {"name": "operation-" + item["id"], "operationType": "insert", "status": "DONE", "targetId": item["id"],
+             "targetLink": f"https://x/projects/{project}/{place}/{'firewalls' if kind == 'firewall-rules' else kind}/{name}"})
         if kind == "instances":
-            disk = option(args, "--create-disk").split(",")[0].split("=")[1]
-            save("disks", {"name": disk, "id": str(time.time_ns()), "labels": labels(args), "zone": item["zone"], "users": [name], "sizeGb": 1})
+            disk = json.loads((root / "disks" / (option(args, "--disk").split(",")[0].split("=")[1] + ".json")).read_text())
+            save("disks", {**disk, "users": [name]})
         return [item]
     if not path.exists():
         raise gcp.GcpError(f"{name} was not found")

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -192,26 +193,63 @@ def _safe(name: str) -> str:
     return ("x" + text if not text[:1].isalpha() else text)[:40]
 
 
+def _stamp(form: str = "%H%M%S") -> str:
+    """The end of a name made here: the time, and what makes it another name than any made in that second (an operation
+    is found by the name, and two of one name prove nothing)."""
+    return f"{time.strftime(form, time.gmtime())}-{secrets.token_hex(3)}"
+
+
 def create_snapshot(disk: str, zone: str, project: str, log=lambda *_: None) -> str:
-    name = f"cdexp-{_safe(disk)[:30]}-{time.strftime('%Y%m%d%H%M%S', time.gmtime())}"
+    name = f"cdexp-{_safe(disk)[:30]}-{_stamp('%Y%m%d%H%M%S')}"
     log(f"creating snapshot {name} of {disk}")
     gcpmade.asked("snapshots", name, project)
-    _keep_number("snapshots", name, project, None, gcloud(
-        "compute", "disks", "snapshot", disk, "--zone", zone, "--snapshot-names", name, "--labels", LABEL,
-        project=project), log)
+    # `snapshots create`, not `disks snapshot`: the operation of that one is about the disk, so has the disk's number
+    gcloud("compute", "snapshots", "create", name, "--source-disk", disk, "--source-disk-zone", zone,
+           "--labels", LABEL, project=project)
+    _keep_number("snapshots", name, project, None, log)
     return name
 
 
 # -- what was made here, by Google's numbers (gcpmade.py) ---------------------------------------------------------
 
-def _keep_number(kind: str, name: str, project: str, zone: str | None, answer, log) -> None:
-    """The receipt of a resource just made, from gcloud's answer to its making, or else from asking for it."""
-    items = [i for i in (answer if isinstance(answer, list) else [answer]) if isinstance(i, dict)]
-    item = next((i for i in items if i.get("name") == name and i.get("id")), None)
+OPERATION_TRIES = 4             # Google lists an operation a moment after it is done
+OPERATION_WAIT = 2.0            # seconds between them
+
+
+def _insertions(kind: str, name: str, project: str, zone: str | None) -> list[dict]:
+    """The operations, as Google keeps them, that made a resource of this name here (its Operation resource's
+    `operationType` and `targetLink`)."""
+    place = f"zones/{zone}" if zone else "global"
+    link = f"/projects/{project}/{place}/{'firewalls' if kind == 'firewall-rules' else kind}/{name}"
+    found = gcloud("compute", "operations", "list", *(["--zones", zone] if zone else ["--global"]),
+                   "--filter", f"operationType=insert AND targetLink~/{name}$", project=project)
+    return [o for o in found if isinstance(o, dict) and o.get("operationType") == "insert"
+            and str(o.get("targetLink") or "").endswith(link)] if isinstance(found, list) else []
+
+
+def _keep_number(kind: str, name: str, project: str, zone: str | None, log, before=()) -> None:
+    """The receipt of a resource just made: the number in the operation that made it (`targetId`). Never the number of
+    what has the name now: gcloud's own answer and `describe` both look the name up after the making, and whoever can
+    edit the project can have put another thing there by then (Codex's review of acf_b56e9f2f, 2026-12-25). Where not
+    exactly one finished operation made it, `before` (the ones known earlier) left out, there is no receipt, so it is
+    never deleted."""
+    reason = "Google lists no operation that made it"
     try:
-        if gcpmade.made(kind, name, project, zone, item or describe(kind, name, project, zone)):
-            return
-        reason = "Google did not give its number"
+        for again in range(OPERATION_TRIES):
+            if again:
+                time.sleep(OPERATION_WAIT)
+            found = [o for o in _insertions(kind, name, project, zone) if o.get("name") not in before]
+            if len(found) > 1:
+                reason = f"{len(found)} operations made one of this name"
+                break
+            if found and found[0].get("status") == "DONE":
+                if found[0].get("error"):
+                    reason = "the operation that made it says that it failed"
+                elif gcpmade.made(kind, name, project, zone, found[0].get("targetId")):
+                    return
+                else:
+                    reason = "the operation that made it does not give its number"
+                break
     except GcpError as exc:
         reason = str(exc)
     log(f"warning: {_one(kind)} {name} was made, but which one it is could not be kept ({reason}): Cloud Disk Explorer "
@@ -289,10 +327,32 @@ def _ensure_firewall(project: str, log) -> None:
         return
     log(f"creating firewall rule {FIREWALL}: IAP ({IAP_RANGE}) to tcp:{PORT} on VMs tagged {NETWORK_TAG} only")
     gcpmade.asked("firewall-rules", FIREWALL, project)
-    _keep_number("firewall-rules", FIREWALL, project, None, gcloud(
-        "compute", "firewall-rules", "create", FIREWALL, "--network", "default", "--direction", "INGRESS",
-        "--action", "allow", "--rules", f"tcp:{PORT}", "--source-ranges", IAP_RANGE,
-        "--target-tags", NETWORK_TAG, "--description", FIREWALL_DESCRIPTION, project=project), log)
+    # its name is the same every time, so the operations of earlier ones are listed too
+    try:
+        before = {o.get("name") for o in _insertions("firewall-rules", FIREWALL, project, None)}
+    except GcpError:
+        before = set()      # then an earlier one makes two, and there is no receipt; the rule is made all the same
+    gcloud("compute", "firewall-rules", "create", FIREWALL, "--network", "default", "--direction", "INGRESS",
+           "--action", "allow", "--rules", f"tcp:{PORT}", "--source-ranges", IAP_RANGE,
+           "--target-tags", NETWORK_TAG, "--description", FIREWALL_DESCRIPTION, project=project)
+    _keep_number("firewall-rules", FIREWALL, project, None, log, before)
+
+
+def _reader_disk(disk: str, snapshot: str, zone: str, project: str, log) -> None:
+    """A disk made from `snapshot` by a call of its own, so that Google has an operation with its number: one made in
+    the call that makes a VM has none."""
+    gcpmade.asked("disks", disk, project, zone)
+    gcloud("compute", "disks", "create", disk, "--zone", zone, "--source-snapshot", snapshot, "--type", "pd-balanced",
+           "--labels", f"{LABEL},cdexp-role=reader", project=project)
+    _keep_number("disks", disk, project, zone, log)
+
+
+def _drop_disk(disk: str, zone: str, project: str, log) -> None:
+    """Delete a disk made for a reader that did not get it; it is said where that is not done."""
+    try:
+        _delete("disks", disk, project, zone, log)
+    except GcpError as exc:
+        log(f"disk {disk} is left: {exc}")
 
 
 STARTUP = """#!/bin/bash
@@ -314,14 +374,9 @@ systemd-run --unit cdexp-reader -p DynamicUser=yes -p SupplementaryGroups=disk -
 DEFAULT_HOURS = 8
 
 
-def _label_reader_disk(disk: str, zone: str, project: str) -> None:
-    gcloud("compute", "disks", "add-labels", disk, "--zone", zone, "--labels", f"{LABEL},cdexp-role=reader",
-           project=project, json_out=False)
-
-
 def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda *_: None, hours: float = DEFAULT_HOURS,
                  spot: bool = False) -> dict:
-    """Create a reader VM and, in the same call, a disk from the snapshot attached to it read-only.
+    """Create a disk from the snapshot, then a reader VM with it attached read-only.
 
     Google deletes the VM after `hours` (--max-run-duration with the DELETE action), even if Cloud Disk
     Explorer is not running. The disk stays: Google allows auto-delete only on disks attached read-write,
@@ -329,7 +384,7 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     deleted by `leftover_disks` / `gcp cleanup`. A Spot VM costs 60-91% less and may be reclaimed (and so
     deleted) at any time.
     """
-    base = f"cdexp-{_safe(snapshot)[:28]}-{time.strftime('%H%M%S', time.gmtime())}"
+    base = f"cdexp-{_safe(snapshot)[:28]}-{_stamp()}"
     disk, vm = f"{base}-disk", f"{base}-vm"
     _ensure_firewall(project, log)
     reader = (Path(__file__).parent / "gcp_reader.py").read_text(encoding="utf-8")
@@ -347,27 +402,24 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
         log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account) with "
             f"disk {disk} from snapshot {snapshot}, read-only; Google deletes the VM after {minutes // 60}h{minutes % 60:02d}m")
         gcpmade.asked("instances", vm, project, zone)
-        gcpmade.asked("disks", disk, project, zone)
-        made = gcloud(
-               "compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
-               "--image-project", IMAGE[0], "--image-family", IMAGE[1], "--no-address",
-               "--no-service-account", "--no-scopes", "--shielded-secure-boot", "--shielded-vtpm",
-               "--tags", NETWORK_TAG, "--labels", f"{LABEL},cdexp-role=reader",
-               "--create-disk", f"name={disk},source-snapshot={snapshot},type=pd-balanced,device-name=evidence,"
-                                f"mode=ro,auto-delete=no",
-               "--max-run-duration", f"{minutes}m", "--instance-termination-action", "DELETE",
-               *(["--provisioning-model", "SPOT"] if spot else []),
-               "--metadata-from-file",
-               f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={token_file}",
-               project=project)
+        _reader_disk(disk, snapshot, zone, project, log)
+        try:
+            gcloud("compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
+                   "--image-project", IMAGE[0], "--image-family", IMAGE[1], "--no-address",
+                   "--no-service-account", "--no-scopes", "--shielded-secure-boot", "--shielded-vtpm",
+                   "--tags", NETWORK_TAG, "--labels", f"{LABEL},cdexp-role=reader",
+                   "--disk", f"name={disk},device-name=evidence,mode=ro,boot=no,auto-delete=no",
+                   "--max-run-duration", f"{minutes}m", "--instance-termination-action", "DELETE",
+                   *(["--provisioning-model", "SPOT"] if spot else []),
+                   "--metadata-from-file",
+                   f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={token_file}",
+                   project=project)
+        except GcpError:
+            _drop_disk(disk, zone, project, log)
+            raise
     finally:
         remove_tree(meta)
-    _keep_number("instances", vm, project, zone, made, log)
-    _keep_number("disks", disk, project, zone, None, log)
-    try:
-        _label_reader_disk(disk, zone, project)
-    except GcpError:
-        pass  # only for listings; the disk goes with the VM regardless
+    _keep_number("instances", vm, project, zone, log)
     return {"vm": vm, "disk": disk, "zone": zone, "device": "evidence", "expires": int(time.time()) + minutes * 60,
             "spot": spot}
 
@@ -380,20 +432,14 @@ def reader_running(vm: str, zone: str, project: str) -> bool:
 
 def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: str, log=lambda *_: None) -> str:
     """Add a disk made from `snapshot` to a running reader VM, read-only, as `device`."""
-    disk = f"cdexp-{_safe(snapshot)[:28]}-{time.strftime('%H%M%S', time.gmtime())}-disk"
+    disk = f"cdexp-{_safe(snapshot)[:28]}-{_stamp()}-disk"
     log(f"creating disk {disk} from snapshot {snapshot} and attaching it read-only to the running reader {vm}")
-    gcpmade.asked("disks", disk, project, zone)
-    _keep_number("disks", disk, project, zone, gcloud(
-        "compute", "disks", "create", disk, "--zone", zone, "--source-snapshot", snapshot, "--type", "pd-balanced",
-        "--labels", f"{LABEL},cdexp-role=reader", project=project), log)
+    _reader_disk(disk, snapshot, zone, project, log)
     try:
         gcloud("compute", "instances", "attach-disk", vm, "--zone", zone, "--disk", disk, "--mode", "ro",
                "--device-name", device, project=project, json_out=False)
     except GcpError:
-        try:
-            _delete("disks", disk, project, zone, log)
-        except GcpError as exc:
-            log(f"disk {disk} is left: {exc}")
+        _drop_disk(disk, zone, project, log)
         raise
     return disk
 
@@ -492,13 +538,13 @@ def copy_snapshot(source_project: str, snapshot: str, project: str, zone: str, n
     """A snapshot of `snapshot` (in `source_project`) made in `project`: a temporary disk from it in `zone`, a
     snapshot of that disk, then the disk deleted. Google has no snapshot-to-snapshot copy. Returns what Google
     recorded about each step, for the custody record."""
-    temp = f"cdexp-preserve-{_safe(snapshot)[:24]}-{time.strftime('%H%M%S', time.gmtime())}"
+    temp = f"cdexp-preserve-{_safe(snapshot)[:24]}-{_stamp()}"
     source = f"projects/{source_project}/global/snapshots/{snapshot}"
     log(f"creating temporary disk {temp} in {project} ({zone}) from {source}")
     gcpmade.asked("disks", temp, project, zone)
-    _keep_number("disks", temp, project, zone, gcloud(
-        "compute", "disks", "create", temp, "--zone", zone, "--source-snapshot", source, "--type", "pd-balanced",
-        "--labels", f"{LABEL},cdexp-role=preserve-temp", project=project), log)
+    gcloud("compute", "disks", "create", temp, "--zone", zone, "--source-snapshot", source, "--type", "pd-balanced",
+           "--labels", f"{LABEL},cdexp-role=preserve-temp", project=project)
+    _keep_number("disks", temp, project, zone, log)
     try:
         disk = describe("disks", temp, project, zone)
         log(f"snapshotting it as {name}")

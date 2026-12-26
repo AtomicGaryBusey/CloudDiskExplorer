@@ -17,12 +17,18 @@ class Cloud:
 
     def __init__(self):
         self.things, self.deleted, self.fail = [], [], None
+        self.operations, self.after = [], lambda kind, name: None       # `after`: what somebody else does once it is made
         self.numbers = iter(range(1000, 9999))
 
     def add(self, kind, name, zone=None, project=PROJECT, **more) -> dict:
         thing = {"kind": kind, "project": project, "name": name, "id": str(next(self.numbers)), "labels": dict(READER),
                  "status": "RUNNING", **({"zone": f"https://compute.example/zones/{zone}"} if zone else {}), **more}
         self.things.append(thing)
+        place = f"zones/{zone}" if zone else "global"
+        self.operations.append({
+            "kind": "compute#operation", "name": f"operation-{thing['id']}", "operationType": "insert", "status": "DONE",
+            "targetId": thing["id"], "targetLink": f"https://www.googleapis.com/compute/v1/projects/{project}/{place}/"
+                                                   f"{'firewalls' if kind == 'firewall-rules' else kind}/{name}"})
         return thing
 
     def __call__(self, *args, project=None, json_out=True):
@@ -34,6 +40,12 @@ class Cloud:
         def those(name=None):
             return [t for t in self.things if t["kind"] == kind and t["project"] == project
                     and name in (None, t["name"]) and (option("--zone") is None or t["zone"].endswith(option("--zone")))]
+        if kind == "operations":
+            assert verb == "list" and ("--global" in rest) == (option("--zones") is None)
+            place = f"/zones/{option('--zones')}/" if option("--zones") else "/global/"
+            name = option("--filter").rsplit("/", 1)[1].rstrip("$")
+            return [o for o in self.operations if f"/projects/{project}{place}" in o["targetLink"]
+                    and o["targetLink"].endswith(f"/{name}")]
         if verb == "list":
             wanted = option("--filter") or ""
             if wanted.startswith("name="):
@@ -41,18 +53,18 @@ class Cloud:
             return [t for t in those() if not wanted or t["labels"].get("cdexp-role") == "reader"]
         if verb == "describe":
             return those(rest[0])[0]
-        if verb == "snapshot":
-            kind = "snapshots"
-            self.add(kind, option("--snapshot-names"), project=project)
-            return None
         if verb == "create":
-            new = self.add(kind, rest[0], option("--zone"), project)
-            if option("--create-disk"):
-                disk = option("--create-disk").split(",")[0].split("=")[1]
-                self.add("disks", disk, option("--zone"), project, users=[rest[0]])
+            if self.fail == kind:
+                raise gcp.GcpError("no answer")
+            self.add(kind, rest[0], option("--zone"), project)
+            if option("--disk"):
+                name = option("--disk").split(",")[0].split("=")[1]
+                disk, = [t for t in self.things if (t["kind"], t["name"]) == ("disks", name)]
+                disk["users"] = [rest[0]]
             if self.fail == verb:
                 raise gcp.GcpError("no answer")
-            return [new]
+            self.after(kind, rest[0])
+            return those(rest[0])                       # as gcloud: what has the name by now
         if verb == "delete":
             gone, = those(rest[0])
             self.things.remove(gone)
@@ -69,6 +81,7 @@ def cloud(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     found = Cloud()
     monkeypatch.setattr(gcp, "gcloud", found)
+    monkeypatch.setattr(gcp, "OPERATION_WAIT", 0)
     return found
 
 
@@ -190,3 +203,82 @@ def test_a_record_that_cannot_be_written_makes_nothing(cloud):
 def test_a_disk_no_vm_uses_and_nobody_labelled_is_not_listed(cloud):
     cloud.add("disks", "theirs", ZONE, labels={})
     assert gcp.leftover_disks(PROJECT) == []
+
+
+def test_a_firewall_rule_made_again_is_known_by_its_own_operation(cloud):
+    for _ in range(2):                                  # one name every time: the first one's operation is listed still
+        vm, disk = _reader(cloud)
+        gcp.stop_reader(vm["name"], disk["name"], ZONE, PROJECT)
+        assert cloud.things == []
+
+
+@pytest.mark.parametrize("kind", ["disks", "instances", "firewall-rules", "snapshots"])
+def test_one_put_in_its_place_before_gcloud_looked_is_not_taken_for_ours(cloud, kind):
+    """Codex, of acf_b56e9f2f: `describe` after the making, and gcloud's own answer, tell what has the name by then."""
+    others = []
+
+    def swap(made, name):
+        if made == kind and not others:
+            ours = next(t for t in cloud.things if (t["kind"], t["name"]) == (kind, name))
+            cloud.things.remove(ours)
+            others.append(cloud.add(kind, name, ZONE if kind in ("disks", "instances") else None,
+                                    description=gcp.FIREWALL_DESCRIPTION))
+    cloud.after = swap
+    said = []
+    if kind == "snapshots":
+        name = gcp.create_snapshot("d", ZONE, PROJECT, said.append)
+        with pytest.raises(gcp.GcpError, match="refusing to delete snapshot"):
+            gcp.delete_snapshot(name, PROJECT)
+    else:
+        made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
+        try:
+            gcp.stop_reader(made["vm"], made["disk"], ZONE, PROJECT)
+        except gcp.GcpError as exc:
+            assert "refusing to delete" in str(exc)
+        gcp.delete_leftovers(PROJECT)
+    assert others[0] in cloud.things and others[0]["id"] not in cloud.deleted
+    assert any("2 operations made one of this name" in s for s in said)
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"targetId": None}, "does not give its number"), ({"targetId": "x1"}, "does not give its number"),
+    ({"error": {"errors": [{"code": "X"}]}}, "says that it failed"), ({"status": "RUNNING"}, "lists no operation"),
+    ({"operationType": "createSnapshot"}, "lists no operation"),
+    # what Google's reference says of an operation that makes a snapshot: its target is the disk
+    ({"targetLink": f"https://www.googleapis.com/compute/v1/projects/{PROJECT}/zones/{ZONE}/disks/d"},
+     "lists no operation"),
+    ({"targetLink": f"https://www.googleapis.com/compute/v1/projects/x-{PROJECT}/global/snapshots/NAME"},
+     "lists no operation"),
+], ids=["no-number", "not-a-number", "failed", "not-done", "another-type", "the-disk", "another-project"])
+def test_an_operation_that_does_not_show_it_gives_no_receipt(cloud, monkeypatch, change, why):
+    def others(kind, name):
+        cloud.operations[-1].update({k: v.replace("NAME", name) if k == "targetLink" else v for k, v in change.items()})
+        monkeypatch.setattr(gcp, "gcloud", lambda *a, **k: list(cloud.operations) if a[1] == "operations" else
+                            cloud(*a, **k))
+    cloud.after, said = others, []
+    name = gcp.create_snapshot("d", ZONE, PROJECT, said.append)
+    assert why in said[-1] and "will not delete it" in said[-1]
+    with pytest.raises(gcp.GcpError, match="refusing to delete snapshot"):
+        gcp.delete_snapshot(name, PROJECT)
+    assert cloud.deleted == []
+
+
+def test_an_operation_that_is_listed_late_is_waited_for(cloud, monkeypatch):
+    asked = []
+
+    def late(*args, **more):
+        if args[1] == "operations":
+            asked.append(args)
+            if len(asked) < 3:
+                return []
+        return cloud(*args, **more)
+    monkeypatch.setattr(gcp, "gcloud", late)
+    gcp.delete_snapshot(gcp.create_snapshot("d", ZONE, PROJECT), PROJECT)
+    assert len(asked) == 3 and cloud.things == []
+
+
+def test_a_reader_that_is_not_made_leaves_no_disk(cloud):
+    cloud.fail = "instances"
+    with pytest.raises(gcp.GcpError, match="no answer"):
+        gcp.start_reader("snap", ZONE, PROJECT, "token")
+    assert [t["kind"] for t in cloud.things] == ["firewall-rules"] and len(cloud.deleted) == 1

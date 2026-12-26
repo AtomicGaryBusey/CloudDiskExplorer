@@ -3,7 +3,7 @@
 A label, a name or a firewall rule's description says who made a thing only as long as nobody else writes them, and
 anyone who may edit the project can: a disk of someone else's with the reader's label was taken for a leftover and
 deleted (the Daybreak review, 2026-12-25). Google gives each resource a number it never uses again and nobody can set.
-It is kept here when the resource is made, with its kind, project, zone and name, and compared with the one there
+It is kept here when the resource is made (from Google's record of the operation that made it), with its kind, project, zone and name, and compared with the one there
 before anything is deleted. No receipt, a damaged file, or another number: nothing is deleted, and it is said.
 
 A resource is written down before Google is asked for it, with no number (`asked`), so one whose making was cut short
@@ -53,9 +53,9 @@ def asked(kind: str, name: str, project: str, zone: str | None = None) -> None:
     _write(kind, name, project, zone, None)
 
 
-def made(kind: str, name: str, project: str, zone: str | None, resource: dict | None) -> bool:
-    """The receipt, from what Google says of the resource just made; False (and none) where that has no number."""
-    number = _id((resource or {}).get("id"))
+def made(kind: str, name: str, project: str, zone: str | None, number) -> bool:
+    """The receipt, `number` being the one in the operation that made it; False (and none) where that is not one."""
+    number = _id(number)
     if number is not None:
         _write(kind, name, project, zone, number)
     return number is not None

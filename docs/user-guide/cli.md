@@ -8804,8 +8804,16 @@ resource it keeps Google's own number of it in `gcp-made.json`, and every deleti
 `gcp preserve`) first compares that number with the one of the resource there now. A disk with the reader's labels and
 no matching record is listed apart, with the reason, and never deleted: another computer or an earlier version made it,
 or somebody else did. If it is yours to delete, use `gcloud compute disks delete`. The same holds when `gcp-made.json`
-is lost or damaged. The number is compared
-just before the deletion, which Google takes by name: someone who may delete and make resources in the project, and puts
+is lost or damaged.
+
+The number is the one in Google's own record of the operation that made the resource (`gcloud compute operations list`), not
+that of what has the name afterwards. When Google lists no such operation, or more than one for the name, the resource is
+used but not kept as this computer's: a warning says so and gives the command that deletes it. The account needs to be allowed
+to list operations (`compute.zoneOperations.list`, `compute.globalOperations.list`). Google's reference says that the
+operation of a snapshot can name the disk it is taken from; if it does, `gcp close --delete-snapshot` refuses and gives the
+command. This has been tested with a stand-in for Google Cloud only.
+
+The number is compared just before the deletion, which Google takes by name: someone who may delete and make resources in the project, and puts
 another of the same name there between those two calls, has that one deleted.
 
 ### gui

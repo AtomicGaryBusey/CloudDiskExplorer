@@ -71,6 +71,14 @@
   the manifest gives the size written and a new `note` column, and a note counts such files. `fat-orphans` and `ext-deleted` say it too.
 - **Changed:** a file with an extent that was never recorded reads `not recorded in part: N of its SIZE bytes have a recorded extent`.
 
+### Google Cloud: what was made is known by the operation that made it (2026-12-25)
+
+- **Security:** the number kept of a snapshot, disk, reader VM or firewall rule was that of what had its name after it was made, so another
+  put there in those seconds was taken for ours, and could be deleted. It is taken from Google's record of the operation that made it. With
+  no such record, or two, nothing is kept and cdexp does not delete it: a warning gives the command.
+- **Changed:** the reader's disk is made by a call of its own, before the VM. The account must be allowed to list Compute Engine operations.
+  Tested with a stand-in for Google Cloud only.
+
 ### Google Cloud: only what this computer made is deleted (2026-12-25)
 
 - **Security:** `gcp cleanup --yes` (and the GUI) deleted any unattached disk with the reader's labels, and `gcp close` and the clean-up
