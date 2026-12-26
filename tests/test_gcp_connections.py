@@ -133,9 +133,19 @@ def test_one_that_holds_the_token_stays_until_it_is_idle(reader, monkeypatch):
 
 def test_as_many_as_may_hold_the_token_at_once(reader, monkeypatch):
     monkeypatch.setattr(gcp_reader, "PROVEN", 2)
-    first, second = _read(reader)[2], _read(reader)[2]
-    assert _read(reader)[0] == 503
-    assert _read(reader, first)[0] == 206
-    first.close()
-    assert _settles(_threads() - 1)
-    second.close()
+    conns = [_read(reader)[2], _read(reader)[2]]
+
+    def another() -> int:
+        status, _, conn = _read(reader)
+        conns.append(conn)
+        return status
+    assert another() == 503
+    assert _read(reader, conns[0])[0] == 206
+    conns[0].close()                    # its place is free again, once the server has seen that
+    until, status = time.monotonic() + 10, 503
+    while status == 503 and time.monotonic() < until:
+        time.sleep(0.05)
+        status = another()
+    assert status == 206
+    for conn in conns:
+        conn.close()
