@@ -37,7 +37,7 @@ def test_the_key_that_a_reader_makes_serves_and_its_certificate_is_taken(tmp_pat
     certificate = gcptls.published(text, VM)
     assert ssl.PEM_cert_to_DER_cert(certificate) == base64.b64decode(text)
     assert os.stat(keys).st_mode & 0o777 == 0o700 and os.stat(keys / "key").st_mode & 0o777 == 0o600
-    assert make() == text               # the VM was started again: the key that is trusted is still its own
+    assert make() == text               # the script ran again on the same VM: the key that is trusted is still its own
     client, client_key = gcptls.make_client(8)
     (tmp_path / "client").write_text(client, encoding="ascii")
     tls = gcp_reader.tls_context(str(keys / "certificate"), str(keys / "key"), str(tmp_path / "client"))
@@ -62,8 +62,10 @@ def test_the_start_script_makes_the_key_and_gives_google_the_certificate_only():
     script = gcp.startup_script(VM, 30)
     assert gcp.MAKE_KEY in script and f"NAME={VM}.reader.cdexp.invalid DAYS=3\n" in script
     sent = [line for line in script.splitlines() if "-X PUT" in line]
-    assert len(sent) == 1 and "@/var/lib/cdexp/published" in sent[0] and '"$I/guest-attributes/cdexp/certificate"' in sent[0]
+    assert len(sent) == 1 and "@/run/cdexp-own/published" in sent[0] and '"$I/guest-attributes/cdexp/certificate"' in sent[0]
     assert script.index("systemd-run") < script.index("-X PUT")         # what is published is served
+    # in memory only: a VM that starts again, perhaps from the evidence, cannot pass for the reader
+    assert "\nKEYS=/run/cdexp-own " in script and "/var/lib" not in script and "kernel.panic=0" in script
 
 
 def _changed():
@@ -136,7 +138,7 @@ def test_a_reader_whose_certificate_is_not_had_is_deleted(cloud, answer, why):  
     cloud.published = answer
     with pytest.raises(gcp.GcpError, match=why):
         gcp.start_reader("snap", ZONE, PROJECT, "token")
-    assert _left(cloud) == [] and len(cloud.deleted) == 2
+    assert _left(cloud) == [] and len(cloud.deleted) == 1          # the VM: no disk was made for it yet
 
 
 @pytest.mark.parametrize("answer, why", [(lambda vm: [], "in 0 s: it has published none"),

@@ -70,10 +70,7 @@ class Cloud:
                 raise gcp.GcpError("no answer")
             self.add(kind, rest[0], option("--zone"), project,
                      **({"sourceSnapshotId": SNAP} if option("--source-snapshot") else {}))
-            if option("--disk"):
-                name = option("--disk").split(",")[0].split("=")[1]
-                disk, = [t for t in self.things if (t["kind"], t["name"]) == ("disks", name)]
-                self.attach(rest[0], disk, "evidence")
+            assert "--disk" not in rest, "a VM is started without the evidence"
             if self.fail == verb:
                 raise gcp.GcpError("no answer")
             self.after(kind, rest[0])
@@ -285,7 +282,8 @@ def test_one_put_in_its_place_before_gcloud_looked_is_not_taken_for_ours(cloud, 
             made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
             gcp.stop_reader(made["vm"], made["disk"], ZONE, PROJECT)
         except gcp.GcpError as exc:
-            assert ("refusing to delete" if kind == "firewall-rules" else "is not shown to be the copy") in str(exc)
+            assert {"firewall-rules": "refusing to delete", "instances": "the certificate is not shown to be of the reader VM",
+                    "disks": "is not shown to be the copy"}[kind] in str(exc)
         gcp.delete_leftovers(PROJECT)
     assert others[0] in cloud.things and others[0]["id"] not in cloud.deleted
     assert any("2 operations made one of this name" in s for s in said)
@@ -333,11 +331,37 @@ def test_an_operation_that_is_listed_late_is_waited_for(cloud, monkeypatch):
     assert len(asked) == 3 and cloud.things == []
 
 
-def test_a_reader_that_is_not_made_leaves_no_disk(cloud):
-    cloud.fail = "instances"
+@pytest.mark.parametrize("fail, gone", [("instances", 0), ("disks", 1), ("attach-disk", 2)])
+def test_a_reader_that_is_not_made_leaves_nothing(cloud, monkeypatch, fail, gone):
+    if fail == "attach-disk":
+        def no_answer(*args, **more):
+            if args[2] == fail:
+                raise gcp.GcpError("no answer")
+            return cloud(*args, **more)
+        monkeypatch.setattr(gcp, "gcloud", no_answer)
+    else:
+        cloud.fail = fail
     with pytest.raises(gcp.GcpError, match="no answer"):
         gcp.start_reader("snap", ZONE, PROJECT, "token")
-    assert [t["kind"] for t in cloud.things] == ["firewall-rules"] and len(cloud.deleted) == 1
+    assert [t["kind"] for t in cloud.things] == ["firewall-rules"] and len(cloud.deleted) == gone
+
+
+def test_a_reader_gets_the_evidence_only_after_it_has_started_from_its_own_disk(cloud, monkeypatch):
+    """Evidence made from the public image that the reader starts from has the same partition IDs, and Linux finds the
+    partition to start from by its ID: the reader started the evidence's system (2026-12-26)."""
+    asked = []
+
+    def gcloud(*args, **more):
+        asked.append(args)
+        return cloud(*args, **more)
+    monkeypatch.setattr(gcp, "gcloud", gcloud)
+    made = gcp.start_reader("snap", ZONE, PROJECT, "token")
+    order = [args[1:3] for args in asked]
+    steps = [("instances", "create"), ("instances", "get-guest-attributes"), ("disks", "create"), ("instances", "attach-disk")]
+    assert [order.count(step) for step in steps] == [1] * 4 and [s for s in order if s in steps] == steps
+    create = asked[order.index(steps[0])]
+    assert "--disk" not in create and "--create-disk" not in create and made["disk"] not in " ".join(create)
+    assert "--no-restart-on-failure" in create          # nor does Google start it again with the evidence attached
 
 
 def _open(cloud, way, said):
@@ -356,7 +380,7 @@ def test_a_reader_with_another_disk_is_not_read(cloud, monkeypatch, way, swap):
 
     def between(*args, **more):
         disk = next((t for t in cloud.things if t["kind"] == "disks"), None)
-        if disk and not put and args[1:3] in (("instances", "create"), ("instances", "attach-disk")):
+        if disk and not put and args[1:3] == ("instances", "attach-disk"):
             if swap:                            # after its number was kept, before it is attached
                 cloud.things.remove(disk)
                 disk = cloud.add("disks", disk["name"], ZONE, sourceSnapshotId=SNAP)
@@ -395,7 +419,7 @@ def _other_vm(cloud, vm, disk):
 def test_a_reader_that_google_does_not_show_to_be_as_made_is_not_read(cloud, monkeypatch, way, change, why):
     def then(*args, **more):
         answer = cloud(*args, **more)
-        if args[1:3] in (("instances", "create"), ("instances", "attach-disk")):
+        if args[1:3] == ("instances", "attach-disk"):
             change(cloud, *(next(t for t in cloud.things if t["kind"] == kind) for kind in ("instances", "disks")))
         return answer
     monkeypatch.setattr(gcp, "gcloud", then)

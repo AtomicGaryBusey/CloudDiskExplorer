@@ -8696,6 +8696,9 @@ The certificate is read through Google's API, as a guest attribute of the VM. Th
 attributes off, or no certificate comes within 5 minutes, `gcp open` stops, says so, and deletes the VM and the disk that it
 made. This has been tested with a stand-in for Google Cloud only.
 
+The VM starts without the evidence: the disk made from the snapshot is attached when the certificate has come. Do not restart a
+reader. Its key is in its memory only, so what it serves after a restart is refused: `gcp close` it and `gcp open` again.
+
 **Several at once.** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, whether they run in
 terminals or in the GUI: a reader is never deleted while another command attaches a disk to it. One that has to
 wait says so every 10 seconds, and gives up after 30 minutes with no reader changed; Ctrl-C ends the wait. If the

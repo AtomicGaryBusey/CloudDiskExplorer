@@ -76,9 +76,7 @@ def gcloud(*args, project=None, json_out=True, timeout=None):
         save("operations", {"name": "operation-" + item["id"], "operationType": "insert", "status": "DONE", "targetId": item["id"],
              "targetLink": f"https://x/projects/{project}/{place}/{'firewalls' if kind == 'firewall-rules' else kind}/{name}"})
         if kind == "instances":
-            disk = json.loads((root / "disks" / (option(args, "--disk").split(",")[0].split("=")[1] + ".json")).read_text())
-            save("disks", {**disk, "users": [f"https://x/zones/{item['zone']}/instances/{name}"]})
-            save("instances", {**item, "disks": [attached(item, disk["name"], "evidence")]})
+            save("instances", {**item, "disks": []})
         return [item]
     if not path.exists():
         raise gcp.GcpError(f"{name} was not found")

@@ -187,8 +187,15 @@ limit for the next; the carve's manifest).
 Not verified: no cloud command was run against a live account for this build. The download limit was tested with Amazon's library against a server on the
 same computer, and the Google Cloud changes with a stand-in only.
 
-The MCP server's build for it is `0dbc2241` (`mcp-stable-20261226b`, tag object `MCPTAG`), whose suite passed against it on macOS (11,612 passed, 88 skipped,
+The MCP server's build for it is `0dbc2241` (`mcp-stable-20261226b`, tag object `9ccefd6a`), whose suite passed against it on macOS (11,612 passed, 88 skipped,
 0 failed) and Windows x64 (11,577 passed, 123 skipped, 0 failed).
+
+**Known in it (found 2026-12-26, after it was named; earlier builds have it too).** `gcp open` starts the reader VM with the evidence attached.
+Where the evidence was made from the public image that the reader starts from (Google's Debian 12), its partitions have the same IDs, and Linux can
+start the evidence's system in place of the reader's. In a local virtual machine it did, both times. On Google such a reader published no
+certificate in 5 minutes, so `gcp open` stopped, read nothing, and deleted what it had made. The evidence is attached read-only and was not
+changed. But a system made to do so could run on the reader, with that reader's token, in the project's network. **Until the next build, open no
+snapshot in Google Cloud whose system you do not trust.** AWS and Azure are read without a VM and are not affected.
 
 ### stable-20261226: b6c07863 (named 2026-12-26, tag object `b1ea2573`)
 

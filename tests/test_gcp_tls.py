@@ -480,7 +480,7 @@ def test_what_the_reader_runs_can_read_what_it_is_given(by_id, tmp_path, monkeyp
     given = {"token": "t" * 43 + "\n", "certificate": certificate, "key": key, "client": gcptls.make_client(8)[0]}
     for name, text in given.items():
         (tmp_path / name).write_text(text, encoding="ascii")
-        folder = "/run/cdexp" if name in ("token", "client") else "/var/lib/cdexp"
+        folder = "/run/cdexp" if name in ("token", "client") else "/run/cdexp-own"
         assert f"LoadCredential={name}:{folder}/{name}" in gcp.STARTUP
     assert '"$CREDENTIALS_DIRECTORY/token" \\\n  "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key" "$CREDENTIALS_DIRECTORY/client"' \
         in gcp.startup_script(VM, 8)

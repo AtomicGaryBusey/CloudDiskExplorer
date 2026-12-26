@@ -418,8 +418,8 @@ def _drop_disk(disk: str, zone: str, project: str, log) -> None:
         log(f"disk {disk} is left: {exc}")
 
 
-# The reader's private key, made on the reader. On its own disk, so that it is the same after a restart: this computer trusts one
-# certificate for as long as the reader is there. (Whoever can copy that disk can copy the evidence's too.)
+# The reader's private key, made on the reader and kept in its memory only (KEYS is under /run). A VM that starts again may start
+# from the evidence (see start_reader), and must not be taken for the reader: it makes another key, which is not trusted here.
 MAKE_KEY = """install -d -m 0700 "$KEYS"
 if [ ! -s "$KEYS/certificate" ]; then
   cat > "$KEYS/config" <<END
@@ -449,7 +449,8 @@ STARTUP = """#!/bin/bash
 set -euo pipefail
 I=http://metadata.google.internal/computeMetadata/v1/instance
 M=$I/attributes
-KEYS=/var/lib/cdexp NAME={name} DAYS={days}
+KEYS=/run/cdexp-own NAME={name} DAYS={days}
+sysctl -qw kernel.panic=0       # after a kernel panic it stays down, and does not start again with the evidence attached
 """ + MAKE_KEY + """
 install -d -m 0755 /opt/cdexp
 curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-reader" -o /opt/cdexp/reader.py
@@ -461,12 +462,12 @@ chmod 0644 /opt/cdexp/reader.py
 systemctl stop cdexp-reader 2>/dev/null || true
 # A throwaway user that can only read block devices, in a read-only file system view, no new privileges.
 systemd-run --unit cdexp-reader -p DynamicUser=yes -p SupplementaryGroups=disk -p LoadCredential=token:/run/cdexp/token \\
-  -p LoadCredential=certificate:/var/lib/cdexp/certificate -p LoadCredential=key:/var/lib/cdexp/key \\
+  -p LoadCredential=certificate:/run/cdexp-own/certificate -p LoadCredential=key:/run/cdexp-own/key \\
   -p LoadCredential=client:/run/cdexp/client \\
   -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes \\
   /bin/sh -c 'exec python3 /opt/cdexp/reader.py /dev/disk/by-id {port} "$CREDENTIALS_DIRECTORY/token" \\
   "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key" "$CREDENTIALS_DIRECTORY/client"'
-curl -sf --retry 5 -X PUT -H 'Metadata-Flavor: Google' --data-binary @/var/lib/cdexp/published "$I/guest-attributes/{published}"
+curl -sf --retry 5 -X PUT -H 'Metadata-Flavor: Google' --data-binary @/run/cdexp-own/published "$I/guest-attributes/{published}"
 """
 
 
@@ -530,7 +531,12 @@ DEFAULT_HOURS = 8
 
 def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda *_: None, hours: float = DEFAULT_HOURS,
                  spot: bool = False, number: str | None = None) -> dict:
-    """Create a disk from the snapshot (whose own number is `number`), then a reader VM with it attached read-only.
+    """Create a reader VM, then a disk from the snapshot (whose own number is `number`), and attach it read-only.
+
+    The disk is attached only once the VM has started and its own service has published the certificate. Linux looks for
+    the partition to start from by its ID, and a disk made from the same public image has the same ones: a reader that
+    starts with such evidence attached starts the evidence's system in place of its own (seen with Debian 12 in a local
+    virtual machine, 2026-12-26; on Google the reader did not start). So it is not restarted by Google either.
 
     Google deletes the VM after `hours` (--max-run-duration with the DELETE action), even if Cloud Disk
     Explorer is not running. The disk stays: Google allows auto-delete only on disks attached read-write,
@@ -554,31 +560,28 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
         client, client_key = gcptls.make_client(minutes / 60)      # the VM gets the certificate alone
         for part, text in (("token", token), ("client", client)):
             private.write_text(meta / part, text)
-        log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account) with "
-            f"disk {disk} from snapshot {snapshot}, read-only; Google deletes the VM after {minutes // 60}h{minutes % 60:02d}m")
+        log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account); Google "
+            f"deletes it after {minutes // 60}h{minutes % 60:02d}m")
         gcpmade.asked("instances", vm, project, zone)
-        _reader_disk(disk, snapshot, zone, project, log)
-        try:
-            gcloud("compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
-                   "--image-project", IMAGE[0], "--image-family", IMAGE[1], "--no-address",
-                   "--no-service-account", "--no-scopes", "--shielded-secure-boot", "--shielded-vtpm",
-                   "--tags", NETWORK_TAG, "--labels", f"{LABEL},cdexp-role=reader",
-                   "--disk", f"name={disk},device-name=evidence,mode=ro,boot=no,auto-delete=no",
-                   "--max-run-duration", f"{minutes}m", "--instance-termination-action", "DELETE",
-                   *(["--provisioning-model", "SPOT"] if spot else []),
-                   "--metadata", "enable-guest-attributes=TRUE", "--metadata-from-file",
-                   f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={meta / 'token'},"
-                   f"cdexp-client={meta / 'client'}",
-                   project=project)
-        except GcpError:
-            _drop_disk(disk, zone, project, log)
-            raise
+        gcloud("compute", "instances", "create", vm, "--zone", zone, "--machine-type", MACHINE,
+               "--image-project", IMAGE[0], "--image-family", IMAGE[1], "--no-address",
+               "--no-service-account", "--no-scopes", "--shielded-secure-boot", "--shielded-vtpm",
+               "--tags", NETWORK_TAG, "--labels", f"{LABEL},cdexp-role=reader", "--no-restart-on-failure",
+               "--max-run-duration", f"{minutes}m", "--instance-termination-action", "DELETE",
+               *(["--provisioning-model", "SPOT"] if spot else []),
+               "--metadata", "enable-guest-attributes=TRUE", "--metadata-from-file",
+               f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={meta / 'token'},"
+               f"cdexp-client={meta / 'client'}",
+               project=project)
     finally:
         remove_tree(meta.parent)
     _keep_number("instances", vm, project, zone, log)
     try:
-        _check_attached(vm, disk, "evidence", number, zone, project)
         certificate = _published_certificate(vm, zone, project, log)
+        log(f"the reader has started; creating disk {disk} from snapshot {snapshot} and attaching it read-only")
+        _reader_disk(disk, snapshot, zone, project, log)
+        _attach(vm, disk, "evidence", zone, project)
+        _check_attached(vm, disk, "evidence", number, zone, project)
     except BaseException:       # stopped by its user too: nothing names this VM yet, so `gcp close` could not delete it
         for kind, name in (("instances", vm), ("disks", disk)):
             try:
@@ -604,8 +607,7 @@ def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: st
     log(f"creating disk {disk} from snapshot {snapshot} and attaching it read-only to the running reader {vm}")
     _reader_disk(disk, snapshot, zone, project, log)
     try:
-        gcloud("compute", "instances", "attach-disk", vm, "--zone", zone, "--disk", disk, "--mode", "ro",
-               "--device-name", device, project=project, json_out=False)
+        _attach(vm, disk, device, zone, project)
     except GcpError:
         _drop_disk(disk, zone, project, log)
         raise
@@ -619,6 +621,11 @@ def attach_to_reader(vm: str, snapshot: str, zone: str, project: str, device: st
         _drop_disk(disk, zone, project, log)
         raise
     return disk
+
+
+def _attach(vm: str, disk: str, device: str, zone: str, project: str) -> None:
+    gcloud("compute", "instances", "attach-disk", vm, "--zone", zone, "--disk", disk, "--mode", "ro",
+           "--device-name", device, project=project, json_out=False)
 
 
 def _detach(vm: str, disk: str, zone: str, project: str) -> None:

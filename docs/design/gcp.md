@@ -113,6 +113,15 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   Debian 12's own cloud image (2026-12-26; systemd 252, OpenSSL 3.0.22, Python 3.11.2, with a stand-in for Google's
   metadata server): the service gets the key as a user of its own, no other user reads it, and the certificate is the
   same after a restart. Not yet run on Google's own VM.
+- **The evidence is attached after the start (2026-12-26).** The first run of the above on Google's own VM published no
+  certificate in 5 minutes: `gcp open` stopped, and deleted the VM and the disk. The evidence was made from the same Debian 12
+  image as the reader. Two disks with the same partition IDs in a local virtual machine (Debian 12's own cloud image, UEFI, virtio-scsi):
+  it started from the read-only evidence both times, whichever disk came first, and not one service of ours ran. The VM's console on
+  Google was not kept, so that this was the reason there too is likely and not shown. Now the VM starts with its own disk alone, and the
+  disk made from the snapshot is attached when the certificate is here. In the same local machine, with the evidence attached
+  after the start: the root stayed the VM's own, nothing of the evidence was mounted, it was read-only, and its first MiB was the same as read outside.
+  The key and the certificate are in `/run/cdexp-own` now, so they are not the same after a restart, and the VM is made with
+  `--no-restart-on-failure`. This order has not run on Google yet.
 - In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
   multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
   and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.

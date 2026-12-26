@@ -7,6 +7,10 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Security:** `gcp open` attaches the evidence only once its reader VM has started from its own disk and published its certificate. Evidence
+  made from the same public image as the reader has the same partition IDs, and the VM could start the evidence's system in place of its own.
+  The reader's private key is now in the VM's memory only, and Google does not restart the VM: one that starts again cannot pass for the
+  reader. Close it and open it again.
 - **Added:** `srum --clock-corrected` (API `clock_corrected`, feature `srum-clock-corrected`; in the GUI too): beside each time that Windows wrote on a
   wrong clock, the corrected time or an estimate, and why, as `tasks` and the other analyses do.
 - **Fixed, can affect results:** the manifest of a carve started in the GUI (or through the MCP server) names only the

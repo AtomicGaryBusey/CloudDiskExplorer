@@ -660,9 +660,10 @@ snapshots Cloud Disk Explorer made; `aws close --delete-snapshot` checks it and 
 `gcp.py` runs `gcloud`. Opening, closing and cleaning up readers hold `gcp.readers_held`, a lock per project on
 a file in `$CDEXP_CONFIG/gcp/`, from choosing the reader until `gcp.json` is saved. `cli.gcp_open` finds the snapshot (snapshotting a disk only with `--snapshot`),
 then either attaches a disk made from it, read-only, to a reader VM this machine already runs in the
-zone (`attach_to_reader`, device `evidence-N`) or creates one in a single call (`start_reader`: e2-small,
-Debian 12, no external IP, no service account, shielded VM, the disk attached read-only as `evidence`,
-`--max-run-duration` with the DELETE action, optionally Spot). The startup script fetches
+zone (`attach_to_reader`, device `evidence-N`) or creates one (`start_reader`: e2-small,
+Debian 12, no external IP, no service account, shielded VM, `--max-run-duration` with the DELETE action, optionally Spot),
+and attaches the disk read-only as `evidence` once the VM has published its certificate: evidence with the same partition IDs
+as the VM's own disk would otherwise be started in its place. The startup script fetches
 `gcp_reader.py`, the token and its client's certificate from instance metadata, makes the VM's own key and certificate (`gcp.MAKE_KEY`), publishes the certificate as a guest attribute, and runs the server as a systemd `DynamicUser` in
 the `disk` group with `ProtectSystem=strict` and `NoNewPrivileges`. The firewall rule
 `cdexp-allow-iap-to-reader` admits only IAP's range (35.235.240.0/20) to port 8443 on VMs tagged
