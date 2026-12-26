@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** the manifest of a carve started in the GUI (or through the MCP server) names only the
+  carved disk's own source where that has no strong version marker. It named every such source open in the program. The
+  files, hashes and offsets in it were right.
 - **Fixed:** the GUI's **Most to download from remote disks** starts empty for each comparison: it kept the amount given for the one before.
 - **Fixed, can affect results:** `unified-log --after` and `--before` say how many events have no time, as no timesync record of their boot was
   read: they were left out with no word, though they may be in the window (`without_time` in the summary).

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import carve, case, casereport, cli, files, outdir
+from cdexp import blob, carve, case, casereport, cli, files, outdir
 from test_export_identity import disk  # noqa: F401 (fixture)
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 from test_not_whole import _ended
@@ -104,6 +104,23 @@ def test_a_folder_put_at_the_path_as_the_export_ends_is_not_recorded(server, env
     moved.rename(out)
     checked, = casereport.draft(env / "case")["exports"]
     assert checked["complete"] and checked["copies_matching"] == checked["copies_checked"] == 2
+
+
+@pytest.mark.parametrize("of", ["disk", "volume"])
+def test_a_carves_manifest_names_only_its_own_disks_sources(server, env, disk, photorec, monkeypatch, of):  # noqa: F811
+    """A carve's rows named every source without a strong version marker that the GUI had open, though its files came from
+    one disk. The carved disk's own is still named, and only that."""
+    monkeypatch.setitem(blob.NOT_PINNED, "https://elsewhere.example/other.vhd", {(blob.UNVERSIONED, True)})
+    route = "/api/disks/t/analysis/carve" if of == "disk" else vol_url("t", disk[0], "analysis/carve")
+    for name, own in (("none", []), ("own", ["https://own.example/this.vhd: unversioned"])):
+        monkeypatch.setattr(blob, "disk_lines", lambda found, own=own: own)
+        out = env / name
+        out.mkdir()
+        done = server.wait_job(server.json("POST", route, {"out": str(out), "types": "jpg,png"}, expect=202)["job"]["id"])
+        assert done["status"] == "done", done
+        text = (out / "cdexp-manifest.csv").read_text(encoding="utf-8")
+        assert "elsewhere.example" not in text and text.count("source https://own.example/this.vhd") == 2 * len(own)
+    assert any("elsewhere.example" in line for line in blob.not_pinned_lines())     # the process does have it
 
 
 def test_a_carve_into_a_held_folder_names_its_files_below_it(server, env, disk, photorec):  # noqa: F811

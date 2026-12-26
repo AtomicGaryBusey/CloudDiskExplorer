@@ -599,8 +599,8 @@ def test_a_manifest_row_that_cannot_be_written_leaves_no_file_without_it(env, ca
     image.write_bytes(bytes(data))
     real, calls = files.open_manifest, []
 
-    def open_manifest(path, anchor=None):
-        handle, write_row = real(path, anchor=anchor)
+    def open_manifest(path, **kwargs):
+        handle, write_row = real(path, **kwargs)
 
         def failing(row, **kwargs):
             calls.append(row)

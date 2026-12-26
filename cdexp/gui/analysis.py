@@ -158,11 +158,14 @@ def _ext_deleted_uids(uid):
         raise ApiError(400, "uid must be a uid or a list of them (0 to 4294967295)", "bad_request")
     return uids or None
 
-def _carve(session, opts, log, job=None):
+def _carve(session, opts, log, disk_state, job=None):
     """carve.run with the folder the request named; PhotoRec's own failures as a 400 (not installed, refused), a
     held folder that changed as export's 409 output_changed."""
     from .. import carve
+    from .state import _not_pinned
 
+    # each row names the sources of the carved disk only, as an export's do: this process may have other disks open
+    opts.sources = lambda: _not_pinned(disk_state.source, disk_state.disk)
     opts.stop = job.cancel_requested if job is not None else None    # PhotoRec polled, and stopped on a cancel
     opts.rows_written = 0
     try:
@@ -1080,7 +1083,7 @@ class Analyses:
                 whole = types.SimpleNamespace(disk=DiskView(disk_state.disk), source=disk_state.source, volume=None)
                 opts.anchor = app._output_anchor(Path(opts.out), body)     # output_identity, as export's
                 return self._run_holding(opts, f"Carve {name}", "carve", name, None,
-                                         lambda job, log: _carve(whole, opts, log, job))
+                                         lambda job, log: _carve(whole, opts, log, disk_state, job))
             if kind == "check-image":
                 if opts.sample is not None:
                     opts.progress = imagesample.progress_path(cli.CACHE, disk_state.source)
@@ -1141,7 +1144,7 @@ class Analyses:
             job.sessions = [session]
             if kind == "carve":
                 opts.volume = label
-                return _carve(session, opts, log, job)
+                return _carve(session, opts, log, state.disk_state, job)
             if kind == "check-volume":
                 return ops.run_check_volume(session, opts, log)
             if kind == "check-times":
