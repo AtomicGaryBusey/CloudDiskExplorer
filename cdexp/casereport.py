@@ -82,7 +82,7 @@ class _Manifest:
             self.above = Path(os.path.abspath(path.parent))
             try:
                 known = outdir.identity_of(where)
-                self.folder = outdir.OutputDir(where, (int(known["device"]), int(known["inode"])))
+                self.folder = outdir.OutputDir(where, (int(known["device"]), int(known["inode"])), write=False)
                 self.fh = self.folder.open_read([real.name])
             except outdir.Unsupported:          # FAT on Windows: no folder can be held, and the open file still is one file
                 self.fh = open(real, "rb")
@@ -370,7 +370,7 @@ def _check_row(row: dict, held: _Manifest, out: dict) -> None:
             "copy": state, "not_whole": partial or None, "not_known_whole": not_known or None})
 
 
-_STATES = {"matches": "matches its manifest row", "differs": "DIFFERS from its manifest row", "missing": "not found (a link is not followed)"}
+_STATES = {"matches": "matches its manifest row", "differs": "DIFFERS from its manifest row", "missing": "not found (a link in the export's folder is not followed)"}
 
 
 def _copy_now(row: dict) -> str:

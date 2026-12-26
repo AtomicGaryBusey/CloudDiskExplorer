@@ -306,6 +306,62 @@ def test_a_copy_is_read_below_the_held_folder_and_never_through_a_link(tmp_path)
     assert (checked["copies_missing"], checked["copies_matching"]) == (1, 0)
 
 
+@pytest.fixture
+def read_only():
+    """Makes a folder one this account may read and not write in, until the test ends."""
+    undo = []
+
+    def made(folder):
+        if sys.platform == "win32":
+            import os
+            import subprocess
+
+            def icacls(*args):
+                subprocess.run(["icacls", str(folder), *args], check=True, capture_output=True)
+
+            who = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
+            undo.append(lambda: icacls("/reset"))
+            icacls("/inheritance:r", "/grant:r", f"{who}:(OI)(CI)RX")
+            with pytest.raises(PermissionError):
+                (folder / "new").write_bytes(b"")
+        else:
+            undo.append(lambda: folder.chmod(0o700))
+            folder.chmod(0o500)
+    yield made
+    for does in undo:
+        does()
+
+
+def test_an_export_made_read_only_is_checked_all_the_same(tmp_path, monkeypatch, read_only):
+    """RTX, Windows ARM64, 2026-12-25: the folder was opened with the right to add files to it, so the manifest of an
+    export this account may only read was "not found or not readable now"."""
+    record, path, _ = _recorded(tmp_path / "out")
+    below = path.parent / "below"
+    below.mkdir()
+    (path.parent / "copy.bin").rename(below / "copy.bin")
+    path.write_bytes(path.read_bytes().replace(b",copy.bin,", b",out/below/copy.bin,"))
+    record = case.manifest_summary(path, 1)
+    asked = []
+    for name in ("open_root", "open_dir_at"):
+        module = outdir._Posix if sys.platform != "win32" else __import__("cdexp.winat", fromlist=["winat"])
+        real = getattr(module, name)
+
+        def opened(*args, _real=real, **kwargs):
+            asked.append((*args, *kwargs.values())[-1])
+            return _real(*args, **kwargs)
+        monkeypatch.setattr(module, name, opened)
+    read_only(path.parent)
+    assert casereport._check_export(record, tmp_path)["copies_matching"] == 1
+    assert len(asked) >= 2 and not any(asked)           # the folder, and the one in it: neither to be written in
+
+
+def test_a_folder_that_is_read_is_opened_without_the_right_to_add_to_it():
+    winat = pytest.importorskip("cdexp.winat")
+    adds = winat.FILE_ADD_FILE | winat.FILE_ADD_SUBDIRECTORY
+    assert not winat.DIR_READ & adds and winat.DIR_ACCESS == winat.DIR_READ | adds
+    assert winat.DIR_READ & winat.FILE_LIST_DIRECTORY   # without it Windows lets the held folder be renamed
+
+
 def test_rows_put_in_before_a_recorded_export_are_said(server, env, disk):  # noqa: F811
     label, rows = disk
     out = env / "out"

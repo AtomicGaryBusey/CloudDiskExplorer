@@ -228,11 +228,11 @@ def test_identity_of_on_windows_asks_as_the_export_does_and_refuses_fat_alike(mo
 
     closed = []
 
-    def refused(*_):
+    def refused(*_, **__):
         error = OSError("The parameter is incorrect")
         error.winerror = 87
         raise error
-    fake = types.SimpleNamespace(open_root=lambda path: "handle", identity=lambda folder: (0xABCD, 1 << 70),
+    fake = types.SimpleNamespace(open_root=lambda path, write=True: "handle", identity=lambda folder: (0xABCD, 1 << 70),
                                  close_dir=closed.append)
     monkeypatch.setitem(sys.modules, "cdexp.winat", fake)
     import cdexp

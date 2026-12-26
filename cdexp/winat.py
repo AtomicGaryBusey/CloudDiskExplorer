@@ -56,8 +56,10 @@ OBJ_CASE_INSENSITIVE = 0x40
 FILE_ATTRIBUTE_TAG_INFO = 9  # FILE_INFO_BY_HANDLE_CLASS FileAttributeTagInfo
 INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
 
-DIR_ACCESS = (FILE_LIST_DIRECTORY | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES
-              | SYNCHRONIZE)
+# A folder that is only read from: no right to add to it is asked for, as an export made read-only gives none. Listing stays
+# asked for: Windows keeps a folder from being renamed only for an open that asks to read, write or delete.
+DIR_READ = FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE
+DIR_ACCESS = DIR_READ | FILE_ADD_FILE | FILE_ADD_SUBDIRECTORY
 SHARE = FILE_SHARE_READ | FILE_SHARE_WRITE  # never FILE_SHARE_DELETE: a held folder or file is not renamed or deleted
 OPTIONS = FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT
 
@@ -260,12 +262,12 @@ def _nt_create(parent: Dir, name: str, access: int, disposition: int, options: i
     return handle.value
 
 
-def open_root(path: str | os.PathLike[str]) -> Dir:
+def open_root(path: str | os.PathLike[str], write: bool = True) -> Dir:
     """The export root (a folder a person configured), opened by its path, never through a link at its last part. A
     long path in its extended form, as every other open (the engineering review's D-311: past MAX_PATH it failed)."""
     from .winpath import io_path
 
-    handle = _k32.CreateFileW(os.fspath(io_path(path)), DIR_ACCESS, SHARE, None, OPEN_EXISTING,
+    handle = _k32.CreateFileW(os.fspath(io_path(path)), DIR_ACCESS if write else DIR_READ, SHARE, None, OPEN_EXISTING,
                               FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, None)
     if handle in (None, INVALID_HANDLE_VALUE):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -280,9 +282,9 @@ def make_dir_at(parent: Dir, name: str) -> None:
     _k32.CloseHandle(handle)
 
 
-def open_dir_at(parent: Dir, name: str) -> Dir:
+def open_dir_at(parent: Dir, name: str, write: bool = True) -> Dir:
     """The folder `name` in `parent`, held; a junction, a link or a file there is refused."""
-    handle = _nt_create(parent, name, DIR_ACCESS, FILE_OPEN, FILE_DIRECTORY_FILE | OPTIONS)
+    handle = _nt_create(parent, name, DIR_ACCESS if write else DIR_READ, FILE_OPEN, FILE_DIRECTORY_FILE | OPTIONS)
     _no_link(handle, name, folder=True)
     return Dir(handle)
 

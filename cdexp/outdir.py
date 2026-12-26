@@ -51,7 +51,7 @@ def identity_of(path, windows: bool | None = None) -> dict:
     from . import winat
 
     try:
-        folder = winat.open_root(os.fspath(path))
+        folder = winat.open_root(os.fspath(path), write=False)
     except OSError as exc:
         if _no_identity(exc):
             raise Unsupported(NO_IDENTITY.format(path=os.fspath(path))) from None
@@ -107,9 +107,12 @@ class OutputDir:
     The root's handle is held for the folder's life; below it at most MAX_OPEN_FOLDERS, the least recently used closed:
     every folder held until close() let an export of more folders than the open-file limit (macOS's default 256)
     fail with EMFILE (the engineering review's D-311). One closed is opened again the same way, each step relative to
-    the folder above and never through a link, from the held root: nothing written can leave it."""
+    the folder above and never through a link, from the held root: nothing written can leave it.
 
-    def __init__(self, path, identity: tuple[int, int]):
+    `write` False: a folder that is only read from. No right to add to it is asked for, so one made read-only opens too."""
+
+    def __init__(self, path, identity: tuple[int, int], write: bool = True):
+        self.write = write
         self.path = os.fspath(path)
         self.identity = tuple(identity)
         self.folders = self.files = 0
@@ -123,7 +126,7 @@ class OutputDir:
         else:
             self._os = _Posix
         try:
-            root = self._os.open_root(self.path)
+            root = self._os.open_root(self.path, write)
         except FileNotFoundError:
             raise Changed(f"the output folder is not there: {self.path} (no part of its path is created)") from None
         except (NotADirectoryError, Changed) as exc:
@@ -161,7 +164,7 @@ class OutputDir:
         try:
             if make and self._os.mkdir_at(above, parts[-1]):
                 self.folders += 1
-            held = self._os.open_dir_at(above, parts[-1])
+            held = self._os.open_dir_at(above, parts[-1], self.write)
         except (NotADirectoryError, Changed) as exc:
             raise Changed(f"{'/'.join(parts)} under the output folder is a link or not a folder ({exc})") from None
         except OSError as exc:
@@ -299,7 +302,7 @@ class _Posix:
             raise Unsupported("this platform cannot open files relative to an open folder without following links")
 
     @classmethod
-    def open_root(cls, path: str) -> int:
+    def open_root(cls, path: str, write: bool = True) -> int:
         cls._needs()
         try:
             return os.open(path, cls.DIR)
@@ -322,7 +325,7 @@ class _Posix:
             return False
 
     @classmethod
-    def open_dir_at(cls, fd: int, name: str) -> int:
+    def open_dir_at(cls, fd: int, name: str, write: bool = True) -> int:
         try:
             return os.open(name, cls.DIR, dir_fd=fd)
         except OSError as exc:
