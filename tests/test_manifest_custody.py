@@ -347,7 +347,9 @@ def read_only():
 
             who = f"{os.environ['USERDOMAIN']}\\{os.environ['USERNAME']}"
             undo.append(lambda: icacls("/reset"))
-            icacls("/inheritance:r", "/grant:r", f"{who}:(OI)(CI)RX")
+            # OWNER RIGHTS, SYSTEM and Administrators: on Windows 11 build 26200 a new folder has their entries as its own,
+            # not as inherited ones, so /inheritance:r left the owner every right (ASUS, 2026-12-26)
+            icacls("/inheritance:r", "/remove:g", "*S-1-3-4", "*S-1-5-18", "*S-1-5-32-544", "/grant:r", f"{who}:(OI)(CI)RX")
             with pytest.raises(PermissionError):
                 (folder / "new").write_bytes(b"")
         else:
