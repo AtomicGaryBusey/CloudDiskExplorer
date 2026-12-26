@@ -50,7 +50,7 @@ def _with_zeros(contents: str, zeros, clusters: int | None = None) -> str:
     return f"{contents}; {blank}" if blank else contents
 
 
-MAX_BOOTS_SAID = 8          # boot sectors a note names; the summary has more
+MAX_BOOTS_SAID, MAX_BOOTS_LISTED = 8, 64     # boot sectors that place some, named in a note and in the summary: the rows name each
 MAX_OUTSIDE = 2 << 30       # bytes outside the partitions that fat-orphans reads for an earlier format's boot sector
 
 
@@ -140,10 +140,9 @@ def run_fat_orphans(session, opts, log) -> Result:
         if stats.get("unplaced"):
             earlier["found"], earlier["why_not"] = _earlier_fats(
                 session, [(fatdeleted.cluster_offset(fs, c), named) for c, named, _ in stats["unplaced"]], log)
-        fitting = earlier["found"]["fitting"] if earlier.get("found") else []
-        if earlier.get("found") and earlier["found"]["fitting_more"]:
-            no_read += (f" ({earlier['found']['fitting_more']} more boot sectors that place some of these directories were found than "
-                        f"are kept: one of them may place this one)")
+        fitting: dict = {}          # cluster size -> {the disk byte where the data area starts: the boot sector}
+        for f in earlier["found"]["fitting"] if earlier.get("found") else ():
+            fitting.setdefault(f["layout"]["cluster_size"], {})[f["offset"] + f["layout"]["data"]] = f
         for cluster, named, parent in stats.get("unplaced") or ():
             start = fatdeleted.cluster_offset(fs, cluster)
             here = f"/(unplaced directory at byte {start}: name lost)"
@@ -152,9 +151,10 @@ def run_fat_orphans(session, opts, log) -> Result:
                                                           "long_name_status": "none", "first_char_status": "kept"},
                                      start, False)
             entries = fatdeleted.unplaced_entries(fs, cluster)
-            fit = [f for f in fitting if fatdeleted.fits(f, session.volume.offset + start, named)]
-            others = f" (and {len(fit) - 3} more: summary.unplaced_boot_sectors)" if len(fit) > 3 else ""
-            fit = fit[:3]
+            on_disk = session.volume.offset + start         # (looked up: one for each size a cluster can have)
+            fit = [f for size, by_start in fitting.items() if (f := by_start.get(on_disk - (named - 2) * size)) is not None
+                   and fatdeleted.fits(f, on_disk, named)]
+            others = "".join(f" (or volume {v}, whose boot sector gives the same place)" for f in fit for v in f["alike"])
             there = "; ".join(f"it is cluster {named} of the {f['fs']} file system whose boot sector is at byte {f['offset']} of the "
                               f"disk: open volume {f['volume']} for its files" for f in fit) + others
             why_not = (f"not read by this volume's geometry: it fits the earlier file system at volume "
@@ -165,8 +165,7 @@ def run_fat_orphans(session, opts, log) -> Result:
                    "contents": f"does not fit this volume's geometry: its \".\" entry names cluster {named}, and it lies at "
                                f"this volume's cluster {cluster}; {len(entries)} entr"
                                f"{'y' if len(entries) == 1 else 'ies'} listed from it, none of whose contents "
-                               + (f"are read here; {there}" if fit else "can be placed" if not (earlier.get("found") or {}).get("fitting_more")
-                                  else "is placed: more boot sectors that place some of these directories were found than are kept"),
+                               + (f"are read here; {there}" if fit else "can be placed"),
                    "name_from": "unrecoverable: no parent of it can be told; times from its own \".\" entry",
                    "created": cli._time_local(_time(dot, "ctime")), "modified": cli._time_local(_time(dot, "mtime")),
                    "accessed": cli._time_local(_time(dot, "atime")), "entry_offset": start}
@@ -339,11 +338,12 @@ def run_fat_orphans(session, opts, log) -> Result:
                   "a directory's cluster copied elsewhere. Only each cluster's start was looked at, so one that begins inside "
                   "a cluster of this volume is not found")
             tried, why_not = earlier.get("found"), earlier.get("why_not")
-            boots = [*tried["fitting"], *tried["others"]] if tried else []
-            uncounted = (tried["fitting_more"], tried["others"].dropped) if tried else (0, 0)
+            boots = [*tried["fitting"][:MAX_BOOTS_LISTED], *tried["others"]] if tried else []
+            uncounted = (max(0, len(tried["fitting"]) - MAX_BOOTS_LISTED), tried["others"].dropped) if tried else (0, 0)
             result.summary["unplaced_boot_sectors"] = None if tried is None else [
                 {"offset": f["offset"], "fs": f["fs"], "volume": f["volume"], "cluster_size": f["layout"]["cluster_size"],
-                 "data_start": f["offset"] + f["layout"]["data"] - session.volume.offset, "directories": f["directories"]}
+                 "data_start": f["offset"] + f["layout"]["data"] - session.volume.offset, "directories": f["directories"],
+                 "alike": [*f["alike"]] if "alike" in f else [], "alike_more": f["alike"].dropped if "alike" in f else 0}
                 for f in boots]
             result.summary["unplaced_boot_sectors_more"] = None if tried is None else {"fitting": uncounted[0], "others": uncounted[1]}
             said = [f"the {f['fs']} one at byte {f['offset']} of the disk places {f['directories'] or 'none'} of the {listed} listed"
@@ -352,7 +352,7 @@ def run_fat_orphans(session, opts, log) -> Result:
             if len(boots) > MAX_BOOTS_SAID:
                 said.append(f"{len(boots) - MAX_BOOTS_SAID} more are in summary.unplaced_boot_sectors")
             said += [f"{n} more boot sector(s) that {what} are counted, not named" for n, what in zip(
-                uncounted, ("place some", "place none (each tried)")) if n]
+                uncounted, ("place some (the rows name them)", "place none (each tried)")) if n]
             if tried and tried["unread"]:
                 said.append(f"{tried['unread']} bytes there could not be read, so one can have been missed")
             result.notes.append("earlier file systems' boot sectors (outside the partitions): " + (

@@ -33,7 +33,6 @@ is listed with its offset and size, and all of them can be exported, not only th
 from __future__ import annotations
 
 import bisect
-import heapq
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -252,18 +251,20 @@ def _read(disk, start: int, end: int) -> bytes:
     return disk.read(end - start)
 
 
-MAX_FITTING, MAX_TRIED = 64, 32     # boot sectors that earlier_fats names: those that place a directory, and the others
+MAX_TRIED, MAX_ALIKE = 32, 8        # boot sectors earlier_fats names that place no directory, and for one place, others like it
 
 
 def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
     """The boot sectors of FAT file systems outside the partitions, each tried on `places` as it is found: (the disk byte a
-    directory lies at, the cluster its "." names). `fitting` and `others`: those that place some of them and those that place
-    none, as `survey` names file systems, with `directories`; `unread`: bytes that could not be read; `too_much`: the bytes
-    to read, where they are more than `most` (nothing is then read). One pass, with a set of look-ups for each boot sector:
-    however many there are, of whatever kind, they neither slow it nor hide one that fits (the commit security review of
-    42e72ada). Two copies are one only where all that is read of them is the same: a changed one does not hide the other."""
-    found = {"fitting": [], "fitting_more": 0, "others": bounded.Capped(MAX_TRIED), "unread": 0, "too_much": None}
-    best: list = []         # a heap of those that place some: the ones that place the most are kept, whatever their order
+    directory lies at, the cluster its "." names). `fitting`: those that place some of them, as `survey` names file systems,
+    with `directories` (how many), one for each cluster size and place of the data area: the one that places the most, with
+    `alike` for the volumes of others there. Each directory a boot sector places is placed by one of these, whatever else
+    was put there: there are at most as many as the directories have places, times the sizes a cluster can have. `others`: those
+    that place none; `unread`: bytes that could not be read; `too_much`: the bytes to read, where they are more than `most`
+    (nothing is then read). One pass, with a set of look-ups for each boot sector (the commit security reviews of 42e72ada,
+    67e41593 and ec90a8b3)."""
+    found = {"fitting": [], "others": bounded.Capped(MAX_TRIED), "unread": 0, "too_much": None}
+    best: dict = {}         # (cluster size, where the data area starts) -> the one kept
     partitions = _partitions(disk)
     outside, (allocated, _) = _outside(disk.size, partitions), _allocation(disk)
     ranges = outside if allocated is None else _written(disk, outside, allocated)
@@ -271,7 +272,7 @@ def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
     if size > most:
         found["too_much"] = size
         return found
-    listed, place, order = {start for start, _, _ in partitions}, Boots(partitions)._main, 0
+    listed, place = {start for start, _, _ in partitions}, Boots(partitions)._main
     starts: dict = {}       # cluster size -> {where a data area would start: the clusters named there, in order}
     kept = set()
     for start, end in ranges:
@@ -305,13 +306,16 @@ def earlier_fats(disk, places: list[tuple[int, int]], most: int) -> dict:
                     if found["others"].add(named):
                         kept.add(key)
                     continue
-                order += 1
-                kept.add(key)
-                heapq.heappush(best, (directories, -order, key, named))
-                if len(best) > MAX_FITTING:
-                    kept.discard(heapq.heappop(best)[2])
-                    found["fitting_more"] += 1
-    found["fitting"] = [named for _, _, _, named in sorted(best, key=lambda b: (-b[0], -b[1]))]
+                held = best.get((cluster, first))
+                if held is not None and held["directories"] >= directories:
+                    if held["volume"] != named["volume"] and named["volume"] not in held["alike"].items:
+                        held["alike"].add(named["volume"])
+                    continue
+                named["alike"] = held["alike"] if held is not None else bounded.Capped(MAX_ALIKE)
+                if held is not None and held["volume"] != named["volume"]:
+                    named["alike"].add(held["volume"])
+                best[cluster, first] = named
+    found["fitting"] = sorted(best.values(), key=lambda f: (-f["directories"], f["offset"]))
     return found
 
 

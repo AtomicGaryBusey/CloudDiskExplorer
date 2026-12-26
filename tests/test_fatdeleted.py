@@ -882,8 +882,8 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
     assert [(t["offset"], t["directories"]) for t in tried] == [(boot_at, 2), (2 * 512, 0), (3 * 512, 0)]
     assert "3 more boot sector(s) that place none (each tried) are counted, not named" in notes
     assert "the FAT16 one at byte 1024 of the disk places none of the 3 listed (tried, and does not fit)" in notes
-    # a copy with one field changed does not stand for the whole one, and of more that fit than are kept, those that place the
-    # most are (the commit security review of 67e41593)
+    # a copy with one field changed does not stand for the whole one, whichever comes first, and none that places a directory
+    # is left out for others that place more (the commit security reviews of 67e41593 and ec90a8b3)
     places = [(at, (at - data) // 1024 + 2) for at in fitting]
     short = bytearray(boot)                                     # as many clusters as reach the first directory only
     struct.pack_into("<I", short, 32, layout["data"] // 512 + 2 * (places[0][1] - 1))
@@ -894,11 +894,18 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
         patched.setattr(diskcheck, "_partitions", lambda _: [(boot_at + 1024, size, "0")])
         patched.setattr(diskcheck, "_read", lambda _, start, end: bytes(held[start:end]))
         patched.setattr(diskcheck.Boots, "_main", lambda *_: boot_at)               # both say they are of the one file system
-        got = diskcheck.earlier_fats(disk, places, 1 << 30)
-        assert [f["directories"] for f in got["fitting"]] == [2, 1] and got["fitting_more"] == 0
-        patched.setattr(diskcheck, "MAX_FITTING", 1)
-        got = diskcheck.earlier_fats(disk, places, 1 << 30)
-        assert [f["directories"] for f in got["fitting"]] == [2] and got["fitting_more"] == 1
+        for first, second in ((short, boot), (boot, short)):
+            held[boot_at:boot_at + 512], held[boot_at + 512:boot_at + 1024] = first, second
+            (got,) = diskcheck.earlier_fats(disk, places, 1 << 30)["fitting"]
+            assert got["directories"] == 2 and got["size"] == (size - 512 - boot_at) // 512 * 512
+            assert [*got["alike"]] == [f"at:{boot_at}:{(layout['data'] // 512 + 2 * (places[0][1] - 1)) * 512}"]
+        # a third directory, which only a boot sector with another data area places
+        moved = bytearray(boot)
+        struct.pack_into("<H", moved, 14, 3)                                        # its data area 1024 bytes on
+        held[boot_at + 512:boot_at + 1024] = moved
+        lone = (data + 1024 + 50 * 1024, 52)
+        got = diskcheck.earlier_fats(disk, [*places, lone], 1 << 30)["fitting"]
+        assert [f["directories"] for f in got] == [2, 1] and fatdeleted.fits(got[1], *lone)
     # what was not looked for is not said to be absent, and what could not be read there is said
     monkeypatch.setattr(recovery, "MAX_OUTSIDE", 0)
     rows, tried, notes = run()
