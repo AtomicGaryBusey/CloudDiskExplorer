@@ -42,7 +42,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import account, crterror, proclock, seeking, sparse, unread, winpath
+from . import account, crterror, paced, proclock, seeking, sparse, unread, winpath
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -76,10 +76,6 @@ PATIENT_WAITS = (15, 30, 60, 120)
 # One request's timeouts, in seconds: to connect, and between bytes of the answer. A source that takes the connection
 # and never answers costs this much an attempt (a test shortens it: tests/test_outage_real.py).
 TIMEOUT = (10, 30)
-# An answer's body is read while it arrives, no further than the bytes that were asked for, and with a floor to its pace: a
-# server that sends a byte now and then held a read for as long as it liked, since TIMEOUT is only between bytes. The floor
-# is far below any line a disk can be examined over (2 KiB a second for each request).
-SLOW_WINDOW, SLOW_BYTES = 30.0, 64 << 10
 MAX_LIST = 16 << 20         # an answer of page ranges (Azure gives at most 10,000 in one: under 1 MiB)
 MAX_ERROR = 64 << 10        # an error's body, read only so that its connection can be used again
 # A raw download (the GUI's /raw route) is patient too, but within this many seconds from its read's first attempt:
@@ -246,7 +242,7 @@ def tls_context():
         return _TLS
 
 
-class _SharedTLS(requests.adapters.HTTPAdapter):
+class _SharedTLS(paced.Adapter):
     def cert_verify(self, conn, url, verify, cert):
         """requests names its CA bundle on every connection, and urllib3 then loads the file into the context each
         time: with verification as the default, the shared context already holds that bundle. A bundle named by
@@ -271,6 +267,7 @@ def http_session() -> requests.Session:
     session = requests.Session()
     session.headers["User-Agent"] = user_agent()
     session.mount("https://", _SharedTLS())
+    session.mount("http://", paced.Adapter())
     return session
 
 
@@ -279,16 +276,28 @@ class Oversized(requests.exceptions.InvalidSchema):
     again."""
 
 
+def _drop_body(response, *args, **kwargs) -> None:
+    """A redirect's body is nobody's, and requests reads all of it, unpacked, before it goes where that points."""
+    if response.is_redirect:
+        response.close()
+        response._content, response._content_consumed = b"", True
+
+
 def ask(session, method: str, url: str, most: int, wanted=(200,), until: float | None = None, **options) -> requests.Response:
     """The answer to one request, its body (`content`) read here: at most `most` bytes of one whose status is in `wanted`, as
     they are stored (nothing is unpacked: a small answer could become any size, and a blob's own Content-Encoding is a
     property of it, not of the transfer). requests reads a whole body before its status or length can be looked at, so a
     server decided how much memory a read of 1 MiB took (the Daybreak review, 2026-12-25). A longer one is Oversized; one
-    that comes slower than SLOW_BYTES in SLOW_WINDOW, or is not whole by `until` (time.monotonic()), is a Timeout."""
+    that comes too slowly (paced.py), or is not whole by `until` (time.monotonic()), is a Timeout."""
+    with paced.limits(most, until):
+        return _ask(session, method, url, most, wanted, options)
+
+
+def _ask(session, method, url, most, wanted, options) -> requests.Response:
     import urllib3
 
     headers = {**(options.pop("headers", None) or {}), "Accept-Encoding": "identity"}
-    response = session.request(method, url, headers=headers, stream=True, **options)
+    response = session.request(method, url, headers=headers, stream=True, hooks={"response": _drop_body}, **options)
     try:
         length = response.headers.get("Content-Length", "")
         length = int(length) if length.isascii() and length.isdigit() else None
@@ -300,21 +309,13 @@ def ask(session, method: str, url: str, most: int, wanted=(200,), until: float |
                 most = MAX_ERROR
             elif length is not None and length > most:
                 raise Oversized(f"it answered with {length} bytes where at most {most} were asked for")
-            window, had = time.monotonic(), 0
             try:
                 while part := response.raw.read1(min(1 << 20, most + 1 - len(body)), decode_content=False):
                     body += part
                     if len(body) > most:
                         raise Oversized(f"it sent more than the {most} bytes that were asked for")
-                    now = time.monotonic()
-                    if until is not None and now > until:
-                        raise requests.exceptions.ReadTimeout("the answer was not whole in the time there was for it")
-                    if now - window > SLOW_WINDOW:
-                        if len(body) - had < SLOW_BYTES:
-                            raise requests.exceptions.ReadTimeout("the answer came too slowly")
-                        window, had = now, len(body)
             except urllib3.exceptions.ReadTimeoutError as exc:
-                raise requests.exceptions.ConnectionError(exc) from None
+                raise requests.exceptions.ReadTimeout(exc) from None
             except urllib3.exceptions.SSLError as exc:
                 raise requests.exceptions.SSLError(exc) from None
             except urllib3.exceptions.HTTPError as exc:

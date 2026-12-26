@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import requests
-from requests.adapters import HTTPAdapter
+
+from . import paced
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,7 @@ def context(certificate: str) -> ssl.SSLContext:
     return made
 
 
-class _Pinned(HTTPAdapter):
+class _Pinned(paced.Adapter):
     def __init__(self, tls: ssl.SSLContext, name: str):
         self._tls, self._name = tls, name
         super().__init__()

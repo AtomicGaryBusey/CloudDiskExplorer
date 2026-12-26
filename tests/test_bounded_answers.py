@@ -11,13 +11,13 @@ import tracemalloc
 import pytest
 import requests
 
-from cdexp import blob, preserve
+from cdexp import blob, paced, preserve
 
 DATA = bytes(range(256)) * 4096         # 1 MiB
 
 
 class Server(socketserver.ThreadingTCPServer):
-    """Answers each request with what `answer(method, first, last, headers)` gives: (status, headers, an iterable of bytes)."""
+    """Answers each request with what `answer(method, first, last, headers)` gives: (status, headers, an iterable of bytes); a status of 0: those bytes are the whole answer."""
 
     daemon_threads = allow_reuse_address = True
 
@@ -42,7 +42,7 @@ class Handler(socketserver.StreamRequestHandler):
                 first, last = map(int, asked.groups()) if asked else (0, len(DATA) - 1)
                 self.server.asked.append((method, first, last, headers))
                 status, given, body = self.server.answer(method, first, last, headers)
-                self.wfile.write(f"HTTP/1.1 {status} X\r\n".encode()
+                self.wfile.write(b"" if not status else f"HTTP/1.1 {status} X\r\n".encode()
                                  + b"".join(f"{k}: {v}\r\n".encode() for k, v in given.items()) + b"\r\n")
                 for part in body if method != "HEAD" else ():
                     self.wfile.write(part)
@@ -107,7 +107,8 @@ def test_no_more_is_read_than_was_asked_for(serve, how):
     server = serve(answer)
     disk = opened(server)
     tracemalloc.start()
-    with pytest.raises(blob.RemoteError, match="asked for") as caught:
+    said = f"answered with {1 << 40} bytes where at most" if how == "said" else "sent more than the 65536 bytes that were asked for"
+    with pytest.raises(blob.RemoteError, match=said) as caught:
         disk.pread(4096, 0)
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
@@ -167,26 +168,70 @@ def test_a_blobs_own_content_encoding_is_not_undone(serve):
     disk.close()
 
 
+def _drip(first: bytes, more: bytes, times: int):
+    yield first
+    for _ in range(times):
+        time.sleep(0.05)
+        yield more
+
+
+DRIPS = {
+    "body": lambda: _drip(b"HTTP/1.1 206 X\r\nContent-Length: 4000\r\nContent-Range: bytes 0-3999/9999\r\n\r\n", b"x", 4000),
+    "status": lambda: _drip(b"HTTP/1.1 206 ", b"X", 60000),
+    "headers": lambda: _drip(b"HTTP/1.1 206 X\r\nX-Long: ", b"x", 60000),
+    "interim": lambda: _drip(b"", b"HTTP/1.1 100 X\r\n\r\n", 60000),
+    "chunk-length": lambda: _drip(b"HTTP/1.1 206 X\r\nTransfer-Encoding: chunked\r\n\r\n1;", b"x", 60000),
+}
+
+
 @pytest.mark.parametrize("limit", ["pace", "until"])
-def test_a_body_that_drips_is_given_up(serve, monkeypatch, limit):
-    monkeypatch.setattr(blob, "SLOW_WINDOW", 0.5 if limit == "pace" else 60.0)
-
-    def answer(method, first, last, headers):
-        def drip():
-            for n in range(first, last + 1):
-                time.sleep(0.05)
-                yield DATA[n:n + 1]
-        return good(method, first, last, headers)[:2] + (drip(),)
-
+@pytest.mark.parametrize("what", DRIPS)
+def test_an_answer_that_drips_is_given_up(serve, monkeypatch, limit, what):
+    """Every byte of it counts, not only the body's: http.client reads the rest itself."""
+    monkeypatch.setattr(paced, "SLOW_WINDOW", 0.5 if limit == "pace" else 60.0)
+    server = serve(lambda *asked: (0, {}, DRIPS[what]()))
     started = time.monotonic()
-    with pytest.raises(requests.exceptions.ReadTimeout, match="too slowly" if limit == "pace" else "in the time there was"):
-        blob.ask(blob.http_session(), "GET", serve(answer).url, 4000, (206,), headers={"Range": "bytes=0-3999"},
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        blob.ask(blob.http_session(), "GET", server.url, 4000, (206,), headers={"Range": "bytes=0-3999"},
                  until=None if limit == "pace" else started + 0.5, timeout=(5, 5))
     assert time.monotonic() - started < 10
 
 
+def test_what_is_not_the_body_has_a_limit_too(serve):
+    """Interim answers without end, as fast as they come."""
+    server = serve(lambda *asked: (0, {}, (b"HTTP/1.1 100 X\r\n\r\n" * 4096 for _ in range(4096))))
+    with pytest.raises(requests.exceptions.ConnectionError):
+        blob.ask(blob.http_session(), "GET", server.url, 10, (206,))
+    assert server.sent < 32 << 20
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_the_body_of_a_redirect_is_not_read(serve, packed):
+    bomb = gzip.compress(bytes(256 << 20), 1)
+    target = serve(good)
+
+    def answer(method, first, last, headers):
+        more = {"Content-Encoding": "gzip", "Content-Length": len(bomb)} if packed else {"Content-Length": 1 << 40}
+        return 302, {"Location": target.url, **more}, [bomb] if packed else endless()
+
+    server = serve(answer)
+    tracemalloc.start()
+    got = blob.ask(blob.http_session(), "GET", server.url, 10, (206,), headers={"Range": "bytes=0-9"})
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert got.content == DATA[:10] and peak < 24 << 20 and server.sent < 64 << 20
+
+
+def test_a_readers_connection_has_the_same_limits():
+    from cdexp import gcptls
+
+    session = gcptls.session(gcptls.context(gcptls.make_certificate("vm", 1)[0]), "vm")
+    pool = session.get_adapter("https://127.0.0.1").poolmanager.connection_from_url("https://127.0.0.1:1")
+    assert pool.ConnectionCls.response_class is paced._Answer
+
+
 def test_a_slow_body_that_moves_is_read_whole(serve, monkeypatch):
-    monkeypatch.setattr(blob, "SLOW_WINDOW", 0.2)
+    monkeypatch.setattr(paced, "SLOW_WINDOW", 0.2)
 
     def answer(method, first, last, headers):
         def steps():

@@ -15,7 +15,7 @@
 
 - **Security:** an answer from a disk's source is read no further than the bytes that were asked for. The whole body was read into memory before its
   status or length was looked at, so a server decided how much memory a small read took. An answer of another byte range, or one that does not say
-  its range, is now refused: its bytes were taken for those asked for. One that comes slower than 64 KiB in 30 seconds is given up and tried again.
+  its range, is now refused: its bytes were taken for those asked for. One that comes slower than 64 KiB in 30 seconds is given up and tried again; its headers count too, and a redirect's body is not read.
 - A blob whose own `Content-Encoding` is `gzip` is read as it is stored; it was unpacked, or failed.
 
 ### A time limit for a request's pattern (2026-12-25)
