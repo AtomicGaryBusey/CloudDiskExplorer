@@ -437,7 +437,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         """SHA-256 of a file's contents (--hash), or None when they cannot be read, or not all of them are there.
 
         With expect_builds, whoever asked had allowed what the sizes in those indexes come to (inside an image, those of
-        the index made of it). An entry's size and what
+        the index made of it). That is of contents: what an archive's member needs of its stored bytes has no such limit
+        (docs/reference/gui-api.md, expect_builds). An entry's size and what
         opens as its contents can differ (an MFT record whose attribute list could not be read when the index was built, a
         crafted one), so no more than one byte past that size is read, and such a file has no digest."""
         found, held, got = bulkhash.sha256(), row["size"] or 0, 0
