@@ -411,8 +411,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     log("check-volume: walking the directory tree")
     walk("/", *root, 0)
     if fat.budget.spent:
-        finding("unread", "note", f"{MAX_FAILED} reads failed: after that a place that failed was not divided further, so "
-                                  f"more is said to be unread than the damaged sectors")
+        finding("unread", "note", fat.budget.note())
     coverage["entries walked"] = entries
     if cross:
         coverage["cross-linked clusters"] = cross

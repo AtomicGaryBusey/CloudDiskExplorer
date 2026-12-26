@@ -12,6 +12,12 @@
   is hashed itself, and where that is not what was recorded nothing of it is certified. Copies below the folder are read through
   it, and not through a link.
 
+### A damaged place that many folders name (2026-12-25)
+
+- **Security:** on FAT, exFAT, NTFS and XFS a sector that cannot be read was asked for again by everything that named it, so a crafted volume
+  on a failing disk could cost far more reads than the limit on failed reads. Each is now asked for once in a run, what lies beside it is
+  still read, and past twice the limit nothing more is read; `check-volume` says so.
+
 ### Patterns that take without end (2026-12-25)
 
 - **Security:** the GUI's API checks every regular expression it is given, before the job starts: `grep` of `text-logs`, `systemd-journal` and

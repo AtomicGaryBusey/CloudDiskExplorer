@@ -377,19 +377,20 @@ class Counted(BadDisk):
             raise
 
 
-@pytest.mark.parametrize("name, module, at, size, folder, first", [
-    ("exfat", exfat, MANY + 512, 3584, "/many", "/many/"),
-    ("fat", fatfix, _cluster(BIG[1]), 7 * 512, "/BIG", "/BIG/F13")])
-def test_reads_that_fail_are_charged_to_a_volume_not_to_a_place(tmp_path, monkeypatch, name, module, at, size, folder, first):
+@pytest.mark.parametrize("name, module, at, size, folder, first, limit", [
+    ("exfat", exfat, MANY + 512, 3584, "/many", "/many/", 4),
+    ("fat", fatfix, _cluster(BIG[1]), 7 * 512, "/BIG", "/BIG/F13", 2)])
+def test_reads_that_fail_are_charged_to_a_volume_not_to_a_place(tmp_path, monkeypatch, name, module, at, size, folder, first,
+                                                                          limit):
     """The parts that cannot be read are joined, so one place of a large cluster was thousands of reads."""
     data = _fat32() if name == "fat" else _image(name)
     left = Counted(bytes(data), range(at, at + size))
     all_tried = _built(left, tmp_path)[3].unreadable()[folder]
     assert "not looked at" not in all_tried
-    monkeypatch.setattr(module, "MAX_FAILED", 4)
+    monkeypatch.setattr(module, "MAX_FAILED", limit)
     few = Counted(bytes(data), range(at, at + size))
     _, rows, _, idx = _built(few, tmp_path)
-    assert few.failed < left.failed and few.failed <= 2 * (4 + 1) + 4           # the volume is opened twice
+    assert few.failed < left.failed and few.failed <= 2 * (limit + 1) + limit           # the volume is opened twice
     assert "it was not looked at: too many reads of this volume's folders failed" in idx.unreadable()[folder]
     assert any(path.startswith(first) for path in rows)
 
@@ -402,7 +403,60 @@ def test_a_piece_is_not_divided_past_the_budget():
     assert bad == [(4096, 1 << 20)] and 4096 <= budget.stopped < 1 << 16
     damaged.around(disk, 0, 512, budget)
     assert budget.stopped is None and disk.failed == 20             # what can be read still is
-    assert damaged.around(disk, 0, 8192, budget)[1] == [(0, 8192)] and disk.failed == 21
+    assert damaged.around(disk, 0, 1 << 20, budget)[1][-1][1] == 1 << 20 and disk.failed == 21     # a read for the rest
+
+
+def test_a_bad_sector_is_asked_for_once_whatever_names_it():
+    """Each folder that named one damaged place had it read again, sector by sector, and past the budget a read each still
+    (the Daybreak review, 2026-12-25)."""
+    whole = bytes(range(256)) * 512
+    disk, budget = Counted(whole, range(8192, 12288)), damaged.Budget(100)
+    first = damaged.around(disk, 0, 65536, budget)
+    assert first[1] == [(8192, 12288)] and first[0] == whole[:8192] + bytes(4096) + whole[12288:65536]
+    failed, left = disk.failed, budget.left
+    for _ in range(3):
+        assert damaged.around(disk, 0, 65536, budget) == first          # what lies beside it is still read
+        assert damaged.around(disk, 8192, 4096, budget) == (bytes(4096), [(8192, 12288)])
+        assert damaged.around(disk, 12288, 512, budget)[1] == []        # up to it, and from its end on
+        assert damaged.around(disk, 7680, 512, budget)[1] == []
+    chain = SimpleNamespace(runlist=[(24, 1), (16, 2)], _fh=disk, size=1536, block_size=512)    # through a file's runs
+    assert damaged.around(chain, 0, 1536, budget)[1] == [(512, 1536)]
+    assert disk.failed == failed and budget.left == left and not budget.spent
+    again = damaged.around(Counted(whole, range(512)), 0, 1024, budget)
+    assert again[1] == [(0, 512)] and budget.left < left                # another stream's bytes are its own
+
+
+def test_nothing_is_read_past_twice_the_budget():
+    disk, budget = Counted(bytes(1 << 20), range(0, 1 << 20)), damaged.Budget(4)
+    for at in range(0, 64 * 4096, 4096):
+        damaged.around(disk, at, 4096, budget)
+    assert disk.failed == 8 and budget.ended and "after 8 nothing more was read" in budget.note()
+    assert damaged.around(disk, 1 << 19, 1024, budget) == (bytes(1024), [(1 << 19, (1 << 19) + 1024)])
+    assert budget.stopped == 1 << 19 and disk.failed == 8
+    assert "nothing more" not in damaged.Budget(4).note()
+
+
+def test_dividing_a_piece_at_what_is_known_ends_too():
+    disk, budget = Counted(bytes(1 << 16), range(512, 1024)), damaged.Budget(20)
+    damaged.around(disk, 0, 1 << 16, budget)
+    failed = disk.failed
+    for _ in range(100):
+        damaged.around(disk, 0, 1 << 16, budget)
+    assert budget.spent and budget.divided <= 0 and disk.failed == failed
+
+
+def test_the_places_known_to_be_bad_are_joined():
+    budget, stream = damaged.Budget(9), object()
+    for at in (4096, 0, 1024, 512, 8192, 3584):
+        budget.failed(stream, at, 512)
+    assert budget._known[id(stream)][1:] == ([0, 3584, 8192], [1536, 4608, 8704])
+    for at, size, known in ((1536, 2048, None), (0, 1536, 1536), (0, 2048, 0), (4600, 100, 0), (8704, 9, None)):
+        if known is None:
+            budget.ask(stream, at, size)
+        else:
+            with pytest.raises(damaged._Known) as found:
+                budget.ask(stream, at, size)
+            assert found.value.size == known
 
 
 def test_a_bitmap_given_up_says_so(tmp_path, monkeypatch):

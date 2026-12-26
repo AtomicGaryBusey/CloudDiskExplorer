@@ -451,8 +451,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     log("check-volume: walking the directory tree")
     walk("/", root, root_gaps, 0)
     if vol.budget.spent:
-        finding("unread", "note", f"{MAX_FAILED} reads failed: after that a place that failed was not divided further, so "
-                                  f"more is said to be unread than the damaged sectors")
+        finding("unread", "note", vol.budget.note())
     coverage["entry sets walked"] = entries
     if entries > MAX_ENTRIES:
         finding("chain", "note", f"more than {MAX_ENTRIES} entry sets: the rest not walked, so the bitmap is not "

@@ -9,7 +9,7 @@ A source that does not answer (blob.RemoteError, a network's errors) is not dama
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 
 from dissect.util.stream import RangeStream
 
@@ -24,23 +24,74 @@ class Budget:
     """How many reads may still fail, for every `around` it is given to: a failing disk can take seconds over each, and
     a crafted volume can name one bad place in many folders. When it is spent a piece that fails is not divided, and
     nothing after it in that call is tried: `stopped` is where that was (None: all was tried), `spent` whether it ever
-    came to that. What was not looked at is to be said to be so."""
+    came to that. What was not looked at is to be said to be so.
+
+    A sector that failed is not asked for again: folders that name one damaged place each had it read, sector by sector,
+    and past the budget still a read each (the Daybreak review, 2026-12-25). After as many more failed reads as were
+    allowed nothing is read at all: `ended`."""
 
     def __init__(self, left: int):
         self.left, self.stopped, self.spent = left, None, False
+        self.limit = left
+        self.divided = 4 * left                 # pieces divided at sectors known to be bad: no read, and still work
+        self._known: dict[int, tuple] = {}      # id(stream): (the stream, the starts of its bad parts, their ends)
+
+    @property
+    def ended(self) -> bool:
+        return self.left <= -self.limit
+
+    def note(self) -> str:
+        """What a check says when it is `spent`."""
+        return (f"{self.limit} reads failed: after that a place that failed was not divided further, so more is said to be "
+                f"unread than the damaged sectors" + (f", and after {2 * self.limit} nothing more was read" if self.ended else ""))
+
+    def failed(self, stream, at: int, size: int) -> None:
+        """These bytes of `stream` cannot be read."""
+        _, starts, ends = self._known.setdefault(id(stream), (stream, [], []))
+        end = at + size
+        first, last = bisect_left(ends, at), bisect_right(starts, end)      # those it touches are joined to it
+        if first < last:
+            at, end = min(at, starts[first]), max(end, ends[last - 1])
+        starts[first:last], ends[first:last] = [at], [end]
+
+    def ask(self, stream, at: int, size: int) -> None:
+        """Raises _Known if one of these bytes is known not to be readable."""
+        if (known := self._known.get(id(stream))) is None:
+            return
+        _, starts, ends = known
+        n = bisect_right(ends, at)
+        if n < len(starts) and starts[n] < at + size:
+            raise _Known(size if starts[n] <= at and at + size <= ends[n] else 0)
 
 
-def exact(stream, at: int, size: int) -> bytes:
+class _Known(Exception):
+    """Bytes asked for that failed before. `size`: how many were asked for, if all of them did."""
+
+    def __init__(self, size: int):
+        super().__init__(size)
+        self.size = size
+
+
+def exact(stream, at: int, size: int, budget: Budget | None = None) -> bytes:
     """`size` bytes of `stream` at `at`, asking its source for those alone: dissect's streams read whole clusters, so
     that one bad sector took the records beside it."""
     if at < 0 or size <= 0:                     # a negative size would read to the end of what lies under the stream
         return b""
     if type(stream) is RangeStream:             # which reads 8 KiB at a time
         left = size if stream.size is None else min(size, stream.size - at)
-        return exact(stream._fh, stream.offset + at, left)
+        return exact(stream._fh, stream.offset + at, left, budget)
     if not (hasattr(stream, "runlist") and hasattr(stream, "_fh")):
-        stream.seek(at)
-        return stream.read(size)
+        if budget is None:
+            stream.seek(at)
+            return stream.read(size)
+        budget.ask(stream, at, size)
+        try:
+            stream.seek(at)
+            return stream.read(size)
+        except OSError as exc:
+            if size <= SECTOR and damage(exc) is not None:
+                budget.failed(stream, at, size)
+            raise
     end = min(at + size, stream.size)
     out, start, unit = [], 0, stream.block_size
     for block, count in stream.runlist:
@@ -50,7 +101,7 @@ def exact(stream, at: int, size: int) -> bytes:
             if block is None:
                 out.append(bytes(high - low))
             else:
-                out.append(exact(stream._fh, block * unit + low - start, high - low))
+                out.append(exact(stream._fh, block * unit + low - start, high - low, budget))
                 if len(out[-1]) < high - low:
                     break                       # the image ends here: nothing after it is in its place
         start = stop
@@ -66,6 +117,9 @@ def around(stream, at: int, size: int, budget: Budget | None = None) -> tuple[by
     given = budget is not None
     budget = budget if given else Budget(MAX_FAILED)
     budget.stopped = None
+    if given and budget.ended and size > 0:
+        budget.stopped = at
+        return bytes(size), [(at, at + size)]
     out, bad = [], []
     pieces = [(at, size)]
     while pieces:
@@ -75,16 +129,24 @@ def around(stream, at: int, size: int, budget: Budget | None = None) -> tuple[by
             bad[-1] = bad[-1][0], start + length
             continue
         try:
-            data = exact(stream, start, length)
-        except OSError as exc:
-            if damage(exc) is None:
-                raise
-            budget.left -= 1
+            data = exact(stream, start, length, budget)
+        except (OSError, _Known) as exc:
             half = (start + length // 2) // SECTOR * SECTOR
-            if start < half and budget.left > 0:
+            known = isinstance(exc, _Known)
+            if known:
+                left = 1
+                if exc.size != length and start < half:
+                    left = budget.divided = budget.divided - 1
+                else:
+                    half = start                # all of it failed before: nothing to divide, and nothing is charged
+            elif damage(exc) is None:
+                raise
+            else:
+                left = budget.left = budget.left - 1
+            if start < half and left > 0:
                 pieces += [(half, start + length - half), (start, half - start)]
                 continue
-            if given and budget.left <= 0:
+            if given and left <= 0:
                 budget.stopped, budget.spent = start, True
             data = bytes(length)
             if bad and bad[-1][1] == start:

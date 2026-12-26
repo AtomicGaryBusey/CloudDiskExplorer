@@ -402,8 +402,7 @@ class _Check:
             self.finding("not checked", "note", f"{self.below} block(s) of B+trees could not be used: what lies below "
                                                 "them is not checked")
         if self.budget.spent:
-            self.finding("unread", "note", f"{MAX_FAILED} reads failed: after that a place that failed was not divided "
-                                           "further")
+            self.finding("unread", "note", self.budget.note())
         for kind, n in self.listed.items():
             if n > MAX_LISTED:
                 self.findings.append({"check": kind, "severity": "note",
