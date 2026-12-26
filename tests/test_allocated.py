@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import gcpserver
 from cdexp import cli, diskcheck
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -69,7 +70,7 @@ def test_a_google_cloud_disk_says_why_its_unwritten_regions_are_read(images, tmp
     from cdexp import blob, gcp, gcptls
 
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
-    certificate, _key = gcptls.make_certificate("cdexp-snap-vm", 8)
+    certificate, _key = gcpserver.make_certificate("cdexp-snap-vm", 8)
     gcptls.save(gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", "t" * 43, certificate,
                                  "".join(gcptls.make_client(8))))
     monkeypatch.setattr(gcp, "Tunnel", lambda *a: type("T", (), {"port": 1, "close": lambda self: None})())

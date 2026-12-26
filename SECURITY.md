@@ -366,21 +366,26 @@ token (32 bytes, URL-safe):
   wait for that at a time, and the oldest gives way to a new one; one that has proved it is closed after 15 minutes without a
   request. So someone who may open an IAP tunnel but has no token cannot fill the VM with waiting connections. They can still
   slow it down with a flood of new ones.
-- What passes is **encrypted from this computer to the reader VM** (TLS 1.3). Cloud Disk Explorer makes a private
-  key and a certificate for each reader before it creates it. The key goes to the VM and is not kept on this
-  computer. The certificate is kept, with the VM's own number, and is the only one trusted, for that reader's name
+- What passes is **encrypted from this computer to the reader VM** (TLS 1.3). Each reader makes a private key and a
+  certificate for itself when it first starts. The key stays on the VM's own disk and is never sent: it is in no metadata. The VM
+  publishes the certificate as a guest attribute (`cdexp/certificate`), and this computer reads it with
+  `gcloud compute instances get-guest-attributes`, under your own sign-in, never through the tunnel. The certificate must
+  have the form a reader gives it and that reader's name, and the VM of that name must then still have the number of the one made here.
+  Otherwise `gcp open` stops and deletes the VM and disk that it made. The
+  certificate is kept, with the VM's own number, and is the only one trusted, for that reader's name
   only: no public authority, `REQUESTS_CA_BUNDLE`, proxy or first use adds another. The reader answers no plain
   HTTP, and Cloud Disk Explorer sends none. So a program that holds the tunnel's local port and passes everything on
-  cannot read the evidence either. Readers started by earlier versions do not encrypt, or do not check
-  who reads from them, and are refused: close them (`gcp close`) and open them again.
+  cannot read the evidence either. Readers started by earlier versions do not encrypt, do not check
+  who reads from them, or have a private key that can be read in the project, and are refused: close them (`gcp close`) and open them again.
 - **The reader answers this computer only.** A second certificate and key are made here for each reader. The VM gets that
   certificate alone, and requires it before it reads a request. The key stays in `CONFIG/gcp/VM.json` (0600); it is in no
   metadata, address, log or command line, and `ssl` gets it from a file encrypted for that one reading.
-- The token and the reader's own private key reach the VM as **instance metadata** (`cdexp-token`, `cdexp-key`). Anyone who can
-  read the VM's metadata in the project (`compute.instances.get`), and any program on the VM that can ask for it, can
-  have both. They cannot read from the reader with them. **What is left:** with the reader's key, such a person can pass for the
-  reader. If they also take the place of the tunnel's end (its local port on this computer, for one), this computer speaks to them as to the reader, and
-  they can give it false bytes. They cannot pass its requests on to the real reader, so they get no evidence that way. The firewall rule admits
+- The token reaches the VM as **instance metadata** (`cdexp-token`). Anyone who can read the VM's metadata in the project
+  (`compute.instances.get`), and any program on the VM that can ask for it, can have it. With it they can neither read from
+  the reader nor pass for it. **What is left:** any program on the VM can write guest attributes, so one that runs there before
+  the certificate is read could publish its own. Google gives guest attributes by the VM's name, not its number: someone who
+  may delete and create VMs in the project, and who puts another in the reader's place and the first one's record back between two
+  questions, is not seen. Someone who can copy the VM's own disk can have its key, and can copy the evidence's disk as well. The firewall rule admits
   only Google's IAP range, and the reader itself drops connections from any other address (other VMs of
   the network included), so it also needs permission to open IAP tunnels in the project.
 - The firewall rule `cdexp-allow-iap-to-reader` is reused only if it is exactly the one Cloud Disk

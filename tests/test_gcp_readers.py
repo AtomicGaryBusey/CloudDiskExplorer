@@ -17,12 +17,13 @@ PROJECT, ZONE, OTHER_ZONE = "case-42", "europe-west1-b", "us-central1-a"
 
 # Run as `python -c CLOUD FOLDER STOP_AT cdexp-arguments...`: at the first gcloud call that starts with STOP_AT, the
 # process makes FOLDER/stopped and goes on when FOLDER/go is there.
-CLOUD = r'''
+CLOUD = f"import sys; sys.path.append({str(Path(__file__).parent)!r})" + r'''
 import json, sys, time
 from pathlib import Path
 
 root, stop_at, argv = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
 
+import gcpserver
 from cdexp import cli, gcp
 
 def listed(kind):
@@ -82,6 +83,8 @@ def gcloud(*args, project=None, json_out=True):
     if not path.exists():
         raise gcp.GcpError(f"{name} was not found")
     item = json.loads(path.read_text())
+    if verb == "get-guest-attributes":
+        return [{"namespace": "cdexp", "key": "certificate", "value": gcpserver.as_published(gcpserver.make_certificate(name, 8)[0])}]
     if verb == "delete":
         path.unlink()
         for disk in listed("disks") if kind == "instances" else []:

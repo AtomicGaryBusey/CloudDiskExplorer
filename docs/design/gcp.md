@@ -98,7 +98,18 @@ B can come later as `--via export` for cases where a copy in Cloud Storage is wa
   key, and could read the disk through a tunnel of their own. Now a client certificate and key are made here for each
   reader, the VM gets the certificate (`cdexp-client`), and the server requires it (`CERT_REQUIRED`, that certificate alone, no session
   tickets). Not protected: such a person can still pass for the reader, with the reader's key from the metadata, where they can take
-  the tunnel's place. A key made on the VM itself would end that. Nor from a program on the VM. Not yet run on a real VM.
+  the tunnel's place. A key made on the VM itself would end that (next point). Nor from a program on the VM. Not yet run on a real VM.
+- **The reader makes its own key (2026-12-26).** The startup script makes the P-256 key and the certificate with the VM's
+  `openssl`, in `/var/lib/cdexp` (0700), once: after a restart they are the same. It starts the server, then writes the
+  certificate (base64 of its DER, one line) to the guest attribute `cdexp/certificate`. `gcp._published_certificate` asks
+  Google for it every 10 seconds for up to 5 minutes (Google allows 10 questions a minute), checks it
+  (`gcptls.published`: size, one name, P-256, server use, own signature, dates) and then that the VM of that name still has
+  the number of the one made here. If anything fails, or the user stops it, the VM and its disk are deleted. The metadata has
+  no private key and no certificate of the reader any more. It takes the permission
+  `compute.instances.getGuestAttributes`; the organization policies `compute.disableGuestAttributesAccess` and
+  `compute.managed.disableGuestAttributesAccess` prevent it, and then no reader can be opened. Not protected: from a program on the VM, any of which
+  can write guest attributes; and from someone who swaps VMs of one name between two questions, since Google gives
+  the attribute by name. Not yet run on a real VM.
 - In the owner's test project (us-central1-a): `gcp open` on a 1 GiB snapshot of the
   multi-filesystem fixture served in 68 s (VM creation, boot, IAP reachable); all 912 files on ext4, XFS
   and NTFS matched the manifest; `gcp close` deleted the VM, its disk and the firewall rule.

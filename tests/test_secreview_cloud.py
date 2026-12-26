@@ -248,7 +248,7 @@ def _attacker():
 
 def test_a_listener_on_the_tunnel_port_gets_no_token_and_is_not_believed(env, monkeypatch):  # noqa: F811
     token = secrets.token_urlsafe(32)
-    certificate, _key = gcptls.make_certificate("cdexp-snap-vm", 8)
+    certificate, _key = gcpserver.make_certificate("cdexp-snap-vm", 8)
     reader = gcptls.Reader("case-42", "europe-west1-b", "cdexp-snap-vm", "77", token, certificate, "".join(gcptls.make_client(8)))
     gcptls.save(reader)
     seen, httpd = _attacker()

@@ -179,7 +179,7 @@ def test_a_disk_needs_the_snapshot_flag(fake_cloud):
 
 
 def test_startup_script_serves_read_only():
-    script = gcp.STARTUP.format(port=gcp.PORT)
+    script = gcp.startup_script("cdexp-x-vm", 8)
     assert "DynamicUser=yes" in script and "/dev/disk/by-id" in script and str(gcp.PORT) in script
     assert "ProtectSystem=strict" in script and "NoNewPrivileges=yes" in script
 

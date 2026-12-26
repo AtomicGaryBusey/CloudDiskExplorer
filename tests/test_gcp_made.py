@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import gcpserver
 from cdexp import cli, gcp, gcpmade
 
 SNAP = "77"             # the number of the snapshot that is opened
@@ -20,6 +21,7 @@ class Cloud:
     def __init__(self):
         self.things, self.deleted, self.fail = [], [], None
         self.operations, self.after = [], lambda kind, name: None       # `after`: what somebody else does once it is made
+        self.published = lambda vm: gcpserver.as_published(gcpserver.make_certificate(vm, 8)[0])
         self.numbers = iter(range(1000, 9999))
 
     def add(self, kind, name, zone=None, project=PROJECT, **more) -> dict:
@@ -82,6 +84,12 @@ class Cloud:
             self.deleted.append(gone["id"])
             for t in self.things:
                 t["users"] = [u for u in t.get("users") or [] if not u.endswith("/" + gone["name"])]
+        elif verb == "get-guest-attributes":
+            assert option("--query-path") == "cdexp/certificate" and those(rest[0])
+            value = self.published(rest[0])
+            if isinstance(value, Exception):
+                raise value
+            return [{"namespace": "cdexp", "key": "certificate", "value": value}] if isinstance(value, str) else value
         elif verb in ("attach-disk", "detach-disk"):
             disk, = [t for t in self.things if (t["kind"], t["name"]) == ("disks", option("--disk"))]
             if verb == "attach-disk":
@@ -99,6 +107,7 @@ def cloud(tmp_path, monkeypatch):
     found = Cloud()
     monkeypatch.setattr(gcp, "gcloud", found)
     monkeypatch.setattr(gcp, "OPERATION_WAIT", 0)
+    monkeypatch.setattr(gcp, "CERTIFICATE_AGAIN", 0)
     return found
 
 
@@ -109,7 +118,7 @@ def _reader(cloud) -> tuple[dict, dict]:
     return vm, next(t for t in cloud.things if t["name"] == made["disk"])
 
 
-def test_the_clients_private_key_goes_nowhere(cloud, monkeypatch):
+def test_no_private_key_is_handed_to_google(cloud, monkeypatch):
     """All that is handed to gcloud: the arguments, and what each file named in them holds."""
     handed, real = {}, gcp.gcloud
 
@@ -125,7 +134,9 @@ def test_the_clients_private_key_goes_nowhere(cloud, monkeypatch):
     said = []
     made = gcp.start_reader("snap", ZONE, PROJECT, "token", said.append)
     certificate, key = made["client"].split("-----BEGIN PRIVATE KEY-----")
-    assert handed["cdexp-client"] == certificate and handed["cdexp-certificate"] == made["certificate"]
+    assert handed["cdexp-client"] == certificate and {name for name in handed if isinstance(name, str)} == {
+        "startup-script", "cdexp-reader", "cdexp-token", "cdexp-client"}
+    assert not any("PRIVATE KEY" in text for text in [*handed.values(), *said]) and "enable-guest-attributes=TRUE" in str(handed)
     secret = key.split("-----")[0].strip()
     assert len(secret) > 100 and not any(line in text for line in secret.split() for text in [*handed.values(), *said])
 

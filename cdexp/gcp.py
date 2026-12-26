@@ -412,26 +412,109 @@ def _drop_disk(disk: str, zone: str, project: str, log) -> None:
         log(f"disk {disk} is left: {exc}")
 
 
+# The reader's private key, made on the reader. On its own disk, so that it is the same after a restart: this computer trusts one
+# certificate for as long as the reader is there. (Whoever can copy that disk can copy the evidence's too.)
+MAKE_KEY = """install -d -m 0700 "$KEYS"
+if [ ! -s "$KEYS/certificate" ]; then
+  cat > "$KEYS/config" <<END
+[req]
+distinguished_name = name
+x509_extensions = reader
+prompt = no
+[name]
+CN = cdexp reader
+[reader]
+basicConstraints = critical,CA:FALSE
+extendedKeyUsage = serverAuth
+subjectKeyIdentifier = hash
+subjectAltName = DNS:$NAME
+END
+  (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -sha256 -days "$DAYS" \\
+    -config "$KEYS/config" -keyout "$KEYS/key" -out "$KEYS/new" 2>/dev/null)
+  mv "$KEYS/new" "$KEYS/certificate"
+fi
+openssl x509 -in "$KEYS/certificate" -outform DER | openssl base64 -A > "$KEYS/published"
+"""
+
+PUBLISHED = "cdexp/certificate"     # the guest attribute with the reader's certificate
+
 STARTUP = """#!/bin/bash
 # Cloud Disk Explorer reader: serve the disks attached read-only as evidence, evidence-2, ... on port {port}.
-set -eu
-M=http://metadata.google.internal/computeMetadata/v1/instance/attributes
+set -euo pipefail
+I=http://metadata.google.internal/computeMetadata/v1/instance
+M=$I/attributes
+KEYS=/var/lib/cdexp NAME={name} DAYS={days}
+""" + MAKE_KEY + """
 install -d -m 0755 /opt/cdexp
 curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-reader" -o /opt/cdexp/reader.py
 install -d -m 0700 /run/cdexp
-for SECRET in token certificate key client; do
+for SECRET in token client; do
   curl -sfH 'Metadata-Flavor: Google' "$M/cdexp-$SECRET" -o "/run/cdexp/$SECRET"
 done
 chmod 0644 /opt/cdexp/reader.py
 systemctl stop cdexp-reader 2>/dev/null || true
 # A throwaway user that can only read block devices, in a read-only file system view, no new privileges.
 systemd-run --unit cdexp-reader -p DynamicUser=yes -p SupplementaryGroups=disk -p LoadCredential=token:/run/cdexp/token \\
-  -p LoadCredential=certificate:/run/cdexp/certificate -p LoadCredential=key:/run/cdexp/key \\
+  -p LoadCredential=certificate:/var/lib/cdexp/certificate -p LoadCredential=key:/var/lib/cdexp/key \\
   -p LoadCredential=client:/run/cdexp/client \\
   -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p NoNewPrivileges=yes \\
   /bin/sh -c 'exec python3 /opt/cdexp/reader.py /dev/disk/by-id {port} "$CREDENTIALS_DIRECTORY/token" \\
   "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key" "$CREDENTIALS_DIRECTORY/client"'
+curl -sf --retry 5 -X PUT -H 'Metadata-Flavor: Google' --data-binary @/var/lib/cdexp/published "$I/guest-attributes/{published}"
 """
+
+
+def startup_script(vm: str, hours: float) -> str:
+    """What the reader `vm` runs as it starts. Its certificate is for a day or two longer than it may run."""
+    return STARTUP.format(port=PORT, name=gcptls.name_of(vm), days=int(hours // 24) + 2, published=PUBLISHED)
+
+
+CERTIFICATE_WAIT = 300.0        # seconds for the VM to start and publish its certificate
+CERTIFICATE_AGAIN = 10.0        # seconds between two looks: Google allows 10 in a minute
+
+
+def _published_certificate(vm: str, zone: str, project: str, log=lambda *_: None) -> str:
+    """The certificate (PEM) that the reader made for itself, as Google's API gives it to this computer's own sign-in:
+    never what answers on the tunnel. GcpError when there is none in time, or it is not as a reader makes one.
+
+    Google gives guest attributes by the VM's name, not by its number. So the VM of that name is looked at again afterwards,
+    and must be the one made here. Somebody who can delete and make VMs in the project, and swaps them between the two
+    questions, is not seen by that. Nor is a program on the VM: any can write there."""
+    until, told = time.monotonic() + CERTIFICATE_WAIT, False
+    late = "it has published none"
+    while True:
+        found = None
+        try:
+            found = gcloud("compute", "instances", "get-guest-attributes", vm, "--zone", zone, "--query-path", PUBLISHED,
+                           project=project)
+        except GcpError as exc:
+            if "not found" not in str(exc).lower():         # there is none yet; anything else is not cured by waiting
+                raise GcpError(f"the certificate of reader VM {vm} cannot be read ({exc}). It takes the permission "
+                               f"compute.instances.getGuestAttributes, and an organization can turn guest attributes off "
+                               f"(constraints/compute.disableGuestAttributesAccess)") from None
+        if found:
+            texts = [i.get("value") for i in found if isinstance(i, dict)
+                     and f"{str(i.get('namespace')).rstrip('/')}/{i.get('key')}" == PUBLISHED] if isinstance(found, list) else []
+            if len(texts) != 1 or not isinstance(texts[0], str):
+                raise GcpError(f"Google's answer about the certificate of reader VM {vm} is not understood")
+            try:
+                certificate = gcptls.published(texts[0], vm)
+                break
+            except gcptls.NotYet as exc:        # a clock a little behind Google's
+                late = f"{exc}: set the clock right"
+            except ValueError as exc:
+                raise GcpError(f"what reader VM {vm} published is not used: {exc}") from None
+        if time.monotonic() + CERTIFICATE_AGAIN > until:
+            raise GcpError(f"no certificate of reader VM {vm} in {CERTIFICATE_WAIT:.0f} s: {late}")
+        if not told:
+            log("waiting for the reader VM to start and to make its key (about a minute)")
+            told = True
+        time.sleep(CERTIFICATE_AGAIN)
+    reader = _there("instances", vm, project, zone)
+    why = "it is not there" if reader is None else _why_not_ours("instances", vm, project, zone, reader)
+    if why:
+        raise GcpError(f"the certificate is not shown to be of the reader VM {vm} made here: {why}. Nothing was read from it")
+    return certificate
 
 DEFAULT_HOURS = 8
 
@@ -454,14 +537,13 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     meta = Path(_scratch()) / f"{vm}.meta"
     from . import private
 
-    private.mkdir(meta)     # the token and the reader's private key go in it
+    private.mkdir(meta)     # the token goes in it
     minutes = max(10, int(hours * 60))
     try:
-        (meta / "startup").write_text(STARTUP.format(port=PORT), encoding="utf-8")
+        (meta / "startup").write_text(startup_script(vm, minutes / 60), encoding="utf-8")
         (meta / "reader").write_text(reader, encoding="utf-8")
-        certificate, key = gcptls.make_certificate(vm, minutes / 60)
         client, client_key = gcptls.make_client(minutes / 60)      # the VM gets the certificate alone
-        for part, text in (("token", token), ("certificate", certificate), ("key", key), ("client", client)):
+        for part, text in (("token", token), ("client", client)):
             private.write_text(meta / part, text)
         log(f"creating reader VM {vm} ({'Spot ' if spot else ''}{MACHINE}, no external IP, no service account) with "
             f"disk {disk} from snapshot {snapshot}, read-only; Google deletes the VM after {minutes // 60}h{minutes % 60:02d}m")
@@ -475,9 +557,8 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
                    "--disk", f"name={disk},device-name=evidence,mode=ro,boot=no,auto-delete=no",
                    "--max-run-duration", f"{minutes}m", "--instance-termination-action", "DELETE",
                    *(["--provisioning-model", "SPOT"] if spot else []),
-                   "--metadata-from-file",
+                   "--metadata", "enable-guest-attributes=TRUE", "--metadata-from-file",
                    f"startup-script={meta / 'startup'},cdexp-reader={meta / 'reader'},cdexp-token={meta / 'token'},"
-                   f"cdexp-certificate={meta / 'certificate'},cdexp-key={meta / 'key'},"
                    f"cdexp-client={meta / 'client'}",
                    project=project)
         except GcpError:
@@ -488,7 +569,8 @@ def start_reader(snapshot: str, zone: str, project: str, token: str, log=lambda 
     _keep_number("instances", vm, project, zone, log)
     try:
         _check_attached(vm, disk, "evidence", number, zone, project)
-    except GcpError:
+        certificate = _published_certificate(vm, zone, project, log)
+    except BaseException:       # stopped by its user too: nothing names this VM yet, so `gcp close` could not delete it
         for kind, name in (("instances", vm), ("disks", disk)):
             try:
                 _delete(kind, name, project, zone, log)
@@ -869,8 +951,8 @@ def readers_held(project: str, log=lambda *_: None, wait: float | None = None):
 
     The system lets the lock go when its holder ends, however it ends. A second waits, saying so, for up to `wait`
     seconds (READERS_WAIT), then ReadersBusy. Always taken before private.changing's lock, never inside it, and never
-    two projects' at once, so no two commands can wait for each other. Snapshots are made, and a reader's boot is
-    waited for, outside it. Where the file system has no locks it holds for this process's threads only, and says so."""
+    two projects' at once, so no two commands can wait for each other. Snapshots are made outside it,
+    and what a new reader serves is waited for outside it; its certificate, without which it is no reader, inside. Where the file system has no locks it holds for this process's threads only, and says so."""
     from . import private, proclock
     from .winpath import io_path
 

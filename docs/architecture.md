@@ -103,7 +103,7 @@ flowchart TD
 | `cdexp/aws.py` | EC2 and STS through boto3 and the AWS CLI's credential chain; snapshots tagged `CreatedBy=CloudDiskExplorer` | `identity`, `resources`, `find`, `create_snapshot`, `delete_snapshot`, `wait_readable`, `readability_warning`, `AwsError` |
 | `cdexp/gcp.py` | Google Cloud through `gcloud`: reader VMs (create, share, time limit, Spot), leftovers, the IAP firewall rule (reused only if it allows just what ours does, deleted only if made here) and tunnel, the reader's mutual authentication, `gcp://` sources | `gcloud`, `resources`, `customer_key`, `readability_warning`, `start_reader`, `attach_to_reader`, `stop_reader`, `release_disk`, `leftover_disks`, `Tunnel`, `ReaderAuth`, `wait_until_serving`, `open_reader`, `GcpError` |
 | `cdexp/gcpmade.py` | Which Google Cloud resources this computer made, by Google's own numbers (`gcp-made.json`): the only proof a deletion takes | `asked`, `made`, `why_not`, `forget` |
-| `cdexp/gcptls.py` | TLS to a reader VM: its own certificate and key, the session that trusts that certificate alone, what this computer keeps of a reader | `Reader`, `make_certificate`, `make_client`, `context`, `session`, `refused`, `turned_away`, `save`, `load`, `forget` |
+| `cdexp/gcptls.py` | TLS to a reader VM: its own certificate and key, the session that trusts that certificate alone, what this computer keeps of a reader | `Reader`, `published`, `make_client`, `context`, `session`, `refused`, `turned_away`, `save`, `load`, `forget` |
 | `cdexp/paced.py` | Connections whose answers have a floor to their pace and a limit to their length, all bytes of them, headers included; and which know how near the address is that they lead to | `Adapter`, `limits`, `nearness`, `nearest` |
 | `cdexp/gcp_reader.py` | The block server a reader VM runs (standard library only), TLS 1.3 only: `HEAD`/`GET` with one `Range` on `/disk/NAME` (devices named `evidence`, `evidence-N`), each request authenticated with an HMAC made with the token (`X-Cdexp-Auth`, a nonce used once) and each answer with the reader's HMAC (`X-Cdexp-Proof`); connections from outside IAP's range dropped; nothing parsed | `tls_context`, `make_server`, `request_mac`, `response_mac`, `main` |
 | `cdexp/optical.py` | ISO 9660, Joliet and Rock Ridge trees through pycdlib (data read from each file's extents); recognizing an image's trees from its descriptors | `recognize`, `trees`, `OpticalFS`, `RunStream`, `TREES` |
@@ -662,7 +662,7 @@ then either attaches a disk made from it, read-only, to a reader VM this machine
 zone (`attach_to_reader`, device `evidence-N`) or creates one in a single call (`start_reader`: e2-small,
 Debian 12, no external IP, no service account, shielded VM, the disk attached read-only as `evidence`,
 `--max-run-duration` with the DELETE action, optionally Spot). The startup script fetches
-`gcp_reader.py`, the token, the certificate and its key, and its client's certificate from instance metadata and runs the server as a systemd `DynamicUser` in
+`gcp_reader.py`, the token and its client's certificate from instance metadata, makes the VM's own key and certificate (`gcp.MAKE_KEY`), publishes the certificate as a guest attribute, and runs the server as a systemd `DynamicUser` in
 the `disk` group with `ProtectSystem=strict` and `NoNewPrivileges`. The firewall rule
 `cdexp-allow-iap-to-reader` admits only IAP's range (35.235.240.0/20) to port 8443 on VMs tagged
 `cdexp-reader`; the server itself also drops connections from outside that range. A rule of that name
@@ -671,8 +671,8 @@ if it carries the description. The token never travels: `gcp.ReaderAuth` signs e
 over a fresh nonce, the method, the path and the range (`X-Cdexp-Auth`), the reader accepts each nonce
 once, and each answer must carry the reader's HMAC over the nonce, status, length, range and the body's
 SHA-256 (`X-Cdexp-Proof`) before `RemoteDisk` uses it. So a program that holds the tunnel's local port
-instead of `gcloud` learns no token and cannot pass off its own bytes. All of it is inside TLS 1.3: `gcptls.py` makes a
-certificate and key for each reader, keeps the certificate with the VM's own number (not the key), makes a certificate and key for its client, of which the VM gets the certificate alone and requires it, and makes the
+instead of `gcloud` learns no token and cannot pass off its own bytes. All of it is inside TLS 1.3: `gcp._published_certificate` gets
+the reader's certificate by Google's API and checks it (`gcptls.published`); `gcptls.py` keeps it with the VM's own number, makes a certificate and key for its client, of which the VM gets the certificate alone and requires it, and makes the
 sessions that trust it alone (`ReaderAuth.session`), so that program cannot read what it passes on. A failure that
 shows another certificate, no TLS or changed bytes is not tried again (`gcptls.refused`); a cut connection is. `gcp.Tunnel` runs `gcloud compute start-iap-tunnel` on a free local port, retrying while
 the VM boots. Everything created is labelled `created-by=clouddiskexplorer`; `gcp close` and

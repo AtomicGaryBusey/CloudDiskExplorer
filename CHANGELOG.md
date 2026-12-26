@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A Google Cloud reader makes its own key (2026-12-26)
+
+- **Security:** a reader VM's private key was in the VM's metadata, so whoever could read that in the project could pass for the reader where they could
+  also take the tunnel's place. Now each reader makes its key itself, and it never leaves the VM. Its certificate comes to this computer through Google's API, with
+  your own sign-in. Readers of earlier versions are refused: `gcp close` them, then `gcp open` again. `gcp open` now needs the permission
+  `compute.instances.getGuestAttributes`, and cannot open a reader where an organization policy turns guest attributes off. Not tried on a real VM yet.
+
 ### Remote disks past 16 TiB, and holes on Windows (2026-12-25)
 
 - **Fixed:** with the cache on ext4 or NTFS, a read past 16 TiB of a remote disk failed, because the cache's own file cannot be that long. It is read now, and

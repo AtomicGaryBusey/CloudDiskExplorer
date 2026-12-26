@@ -131,7 +131,7 @@ def test_another_certificate_is_refused_before_anything_is_asked(by_id, what, mo
     server, theirs = gcpserver.serve(by_id)
     try:
         if what == "another key":           # of the same name, and even with the right token
-            kept = replace(theirs, certificate=gcptls.make_certificate(VM, 8)[0])
+            kept = replace(theirs, certificate=gcpserver.make_certificate(VM, 8)[0])
         else:                               # the very certificate, kept for another reader
             kept = replace(theirs, vm="cdexp-other-vm")
         relay = Relay(server.server_address[1])
@@ -184,7 +184,7 @@ def test_only_this_readers_client_is_answered(by_id, which, monkeypatch):
 
 def test_the_readers_own_key_opens_no_reader(by_id):
     """The reader's certificate and key, which are in the metadata, shown as the client's."""
-    certificate, key = gcptls.make_certificate(VM, 8)
+    certificate, key = gcpserver.make_certificate(VM, 8)
     client, client_key = gcptls.make_client(8)
     from cdexp.gcp_reader import make_server
 
@@ -223,7 +223,7 @@ def test_the_environment_adds_no_authority_proxy_or_password(by_id, monkeypatch,
     """REQUESTS_CA_BUNDLE naming the impostor's certificate, a proxy, and a .netrc password for the address."""
     server, theirs = gcpserver.serve(by_id)
     try:
-        port, kept = server.server_address[1], replace(theirs, certificate=gcptls.make_certificate(VM, 8)[0])
+        port, kept = server.server_address[1], replace(theirs, certificate=gcpserver.make_certificate(VM, 8)[0])
         bundle, netrc = tmp_path / "bundle.pem", tmp_path / "netrc"
         bundle.write_text(theirs.certificate, encoding="ascii")
         netrc.write_text("machine 127.0.0.1 login someone password pw\n", encoding="ascii")
@@ -261,7 +261,7 @@ def test_no_public_authority_is_trusted(reader):
 
 
 def test_nothing_is_sent_in_plain_text():
-    certificate, _ = gcptls.make_certificate(VM, 8)
+    certificate, _ = gcpserver.make_certificate(VM, 8)
     listener = socket.create_server(("127.0.0.1", 0))
     listener.settimeout(0.3)
     try:
@@ -394,16 +394,9 @@ def test_a_read_that_waits_can_be_cancelled(by_id):
         gcpserver.stop(server)
 
 
-def test_each_reader_has_its_own_key_and_name(tmp_path):
-    from cryptography import x509
-
-    (one, key), (two, other) = gcptls.make_certificate(VM, 2), gcptls.make_certificate(VM, 2)
+def test_each_reader_is_shown_another_certificate_of_this_computer():
+    (one, key), (two, other) = gcptls.make_client(2), gcptls.make_client(2)
     assert one != two and key != other
-    long = "cdexp-" + "a" * 54 + "-vm"              # 63 characters, the longest name a VM has
-    found = x509.load_pem_x509_certificate(gcptls.make_certificate(long, 2)[0].encode())
-    names = found.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-    assert names.get_values_for_type(x509.DNSName) == [f"{long}.reader.cdexp.invalid"]
-    assert (found.not_valid_after_utc - found.not_valid_before_utc).total_seconds() == 2 * 86400 + 2 * 3600
 
 
 # -- what is kept --------------------------------------------------------------------------------
@@ -428,6 +421,10 @@ def test_the_record_is_private_whole_and_of_that_reader(reader, monkeypatch):
         with pytest.raises(RemoteError, match="cannot be read|damaged"):
             gcp.open_reader(SOURCE)
     old = json.loads(text)
+    del old["key"]                      # its private key was in the project's metadata
+    path.write_text(json.dumps(old), encoding="utf-8")
+    with pytest.raises(RemoteError, match="earlier version, whose readers' private keys can be read in the project"):
+        gcp.open_reader(SOURCE)
     del old["client"]
     path.write_text(json.dumps(old), encoding="utf-8")
     with pytest.raises(RemoteError, match="earlier version, whose readers do not check which computer"):
@@ -468,13 +465,14 @@ def test_what_the_reader_runs_can_read_what_it_is_given(by_id, tmp_path, monkeyp
     """The files as the startup script leaves them, through the reader's own main()."""
     from cdexp import gcp_reader
 
-    certificate, key = gcptls.make_certificate(VM, 8)
+    certificate, key = gcpserver.make_certificate(VM, 8)
     given = {"token": "t" * 43 + "\n", "certificate": certificate, "key": key, "client": gcptls.make_client(8)[0]}
     for name, text in given.items():
         (tmp_path / name).write_text(text, encoding="ascii")
-        assert "cdexp-$SECRET" in gcp.STARTUP and f"LoadCredential={name}:/run/cdexp/{name}" in gcp.STARTUP
+        folder = "/run/cdexp" if name in ("token", "client") else "/var/lib/cdexp"
+        assert f"LoadCredential={name}:{folder}/{name}" in gcp.STARTUP
     assert '"$CREDENTIALS_DIRECTORY/token" \\\n  "$CREDENTIALS_DIRECTORY/certificate" "$CREDENTIALS_DIRECTORY/key" "$CREDENTIALS_DIRECTORY/client"' \
-        in gcp.STARTUP.format(port=1)
+        in gcp.startup_script(VM, 8)
     made = []
 
     def make_server(directory, port, token, tls, allow_from=None):
