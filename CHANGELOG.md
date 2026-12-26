@@ -5,6 +5,13 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### Encrypted RAR archives and an outside tool (2026-12-25)
+
+- **Security:** where bsdtar, 7-Zip or unrar has to unpack a member of an encrypted RAR archive, only that member is decrypted for it (in a solid archive,
+  those that it is unpacked from too), a piece at a time, and the copy is removed at once. It was a copy of the whole archive for each password, kept until
+  the archive was closed, with each member whole in memory. Without such a tool nothing is decrypted.
+- A RAR member, or one that a tool unpacks, is refused when it would leave less than 1 GiB free where temporary files are.
+
 ### Where a redirect may lead (2026-12-25)
 
 - **Security:** a disk's server can send a request on only to an address that is no nearer to this computer than its own, never from https to http, and at

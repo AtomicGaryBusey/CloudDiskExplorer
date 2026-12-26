@@ -26,7 +26,7 @@ import time
 from ..account import Stopped, handed
 from ..unread import unanswered
 from ..winpath import program
-from . import ArchiveError
+from . import ArchiveError, room
 
 COPY = 4 << 20
 
@@ -136,6 +136,17 @@ def _windows_tar() -> str | None:
     return _WINDOWS_TAR[0]
 
 
+def _room_for_copy(fs, member) -> None:
+    """Room for a copy of the archive, and for the member beside it: asked before the copy is written."""
+    volumes = getattr(fs, "volumes", None)
+    room((sum(size for _, size in volumes) if volumes else fs.fh.seek(0, 2)) + member.size)
+
+
+def tools(kind: str) -> list:
+    """The tools here that may read an archive of a kind."""
+    return [exe for exe in (bsdtar(), seven_zip(), unrar() if kind == "rar" else None) if exe]
+
+
 def extract(fs, member):
     """The member's contents in a temporary file. libarchive shows "\\" in names written on Windows as "/" in some
     formats and not in others, so both spellings are tried."""
@@ -187,6 +198,7 @@ def _extract_unrar(fs, member, name: str):
     if any(c in name for c in "*?@") or name.startswith("-"):
         raise ArchiveError(_NOT_PASSABLE.format(tool="unrar"))
     memory = [f"-mdx{switch[6:]}" for switch in _memory_switch(fs, member)]     # (-smemx6g: unrar's -mdx6g)
+    _room_for_copy(fs, member)
     with tempfile.TemporaryDirectory() as work:
         volumes = getattr(fs, "volumes", None)
         if volumes:
@@ -268,6 +280,7 @@ def _extract_7zip(fs, member, name: str):
         raise ArchiveError("7-Zip is not installed")
     if any(c in name for c in "*?") or name.startswith("-"):     # its own reason, not "not installed" (D-517)
         raise ArchiveError(_NOT_PASSABLE.format(tool="7-Zip"))
+    _room_for_copy(fs, member)
     with tempfile.TemporaryDirectory() as work:
         volumes = getattr(fs, "volumes", None)
         if volumes:   # each volume as its own file, named as 7-Zip expects a set
@@ -300,6 +313,7 @@ def _extract(fs, member, name: str):
     copy = None
     try:
         if fs.kind == "7z":
+            _room_for_copy(fs, member)
             # closed before bsdtar opens it, removed after: Windows refuses to open a file another holds open
             # with delete-on-close (the engineering review's D-517)
             with tempfile.NamedTemporaryFile(suffix=".7z", delete=False) as held:
@@ -340,6 +354,7 @@ def _run(tool: str, command: list, fs, member, feed=None):
     the member's size, so a crafted member that expands far past what the archive says cannot fill the disk.
     `feed(sink)` writes the tool's standard input; without it the tool gets none. The tool runs in a session of
     its own, without the terminal: one that wants a password cannot ask the examiner for it, or wait for it."""
+    room(member.size)
     quiet = _deadline(fs)                       # before the feed reads the handle it seeks (D-517)
     out, errors = tempfile.TemporaryFile(), tempfile.TemporaryFile()
     try:

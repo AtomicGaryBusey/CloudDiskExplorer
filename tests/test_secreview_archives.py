@@ -825,6 +825,7 @@ def test_an_external_tool_is_given_time_for_the_members_size_and_stopped_when_it
     to write a 4.4 GB member, which takes 47 s on one machine (Windows 11 x64, 2026-12-03: a correct tool stopped).
     A tool that keeps writing goes on, for as long as the member's size allows; one that writes nothing for the
     archive's time is stopped; and one that trickles past the member's time is stopped too."""
+    monkeypatch.setattr(external, "room", lambda size: None)        # (sizes that no disk has room for)
     import time
 
     from cdexp.archive import Member

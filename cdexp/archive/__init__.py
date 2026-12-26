@@ -78,6 +78,23 @@ class damage:
         return False
 
 
+def room(size: int) -> None:
+    """ArchiveError when `size` bytes more, unpacked into the temporary folder, would leave less than files.FREE_RESERVE free
+    there: an archive's word for a member's size could fill the disk."""
+    import shutil
+    import tempfile
+
+    from ..files import FREE_RESERVE
+
+    try:
+        free = shutil.disk_usage(tempfile.gettempdir()).free
+    except OSError:
+        return
+    if free < size + FREE_RESERVE:
+        raise ArchiveError(f"unpacking it takes {size} bytes in the temporary folder, whose disk has {free} free "
+                           f"({FREE_RESERVE} are kept free)")
+
+
 def dos_time(date: int, time: int) -> int | None:
     """An MS-DOS date and time (local time of the machine that wrote it, no zone) as ns, taken as UTC."""
     try:
