@@ -485,7 +485,7 @@ text) had these already. Left:
 - [x] (done 2026-12-25) The same for blocks named through an indirect block or an extent tree's node. (`@N` of a deleted ext inode says already that
   it may hold a later file's bytes.)
 - [ ] Two versions of cdexp on one computer each rebuild the other's index (a different schema is taken for out of date).
-- [ ] Clocks: `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
+- [ ] Clocks: (done 2026-12-26) `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.
 - [x] (done 2026-12-23) `diff --hash-estimate` in the GUI's dialog.
 - [x] (done 2026-12-25) 0 rows where a folder could not be read when the volume was indexed: said by every analysis that finds its files there.

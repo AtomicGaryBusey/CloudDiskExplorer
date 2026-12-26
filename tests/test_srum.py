@@ -130,6 +130,34 @@ def test_the_srum_command(tmp_path, monkeypatch, fake_ese):
     assert list(missing.rows) == [] and any("not found: /nope.dat" in n for n in missing.notes)
 
 
+def test_a_time_written_on_a_wrong_clock_gets_the_corrected_one(tmp_path, monkeypatch, fake_ese):
+    """--clock-corrected, as tasks and the other analyses have it: both of a row's times are judged, the recorded ones stay,
+    and a volume that is not NTFS is refused."""
+    contents = {srum.DEFAULT: _ese()}
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(contents[row["path"]]), None, None))
+    change = {"large": True, "wrong_since": "2026-08-31T05:00:00Z", "old_time": "2026-08-31T06:00:00Z",
+              "jump_seconds": -86400.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change], summary={}))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    asked = types.SimpleNamespace(path=None, tables=["network", "connectivity"], clock_corrected=True)
+    result = ops.run_srum(session, asked, lambda m: None)
+    rows = list(result.rows)
+    assert [r["time"][:19] for r in rows] == ["2026-08-31T05:44:00"] * 3
+    assert [r["time_corrected"][:19] for r in rows] == ["2026-08-30T05:44:00"] * 3
+    assert all("clock change, record 7" in r["clock_note"] for r in rows)
+    since = {**change, "wrong_since": "2026-07-17T21:00:00Z", "old_time": "2026-07-17T22:00:00Z", "record": 8}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[since], summary={}))
+    link = list(ops.run_srum(session, asked, lambda m: None).rows)[-1]
+    assert link["connected_since"].startswith("2026-07-17T21:1") and "connected_since" in link["clock_note"] \
+        and "record 8" in link["clock_note"]
+    assert [c for c, _ in result.columns][-3:] == ops.CORRECTED_COLUMNS and result.summary["network"] == 2
+    assert any("used on the other clock" in n for n in result.notes)
+    session.volume.fs_type = "fat"
+    with pytest.raises(SystemExit, match="NTFS"):
+        ops.run_srum(session, asked, lambda m: None)
+
+
 def test_cli_and_gui_registration():
     from cdexp import cli
     from cdexp.gui import analysis, server
@@ -138,6 +166,10 @@ def test_cli_and_gui_registration():
     assert args.tables == ["network", "app"] and args.func is cli.cmd_srum
     assert analysis.KINDS["srum"][0] is None and "srum" in server.FEATURES
     assert analysis.Analyses._options("srum", {"tables": ["network"], "path": "/x/SRUDB.dat"}).tables == ["network"]
+    assert analysis.Analyses._options("srum", {"clock_corrected": True}).clock_corrected is True
+    assert "srum-clock-corrected" in server.FEATURES
+    with pytest.raises(Exception, match="true or false"):
+        analysis.Analyses._options("srum", {"clock_corrected": "yes"})
     with pytest.raises(Exception, match="unknown"):
         analysis.Analyses._options("srum", {"tables": ["bogus"]})
 

@@ -126,7 +126,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
 
 // Those that take --clock-corrected and give it in columns of its own (timeline and browser-history have their own box)
 const CLOCK_KINDS: AnalysisKind[] = ["journal", "evtx", "lnk", "jumplists", "shellbags", "explorer", "launched", "prefetch",
-                                     "execution", "tasks"];
+                                     "execution", "srum", "tasks"];
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {

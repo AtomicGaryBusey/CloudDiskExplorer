@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `srum --clock-corrected` (API `clock_corrected`, feature `srum-clock-corrected`; in the GUI too): beside each time that Windows wrote on a
+  wrong clock, the corrected time or an estimate, and why, as `tasks` and the other analyses do.
 - **Fixed, can affect results:** the manifest of a carve started in the GUI (or through the MCP server) names only the
   carved disk's own source where that has no strong version marker. It named every such source open in the program. The
   files, hashes and offsets in it were right.

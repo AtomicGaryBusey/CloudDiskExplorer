@@ -8926,6 +8926,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--table", dest="tables", action="append", choices=["network", "app", "connectivity"],
                    help="only this table: network (bytes per app), app (CPU and disk per app), connectivity "
                         "(repeatable; default all three)")
+    p.add_argument("--clock-corrected", action="store_true", help=CLOCK_COLUMNS_HELP)
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

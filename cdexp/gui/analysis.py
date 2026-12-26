@@ -112,7 +112,7 @@ KINDS = {
                         "clock_corrected": False, "format": "csv",
                         "output": None}),
     "execution": (None, {"sources": None, "clock_corrected": False, "format": "csv", "output": None}),
-    "srum": (None, {"path": None, "tables": None, "format": "csv", "output": None}),
+    "srum": (None, {"path": None, "tables": None, "clock_corrected": False, "format": "csv", "output": None}),
     "tasks": (None, {"clock_corrected": False, "format": "csv", "output": None}),
     "tcc": (None, {"format": "csv", "output": None}),
     "biome": (None, {"streams": None, "format": "csv", "output": None}),
@@ -192,8 +192,8 @@ def _carve(session, opts, log, disk_state, job=None):
                 anchor.close()
 
 
-# analyses whose times are the registry's or a jump list's: --clock-corrected is a plain switch (ops.with_clock)
-CLOCKED = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
+# analyses whose times are the registry's, a jump list's or SRUM's: --clock-corrected is a plain switch (ops.with_clock)
+CLOCKED = ("execution", "explorer", "jumplists", "launched", "shellbags", "srum", "tasks")
 
 
 class GuiSession(cli.Session):

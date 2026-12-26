@@ -307,7 +307,10 @@ def run_srum(session, opts, log) -> Result:
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(notes)
 
-    return norows.explained(session, _simple_result("srum", SRUM_COLUMNS, rows), lambda: [
+    result = _ops.with_clock(session, opts, log, _simple_result("srum", SRUM_COLUMNS, rows), ("time", "connected_since"), "SRUM",
+                             "a row adds up what was used before its time, so where the clock was changed within that hour, "
+                             "part of it was used on the other clock")
+    return norows.explained(session, result, lambda: [
         Looked("SRUM databases", len(found), unread, missing=missing, places=opts.path or [srum.DEFAULT],
                asked=f"only {', '.join(wanted)}", uncounted=len(wanted) < len(srum.TABLES))])
 

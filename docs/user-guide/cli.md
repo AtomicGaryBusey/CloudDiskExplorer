@@ -3622,7 +3622,7 @@ SRUM, the System Resource Usage Monitor (Windows 8 and later): per program and u
 weeks back, what each did. Often the only record on disk of how much data a program sent.
 
 ```
-cdexp srum [-v LABEL] [--table network|app|connectivity ...] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp srum [-v LABEL] [--table network|app|connectivity ...] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
 `PATH` is an `SRUDB.dat`, or a folder for every one under it (default `/Windows/System32/sru/SRUDB.dat`). One row per
@@ -3636,6 +3636,10 @@ names it, `\Device\HarddiskVolumeN\...`, a service, or a packaged app's ID; `#N`
   foreground and the background.
 - **connectivity** (Network Connectivity): `interface`, `connected_seconds` and `connected_since`. Its `app` and `user`
   are not a program's or an account's.
+
+`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
+does, for `time` and `connected_since`; `time_corrected` is of `time`. A row adds up what was used before its time: where the
+clock was changed within that hour, part of it was used on the other clock. It reads `clock-changes` first.
 
 A database copied from a running Windows was not shut down cleanly: it is read as its pages are, and rows held only
 in its transaction logs (`SRU*.log`) are not applied; a note says so. Checked on a Windows 11 (build 26200) VM: its
