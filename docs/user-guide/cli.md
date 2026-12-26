@@ -6768,15 +6768,22 @@ entry records), then one for each entry after `.` and `..`, up to the end mark o
 within one of this volume's clusters. Names, sizes and times are shown; **nothing is read by the cluster numbers they
 record**, so there is no hash, `data_runs` or `data_offset`, and `stat` and `cat` by `@entry_offset` say so.
 `summary.unplaced_directories` counts them; the first 4,096 are listed and the rest counted in a note. Only the start
-of each free cluster is looked at, so a directory that begins inside a cluster of this volume is not found. No boot
-sector of an earlier file system is applied to them ([`check-disk`](#check-disk) names those).
+of each free cluster is looked at, so a directory that begins inside a cluster of this volume is not found.
+
+Where there are such directories, the boot sectors of earlier FAT file systems outside the partitions, those that
+[`check-disk`](#check-disk) names, are tried on them. A directory fits one if it lies exactly where that file system has the cluster
+its `.` entry names. Its rows then name the volume (`at:OFFSET:SIZE`) that opens the earlier file system, with the
+folder's files; `fat-orphans` itself still reads nothing by it. `summary.unplaced_boot_sectors` lists each boot sector tried
+(`offset`, `fs`, `volume`, `cluster_size`, `data_start` as a byte of this volume, and `directories`, how many fit it), and a
+note says it, also where none was found or none fits. It is `null` where they were not looked for: more than 2 GiB
+written outside the partitions, or a volume that is not one run of the disk; the note says which.
 
 Two or more of them can tell the geometry they were written under: each records its own cluster's number, so for each
 cluster size FAT has (512 bytes to 256 KiB) it gives the byte where the data area would start, and directories of one
 format agree on one pair. `summary.unplaced_geometries` lists the pairs that at least two directories with different numbers
 agree on, most of them first (`cluster_size`, `data_start` as a byte of this volume, which can be before it, and `directories`,
-how many), and a note says it. It is an inference, stronger the more of them agree, to compare with a boot sector that `check-disk`
-names; nothing is read by it.
+how many), and a note says it. It is an inference, stronger the more of them agree, for when no boot sector fits;
+nothing is read by it.
 
 FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
 by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes

@@ -250,6 +250,13 @@ def _read(disk, start: int, end: int) -> bytes:
     return disk.read(end - start)
 
 
+def to_survey(disk) -> int:
+    """The bytes outside the partitions that `survey` reads: the written ones where the disk or its image names them, else all."""
+    outside = _outside(disk.size, _partitions(disk))
+    allocated, _ = _allocation(disk)
+    return sum(end - start for start, end in (outside if allocated is None else _written(disk, outside, allocated)))
+
+
 def survey(disk) -> dict:
     """Classify everything written outside the partitions. What cannot be read there is a region too, never counted as
     empty; `inside`: what could not be read in the volumes, where a volume's first sector was asked for."""

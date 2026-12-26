@@ -255,6 +255,14 @@ def geometries(places, volume_offset: int | None = None) -> list[tuple[int, int,
     return sorted(found, key=lambda g: (-g[2], g[0], g[1]))[:MAX_GEOMETRIES]
 
 
+def fits(found: dict, at: int, named: int) -> bool:
+    """Whether a directory at disk byte `at` whose "." names cluster `named` lies where the FAT file system `found` (one of
+    diskcheck.survey's `file_systems`) has that cluster."""
+    layout = found["layout"]
+    return 2 <= named < layout["clusters"] + 2 and \
+        at == found["offset"] + layout["data"] + (named - 2) * layout["cluster_size"]
+
+
 def unplaced_at(fs, offset: int) -> bool:
     """Whether volume byte `offset` lies in a cluster, free in the FAT (or overwritten there), that begins a directory
     of another geometry: the cluster numbers in its entries say nothing about this volume."""

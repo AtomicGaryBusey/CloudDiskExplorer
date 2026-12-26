@@ -805,6 +805,71 @@ def test_the_geometry_that_directories_of_another_one_agree_on(env, windows, tmp
             f"byte {start} of this volume, has them") in err
 
 
+def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_directories(env, windows, tmp_path, capsysbinary,
+                                                                                          monkeypatch):
+    """The MCP server's round r1229: agents found no way to apply the boot sectors that check-disk names."""
+    import argparse
+    import shutil
+
+    from cdexp import diskcheck
+    from cdexp.analyses import recovery
+
+    image = tmp_path / "earlier.vhd"
+    shutil.copy(windows / "winorph.vhd", image)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    fs, base, size = session.volume.fs, session.volume.offset, session.disk.size
+    free = [c for c in fatdeleted.free_clusters(fs) if c > 30]
+    places = [base + fatdeleted.cluster_offset(fs, c) for c in free[:200]]
+    session.close()
+    boot_at = 2 * 512                           # between the partition table and the partition
+    assert base > boot_at + 512
+    boot = bytearray(512)                       # FAT16, clusters of 1024 bytes, FATs of 64 sectors
+    boot[0:3], boot[3:11], boot[510:512] = b"\xeb\x3c\x90", b"MSDOS5.0", b"\x55\xaa"
+    struct.pack_into("<HBHBHHBH", boot, 11, 512, 2, 1, 2, 512, 0, 0xF8, 64)
+    struct.pack_into("<I", boot, 28, boot_at // 512)
+    struct.pack_into("<I", boot, 32, (size - 512 - boot_at) // 512)
+    layout = diskcheck.boot_sector(bytes(boot))["layout"]
+    data = boot_at + layout["data"]
+    fitting = [at for at in places if at > data and (at - data) % 1024 == 0][:2]
+    odd = next(at for at in places if at not in fitting)
+    assert len(fitting) == 2
+    with open(image, "r+b") as f:
+        f.seek(boot_at)
+        f.write(boot)
+        for at, named in [(at, (at - data) // 1024 + 2) for at in fitting] + [(odd, 9999)]:
+            f.seek(at)
+            f.write((_slot(b".          ", named) + _slot(b"..         ", 0)
+                     + _slot(b"OLD     TXT", 40, 0x20, 10)).ljust(512, b"\0"))
+
+    def run():
+        session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+        try:
+            result = recovery.run_fat_orphans(session, argparse.Namespace(no_hash=True), lambda m: None)
+            rows = [r for r in result.rows if str(r["directory"]).startswith("unplaced@")]
+            return rows, result.summary["unplaced_boot_sectors"], "\n".join(result.notes)
+        finally:
+            session.close()
+    rows, tried, notes = run()
+    (one,) = tried
+    label = one["volume"]
+    assert label.startswith(f"at:{boot_at}:")
+    assert (one["offset"], one["fs"], one["cluster_size"], one["data_start"], one["directories"]) == (
+        boot_at, "FAT16", 1024, data - base, 2)
+    named = {r["directory"] for r in rows if label in r["contents"]}
+    assert named == {f"unplaced@{at - base}" for at in fitting}
+    assert sum(label in r["contents"] for r in rows) == 4                  # each folder and its file
+    assert all("cannot be told" in r["contents"] or "can be placed" in r["contents"] for r in rows
+               if r["directory"] == f"unplaced@{odd - base}")
+    assert f"places 2 of the 3 listed: volume {label} opens it" in notes
+    # one that fits none is said to have been tried, and what was not looked for is not said to be absent
+    monkeypatch.setattr(fatdeleted, "fits", lambda *_: False)
+    rows, tried, notes = run()
+    assert tried[0]["directories"] == 0 and "places none of the 3 listed (tried, and does not fit)" in notes
+    monkeypatch.setattr(recovery, "MAX_OUTSIDE", 0)
+    rows, tried, notes = run()
+    assert tried is None and len(rows) == 6 and "not looked for:" in notes and "check-disk` reads them all" in notes
+
+
 def test_a_directory_of_another_geometry_is_capped_and_fat16s_high_word_ignored(env, windows, tmp_path,
                                                                                 capsysbinary, monkeypatch):
     import argparse
