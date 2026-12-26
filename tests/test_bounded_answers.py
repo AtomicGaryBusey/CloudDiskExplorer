@@ -201,7 +201,7 @@ def test_what_is_not_the_body_has_a_limit_too(serve):
     """Interim answers without end, as fast as they come."""
     server = serve(lambda *asked: (0, {}, (b"HTTP/1.1 100 X\r\n\r\n" * 4096 for _ in range(4096))))
     with pytest.raises(requests.exceptions.ConnectionError):
-        blob.ask(blob.http_session(), "GET", server.url, 10, (206,))
+        blob.ask(blob.http_session(), "GET", server.url, 10, (206,), timeout=(5, 5))
     assert server.sent < 32 << 20
 
 
