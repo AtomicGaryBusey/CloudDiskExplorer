@@ -476,7 +476,12 @@ text) had these already. Left:
   those `check-disk` found do not fit, and the order and length of `clock-changes`):
   - [x] (done 2026-12-25) `fsevents` says "there is no such folder on this volume" where `/.fseventsd` is there as a deleted entry: say so.
   - [x] (done 2026-12-25) A volume whose root is all zeros: the index says "damaged on the disk", `volinfo` "reads as zeros". Say the same in both.
-  - [ ] `diff` inside images: hashes for one folder of the image, where the whole costs too much.
+  - [x] (done 2026-12-26: `--hash-changed` reads only the files that already show a change) `diff` inside images: hashes for one folder of the
+    image, where the whole costs too much.
+- [ ] From the MCP server's evaluation of stable-20261226b (no fault found; wishes): (done 2026-12-26: `fat-orphans` tries the boot sectors of
+  earlier FAT file systems; `clock-changes` has `basis`, `explained_by` and `summary.stretches`)
+  - [ ] The messages of `check-disk`, `fat-orphans` and `udf-history` name routes of the command line and of the GUI's API, which the MCP server's
+    callers have to pass over: the server maps them.
 - [x] (done 2026-12-25) A fault of cdexp's own inside a read (a TypeError, say) was taken by `grep` for a file that cannot be read, and by the
   other analyses that go on past one.
 - [ ] A source that does not answer: a cancel is not heard while a job waits for another's hold on the volume, while a disk is opened, inside
