@@ -611,7 +611,8 @@ def test_an_image_path_that_would_parse_elsewhere_is_refused_and_errors_are_scru
     from cdexp import ops
 
     side = types.SimpleNamespace(source="https://acct.blob.core.windows.net/c/disk.vhd?sig=SECRET",
-                                 volume=types.SimpleNamespace(label="0"))
+                                 volume=types.SimpleNamespace(label="0"), case_insensitive=True,
+                                 index=types.SimpleNamespace(lookup_all=lambda path, case_insensitive: [{"id": 7}]))
     inside = {}
     rows = ops._diff_into_images(side, side, [({"path": "/a#/b.vhd"}, {"path": "/a#/b.vhd"})],
                                  types.SimpleNamespace(), inside, lambda m: None)
@@ -621,7 +622,7 @@ def test_an_image_path_that_would_parse_elsewhere_is_refused_and_errors_are_scru
         raise SystemExit(f"could not open {args.disk}")
     monkeypatch.setattr(cli, "Session", fail)
     inside = {}
-    ops._diff_into_images(side, side, [({"path": "/x.vhd"}, {"path": "/x.vhd"})], types.SimpleNamespace(), inside,
+    ops._diff_into_images(side, side, [({"path": "/x.vhd", "id": 7}, {"path": "/x.vhd", "id": 7})], types.SimpleNamespace(), inside,
                           lambda m: None)
     assert "SECRET" not in inside["/x.vhd"]["error"] and "<redacted>" in inside["/x.vhd"]["error"]
 
@@ -972,9 +973,7 @@ def test_two_entries_of_one_image_path_are_each_said_as_they_turned_out(tmp_path
         volume = types.SimpleNamespace(label="0")
 
         def __init__(self, opts):
-            opened.append(opts.disk)
-            if len(opened) > 2:                     # the first pair opens, the second does not
-                raise SystemExit("not an image")
+            opened.append(opts.disk)                # by its path: the first entry's, whichever of the two is asked for
 
         def close(self):
             pass
@@ -988,7 +987,8 @@ def test_two_entries_of_one_image_path_are_each_said_as_they_turned_out(tmp_path
     assert sorted(r["hash"] for r in result.rows) == sorted([casework.INSIDE, casework.NOT_INSIDE])
     inside = result.summary["inside_images"]
     assert len(inside) == 2 and "error" not in inside["/vm.vhdx"]
-    assert [v["error"] for k, v in inside.items() if k != "/vm.vhdx"] == ["not an image"]
+    (error,) = [v["error"] for k, v in inside.items() if k != "/vm.vhdx"]
+    assert "another entry has the same path" in error and "(record 65)" in error and len(opened) == 2
 
 
 def test_the_api_takes_hash_changed():

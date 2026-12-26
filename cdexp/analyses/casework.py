@@ -121,6 +121,11 @@ def _diff_into_images(a, b, images, opts, inside: dict, log, plan=None, compared
                 if inner_mod.split(source) != (session.source, session.volume.label, row["path"]):
                     raise ValueError("its path holds \"#/\" or \":/\", which an inner: source cannot name "
                                      "unambiguously: compare it by hand")
+                # a source names a path, which several entries can share: only the one it opens is compared (the commit
+                # security review of c9437ad3)
+                if session.index.lookup_all(row["path"], case_insensitive=session.case_insensitive)[0]["id"] != row["id"]:
+                    raise ValueError("another entry has the same path, and an inner: source opens that one: compare this one by "
+                                     f"hand (record {row['ref']})")
                 log(f"opening the image {cli._printable(row['path'])} on side {'A' if session is a else 'B'}")
                 sides.append(cli.Session(argparse.Namespace(disk=source, volume="auto", rebuild=False)))
             if plan is not None:
