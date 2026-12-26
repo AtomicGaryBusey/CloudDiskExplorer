@@ -6437,16 +6437,18 @@ def cmd_diff(args):
 
     if args.fetch_limit is not None and args.fetch_limit < 0:
         raise SystemExit("--fetch-limit is a number of bytes, 0 or more")
+    opened = []
     try:
         with fetchlimit.held(args.fetch_limit):
-            a = Session(_argparse.Namespace(disk=args.disk_a, volume=args.volume_a, rebuild=False))
-            b = Session(_argparse.Namespace(disk=args.disk_b, volume=args.volume_b, rebuild=False))
-            _emit(ops.run_diff(a, b, args), "json" if args.json else args.format, args.output)
+            for disk, volume in ((args.disk_a, args.volume_a), (args.disk_b, args.volume_b)):
+                opened.append(Session(_argparse.Namespace(disk=disk, volume=volume, rebuild=False)))
+            _emit(ops.run_diff(*opened, args), "json" if args.json else args.format, args.output)
     except fetchlimit.Reached as ended:
         raise SystemExit(f"{ended} (--fetch-limit): the comparison is not whole, so what it does not list may have "
                          f"changed all the same") from None
-    a.close()
-    b.close()
+    finally:
+        for session in opened:
+            session.close()
 
 
 def _when(text: str | None) -> int | None:

@@ -14,6 +14,7 @@ in memory.
 from __future__ import annotations
 
 import base64
+import contextvars
 import json
 import threading
 import time
@@ -70,6 +71,21 @@ def client(service: str, region: str | None, profile: str | None):
                                                   max_pool_connections=DEFAULT_WORKERS * 2))
 
 
+# [sends of the block being asked for, its length], while it is asked for
+_sends: contextvars.ContextVar[list | None] = contextvars.ContextVar("cdexp_ebs_sends", default=None)
+
+
+def _sent_again(**_) -> None:
+    """botocore is about to send a GetSnapshotBlock. The first send was counted before botocore was asked; it makes a failed
+    one again by itself, and each of those can bring a whole block too. (fetchlimit.Reached is no Exception, so botocore
+    neither keeps it nor tries once more.)"""
+    sends = _sends.get()
+    if sends is not None:
+        sends[0] += 1
+        if sends[0] > 1:
+            fetchlimit.take(sends[1])
+
+
 class EbsSnapshotDisk(RemoteDisk):
     """An EBS snapshot read block by block (see the module docstring)."""
 
@@ -82,6 +98,8 @@ class EbsSnapshotDisk(RemoteDisk):
         self.url = source
         self.snapshot, self.region, self.profile = parse(source)
         self.client = ebs_client or client("ebs", self.region, self.profile)
+        if (events := getattr(getattr(self.client, "meta", None), "events", None)) is not None:
+            events.register("before-send.ebs.GetSnapshotBlock", _sent_again, unique_id="cdexp-fetch-limit")
         self.workers = workers
         self.stats = Stats()
         self._local = threading.local()
@@ -137,6 +155,9 @@ class EbsSnapshotDisk(RemoteDisk):
             hint = key_refusal(exc)
             raise RemoteError(f"EBS {operation} on {self.snapshot} failed: {exc}"
                               + (f". {hint}" if hint else "")) from None
+        except fetchlimit.Reached:
+            status = "stopped at the fetch limit"
+            raise
         finally:
             entry = {"t": time.time(), "method": operation, "status": status,
                      "seconds": round(time.perf_counter() - start, 4)}
@@ -147,6 +168,15 @@ class EbsSnapshotDisk(RemoteDisk):
                 self._pending_log.append(line)
             else:
                 self.audit.write(line)
+
+    def _ask_block(self, index: int, token: str) -> dict:
+        """GetSnapshotBlock, with every send of it counted (fetchlimit.py) before it goes out."""
+        fetchlimit.take(self.page)
+        mark = _sends.set([0, self.page])
+        try:
+            return self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
+        finally:
+            _sends.reset(mark)
 
     def _list_blocks(self) -> tuple[list[int], int, int]:
         """Every listed block's index (tokens kept in memory), the block size and the volume size in GiB."""
@@ -215,8 +245,7 @@ class EbsSnapshotDisk(RemoteDisk):
     def _fetch_run(self, first: int, count: int) -> None:
         for index in range(first, first + count):
             token = self._token(index)
-            fetchlimit.take(self.page)
-            reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
+            reply = self._ask_block(index, token)
             data = reply["BlockData"].read()
             self._check_block(index, reply, data)
             data = data[:self._page_length(index)]       # a last block past the disk's end (EBS sizes are whole GiB)
@@ -237,6 +266,5 @@ class EbsSnapshotDisk(RemoteDisk):
             self._list_blocks()
             return
         token = self._token(index)
-        fetchlimit.take(self.page)
-        reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
+        reply = self._ask_block(index, token)
         self._check_block(index, reply, reply["BlockData"].read())

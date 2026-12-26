@@ -186,3 +186,106 @@ def test_the_api_takes_whole_numbers_only():
     for bad in (-1, 1.5, "5", True, [1]):
         with pytest.raises(Exception, match="fetch_limit must be"):
             options("diff", {"fetch_limit": bad})
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    """boto3's own client for EBS, asking a server on this computer: (disk, blocks sent, ways the next sends go wrong)."""
+    import base64
+    import hashlib
+    import http.server
+    import threading
+
+    boto3 = pytest.importorskip("boto3")
+    from botocore.config import Config
+
+    from cdexp import ebs
+
+    page, sent, wrong = 512 * 1024, [], []
+    data = b"block" + bytes(page - 5)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            if "/blocks/" not in self.path:
+                body = json.dumps({"Blocks": [{"BlockIndex": n, "BlockToken": f"t{n}"} for n in range(4)],
+                                   "BlockSize": page, "VolumeSize": 1, "ExpiryTime": 4_000_000_000}).encode()
+                return self.give(200, body, {"Content-Type": "application/json"})
+            sent.append(page)
+            how = wrong.pop(0) if wrong else None
+            if how == "gone":                       # nothing comes back
+                self.close_connection = True
+                return None
+            return self.give(503 if how == "refused" else 200, data, {
+                "x-amz-Data-Length": str(page), "x-amz-Checksum-Algorithm": "SHA256",
+                "x-amz-Checksum": base64.b64encode(hashlib.sha256(data).digest()).decode()})
+
+        def give(self, status, body, headers):
+            self.send_response(status)
+            for name, value in {**headers, "Content-Length": str(len(body))}.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+
+    here = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    here.daemon_threads = True
+    thread = threading.Thread(target=here.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr("botocore.retries.standard.ExponentialBackoff.delay_amount", lambda *_: 0)
+    client = boto3.client("ebs", region_name="us-east-2", aws_access_key_id="made", aws_secret_access_key="up",
+                          endpoint_url=f"http://127.0.0.1:{here.server_address[1]}",
+                          config=Config(retries={"max_attempts": 6, "mode": "adaptive"}, proxies={}))
+    disk = ebs.EbsSnapshotDisk(f"ebs://{SNAP}?region=us-east-2", ebs_client=client)
+    disk.readahead_pages = 1
+    yield disk, sent, wrong
+    disk.close()
+    client.close()
+    here.shutdown()
+    here.server_close()
+    thread.join()
+
+
+@pytest.mark.parametrize("how", ["refused", "gone"])
+def test_each_send_that_botocore_makes_by_itself_counts(aws, how):
+    """The review of 35d3314b: botocore tries a failed request again inside one call, and only the call was counted. A
+    refusal here comes with a body as long as a block."""
+    disk, sent, wrong = aws
+    wrong[:] = [how, how]
+    with fetchlimit.held(3 * disk.page) as limit:           # to its last byte
+        assert disk.pread(5, 0) == b"block"
+    assert limit.asked == sum(sent) == 3 * disk.page
+    del sent[:]
+    wrong[:] = [how, how]
+    with pytest.raises(fetchlimit.Reached), fetchlimit.held(3 * disk.page - 1) as limit:       # a byte short
+        disk.pread(5, disk.page)
+    assert limit.asked == sum(sent) == 2 * disk.page
+    assert "stopped at the fetch limit" in disk._pending_log[-1]
+    del sent[:], wrong[:]
+    assert disk.pread(5, 2 * disk.page) == b"block" and len(sent) == 1                         # no limit: nothing in the way
+
+
+def test_two_disks_of_one_client_count_each_send_once(aws):
+    from cdexp import ebs
+
+    disk, sent, wrong = aws
+    other = ebs.EbsSnapshotDisk(f"ebs://{SNAP}?region=us-east-2", ebs_client=disk.client)
+    wrong[:] = ["refused"]
+    with fetchlimit.held(1 << 30) as limit:
+        assert other.pread(5, 0) == b"block"
+    assert limit.asked == sum(sent) == 2 * disk.page
+    other.close()
+
+
+def test_the_command_closes_both_disks_when_the_limit_ends_it(pair, weak, asked, monkeypatch):  # noqa: F811
+    closed, real = [], cli.Session.close
+    monkeypatch.setattr(cli.Session, "close", lambda self: closed.append(self) or real(self))
+    parser = cli.build_parser()
+    args = parser.parse_args(["diff", *pair, "--hash", "--fetch-limit", str(1 << 20)])
+    monkeypatch.setattr(cli, "_emit", lambda *_: fetchlimit.take(1 << 30))
+    with pytest.raises(SystemExit, match="fetch-limit"):
+        cli.cmd_diff(args)
+    assert len(closed) == 2
