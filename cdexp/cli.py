@@ -6433,11 +6433,18 @@ def cmd_diff(args):
     """Compare two volumes' indexes: files added, removed and modified (live entries only)."""
     import argparse as _argparse
 
-    from . import ops
+    from . import fetchlimit, ops
 
-    a = Session(_argparse.Namespace(disk=args.disk_a, volume=args.volume_a, rebuild=False))
-    b = Session(_argparse.Namespace(disk=args.disk_b, volume=args.volume_b, rebuild=False))
-    _emit(ops.run_diff(a, b, args), "json" if args.json else args.format, args.output)
+    if args.fetch_limit is not None and args.fetch_limit < 0:
+        raise SystemExit("--fetch-limit is a number of bytes, 0 or more")
+    try:
+        with fetchlimit.held(args.fetch_limit):
+            a = Session(_argparse.Namespace(disk=args.disk_a, volume=args.volume_a, rebuild=False))
+            b = Session(_argparse.Namespace(disk=args.disk_b, volume=args.volume_b, rebuild=False))
+            _emit(ops.run_diff(a, b, args), "json" if args.json else args.format, args.output)
+    except fetchlimit.Reached as ended:
+        raise SystemExit(f"{ended} (--fetch-limit): the comparison is not whole, so what it does not list may have "
+                         f"changed all the same") from None
     a.close()
     b.close()
 
@@ -8377,6 +8384,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="read no file's contents and compare nothing: print how many files and bytes --hash would read "
                         "under each maximum size, on each side and (with --into-images) inside each image, and for a "
                         "remote source how many bytes would be fetched")
+    p.add_argument("--fetch-limit", type=int, metavar="BYTES",
+                   help="stop, with an error, before the disks' remote sources are asked for more than this many bytes "
+                        "(everything the command reads of them counts, a request made again too; 0: only what the cache has)")
     p.add_argument("--atime", action="store_true",
                    help="list a file whose only change is its accessed time as modified (counted in the summary's "
                         "accessed_only either way: reading a file sets it, so they are many)")

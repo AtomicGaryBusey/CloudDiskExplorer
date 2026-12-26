@@ -7847,7 +7847,7 @@ uses: a shadow copy against the live volume, snapshots of the same disk taken on
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
            [--deleted] [--hash] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES]
-           [--hash-estimate] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
+           [--hash-estimate] [--fetch-limit BYTES] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
            [--format txt|csv|json] [-o FILE] DISK_A DISK_B
 ```
 
@@ -7938,6 +7938,13 @@ size and times on both sides is looked inside only if its contents turn out to d
 first 5. Its files are then not in the table. On a source with no strong version marker nothing read is kept, so a page
 several files share is fetched for each (a note says so). The same where the cache's disk is full.
 
+So an estimate is not a limit. To be sure that a run downloads no more than an amount, give it as `--fetch-limit BYTES`
+(API `fetch_limit`). Every request for bytes of a remote disk is counted before it is made, by the length it asks for: files'
+contents, metadata, read-ahead, an index the command has to build, and a request that failed and is made again. The one
+that would go over is not made. The command ends with an error, as **the comparison is not whole**, and an `--output`
+file is not written. Pages in the cache cost nothing, so a second run goes on where the first stopped, if the source's
+pages are kept. The lists that a cloud gives of a disk's used ranges are not counted.
+
 A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
 left out of the comparison instead of being reported as removed or added, and a warning names the directories and
 counts the entries (`not_compared` and `unread_directories` in the JSON summary).
@@ -7955,6 +7962,7 @@ counts the entries (`not_compared` and `unread_directories` in the JSON summary)
 | `--hash` | Compare contents (SHA-256) where kind, size and times agree, and find moved copies by contents. Reads those files on both sides |
 | `--hash-max-size BYTES` | With `--hash`, read no file larger than this: its `hash` column says `not hashed: larger than BYTES bytes (--hash-max-size)`, and no move is matched by its contents |
 | `--hash-estimate` | Read no file's contents and compare nothing: print what `--hash` would read under each maximum size (see [below](#what-a-hashed-diff-would-read)) |
+| `--fetch-limit BYTES` | Stop, with an error, before the remote sources are asked for more than this many bytes (see [below](#what-a-hashed-diff-would-read)). `0`: read only what the cache holds. Without it there is no limit |
 | `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |
 | `--older-first-likely` | As `--older-first`, and also when only the sides' own file times say B is likely the earlier (`sides_order`'s `likely_older`, an inference): the summary's `swapped_on` and a note say so |
 | `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |

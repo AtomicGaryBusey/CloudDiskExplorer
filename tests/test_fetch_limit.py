@@ -1,0 +1,188 @@
+"""diff --fetch-limit (fetchlimit.py): a run asks its remote sources for no more than it was allowed, whatever an estimate
+said. (The review of the MCP server's cost gate, 2026-12-26: an estimate is a plan, not a limit on what a run fetches.)"""
+
+import gzip
+import json
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+
+from cdexp import account, blob, cli, fetchlimit
+from rangehttp import RangeHandler
+from test_ebs import SNAP, StubEbs
+from test_ebs import image as ebs_image  # noqa: F401 (fixture)
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+from test_index_build_id import _indexed
+from test_hashplan import own_cache, served  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """The bytes asked for, as they go out: every try of every request."""
+    seen, real = [], blob.ask
+
+    def ask(session, method, url, *args, **options):
+        span = re.fullmatch(r"bytes=(\d+)-(\d+)", (options.get("headers") or {}).get("Range", ""))
+        if method == "GET" and span:
+            seen.append(int(span[2]) - int(span[1]) + 1)
+        return real(session, method, url, *args, **options)
+    monkeypatch.setattr(blob, "ask", ask)
+    return seen
+
+
+@pytest.fixture
+def pair(served, tmp_path):  # noqa: F811
+    paths = [tmp_path / "a.img", tmp_path / "b.img"]
+    paths[0].write_bytes(gzip.decompress((FIXTURES / "fat32-names.img.gz").read_bytes()))
+    shutil.copy(paths[0], paths[1])
+    return [served(path) for path in paths]
+
+
+@pytest.fixture
+def weak(monkeypatch):
+    """The servers give no strong version marker, so nothing that is read is kept."""
+    monkeypatch.setenv("CDEXP_REUSE_UNVERSIONED", "0")
+    real = RangeHandler.send_header
+    monkeypatch.setattr(RangeHandler, "send_header",
+                        lambda self, name, value: real(self, name, "W/" + value if name == "ETag" else value))
+
+
+def test_a_limit_is_taken_to_its_last_byte_and_no_further():
+    with fetchlimit.held(10) as limit:
+        fetchlimit.take(4)
+        fetchlimit.take(6)
+        assert limit.asked == 10
+    with pytest.raises(fetchlimit.Reached, match="more than the 10 bytes allowed .4 asked for"), fetchlimit.held(10):
+        fetchlimit.take(4)
+        fetchlimit.take(7)
+    fetchlimit.take(1 << 50)                # no limit here
+
+
+def test_work_that_passed_over_the_end_ends_all_the_same():
+    """A library in C on the way makes an error of its own of it, or nothing."""
+    for error in (None, ValueError("damaged")):
+        with pytest.raises(fetchlimit.Reached), fetchlimit.held(10):
+            with pytest.raises(fetchlimit.Reached):
+                fetchlimit.take(11)
+            with pytest.raises(fetchlimit.Reached):     # and nothing more is asked for, however small
+                fetchlimit.take(1)
+            with pytest.raises(fetchlimit.Reached):
+                account.still_there()
+            if error:
+                raise error
+
+
+def _cache(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / name)
+
+
+def test_the_command_stops_before_its_limit(own_cache, pair, asked, tmp_path, monkeypatch, capsys):  # noqa: F811
+    cli.main(["diff", *pair, "--hash", "--json"])
+    whole = sum(asked)
+    rows = json.loads(capsys.readouterr().out)
+    assert whole and rows == []
+    for limit in (whole, whole - 1, whole // 2, 0):
+        _cache(tmp_path, monkeypatch, f"cache-{limit}")
+        asked.clear()
+        out = tmp_path / f"out-{limit}.json"
+        command = ["diff", *pair, "--hash", "--json", "-o", str(out), "--fetch-limit", str(limit)]
+        if limit == whole:
+            cli.main(command)
+            assert sum(asked) == whole and json.loads(out.read_text(encoding="utf-8")) == []
+            continue
+        with pytest.raises(SystemExit, match=f"more than the {limit} bytes allowed .*the comparison is not whole"):
+            cli.main(command)
+        assert sum(asked) <= limit and not out.exists()
+    # what the cache holds costs nothing
+    _cache(tmp_path, monkeypatch, f"cache-{whole}")
+    asked.clear()
+    cli.main(["diff", *pair, "--hash", "--json", "--fetch-limit", str(whole // 2)])
+    assert sum(asked) <= whole // 2
+    with pytest.raises(SystemExit, match="0 or more"):
+        cli.main(["diff", *pair, "--fetch-limit", "-1"])
+
+
+def test_bytes_that_are_not_kept_count_each_time(served, weak, asked, tmp_path):  # noqa: F811
+    path = tmp_path / "d.img"
+    path.write_bytes(bytes(range(256)) * 4096)
+    disk = blob.RemoteDisk(served(path), None)
+    asked.clear()
+    with pytest.raises(fetchlimit.Reached), fetchlimit.held(35) as limit:
+        for _ in range(9):
+            assert len(disk.pread(10, 0)) == 10
+    assert asked == [10, 10, 10] and limit.asked == 30
+    disk.close()
+
+
+def test_each_try_counts(served, asked, tmp_path, monkeypatch):  # noqa: F811
+    path = tmp_path / "d.img"
+    path.write_bytes(bytes(1 << 20))
+    disk = blob.RemoteDisk(served(path), None)
+    asked.clear()
+    monkeypatch.setattr(blob, "STATUS_WAITS", (0, 0, 0, 0))
+    monkeypatch.setattr(blob, "RETRY_STATUS", {*blob.RETRY_STATUS, 206})        # none is good enough
+    with pytest.raises(fetchlimit.Reached), fetchlimit.held(2 * 512):
+        disk._request("GET", (0, 511))
+    assert asked == [512, 512]
+    disk.close()
+
+
+def test_what_is_read_ahead_on_other_threads_counts(served, asked, tmp_path):  # noqa: F811
+    path = tmp_path / "d.img"
+    path.write_bytes(bytes(range(256)) * (1 << 15))
+    disk = blob.RemoteDisk(served(path), None)
+    asked.clear()
+    apart = [(n * 4 * disk.page, 1) for n in range(max(2, disk.size // (4 * disk.page)))]
+    most = 2 * disk.page
+    with pytest.raises(fetchlimit.Reached), fetchlimit.held(most):
+        disk.prefetch_ranges([*apart, (disk.size - 1, 1)])
+        disk.pread(disk.size, 0)
+    assert sum(asked) <= most
+    disk.close()
+
+
+def test_the_blocks_of_a_snapshot_count(ebs_image, tmp_path):  # noqa: F811
+    from cdexp import ebs
+
+    stub = StubEbs(ebs_image)
+    disk = ebs.EbsSnapshotDisk(f"ebs://{SNAP}?region=us-east-2", cache_dir=tmp_path / "cache", ebs_client=stub)
+    with pytest.raises(fetchlimit.Reached), fetchlimit.held(2 * disk.page) as limit:
+        for start, end in disk.allocated:
+            for at in range(start, end, disk.page):
+                disk.pread(1, at)
+    assert limit.asked == 2 * disk.page == disk.stats.bytes
+    disk.close()
+
+
+def _job(server, label, **options):  # noqa: F811
+    body = {"other_disk": "b", "other_volume": label, "hash": True, **options}
+    return server.wait_job(server.json("POST", vol_url("a", label, "analysis/diff"), body, expect=202)["job"]["id"])
+
+
+def test_the_api_ends_the_job_with_a_code_of_its_own(server, pair, weak, asked):  # noqa: F811
+    for name, url in zip("ab", pair):
+        server.json("POST", "/api/disks", {"name": name, "url": url}, expect=201)
+    label = server.json("GET", "/api/disks/a")["volumes"][0]["label"]
+    builds = {name: _indexed(server, name) for name in "ab"}
+    asked.clear()
+    done = _job(server, label, fetch_limit=0, expect_builds=builds)
+    assert done["status"] == "error" and done["error_code"] == "fetch_limit" and "is not whole" in done["message"], done
+    assert not asked
+    if "partial_rows" in done:              # (only where it had begun to give rows)
+        assert server.json("GET", f"/api/jobs/{done['id']}/result")["summary"]["fetch_limit"] is True
+    done = _job(server, label, fetch_limit=1 << 40)         # the volumes are as usable as before
+    assert done["status"] == "done" and "error_code" not in done and asked
+
+
+def test_the_api_takes_whole_numbers_only():
+    from cdexp.gui import analysis
+
+    options = analysis.Analyses._options
+    assert options("diff", {}).fetch_limit is None and options("diff", {"fetch_limit": 0}).fetch_limit == 0
+    for bad in (-1, 1.5, "5", True, [1]):
+        with pytest.raises(Exception, match="fetch_limit must be"):
+            options("diff", {"fetch_limit": bad})

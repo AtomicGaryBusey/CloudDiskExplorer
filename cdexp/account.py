@@ -38,7 +38,7 @@ import threading
 import time
 import weakref
 
-from . import bounded
+from . import bounded, fetchlimit
 
 MAX_PATHS = 100             # files named in source_failures; the count goes on
 MAX_COUNTED = 1_000_000     # files not read that are told apart, so that each is counted once; "at least" past them
@@ -489,7 +489,7 @@ def building() -> Account | None:
 
 
 def still_there() -> None:
-    """Raise Stopped where the run has ended, or Cancelled where a read was ended by the cancel: a library in C on the way
+    """Raise Stopped where the run has ended, Cancelled where a read was ended by the cancel, or fetchlimit.Reached: a library in C on the way
     (libfshfs) makes an error of its own of it, and the reader above goes on."""
     who = _asker.get()
     if who is not None and who.heard:
@@ -497,6 +497,7 @@ def still_there() -> None:
     run = _current.get()
     if run is not None and run.stops and run.stopped:
         raise Stopped(run.stopped)
+    fetchlimit.still_there()
 
 
 _handed: contextvars.ContextVar = contextvars.ContextVar("cdexp_handed", default=None)     # the file work was handed on for

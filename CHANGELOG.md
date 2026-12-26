@@ -5,6 +5,12 @@
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
 <!-- end of commits -->
 
+### A limit on what a diff downloads (2026-12-26)
+
+- **Added:** `cdexp diff --fetch-limit BYTES` (API `fetch_limit`, feature `diff-fetch-limit`; **Most to download from remote disks** in the GUI): the comparison
+  stops, with an error, before it asks remote disks for more than that. An estimate cannot promise this: a page that the cache could not keep is fetched
+  again, and so is a request that failed. Asked for after a review of the MCP server's cost gate.
+
 ### Why there are no login records or no Recycle Bin items (2026-12-26)
 
 - **Added:** `logins` and `recycle-bin` say why when they give no row, as most analyses do: what was looked for, how much of it was found, and `not read`, `left out`,

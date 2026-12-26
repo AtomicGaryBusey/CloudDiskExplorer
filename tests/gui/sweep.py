@@ -2290,7 +2290,8 @@ class Sweep:
             page.keyboard.press("Enter")
         body = sent.value.post_data_json
         self.record("diff_estimate", "Enter on the button asks for an estimate only, with the size limit",
-                    body.get("hash_estimate") is True and body.get("hash_max_size") == 1048576 and "hash" not in body,
+                    body.get("hash_estimate") is True and body.get("hash_max_size") == 1048576 and "hash" not in body
+                    and "fetch_limit" not in body,
                     json.dumps(body))
         self.wait_jobs("analysis")
         page.wait_for_timeout(1500)
@@ -2301,14 +2302,15 @@ class Sweep:
         self.record("diff_estimate", "the dialog says what would be read, with a row for each size",
                     "would read" in said and table.locator("tbody tr").count() >= 1, said)
         dialog.get_by_role("checkbox", name=re.compile(r"\(--hash:")).check()
+        dialog.get_by_role("textbox", name=re.compile(r"\(--fetch-limit\)")).fill("50")
         page.wait_for_timeout(300)
         self.record("diff_estimate", "an estimate of other options is not left standing",
                     "options have changed" in status.inner_text() and not dialog.get_by_role("table").count())
         with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/diff")) as sent:
             dialog.get_by_role("button", name="Run").click()
         body = sent.value.post_data_json
-        self.record("diff_estimate", "the run takes the size limit",
-                    body.get("hash") is True and body.get("hash_max_size") == 1048576 and "hash_estimate" not in body,
+        self.record("diff_estimate", "the run takes the size limit and the most to download",
+                    body.get("hash") is True and body.get("fetch_limit") == 50 * 1048576 and body.get("hash_max_size") == 1048576 and "hash_estimate" not in body,
                     json.dumps(body))
         self.wait_jobs("analysis")
 

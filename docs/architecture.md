@@ -128,6 +128,7 @@ flowchart TD
 | `cdexp/gui/__init__.py` | Registers the `gui` subcommand (imports the server lazily) | `register` |
 | `cdexp/gui/server.py` | HTTP server: routing, authentication, tickets, unlock requests, static files, browser launch | `App`, `Handler`, `make_server`, `run`, `launch_browser`, `write_launch_file` |
 | `cdexp/gui/state.py` | Open disks, volumes and indexes shared across request threads; unlock verification and rate limiting; error scrubbing | `Library`, `DiskState`, `VolumeState`, `DiskView`, `SharedIndex`, `ApiError`, `scrub`, `entry_json`, `resolve_entry`, `UNLOCK_FAILURES`, `UNLOCK_WINDOW` |
+| `cdexp/fetchlimit.py` | A limit on the bytes that one piece of work asks its remote sources for (`diff --fetch-limit`): each request is counted before it is made |
 | `cdexp/matching.py`, `cdexp/matchchild.py` | A request's regular expression matched in a process of its own with a time limit, and that process (standard library only): `re` cannot be stopped inside a match | `Limited`, `TooSlow`, `serve` |
 | `cdexp/winjob.py` | Windows: a child process that ends when cdexp does, however cdexp ends (a job object) | `tie` |
 | `cdexp/gui/jobs.py` | Background jobs for index builds and exports | `JobManager`, `Job`, `Cancelled` |

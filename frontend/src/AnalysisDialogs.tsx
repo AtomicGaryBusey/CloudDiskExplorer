@@ -391,6 +391,7 @@ export function AnalysisDialog({
   const [diffDeleted, setDiffDeleted] = useState(false);
   const [diffHash, setDiffHash] = useState(false);
   const [diffHashMiB, setDiffHashMiB] = useState("");
+  const [diffFetchMiB, setDiffFetchMiB] = useState("");
   const [diffInto, setDiffInto] = useState(false);
   const [diffQuiet, setDiffQuiet] = useState(false);
   const [labelA, setLabelA] = useState("");
@@ -683,7 +684,9 @@ export function AnalysisDialog({
         if (!otherDisk || !otherVolume) return "Choose the disk and volume to compare with.";
         const cap = diffHash ? hashCap() : {};
         if (typeof cap === "string") return cap;
-        return { other_disk: otherDisk, other_volume: otherVolume, ...cap, ...(diffOnly.length ? { only: diffOnly } : {}),
+        const most = fetchLimit();
+        if (typeof most === "string") return most;
+        return { other_disk: otherDisk, other_volume: otherVolume, ...cap, ...most, ...(diffOnly.length ? { only: diffOnly } : {}),
                  ...(rootA.trim() ? { root_a: rootA.trim() } : {}), ...(rootB.trim() ? { root_b: rootB.trim() } : {}),
                  ...(diffUnder.trim() ? { under: diffUnder.trim() } : {}),
                  ...(diffExclude.trim() ? { exclude: diffExclude.split("\n").map((x) => x.trim()).filter(Boolean) } : {}),
@@ -871,10 +874,17 @@ export function AnalysisDialog({
     return /^0*[1-9]\d*$/.test(mib) ? { hash_max_size: Number(mib) * 1048576 } : "The largest file to hash is a whole number of MiB, 1 or more.";
   }
 
-  // the diff as --hash-estimate takes it: the dialog's options, the size limit whether or not contents are ticked
+  // diff's --fetch-limit as typed, likewise
+  function fetchLimit(): { fetch_limit?: number } | string {
+    const mib = diffFetchMiB.trim();
+    if (!mib) return {};
+    return /^\d+$/.test(mib) ? { fetch_limit: Number(mib) * 1048576 } : "The most to download is a whole number of MiB, 0 or more.";
+  }
+
+  // the diff as --hash-estimate takes it: the dialog's options, the size limit whether or not contents are ticked, and not the most to download
   function estimateOptions(): Record<string, unknown> | string {
     const diff = body(), cap = hashCap();
-    return typeof diff === "string" ? diff : typeof cap === "string" ? cap : { ...diff, ...cap };
+    return typeof diff === "string" ? diff : typeof cap === "string" ? cap : { ...diff, ...cap, fetch_limit: undefined };
   }
 
   function times(): Record<string, unknown> {
@@ -1778,6 +1788,10 @@ export function AnalysisDialog({
                     <Input className="mono" value={diffHashMiB} inputMode="numeric" onChange={(_, d) => setDiffHashMiB(d.value)} />
                   </Field>
                   <DiffEstimate disk={request.disk} volume={request.volume} options={estimateOptions()} />
+                  <Field label="Most to download from remote disks, in MiB (--fetch-limit)"
+                         hint="The comparison stops with an error before it goes over. Empty: no limit.">
+                    <Input className="mono" value={diffFetchMiB} inputMode="numeric" onChange={(_, d) => setDiffFetchMiB(d.value)} />
+                  </Field>
                   <Checkbox checked={diffInto} onChange={(_, d) => setDiffInto(!!d.checked)}
                             label="Compare inside disk images that changed (VHD, VMDK, E01, …): their largest file system, one level deep, up to 8 (--into-images)" />
                   <Checkbox checked={diffQuiet} onChange={(_, d) => setDiffQuiet(!!d.checked)}

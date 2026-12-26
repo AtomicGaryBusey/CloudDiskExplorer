@@ -43,7 +43,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import account, crterror, paced, proclock, seeking, sparse, unread, winpath
+from . import account, crterror, fetchlimit, paced, proclock, seeking, sparse, unread, winpath
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -1471,6 +1471,8 @@ class RemoteDisk(io.RawIOBase):
                 until = time.monotonic() + max(1, left)     # the first try has a second, however late it is
             tried = attempt + 1
             hops: list[str] = []
+            if method == "GET" and byte_range is not None:
+                fetchlimit.take(byte_range[1] - byte_range[0] + 1)      # each try can bring them all
             try:
                 proof = self.auth.sign(method, url or self.url, headers) if self.auth is not None else None
                 response = self._sent(asker, unanswered, method, url or self.url,

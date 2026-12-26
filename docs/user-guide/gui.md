@@ -645,7 +645,7 @@ cancelled). The volume must be indexed.
 | Earlier directory versions… (UDF) | [`udf-history`](cli.md#udf-history), its options as there | CSV, JSON |
 | Recycle Bin… | [`recycle-bin`](cli.md#recycle-bin), its options as there | CSV, JSON |
 | Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest). A size limit in GiB (`--max-size`, 16 by default, 0 for none): the files it skips are named in the activity's message | text (dry run) |
-| Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only`; `--hash`, `--hash-max-size` and **Show what hashing would read** ([see below](#what-hashing-would-read)) | text, JSON |
+| Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only`; `--hash`, `--hash-max-size`, `--fetch-limit` and **Show what hashing would read** ([see below](#what-hashing-would-read)) | text, JSON |
 | Page ranges… (the disk's `...` menu, and the disk overview) | `pageranges` | text |
 | Check disk… (the disk's `...` menu, and the disk overview) | `check-disk` | text, JSON |
 | Check image… (EnCase images; the disk's `...` menu, and the disk overview): every chunk checked, and the MD5 and SHA-1 against the stored ones. Reads the whole image, or with **--sample** a share of its chunks, which verifies nothing | `check-image`: `--sample`, `--seed`, `--resume` | text, JSON |
@@ -730,6 +730,10 @@ with…** dialog, **Show what hashing would read** counts it first, with the dia
 file's contents ([`--hash-estimate`](cli.md#what-a-hashed-diff-would-read)): a sentence for the size limit typed (or
 none), and a table of the files, bytes and, for a remote disk, download under each limit. The dialog stays open, so
 the options can be changed and the estimate asked for again; closing it cancels a count still running.
+
+The estimate is not a limit: a run can download more, for example when the cache's disk is full. **Most to download from
+remote disks** (`--fetch-limit`) is one: the comparison stops with an error before it goes over, and what it had found
+until then is not the whole result.
 
 
 ## Azure view

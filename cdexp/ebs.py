@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import bulkhash
+from . import bulkhash, fetchlimit
 from .blob import DEFAULT_WORKERS, MEMORY, Pages, PageStore, RemoteDisk, RemoteError, Stats, _Own, note_source
 
 SCHEME = "ebs://"
@@ -214,7 +214,9 @@ class EbsSnapshotDisk(RemoteDisk):
 
     def _fetch_run(self, first: int, count: int) -> None:
         for index in range(first, first + count):
-            reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=self._token(index))
+            token = self._token(index)
+            fetchlimit.take(self.page)
+            reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
             data = reply["BlockData"].read()
             self._check_block(index, reply, data)
             data = data[:self._page_length(index)]       # a last block past the disk's end (EBS sizes are whole GiB)
@@ -234,5 +236,7 @@ class EbsSnapshotDisk(RemoteDisk):
         if index is None:                       # a snapshot with nothing written: its list is all there is to ask
             self._list_blocks()
             return
-        reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=self._token(index))
+        token = self._token(index)
+        fetchlimit.take(self.page)
+        reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
         self._check_block(index, reply, reply["BlockData"].read())

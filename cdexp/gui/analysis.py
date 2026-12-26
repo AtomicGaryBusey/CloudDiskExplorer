@@ -18,7 +18,7 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import account, blob, cli, imagesample, matching, ops, private
+from .. import account, blob, cli, fetchlimit, imagesample, matching, ops, private
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -141,7 +141,7 @@ KINDS = {
     "collect": (None, {"target": None, "deleted": False, "no_streams": False, "dry_run": False}),
     "mail-diff": (None, {"path": None, "format": "csv", "output": None}),
     "diff": (None, {"only": None, "under": None, "exclude": None, "deleted": False, "hash": False, "noise": "include",
-                    "hash_max_size": None, "hash_estimate": False, "folder_depth": 3, "into_images": False, "older_first": False,
+                    "hash_max_size": None, "hash_estimate": False, "fetch_limit": None, "folder_depth": 3, "into_images": False, "older_first": False,
                     "atime": False, "expect_builds": None, "label_a": None,
                     "label_b": None, "json": False}),
 }
@@ -1016,6 +1016,10 @@ class Analyses:
             if cap is not None and (not isinstance(cap, int) or isinstance(cap, bool) or cap < 1):
                 raise ApiError(400, "hash_max_size must be a whole number of bytes, at least 1", "bad_request")
             opts["hash_max_size"] = cap
+            most = body.get("fetch_limit")
+            if most is not None and (not isinstance(most, int) or isinstance(most, bool) or most < 0):
+                raise ApiError(400, "fetch_limit must be a whole number of bytes, 0 or more", "bad_request")
+            opts["fetch_limit"] = most
             if not isinstance(body.get("hash_estimate", False), bool):      # refused, not run as a whole hashed diff
                 raise ApiError(400, "hash_estimate must be true or false", "bad_request")
             opts["hash_estimate"] = body.get("hash_estimate", False)
@@ -1128,7 +1132,7 @@ class Analyses:
                 a, b = GuiSession(state), GuiSession(other)
                 job.sessions = [a, b]
                 return ops.run_mail_diff(a, b, opts, log) if kind == "mail-diff" else ops.run_diff(a, b, opts, log)
-            return self._run(title, kind, name, label, work)
+            return self._run(title, kind, name, label, work, getattr(opts, "fetch_limit", None))     # (mail-diff has none)
         if kind == "collect" and not opts.dry_run:
             return self._collect(state, name, label, opts, body)
 
@@ -1285,7 +1289,7 @@ class Analyses:
                 opts.anchor.close()
             raise
 
-    def _run(self, title: str, kind: str, name: str, label: str | None, build) -> dict:
+    def _run(self, title: str, kind: str, name: str, label: str | None, build, fetch_limit: int | None = None) -> dict:
         def work(job: Job) -> str:
             from .. import evtx as evtx_mod
 
@@ -1312,7 +1316,7 @@ class Analyses:
                 # MCP server's round r1110: long jobs lost files to a passing outage); a cancel ends the wait. The
                 # waits are registered against the disk too, for GET /api/disks/{disk}'s source_waiting
                 with job.asker.ending(), waiting_on(name, show) as waiting, blob.FAILED_REQUESTS.counted(
-                        patient=True, waiting=waiting) as failures:   # fill() too
+                        patient=True, waiting=waiting) as failures, fetchlimit.held(fetch_limit):   # fill() too
                     waits = job.waits = waiting
                     result = build(job, log)
                     stored = StoredResult(job, result)
@@ -1321,26 +1325,29 @@ class Analyses:
                     stored.fill(job)
                     if kind == "hashset" and label is not None:     # asked about before a download (server.py)
                         self.app.note_known_bad(name, label, stored.rows())
-            except (Cancelled, matching.TooSlow) as ended:
+            except (Cancelled, matching.TooSlow, fetchlimit.Reached) as ended:
                 # the rows found before the cancel are kept, said to be partial (the cdexp MCP server's eval runs of
                 # 2026-11-04: a cancelled free-search lost every hit it had found)
-                slow = isinstance(ended, matching.TooSlow)
+                # what ended it, where that is not the cancel: its error_code, and the summary's word for it
+                code = {matching.TooSlow: "pattern_timeout", fetchlimit.Reached: "fetch_limit"}.get(type(ended))
                 if stored is not None:
                     stored.partial = True
                     where = job.message.strip()
                     if result.account is not None:
                         result.account.tell(result)
-                    result.summary["pattern_timeout" if slow else "cancelled"] = True
-                    result.notes.insert(0, (f"{ended}" if slow else "cancelled") +
+                    result.summary[code or "cancelled"] = True
+                    result.notes.insert(0, (f"{ended}" if code else "cancelled") +
                                            f": these {len(stored.offsets)} row(s) are what was found before "
-                                           f"{'it was stopped' if slow else 'the cancel'}, not the whole result" + (f"; it had {where}" if where else "")
+                                           f"{'it was stopped' if code else 'the cancel'}, not the whole result" + (f"; it had {where}" if where else "")
                                            + ". The notes after this may be missing what the end of the run says")
                     job.meta["partial_rows"] = len(stored.offsets)
                     job.meta["result"] = {"rows": len(stored.offsets), "formats": result.formats}
-                if slow:
-                    job.meta["error_code"] = "pattern_timeout"
+                if code:
+                    job.meta["error_code"] = code
                     raise ApiError(400, f"{ended}: the search did not end, so what it did not list may be there all the "
-                                        f"same. Give a simpler pattern", "pattern_timeout") from None
+                                        f"same. Give a simpler pattern" if code == "pattern_timeout" else
+                                   f"{ended}: the comparison is not whole, so what it does not list may have changed all "
+                                   f"the same. Allow more, or compare less", code) from None
                 raise
             except ops.IndexChanged as exc:
                 job.meta["error_code"] = "index_changed"
