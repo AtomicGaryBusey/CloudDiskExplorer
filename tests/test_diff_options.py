@@ -1007,6 +1007,14 @@ def test_an_image_left_out_of_the_estimate_takes_only_its_own_place_with_it(monk
     ops._diff_into_images(side, side, pairs, types.SimpleNamespace(), inside, lambda m: None, plan)
     assert [p.where for p in plan.places] == ["/vm.vhdx"] and len(inside) == 2
 
+    def failed(a, b, opts, log):
+        counted(a, b, opts, log)
+        raise ValueError("damaged")
+    monkeypatch.setattr(ops, "run_diff", failed)            # and one that fails when it was counted takes its own out
+    plan, inside = hashplan.Plan(), {}
+    ops._diff_into_images(side, side, pairs[::-1], types.SimpleNamespace(), inside, lambda m: None, plan)
+    assert not plan.places and [v["error"] for v in inside.values()][1] == "ValueError: damaged"
+
 
 def test_the_api_takes_hash_changed():
     from cdexp.gui import analysis, server
