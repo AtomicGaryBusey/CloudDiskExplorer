@@ -31,7 +31,8 @@ def run_crypto_inventory(session, opts, log) -> Result:
     result.notes.append(f"{len(rows)} item(s): " + (", ".join(f"{n} {c}" for c, n in sorted(counts.items())) or "none")
                         + f". The classes are a fixed table of {cryptoinv.TABLE_DATE} (cdexp/cryptoinv.py): what "
                           f"breaks each item, not a judgement of the system. Private keys give their type only")
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("certificates, keys and cryptographic settings", trouble=notes.troubles())])
 
 
 def run_sqlite(session, opts, log) -> Result:

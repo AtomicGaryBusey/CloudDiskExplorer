@@ -63,6 +63,7 @@ def run_unified_log(session, opts, log) -> Result:
     strings = unifiedlog.Strings(strings_read)
     boots: dict = {}
     notes: list = []
+    trouble: list = []          # what may hide an event that was asked for
     timesync = entry(root + "/timesync")
     if timesync is not None:
         for row in index.walk(timesync["path"]):
@@ -71,8 +72,11 @@ def run_unified_log(session, opts, log) -> Result:
                     unifiedlog.read_timesync(read(row, 64 << 20), boots)
                 except Exception as exc:
                     notes.append(f"{cli._printable(row['path'])}: {cli._printable(failed_because(exc))}")
+                    trouble.append(notes[-1])
     else:
         notes.append("no timesync folder: times cannot be given")
+        if after is not None or before is not None:
+            trouble.append("no timesync folder: no event has a time to be found by")
     tracev3 = []
     for folder in UNIFIED_LOG_FOLDERS:
         found_folder = entry(f"{root}/{folder}")
@@ -114,7 +118,9 @@ def run_unified_log(session, opts, log) -> Result:
                            "file": row["path"]}
             except Exception as exc:
                 told.append(f"not read: {failed_because(exc)}")
-            notes.extend(f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told)
+            told = [f"{cli._printable(row['path'])}: {cli._printable(t)}" for t in told]
+            notes.extend(told)
+            trouble.extend(told)
         result.summary.update(files=len(tracev3), **counts)
         result.notes.append("times are UTC (from the boot's timesync records); rows are in each file's order, files "
                             "Persist, Special, Signpost, HighVolume, then the live one: not merged by time as log "
@@ -128,8 +134,14 @@ def run_unified_log(session, opts, log) -> Result:
                                 "have no text (format None)" + ("" if not_given else
                                                                 f"; e.g. {', '.join(sorted(strings.missing)[:3])}"))
         result.notes.extend(notes)
+        if pattern and strings.missing:
+            trouble.append(f"{len(strings.missing)} file(s) of message texts not here or not read: --grep could not look in those "
+                           f"messages")
 
-    return _simple_result("unified-log", UNIFIED_LOG_COLUMNS, rows)
+    result = _simple_result("unified-log", UNIFIED_LOG_COLUMNS, rows)
+    return norows.explained(session, result, lambda: [
+        Looked("tracev3 file(s)", len(tracev3), trouble, passed=result.summary.get("events", 0), places=[root],
+               asked="--grep, --after, --before, --process, --subsystem, --kind or --level")])
 
 
 def _one_copy(rows) -> list:

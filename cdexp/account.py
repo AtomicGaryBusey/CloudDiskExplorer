@@ -642,23 +642,10 @@ def rebuild(disk_name: str, label: str) -> str:
     return _printable(f"cdexp index {_describe(disk_name)} -v {label}")
 
 
-def _none(account: Account, result, rows: int, args: tuple) -> None:
-    """A result with no row that something is missing from was never found empty: norows.NO_ROWS' "not read". So too one
-    of an analysis that gives no reason of its own, where a folder that may hold what it looks for is not in the index."""
-    if rows:
-        return
-    if account.stopped or account.reads and "no_rows" in result.summary:
+def _none(account: Account, result, rows: int) -> None:
+    """A result with no row that something is missing from was never found empty: norows.NO_ROWS' "not read"."""
+    if not rows and (account.stopped or account.reads and "no_rows" in result.summary):
         result.summary["no_rows"] = "not read"
-    elif "no_rows" not in result.summary:
-        from . import norows
-
-        opts = next((arg for arg in args if hasattr(arg, "__dict__") and not hasattr(arg, "_index")), None)
-        for session in args:
-            if getattr(session, "_index", None) is not None and result.analysis in norows.BY_INDEX:
-                with contextlib.suppress(sqlite3.Error):        # (closed: as in _indexes)
-                    if reasons := norows.of_folders(session, norows.asked_places(getattr(opts, "path", None) or getattr(opts, "under", None))):
-                        norows.no_rows(result, reasons)
-                return
 
 
 def _rows(account: Account, result, rows, args: tuple):
@@ -681,7 +668,7 @@ def _rows(account: Account, result, rows, args: tuple):
             getattr(rows, "close", lambda: None)()
         account.say_progress("")
         _indexes(account, args)
-        _none(account, result, given, args)
+        _none(account, result, given)
         account.tell(result)
 
 
@@ -703,7 +690,7 @@ def analysis(run):
             result.rows = _rows(account, result, result.rows, args)
         else:
             account.say_progress("")
-            _none(account, result, len(result.rows), args)
+            _none(account, result, len(result.rows))
         _indexes(account, args)
         account.tell(result)
         return result

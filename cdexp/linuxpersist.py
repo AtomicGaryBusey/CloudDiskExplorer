@@ -40,6 +40,7 @@ import stat
 
 from . import bounded
 from . import files
+from .unread import Notes
 
 MAX_FILE = 1 << 20
 MAX_FOLDER = 2000               # files of one folder looked at
@@ -269,7 +270,7 @@ def _iso(ns) -> str | None:
 class Reader:
     def __init__(self, volume, disk, index):
         self.volume, self.disk, self.index = volume, disk, index
-        self.notes: list = []
+        self.notes = Notes()
         self.rows: list = []
 
     def live(self, path: str):
@@ -982,7 +983,7 @@ def _setuid(reader: Reader) -> None:
     if fs_type not in cli.POSIX_MODE_FS:
         # its attributes are no POSIX mode: on NTFS 0x400 (reparse) and 0x800 (compressed) read as setuid and setgid
         # (the engineering review's D-426)
-        reader.notes.append(f"setuid and setgid files not looked for: {fs_type or 'this file system'} keeps no "
+        reader.notes.remark(f"setuid and setgid files not looked for: {fs_type or 'this file system'} keeps no "
                             f"POSIX modes")
         return
     names = {}
@@ -1091,11 +1092,11 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str
     homes = list(_homes(reader))
     keyed = {row["user"] for row in rows if row.get("kind") == "authorized key"}
     keys = sum(1 for row in rows if row.get("kind") == "authorized key")
-    reader.notes.append(
+    reader.notes.remark(
         "checked: /etc/ld.so.preload " + ("present" if reader.live("/etc/ld.so.preload") is not None else "absent")
         + f"; authorized_keys: {keys} key(s) for {len(keyed)} of {len(homes)} home(s) (root's, /home's and those /etc/passwd names)"
         + "; systemd units: /etc/systemd/system and each enabled unit's file wherever it lies"
         + ("" if every else " (--all lists every package unit in /lib/systemd/system and /usr/lib/systemd/system, "
                             "enabled or not)"))
-    reader.notes.append(NOT_READ)
+    reader.notes.remark(NOT_READ)
     return rows, reader.notes, True

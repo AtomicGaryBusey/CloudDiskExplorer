@@ -7,6 +7,8 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
+from .. import norows
+from ..norows import Looked
 from ..unread import unread_because
 from ..ops import Result, _simple_result
 
@@ -38,11 +40,14 @@ def run_webapps(session, opts, log) -> Result:
                         + (f"; {len(servers)} row(s) are the web server's and PHP's packages installed now, with "
                            f"their versions (dpkg's status)" if servers else "")
                         + (f"; {len(removed)} packaged application(s) removed, not served now" if removed else ""))
-    return result
+    return norows.explained(session, result, lambda: [
+        Looked("web roots and web applications", trouble=notes.troubles(),
+               hint="the roots Apache's and nginx's configuration names, and the usual ones")])
 
 
 PACKAGE_COLUMNS = ["source", "time", "time_local", "action", "package", "arch", "version", "old_version", "status",
                    "installed_now", "commandline", "requested_by", "by_hand", "note"]
+PACKAGE_FOLDERS = ("/var/lib/dpkg", "/var/lib/rpm", "/var/log")
 PACKAGE_LOGS = __import__("re").compile(r"(?i)^/var/log/(?:dpkg\.log|apt/history\.log)(?:\.\d+)?(?:\.gz)?$")
 
 
@@ -240,4 +245,6 @@ def run_packages(session, opts, log) -> Result:
         result.notes.extend(sorted(times_seen))
         result.notes.extend(problems)
 
-    return _simple_result("packages", PACKAGE_COLUMNS, rows)
+    return norows.explained(session, _simple_result("packages", PACKAGE_COLUMNS, rows), lambda: [
+        Looked("package record file(s)", len(sources), problems, places=PACKAGE_FOLDERS,
+               hint="dpkg's status and logs, apt's history, and rpm's database")])

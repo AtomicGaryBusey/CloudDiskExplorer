@@ -357,13 +357,13 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
     part("who may use cron and at", lambda: access.extend(_access(reader)))
     rows = [row for row in reader.rows if row is not None]
     if any(row["kind"].startswith("periodic") for row in rows):
-        reader.notes.append(UNCHECKED)
+        reader.notes.remark(UNCHECKED)
     if any(row["kind"] in ("cron job", "at job") for row in rows):
         if btm_cron is None:
-            reader.notes.append(BTM_NOTE)
+            reader.notes.remark(BTM_NOTE)
         else:
             on, where = btm_cron
-            reader.notes.append(f"Background Task Management has cron {'on' if on else 'off'} (BTMSubsystemCron "
+            reader.notes.remark(f"Background Task Management has cron {'on' if on else 'off'} (BTMSubsystemCron "
                                 f"{str(on).lower()} in {where}'s settings; Login Items & "
                                 "Extensions calls it Legacy Background Tasks): Apple's cron and atrun run a job only "
                                 "when it is on (research log 103)")
@@ -373,5 +373,5 @@ def find(volume, disk, index, case_insensitive: bool, users: dict, overrides: di
                         off = "off in Background Task Management (BTMSubsystemCron false)"
                         row["disabled"] = f"{row['disabled']}; {off}" if row["disabled"] else off
     if access:
-        reader.notes.append("who may use cron and at, from their allow and deny files: " + "; ".join(access))
+        reader.notes.remark("who may use cron and at, from their allow and deny files: " + "; ".join(access))
     return rows, reader.notes

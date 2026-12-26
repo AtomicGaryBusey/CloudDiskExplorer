@@ -94,6 +94,27 @@ def failed_because(exc: BaseException) -> str:
             "a fault of its own)")
 
 
+class Notes(list):
+    """What a reader tells the examiner. Each note is taken as something not read, or not whole, unless it was put in with
+    `remark`: one that nobody marked can then never let a volume be called empty."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self._remarks: set = set()
+
+    def remark(self, text: str) -> None:
+        self._remarks.add(text)
+        self.append(text)
+
+    def extend(self, more) -> None:
+        more = more if isinstance(more, Notes) else list(more)
+        self._remarks |= getattr(more, "_remarks", set())
+        super().extend(more)
+
+    def troubles(self) -> list[str]:
+        return [text for text in self if text not in self._remarks]
+
+
 class NoAnswer(str):
     """Why a folder was not read, when its source did not answer: told apart so from what is damaged (index.py)."""
 

@@ -284,7 +284,8 @@ def run_persistence(session, opts, log) -> Result:
                     + ("" if every else "; --all adds the packages' units in /lib/systemd/system and "
                                         "/usr/lib/systemd/system"))
                 result.notes.extend(cli._printable(n) for n in linux_notes)
-            return _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows)
+            return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows), lambda: [
+                Looked("jobs, units, scripts and keys a Linux system starts or lets in by", trouble=linux_notes.troubles())])
 
     def read(row, limit) -> bytes:
         if (row["size"] or 0) > limit:
@@ -436,6 +437,7 @@ def run_persistence(session, opts, log) -> Result:
             gone = bool(r["path"]) and (system_in_view or not r["path"].startswith("/System/")) and \
                 live(r["path"]) is None
             if r["path"] and r["path"].startswith("/System/Library/Launch") and not every and not gone:
+                apples[0] += 1
                 continue
             counts["background item"] += 1
             yield {**{c: None for c in PERSISTENCE_COLUMNS}, "kind": "background item",
@@ -494,12 +496,18 @@ def run_persistence(session, opts, log) -> Result:
                                 "or macOS as it boots)")
         result.notes.extend(notes)
         result.notes.extend(cli._printable(n) for n in scheduled_notes)
+        trouble.extend([*notes, *(cli._printable(n) for n in scheduled_notes.troubles())])
+
+    apples = [0]                # Background Task Management's records of Apple's own jobs, not listed
+    trouble: list[str] = []
 
     def printable(result):
         for row in rows(result):
             yield {k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}
 
-    return _simple_result("persistence", PERSISTENCE_COLUMNS, printable)
+    return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, printable), lambda: [
+        Looked("launchd jobs, background items, cron, at and periodic jobs", trouble=trouble, aside=skipped + apples[0],
+               asked="Apple's own jobs are listed with --all", hint="macOS keeps them on its Data volume")])
 
 
 def _cell_text(value):

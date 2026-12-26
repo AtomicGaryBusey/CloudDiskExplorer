@@ -18,7 +18,7 @@ import base64
 import re
 import struct
 
-from .unread import answered, unread_because
+from .unread import Notes, answered, failed_because, unread_because
 
 TABLE_DATE = "2026-12-11"
 MAX_FILE = 4 << 20                 # bytes of one certificate or key file read
@@ -72,7 +72,7 @@ class Inventory:
     def __init__(self, reader):
         self.reader = reader
         self.rows: list = []
-        self.notes: list = []
+        self.notes = Notes()
 
     def add(self, source: str, kind: str, algorithm: str, size: int | None = None, detail: str | None = None,
             note: str | None = None, cls: str | None = None) -> None:
@@ -92,7 +92,7 @@ class Inventory:
         try:
             return b"".join(files.stream(self.reader.volume, self.reader.disk, row))[:MAX_FILE]
         except Exception as exc:                        # noqa: BLE001 (one unreadable file is said, not fatal)
-            self.notes.append(f"{row['path']}: " + unread_because(exc, f"not read: {type(exc).__name__}"))
+            self.notes.append(f"{row['path']}: " + unread_because(exc, f"not read: {failed_because(exc)}"))
             return None
 
     def walk(self, folder: str, depth: int = 0):
@@ -464,7 +464,7 @@ def _glob(inv: Inventory, pattern: str, including: str) -> list:
         elif said:
             inv.notes.append(f"{row['path']}: {said}")
     if not found and not any(c in leaf for c in "*?["):
-        inv.notes.append(f"{including}: include {pattern}: not on this volume")
+        inv.notes.remark(f"{including}: include {pattern}: not on this volume")
     return found
 
 
@@ -597,11 +597,13 @@ def windows_stores(inv: Inventory, volume, disk, index) -> None:
         try:
             hive, _replayed, _logs = timezone.load_hive(volume, disk, index, row)
         except Exception as exc:                        # noqa: BLE001 (a crafted hive can fail anywhere)
-            inv.notes.append(f"{row['path']}: not read: {type(exc).__name__}")
+            inv.notes.append(f"{row['path']}: " + unread_because(exc, f"not read: {failed_because(exc)}"))
             continue
         notes: list = []
         _hive_stores(inv, hive, row, roots, notes)
-        inv.notes.extend(f"{row['path']}: {n}" for n in registry.add_lookup_notes(notes, hive))
+        for said in registry.add_lookup_notes(notes, hive):
+            absent = said.startswith("no ") and "read" not in said          # (a key that is not there)
+            (inv.notes.remark if absent else inv.notes.append)(f"{row['path']}: {said}")
     for row in index.db.execute(
             "SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(path) LIKE "
             "'%/appdata/roaming/microsoft/systemcertificates/%/certificates/%' LIMIT ?", (MAX_STORE_CERTS,)):
@@ -756,4 +758,5 @@ def find(volume, disk, index) -> tuple[list, list]:
     windows_stores(inv, volume, disk, index)
     if disk is not None:
         disk_encryption(inv, disk)
-    return inv.rows, inv.notes + reader.notes
+    inv.notes.extend(reader.notes)
+    return inv.rows, inv.notes

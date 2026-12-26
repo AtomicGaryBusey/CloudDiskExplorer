@@ -34,8 +34,9 @@ READS = {
     "tasks": "/Windows/System32/config/SOFTWARE", "execution": "/Windows/System32/config/SYSTEM",
     "launched": "/Windows/System32/config/SYSTEM", "logins": "/var/log/wtmp",
     "recycle-bin": "/$Recycle.Bin/S-1-5-21-1-2-3-1001/$IABCDEF.txt",
-    "text-logs": "/var/log/syslog", "systemd-journal": "/var/log/journal/0123456789abcdef0123456789abcdef/system.journal"}
-KINDS_SAID = [*READS, "lnk", "burns", "exif", "doc-meta"]
+    "text-logs": "/var/log/syslog", "systemd-journal": "/var/log/journal/0123456789abcdef0123456789abcdef/system.journal",
+    "packages": "/var/lib/dpkg/status"}
+KINDS_SAID = [*READS, "lnk", "burns", "exif", "doc-meta", "persistence", "webapps", "crypto-inventory"]
 
 
 def _session(tmp_path, monkeypatch, contents, unread=None, streams=None):
@@ -265,28 +266,6 @@ def test_what_leaves_nothing_unread():
     assert norows.trouble_of(harmless + kept) == kept
 
 
-@pytest.mark.parametrize("kind", sorted(norows.BY_INDEX))
-def test_an_analysis_with_no_reason_of_its_own_tells_of_folders_not_read(tmp_path, monkeypatch, kind):
-    """Each run as the commands run it. None of them may call a volume empty where a folder is not in its index."""
-    def run(unread, path=None):
-        session = _session(tmp_path, monkeypatch, {"/a/b": b"x", "/private/var/db/diagnostics/x": b"x"}, unread)
-        session._index, session.disk_name = session.index, "web01"
-        options = types.SimpleNamespace(**{**KINDS[kind][1], **({"path": path} if path else {})})
-        if kind == "grep":
-            options.text = ["nothing like it"]
-        if kind == "yara":
-            options.rules_text = "rule nothing { condition: false }"
-        result = getattr(ops, "run_" + kind.replace("-", "_"))(session, options, lambda message: None)
-        assert result.analysis == kind and list(result.rows) == []
-        return result
-    if kind == "yara":
-        pytest.importorskip("yara_x")
-    result = run({"/Users": "damaged node"})
-    assert result.summary["no_rows"] == "not read" and result.notes[0].startswith("0 rows: 1 folder(s) could not be read")
-    assert "/Users (damaged node)" in result.notes[0]
-    assert "no_rows" not in run(None).summary
-
-
 def test_login_records_and_a_bin_with_none(tmp_path, monkeypatch):
     """An emptied btmp and Windows XP's INFO2 with its header alone are read whole, and hold nothing; --remote leaves out
     what is there."""
@@ -437,3 +416,61 @@ def test_a_log_past_the_limits_is_not_read_whole(tmp_path, monkeypatch):
         assert what == "not read" and "/var/log/syslog: not read whole: " + why in said
     what, said = _run(_session(tmp_path, monkeypatch, {"/var/log/syslog": short * 3}), "text-logs", grep="needle")
     assert what == "left out"
+
+
+def test_a_reader_that_marked_no_remark_leaves_nothing_empty():
+    from cdexp.unread import Notes
+
+    notes = Notes(["/a: not read"])
+    notes.remark("checked: /b")
+    more = Notes()
+    more.remark("checked: /c")
+    more.append("cut")
+    notes.extend(more)
+    notes.extend(n for n in ["from elsewhere"])
+    assert notes == ["/a: not read", "checked: /b", "checked: /c", "cut", "from elsewhere"]
+    assert notes.troubles() == ["/a: not read", "cut", "from elsewhere"]
+
+
+@pytest.mark.parametrize("kind,path,system", [
+    ("webapps", "/etc/apache2/apache2.conf", {}), ("crypto-inventory", "/etc/ssl/certs/web01.pem", {}),
+    ("persistence", "/etc/crontab", {}), ("persistence", "/private/etc/crontab", {"/Library/LaunchDaemons/x/y": b"x"}),
+    ("persistence", "/private/var/db/com.apple.xpc.launchd/disabled.plist", {"/Library/LaunchDaemons/x/y": b"x"})])
+def test_one_with_notes_of_its_own_tells_a_file_not_read(kind, path, system, tmp_path, monkeypatch):
+    what, said = _run(_session(tmp_path, monkeypatch, {path: None, **system}), kind)
+    assert what == "not read" and path in said and "bad sector" in said
+    if kind != "crypto-inventory":
+        what, said = _run(_session(tmp_path, monkeypatch, {path: b"", **system}), kind)
+        assert what != "not read", said
+
+
+def test_a_unified_log_with_no_event_shown(tmp_path, monkeypatch):
+    from cdexp import unifiedlog
+
+    root = "/private/var/db/diagnostics"
+    event = {"time": None, "kind": "log", "level": "Default", "process": "/bin/a", "subsystem": None, "message": "said"}
+    given, lost, told = [event], [], []
+
+    def events(data, boots, strings, notes, window=None):
+        notes.extend(told)
+        strings.missing.update(lost)
+        yield from given
+    monkeypatch.setattr(unifiedlog, "events", events)
+
+    def run(contents=b"x", **more):
+        return _run(_session(tmp_path, monkeypatch, {f"{root}/Persist/1.tracev3": contents}), "unified-log", **more)
+    assert run()[0] is None and run(grep="said")[0] is None
+    what, said = run(grep="other")
+    assert what == "left out" and "1 read, and 1 record(s) in them" in said
+    what, said = run(after="2026-01-01")
+    assert what == "not read" and "no event has a time to be found by" in said
+    lost.append("uuidtext A")
+    what, said = run(grep="other")
+    assert what == "not read" and "--grep could not look in those messages" in said
+    assert run(process="other")[0] == "left out"                # which needs no message's text
+    lost.clear()
+    told.append("a chunkset at 16 not read")
+    assert run(process="other")[0] == "not read"
+    told.clear()
+    given.clear()
+    assert run()[0] == "empty" and run(None)[0] == "not read"

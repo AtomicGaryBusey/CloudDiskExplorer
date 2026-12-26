@@ -29,6 +29,7 @@ import re
 from . import bounded
 from . import files
 from . import packages
+from .unread import Notes
 
 MAX_FILE = 1 << 20            # bytes of a configuration or marker file read
 MAX_DEPTH = 3                 # folders below a root an application's own folder may be
@@ -183,7 +184,7 @@ def _version(text: str, patterns: list[str]) -> str | None:
 
 
 def find(volume, disk, index) -> tuple[list[dict], list[str]]:
-    notes: list = []
+    notes = Notes()
     reader = Reader(volume, disk, index, notes)
     named = sites(reader)
     roots: dict[str, list[str]] = {}
@@ -339,7 +340,7 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
         f"({','.join('?' * len(ACCESS_LOG_FOLDERS))}) AND name LIKE '%access%' ORDER BY path LIMIT ?",
         (*ACCESS_LOG_FOLDERS, MAX_ACCESS_LOGS + 1)).fetchall()
     if not logs:
-        reader.notes.append("no access log in " + ", ".join(ACCESS_LOG_FOLDERS) + ": no requests counted")
+        reader.notes.remark("no access log in " + ", ".join(ACCESS_LOG_FOLDERS) + ": no requests counted")
         return
     if len(logs) > MAX_ACCESS_LOGS:
         reader.notes.append(f"more than {MAX_ACCESS_LOGS} access logs: the first {MAX_ACCESS_LOGS} are read")
@@ -402,7 +403,7 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
             shared.setdefault(row["url"], set()).add(row["folder"])
     for url, folders in sorted(shared.items()):
         if len(folders) > 1:
-            reader.notes.append(f"{url} is the URL of {len(folders)} folders ({', '.join(sorted(folders)[:4])}"
+            reader.notes.remark(f"{url} is the URL of {len(folders)} folders ({', '.join(sorted(folders)[:4])}"
                                 f"{', ...' if len(folders) > 4 else ''}): other virtual hosts or servers, and the "
                                 "access log does not say which host a request was for, so each shows the same requests")
     for row in rows:
@@ -412,7 +413,7 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
         row.update(requests=got["count"], clients=len(got["clients"]),
                    first_request=got["first"].strftime("%Y-%m-%dT%H:%M:%SZ") if got["first"] else None,
                    last_request=got["last"].strftime("%Y-%m-%dT%H:%M:%SZ") if got["last"] else None)
-    reader.notes.append(f"requests from {len(logs)} access log(s) counted against each row's URL (the longest that "
+    reader.notes.remark(f"requests from {len(logs)} access log(s) counted against each row's URL (the longest that "
                         f"begins a request's path)" + (f"; {other} request(s) under no row's URL" if other else ""))
 
 
