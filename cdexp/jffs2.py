@@ -986,8 +986,8 @@ class JFFS2:
         """What entries on the flash say of an inode that no listed name reaches: its name and folder, or ""."""
         if not hasattr(self, "_names_by_ino"):
             self._names_by_ino = {}
-            for key in sorted(self.named, key=self._inside_names.__contains__):         # those outside first
-                for i in self.named[key]:
+            for key, inos in self.named.items():        # those that only nodes inside others give come last (_inside)
+                for i in inos:
                     self._names_by_ino.setdefault(i, key)
         if ino not in self._names_by_ino:
             return ""
