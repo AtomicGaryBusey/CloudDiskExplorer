@@ -65,6 +65,10 @@ class _TooMuch(ArchiveError):
     """More than is listed: the rest of it is not."""
 
 
+class _Over(ArchiveError):
+    """An image's lists of files take more bytes than there are."""
+
+
 class _Chunks(WofStream):
     """A compressed piece of data. Damage is an ArchiveError, as of any archive."""
 
@@ -119,17 +123,20 @@ class WimFS(ArchiveFS):
             raise ArchiveError(f"the table that says where its data is cannot be read: {exc}") from None
         if len(raw) < size or size % ENTRY and size < MAX_TABLE:
             self.problems.append(f"the table of data ends after {len(raw)} of {size} bytes")
+        lists: list[tuple[bytes, Resource]] = []
         for at in range(0, len(raw) - ENTRY + 1, ENTRY):
             part, = struct.unpack_from("<H", raw, at + 24)
             sha1, blob = raw[at + 30:at + 50], Resource.at(raw, at, part)
             if blob.flags & IS_METADATA:
-                if part == self.part:
-                    self.images.append(blob)
+                self.images.append(blob)
+                lists.append((sha1, blob))
             else:
                 if sha1 not in self.blobs or self.blobs[sha1].part != self.part == part:
                     self.blobs[sha1] = blob
-                if part == self.part:
-                    self._order.append((sha1, blob))
+                self._order.append((sha1, blob))
+        for sha1, blob in lists:        # a file can have the data of one that is marked as a list of files
+            self.blobs.setdefault(sha1, blob)
+        self._lists = lists
 
     def _image_names(self) -> dict[int, str]:
         """The names of the images, from the XML at the end of the file."""
@@ -165,33 +172,32 @@ class WimFS(ArchiveFS):
         out: list[Member] = []
         self._used: set[bytes] = set()
         self._characters = self._damaged = 0
-        unpacked, places = 0, set()
+        self._unpacked, done = 0, set()
+        not_read: set[Resource] = set()
         for number, image in enumerate(self.images, 1):
             above = f"{number}/" if len(self.images) > 1 else ""
             name = self.names.get(number)
-            if above and (image.offset, image.packed) not in places:
+            again = image in done
+            if above and not again:
                 out.append(Member(stored=str(number), kind="dir", size=0, ref=number << 40,
                                   info={"note": f"image {number}" + (f", {name!r}" if name else "")}))
             elif name:
                 self.label = name
             try:
-                if (image.offset, image.packed) in places:
-                    raise ArchiveError("its list of files is that of an image before it, by the table: not listed again")
-                places.add((image.offset, image.packed))
-                unpacked += image.size
-                if unpacked > MAX_METADATA_ALL:
-                    raise _TooMuch(f"the images' lists of files are more than the {MAX_METADATA_ALL} bytes that are read: "
-                                   f"the rest is not listed")
+                self._charge(0)
+                if again:
+                    raise ArchiveError("the table has the same entry for an image before it: not read again")
+                done.add(image)
                 if image.size > MAX_METADATA:
                     raise ArchiveError(f"its list of files is {image.size} bytes, more than the {MAX_METADATA} that are read")
-                data = self._stream(image).read(image.size)
-                if len(data) < image.size:
-                    raise ArchiveError(f"its list of files ends after {len(data)} of {image.size} bytes")
-                self._walk(data, number, above, out)
+                self._walk(self._unpack(image), number, above, out)
             except _TooMuch as exc:
                 self.problems.append(f"image {number}: {exc}")
+                not_read.update(self.images[number - 1:])
                 break                   # of all the images
             except (ArchiveError, struct.error) as exc:
+                if not again:
+                    not_read.add(image)
                 self._damaged += 1
                 if self._damaged <= MAX_SAID:
                     self.problems.append(f"image {number}: {exc}")
@@ -200,7 +206,7 @@ class WimFS(ArchiveFS):
         if self.parts > 1 and not self.images:
             self.problems.append(f"part {self.part} of a set of {self.parts}: the list of files is in the first part")
         try:
-            self._left(out, not self.problems)
+            self._left(out, not self.problems, not_read)
         except _TooMuch as exc:
             self.problems.append(f"the data of no image: {exc}")
         return out
@@ -210,6 +216,27 @@ class WimFS(ArchiveFS):
         self._characters += characters + MEMBER
         if self._characters > MAX_PATHS:
             raise _TooMuch(f"its paths have more than {MAX_PATHS} characters: the rest is not listed")
+
+    def _unpack(self, image: Resource) -> bytes:
+        """An image's metadata. What is unpacked counts for the budget, not what the table says of its size: entries that
+        only say they are large would else keep the images after them from being listed."""
+        stream, data = self._stream(image), bytearray()
+        while len(data) < image.size:
+            piece = stream.read(min(1 << 20, image.size - len(data)))
+            if not piece:
+                raise ArchiveError(f"its list of files ends after {len(data)} of {image.size} bytes")
+            data += piece
+            self._unpacked += len(piece)
+            if self._unpacked > MAX_METADATA_ALL:
+                raise _TooMuch(f"the images' lists of files are more than the {MAX_METADATA_ALL} bytes that are read: "
+                               f"the rest is not listed")
+        return bytes(data)
+
+    def _take(self, size: int) -> None:
+        """Counted before the bytes are read, so what a damaged entry cost counts too."""
+        self._left_of_it -= size
+        if self._left_of_it < 0:
+            raise _Over("its list of files is damaged: lists lie over each other")
 
     def _damage(self, number: int, path: str, why: str) -> None:
         self._damaged += 1
@@ -224,7 +251,8 @@ class WimFS(ArchiveFS):
         if root + DENTRY > len(data):
             raise ArchiveError("its list of files does not begin inside its metadata")
         first, = struct.unpack_from("<Q", data, root + 16)
-        todo, seen, left = [(first, above)] if first else [], set(), len(data)
+        todo, seen = [(first, above)] if first else [], set()
+        self._left_of_it = len(data)
         while todo:
             at, path = todo.pop()
             while True:
@@ -233,7 +261,7 @@ class WimFS(ArchiveFS):
                     break
                 length, = struct.unpack_from("<Q", data, at)
                 if length < DENTRY:             # 0 ends a list
-                    if length > 8:
+                    if length not in (0, 8):
                         self._damage(number, path, f"is damaged at byte {at}")
                     break
                 if at in seen or at + length > len(data):
@@ -242,18 +270,16 @@ class WimFS(ArchiveFS):
                 seen.add(at)
                 try:
                     after = self._entry(data, at, length, number, path, out, todo)
-                except _TooMuch:
+                except (_TooMuch, _Over):
                     raise
                 except (ArchiveError, struct.error):    # the other folders' lists are read all the same
                     self._damage(number, path, f"is damaged at byte {at}")
                     after = -(-(at + length) // 8) * 8
-                left -= after - at
-                if left < 0:
-                    raise ArchiveError("its list of files is damaged: lists lie over each other")
                 at = after
 
     def _entry(self, data: bytes, at: int, length: int, number: int, above: str, out: list[Member], todo: list) -> int:
         """Lists the entry at `at` and its streams; gives where the next entry is."""
+        self._take(length)
         attributes, security, below = struct.unpack_from("<IiQ", data, at + 8)
         created, accessed, written = struct.unpack_from("<QQQ", data, at + 40)
         main = data[at + 64:at + 84]
@@ -270,6 +296,7 @@ class WimFS(ArchiveFS):
         streams: list[tuple[int, str | None, bytes]] = []
         nxt = -(-(at + length) // 8) * 8
         for _ in range(extra):
+            self._take(STREAM)
             size, = struct.unpack_from("<Q", data, nxt)
             stream_name, = struct.unpack_from("<H", data, nxt + 36)
             if size < STREAM + stream_name or nxt + size > len(data):
@@ -279,6 +306,7 @@ class WimFS(ArchiveFS):
             nxt = -(-(nxt + size) // 8) * 8
         unnamed = [sha1 for sha1 in (main, *(s for _, n, s in streams if n is None)) if sha1 != NONE]
         stored, info = above + name, {}
+        listed = below and (below + 8 > len(data) or struct.unpack_from("<Q", data, below)[0])     # it has a list of files
         is_dir = bool(attributes & DIRECTORY)
         kind, link = "dir" if is_dir else "file", None
         if attributes & REPARSE:
@@ -287,8 +315,9 @@ class WimFS(ArchiveFS):
                 kind, link = "symlink", self._target(point, tag)
                 unnamed = [point] if point != NONE else []
             else:
-                self._used.add(point)
                 info["note"] = f"a reparse point (tag 0x{tag:08x})"
+                if point != NONE:       # listed: a file so marked would else look empty
+                    streams.append((at + 1, "$REPARSE_POINT", point))
         elif group and not is_dir:
             info["links"] = f"group {group}"
         if attributes & ENCRYPTED:
@@ -308,17 +337,18 @@ class WimFS(ArchiveFS):
                                info={"note": "a named stream"}, **times)
                 self._holds(named, sha1)
                 out.append(named)
-        if is_dir and below:
-            # a link has an empty list. One that has files is listed with them: the mark is a bit that anybody can set
-            if kind == "symlink" and below + 8 <= len(data) and struct.unpack_from("<Q", data, below)[0]:
-                self._damage(number, stored, "is there although it is a link")
+        if listed:
+            # a link or a file has no list, or an empty one. One that has files is listed with them: the marks are bits that
+            # anybody can set
+            if kind != "dir":
+                self._damage(number, stored, "is there although it is " + ("a link" if kind == "symlink" else "not marked as a folder"))
             todo.append((below, stored + "/"))
         return nxt
 
     def _holds(self, member: Member, sha1: bytes, blob: Resource | None = None) -> None:
         """What the table says of a member's data: of `blob`, or of the piece with this SHA-1."""
         member.info["_sha1"] = sha1
-        if sha1 == NONE:
+        if sha1 == NONE and blob is None:       # an empty file
             return
         self._used.add(sha1)
         member.info["sha1"] = sha1.hex()
@@ -330,15 +360,16 @@ class WimFS(ArchiveFS):
         member.size = blob.size
         member.info["packed"] = blob.packed
         member.info["method"] = self.method if blob.flags & IS_COMPRESSED else "stored"
-        if blob.part != self.part:
-            member.info["split"] = f"its data is in part {blob.part} of a set of {self.parts}, not in this file"
-        elif not blob.flags & IS_SOLID and blob.offset + blob.packed > self.end:
+        if blob.part != self.part:      # a set's parts name their own data only, as DISM writes them
+            member.info["caution"] = (f"the table says that its data is in part {blob.part} of a set, and this file is part "
+                                      f"{self.part}: what is read is what this file has at that place; compare its SHA-1")
+        if not blob.flags & IS_SOLID and blob.offset + blob.packed > self.end:
             member.info["cut"] = "the file ends before the end of its data"
 
     def _target(self, sha1: bytes, tag: int) -> str | None:
         """Where a symbolic link or a junction leads, from its reparse data."""
         blob = self.blobs.get(sha1)
-        if blob is None or blob.size > MAX_REPARSE or blob.part != self.part:
+        if blob is None or blob.size > MAX_REPARSE:
             return None
         try:
             raw = self._stream(blob).read(blob.size)
@@ -351,15 +382,18 @@ class WimFS(ArchiveFS):
                 return raw[names + start:names + start + length].decode("utf-16-le", "backslashreplace")
         return None
 
-    def _left(self, out: list[Member], whole: bool) -> None:
-        """The data that no file listed has. `whole`: all the lists of files were read."""
+    def _left(self, out: list[Member], whole: bool, not_read: set[Resource]) -> None:
+        """The data that no file listed has, and the lists of files that were `not_read` as such: the mark that says that they
+        are lists can be wrong. `whole`: all the lists were read."""
         used = frozenset(self._used)
-        for n, (sha1, blob) in enumerate(self._order):
+        lists = [(sha1, blob) for sha1, blob in self._lists if blob in not_read]
+        for n, (sha1, blob) in enumerate(self._order + lists):
             again = blob is not self.blobs[sha1]
-            if sha1 not in used or again:
+            if sha1 not in used or again:       # (a SHA-1 of zeros is never in `used`)
                 self._charge(0)
                 member = Member(stored=f"{UNREFERENCED}/{sha1.hex()}", kind="file", size=0, ref=LEFT_REF + n, info={
-                    "note": "the table of data has another piece with this SHA-1 too: files are read from that one" if again else
+                    "note": "marked as an image's list of files, and not read as one" if n >= len(self._order) else
+                            "the table of data has another piece with this SHA-1 too: files are read from that one" if again else
                             "no file of an image has this data: its name is not in the WIM" if whole else
                             "no file that could be listed has this data; the lists of files were not all read"})
                 self._holds(member, sha1, blob)
@@ -387,12 +421,11 @@ class WimFS(ArchiveFS):
         return _Chunks(SubFile(self.fh, blob.offset, blob.packed), blob.size, self.method.lower(), self.chunk)
 
     def _open(self, member: Member):
-        sha1 = member.info["_sha1"]
-        if sha1 == NONE:
-            return io.BytesIO(b"")
         if member.info.get("split"):
             raise ArchiveError(member.info["split"])
-        blob = member.info["_blob"]
+        blob = member.info.get("_blob")
+        if blob is None:
+            return io.BytesIO(b"")
         stream = self._stream(blob)
         member.runs = [(blob.offset, blob.packed)]
         return stream
@@ -406,7 +439,7 @@ class WimFS(ArchiveFS):
     def verify(self, member: Member):
         """(good, text) for the SHA-1 that the WIM records of the member's data; None if none."""
         sha1 = member.info.get("_sha1", NONE)
-        if sha1 == NONE:
+        if member.info.get("_blob") is None:
             return None
         made, stream = hashlib.sha1(usedforsecurity=False), self.open(member)
         while piece := stream.read(1 << 20):

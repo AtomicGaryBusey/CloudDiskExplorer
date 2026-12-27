@@ -125,7 +125,9 @@ def test_what_is_not_read_is_refused_by_name(made):
     wide = bytearray(made["max.wim"])
     struct.pack_into("<I", wide, 20, 1 << 20)
     fs = _open(bytes(wide))
-    assert all("were not all read" in m.info["note"] for m in fs.members())
+    notes = [m.info["note"] for m in fs.members()]      # its list of files is there too, as what it is
+    assert sum("marked as an image's list of files" in n for n in notes) == 1
+    assert len(notes) > 1 and all("were not all read" in n or "marked as an image's list" in n for n in notes)
     assert "chunks of 1048576 bytes is not decompressed" in fs.problems[0]
 
 
@@ -170,7 +172,8 @@ def test_a_reparse_points_own_data_is_not_the_files():
     stream = struct.pack("<QQ20sH", 40, 0, b"s" * 20, 0).ljust(40, b"\0")
     alone = bytearray(_dentry("g", attributes=0x420, sha1=b"t" * 20))
     fs = _open(_wim(_tree(bytes(entry) + stream, bytes(alone)), [(b"t" * 20, b"tag"), (b"s" * 20, b"content")]))
-    assert [(m.path, fs.open(m).read()) for m in fs.entries()] == [("/f", b"content"), ("/g", b"")]
+    assert [(m.path, fs.open(m).read()) for m in fs.entries()] == [
+        ("/f", b"content"), ("/f:$REPARSE_POINT", b"tag"), ("/g", b""), ("/g:$REPARSE_POINT", b"tag")]
     assert fs.lookup("/f").info["note"] == "a reparse point (tag 0x9000001a)"
 
 
@@ -197,9 +200,48 @@ def test_lists_that_lie_over_each_other_are_not_read_for_ever():
     assert fs.problems and time.monotonic() - began < 20
 
 
+def test_streams_that_end_in_damage_count_too():
+    """What a damaged entry made the reader walk through was not counted: each could lead into the same long run."""
+    count, streams = 3000, 60_000
+    head = _dentry("in", extra=streams + 1)
+    start = 120 + count * 112 + 8
+    folders = [_dentry("d", below=start + 40 * 8 * n, attributes=0x10) for n in range(count)]
+    one = bytearray(320)
+    one[:120] = head.ljust(120, b"\0")
+    struct.pack_into("<Q", one, 0, 120)
+    for at in range(120, 320, 40):
+        struct.pack_into("<Q", one, at, 40)
+    ends = struct.pack("<Q32x", 40) * (streams - 5 * count) + struct.pack("<Q32x", 1)       # the last one is damaged
+    began = time.monotonic()
+    fs = _open(_wim(_tree(*folders, bytes(8), bytes(one) * count + ends)))
+    fs.entries()
+    assert "lie over each other" in fs.problems[-1] and time.monotonic() - began < 20
+
+
+def test_entries_that_lie_over_each_other_are_said():
+    """Each entry has the start of the next two inside it: three lists of files over the same bytes."""
+    count = 300
+    start = 120 + 3 * 112 + 8
+    folders = [_dentry("d", below=start + 120 * n, attributes=0x10) for n in range(3)]
+    one = bytearray(_dentry("f").ljust(120, b"\0"))
+    struct.pack_into("<Q", one, 0, 360)
+    fs = _open(_wim(_tree(*folders, bytes(8), bytes(one) * count, bytes(400))))
+    fs.entries()
+    assert "lie over each other" in fs.problems[-1]
+
+
+def test_an_images_list_counts_once_for_the_budget(monkeypatch):
+    """What is read of it, not its size for each piece of it."""
+    tree = _tree(*[_dentry("f" * 200)] * 5000)
+    assert len(tree) > 2 << 20
+    monkeypatch.setattr(wim, "MAX_METADATA_ALL", len(tree) + 1000)
+    fs = _open(_wim(tree))
+    assert len(fs.entries()) == 5000 and not fs.problems
+
+
 def test_long_paths_of_a_few_bytes_are_bounded(monkeypatch):
     monkeypatch.setattr(wim, "MAX_PATHS", 100_000)
-    entries, at = [], 120
+    entries, at = [], 120           # folders in each other
     for _ in range(400):
         size = len(_dentry("n" * 100, 0))
         entries.append(_dentry("n" * 100, below=at + size + 8, attributes=0x10) + bytes(8))
@@ -224,6 +266,22 @@ def test_files_below_a_folder_marked_as_a_link_are_listed():
         got = {m.path: m for m in fs.entries()}
         assert fs.open(got["/d/hidden"]).read() == b"content" and kind in {m.kind for m in fs.members()}
         assert any("although it is a link" in p for p in fs.problems) == (kind == "symlink")
+
+
+def test_files_below_what_is_not_marked_as_a_folder_are_listed():
+    for attributes, tag in ((0x20, 0), (0x400, wim.SYMLINK), (0x400, 0x9000001A)):
+        entry = bytearray(_dentry("d", attributes=attributes, below=120 + 112 + 8, sha1=b"o" * 20))
+        struct.pack_into("<I", entry, 88, tag)
+        fs = _open(_wim(_tree(bytes(entry), bytes(8), _dentry("hidden", sha1=b"s" * 20)),
+                        [(b"s" * 20, b"content"), (b"o" * 20, b"its own")]))
+        assert fs.open(fs.lookup("/d/hidden")).read() == b"content"
+        assert "is there although it is" in fs.problems[0]
+        assert [m for m in fs.members() if m.kind != "dir" and fs.open(m).read() == b"its own"]     # and its own data
+
+
+def test_a_list_that_ends_in_what_is_no_end_says_so():
+    fs = _open(_wim(_tree(_dentry("a"), struct.pack("<Q", 5))))
+    assert fs.lookup("/a") is not None and "is damaged at byte" in fs.problems[0]
 
 
 def test_a_damaged_entry_costs_itself_only():
@@ -258,6 +316,51 @@ def test_one_images_list_named_again_and_again_is_read_once(monkeypatch):
     fs = _open(bytes(data))
     fs.entries()
     assert len(fs.problems) < 8 and "more than the 1000 bytes that are read" in fs.problems[-1]
+
+
+def _images(*entries) -> bytes:
+    """A WIM with these entries (offset in the metadata, packed, size) for images, before the one of its file /f."""
+    good = _wim(_tree(_dentry("f")))
+    table = b"".join(struct.pack("<QQQHI20s", packed | wim.IS_METADATA << 56, wim.HEADER + at, size, 1, 1, b"m" * 20)
+                     for at, packed, size in entries) + good[-wim.ENTRY:]
+    data = bytearray(good[:-wim.ENTRY] + table)
+    struct.pack_into("<QQQ", data, 48, len(table), len(good) - wim.ENTRY, len(table))
+    return bytes(data)
+
+
+def test_entries_that_fail_do_not_hide_an_image_after_them():
+    packed = len(_tree(_dentry("f")))
+    most = wim.MAX_METADATA
+    for before in ([(0, packed, most + 1)], [(0, packed, packed + 1)], [(0, most, most)] * 9, [(n, most, most) for n in range(9)],
+                   [(0, packed, 1 << 50)] * 9):
+        fs = _open(_images(*before))
+        assert fs.lookup(f"/{len(before) + 1}/f") is not None and fs.problems, before
+
+
+def test_marks_in_the_table_hide_no_data():
+    """Data marked as another part's, or as an image's list of files."""
+    sha1 = b"s" * 20
+    for named in (sha1, bytes(20)):         # of a file, and of none
+        good = _wim(_tree(_dentry("f", sha1=named)), [(sha1, b"content")])
+        entry = len(good) - wim.ENTRY
+        part, marked = bytearray(good), bytearray(good)
+        struct.pack_into("<H", part, entry + 24, 7)
+        marked[entry + 7] |= wim.IS_METADATA
+        for data in (part, marked):
+            fs = _open(bytes(data))
+            found = [m for m in fs.entries() if m.kind == "file" and fs.open(m).read() == b"content"]
+            assert len(found) == 1 and (found[0].name == "f") == (named == sha1), data is part
+            assert ("part 7 of a set" in found[0].info.get("caution", "")) == (data is part)
+            assert bool(fs.problems) == (data is marked)
+
+
+def test_data_with_a_sha1_of_zeros_is_there():
+    """Zeros say "no data" in a file's entry: as a piece's SHA-1 they hid it."""
+    link = bytearray(_dentry("l", attributes=0x420))        # a reparse point with no data
+    fs = _open(_wim(_tree(_dentry("f"), bytes(link)), [(bytes(20), b"hidden")]))
+    left = fs.lookup(f"/{wim.UNREFERENCED}/{'00' * 20}")
+    assert fs.open(left).read() == b"hidden" and left.size == 6 and fs.open(fs.lookup("/f")).read() == b""
+    assert fs.verify(left) == (False, "its data does not have the SHA-1 that the WIM records")
 
 
 def test_a_table_of_countless_pieces_is_bounded(monkeypatch):
