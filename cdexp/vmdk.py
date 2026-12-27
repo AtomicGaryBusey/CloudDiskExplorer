@@ -37,6 +37,7 @@ from collections import OrderedDict
 
 from .blob import RemoteError
 from . import neverread
+from .bounded import Table
 from .unread import answered, damage
 
 SECTOR = 512
@@ -207,7 +208,7 @@ class VmdkDisk(io.RawIOBase):
                     self.parent.close()
                 raise
             self.below = self._from_parent
-        self.mended: set[tuple[int, int]] = set()   # (a table's number, or -1 for the directory; its sector) from the second
+        self.mended = Table(MAX_MENDED)   # (a table's number, or -1 for the directory; its sector) from the second
         self.mended_said: int | None = None     # how many of them describe() says, once keep_said has fixed it
         self.second_at = header["rgd"] if header["flags"] & FLAG_SECOND and not self.compressed else 0
         self._second_gd: array | None = None
@@ -297,8 +298,7 @@ class VmdkDisk(io.RawIOBase):
                     for at in bad:
                         if at in lost or at not in worse:
                             entries[at:at + PER_SECTOR] = copy[at:at + PER_SECTOR]
-                            if (index, at) not in self.mended and len(self.mended) < MAX_MENDED:
-                                self.mended.add((index, at))
+                            if (index, at) not in self.mended and self.mended.put((index, at), True):
                                 SECOND.count += 1
         if why is not None:
             raise why
@@ -642,7 +642,7 @@ def _setup(disk: VmdkDisk, fh, source: str, below, capacity_sectors: int, grain_
     disk.grains = -(-capacity_sectors // grain_sectors)
     disk.compressed = False
     disk.descriptor, disk.cid = {}, None
-    disk.second_at, disk.mended, disk.mended_said = 0, set(), None      # neither layout's second copy, where there is one, is known
+    disk.second_at, disk.mended, disk.mended_said = 0, Table(MAX_MENDED), None      # neither layout's second copy, where there is one, is known
     disk.header = {"unclean": False}
     disk._tables = OrderedDict()
     disk._table_limit = max(1, table_bytes // (gtes * entry))

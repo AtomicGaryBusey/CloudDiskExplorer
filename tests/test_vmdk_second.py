@@ -40,7 +40,7 @@ def test_a_damaged_sector_is_taken_from_the_second_copy(sets, what, sector, new)
     good = (folder / "base.vmdk").read_bytes()
     disk = _open(_put(good, sector, new))
     assert _sha(disk) == want["base.vmdk"][0]                       # as qemu-img reads the undamaged one
-    assert disk.mended == {(0 if what == "table" else -1, 0)}
+    assert set(disk.mended) == {(0 if what == "table" else -1, 0)}
     assert "1 damaged sector of its grain directory or tables read from the image's second copy" in disk.describe()
 
 
@@ -70,7 +70,7 @@ def test_what_can_be_read_of_the_first_copy_is_still_used(sets):
     three = _put(good, GT + 2, struct.pack("<I", held[0]).ljust(512, b"\0"))      # a grain that only the first copy has
     disk = vmdk.VmdkDisk(BadDisk(three, range(GT * 512, GT * 512 + 512)))
     assert disk.grain_sector(256) == held[0] and disk.grain_sector(0) == struct.unpack_from("<I", good, GT * 512)[0]
-    assert disk.mended == {(0, 0)}
+    assert set(disk.mended) == {(0, 0)}
 
 
 def test_a_table_that_two_entries_name_is_mended_for_each_by_its_own_copy(sets):
@@ -159,7 +159,7 @@ def test_zeros_of_the_second_copy_in_an_unread_sectors_place_are_said(sets):
     good = (folder / "base.vmdk").read_bytes()
     assert not any(good[(GT + 3) * 512:(GT + 4) * 512])
     disk = vmdk.VmdkDisk(BadDisk(good, range((GT + 3) * 512, (GT + 4) * 512)))
-    assert disk.grain_sector(384) == 0 and disk.mended == {(0, 384)}
+    assert disk.grain_sector(384) == 0 and set(disk.mended) == {(0, 384)}
 
 
 def test_a_directory_that_names_one_table_many_times_is_not_compared_each_time(sets, monkeypatch):
@@ -272,7 +272,7 @@ def test_the_gui_goes_on_describing_an_open_disk_as_it_did(sets, env, server):  
     first = server.json("GET", "/api/disks/vm")["image"]
     state = server.app.library.disk("vm")
     disk = getattr(state.disk, "disk", state.disk)
-    disk.mended.add((0, 0))                 # (as a read of the first table would, were it damaged too)
+    disk.mended.put((0, 0), True)                 # (as a read of the first table would, were it damaged too)
     state.invalidate()
     assert server.json("GET", "/api/disks/vm")["image"] == first
 
