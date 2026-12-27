@@ -188,7 +188,8 @@ def test_diff_does_not_call_a_file_unreadable_that_was_not_given(reads, capsys, 
                 tar.addfile(info, io.BytesIO(bytes(100_000)))
     reads.run(capsys, "ls", tmp_path / "b.tar")
     seen = set()
-    for n, (status, out, err) in reads.each(capsys, "diff", tmp_path / "a.tar", tmp_path / "b.tar", "--hash"):
+    # every read in turn: few are of the files, and a sample of 60 missed one side's once opening an archive took more
+    for n, (status, out, err) in reads.each(capsys, "diff", tmp_path / "a.tar", tmp_path / "b.tar", "--hash", most=10_000):
         assert status in (2, 3) and "unreadable" not in out and "not readable" not in out, (n, out)
         if status == 3:
             sides = [s for s in ("on side A", "on side B") if s in out]

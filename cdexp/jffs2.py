@@ -154,25 +154,43 @@ def byte_order(fh) -> str | None:
     return found
 
 
-def after_damage(fh) -> tuple[str, int] | None:
-    """(byte order, where) of the first sound node in the first FIND_IN bytes of a volume that does not start with one,
-    as where its start was overwritten, or on from there while most of what is read is erased. Only for a volume that
-    nothing else is recognised on, and no larger than what is read of one: a file can hold a flash image."""
+def after_damage(fh) -> tuple[str, int, int] | None:
+    """(byte order, where the first sound directory entry or inode is, how many there are of the other order) in the
+    first FIND_IN bytes of a volume that does not start with a node, as where its start was overwritten, or on from there
+    while most of what is read is erased. Only for a volume that nothing else is recognised on, and no larger than what
+    is read of one: a file can hold a flash image. The order is the one that most of them have: a node of the other
+    placed before them must not hide them (the commit security review of ca52dc29)."""
     fh.seek(0, io.SEEK_END)
     if fh.tell() > MAX_IMAGE:
         return None
     for start in range(0, MAX_IMAGE, FIND_IN):
         fh.seek(start)
-        window = fh.read(FIND_IN + 12)               # a node's first 12 bytes can go on into the next
-        order = _order_in(window)
-        if order is not None:
-            magic, at = struct.pack(order + "H", MAGIC), -1
-            while (at := window.find(magic, at + 1)) >= 0:
-                if at % 4 == 0 and _order_at(window[at:at + 12]) == order:
-                    return order, start + at
+        window = fh.read(FIND_IN + 4096 + INODE_HEAD)       # a node that starts in it can go on into the next
+        little, big = _sound_in(window, "<"), _sound_in(window, ">")
+        if little or big:
+            order, sound, other = ("<", little, big) if len(little) >= len(big) else (">", big, little)
+            return order, start + sound[0], len(other)
         if len(window) < FIND_IN or window.count(b"\xff") < len(window) // 2:
             return None
     return None
+
+
+def _sound_in(window: bytes, order: str, most: int = 1000) -> list[int]:
+    """Where the directory entries and inodes are, up to `most`, whose every CRC holds. No more is put through a CRC than
+    four times the window, however the nodes of a crafted one overlap."""
+    magic, found, budget = struct.pack(order + "H", MAGIC), [], 4 * len(window)
+    at = window.find(magic)
+    while 0 <= at <= len(window) - 12 and len(found) < most and budget > 0:
+        step = 1
+        if at % 4 == 0 and _order_at(window[at:at + 12]) == order:
+            kind, total = struct.unpack_from(order + "HI", window, at + 2)
+            kind |= ACCURATE
+            budget -= min(total, len(window))
+            if kind in (DIRENT, INODE) and at + total <= len(window) and _whole(window, at, order, kind, total) is not None:
+                found.append(at)
+                step = max(4, (total + 3) & ~3)
+        at = window.find(magic, at + step)
+    return found
 
 
 def _order_in(window: bytes) -> str | None:

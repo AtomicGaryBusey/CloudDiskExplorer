@@ -190,10 +190,16 @@ def detect_into(vol: Volume) -> None:
     vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
     if vol.fs is None:
         return
-    by_copy = [vol.fh.cdexp_note] if getattr(vol.fh, "cdexp_boot", None) is not None else []
+    by_copy = [vol.fh.cdexp_note] if less_sure(vol.fh) else []
     without = list(getattr(vol.fs, "cdexp_not_opened", None) or ())
     if by_copy or without:
         vol.trouble = "; ".join(by_copy + [f"opened without {part}" for part in without])
+
+
+def less_sure(fh) -> bool:
+    """Whether the volume was not recognised by its own start, but by a boot sector's copy or the nodes of flash after a
+    damaged start: it can be what was there before, or what something else holds."""
+    return getattr(fh, "cdexp_boot", None) is not None or bool(getattr(fh, "cdexp_guessed", False))
 
 
 def _not_read(fh, what: str, exc: Exception) -> tuple[None, None]:
@@ -497,8 +503,10 @@ def _flash_after_damage(fh, seen: Soft):
         fs = JFFS2(fh, found[0])
     except (Jffs2Error, ValueError, struct.error):
         return None, None
-    said = (f"no JFFS2 node at the start of the volume, where one is: the first whole one is at byte {found[1]}. What is "
-            "before it is damaged, or something else's. No other file system is recognised here")
+    said = (f"no JFFS2 node at the start of the volume, where one is: the first whole entry or inode is at byte {found[1]}. "
+            "What is before it is damaged, or something else's. No other file system is recognised here"
+            + (f". {found[2]} whole ones of the other byte order are there too, and are not read" if found[2] else ""))
+    fh.cdexp_guessed = True
     fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), said]))
     fs.problems.append(said)
     return "jffs2", fs
@@ -859,8 +867,8 @@ def _whole_disk_use(found: list) -> str | None:
     if len(found) > 1 or whole.description != "whole disk":
         return "a pool, a container or an array's member"
     kind = detect_filesystem(whole.fh)[0]
-    if getattr(whole.fh, "cdexp_boot", None) is not None:
-        kind = None         # a volume by its boot sector's copy alone: older than a GPT that is still whole
+    if less_sure(whole.fh):
+        kind = None         # as a volume by its boot sector's copy alone: older than a GPT that is still whole
     kind = kind or encryption_left(whole.fh) or describe_swap(whole.fh)
     if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):
         return f"{kind or 'a file system'} on the whole disk"

@@ -108,8 +108,9 @@ QNX_READER = "4"
 # name, and names of deleted files, are listed
 UFS_READER = "1"
 # HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
-# when each name was put in its folder; 2: APFS times before 1970.
-APPLE_READER = "2"
+# when each name was put in its folder; 2: APFS times before 1970; 3: damage in HFS+'s
+# catalog is said.
+APPLE_READER = "3"
 # ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
 # short keep their size; 2: volume 0 is the Joliet tree where the Rock Ridge tree has no names of its own;
 # 3: what is behind damage is found, and said (isowalk.py).

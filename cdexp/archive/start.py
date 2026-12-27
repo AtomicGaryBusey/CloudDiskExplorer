@@ -52,7 +52,7 @@ def _volume_under(window, fh, udf: bool) -> Under | None:
     """volume_under's answer: `fh` is `window` for what only asks what is there."""
     from .. import lvmvg, spaces
     from ..apple import apfs_volumes, is_apfs_container
-    from ..disk import describe_swap, detect_encryption, detect_filesystem, luks_by_second_header
+    from ..disk import describe_swap, detect_encryption, detect_filesystem, less_sure, luks_by_second_header
     from ..zfs.volume import looks_like_zfs
     from .retro import is_adf, is_d64
     from .tail import _signature
@@ -63,6 +63,8 @@ def _volume_under(window, fh, udf: bool) -> Under | None:
     kind = detect_filesystem(fh)[0]
     if kind and getattr(window, "cdexp_boot", None) is not None:   # it can be the volume from before a later format
         return Under(f"{NAMES.get(kind, kind)} file system, opened by the copy of its boot sector", kind, False)
+    if kind and less_sure(window):
+        return Under(f"{NAMES.get(kind, kind)} file system, with a damaged start", kind, False)
     if kind and (udf or kind != "udf"):
         return Under(f"{NAMES.get(kind, kind)} file system", kind, True)
     if is_adf(fh) or is_d64(fh):

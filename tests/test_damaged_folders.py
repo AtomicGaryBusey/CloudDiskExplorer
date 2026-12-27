@@ -110,7 +110,10 @@ def test_ufs_listing_limits(monkeypatch):
     found, gone, _ = fs._listing(folder, "/x", 3)
     assert len(found) + len(gone) == 6                          # the two blocks of 512 bytes read last, no more
     fs._blocks.again = 0
-    assert fs._listing(folder, "/y")[:2] == ([], [])            # its block, read before
+    found, gone, said = fs._listing(folder, "/y")               # its block, read before
+    assert (found, gone) == ([], []) and "1 of its blocks are other folders' too" in said
+    folder.__dict__["size"] = 512                               # read in part it is another
+    assert len(fs._listing(folder, "/z")[0]) == 3
     monkeypatch.undo()
     fs = UfsFS(io.BytesIO(_with_folder(names, 1 << 60)))
     monkeypatch.setattr(ufs, "MAX_FOLDER", 1 << 20)
@@ -241,12 +244,76 @@ def test_a_jffs2_volume_is_read_after_a_damaged_start(name, at, damage):
     assert any("no JFFS2 node at the start" in p for p in fs.problems)
 
 
+def test_a_node_of_the_other_byte_order_does_not_hide_a_flash_image():
+    """The commit security review of ca52dc29: the first sound header, of either order, gave the order of all."""
+    little = lzma.decompress((FIXTURES / "jffs2.img.xz").read_bytes())
+    big = lzma.decompress((FIXTURES / "jffs2-be.img.xz").read_bytes())
+    at = jffs2._sound_in(big, ">")[0]
+    one = big[at:at + struct.unpack_from(">I", big, at + 4)[0]]
+    data = bytes(64) + one.ljust(4096, b"\xff") + little
+    fh = io.BytesIO(data)
+    order, where, others = jffs2.after_damage(fh)
+    assert (order, others) == ("<", 1) and where >= 4096
+    kind, fs = disk.detect_filesystem(fh)
+    assert kind == "jffs2" and _paths(fs) >= _paths(disk.detect_filesystem(io.BytesIO(little))[1])
+    assert any("1 whole ones of the other byte order" in p for p in fs.problems)
+    header = little[:12]                                        # a header alone is no flash image
+    assert jffs2.after_damage(io.BytesIO(bytes(64) + header + bytes(4096))) is None
+
+
+def test_a_volume_told_by_what_follows_its_damaged_start_is_less_sure(tmp_path):
+    from cdexp.archive.start import _volume_under
+    from cdexp.blob import LocalDisk
+
+    image = tmp_path / "flash.img"
+    image.write_bytes(bytes(4096) + lzma.decompress((FIXTURES / "jffs2.img.xz").read_bytes()))
+    vol, = disk.volumes(LocalDisk(str(image)))
+    assert vol.fs_type == "jffs2" and "no JFFS2 node at the start" in vol.trouble and disk.less_sure(vol.fh)
+    vol.description = "whole disk"                              # without the note that a listing puts after it
+    assert disk._whole_disk_use([vol]) is None
+    under = _volume_under(vol.fh, vol.fh, True)
+    assert under.sure is False and "damaged start" in under.what
+
+
 def test_a_flash_image_in_something_else_is_not_the_volume(monkeypatch):
     flash = lzma.decompress((FIXTURES / "jffs2.img.xz").read_bytes())
     assert disk.detect_filesystem(io.BytesIO(bytes(4096) + flash))[0] == "jffs2"
     swap = bytearray(bytes(8192) + flash)
     swap[4086:4096] = b"SWAPSPACE2"
     assert disk.detect_filesystem(io.BytesIO(swap))[0] is None                   # known to be something else
-    assert disk.detect_filesystem(io.BytesIO(bytes(jffs2.FIND_IN + 4096) + flash))[0] is None   # too far on, and not erased
+    assert disk.detect_filesystem(io.BytesIO(bytes(jffs2.FIND_IN + 8192) + flash))[0] is None   # too far on, and not erased
     monkeypatch.setattr(jffs2, "MAX_IMAGE", len(flash))
     assert disk.detect_filesystem(io.BytesIO(bytes(4096) + flash))[0] is None    # larger than what is read of one
+
+
+def _catalog(data: bytes) -> tuple[int, int]:
+    """(where the catalog starts, its node size) of an HFS+ volume whose catalog is in one piece."""
+    block, = struct.unpack_from(">I", data, 1024 + 0x28)
+    start, = struct.unpack_from(">I", data, 1024 + 0x110 + 16)
+    return start * block, struct.unpack_from(">H", data, start * block + 32)[0]
+
+
+@pytest.mark.parametrize("how", ["a record", "the places", "a node"])
+def test_damage_in_an_hfs_catalog_is_said(how):
+    """libfshfs passes by the records it cannot read, and nothing said that names were missing."""
+    pytest.importorskip("pyfshfs")
+    from cdexp.apple import HfsFS
+
+    data = _image("hfs-finder.img.gz")
+    whole = HfsFS(io.BytesIO(data))
+    before = _paths(whole)
+    assert before and not whole.unreadable and not whole.problems
+    at, node = _catalog(data)
+    leaf = at + node * struct.unpack_from(">I", data, at + 14 + 10)[0]
+    follow = at + node * struct.unpack_from(">I", data, leaf)[0]
+    assert follow > at
+    if how == "a record":
+        data[follow + 512:follow + 1024] = bytes(512)
+    elif how == "the places":
+        data[follow + node - 6:follow + node - 2] = bytes(4)
+    else:
+        data[follow:follow + node] = bytes(node)
+    fs = HfsFS(io.BytesIO(data))
+    assert _paths(fs) < before
+    assert "/" in fs.unreadable and (how != "a record" or fs.unreadable["/"].startswith(IN_PART + "2 records of"))
+    assert any("names can be missing from any folder" in p for p in fs.problems)

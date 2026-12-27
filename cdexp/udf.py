@@ -331,9 +331,17 @@ class UdfFS:
     def _begins_as_udf(self) -> bool:
         """Whether the volume recognition sequence at byte 32768 names UDF (ECMA-167 2/8.3, 3/9.1)."""
         size = max(2048, self.block)
-        for at in range(SYSTEM_AREA, min(SYSTEM_AREA + 64 * size, 256 * self.block), size):
+        end = min(SYSTEM_AREA + 64 * size, 256 * self.block)
+        try:
+            self.fh.seek(SYSTEM_AREA)
+            whole = self.fh.read(end - SYSTEM_AREA)         # in one read, not one for each descriptor
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            whole = None
+        for at in range(SYSTEM_AREA, end, size):
             try:
-                raw = self._read(at, 7)
+                raw = self._read(at, 7) if whole is None else whole[at - SYSTEM_AREA:][:7]
             except (UdfError, OSError) as exc:
                 if isinstance(exc, OSError) and damage(exc) is None:
                     raise

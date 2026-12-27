@@ -156,7 +156,7 @@ class UfsFS:
         file is deleted. The folder's blocks are asked for one by one, so a crafted size costs nothing."""
         if not node.is_dir():
             raise UfsError(f"inode {node.inum} is not a folder")
-        found, gone, bad, at, step = [], [], 0, 0, 2 * DIRBLK
+        found, gone, bad, shared, at, step = [], [], 0, 0, 0, 2 * DIRBLK
         size, whole = node.size or 0, self.fs.block_size
         end = min(size, MAX_FOLDER)
         for place in node._iter_blocks():
@@ -166,9 +166,11 @@ class UfsFS:
             if not place:                                   # a hole, which no folder has
                 bad += -(-length // DIRBLK)
                 continue
-            if not self._blocks.take(place, path):
+            # a block that a shorter folder read in part is not the same: its rest was not read
+            if not self._blocks.take(place if length == whole else f"{place} (its first {length} bytes)", path):
                 if self._blocks.spent:
                     raise UfsError("it is made of blocks named over a million times: not gone through")
+                shared += 1
                 continue
             for start in range(0, length, step):
                 if len(found) + len(gone) > room + 2:                   # its own "." and ".." are not listed
@@ -185,6 +187,8 @@ class UfsFS:
         said = [f"{bad} of its {DIRBLK}-byte blocks hold what no entry does: names in them are missing"] if bad else []
         if not any(name == "." and child.inum == node.inum for name, child in found):
             said.append(NO_DOT)
+        if shared:
+            said.append(f"{shared} of its blocks are other folders' too, and were not read again")
         if size > end:
             said.append(f"only its first {MAX_FOLDER >> 20} MiB are read")
         return found, gone, "; ".join(said) or None

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from .names import escape_component, escape_lone_surrogates
 from . import account, seeking
-from .unread import answered, reason, unanswered
+from .unread import IN_PART, answered, reason, unanswered
 
 
 class AppleError(Exception):
@@ -135,13 +135,13 @@ def hfs_compressed_ids(fh) -> set[int]:
     return _hfs_catalog(fh)[0]
 
 
-def hfs_catalog_facts(fh) -> tuple[set[int], set[int], dict[int, tuple[bytes, int | None]]]:
+def hfs_catalog_facts(fh, damaged: list | None = None) -> tuple[set[int], set[int], dict[int, tuple[bytes, int | None]]]:
     """(IDs marked compressed, IDs whose resource fork continues in the extents overflow file, {ID: (Finder information,
     when its name was put in its folder)} where there is either), in one catalog walk.
     libfshfs (20260922) reads such a resource fork past its eighth extent from the data fork's overflow records: those
     forks are read here instead (hfs_data_forks)."""
     finder: dict = {}
-    found, _, overflowing = _hfs_catalog(fh, facts=True, finder=finder)
+    found, _, overflowing = _hfs_catalog(fh, facts=True, finder=finder, damaged=damaged)
     return found, overflowing, finder
 
 
@@ -217,27 +217,49 @@ def _hfs_read(fh, block: int, extents: list[tuple[int, int]], logical: int, what
     return read
 
 
-def _hfs_leaf_records(read, logical: int, what: str):
+class BTreeDamaged(AppleError):
+    """A B-tree whose leaves cannot all be gone through."""
+
+
+def _catalog_record_sound(data: bytes, at: int, before: int) -> bool:
+    """Whether a catalog leaf's record at `at`, after the one at `before`, is one that HFS+ writes: after it, its key as
+    long as its name says, and a file, a folder or the thread of one."""
+    if at <= before or at + 10 > len(data):
+        return False
+    key_length, = struct.unpack_from(">H", data, at)
+    named, = struct.unpack_from(">H", data, at + 6)
+    return key_length == 6 + 2 * named and data[at + 2 + key_length:at + 4 + key_length] in (
+        b"\0\1", b"\0\2", b"\0\3", b"\0\4")
+
+
+def _hfs_leaf_records(read, logical: int, what: str, damaged: list | None = None):
     """(node bytes, key offset, key length, record offset) of each record in a B-tree's leaf nodes, following the leaf
-    chain from the header's first leaf (freed nodes keep stale records, so the nodes are not scanned in order)."""
+    chain from the header's first leaf (freed nodes keep stale records, so the nodes are not scanned in order). For the
+    catalog, `damaged[0]` counts the records that are none (_catalog_record_sound)."""
     head = read(0, 512)
     first_leaf, = struct.unpack_from(">I", head, 14 + 10)
     node_size, = struct.unpack_from(">H", head, 14 + 18)
     if node_size < 512 or node_size & (node_size - 1):
-        raise AppleError(f"{what} node size {node_size}")
+        raise BTreeDamaged(f"{what} node size {node_size}")
     nodes = logical // node_size
     seen, node = set(), first_leaf
     while node and len(seen) < min(nodes, MAX_CATALOG_NODES):
         if node in seen or node >= nodes:
-            raise AppleError(f"{what} leaf chain loops or leaves the file at node {node}")
+            raise BTreeDamaged(f"{what} leaf chain loops or leaves the file at node {node}")
         seen.add(node)
         data = read(node * node_size, node_size)
         next_node, = struct.unpack_from(">I", data, 0)
         kind, count = struct.unpack_from(">bxH", data, 8)
         if kind != -1:
-            raise AppleError(f"{what} node {node} in the leaf chain is not a leaf")
+            raise BTreeDamaged(f"{what} node {node} in the leaf chain is not a leaf")
+        before = 13                                 # a node's records start after its descriptor's 14 bytes
         for i in range(min(count, node_size // 2)):
             at, = struct.unpack_from(">H", data, node_size - 2 * (i + 1))
+            if damaged is not None:
+                if _catalog_record_sound(data, at, before):
+                    before = at
+                else:
+                    damaged[0] += 1
             if at + 2 > node_size:
                 continue
             key_length, = struct.unpack_from(">H", data, at)
@@ -284,7 +306,7 @@ def _hfs_complete(fork, overflow_records, block: int) -> list[tuple[int, int]] |
 
 
 def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False,
-                 finder: dict | None = None):
+                 finder: dict | None = None, damaged: list | None = None):
     """(IDs marked UF_COMPRESSED, {ID: (data fork, resource fork)} for `forks_of`, each (size, [(byte offset, byte
     length)]) or None when its extents cannot all be found), from the catalog's leaf records; the catalog's own extents,
     and the forks', continued from the extents overflow file where they do not fit their eight. `finder` is filled with
@@ -304,7 +326,7 @@ def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False,
             raise AppleError("the catalog's extents are not all in the extents overflow file")
     read = _hfs_read(fh, block, extents, catalog[0], "catalog")
     found, raw, overflowing = set(), {}, set()
-    for data, _, _, record in _hfs_leaf_records(read, catalog[0], "catalog"):
+    for data, _, _, record in _hfs_leaf_records(read, catalog[0], "catalog", damaged):
         if finder is not None and record + 80 <= len(data) and data[record:record + 2] in (b"\0\1", b"\0\2"):
             told = _finder_facts(data[record:record + 80])
             if told:
@@ -482,12 +504,24 @@ class HfsFS:
         self._slots: dict[int, tuple[int, int]] = {}    # catalog ID -> (its folder's, its position there) (_file_entry)
         self._overflowing: set[int] = set()   # resource forks past their eighth extent: read here, not by libfshfs
         self._finder: dict[int, tuple[bytes, int | None]] = {}      # catalog ID -> its Finder information, date added
+        damaged = [0]
         try:
-            self.compressed, self._overflowing, self._finder = hfs_catalog_facts(fh)
+            self.compressed, self._overflowing, self._finder = hfs_catalog_facts(fh, damaged)
         except (AppleError, OSError, struct.error) as exc:
+            if isinstance(exc, BTreeDamaged):
+                self._names_missing(f"the catalog, which lists the volume's files, is damaged ({exc})")
             self.compressed = None   # every attribute is then listed, as `xattr -l` would show a file not compressed
             _note(self.problems, f"which files are compressed is unknown ({exc}): their decmpfs attribute and resource "
                                  f"fork are listed")
+
+        if damaged[0]:
+            self._names_missing(f"{damaged[0]} records of the catalog, which lists the volume's files, are damaged")
+
+    def _names_missing(self, why: str) -> None:
+        """libfshfs passes damaged records by without a word: which folders they were of is not known."""
+        said = f"{why}: names can be missing from any folder"
+        self.unreadable["/"] = IN_PART + said
+        _note(self.problems, said)
 
     def _xattrs(self, fe, path: str, entry: Entry | None = None, forks: bool = True) -> list[XattrStream]:
         """The extended attributes macOS lists for a catalog entry, and its resource fork. A file with a decmpfs

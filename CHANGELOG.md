@@ -41,6 +41,8 @@
   checksum gives way to one that does not. UFS also lists both of two files of one name, and names that deleted files left.
   Volumes of these kinds are indexed again.
 - **Fixed, can affect results:** an EROFS file or folder whose inode was overwritten was listed as something empty, and now has a note.
+- **Fixed, can affect results:** where part of the catalog of an HFS+ volume was overwritten, the names in it were left out, and nothing said so.
+  How many records are damaged is said now, and that names can be missing. HFS+ and APFS volumes are indexed again.
 - **Fixed:** a JFFS2 volume whose first node is damaged, or with one changed byte where the flash is erased, was not recognised at all. It is read from
   its first sound node on, which is said.
 - **Security:** a UFS file named `.` or `..` was left out of the listing. It is listed, with its dots shown as `\x2E`. The listing of a crafted UFS
