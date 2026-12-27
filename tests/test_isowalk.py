@@ -191,6 +191,11 @@ def test_a_flood_of_odd_names_does_not_hide_that_the_disc_is_damaged(monkeypatch
     assert [e.kind for e in found if e.path == "/A"] == ["dir"]
     assert any("are behind damage" in p or "this disc is damaged" in p for p in fs.problems)
     assert any("run past the end of the image" in p for p in fs.problems)
+    monkeypatch.setattr(bounded.Notes.__init__, "__defaults__", (0,))        # as if a flood had come before
+    disc = _disc()
+    disc[_record(disc, b"HELLO.TXT;1") + 12] = 0x7F
+    fs, _ = _open(disc, "iso9660")
+    assert fs.walk is None and any("run past the end of the image" in p for p in fs.problems)
 
 
 @pytest.mark.parametrize("name,shown", [(b".", "\\x2E"), (b"..", "\\x2E\\x2E"), (b";1", "\\(empty)")])
@@ -365,6 +370,14 @@ def test_a_size_of_0_in_the_other_byte_order_hides_no_contents():
         assert (fs.walk is None) != damaged and found["/HELLO.TXT"].size > 14
         assert fs.open(found["/HELLO.TXT"]).read(14) == b"hello optical\n"
         assert not damaged or any(p.startswith("/HELLO.TXT: its record gives two sizes") for p in fs.problems)
+
+
+def test_one_damaged_descriptor_hides_none_after_it():
+    disc = _disc()
+    disc[16 * 2048 + 1] ^= 0xFF
+    assert optical.trees(io.BytesIO(disc)) == ["joliet"]
+    fs, found = _open(disc, "joliet")
+    assert fs.open(found["/hello.txt"]).read() == b"hello optical\n" and "this disc is damaged" in fs.problems[0]
 
 
 def test_folders_that_come_to_more_than_a_disc_has_are_read_in_part_and_said(monkeypatch):
