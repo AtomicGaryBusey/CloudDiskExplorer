@@ -14,9 +14,10 @@ no volume opens by its numbers. The volume says that it was opened so."""
 from __future__ import annotations
 
 import struct
+from collections.abc import Iterator
 
 from . import mftmirror
-from .unread import damage
+from .unread import damage, unanswered
 
 FIND_IN = 1 << 20                       # bytes from a UFS volume's start in which a superblock's copy is looked for
 TAIL = 64 << 10                         # and from a QNX6 volume's end
@@ -93,22 +94,28 @@ KINDS = (("fat", "FAT32", fat32, _opened(_fat)), ("exfat", "exFAT", exfat, _open
          ("ntfs", "NTFS", mftmirror.backup_boot, _ntfs))
 
 
-def hfs(fh, size: int) -> tuple[int, bytes, int] | None:
-    """Each finds (where the copy is, it, where the one it is a copy of belongs)."""
+def hfs(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
+    """Each gives (where the copy is, it, where the one it is a copy of belongs) of every copy that is placed right: one that
+    was put before the others, or is damaged inside, must not be the only one tried."""
     at = size - 1024
     header = _read(fh, at, 512) if at > 1024 else b""
     if len(header) < 512 or header[:4] not in (b"H+\0\4", b"HX\0\5"):
-        return None
+        return
     block, total = struct.unpack_from(">II", header, 0x28)
-    if block < 512 or block & (block - 1) or not 0 <= size - total * block < block:
-        return None
-    return at, header, 1024
+    if block >= 512 and not block & (block - 1) and 0 <= size - total * block < block:
+        yield at, header, 1024
 
 
-def ufs(fh, size: int) -> tuple[int, bytes, int] | None:
+def ufs(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
+    """Also the superblocks at UFS's own places, first: a false one at the place that is looked at first hides the others."""
     from dissect.ffs.c_ffs import c_ffs
     from dissect.ffs.ffs import SBLOCKSEARCH
 
+    magics = [struct.pack("<I", magic) for magic in (c_ffs.FS_UFS2_MAGIC, c_ffs.FS_UFS1_MAGIC)]
+    for at in SBLOCKSEARCH:
+        sb = _read(fh, at, UFS_SB)
+        if sb[UFS_MAGIC_AT:] in magics:
+            yield at, sb, at
     window = _read(fh, 0, FIND_IN) or b"".join(_read(fh, at, 4096).ljust(4096, b"\0") for at in range(0, FIND_IN, 4096))
     for magic in (c_ffs.FS_UFS2_MAGIC, c_ffs.FS_UFS1_MAGIC):
         found = window.find(struct.pack("<I", magic))
@@ -124,12 +131,11 @@ def ufs(fh, size: int) -> tuple[int, bytes, int] | None:
                     group = at // (per_group * fragment)
                     start = per_group * group + (step * (group & ~mask) if magic == c_ffs.FS_UFS1_MAGIC else 0)
                     if group < groups and (start + block) * fragment == at and per_group * fragment * (groups - 1) < size:
-                        return at, sb, own
+                        yield at, sb, own
             found = window.find(struct.pack("<I", magic), found + 1)
-    return None
 
 
-def qnx6(fh, size: int) -> tuple[int, bytes, int] | None:
+def qnx6(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
     from dissect.qnxfs.c_qnx6 import c_qnx6
 
     from .qnxfs import _superblock_ok
@@ -142,8 +148,26 @@ def qnx6(fh, size: int) -> tuple[int, bytes, int] | None:
                 block, _inodes, _free, blocks = struct.unpack_from(endian + "IIII", raw, 48)
                 own = at - c_qnx6.QNX6_SUPERBLOCK_AREA - block * blocks
                 if own in (0, c_qnx6.QNX6_BOOTBLOCK_SIZE) and _superblock_ok(fh, at, endian):
-                    return at, raw, own
-    return None
+                    yield at, raw, own
+
+
+def by_first_that_opens(fh, copies, open_by):
+    """(the copy, the reader it opens, None) by the first of `copies` that a volume opens by, or (the first copy, None, why
+    not), or None where there is no copy. A UFS volume that opens with numbers that cannot be right is not taken."""
+    failed = None
+    for found in copies:
+        try:
+            fs = open_by(fh, found)
+            doubt = fs.doubt() if hasattr(fs, "doubt") else None
+            if not doubt:
+                return found, fs, None
+            why = ValueError(doubt)
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                raise
+            why = exc
+        failed = failed or (found, None, why)
+    return failed
 
 
 def _served(reader):

@@ -534,23 +534,20 @@ def _by_superblock_copy(fh, seen: Soft):
     size = getattr(fh, "size", None)
     size = fh.seek(0, io.SEEK_END) if size is None else size
     for kind, name, what, find, open_by in bootcopy.SUPERBLOCKS:
-        found = find(fh, size)
-        if found is None:
+        tried = bootcopy.by_first_that_opens(fh, find(fh, size), open_by)
+        if tried is None:
             continue
         if _holds_other(seen, name):
             return None, None
+        found, fs, failed = tried
         at, copy, own = found
         seen.seek(own)
         head = seen.read(len(copy))
         why = "cannot be read" if len(head) < len(copy) else "is all zeros" if not any(head) else "is damaged, or something else"
         said = f"the {what} of an {name} volume, at byte {own}, {why}".replace("an UFS", "a UFS").replace("an QNX", "a QNX")
-        try:
-            fs = open_by(fh, found)
-        except Exception as exc:
-            if unanswered(exc) is not None:
-                raise
+        if failed is not None:
             fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), (
-                f"{said}. A copy of it is at byte {at}, but no volume opens by it: {words(exc)}")]))
+                f"{said}. A copy of it is at byte {at}, but no volume opens by it: {words(failed)}")]))
             continue
         fh.cdexp_note = (f"{said}: opened by the copy of it at byte {at}"
                          + (f", {EARLIER}" if kind == "qnx" else "")
@@ -572,26 +569,19 @@ def _by_other_superblock(fh, seen: Soft, kind: str, why: str):
     size = getattr(fh, "size", None)
     size = fh.seek(0, io.SEEK_END) if size is None else size
     _, name, what, find, open_by = next(one for one in bootcopy.SUPERBLOCKS if one[0] == kind)
-    found = find(fh, size)
-    if found is None:
-        return None
-    try:
-        fs = open_by(fh, found)
-        if kind == "ufs" and fs.doubt():
-            return None
-    except Exception as exc:
-        if unanswered(exc) is not None:
-            raise
+    found, fs, _ = bootcopy.by_first_that_opens(fh, find(fh, size), open_by) or (None, None, None)
+    if fs is None:
         return None
     # The one whose numbers were read can be at another of UFS's places than the one that this is a copy of
     read_at = superblock_at(seen) if kind == "ufs" else found[2]
     own, marks = read_at == found[2], _holds_other(seen, name)
     fh.cdexp_note = (f"the {what} of this {name} volume, at byte {read_at}, holds numbers that "
-                     f"cannot be right ({why}): opened by the copy at byte {found[0]}" + (f", {EARLIER}" if kind == "qnx" else "")
-                     + ("" if own else f", of one that belongs at byte {found[2]}")
+                     f"cannot be right ({why}): opened by the {'copy' if found[0] != found[2] else 'one'} at byte {found[0]}" + (f", {EARLIER}" if kind == "qnx" else "")
+                     + ("" if own or found[0] == found[2] else f", of one that belongs at byte {found[2]}")
                      + (". The marks of something else are here too" if marks else "")
                      + ". If the volume was formatted again, the copy can be from before")
     fh.cdexp_boot, fh.cdexp_own_start, fh.cdexp_unreadable = found, own and not marks, None
+    fh.cdexp_superblock_there = True
     return kind, fs
 
 
@@ -983,7 +973,7 @@ def _whole_disk_use(found: list) -> str | None:
     if len(found) > 1 or whole.description != "whole disk":
         return "a pool, a container or an array's member"
     kind = detect_filesystem(whole.fh)[0]
-    if less_sure(whole.fh):
+    if less_sure(whole.fh) and not getattr(whole.fh, "cdexp_superblock_there", False):
         kind = None         # as a volume by its boot sector's copy alone: older than a GPT that is still whole
     kind = kind or encryption_left(whole.fh) or describe_swap(whole.fh)
     if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):

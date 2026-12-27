@@ -139,7 +139,7 @@ def test_what_is_there_now_goes_before_an_old_header_and_its_copy(monkeypatch):
     data[1024:1536], data[-1024:-512] = old[1024:1536], old[-1024:-512]
     if len(data) != len(old):                                   # the copy's own numbers place it
         struct.pack_into(">I", data, len(data) - 1024 + 0x2C, len(data) // struct.unpack_from(">I", old, len(old) - 1024 + 0x28)[0])
-    assert bootcopy.hfs(io.BytesIO(bytes(data)), len(data)) is not None
+    assert list(bootcopy.hfs(io.BytesIO(bytes(data)), len(data)))
     fh = _Noted(io.BytesIO(bytes(data)))
     with monkeypatch.context() as patched:                      # as if enough of the old volume were left for it to open
         patched.setattr(bootcopy, "SUPERBLOCKS", [(*one[:4], lambda fh, found: "the old one") for one in bootcopy.SUPERBLOCKS])
@@ -184,8 +184,61 @@ def test_a_false_superblock_at_another_place_does_not_hide_the_volume(place, the
     if there and place != 65536:                                # its own is read before that place is
         assert not getattr(fh, "cdexp_note", None)
     else:
-        assert f"at byte {place}, holds numbers" in fh.cdexp_note and "one that belongs at byte 8192" in fh.cdexp_note
+        how = "opened by the one at byte 8192" if there else "opened by the copy at byte 16384, of one that belongs at byte 8192"
+        assert f"at byte {place}, holds numbers" in fh.cdexp_note and how in fh.cdexp_note
         assert disk.less_sure(fh)
+
+
+def _decoy(data: bytearray) -> bytearray:
+    """A UFS superblock with numbers that cannot be right at 64 KiB, which is looked at first."""
+    data[65536:65536 + 1376] = data[8192:8192 + 1376]
+    data[65536 + 16:65536 + 20] = bytes(4)
+    return data
+
+
+def test_the_superblock_at_its_place_is_tried_after_a_false_one():
+    """(The commit security review.) The one at 8 KiB is whole, and no copy of it is left."""
+    data = _image("ufs2.img.gz")
+    want = list(_live(disk.detect_filesystem(io.BytesIO(bytes(data)))[1]))
+    _decoy(data)[16384:16384 + 1376] = bytes(1376)
+    fh = _Noted(io.BytesIO(bytes(data)))
+    kind, fs = disk.detect_filesystem(fh)
+    assert kind == "ufs" and list(_live(fs)) == want and "opened by the one at byte 8192" in fh.cdexp_note
+
+
+@pytest.mark.parametrize("own", ["zeros", "numbers"])
+@pytest.mark.parametrize("field", [16, 120])
+def test_a_later_copy_is_tried_where_the_first_does_not_open(own, field, monkeypatch):
+    """(The commit security review.) The first copy that its numbers place was the only one tried."""
+    monkeypatch.setattr(bootcopy, "FIND_IN", 16 << 20)                             # this image's second group is at 13 MiB
+    data = _image("ufs2-groups.img.gz")
+    want = _listed(disk.detect_filesystem(io.BytesIO(bytes(data)))[1])
+    data[16384 + field:16384 + field + 4] = bytes(4)
+    if own == "zeros":
+        data[8192:8192 + 1376] = bytes(1376)
+    else:
+        data[8192 + field:8192 + field + 4] = bytes(4)
+    fh = _Noted(io.BytesIO(bytes(data)))
+    kind, fs = disk.detect_filesystem(fh)
+    assert kind == "ufs" and _listed(fs) == want and "at byte 13713408" in fh.cdexp_note
+
+
+@pytest.mark.parametrize("how", ["decoy", "marks"])
+def test_a_less_sure_volume_stays_listed_beside_an_old_gpt(how):
+    """(The commit security review.) What makes it less sure can be planted, and so can a GPT's copy at the end."""
+    from test_gptcheck import _gpt
+
+    data = _image("ufs2.img.gz")
+    if how == "decoy":
+        _decoy(data)
+    else:
+        data[8192 + 120:8192 + 124] = bytes(4)
+        data[4086:4096] = b"SWAPSPACE2"
+    sectors = len(data) // 512 + 2048
+    raw = bytes(data) + bytes(_gpt(sectors=sectors, parts=[(0, 100, 900, "old")])[len(data):])
+    vol, = disk.volumes(BadDisk(raw))
+    assert vol.label == "0" and vol.fs_type == "ufs" and disk.less_sure(vol.fh)
+    assert "a GPT lists 1 partition" in vol.description and "holds numbers that cannot be right" in vol.trouble
 
 
 @pytest.mark.parametrize("copies", [True, False])
@@ -207,6 +260,17 @@ def test_a_udf_volume_there_too_does_not_hide_a_damaged_ufs_one(copies, monkeypa
         assert kind == "udf" and "also here: UFS/FFS, recognised by its superblock but not read: " in fh.cdexp_note
 
 
+def test_a_source_that_does_not_answer_while_a_copy_is_opened_is_raised():
+    """It must not be taken for a copy that no volume opens by."""
+    from cdexp.blob import RemoteError
+
+    def no_answer(_fh, _found):
+        raise RemoteError("no answer")
+
+    with pytest.raises(RemoteError):
+        bootcopy.by_first_that_opens(io.BytesIO(), [(16384, b"", 8192), (32768, b"", 8192)], no_answer)
+
+
 def test_a_source_that_does_not_answer_for_the_other_superblock_is_raised():
     from cdexp.blob import RemoteError
 
@@ -222,9 +286,9 @@ def test_a_source_that_does_not_answer_for_the_other_superblock_is_raised():
     ("qnx6-le.bin.gz", bootcopy.qnx6, 520192 + 8, 1)])                             # its checksum does not hold
 def test_a_copy_that_its_own_numbers_do_not_place_is_not_taken(name, find, at, value):
     data = _image(name)
-    assert find(io.BytesIO(bytes(data)), len(data)) is not None
+    before = len([one for one in find(io.BytesIO(bytes(data)), len(data)) if one[0] != one[2]])
     struct.pack_into(">I" if name.startswith("hfs") else "<I", data, at, value)
-    assert find(io.BytesIO(bytes(data)), len(data)) is None
+    assert len([one for one in find(io.BytesIO(bytes(data)), len(data)) if one[0] != one[2]]) == before - 1
 
 
 def test_a_copy_in_a_later_group_of_a_ufs_volume_is_taken(monkeypatch):
@@ -278,7 +342,7 @@ def test_a_source_that_does_not_answer_for_the_copy_is_raised():
             return super().read(n)
 
     with pytest.raises(RemoteError):
-        bootcopy.hfs(Gone(bytes(_image("hfs-finder.img.gz"))), 4 << 20)
+        list(bootcopy.hfs(Gone(bytes(_image("hfs-finder.img.gz"))), 4 << 20))
 
 
 @pytest.mark.parametrize("how", ["zeros", "numbers", "unreadable"])
