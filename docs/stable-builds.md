@@ -194,8 +194,12 @@ Commit `00a50b4059d857205369339386fc0703bce0c34d`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,063 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 57 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,099 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 139 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 9,117 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as in 20261226d | 942 of 942 | 3.11, 3.12, 3.13, 3.14: 192 passed each; locked and unpinned installs passed | 59 min |
+| Windows ARM64 | 2 | `tools/ci.py run` | 9,103 passed, 135 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as before | 942 of 942 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; locked and unpinned installs passed | 129 min |
 
-Windows ARM64 (tier 2) has not run it yet. The MCP server's suite against it: 11,871 passed, 95 skipped, 0 failed on Linux ARM64,
+Memory of the run on Windows ARM64, one part at a time, sampled every 15 seconds: at most 6.2 GB committed, by the build of the documentation; at most
+4.4 GB by the suite. A peak between two samples can be higher: keep 8 GB free there.
+
+The MCP server's suite against it: 11,871 passed, 95 skipped, 0 failed on Linux ARM64,
 and 11,872 passed, 94 skipped, 0 failed on Windows ARM64.
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
