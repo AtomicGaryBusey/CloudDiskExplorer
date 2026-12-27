@@ -1377,3 +1377,64 @@ def test_attributes_of_one_name_are_each_listed():
     fs.compressed = set()
     listed = {s.name: s.size for s in fs._xattrs(fe, "/x")}
     assert len(listed) == 8 and listed["com.apple.ResourceFork"] == 99
+
+
+# -- a DMG without its trailer -------------------------------------------------------------------------------------
+
+NO_TRAILER = "no DMG trailer at its end, and no file system in it"
+
+
+@pytest.mark.parametrize("name", ["apfs-lzfse", "apfs-lzma", "hfs-adc", "hfs-bzip2", "hfs-zlib"])
+def test_a_dmg_cut_short_is_said_to_be(name, tmp_path, env, capsys):  # noqa: F811
+    """It passed for an empty raw disk, or for the xz or bzip2 data that its first chunk is."""
+    whole = (FIXTURES / f"dmg-{name}.dmg").read_bytes()
+    for ending, said in ((".dmg", 1), (".DMG", 1), (".bin", 0)):
+        path = tmp_path / f"cut{len(ending)}{ending}"
+        path.write_bytes(whole[:len(whole) * 7 // 10])
+        cli.main(["info", str(path)])
+        out, err = capsys.readouterr()
+        assert (out.count(NO_TRAILER), err.count(NO_TRAILER)) == (said, said), (ending, out, err)
+        path.unlink()
+    path = tmp_path / "whole.dmg"
+    path.write_bytes(whole)
+    cli.main(["info", str(path)])
+    assert NO_TRAILER not in "".join(capsys.readouterr())
+
+
+def test_a_dmg_cut_short_inside_an_image_is_said_to_be(tmp_path, env, capsys):  # noqa: F811
+    import zipfile
+
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as z:
+        z.writestr("in/cut.dmg", (FIXTURES / "dmg-hfs-zlib.dmg").read_bytes()[:60000])
+    cli.main(["info", f"inner:{tmp_path / 'a.zip'}#/in/cut.dmg"])
+    assert NO_TRAILER in capsys.readouterr().out
+
+
+def test_a_plain_disk_named_dmg_is_not_said_to_be_cut_short(tmp_path, env, capsys):  # noqa: F811
+    """hdiutil also writes disks with no trailer. One with a file system, partitions or encryption is what it is."""
+    import gzip
+    import zipfile
+
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as z:
+        z.writestr("a.txt", b"a")
+    empty = bytearray(4 << 20)                      # a partition table, and nothing known in its partition
+    struct.pack_into("<B3xB3xII", empty, 446, 0, 0x83, 2048, 2048)
+    empty[510:512] = b"\x55\xaa"
+    for data in (gzip.decompress((FIXTURES / "floppy-1440.img.gz").read_bytes()), bytes(empty),
+                 gzip.decompress((FIXTURES / "luks2.img.gz").read_bytes()),
+                 gzip.decompress((FIXTURES / "optical-xorriso.iso.gz").read_bytes()),
+                 (tmp_path / "a.zip").read_bytes()):
+        path = tmp_path / "plain.dmg"
+        path.write_bytes(data)
+        cli.main(["info", str(path)])
+        assert NO_TRAILER not in "".join(capsys.readouterr())
+
+
+def test_a_dmg_whose_start_cannot_be_read_is_not_said_to_be_cut_short():
+    from test_ntfs_damage import BadDisk
+
+    cut = (FIXTURES / "dmg-hfs-zlib.dmg").read_bytes()[:60000]
+    for bad, said in ((range(0), True), (range(512), False), (range(9216, 9728), None), (range(16384, 16896), None)):
+        disk = BadDisk(cut, bad)
+        cli._say_no_trailer(disk, "/x/cut.dmg")
+        assert (NO_TRAILER in (getattr(disk, "cdexp_incomplete", None) or "")) == said or said is None      # None: it opens

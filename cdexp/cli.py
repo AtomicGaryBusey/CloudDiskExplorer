@@ -405,6 +405,8 @@ def _open_any(source: str, keys: dict | None = None, settled: bool = False):
                 except udif.UdifError as exc:
                     disk.close()
                     raise SystemExit(f"DMG: {exc}")
+            else:
+                _say_no_trailer(disk, source)
         if inner is None:
             inner = _open_floppy(disk)
             if inner is disk:
@@ -578,7 +580,30 @@ def _open_any(source: str, keys: dict | None = None, settled: bool = False):
         except udif.UdifError as exc:
             disk.close()
             raise SystemExit(f"DMG: {exc}")
+    _say_no_trailer(disk, source)
     return _say_encrypted(_open_floppy(disk), disk)
+
+
+def _say_no_trailer(disk, source: str) -> None:
+    """Of a file named X.dmg with no koly trailer and no file system: a DMG keeps what tells where its disk lies at its
+    end, so one that is cut short passed for an empty disk, or for the xz or bzip2 data that its first chunk is. One
+    written with no compression and no trailer (a plain disk) is not meant."""
+    from .parts import _split_name
+
+    if not _split_name(source)[1].lower().endswith(".dmg") or getattr(disk, "cdexp_incomplete", None):
+        return
+    streams = {f"archive:{name}" for name in ("gzip", "bzip2", "xz", "zstd")}
+    from .disk import encryption_of, holds_note
+    from .partsaid import known_at
+
+    whole, *others = found = volumes(disk) or [None]
+    if whole is None or others or whole.offset or (whole.fs_type and whole.tree not in streams):
+        return                  # a disk with partitions, or with a file system
+    if holds_note(whole) or encryption_of(whole, found)[0] or known_at(disk, 0, disk.size):
+        return                  # something known, such as a locked volume, or a start that was not read
+    disk.cdexp_incomplete = ("no DMG trailer at its end, and no file system in it, though it is named .dmg: cut short, most "
+                             "likely (a copy that stopped). Where its disk lies was at the end, so the disk cannot be read")
+    log(f"warning: {disk.cdexp_incomplete}")
 
 
 def _band_opener(source: str):

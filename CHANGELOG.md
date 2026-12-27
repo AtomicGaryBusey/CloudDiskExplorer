@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** a DMG that was cut short (a copy that stopped) was opened as an empty raw disk, or as the xz or bzip2 data of its first chunk,
+  with no word. It is now said to be cut short, most likely, and that its disk cannot be read.
 - **Fixed, can affect results:** a split image (`X.001`, `X.002`, ...) without its last parts passed for a whole, shorter disk. Where a partition goes on past
   the last part that is here, `info` and `check-disk` now say that parts are most likely missing, and name the next one.
 - **Added:** an index job that finished with gaps gives the reason for each directory it names (`unreadable_why` in the GUI's API).

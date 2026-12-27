@@ -309,7 +309,8 @@ replaying them before reading; Cloud Disk Explorer replays them in memory and ne
 copy is crash-consistent at best.
 
 A DMG (Apple disk image) is recognized by the `koly` trailer at its end, whatever its source, and the
-disk inside it is opened instead. An encrypted DMG, sparse image or sparse bundle stops the command with
+disk inside it is opened instead. A file named `.dmg` that has no trailer and nothing known in it is said to be cut short, most likely: the
+trailer tells where the disk lies, so without it the disk cannot be read. An encrypted DMG, sparse image or sparse bundle stops the command with
 `an encrypted Apple disk image (AES-256): unlock it with ...`, naming the `cdexp unlock NAME -v image` command, until
 its password is saved (see [unlock](#unlock)); then it opens like an unencrypted one.
 
