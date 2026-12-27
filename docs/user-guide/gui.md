@@ -307,7 +307,7 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
    - `@/path/to/file.sas`, the path of a file that holds the URL (Cloud Disk Explorer re-reads the file, so a
      renewed SAS written to it is picked up),
    - the path of a local image: raw, VHD (fixed, dynamic or differencing), VHDX, ISO/UDF, a raw CD image (BIN, MDF, NRG, CloneCD IMG)
-     or a DMG, or of an archive (zip, tar, tar.gz, 7z, cab, RAR, ...): an archive is one volume, and the
+     or a DMG, or of an archive (zip, tar, tar.gz, 7z, cab, RAR, WIM, ...): an archive is one volume, and the
      Properties pane shows what it records about each member under **Archive** (compression, packed size,
      CRC-32, encryption, ...),
    - `inner:SOURCE#[VOLUME:]PATH`, a file inside another source opened as a disk (a VHDX in a zip, a 7z on a

@@ -59,6 +59,7 @@ STARTS = {
     "bzip2": lambda: (FIXTURES / "archives" / "pax.tar.bz2").read_bytes(),
     "xz": lambda: (FIXTURES / "archives" / "pax.tar.xz").read_bytes(),
     "7z": lambda: (FIXTURES / "archives" / "copy.7z").read_bytes(),
+    "wim": lambda: tarfile.open(FIXTURES / "wim-dism.tar.xz").extractfile("max.wim").read(),
     "cab": lambda: (FIXTURES / "archives" / "stored.cab").read_bytes(), "zip": _zipped}
 
 

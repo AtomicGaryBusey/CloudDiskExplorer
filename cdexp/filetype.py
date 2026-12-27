@@ -47,6 +47,7 @@ SIGNATURES = [
     (0, b"\xfd7zXZ\x00", "xz data", ("xz", "txz")),
     (0, b"(\xb5/\xfd", "Zstandard data", ("zst",)),
     (0, b"MSCF", "Cabinet archive", ("cab",)),
+    (0, b"MSWIM\x00\x00\x00", "Windows image (WIM)", ("wim", "swm", "esd")),
     (0, b"SQLite format 3\x00", "SQLite database", ("db", "sqlite", "sqlite3")),
     (0, b"\xd4\xc3\xb2\xa1", "pcap capture", ("pcap", "cap", "dmp")),       # libpcap, little-endian
     (0, b"\xa1\xb2\xc3\xd4", "pcap capture", ("pcap", "cap", "dmp")),       # big-endian

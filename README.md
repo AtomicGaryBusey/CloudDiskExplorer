@@ -37,7 +37,7 @@ fetches 1 MiB at a time, so neighbouring metadata usually arrives with the first
 | UDF | (directory walk, own reader: file entries and identifiers) | includes deleted identifiers; one more volume beside the ISO trees |
 | HFS+ | the catalog, extents overflow and attributes files (one batch; in a DMG, the chunks behind them) | then the catalog walk through libfshfs |
 | APFS | (file-system tree walk, through dissect.apfs) | one volume per APFS volume in the container |
-| Archives (zip, tar, tar.gz/.bz2/.xz/.zst, 7z, cab, RAR) | the archive's own file list (zip, 7z: at the end; cab: at the start; tar, RAR: a header per member) | one volume; stored members read straight from their bytes |
+| Archives (zip, tar, tar.gz/.bz2/.xz/.zst, 7z, cab, RAR, WIM) | the archive's own file list (zip, 7z, WIM: at the end; cab: at the start; tar, RAR: a header per member) | one volume; stored members read straight from their bytes |
 
 Volumes inside LVM (linear logical volumes), BitLocker and LUKS get the same planners. The file systems of
 optical and Apple images sit inside a container that is read the same way: raw CD sectors (BIN, MDF, NRG,
@@ -345,7 +345,7 @@ UDF 2.01 and 2.50 volumes Windows 11 wrote. Tested on the Ubuntu 24.04.5 server 
 files against its `md5sum.txt`) and the Windows Server 2025 evaluation ISO, both read over HTTP from their
 publishers; see [docs/design/optical-and-apple-images.md](docs/design/optical-and-apple-images.md).
 
-## Archives (zip, tar, 7z, cab, RAR)
+## Archives (zip, tar, 7z, cab, RAR, WIM)
 
 Archives open like disk images, from a blob, any HTTPS URL with range requests, or a local file: one
 volume, `0`, holding the archive's file tree. Listing a zip or 7z reads only its file list at the end, a

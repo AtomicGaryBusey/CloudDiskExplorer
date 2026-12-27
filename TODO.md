@@ -21,7 +21,8 @@ and an order.
 - [x] (done 2026-12-23) Explorer tree: a volume's "Open in new tab" opens two tabs.
 - [ ] Jump lists: the property stores of `DestList` version 6 and its `DestListPropertyStore` stream are counted, not
   decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
-- [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; (done 2026-12-27) a VMDK's second grain directory; a WIM made by 7-Zip is refused.
+- [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; (done 2026-12-27) a VMDK's second grain directory; (done 2026-12-27) a WIM is read; left of WIM: LZMS
+  (`.esd`), a split set (`.swm`) read as one, and the owner and access of each file (its security descriptors are there).
   (done 2026-12-27) A split set whose last parts are gone says so where a partition goes on past them.
 - [ ] From the same comparison: (done 2026-12-23: said, with the places to try) a disk of 4096-byte sectors with only an MBR; (done 2026-12-27) a qcow version 1
   image over a raw backing file; (done 2026-12-27) qcow2
@@ -31,7 +32,7 @@ and an order.
   version, cdexp's, the volume, and whether a newer index was made since) (2026-12-24).
 - [x] An event log record whose size is damaged ended its chunk, and how many records are lost was not said (done 2026-12-23). A chunk
   whose header is lost has its records read (done 2026-12-25).
-- [ ] The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
+- [x] (done 2026-12-23; tried again 2026-12-27 with eight kinds of archive over ext4 and Btrfs: both are listed) The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
   first bytes, or leftover ISO descriptors at 32 KiB, and nothing is said of the ext4 or Btrfs there (2026-12-23).
 - [ ] (done 2026-12-23) `systemd-journal` in the GUI's Analyze menu; a journal of an older systemd (regular layout) from a real system.
 - [ ] An accessibility checker in the GUI sweep (axe-core, as a development dependency); audit the documentation site

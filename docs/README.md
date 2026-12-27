@@ -2,7 +2,7 @@
 
 Cloud Disk Explorer browses and extracts files from cloud VM disks (Azure managed disks and VHD blobs, Amazon
 EBS snapshots, Google Cloud snapshots), VHD and VHDX files, optical and Apple disk images, archives (zip,
-tar, 7z, cab, RAR) and floppy and retro-computer disk images, using HTTP range requests, without downloading
+tar, 7z, cab, RAR, WIM) and floppy and retro-computer disk images, using HTTP range requests, without downloading
 the disk. Start with the [project README](../README.md) for an overview, then use the
 pages below.
 

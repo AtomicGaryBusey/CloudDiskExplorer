@@ -1,0 +1,367 @@
+"""Windows Imaging Format files (.wim, .swm), our own reader: Windows' setup media, recovery environments (winre.wim) and
+images that DISM or ImageX captured.
+
+A WIM is a header, a table of its data (each piece once, by its SHA-1) and per image a "metadata resource": the security
+descriptors and the tree of directory entries, with each file's times, attributes and the SHA-1 of each of its streams.
+Data is stored, or compressed by chunks as in a WOF file (wof.py): XPRESS or LZX, each chunk by itself, so a read in the
+middle of a file costs its chunks only. LZMS, with which .esd files are packed, is not decompressed: refused by name.
+
+One image is the root. Of several, image N is the directory N. A named stream is listed beside its file as NAME:STREAM.
+Data that no image refers to (left behind when an image was deleted or a file changed) is listed too, under
+UNREFERENCED, by its SHA-1: nothing in the file says its name.
+
+Layout as wimlib documents it (wimlib/header.h, blob_table.c, dentry.c) and as DISM writes it, checked on its files.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import struct
+from dataclasses import dataclass
+
+from . import ArchiveError, ArchiveFS, Member, filetime
+from ..wof import WofError, WofStream
+
+MAGIC = b"MSWIM\0\0\0"
+HEADER = 208
+FLAG_XPRESS, FLAG_LZX, FLAG_LZMS, FLAG_XPRESS2 = 0x20000, 0x40000, 0x80000, 0x200000
+IS_METADATA, IS_COMPRESSED, IS_SPANNED, IS_SOLID = 2, 4, 8, 16
+ENTRY = 50                      # of the table of data
+DENTRY = 102                    # a directory entry's fixed part
+STREAM = 38                     # an extra stream entry's fixed part
+MAX_TABLE = 512 << 20           # bytes of the table of data that are read (10 million pieces)
+MAX_METADATA = 512 << 20        # bytes of one image's metadata, unpacked
+MAX_PATHS = 256 << 20           # characters in all the paths listed: folders in each other make long ones of a few bytes
+MAX_XML = 16 << 20
+MAX_REPARSE = 16 << 10          # a reparse point's data, by NTFS' own limit
+REPARSE, DIRECTORY, ENCRYPTED = 0x400, 0x10, 0x4000
+SYMLINK, JUNCTION = 0xA000000C, 0xA0000003
+NONE = bytes(20)
+UNREFERENCED = "[data of no image]"
+LEFT_REF = 1 << 60              # the refs of UNREFERENCED: this plus the place in the table
+
+
+@dataclass(frozen=True)
+class Resource:
+    """Where a piece of data is: `packed` bytes at `offset`, `size` when unpacked."""
+    offset: int
+    packed: int
+    size: int
+    flags: int
+    part: int = 1
+
+    @classmethod
+    def at(cls, raw: bytes, at: int, part: int = 1) -> "Resource":
+        packed, offset, size = struct.unpack_from("<QQQ", raw, at)
+        return cls(offset, packed & (1 << 56) - 1, size, packed >> 56, part)
+
+
+class _Chunks(WofStream):
+    """A compressed piece of data. Damage is an ArchiveError, as of any archive."""
+
+    def __init__(self, *args):
+        try:
+            super().__init__(*args)
+        except WofError as exc:
+            raise ArchiveError(str(exc).replace("WofCompressedData", "its data")) from None
+
+    def _chunk(self, index: int) -> bytes:
+        try:
+            return super()._chunk(index)
+        except WofError as exc:
+            raise ArchiveError(str(exc).replace("WofCompressedData", "its data")) from None
+
+
+class WimFS(ArchiveFS):
+    kind = "wim"
+
+    def __init__(self, fh):
+        super().__init__(fh)
+        fh.seek(0, io.SEEK_END)
+        self.end = fh.tell()
+        fh.seek(0)
+        head = fh.read(HEADER)
+        if len(head) < HEADER or not head.startswith(MAGIC):
+            raise ArchiveError("not a WIM file, or one cut short in its header")
+        self.version, self.flags, self.chunk = struct.unpack_from("<III", head, 12)
+        self.guid = head[24:40]
+        self.part, self.parts, self.image_count = struct.unpack_from("<HHI", head, 40)
+        self.method = next((name for flag, name in ((FLAG_LZX, "LZX"), (FLAG_XPRESS, "XPRESS"), (FLAG_LZMS, "LZMS"),
+                                                    (FLAG_XPRESS2, "XPRESS")) if self.flags & flag), None)
+        self.table, self.xml = Resource.at(head, 48), Resource.at(head, 72)
+        self.blobs: dict[bytes, Resource] = {}
+        self.images: list[Resource] = []
+        self._order: list[bytes] = []
+        self._read_table()
+        self.names = self._image_names()
+        if self.images and self.method == "LZMS" and self.images[0].flags & IS_COMPRESSED:
+            raise ArchiveError("a WIM compressed with LZMS (an .esd file), which cdexp does not decompress: "
+                               "7-Zip opens it")
+
+    def _read_table(self) -> None:
+        table = self.table
+        size = table.size
+        if size > MAX_TABLE:
+            self.problems.append(f"the table of data is {size} bytes, of which {MAX_TABLE} are read")
+            size = MAX_TABLE
+        try:
+            raw = self._stream(table).read(size)
+        except ArchiveError as exc:
+            raise ArchiveError(f"the table that says where its data is cannot be read: {exc}") from None
+        if len(raw) < size or size % ENTRY and size < MAX_TABLE:
+            self.problems.append(f"the table of data ends after {len(raw)} of {size} bytes")
+        for at in range(0, len(raw) - ENTRY + 1, ENTRY):
+            part, = struct.unpack_from("<H", raw, at + 24)
+            sha1, blob = raw[at + 30:at + 50], Resource.at(raw, at, part)
+            if blob.flags & IS_METADATA:
+                if part == self.part:
+                    self.images.append(blob)
+            elif sha1 not in self.blobs:
+                self.blobs[sha1] = blob
+                self._order.append(sha1)
+
+    def _image_names(self) -> dict[int, str]:
+        """The names of the images, from the XML at the end of the file."""
+        if not 0 < self.xml.size <= MAX_XML:
+            return {}
+        try:
+            text = self._stream(self.xml).read(self.xml.size).decode("utf-16", "replace")
+        except ArchiveError:
+            return {}
+        names = {}
+        for one in re.finditer(r'<IMAGE INDEX="(\d{1,9})">(.*?)</IMAGE>', text, re.DOTALL):
+            name = re.search(r"<NAME>([^<]{1,1000})</NAME>", one[2])
+            if name:
+                names[int(one[1])] = name[1]
+        return names
+
+    def summary(self) -> str:
+        count = len(self.images)
+        text = f"Windows image (WIM; {self.method or 'not compressed'}; {count} image{'' if count == 1 else 's'})"
+        if count != self.image_count:
+            text += f", whose header says {self.image_count}"
+        if self.parts > 1:
+            text += f", part {self.part} of a set of {self.parts}"
+        return text
+
+    # -- the listing -------------------------------------------------------------------------------------
+
+    def _scan(self) -> list[Member]:
+        out: list[Member] = []
+        self._used: set[bytes] = set()
+        self._characters = 0
+        whole = True
+        for number, image in enumerate(self.images, 1):
+            above = f"{number}/" if len(self.images) > 1 else ""
+            name = self.names.get(number)
+            if above:
+                out.append(Member(stored=str(number), kind="dir", size=0, ref=number << 40,
+                                  info={"note": f"image {number}" + (f", {name!r}" if name else "")}))
+            elif name:
+                self.label = name
+            try:
+                if image.size > MAX_METADATA:
+                    raise ArchiveError(f"its list of files is {image.size} bytes, more than the {MAX_METADATA} that are read")
+                data = self._stream(image).read(image.size)
+                if len(data) < image.size:
+                    raise ArchiveError(f"its list of files ends after {len(data)} of {image.size} bytes")
+                self._walk(data, number, above, out)
+            except (ArchiveError, struct.error) as exc:
+                self.problems.append(f"image {number}: {exc}")
+                whole = False
+        if self.parts > 1 and not self.images:
+            self.problems.append(f"part {self.part} of a set of {self.parts}: the list of files is in the first part")
+        elif whole:         # else what is of no image is not known
+            self._left(out)
+        return out
+
+    def _walk(self, data: bytes, number: int, above: str, out: list[Member]) -> None:
+        """The tree of one image's metadata. No entry is read twice, and what all of them take is no more than the
+        metadata's own size: lists that lie over each other could else be read for ever."""
+        total, = struct.unpack_from("<I", data)
+        root = max(8, -(-total // 8) * 8)
+        if root + DENTRY > len(data):
+            raise ArchiveError("its list of files does not begin inside its metadata")
+        first, = struct.unpack_from("<Q", data, root + 16)
+        todo, seen, left = [(first, above)] if first else [], set(), len(data)
+        while todo:
+            at, path = todo.pop()
+            while True:
+                if at + 8 > len(data):
+                    self.problems.append(f"image {number}: the list of {'/' + path} runs past the metadata")
+                    break
+                length, = struct.unpack_from("<Q", data, at)
+                if length < DENTRY:             # 0 ends a list
+                    if length > 8:
+                        self.problems.append(f"image {number}: the list of {'/' + path} is damaged at byte {at}")
+                    break
+                if at in seen or at + length > len(data):
+                    self.problems.append(f"image {number}: the list of {'/' + path} is damaged at byte {at}")
+                    break
+                seen.add(at)
+                after = self._entry(data, at, length, number, path, out, todo)
+                left -= after - at
+                self._characters += len(out[-1].stored)
+                if left < 0 or self._characters > MAX_PATHS:
+                    raise ArchiveError("its list of files is damaged: lists lie over each other" if left < 0 else
+                                       f"its paths have more than {MAX_PATHS} characters: the rest is not listed")
+                at = after
+
+    def _entry(self, data: bytes, at: int, length: int, number: int, above: str, out: list[Member], todo: list) -> int:
+        """Lists the entry at `at` and its streams; gives where the next entry is."""
+        attributes, security, below = struct.unpack_from("<IiQ", data, at + 8)
+        created, accessed, written = struct.unpack_from("<QQQ", data, at + 40)
+        main = data[at + 64:at + 84]
+        tag, = struct.unpack_from("<I", data, at + 88)
+        group, = struct.unpack_from("<Q", data, at + 88)
+        extra, short_size, name_size = struct.unpack_from("<HHH", data, at + 96)
+        name_at = at + DENTRY
+        if DENTRY + name_size > length:
+            raise ArchiveError(f"the entry at byte {at} of its list of files is damaged")
+        name = _component(data[name_at:name_at + name_size])
+        short_at = name_at + name_size + (2 if name_size else 0)
+        short = data[short_at:short_at + short_size].decode("utf-16-le", "backslashreplace") if short_size else ""
+        streams: list[tuple[int, str | None, bytes]] = []
+        nxt = -(-(at + length) // 8) * 8
+        for _ in range(extra):
+            size, = struct.unpack_from("<Q", data, nxt)
+            stream_name, = struct.unpack_from("<H", data, nxt + 36)
+            if size < STREAM + stream_name or nxt + size > len(data):
+                raise ArchiveError(f"the streams of the entry at byte {at} of its list of files are damaged")
+            raw = data[nxt + STREAM:nxt + STREAM + stream_name]
+            streams.append((nxt, _component(raw) if raw else None, data[nxt + 16:nxt + 36]))
+            nxt = -(-(nxt + size) // 8) * 8
+        unnamed = [sha1 for sha1 in (main, *(s for _, n, s in streams if n is None)) if sha1 != NONE]
+        stored, info = above + name, {}
+        is_dir = bool(attributes & DIRECTORY)
+        kind, link = "dir" if is_dir else "file", None
+        if attributes & REPARSE:
+            point = unnamed.pop(0) if unnamed else NONE
+            if tag in (SYMLINK, JUNCTION):
+                kind, link = "symlink", self._target(point, tag)
+                unnamed = [point] if point != NONE else []
+            else:
+                self._used.add(point)
+                info["note"] = f"a reparse point (tag 0x{tag:08x})"
+        elif group and not is_dir:
+            info["links"] = f"group {group}"
+        if attributes & ENCRYPTED:
+            info["caution"] = "encrypted by Windows (EFS): these are its raw encrypted bytes, not the file's contents"
+        if short:
+            info["short"] = short
+        times = dict(mtime=filetime(written), atime=filetime(accessed), btime=filetime(created), attributes=attributes)
+        base = number << 40
+        member = Member(stored=stored, kind=kind, size=0, ref=base + at, link=link, info=info, **times)
+        if kind != "dir":
+            self._holds(member, unnamed[0] if unnamed else NONE)
+        out.append(member)
+        for place, stream, sha1 in streams:
+            if stream is not None:
+                named = Member(stored=f"{stored}:{stream}", kind="file", size=0, ref=base + place,
+                               info={"note": f"a named stream of {name}"}, **times)
+                self._holds(named, sha1)
+                out.append(named)
+        if is_dir and not attributes & REPARSE and below:
+            todo.append((below, stored + "/"))
+        return nxt
+
+    def _holds(self, member: Member, sha1: bytes) -> None:
+        """What the table says of a member's data."""
+        member.info["_sha1"] = sha1
+        if sha1 == NONE:
+            return
+        self._used.add(sha1)
+        member.info["sha1"] = sha1.hex()
+        blob = self.blobs.get(sha1)
+        if blob is None:
+            member.info["split"] = ("its data is not in this file" + (f", part {self.part} of a set of {self.parts}"
+                                                                      if self.parts > 1 else "") + ", and its size is not known")
+            return
+        member.size = blob.size
+        member.info["packed"] = blob.packed
+        member.info["method"] = self.method if blob.flags & IS_COMPRESSED else "stored"
+        if blob.part != self.part:
+            member.info["split"] = f"its data is in part {blob.part} of a set of {self.parts}, not in this file"
+        elif not blob.flags & IS_SOLID and blob.offset + blob.packed > self.end:
+            member.info["cut"] = "the file ends before the end of its data"
+
+    def _target(self, sha1: bytes, tag: int) -> str | None:
+        """Where a symbolic link or a junction leads, from its reparse data."""
+        blob = self.blobs.get(sha1)
+        if blob is None or blob.size > MAX_REPARSE or blob.part != self.part:
+            return None
+        try:
+            raw = self._stream(blob).read(blob.size)
+            place, size, shown, shown_size = struct.unpack_from("<HHHH", raw)
+        except (ArchiveError, struct.error):
+            return None
+        names = 12 if tag == SYMLINK else 8
+        for start, length in ((shown, shown_size), (place, size)):
+            if length:
+                return raw[names + start:names + start + length].decode("utf-16-le", "backslashreplace")
+        return None
+
+    def _left(self, out: list[Member]) -> None:
+        for n, sha1 in enumerate(self._order):
+            if sha1 not in self._used and self.blobs[sha1].part == self.part:
+                member = Member(stored=f"{UNREFERENCED}/{sha1.hex()}", kind="file", size=0, ref=LEFT_REF + n,
+                                info={"note": "no file of an image has this data: its name is not in the WIM"})
+                self._holds(member, sha1)
+                out.append(member)
+
+    # -- reading -----------------------------------------------------------------------------------------
+
+    def _stream(self, blob: Resource):
+        from ..disk import SubFile
+        from ..optical import RunStream
+
+        if blob.flags & (IS_SOLID | IS_SPANNED):
+            raise ArchiveError("its data is in a solid block (an .esd file's), which cdexp does not decompress: 7-Zip does"
+                               if blob.flags & IS_SOLID else "its data is spread over several files")
+        if blob.offset + blob.packed > self.end:
+            raise ArchiveError(f"the file ends at byte {self.end}, before the end of this data "
+                               f"({blob.offset + blob.packed})")
+        if not blob.flags & IS_COMPRESSED or blob.packed == blob.size:
+            if blob.packed != blob.size:
+                raise ArchiveError(f"stored data whose size is given as {blob.packed} and as {blob.size} bytes")
+            return RunStream(self.fh, [(blob.offset, blob.size)], blob.size)
+        most = {"LZX": 32768, "XPRESS": 65536}.get(self.method)
+        if most is None or not 4096 <= self.chunk <= most or self.chunk & self.chunk - 1:
+            raise ArchiveError(f"{self.method or 'unnamed'} compression in chunks of {self.chunk} bytes is not decompressed")
+        return _Chunks(SubFile(self.fh, blob.offset, blob.packed), blob.size, self.method.lower(), self.chunk)
+
+    def _open(self, member: Member):
+        sha1 = member.info["_sha1"]
+        if sha1 == NONE:
+            return io.BytesIO(b"")
+        if member.info.get("split"):
+            raise ArchiveError(member.info["split"])
+        blob = self.blobs[sha1]
+        stream = self._stream(blob)
+        member.runs = [(blob.offset, blob.packed)]
+        return stream
+
+    def placed(self, member: Member) -> list[tuple[int, int]]:
+        blob = self.blobs.get(member.info.get("_sha1", NONE))
+        if blob is None or member.info.get("split") or blob.flags & (IS_SOLID | IS_SPANNED):
+            return []
+        return [(blob.offset, blob.packed)]
+
+    def verify(self, member: Member):
+        """(good, text) for the SHA-1 that the WIM records of the member's data; None if none."""
+        sha1 = member.info.get("_sha1", NONE)
+        if sha1 == NONE:
+            return None
+        made, stream = hashlib.sha1(usedforsecurity=False), self.open(member)
+        while piece := stream.read(1 << 20):
+            made.update(piece)
+        good = made.digest() == sha1
+        return good, "SHA-1 matches" if good else "its data does not have the SHA-1 that the WIM records"
+
+
+def _component(raw: bytes) -> str:
+    """One name of a path. What it holds cannot make another path of it: "/" is shown escaped, and so is a lone "."."""
+    name = raw.decode("utf-16-le", "backslashreplace").replace("/", "\\x2F")
+    return name.replace(".", "\\x2E") if name == "." else name or "\\x00"

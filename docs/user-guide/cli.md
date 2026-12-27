@@ -200,7 +200,7 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
    optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
    [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)), an EnCase image (`.E01`, with
    its `.E02`, ... beside it; see [EnCase images (E01)](#encase-images-e01)), or an archive (zip, tar,
-   tar.gz/.bz2/.xz, a .gz/.bz2/.xz file, 7z, cab, RAR; see [Archives](#archives)). URLs can point at any of these too.
+   tar.gz/.bz2/.xz, a .gz/.bz2/.xz file, 7z, cab, RAR, WIM; see [Archives](#archives)). URLs can point at any of these too.
 5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
    from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
    saved name (or a VHD or VHDX). Simple, mirror and parity spaces are supported; `#NAME,copy=N` reads one copy
@@ -836,6 +836,7 @@ a solid archive holds many files; the whole tar of a tar.gz).
 | .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
 | 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
 | cab, sets | none, MSZIP, LZX, Quantum (with a caution: checked on one 59-byte sample only, and a cabinet has no checksum of decompressed data) | | files continuing in a cabinet that is not there |
+| WIM (`winre.wim`, `install.wim`, what DISM or ImageX captured) | stored, XPRESS and LZX data; times, attributes, short names, named streams (`NAME:STREAM`), links; several images as folders `1`, `2`, ...; data that no image refers to, as an image's deletion leaves it, under `[data of no image]` by its SHA-1 | | LZMS (an `.esd`): refused by name. A split set (`.swm`): the first part lists all files, and those whose data is in another part are not read |
 | RAR 4, RAR 5, self-extracting, volume sets | stored and compressed members (RAR 5 LZ and filters; RAR 2.9-4.x LZ, PPMd and the standard filters), solid archives in any order; AES (RAR 3/4, RAR 5) with a password, headers too | RAR 7 compression (a dictionary over 4 GiB: bsdtar 3.7.7 and 7-Zip 26.05 refuse it, RARLAB's `unrar` unpacks it and is used when installed, with the memory it may take held to half the machine's; checked on RAR 7.23's own archive); RAR 1.5-2.6 compression, non-standard RarVM filters (handed over; not checked, no samples) | files continuing in a volume that is not there |
 
 A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) is found in the first 4 MiB of
@@ -6208,6 +6209,7 @@ which have no row (an archive's description counts every member).
 |---|---|---|
 | zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members with no password given, or in a method cdexp does not decompress under encryption; members on other parts of a split set |
 | cab | the checksum of each data block the member's bytes come from | the cabinet left the checksums zero (MS-CAB allows it); a member whose blocks only some carry a checksum is `unchecked`, with how many were checked |
+| WIM | the SHA-1 that the WIM records of each file's data | a file whose data is in another part of a set |
 | gzip, bzip2, xz, Zstandard | the stream's own checks as it is decompressed (gzip's CRC-32 and size; bzip2's block and stream CRCs; xz's per-block check; Zstandard's frame checksum when the writer added one). A tar inside is checked as one stream, row `(gzip stream)` | an xz stream made with `--check=none`, or a Zstandard frame without a content checksum: `unchecked` (it decompresses, but cannot be verified) |
 | tar | nothing: tar keeps a checksum of each header (checked when listing), none of the data | every member: `unchecked` |
 

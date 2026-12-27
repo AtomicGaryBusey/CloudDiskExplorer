@@ -33,7 +33,7 @@ from ..unread import unanswered
 from .stream import ArchiveError, Decompressed
 
 FORMAT_NAMES = {"zip": "zip", "tar": "tar", "gzip": "gzip", "bzip2": "bzip2", "xz": "xz", "zstd": "Zstandard", "7z": "7z",
-                "cab": "cabinet (cab)", "rar": "RAR", "aff4l": "AFF4 logical image (AFF4-L)", "ad1": "AD1 logical image (FTK Imager)", "l01": "L01 logical evidence file (EnCase)", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
+                "cab": "cabinet (cab)", "wim": "Windows image (WIM)", "rar": "RAR", "aff4l": "AFF4 logical image (AFF4-L)", "ad1": "AD1 logical image (FTK Imager)", "l01": "L01 logical evidence file (EnCase)", "adf": "AmigaDOS volume (ADF, HDF)", "d64": "Commodore disk (D64, D71, D81)"}
 IMPLIED_MAX = 64 << 20   # characters of path, over all the directories made up from the paths below them
 LINKS_EXTERNAL = 16                 # symlink targets read through bsdtar or 7-Zip for a listing, at most
 LINKS_EXTERNAL_ARCHIVE = 64 << 20   # and only from an archive no larger than this
@@ -361,12 +361,12 @@ class ArchiveFS:
             parts, _ = split_name(member.stored, member.backslash)
             if member.stored.rstrip("/") != "/".join(parts) or member.stored.startswith("/"):
                 out.append(("stored name", repr(member.stored)))
-        for key, label in (("method", "compression"), ("packed", "packed size"), ("crc32", "CRC-32"),
+        for key, label in (("method", "compression"), ("packed", "packed size"), ("crc32", "CRC-32"), ("sha1", "SHA-1"),
                            ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
                            ("host", "made on"), ("time", "times from"), ("comment", "comment"), ("note", "note"), ("caution", "caution"), ("copies", "copies"),
                            ("cut", "cut short"),
                            ("offset", "data offset"), ("stream_offset", "data offset in the decompressed tar"),
-                           ("volumes", "stored"), ("entry", "entry"), ("attributes", "attributes"),
+                           ("volumes", "stored"), ("entry", "entry"), ("short", "short name"), ("links", "hard links"), ("attributes", "attributes"),
                            ("ltree", "ltree"), ("split", "split")):
             if member.info.get(key) not in (None, ""):
                 value = member.info[key]
@@ -403,6 +403,8 @@ def recognize(fh) -> str | None:
         return "ad1"
     if head.startswith(b"MSCF\0\0\0\0"):
         return "cab"
+    if head.startswith(b"MSWIM\0\0\0"):
+        return "wim"
     if head.startswith((b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01\x00")):
         return "rar"
     if head.startswith(b"\x1f\x8b\x08"):
@@ -581,6 +583,10 @@ def _open_archive(fh, kind: str | None, name_hint: str | None, password: str | N
         from .cab import CabFS
 
         return CabFS(fh)
+    if kind == "wim":
+        from .wim import WimFS
+
+        return WimFS(fh)
     if kind == "rar":
         from .rar import RarFS
 

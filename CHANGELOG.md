@@ -9,6 +9,9 @@
 
 - **Fixed:** a qcow image that does not say what its backing file is (qcow version 1, and qcow2 images that older QEMUs made) opens over a raw one:
   a file of that name beside it that is no qcow, VHD, VHDX, VMDK or VDI is read as raw, as QEMU does, and `info` says so. It was refused as "not a VHD or VHDX".
+- **Added:** Windows images (WIM: `winre.wim`, `install.wim`, what DISM captured) open as an archive does, with XPRESS and LZX data, every image of the file,
+  named streams, links and times, and `check-archive` against the SHA-1 of each file. Data that is still in the file after an image was deleted from it is
+  listed too. LZMS (`.esd`) is refused by name. Such a file was "no volume with a recognized filesystem".
 - **Fixed:** what cdexp keeps of a disk that reads several files, one of them at a URL (an image over a parent, a qcow2 with a data file, a set), is kept
   under the versions of all of them. It was kept under the first file's: after a change of another one, the earlier list of volumes was used, and where that
   one has no strong ETag the earlier index too. Such a disk is indexed again once.
