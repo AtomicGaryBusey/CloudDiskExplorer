@@ -192,7 +192,7 @@ Linux ARM64 and Windows ARM64 (tier 2) have not run it yet.
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
 `stable-20261226c`.
 
-The MCP server's build for it is `ebbf119e` (`mcp-stable-20261226d`), whose suite passed against it on macOS (11,823 passed, 88 skipped, 0 failed) and
+The MCP server's build for it is `ebbf119e` (`mcp-stable-20261226d`, tag object `63b26739`), whose suite passed against it on macOS (11,823 passed, 88 skipped, 0 failed) and
 Windows x64 (11,788 passed, 123 skipped, 0 failed).
 
 ### stable-20261226c: ad1a27c1 (named 2026-12-26, tag object `38bebfc9`)
