@@ -639,7 +639,7 @@ def test_no_thread_of_the_server_outlives_it_and_its_queue_holds_a_burst(monkeyp
 
     before = {t.ident for t in threading.enumerate()}
     gui, httpd, app, worker = _serving(monkeypatch, tmp_path)
-    assert _info(httpd, app) == 200 and httpd.request_queue_size == 128
+    assert _info(httpd, app) == 200 and vars(type(httpd))["request_queue_size"] == 128     # its own, not conftest.py's
     _stop(httpd, app, worker)
     left = [t.name for t in threading.enumerate() if t.ident not in before and t.is_alive() and t is not worker]
     assert not [name for name in left if "cdexp" in name or "process_request" in name], left

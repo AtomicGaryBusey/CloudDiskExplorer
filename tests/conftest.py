@@ -5,6 +5,10 @@ from pathlib import Path
 import pytest
 from rangehttp import RangeHandler
 
+# Python lets 5 connections wait for a server: on a busy machine macOS resets the next, and a test that counts the requests of
+# parallel reads saw one more (a read that fails is asked for again). The servers of the product set their own.
+http.server.ThreadingHTTPServer.request_queue_size = 128
+
 
 @pytest.fixture
 def range_server(tmp_path):
