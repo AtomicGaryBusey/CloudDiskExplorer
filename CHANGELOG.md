@@ -45,6 +45,8 @@
   How many records are damaged is said now, and that names can be missing. HFS+ and APFS volumes are indexed again.
 - **Security:** on JFFS2, one node's header that gave a false size could have the whole nodes after it passed by, and their files left out. What
   only such nodes give is listed, each with a note; they never take the place of what the other nodes give. JFFS2 volumes are indexed again.
+- **Added:** an HFS+, UFS or QNX6 volume whose superblock (HFS+: volume header) is damaged is opened by the copy that the volume keeps, and that
+  is said, as for FAT32, exFAT and NTFS. F2FS is read by its second superblock where the first has numbers that cannot be right.
 - **Fixed:** a JFFS2 volume whose first node is damaged, or with one changed byte where the flash is erased, was not recognised at all. It is read from
   its first sound node on, which is said.
 - **Security:** a UFS file named `.` or `..` was left out of the listing. It is listed, with its dots shown as `\x2E`. The listing of a crafted UFS

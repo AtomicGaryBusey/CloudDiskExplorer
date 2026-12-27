@@ -144,7 +144,8 @@ def test_a_node_named_again_in_a_files_tree_is_read_once():
 def test_a_segment_size_other_than_512_blocks_is_refused():
     """The commit security review: log_blocks_per_seg is a shift count; 0xFFFFFFFF would build a 4-gigabit number."""
     data = bytearray(_image("default"))
-    struct.pack_into("<I", data, 0x400 + 20, 0xFFFFFFFF)
+    for at in (0x400, 0x1400):                          # both superblocks: with one of them whole, that one is read
+        struct.pack_into("<I", data, at + 20, 0xFFFFFFFF)
     with pytest.raises(F2fsError, match="segments are 512 blocks"):
         F2fsFS(io.BytesIO(bytes(data)))
 

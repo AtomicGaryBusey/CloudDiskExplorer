@@ -1,8 +1,11 @@
-"""The copy of its boot sector that a FAT32, exFAT or NTFS volume keeps, for one whose own is damaged.
+"""The copy of its boot sector, or of its superblock, that a volume keeps, for one whose own is damaged.
 
 - FAT32 keeps it in sector 6 (BPB_BkBootSec; Microsoft's FAT specification allows no other), FAT12 and FAT16 none;
 - exFAT keeps its whole boot region again from sector 12 on, with a checksum;
-- NTFS keeps it in the partition's last sector (mftmirror.backup_boot).
+- NTFS keeps it in the partition's last sector (mftmirror.backup_boot);
+- HFS+ keeps its volume header again 1,024 bytes before the volume's end;
+- UFS keeps its superblock again in each cylinder group: one of those in the first FIND_IN bytes is taken;
+- QNX6 has two superblocks, one at each end, which it writes in turn (F2FS's two are beside each other: f2fs.py).
 
 A copy is taken only where its own numbers place it: its sector size, its volume's size, where it is. The detector
 (disk.py) asks for one when nothing else is recognised, and the volume says that it was opened so."""
@@ -14,6 +17,9 @@ import struct
 from . import mftmirror
 from .unread import damage
 
+FIND_IN = 1 << 20                       # bytes from a UFS volume's start in which a superblock's copy is looked for
+TAIL = 64 << 10                         # and from a QNX6 volume's end
+UFS_MAGIC_AT, UFS_SB = 1372, 1376       # in the superblock (struct fs), and its size
 SECTOR_SIZES = (512, 1024, 2048, 4096)
 FAT32_COPY, EXFAT_COPY = 6, 12          # sectors
 
@@ -84,3 +90,85 @@ def _ntfs(fh, found):
 
 KINDS = (("fat", "FAT32", fat32, _opened(_fat)), ("exfat", "exFAT", exfat, _opened(_exfat)),
          ("ntfs", "NTFS", mftmirror.backup_boot, _ntfs))
+
+
+def hfs(fh, size: int) -> tuple[int, bytes, int] | None:
+    """Each finds (where the copy is, it, where the one it is a copy of belongs)."""
+    at = size - 1024
+    header = _read(fh, at, 512) if at > 1024 else b""
+    if len(header) < 512 or header[:4] not in (b"H+\0\4", b"HX\0\5"):
+        return None
+    block, total = struct.unpack_from(">II", header, 0x28)
+    if block < 512 or block & (block - 1) or not 0 <= size - total * block < block:
+        return None
+    return at, header, 1024
+
+
+def ufs(fh, size: int) -> tuple[int, bytes, int] | None:
+    from dissect.ffs.c_ffs import c_ffs
+    from dissect.ffs.ffs import SBLOCKSEARCH
+
+    window = _read(fh, 0, FIND_IN) or b"".join(_read(fh, at, 4096).ljust(4096, b"\0") for at in range(0, FIND_IN, 4096))
+    for magic in (c_ffs.FS_UFS2_MAGIC, c_ffs.FS_UFS1_MAGIC):
+        found = window.find(struct.pack("<I", magic))
+        while found >= 0:
+            at = found - UFS_MAGIC_AT
+            if at > 0 and at % 512 == 0:
+                sb = window[at:at + UFS_SB]
+                block, = struct.unpack_from("<i", sb, 8)                            # fs_sblkno
+                step, mask, groups = *struct.unpack_from("<ii", sb, 24), struct.unpack_from("<i", sb, 44)[0]
+                fragment, per_group = struct.unpack_from("<i", sb, 52)[0], struct.unpack_from("<i", sb, 188)[0]
+                own = SBLOCKSEARCH[1] if magic == c_ffs.FS_UFS1_MAGIC else struct.unpack_from("<q", sb, 1000)[0]
+                if fragment >= 512 and per_group > 0 and groups > 0 and own in SBLOCKSEARCH and at != own:
+                    group = at // (per_group * fragment)
+                    start = per_group * group + (step * (group & ~mask) if magic == c_ffs.FS_UFS1_MAGIC else 0)
+                    if group < groups and (start + block) * fragment == at and per_group * fragment * (groups - 1) < size:
+                        return at, sb, own
+            found = window.find(struct.pack("<I", magic), found + 1)
+    return None
+
+
+def qnx6(fh, size: int) -> tuple[int, bytes, int] | None:
+    from dissect.qnxfs.c_qnx6 import c_qnx6
+
+    from .qnxfs import _superblock_ok
+
+    start = max(0, size - TAIL) // 512 * 512
+    for at in range(start, size - 511, 512):
+        raw = _read(fh, at, 512)
+        for endian in "<>":
+            if len(raw) == 512 and struct.unpack_from(endian + "I", raw)[0] == c_qnx6.QNX6_SUPER_MAGIC:
+                block, _inodes, _free, blocks = struct.unpack_from(endian + "IIII", raw, 48)
+                own = at - c_qnx6.QNX6_SUPERBLOCK_AREA - block * blocks
+                if own in (0, c_qnx6.QNX6_BOOTBLOCK_SIZE) and _superblock_ok(fh, at, endian):
+                    return at, raw, own
+    return None
+
+
+def _served(reader):
+    """reader(stream) with the copy in the place of the damaged one, for as long as the volume is open."""
+    def open_by(fh, found):
+        return reader(mftmirror.Patched(fh, [(found[2], found[1])]))
+    return open_by
+
+
+def _hfs(view):
+    from .apple import HfsFS
+
+    return HfsFS(view)
+
+
+def _ufs(view):
+    from .ufs import UfsFS
+
+    return UfsFS(view)
+
+
+def _qnx(view):
+    from .qnxfs import QnxFS
+
+    return QnxFS(view)
+
+
+SUPERBLOCKS = (("hfs", "HFS+", "volume header", hfs, _served(_hfs)), ("ufs", "UFS", "superblock", ufs, _served(_ufs)),
+               ("qnx", "QNX6", "superblock", qnx6, _served(_qnx)))

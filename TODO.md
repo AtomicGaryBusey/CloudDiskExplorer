@@ -427,8 +427,9 @@ text) had these already. Left:
 - [ ] A folder's sector of zeros where it could also end is not said to be damage; check-volume shows the lost clusters.
 - [x] (done 2026-12-26) UFS, QNX, F2FS and EROFS: an overwritten folder block, inode or QNX6 superblock is said. JFFS2: read after a damaged start. HFS+: damaged catalog
   records are counted and said.
-- [ ] Damaged areas in the other readers. Read by the second copy where the first is damaged: the superblocks of UFS, QNX6 and
-  F2FS, HFS+'s volume header. F2FS: a folder entry in the wrong block by its hash (one changed bit in a block's address). A
+- [x] (done 2026-12-26: `cdexp/bootcopy.py`) UFS, QNX6, F2FS and HFS+: read by the second copy of the superblock where the first
+  is damaged. Left: a UFS copy past the first MiB; one whose signature is whole and whose numbers are not (F2FS: done).
+- [ ] Damaged areas in the other readers. F2FS: a folder entry in the wrong block by its hash (one changed bit in a block's address). A
   survey still to be made of ZFS and APFS, and of larger volumes than so far. (ISO and
   UDF: done 2026-12-26, every sector they are opened by damaged in turn. Of UDF is left what a disc keeps once: the file set
   descriptor, the root's file entry, a write-once disc's last allocation table; and the anchor of a disc that is not closed.)

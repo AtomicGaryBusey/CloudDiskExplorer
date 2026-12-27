@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 
 from . import bounded
 from .names import entry_name, escape_component
-from .unread import IN_PART, NO_DOT
+from .unread import IN_PART, NO_DOT, damage
 
 MAGIC = 0xF2F52010
 SB_AT = (0x400, 0x1400)
@@ -117,24 +117,50 @@ def _checkpoint_sound(raw: bytes) -> bool:
 
 
 def superblock(fh) -> dict | None:
+    """The first of the two superblocks whose numbers can be right; else the first that is there. `damaged`: where one is
+    that was passed by."""
+    first, passed = None, []
     for at in SB_AT:
+        sb = _superblock_at(fh, at)
+        if sb is not None and not _odd(sb):
+            return {**sb, "damaged": passed}
+        first = first or sb
+        passed.append(at)
+    return first and {**first, "damaged": []}
+
+
+def _odd(sb: dict) -> str:
+    if not 0 < sb["block_count"] or not 0 < sb["cp_blkaddr"] < sb["block_count"]:
+        return "the superblock's checkpoint address is outside the volume"
+    if sb["log_blocks_per_seg"] != 9:
+        return f"log_blocks_per_seg {sb['log_blocks_per_seg']}: F2FS segments are 512 blocks (9)"
+    if not all(sb["cp_blkaddr"] < sb[at] < sb["block_count"] for at in ("nat_blkaddr", "ssa_blkaddr", "main_blkaddr")):
+        return "the superblock's addresses are outside the volume"
+    return ""
+
+
+def _superblock_at(fh, at: int) -> dict | None:
+    try:
         fh.seek(at)
         raw = fh.read(3072)
-        if len(raw) < 3072 or struct.unpack_from("<I", raw, 0)[0] != MAGIC:
-            continue
-        (log_sector, log_spb, log_block, log_bps, segs_per_sec, secs_per_zone, _cksum,
-         block_count) = struct.unpack_from("<8I", raw, 8)[:7] + struct.unpack_from("<Q", raw, 36)
-        if log_block != 12:
-            continue                            # F2FS's blocks are 4 KiB
-        (segment_count, seg_ckpt, seg_sit, seg_nat, seg_ssa, seg_main, segment0, cp, sit, nat, ssa, main, root,
-         node, meta) = struct.unpack_from("<15I", raw, 48)
-        name = raw[124:124 + 1024].decode("utf-16-le", "replace").split("\0", 1)[0]
-        return {"offset": at, "version": struct.unpack_from("<HH", raw, 4), "log_blocks_per_seg": log_bps,
-                "block_count": block_count, "segment_count_nat": seg_nat, "cp_blkaddr": cp, "nat_blkaddr": nat,
-                "main_blkaddr": main, "ssa_blkaddr": ssa, "segment_count_main": seg_main, "root_ino": root, "label": name, "uuid": raw[108:124].hex(),
-                "cp_payload": struct.unpack_from("<I", raw, 1664)[0],
-                "feature": struct.unpack_from("<I", raw, 2180)[0]}
-    return None
+    except OSError as exc:
+        if damage(exc) is None:
+            raise
+        return None
+    if len(raw) < 3072 or struct.unpack_from("<I", raw, 0)[0] != MAGIC:
+        return None
+    (log_sector, log_spb, log_block, log_bps, segs_per_sec, secs_per_zone, _cksum,
+     block_count) = struct.unpack_from("<8I", raw, 8)[:7] + struct.unpack_from("<Q", raw, 36)
+    if log_block != 12:
+        return None                         # F2FS's blocks are 4 KiB
+    (segment_count, seg_ckpt, seg_sit, seg_nat, seg_ssa, seg_main, segment0, cp, sit, nat, ssa, main, root,
+     node, meta) = struct.unpack_from("<15I", raw, 48)
+    name = raw[124:124 + 1024].decode("utf-16-le", "replace").split("\0", 1)[0]
+    return {"offset": at, "version": struct.unpack_from("<HH", raw, 4), "log_blocks_per_seg": log_bps,
+            "block_count": block_count, "segment_count_nat": seg_nat, "cp_blkaddr": cp, "nat_blkaddr": nat,
+            "main_blkaddr": main, "ssa_blkaddr": ssa, "segment_count_main": seg_main, "root_ino": root, "label": name, "uuid": raw[108:124].hex(),
+            "cp_payload": struct.unpack_from("<I", raw, 1664)[0],
+            "feature": struct.unpack_from("<I", raw, 2180)[0]}
 
 
 def is_f2fs(fh) -> bool:
@@ -157,15 +183,16 @@ class F2fsFS:
         sb = superblock(fh)
         if sb is None:
             raise F2fsError("no F2FS superblock")
-        if not 0 < sb["block_count"] or not 0 < sb["cp_blkaddr"] < sb["block_count"]:
-            raise F2fsError("the superblock's checkpoint address is outside the volume")
-        if sb["log_blocks_per_seg"] != 9:
-            raise F2fsError(f"log_blocks_per_seg {sb['log_blocks_per_seg']}: F2FS segments are 512 blocks (9)")
+        if _odd(sb):
+            raise F2fsError(_odd(sb))
         self.sb = sb
         self.block_size = BLOCK
         self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         self.blocks_per_seg = 1 << sb["log_blocks_per_seg"]
         self.problems: list[str] = bounded.Notes()
+        if sb["damaged"]:
+            self.problems.append(f"its first superblock, at byte {sb['damaged'][0]}, is damaged: read by the second, which "
+                                 "is the same")
         self._blocks = bounded.Blocks()              # the folders' blocks: many inodes can name one
         self.unreadable: dict[str, str] = {}
         self._blank: dict[int, int] = {}      # folders: how many of their blocks hold nothing

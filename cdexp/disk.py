@@ -197,7 +197,7 @@ def detect_into(vol: Volume) -> None:
 
 
 def less_sure(fh) -> bool:
-    """Whether the volume was not recognised by its own start, but by a boot sector's copy or the nodes of flash after a
+    """Whether the volume was not recognised by its own start, but by a boot sector's or superblock's copy or the nodes of flash after a
     damaged start: it can be what was there before, or what something else holds."""
     return getattr(fh, "cdexp_boot", None) is not None or bool(getattr(fh, "cdexp_guessed", False))
 
@@ -361,6 +361,8 @@ def _detect(fh, seen: Soft, tree: str | None):
         fh.cdexp_unreadable, fh.cdexp_udf_reason = udf_reason, True
     kind, fs = _by_boot_copy(fh, seen)
     if kind is None and not getattr(fh, "cdexp_unreadable", None):
+        kind, fs = _by_superblock_copy(fh, seen)
+    if kind is None and not getattr(fh, "cdexp_unreadable", None):
         kind, fs = _flash_after_damage(fh, seen)
     if kind is None and no_records and not getattr(fh, "cdexp_note", None):
         fh.cdexp_note = (f"an NTFS boot sector, but no volume opens by it: {no_records}. `cdexp mft-search` looks for its "
@@ -487,6 +489,41 @@ def _by_boot_copy(fh, seen: Soft):
                          f"system is recognised here, but if the volume was formatted again, this is what it held before")
         if getattr(fh, "cdexp_over", None):
             fh.cdexp_note += f"; {fh.cdexp_over}"
+        fh.cdexp_boot = found
+        return kind, fs
+    return None, None
+
+
+def _by_superblock_copy(fh, seen: Soft):
+    """An HFS+, UFS or QNX6 volume whose superblock is damaged, by the copy it keeps: as _by_boot_copy."""
+    from . import bootcopy
+    from .qnxfs import EARLIER
+
+    size = getattr(fh, "size", None)
+    size = fh.seek(0, io.SEEK_END) if size is None else size
+    for kind, name, what, find, open_by in bootcopy.SUPERBLOCKS:
+        found = find(fh, size)
+        if found is None:
+            continue
+        if _holds_other(seen, name):
+            return None, None
+        at, copy, own = found
+        seen.seek(own)
+        head = seen.read(len(copy))
+        why = "cannot be read" if len(head) < len(copy) else "is all zeros" if not any(head) else "is damaged, or something else"
+        said = f"the {what} of an {name} volume, at byte {own}, {why}".replace("an UFS", "a UFS").replace("an QNX", "a QNX")
+        try:
+            fs = open_by(fh, found)
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                raise
+            fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), (
+                f"{said}. A copy of it is at byte {at}, but no volume opens by it: {exc or type(exc).__name__}")]))
+            continue
+        fh.cdexp_note = (f"{said}: opened by the copy of it at byte {at}"
+                         + (f", {EARLIER}" if kind == "qnx" else "")
+                         + ". No other file system is recognised here, but if the volume was formatted again, this is what "
+                           "it held before")
         fh.cdexp_boot = found
         return kind, fs
     return None, None

@@ -48,6 +48,12 @@ def volume_under(fh, udf: bool = True) -> Under | None:
     return under
 
 
+def _copied(kind: str) -> str:
+    from ..bootcopy import SUPERBLOCKS
+
+    return next((what for each, _, what, *_ in SUPERBLOCKS if each == kind), "boot sector")
+
+
 def _volume_under(window, fh, udf: bool) -> Under | None:
     """volume_under's answer: `fh` is `window` for what only asks what is there."""
     from .. import lvmvg, spaces
@@ -62,7 +68,7 @@ def _volume_under(window, fh, udf: bool) -> Under | None:
         return Under({"bitlocker": "BitLocker volume", "luks": "LUKS volume"}.get(encryption, encryption), None, True)
     kind = detect_filesystem(fh)[0]
     if kind and getattr(window, "cdexp_boot", None) is not None:   # it can be the volume from before a later format
-        return Under(f"{NAMES.get(kind, kind)} file system, opened by the copy of its boot sector", kind, False)
+        return Under(f"{NAMES.get(kind, kind)} file system, opened by the copy of its {_copied(kind)}", kind, False)
     if kind and less_sure(window):
         return Under(f"{NAMES.get(kind, kind)} file system, with a damaged start", kind, False)
     if kind and (udf or kind != "udf"):
