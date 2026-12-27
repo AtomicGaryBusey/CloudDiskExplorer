@@ -14,6 +14,8 @@
 #  4. On macOS with `macfork`: optical-macfork.iso.gz, UDF 2.01 from hdiutil with Macintosh resource forks (kept as
 #     "*UDF Mac ResourceFork" extended attributes): an 11-byte one, a 300 KiB one (random, seeded), and a file with
 #     Finder information but no fork.
+#  5. On macOS with `macjoliet`: optical-macjoliet.iso.gz, ISO 9660 and Joliet from hdiutil, which writes the Rock Ridge
+#     mark but no Rock Ridge names.
 set -euo pipefail
 tree() {  # the same small tree for every image; each file holds known content
   mkdir -p "$1/sub"
@@ -78,5 +80,11 @@ macfork)
   xattr -wx com.apple.FinderInfo "5445585474747874000000000000000000000000000000000000000000000000" "$W/src/finder.txt"
   hdiutil makehybrid -quiet -udf -udf-version 2.01 -default-volume-name MACFORK -o "$W/f.iso" "$W/src"
   gzip -9 -c "$W/f.iso" > "$(dirname "$0")/optical-macfork.iso.gz" ;;
-*) echo "usage: $0 mac|linux|sparable|macfork" >&2; exit 2 ;;
+macjoliet)
+  W=$(mktemp -d); D="$W/SRC/A folder with a long name"; mkdir -p "$D"
+  printf 'one\n' > "$D/a long file name, 1.txt"
+  printf 'two\n' > "$W/SRC/résumé final.docx"
+  hdiutil makehybrid -quiet -iso -joliet -default-volume-name SRC -o "$W/j.iso" "$W/SRC"
+  gzip -9 -n -c "$W/j.iso" > "$(dirname "$0")/optical-macjoliet.iso.gz" ;;
+*) echo "usage: $0 mac|linux|sparable|macfork|macjoliet" >&2; exit 2 ;;
 esac

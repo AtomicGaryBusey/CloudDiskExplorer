@@ -436,7 +436,7 @@ text) had these already. Left:
 - [ ] evtx: compare with wevtutil on logs of Windows 7, 10 and Server, and on a live log not closed cleanly.
 - [ ] ISO 9660: pycdlib refuses a whole disc for one bad field (a repeated folder name, a folder loop, two byte orders that
   differ), and an image cut just after its first file shows no volume. Needs a tolerant directory walk of our own.
-- [ ] ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
+- [x] (done 2026-12-26: Joliet is volume 0 there) ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
 - [x] (done 2026-12-23) The GUI shows `exfat_recovery` and its `shared_with` in the properties pane.
 - [x] (done 2026-12-24) NTFS says when two deleted files claim the same clusters, as FAT and exFAT do.
 - [x] Never read (cdexp/neverread.py): an empty `never_read` is "all of it was read" and "this image keeps no such record" alike. (Nothing to
@@ -462,11 +462,11 @@ text) had these already. Left:
 - [x] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows: a miscount in the report, the
   kept output has 23 (the MCP server, 2026-12-25). Which geometries were tried: said. That stick has one such directory, so
   `unplaced_geometries` is empty there; by arithmetic it does not fit the earlier FAT32 that `check-disk` names either.
-- [ ] From the same: on UDF, `ls` and `find` list a folder renamed and then deleted under each name; only `udf-history` says they are one.
+- [x] (done: the note of each such name says it) From the same: on UDF, `ls` and `find` list a folder renamed and then deleted under each name; only `udf-history` says they are one.
 - [x] (done 2026-12-24) From the same: `browser-history` gives "Pacific Standard Time (UTC-07:00)", the standard name with the daylight offset.
 - [x] (done 2026-12-24) From the same: `diff` has no CSV, so its whole list cannot be saved as a table.
 - [ ] From the MCP server's evaluation of stable-20261224d (no fault found; wishes):
-  - [ ] `diff`: clock-corrected times, and the size limit for hashes, for rows inside images.
+  - [ ] `diff`: clock-corrected times. (The size limit for hashes holds inside images: tested 2026-12-26.)
   - [ ] `fat-orphans`: read the files of a directory with no place by a given geometry, or the one its directories agree on
     (told since 2026-12-25: `unplaced_geometries`).
   - [x] (done 2026-12-26: `renamed`) `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.

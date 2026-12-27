@@ -28,6 +28,9 @@
   from now on.
 - **Changed:** where more than 2 GiB are written outside the partitions, `fat-orphans` looks at the first 256 MiB of them for an earlier boot sector and
   says how much it did not look at (`bytes_not_looked_at`). It did not look at all.
+- **Fixed, can affect results:** an ISO image made by macOS's `hdiutil` without UDF opened on a tree that has only the ISO 9660 names: accents were
+  lost and letters were in upper case ("RSUM FINAL.DOCX" for "résumé final.docx"), so a search by name could miss a file. Volume `0` is now
+  the Joliet tree there, and the other tree is `0:rockridge`. Volume `0:joliet` no longer exists on such an image: use `0`.
 - **Fixed, can affect results:** the manifest of a carve started in the GUI (or through the MCP server) names only the
   carved disk's own source where that has no strong version marker. It named every such source open in the program. The
   files, hashes and offsets in it were right.

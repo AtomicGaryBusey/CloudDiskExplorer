@@ -581,6 +581,11 @@ def test_into_images_compares_what_is_inside_a_changed_image(tmp_path, monkeypat
             opts.hash, opts.expect_builds = True, opts.expect_builds if held else None
             list(ops.run_diff(sides[0], sides[1], opts).rows)
             assert len(asked) >= 2 and all(length == (size + 1 if held else None) for size, length in asked), asked
+        # --hash-max-size holds for the files inside the images too
+        asked.clear()
+        opts.hash_max_size = 1
+        list(ops.run_diff(sides[0], sides[1], opts).rows)
+        assert [size for size, _ in asked if size > 1] == []
         monkeypatch.setattr(files, "stream", stream)
     finally:
         for side in sides:

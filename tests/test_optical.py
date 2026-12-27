@@ -1,7 +1,7 @@
 """Optical disc images: ISO 9660 with Joliet and Rock Ridge (pycdlib), and UDF (cdexp/udf.py).
 
 Fixtures from tests/fixtures/make-optical.sh: a macOS hybrid (UDF + Joliet + ISO 9660, emoji as UTF-16
-surrogate pairs), an xorriso image (Rock Ridge + Joliet + ISO 9660), a UDF-only image written by the Linux
+surrogate pairs), another without UDF (the Rock Ridge mark with no names), an xorriso image (Rock Ridge + Joliet + ISO 9660), a UDF-only image written by the Linux
 driver (small files embedded in their file entries, a deleted file) and an empty DVD-R file system (a
 virtual partition with a Virtual Allocation Table). Every tree is its own volume.
 """
@@ -41,7 +41,7 @@ def images(tmp_path_factory):
     work = tmp_path_factory.mktemp("optical")
     out = {}
     for name in ("optical-mac.iso", "optical-xorriso.iso", "optical-udf.img", "optical-vat.img",
-                 "optical-sparable.img", "optical-macfork.iso"):
+                 "optical-sparable.img", "optical-macfork.iso", "optical-macjoliet.iso"):
         with gzip.open(FIXTURES / f"{name}.gz") as src, open(work / name, "wb") as dst:
             fixturecopy.copyfileobj(src, dst)
         out[name.split("-")[1].split(".")[0]] = work / name
@@ -66,7 +66,7 @@ def _open(image, label, tmp_path):
 
 def test_each_tree_is_a_volume(images):
     labels = {name: [(v.label, v.fs_type) for v in volumes(LocalDisk(str(path)))] for name, path in images.items()}
-    assert labels["mac"] == [("0", "udf"), ("0:rockridge", "iso9660"), ("0:joliet", "iso9660"),
+    assert labels["mac"] == [("0", "udf"), ("0:joliet", "iso9660"), ("0:rockridge", "iso9660"),
                              ("0:iso9660", "iso9660")]
     assert labels["xorriso"] == [("0", "iso9660"), ("0:joliet", "iso9660"), ("0:iso9660", "iso9660")]
     assert labels["udf"] == labels["vat"] == labels["sparable"] == [("0", "udf")]
@@ -87,6 +87,37 @@ def test_iso9660_names_and_what_each_tree_calls_the_emoji_file(images, tmp_path)
     # The trees can name one file differently: xorriso writes "_" for the emoji in Joliet (UCS-2).
     disk, volume, idx = _open(images["xorriso"], "0:joliet", tmp_path)
     assert _read(volume, disk, idx, "/sub/rocket _.txt") == b"emoji\n"
+
+
+def test_joliet_comes_first_where_the_rock_ridge_tree_has_no_names(images, tmp_path):
+    """macOS's `hdiutil makehybrid -iso -joliet` writes the Rock Ridge mark and no names: volume 0 gave "RSUM FINAL.DOCX" for
+    "résumé final.docx", which the disc's Joliet tree has, and a search by name missed it."""
+    from cdexp import optical
+
+    disk, volume, idx = _open(images["macjoliet"], "0", tmp_path)
+    assert [v.label for v in volumes(disk)] == ["0", "0:rockridge", "0:iso9660"] and "Joliet" in volume.description
+    assert _read(volume, disk, idx, "/résumé final.docx") == b"two\n"
+    assert _read(volume, disk, idx, "/A folder with a long name/a long file name, 1.txt") == b"one\n"
+    # xorriso writes the names: without any in the root folder Joliet is first, with one of them it is not
+    whole = bytearray(images["xorriso"].read_bytes())
+    vd = 16 * 2048
+    at, size = (int.from_bytes(whole[vd + 156 + n:vd + 160 + n], "little") for n in (2, 10))
+    at *= 2048
+    names = [m.start() for m in optical.re.finditer(rb"NM.\x01", bytes(whole[at:at + size]))]
+    given = ["rockridge", "joliet", "iso9660"]
+    assert len(names) == 3 and optical.trees(io.BytesIO(whole)) == given
+    for n, place in enumerate(names, 1):
+        whole[at + place:at + place + 2] = b"XX"
+        assert optical.trees(io.BytesIO(whole)) == (given if n < 3 else ["joliet", "rockridge", "iso9660"])
+    # a name can lie elsewhere (CE); and where the folder cannot be looked through, the order stays
+    for change in ({at + names[0]: b"CE"}, {vd + 156 + 10: (optical.MAX_ROOT_LOOKED + 1).to_bytes(4, "little")},
+                   {vd + 156 + 10: bytes(4)}, {vd + 156 + 10: (68).to_bytes(4, "little")}):
+        other = bytearray(whole)
+        for place, value in change.items():
+            other[place:place + len(value)] = value
+        # (long enough to hold all of the folder too large to look through; its records are followed by zeros)
+        other[at + size:] = bytes(optical.MAX_ROOT_LOOKED + 2048)
+        assert optical.trees(io.BytesIO(other)) == given, change
 
 
 def test_udf_embedded_and_deleted(images, tmp_path):

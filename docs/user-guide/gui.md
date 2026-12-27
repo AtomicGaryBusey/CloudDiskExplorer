@@ -569,7 +569,7 @@ with range support); only the parts you browse are read.
 
 - **One volume per directory tree.** An ISO can carry up to four trees over the same data: UDF, Rock
   Ridge, Joliet and ISO 9660. They can disagree (a file missing from one, or named differently in each),
-  so each is its own volume: `0` is the richest (UDF, then Rock Ridge, then Joliet), then `0:rockridge`,
+  so each is its own volume: `0` is the richest (UDF, then Rock Ridge where it has names, then Joliet), then `0:rockridge`,
   `0:joliet`, `0:iso9660` for the others. On a hybrid ISO (most Linux install media), which also has an
   MBR or GPT, the trees are `iso`, `iso:joliet`, ... next to the partitions. The filesystem column shows
   `ISO 9660` or `UDF`.

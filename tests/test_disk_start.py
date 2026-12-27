@@ -323,7 +323,7 @@ def test_the_gui_takes_a_discs_index_for_its_own(env, capsys):
 
 def test_optical_discs_are_as_they_were(env):
     for name, labels in (("optical-xorriso.iso.gz", ["0", "0:joliet", "0:iso9660"]),
-                         ("optical-mac.iso.gz", ["0", "0:rockridge", "0:joliet", "0:iso9660"]),
+                         ("optical-mac.iso.gz", ["0", "0:joliet", "0:rockridge", "0:iso9660"]),
                          ("optical-udf.img.gz", ["0"]), ("optical-macfork.iso.gz", ["0"]),
                          ("optical-sparable.img.gz", ["0"]), ("optical-vat.img.gz", ["0"])):
         rows = _rows(_raw(env, name))

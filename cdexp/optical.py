@@ -4,7 +4,7 @@ An image can carry up to four directory trees over the same data, written by the
 ISO 9660 (8.3-style upper-case names), Joliet (UCS-2/UTF-16 names, Windows), Rock Ridge (POSIX names and
 modes, Unix) and UDF (Unicode names; DVDs, Blu-ray, Windows install media). They usually agree, but they
 need not: a file can be left out of one tree, or named differently in each. Each tree is offered as its
-own volume, the richest (UDF, then Rock Ridge, then Joliet) by default.
+own volume, the richest (UDF, then Rock Ridge where it has names, then Joliet) by default.
 
 pycdlib (Chris Lalancette, LGPL-2.1) parses the descriptors and directory records; file data is read
 here, from each file's extents, so it goes through Cloud Disk Explorer's page cache and prefetch.
@@ -15,6 +15,7 @@ fragmented (several allocation descriptors) or held inside their file entry ("em
 from __future__ import annotations
 
 import io
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -57,8 +58,39 @@ def recognize(fh) -> list[str]:
     return found
 
 
+MAX_ROOT_LOOKED = 1 << 20       # a root folder larger than this is not looked through for Rock Ridge names
+
+
+def _rock_ridge_names(fh, vd: bytes) -> bool:
+    """Whether an entry of the primary tree's root folder has a Rock Ridge name (NM, or a CE that can lead to one). True
+    also where that cannot be told: nothing in it, a damaged record, or a folder too large to look through."""
+    size = int.from_bytes(vd[156 + 10:156 + 14], "little")
+    fh.seek(int.from_bytes(vd[156 + 2:156 + 6], "little") * SECTOR)
+    data = fh.read(size) if size <= MAX_ROOT_LOOKED else b""
+    if len(data) < size:
+        return True
+    at, seen = 0, False
+    while at < size:
+        length = data[at]
+        if not length:                      # a record does not cross a sector: the rest of this one is empty
+            at += SECTOR - at % SECTOR
+            continue
+        record = data[at:at + length]
+        name = record[32] if length > 33 else 0
+        if not name or 33 + name > len(record):
+            return True
+        if record[33:33 + name] not in (b"\0", b"\1"):         # not "." or ".."
+            seen = True
+            if re.search(rb"(?s)(NM|CE).\x01", record[33 + name:]):
+                return True
+        at += length
+    return not seen
+
+
 def trees(fh) -> list[str]:
-    """The directory trees an image carries, best first, from its descriptors only (no directory parse)."""
+    """The directory trees an image carries, best first, from its descriptors and its root folder only. Joliet comes before a
+    Rock Ridge tree that has the mark but no names, as macOS's `hdiutil makehybrid` writes it: that one has only the ISO 9660
+    names, "RSUM.DOC" for a file whose Joliet name is "résumé.doc"."""
     from .unread import soft
 
     fh = soft(fh)
@@ -66,6 +98,7 @@ def trees(fh) -> list[str]:
     if not kinds:
         return []
     found = {"udf"} if "udf" in kinds else set()
+    primary = b""
     for sector in range(16, 64):
         fh.seek(sector * SECTOR)
         vd = fh.read(SECTOR)
@@ -82,11 +115,16 @@ def trees(fh) -> list[str]:
                 system_use = first[34:first[0]]
                 if b"SP\x07\x01\xbe\xef" in system_use:
                     found.add("rockridge")
+                    primary = vd
         elif vd[0] == 2 and vd[88:91] in (b"%/@", b"%/C", b"%/E"):  # supplementary with Joliet escapes
             found.add("joliet")
         elif vd[0] == 255:
             break
-    return [t for t in TREES if t in found]
+    order = [t for t in TREES if t in found]
+    if {"rockridge", "joliet"} <= found and not _rock_ridge_names(fh, primary):
+        order.remove("rockridge")
+        order.insert(order.index("joliet") + 1, "rockridge")
+    return order
 
 
 @dataclass
