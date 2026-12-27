@@ -396,3 +396,33 @@ def test_f2fs_is_read_by_its_second_superblock(how):
     if how == "numbers":                                                  # neither can be right
         with pytest.raises(f2fs.F2fsError, match="outside the volume"):
             f2fs.F2fsFS(io.BytesIO(bytes(data)))
+
+
+@pytest.mark.parametrize("damaged_first", [True, False])
+@pytest.mark.parametrize("name, kind, own, copy, field, value", [
+    ("hfs-finder.img.gz", "hfs", 1024, 4193280, 0x28, b"\xff" * 4),
+    ("ufs2.img.gz", "ufs", 8192, 16384, 120, bytes(4)),
+    ("ufs2.img.gz", "ufs", 8192, 16384, 184, bytes(4)),
+    ("qnx6-le.bin.gz", "qnx", 8192, 520192, 48, b"\xff" * 4)])
+def test_a_whole_volume_beside_a_damaged_one_is_listed(name, kind, own, copy, field, value, damaged_first):
+    """Numbers of 0 in a UFS superblock ended the listing of all the disk's volumes (the Codex security review asked for
+    a whole volume beside it, 2026-12-27)."""
+    damaged, whole = _image(name), _image("f2fs-default.img.gz")
+    want = _live(disk.detect_filesystem(io.BytesIO(bytes(whole)))[1])
+    assert want
+    for at in own, copy:
+        damaged[at + field:at + field + 4] = value
+    parts = [damaged, whole] if damaged_first else [whole, damaged]
+    data, table = bytearray(2048 * 512), []
+    for one in parts:
+        table.append((len(data) // 512, -(-len(one) // 512)))
+        data += one.ljust(-(-len(one) // 512) * 512, b"\0")
+    for n, (start, count) in enumerate(table):
+        struct.pack_into("<B3xB3xII", data, 446 + 16 * n, 0, 0x83, start, count)
+    data[510:512] = b"\x55\xaa"
+    vols = disk.volumes(BadDisk(bytes(data)))
+    assert [v.offset for v in vols] == [start * 512 for start, _ in table]
+    bad, good = vols if damaged_first else vols[::-1]
+    assert good.fs_type == "f2fs" and _live(good.fs) == want
+    said = f"{getattr(bad.fh, 'cdexp_unreadable', None)} {getattr(bad.fh, 'cdexp_note', None)}"
+    assert "cannot be right" in said or bad.fs is None and getattr(bad.fh, "cdexp_unreadable", None), said
