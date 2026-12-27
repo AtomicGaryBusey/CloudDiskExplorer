@@ -202,10 +202,11 @@ def detect_into(vol: Volume) -> None:
 
 
 def less_sure(fh) -> bool:
-    """Whether the volume was not recognised by its own start, but by a boot sector's or superblock's copy or the nodes of flash after a
-    damaged start: it can be what was there before, or what something else holds. One opened by a copy whose own superblock has
-    its signature at its place (`cdexp_own_start`) was recognised by its start."""
-    return getattr(fh, "cdexp_boot", None) is not None and not getattr(fh, "cdexp_own_start", False) \
+    """Whether what detect_filesystem recognised rests on a boot sector's or superblock's copy alone, or on what is left of a
+    damaged start: it can be what was there before, or what something else holds. One whose own superblock is there, with its
+    signature, was recognised by its start: numbers in it that cannot be right, or the marks of something else, change what is
+    said of the volume, not whether it is listed. Anybody can write either."""
+    return getattr(fh, "cdexp_boot", None) is not None and not getattr(fh, "cdexp_superblock_there", False) \
         or bool(getattr(fh, "cdexp_guessed", False))
 
 
@@ -580,8 +581,7 @@ def _by_other_superblock(fh, seen: Soft, kind: str, why: str):
                      + ("" if own or found[0] == found[2] else f", of one that belongs at byte {found[2]}")
                      + (". The marks of something else are here too" if marks else "")
                      + ". If the volume was formatted again, the copy can be from before")
-    fh.cdexp_boot, fh.cdexp_own_start, fh.cdexp_unreadable = found, own and not marks, None
-    fh.cdexp_superblock_there = True
+    fh.cdexp_boot, fh.cdexp_superblock_there, fh.cdexp_unreadable = found, True, None
     return kind, fs
 
 
@@ -973,7 +973,7 @@ def _whole_disk_use(found: list) -> str | None:
     if len(found) > 1 or whole.description != "whole disk":
         return "a pool, a container or an array's member"
     kind = detect_filesystem(whole.fh)[0]
-    if less_sure(whole.fh) and not getattr(whole.fh, "cdexp_superblock_there", False):
+    if less_sure(whole.fh):
         kind = None         # as a volume by its boot sector's copy alone: older than a GPT that is still whole
     kind = kind or encryption_left(whole.fh) or describe_swap(whole.fh)
     if kind or (getattr(whole.fh, "cdexp_unreadable", None) and not getattr(whole.fh, "cdexp_unknown", False)):

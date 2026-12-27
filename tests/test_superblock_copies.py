@@ -157,7 +157,8 @@ def test_marks_of_something_else_do_not_keep_the_copy_from_being_used(name, fiel
     data[4086:4096] = b"SWAPSPACE2"
     fh = _Noted(io.BytesIO(bytes(data)))
     _, fs = disk.detect_filesystem(fh)
-    assert _live(fs) == want and "The marks of something else are here too" in fh.cdexp_note and disk.less_sure(fh)
+    assert _live(fs) == want and "The marks of something else are here too" in fh.cdexp_note
+    assert not disk.less_sure(fh) and volume_under(io.BytesIO(bytes(data)), len(data)).sure
 
 
 @pytest.mark.parametrize("there", [True, False])
@@ -186,7 +187,7 @@ def test_a_false_superblock_at_another_place_does_not_hide_the_volume(place, the
     else:
         how = "opened by the one at byte 8192" if there else "opened by the copy at byte 16384, of one that belongs at byte 8192"
         assert f"at byte {place}, holds numbers" in fh.cdexp_note and how in fh.cdexp_note
-        assert disk.less_sure(fh)
+        assert not disk.less_sure(fh) and volume_under(io.BytesIO(bytes(data)), len(data)).sure
 
 
 def _decoy(data: bytearray) -> bytearray:
@@ -224,8 +225,8 @@ def test_a_later_copy_is_tried_where_the_first_does_not_open(own, field, monkeyp
 
 
 @pytest.mark.parametrize("how", ["decoy", "marks"])
-def test_a_less_sure_volume_stays_listed_beside_an_old_gpt(how):
-    """(The commit security review.) What makes it less sure can be planted, and so can a GPT's copy at the end."""
+def test_a_volume_with_a_false_superblock_or_marks_stays_listed_beside_an_old_gpt(how):
+    """(The commit security review.) They can be planted, and so can a GPT's copy at the end."""
     from test_gptcheck import _gpt
 
     data = _image("ufs2.img.gz")
@@ -237,7 +238,7 @@ def test_a_less_sure_volume_stays_listed_beside_an_old_gpt(how):
     sectors = len(data) // 512 + 2048
     raw = bytes(data) + bytes(_gpt(sectors=sectors, parts=[(0, 100, 900, "old")])[len(data):])
     vol, = disk.volumes(BadDisk(raw))
-    assert vol.label == "0" and vol.fs_type == "ufs" and disk.less_sure(vol.fh)
+    assert vol.label == "0" and vol.fs_type == "ufs"
     assert "a GPT lists 1 partition" in vol.description and "holds numbers that cannot be right" in vol.trouble
 
 
@@ -258,6 +259,40 @@ def test_a_udf_volume_there_too_does_not_hide_a_damaged_ufs_one(copies, monkeypa
         assert kind == "ufs" and _live(fs) == want and fh.cdexp_also_udf
     else:
         assert kind == "udf" and "also here: UFS/FFS, recognised by its superblock but not read: " in fh.cdexp_note
+
+
+def test_many_false_copies_are_cheap_and_do_not_hide_the_right_one(monkeypatch):
+    """(The commit security review.) Each one tried cost a walk of the volume's metadata. As many as fit are put here, each
+    where its own numbers place it: no limit to how many are tried, which they would use up, but each costs a few reads."""
+    from cdexp import planners
+
+    class Counted(io.BytesIO):
+        reads = size = 0
+
+        def read(self, n=-1):
+            data = super().read(n)
+            Counted.reads, Counted.size = Counted.reads + 1, Counted.size + len(data)
+            return data
+
+    monkeypatch.setattr(bootcopy, "FIND_IN", 16 << 20)                             # the right one is at 13 MiB
+    data, planned = _image("ufs2-groups.img.gz"), []
+    false = data[16384:16384 + 1376]
+    data[8192 + 16:8192 + 20] = bytes(4)
+    false[16:20] = bytes(4)
+    for at, value in ((52, 512), (44, 1), (188, 1 << 21)):                         # fragments of 512 bytes, in one group
+        struct.pack_into("<i", false, at, value)
+    put = range(14 << 20, 15 << 20, 1536)
+    for at in put:
+        struct.pack_into("<i", false, 8, at // 512)
+        data[at:at + 1376] = false
+    tried = [at for at, _, own in bootcopy.ufs(io.BytesIO(bytes(data)), len(data)) if at in put]
+    assert len(tried) > 600
+    monkeypatch.setattr(planners, "ufs_metadata", planned.append)
+    fh = Counted(bytes(data))
+    found = bootcopy.by_first_that_opens(fh, [(at, bytes(data[at:at + 1376]), 8192) for at in tried]
+                                         + [(13713408, bytes(data[13713408:13713408 + 1376]), 8192)], bootcopy.SUPERBLOCKS[1][4])
+    assert found[0][0] == 13713408 and found[2] is None and len(planned) == 1
+    assert Counted.reads < 20 * len(tried) and Counted.size < 64 << 20
 
 
 def test_a_source_that_does_not_answer_while_a_copy_is_opened_is_raised():

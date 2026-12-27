@@ -160,6 +160,7 @@ def by_first_that_opens(fh, copies, open_by):
             fs = open_by(fh, found)
             doubt = fs.doubt() if hasattr(fs, "doubt") else None
             if not doubt:
+                getattr(fs, "plan", lambda: None)()
                 return found, fs, None
             why = ValueError(doubt)
         except Exception as exc:

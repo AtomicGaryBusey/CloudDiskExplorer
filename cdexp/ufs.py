@@ -115,12 +115,8 @@ class UfsFS:
             others = [(at, bytes(SB_SIZE)) for at in SBLOCKSEARCH if place is not None and at != place]
             self.fs = FFS(Patched(fh, others) if others else fh)       # it reads the superblock now, and no more
             self.fs.fh = fh
-            try:   # the inodes in use and the directories' blocks in parallel batches, before the walk (planners.py)
-                from .planners import ufs_metadata
-
-                ufs_metadata(self.fs)
-            except Exception:
-                pass
+            if place is None:
+                self.plan()
             self.run_unit = self.fs.fragment_size   # files.open_entry: runs in fragments from the volume's start
             root = self.fs.root
             self.root_entry = Entry("/", "", "dir", 0, root.inum, btime=_time(root, "btime"),
@@ -133,6 +129,16 @@ class UfsFS:
         self._by_ref: dict[int, Entry] = {root.inum: self.root_entry}
         self._inodes: dict[int, INode] = {root.inum: root}
         self._entries: list[Entry] | None = None
+
+    def plan(self) -> None:
+        """The inodes in use and the directories' blocks in parallel batches, before the walk (planners.py): not for each
+        superblock that is only tried (`place`), but for the one that is taken."""
+        try:
+            from .planners import ufs_metadata
+
+            ufs_metadata(self.fs)
+        except Exception:
+            pass
 
     def doubt(self) -> str | None:
         """Why the superblock that was read cannot be right, though the volume opens by it; None where nothing says so."""
