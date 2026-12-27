@@ -167,8 +167,9 @@ class UfsFS:
             if not place:                                   # a hole, which no folder has
                 bad += -(-length // DIRBLK)
                 continue
+            length = min(whole, -(-length // DIRBLK) * DIRBLK)      # folders are made of whole ones: so is what is read
             read = self._longest.get(place, 0)
-            self._longest[place] = max(read, -(-length // DIRBLK) * DIRBLK)
+            self._longest[place] = max(read, length)
             first = 0
             if not self._blocks.take(place, path):
                 if self._blocks.spent:

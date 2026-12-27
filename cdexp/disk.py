@@ -502,16 +502,23 @@ def _flash_after_damage(fh, seen: Soft):
     order, at = found
     try:
         fs = JFFS2(fh, order)
-        # by the whole of the image, not by where the first is: nodes put before the others must not hide them
-        counts = {each: sound_nodes(fs.image, each)[1] for each in "<>"}
-        other = ">" if order == "<" else "<"
-        if counts[other] > counts[order]:
-            order, other, fs = other, order, JFFS2(fh, other)
+        # By what the reader takes of the whole image, not by where the first is, or by a count of its own: nodes made to
+        # look like some, or put before the others, must not hide them. One image at a time is held
+        other, left = ">" if order == "<" else "<", 0
+        if sound_nodes(fs.image, other)[1]:
+            here, fs = fs.taken(), None
+            fs = JFFS2(fh, other)
+            left = fs.taken()
+            if left > here:
+                order, left = other, here
+            else:
+                fs = None
+                fs = JFFS2(fh, order)
     except (Jffs2Error, ValueError, struct.error):
         return None, None
     said = (f"no JFFS2 node at the start of the volume, where one is: the first whole entry or inode is at byte {at}. "
             "What is before it is damaged, or something else's. No other file system is recognised here"
-            + (f". {counts[other]} whole ones of the other byte order are there too, and are not read" if counts[other] else ""))
+            + (f". {left} names and inodes of the other byte order are there too, and are not read" if left else ""))
     fh.cdexp_guessed = True
     fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), said]))
     fs.problems.append(said)

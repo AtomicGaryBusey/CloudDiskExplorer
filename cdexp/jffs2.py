@@ -505,6 +505,10 @@ class JFFS2:
         self._by_ref: dict[int, Entry] = {}
         self.root_entry = Entry("/", "", "dir", 0, 1, attributes=0o40755)
 
+    def taken(self) -> int:
+        """How many names and inodes were read, every CRC of theirs holding: what the image has in this byte order."""
+        return len(self.dirents) + len(self.meta)
+
     def describe(self) -> str:
         endian = "big-endian" if self.order == ">" else "little-endian"
         if self.nand is not None:

@@ -119,7 +119,7 @@ def test_ufs_listing_limits(monkeypatch):
 
     fs._longest.clear()
     # only what no folder has read yet, in the 1,024 bytes that it is read by
-    assert [listed(n) for n in (512, 512, 700, 1024, 2048, 1024, 2100, 4096)] == [3, 0, 4, 0, 2, 0, 1, 4]
+    assert [listed(n) for n in (20, 512, 700, 1024, 2048, 1024, 2100, 4096)] == [3, 0, 4, 0, 2, 0, 1, 4]
     monkeypatch.undo()
     fs = UfsFS(io.BytesIO(_with_folder(names, 1 << 60)))
     monkeypatch.setattr(ufs, "MAX_FOLDER", 1 << 20)
@@ -262,11 +262,11 @@ def test_a_node_of_the_other_byte_order_does_not_hide_a_flash_image():
     assert order == "<" and where >= 4096
     kind, fs = disk.detect_filesystem(fh)
     assert kind == "jffs2" and _paths(fs) >= _paths(disk.detect_filesystem(io.BytesIO(little))[1])
-    assert any("1 whole ones of the other byte order" in p for p in fs.problems)
+    assert any("1 names and inodes of the other byte order" in p for p in fs.problems)
     far = bytes(64) + one.ljust(jffs2.FIND_IN * 2 - 64, b"\xff") + little       # alone in the first piece read
     assert jffs2.after_damage(io.BytesIO(far))[0] == ">"
     kind, fs = disk.detect_filesystem(io.BytesIO(far))
-    assert fs.order == "<" and any("1 whole ones of the other byte order" in p for p in fs.problems)
+    assert fs.order == "<" and any("1 names and inodes of the other byte order" in p for p in fs.problems)
     header = little[:12]                                        # a header alone is no flash image
     assert jffs2.after_damage(io.BytesIO(bytes(64) + header + bytes(4096))) is None
 
@@ -284,6 +284,18 @@ def test_costly_nodes_do_not_end_the_search_for_whole_ones(monkeypatch):
         assert jffs2.sound_nodes(crafted, "<")[1] == 4000 + jffs2.sound_nodes(little, "<")[1]
     kind, fs = disk.detect_filesystem(io.BytesIO(crafted))
     assert kind == "jffs2" and _paths(fs)
+
+
+def test_nodes_that_the_reader_does_not_take_do_not_choose_the_order():
+    """The review of 62c420ef: heads whose CRCs hold, of nodes that are not whole, outvoted the real ones."""
+    big = lzma.decompress((FIXTURES / "jffs2-be.img.xz").read_bytes())
+    head = struct.pack("<HHI", jffs2.MAGIC, jffs2.INODE, 200_000)
+    body = head + struct.pack("<I", jffs2.crc(head)) + bytes(36) + struct.pack("<I", 190_000) + bytes(8)
+    body = (body + bytes(4) + struct.pack("<I", jffs2.crc(body))).ljust(80, b"\0")
+    crafted = (bytes(64) + body * 4000).ljust(400_000, b"\0") + big
+    assert jffs2.after_damage(io.BytesIO(crafted))[0] == "<"
+    kind, fs = disk.detect_filesystem(io.BytesIO(crafted))
+    assert kind == "jffs2" and fs.order == ">" and _paths(fs) >= _paths(jffs2.JFFS2(io.BytesIO(big)))
 
 
 def test_a_nand_dump_after_a_damaged_start_is_read_in_the_order_most_nodes_have():
