@@ -1068,42 +1068,65 @@ def test_a_posix_delete_says_where_the_file_was_and_a_record_where_its_file_is(m
 MFT = 65536 + 68176 * 4096          # where history.vhd's $MFT starts; its records are of 1,024 bytes
 
 
-@pytest.mark.parametrize("record,at,put,said", [
-    (36, 0, b"XXXX", "is not known: it could not be looked up (Invalid MFT record"),       # $UsnJrnl's own record
-    (11, 510, b"\x99\x99", "is not known: it could not be looked up (Fixup"),              # $Extend's
-    (11, 0x38, b"\xff" * 8, "is not known: it could not be looked up (No such"),           # $Extend's list is gone
-    (11, None, b"q", "does not list it, but file record 36 is in use and is a change journal's"),
-])
-def test_a_journal_that_cannot_be_looked_up_is_not_said_to_be_none(image, env, record, at, put, said):
-    """(The cdexp MCP server's list, 2026-12-26, found by reading the code.) Any error of the lookup was taken for "this
-    volume has no change journal", though the journal lay there whole."""
+def _damaged(image, path, *changes):
+    """A copy of the image with (file record, offset in it, or None for the name $UsnJrnl, bytes) put in."""
     raw = bytearray(image.read_bytes())
-    start = MFT + record * 1024
-    if at is None:
-        at = raw[start:start + 1024].index("$UsnJrnl".encode("utf-16-le"))
-    raw[start + at:start + at + len(put)] = put
-    path = env / "damaged.vhd"
+    for record, at, put in changes:
+        start = MFT + record * 1024
+        if at is None:
+            at = raw[start:start + 1024].index("$UsnJrnl".encode("utf-16-le"))
+        raw[start + at:start + at + len(put)] = put
     path.write_bytes(raw)
+    return str(path)
+
+
+def test_a_journal_that_cannot_be_looked_up_is_not_said_to_be_none(image, env):
+    """(The cdexp MCP server's list, 2026-12-26, found by reading the code.) Any error of the lookup was taken for "this
+    volume has no change journal"."""
     with pytest.raises(SystemExit) as failed:
-        cli.main(["journal", str(path)])
-    assert said in str(failed.value) and "has no change journal" not in str(failed.value)
+        cli.main(["journal", _damaged(image, env / "own.vhd", (36, 0, b"XXXX"))])
+    assert "is not known: it could not be looked up (Invalid MFT record" in str(failed.value)
+    assert "has no change journal" not in str(failed.value)
+
+
+@pytest.mark.parametrize("change,said", [
+    ((11, 0, b"XXXX"), "looking it up in the folder $Extend failed (Invalid MFT record"),
+    ((11, 510, b"\x99\x99"), "looking it up in the folder $Extend failed (Fixup"),
+    ((11, 0x38, b"\xff" * 8), "looking it up in the folder $Extend failed (No such"),
+    ((11, None, b"q"), "the folder $Extend does not list it: the folder's list is damaged or was changed"),
+])
+def test_a_journal_is_read_by_its_own_record_where_extend_is_damaged(image, env, capsys, change, said):
+    cli.main(["journal", str(image)])
+    whole = capsys.readouterr()
+    path = _damaged(image, env / "extend.vhd", change)
+    cli.main(["journal", path])
+    got = capsys.readouterr()
+    usns = [[r["usn"] for r in csv.DictReader(io.StringIO(o))] for o in (whole.out, got.out)]
+    assert usns[0] == usns[1] and len(usns[0]) > 16_000
+    assert "read by its own file record, 36, which is in use" in got.err and said in got.err
+    assert "its own file record" not in whole.err
+    cli.main(["check-times", path, "--only", "usn"])
+    got = capsys.readouterr()
+    assert "read by its own file record, 36" in got.err and "not readable" not in got.out
 
 
 def test_a_file_elsewhere_with_the_journals_name_is_not_the_journal(image, env, monkeypatch):
     """(The commit security review.) Anyone can call a file $UsnJrnl and give it a stream $J."""
-    raw = bytearray(image.read_bytes())
-    listed, own = MFT + 11 * 1024, MFT + 36 * 1024
-    raw[listed + raw[listed:listed + 1024].index("$UsnJrnl".encode("utf-16-le"))] = ord("q")
+    raw = image.read_bytes()
+    own = MFT + 36 * 1024
     name = raw[own:own + 1024].index("$UsnJrnl".encode("utf-16-le"))
     assert struct.unpack_from("<Q", raw, own + name - 66)[0] & 0xFFFFFFFFFFFF == 11
-    struct.pack_into("<Q", raw, own + name - 66, 5 | 5 << 48)       # its folder is now the volume's root
-    path = env / "decoy.vhd"
-    path.write_bytes(raw)
+    root = struct.pack("<Q", 5 | 5 << 48)                           # its folder is now the volume's root
+    path = _damaged(image, env / "decoy.vhd", (11, None, b"q"), (36, name - 66, root))
     with pytest.raises(SystemExit) as failed:
-        cli.main(["journal", str(path)])
+        cli.main(["journal", path])
     assert str(failed.value).startswith("this volume has no change journal: ")
     assert str(failed.value).endswith("and is not it: /$UsnJrnl")
-    monkeypatch.setattr("cdexp.analyses.ntfs.MAX_NAMESAKES", 0)     # more of them than are looked at: that is no "none"
+    monkeypatch.setattr(journal, "MAX_NAMESAKES", 0)                # more of them than are looked at: that is no "none"
     with pytest.raises(SystemExit) as failed:
-        cli.main(["journal", str(path)])
+        cli.main(["journal", path])
+    assert "is not known" in str(failed.value) and "has no change journal" not in str(failed.value)
+    path = _damaged(image, env / "both.vhd", (11, 0, b"XXXX"), (36, name - 66, root))
+    with pytest.raises(SystemExit) as failed:                       # $Extend was not read: it is not known either
+        cli.main(["journal", path])
     assert "is not known" in str(failed.value) and "has no change journal" not in str(failed.value)

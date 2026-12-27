@@ -533,6 +533,10 @@ def run_recycle_bin(session, opts, log) -> Result:
             return removals
         from .. import journal
 
+        found = journal.seek(session)
+        if found:
+            journal_notes.append(found)
+
         live = dict(index.db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' "
                                      "AND ref IS NOT NULL"))
         # each record's path from its folders' names at that time (a folder renamed or deleted since keeps the name it

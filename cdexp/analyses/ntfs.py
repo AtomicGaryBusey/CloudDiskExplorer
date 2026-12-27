@@ -55,24 +55,6 @@ def _replacement(record, left: dict, pairs: dict, show) -> None:
                              f"{show(tuple(record.ref))}, {when - before[1]} s after this was {before[2]}")
 
 
-MAX_NAMESAKES = 100         # files looked at that have the change journal's name, where $Extend does not list it
-
-
-def _in_extend(fs, ref: int) -> bool:
-    """Whether a file record says that its folder is $Extend, which is record 11 on every NTFS volume that has it."""
-    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
-    from dissect.ntfs.util import segment_reference
-
-    with needed():
-        try:
-            return any(segment_reference(name.attribute.attr.ParentDirectory) == 11
-                       for name in fs.mft.get(ref).attributes[ATTRIBUTE_TYPE_CODE.FILE_NAME])
-        except Exception as exc:
-            if unanswered(exc) is not None:
-                raise
-            return False
-
-
 def run_journal(session, opts, log) -> Result:
     from .. import files, journal, journalbin, recyclebin
 
@@ -94,41 +76,23 @@ def run_journal(session, opts, log) -> Result:
                                 tuple(n for n in names if n) or None, segment, sequence)
     except (ValueError, OSError) as exc:
         raise SystemExit(str(exc))
+    found = None
     try:
-        with needed():
-            if refs:
+        if refs:
+            with needed():
                 if journal.refs_journal(session.volume.fs) is None:
-                    raise LookupError
-            else:
-                session.volume.fs.mft.get("$Extend/$UsnJrnl")
+                    raise journal.NoJournal
+        else:
+            found = journal.locate(session.volume.fs, session.index.db)
+    except journal.NoJournal as exc:
+        raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
+                         "system volumes, not always for data volumes) or it was deleted (fsutil usn "
+                         f"deletejournal); `journal` on an older snapshot or shadow copy may still find one{exc}")
     except Exception as exc:
         if unanswered(exc) is not None:
             raise
-        # "There is none" only where the folder was read and does not list it, and no file record in use says that it is
-        # the journal: a damaged record or folder got that sentence too (the cdexp MCP server's list, 2026-12-26)
-        if not (type(exc) is LookupError if refs else
-                isinstance(exc, FileNotFoundError) and str(exc).startswith("File not found")):
-            raise SystemExit(f"whether this volume has a change journal is not known: it could not be looked up "
-                             f"({unread.failed_because(exc)}); `journal` on an older snapshot or shadow copy may find it")
-        # Anyone can give a file this name and this stream: the journal's own record names $Extend as its folder
-        others = ""
-        named = [] if refs else session.index.db.execute(
-                "SELECT ref, path FROM entries WHERE name = '$UsnJrnl' COLLATE NOCASE AND kind = 'file' AND deleted = 0 "
-                "AND streams LIKE '%\"$J\"%' ORDER BY ref LIMIT ?", (MAX_NAMESAKES + 1,)).fetchall()
-        for ref, path in named[:MAX_NAMESAKES]:
-            if _in_extend(session.volume.fs, ref):
-                raise SystemExit(f"this volume's change journal could not be looked up: the folder $Extend does not list it, "
-                                 f"but file record {ref} is in use and is a change journal's. The folder's list is damaged "
-                                 f"or was changed")
-            others = others or (f". A file elsewhere has the journal's name and a stream of its name, and is not it: "
-                                f"{cli._printable(path)}")
-        if len(named) > MAX_NAMESAKES:
-            raise SystemExit(f"whether this volume has a change journal is not known: the folder $Extend does not list one, but "
-                             f"more than {MAX_NAMESAKES} files have its name and a stream of its name, and the rest were not "
-                             f"looked at{others}")
-        raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
-                         "system volumes, not always for data volumes) or it was deleted (fsutil usn "
-                         "deletejournal); `journal` on an older snapshot or shadow copy may still find one" + others)
+        raise SystemExit(f"whether this volume has a change journal is not known: it could not be looked up "
+                         f"({unread.failed_because(exc)}); `journal` on an older snapshot or shadow copy may find it")
     from ..index import ref_paths
 
     # ReFS, exact refs: a folder whose ID is past 2^63 was a float key here, so its records lost their paths (an MFT
@@ -142,6 +106,8 @@ def run_journal(session, opts, log) -> Result:
     versions: Counter = Counter()
     tally = journal.Summary()
     result = Result("journal", [], [], {})
+    if found:
+        result.notes.append(found)
     under = (getattr(opts, "under", None) or "").strip("/")
     inside = ("/" + under + "/").casefold() if under else None   # NTFS and ReFS names ignore case
     keep_unresolved = bool(getattr(opts, "keep_unresolved", False))

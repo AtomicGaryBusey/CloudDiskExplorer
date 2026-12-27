@@ -505,9 +505,6 @@ text) had these already. Left:
   a `-wal` was read in part though there are rows. One whose header is lost has its frames read (done 2026-12-25).
 - [ ] ReiserFS: count the objects no name reaches. QNX6: list an entry whose inode is past the table, and a cleared slot
   whose name holds a slash.
-- [ ] `journal` could read a change journal by its own file record where the folder `$Extend` is damaged: the index often has the
-  record (2026-12-26). Now it says that the journal could not be looked up. The same lookup by path is in timecheck.py, history.py
-  and recovery.py, whose results then lack the journal and say "not readable" or "could not be read".
 - [ ] `ext-deleted`: 1 to 2% of its rows have other contents than the file had, where nothing in the journal shows the reuse
   (the row says its blocks may have been overwritten). `xfs-log`: blocks used and freed again since, and a freed entry's name.
 - [x] (done 2026-12-25) The examination record says that the output was cut where its reader closed the pipe (the status stays 0).

@@ -30,6 +30,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from . import journal
 from .logfile import NTFS_LOG_HEADER, read_logfile
 from .mftfast import filetime_ns
 
@@ -188,7 +189,7 @@ def independent(reports: dict) -> bool:
 def journal_id(volume) -> int | None:
     """The change journal's ID (from $Extend/$UsnJrnl:$Max); a new ID means the journal was recreated."""
     try:
-        raw = volume.fs.mft.get("$Extend/$UsnJrnl").open("$Max").read(32)
+        raw = journal.record(volume.fs).open("$Max").read(32)
     except Exception:
         return None
     return struct.unpack_from("<Q", raw, 16)[0] if len(raw) >= 24 else None
@@ -197,7 +198,7 @@ def journal_id(volume) -> int | None:
 def read_usn(volume, disk, log, limit: int = 4 << 30):
     """Yield (file ref, parent ref, timestamp ns, reason, name, usn) from $Extend/$UsnJrnl:$J (version 2)."""
     fs = volume.fs
-    record = fs.mft.get("$Extend/$UsnJrnl")
+    record = journal.record(fs)
     runs = record.dataruns("$J")
     if volume.is_contiguous:
         ranges = [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size) for lcn, count in runs

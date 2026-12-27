@@ -420,6 +420,9 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
     from .. import timecheck
     from ..blob import redact
 
+    from .. import journal as change_journal
+
+    found = change_journal.seek(session)
     reports = {}
     stitched = log_records = log_from = None
     history_lines: list[str] = []
@@ -438,6 +441,8 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
             others.append((shown, other, label or session.volume.label, cli.load_keys(name)))
         try:
             copies = history.gather(session.disk, session.volume.label, session.keys, others, log)
+            if found:                       # the live volume was opened anew
+                copies[0].volume.fs.cdexp_journal = session.volume.fs.cdexp_journal
         except ValueError as exc:
             raise SystemExit(str(exc))
         log(f"history: {len(copies) - 1} older cop{'y' if len(copies) == 2 else 'ies'} of volume {session.volume.label}")
@@ -520,6 +525,8 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
 
     result = Result("check-times", FINDING_COLUMNS, [vars(f) for f in findings],
                     {"txt": as_text, "json": as_json}, summary)
+    if found:
+        result.notes.append(found)
     if ("usn" in reports or "logfile" in reports) and not timecheck.independent(reports):
         result.notes.append(
             "nothing independent to compare the times with: no change journal records and no $LogFile record of "

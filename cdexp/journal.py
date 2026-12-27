@@ -34,7 +34,7 @@ from importlib import resources
 
 from .account import NOT_READ
 from .mftfast import filetime_ns, split_ref
-from .unread import unanswered
+from .unread import failed_because, needed, unanswered
 
 REASONS = {
     0x1: "DATA_OVERWRITE", 0x2: "DATA_EXTEND", 0x4: "DATA_TRUNCATION", 0x10: "NAMED_DATA_OVERWRITE",
@@ -118,17 +118,98 @@ def parse(buf: bytes, counts: Counter, id128: bool = False, directory_low: bool 
         off += (length + 7) & ~7
 
 
+MAX_NAMESAKES = 100         # files looked at that have the change journal's name, where $Extend does not list it
+
+
+class NoJournal(LookupError):
+    """The volume was read, and has no change journal."""
+
+
+class NotKnown(Exception):
+    """Whether the volume has a change journal could not be told."""
+
+
+def record(fs):
+    """The change journal's file record: by its path, or the one that `locate` found where $Extend is damaged."""
+    return fs.mft.get(getattr(fs, "cdexp_journal", None) or "$Extend/$UsnJrnl")
+
+
+def _in_extend(fs, ref: int) -> bool:
+    """Whether a file record says that its folder is $Extend, which is record 11 on every NTFS volume that has it."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+    from dissect.ntfs.util import segment_reference
+
+    with needed():
+        try:
+            return any(segment_reference(name.attribute.attr.ParentDirectory) == 11
+                       for name in fs.mft.get(ref).attributes[ATTRIBUTE_TYPE_CODE.FILE_NAME])
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                raise
+            return False
+
+
+def locate(fs, db) -> str | None:
+    """Find an NTFS volume's change journal, for `record` to give. None where $Extend lists it, else a note on how it was
+    found: by its own file record in the volume's index `db`, where the folder is damaged.
+
+    NoJournal only where the folder was read and does not list it, and no file record in use says that it is the journal: a
+    damaged record or folder was taken for that too (the cdexp MCP server's list, 2026-12-26). Any other error is that of
+    the lookup: whether there is a journal is then not known."""
+    try:
+        with needed():
+            fs.mft.get("$Extend/$UsnJrnl")
+        return None
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
+        failed = exc
+    absent = isinstance(failed, FileNotFoundError) and str(failed).startswith("File not found")
+    # Anyone can give a file this name and this stream: the journal's own record names $Extend as its folder
+    named = db.execute("SELECT ref, path FROM entries WHERE name = '$UsnJrnl' COLLATE NOCASE AND kind = 'file' AND deleted = 0 "
+                       "AND streams LIKE '%\"$J\"%' ORDER BY ref LIMIT ?", (MAX_NAMESAKES + 1,)).fetchall()
+    own = [ref for ref, _ in named[:MAX_NAMESAKES] if _in_extend(fs, ref)]
+    if own:
+        fs.cdexp_journal = own[0]
+        why = ("the folder $Extend does not list it: the folder's list is damaged or was changed" if absent else
+               f"looking it up in the folder $Extend failed ({failed_because(failed)})")
+        more = f"; records {', '.join(map(str, own[1:6]))} say the same of themselves and were not read" if own[1:] else ""
+        return (f"the change journal was read by its own file record, {own[0]}, which is in use and names $Extend as its "
+                f"folder; {why}{more}")
+    from .cli import _printable
+
+    elsewhere = [path for _, path in named[:MAX_NAMESAKES]]
+    others = (f". A file elsewhere has the journal's name and a stream of its name, and is not it: {_printable(elsewhere[0])}"
+              if elsewhere else "")
+    if not absent:
+        raise failed
+    if len(named) > MAX_NAMESAKES:
+        raise NotKnown(f"the folder $Extend does not list one, but more than {MAX_NAMESAKES} files have its name and a stream "
+                       f"of its name, and the rest were not looked at{others}")
+    raise NoJournal(others)
+
+
+def seek(session) -> str | None:
+    """`locate` for an analysis that goes on without a journal, and says so where it reads it: only the note, if any."""
+    try:
+        return locate(session.volume.fs, session.index.db)
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
+        return None
+
+
 def read(volume, disk, log, counts: Counter):
     """Yield every version 2 and 3 record of the volume's journal, oldest first."""
     fs = volume.fs
-    record = fs.mft.get("$Extend/$UsnJrnl")
-    runs = record.dataruns("$J")
+    own = record(fs)
+    runs = own.dataruns("$J")
     if volume.is_contiguous:
         ranges = [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size) for lcn, count in runs
                   if lcn is not None]
         log(f"prefetching the USN journal ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
         disk.prefetch_ranges(ranges)
-    fh = record.open("$J")
+    fh = own.open("$J")
     # Each stretch of allocated clusters (adjacent runs joined), read from its 4 KiB USN page boundary in chunks of
     # whole pages: a record never spans a page, so none is split. Run by run, a page across two runs (clusters under
     # 4 KiB, a fragmented $J) lost its records there, and parse's page arithmetic counted from the run's start, not
