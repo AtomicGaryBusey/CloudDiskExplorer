@@ -193,7 +193,7 @@ Linux ARM64 and Windows ARM64 (tier 2) have not run it yet.
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. The readers of damaged volumes were tried on test images
 damaged on purpose, not on a real failing disk.
 
-The MCP server's build for it is `91486079`, whose suite passed against it on macOS (11,934 passed, 88 skipped, 0 failed) and Windows x64 (11,899 passed,
+The MCP server's build for it is `91486079` (`mcp-stable-20261227b`, tag object `f11d580b`), whose suite passed against it on macOS (11,934 passed, 88 skipped, 0 failed) and Windows x64 (11,899 passed,
 123 skipped, 0 failed).
 
 ### stable-20261227: 00a50b40 (named 2026-12-27, tag object `623780e9`)
