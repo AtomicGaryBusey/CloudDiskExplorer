@@ -101,6 +101,16 @@ def _odd_inode(node) -> str:
     return "its inode is damaged, or another file's: it is not of the type that its name says" if named and named != held else ""
 
 
+def _divided_by(fh, place: int | None) -> str:
+    """Which number of the superblock is 0 where none can be, for a reader that divided by it."""
+    for at in SBLOCKSEARCH if place is None else (place,):
+        sb = FFS.read_sb(fh, at)
+        if sb is not None:
+            zero = [f"0 inodes in a {what}" for what, n in (("block", sb.fs_inopb), ("cylinder group", sb.fs_ipg)) if not n]
+            return f"it gives {' and '.join(zero)}" if zero else "a number in it is 0"
+    return "a number in it is 0"
+
+
 class UfsFS:
     tells_no_answer = True      # `unreadable` has an unread.NoAnswer for what the source did not answer for
 
@@ -124,7 +134,7 @@ class UfsFS:
                                     ctime=_time(root, "ctime"), atime=_time(root, "atime"), attributes=root.mode,
                                     uid=self._owner(root)[0], gid=self._owner(root)[1])
         except _READ_ERRORS as exc:
-            raise UfsError(str(exc)) from exc
+            raise UfsError(_divided_by(fh, place) if isinstance(exc, ZeroDivisionError) else str(exc)) from exc
         self._root_inode = root
         self._by_ref: dict[int, Entry] = {root.inum: self.root_entry}
         self._inodes: dict[int, INode] = {root.inum: root}

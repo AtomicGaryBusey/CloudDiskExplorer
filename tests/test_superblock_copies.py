@@ -91,8 +91,8 @@ class _Noted(io.RawIOBase):
     ("ufs1.img.gz", "ufs", 8192, 16384, 16, bytes(4), "the root folder is not where it says"),      # the inodes' place
     ("ufs2.img.gz", "ufs", 8192, 16384, 16, b"\xff" * 4, "negative seek"),
     ("ufs2.img.gz", "ufs", 8192, 16384, 52, bytes(4), "fragments of 0"),
-    ("ufs2.img.gz", "ufs", 8192, 16384, 120, bytes(4), "division"),                                 # inodes in a block
-    ("ufs2.img.gz", "ufs", 8192, 16384, 184, bytes(4), "division"),
+    ("ufs2.img.gz", "ufs", 8192, 16384, 120, bytes(4), "0 inodes in a block"),
+    ("ufs2.img.gz", "ufs", 8192, 16384, 184, bytes(4), "0 inodes in a cylinder group"),
     ("ufs2-groups.img.gz", "ufs", 8192, 16384, 188, bytes(4), "its cylinder groups have 0 fragments"),
     ("qnx6-le.bin.gz", "qnx", 8192, 520192, 48, b"\xff" * 4, "block size 4294967295"),
     ("qnx6-le.bin.gz", "qnx", 8192, 520192, 60, bytes(4), "past the file system's")])

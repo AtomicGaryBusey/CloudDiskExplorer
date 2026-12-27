@@ -48,7 +48,7 @@ def test_a_zero_in_a_ufs_superblock_does_not_stop_the_listing(field):
     if vols[0].fs is not None:
         list(vols[0].fs.entries())
         said += str(vols[0].fs.unreadable)
-    assert "division" in said
+    assert {120: "it gives 0 inodes in a block", 184: "it gives 0 inodes in a cylinder group"}[field] in said
 
 
 def test_a_fault_of_any_reader_is_said_of_its_volume(monkeypatch):
