@@ -283,6 +283,15 @@ def test_a_crafted_disc_costs_little():
     assert time.monotonic() - started < 20
 
 
+def test_rock_ridge_fields_start_where_the_disc_says():
+    """SP names how many bytes of each record come before them."""
+    disc = _rock_ridge({20: [(b"A", 30, 5, 0, b"zzz" + _fields((b"NM", b"\0long name")))]})
+    at = disc.index(b"SP\x07\x01\xbe\xef") + 6
+    disc[at] = 3
+    [entry] = IsoWalk(io.BytesIO(disc), "rockridge").entries()
+    assert entry.path == "/long name"
+
+
 def test_folders_that_come_to_more_than_a_disc_has_are_read_in_part_and_said(monkeypatch):
     disc = _made({20: [(b"A", 21, 2048), (b"B", 22, 2048)], 21: [(b"IN", 23, 2048)], 22: [(b"IN", 24, 2048)], 23: [], 24: []})
     monkeypatch.setattr(isowalk, "MAX_READ", 3 * 2048)

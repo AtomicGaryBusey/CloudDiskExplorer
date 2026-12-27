@@ -229,3 +229,20 @@ def test_damaged_first_sectors_do_not_hide_the_disc(raw, env, tmp_path, capfdbin
     _check(str(path), capfdbinary)
     data[17 * size + 3] ^= 1
     assert rawcd.detect(io.BytesIO(data)) is None
+
+
+def test_a_raw_disc_before_the_first_partition_does_not_hide_a_gpt(raw, tmp_path):
+    """(The commit security review.) Sector 0 wiped, both copies of the GPT whole, and a raw CD image from its sector 16 in
+    the gap before the first partition: the partitions are named with it."""
+    import lzma
+
+    data = bytearray(lzma.decompress((FIXTURES / "zfs" / "tank1.img.xz").read_bytes()))
+    data[:512] = bytes(512)
+    disc = (raw / "single.bin").read_bytes()[16 * 2352:]
+    assert 16 * 2352 + len(disc) < 1 << 20
+    data[16 * 2352:16 * 2352 + len(disc)] = disc
+    path = tmp_path / "gap.img"
+    path.write_bytes(data)
+    first = volumes(LocalDisk(str(path)))[0]
+    assert "tree of the raw CD image" in first.description
+    assert "a GPT lists 2 partitions" in first.description and "the first starts at byte 1048576" in first.description

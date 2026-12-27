@@ -664,7 +664,7 @@ def test_a_volume_that_is_not_zfs_costs_a_few_small_reads():
 
 
 def test_a_pool_whose_start_was_wiped_is_read_by_its_last_labels(tmp_path):
-    """Labels 2 and 3, at the volume's end, are enough; a file system made there since is what the volume is."""
+    """Labels 2 and 3, at the volume's end, are enough; a file system's mark at the start, which anyone can write, hides nothing."""
     from cdexp.disk import LocalDisk, volumes
 
     data = bytearray(lzma.decompress((FIXTURES / "tank1.img.xz").read_bytes()))
@@ -674,11 +674,30 @@ def test_a_pool_whose_start_was_wiped_is_read_by_its_last_labels(tmp_path):
     data[at:at + 2 * 256 * 1024] = bytes(2 * 256 * 1024)
     path.write_bytes(data)
     after = volumes(LocalDisk(str(path)))
-    assert before and {v.label: v.description for v in after if ":zfs" in v.label} == before
+    said = "; known only by what is at the end: the start is damaged or was written over"
+    assert before and {v.label: v.description for v in after if ":zfs" in v.label} == {k: v + said for k, v in before.items()}
     assert any("ZFS pool 'tank1'" in v.description and "2 problems reading it" in v.description for v in after)
     data[at + 1080:at + 1082] = b"\x53\xef"                               # ext's mark
     path.write_bytes(data)
-    assert not any("ZFS" in v.description for v in volumes(LocalDisk(str(path))))
+    flagged = [v for v in volumes(LocalDisk(str(path))) if ":zfs" in v.label]
+    assert len(flagged) == len(before) and all("can be left from an earlier use" in v.description for v in flagged)
+
+
+def test_labels_left_at_a_disks_end_take_no_partitions_place(tmp_path):
+    """(The commit security review.) A disk whose sector 0 is damaged and whose GPT is whole: its partitions are listed,
+    whatever is left at the end of the disk of a pool that had all of it."""
+    from cdexp.disk import LocalDisk, volumes
+
+    data = bytearray(lzma.decompress((FIXTURES / "tank1.img.xz").read_bytes()))
+    data[:512] = bytes(512)
+    for at in label.places(len(data))[2:]:
+        place = at + label.NVLIST_AT + label.NVLIST_SIZE - label.ECK_SIZE
+        data[place:place + 8] = label.ECK_MAGIC.to_bytes(8, "little")
+    path = tmp_path / "disk.img"
+    path.write_bytes(data)
+    found = volumes(LocalDisk(str(path)))
+    assert found[0].offset == PART_AT and "sector 0 holds no partition table" in found[0].description
+    assert any("ZFS dataset" in v.description for v in found) and not any("at the end" in v.description for v in found)
 
 
 def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
@@ -716,7 +735,7 @@ def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):
     assert len(datasets) == 6
     monkeypatch.setattr(label, "read", real)
 
-    def broken(fh):
+    def broken(fh, at_end=False):
         raise RuntimeError("a crafted pool")
     monkeypatch.setattr(volume, "pool_volumes", broken)
     vol = disk.Volume("0", 0, size, "partition", disk.SubFile(io.BytesIO(data), at, size))

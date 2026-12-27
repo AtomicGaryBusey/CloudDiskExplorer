@@ -487,11 +487,20 @@ def test_a_dynamic_disk_whose_partition_table_is_wiped_is_read_from_its_end(imag
     assert "'Volume1' (simple, " in said and "0:ldm" in said
     label = said.split("0:ldm")[1].split("]")[0].split()[0]
     assert run(capsys, "cat", str(path), "-v", f"0:ldm{label}", "/test.txt").out == "Filesystem test"
-    # a file system made on the bare disk since is what the disk is
+    assert "known only by what is at the end: the start is damaged or was written over" in said
+    # with a file system's mark at the start, which anyone can write, they are listed all the same, and it is said
     data = bytearray(path.read_bytes())
     data[1080:1082] = b"\x53\xef"                                       # ext's mark
     path.write_bytes(data)
-    assert "0:ldm" not in run(capsys, "info", str(path)).out
+    said = run(capsys, "info", str(path)).out
+    assert "0:ldm" in said and "can be left from an earlier use" in said
+
+
+def test_a_gpt_dynamic_disk_without_sector_0_keeps_its_partitions(images, env, tmp_path, capsys):
+    path = _damaged(images, tmp_path, "2008r2-mirrored-2", (0, 1))
+    said = run(capsys, "info", str(path)).out
+    assert "sector 0 holds no partition table" in said and ":ldm" in said and "0:ldm" not in said
+    assert "known only by what is at the end" not in said
 
 
 def test_the_database_is_read_from_another_disk_of_the_group(images, env, tmp_path, capsys):
@@ -508,3 +517,13 @@ def test_a_damaged_table_of_contents_gives_way_to_its_copies(images):
     for sector in (1, 2, 2045):
         data[(100352 + sector) * 512 + 0x2E + 7] ^= 0x40                # where its config region starts: the mark stays
         assert ldm.describe_member(io.BytesIO(data)) == whole, sector
+
+
+def test_a_gpt_disks_header_is_found_by_the_tables_copy(images):
+    """The LDM metadata partition, where the private header is, by the GPT at the disk's end."""
+    import io
+
+    data = bytearray((images / "ldm-2008r2-mirrored-2.img").read_bytes())
+    data[512:1024] = b"\xa5" * 512
+    head = ldm.find_privhead(io.BytesIO(data))
+    assert head.at == 2081 and head.note == ""

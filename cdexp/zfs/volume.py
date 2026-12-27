@@ -85,14 +85,9 @@ def looks_like_zfs(fh, places: slice = slice(0, 2)) -> bool:
 
 
 def left_at_the_end(fh) -> bool:
-    """Whether only labels 2 and 3, at the volume's end, are left of a pool whose start was damaged or written over. A file
-    system made there since leaves them too: where its mark is known at the start, it is not a pool."""
-    from ..partsaid import known_at
-
-    if not looks_like_zfs(fh, slice(2, 4)):
-        return False
-    fh = soft(fh)
-    return known_at(fh, 0, _size(fh)) is None
+    """Whether only labels 2 and 3, at the volume's end, are left of a pool whose start was damaged or written over (a file
+    system made there since leaves them too)."""
+    return not looks_like_zfs(fh) and looks_like_zfs(fh, slice(2, 4))
 
 
 def _members(fh) -> list:
@@ -117,7 +112,7 @@ def open_pool(spec: str, resolve, open_disk, cache_dir=None):
         for name in [n for n in spec[len("zpool:"):].split("+") if n]:
             disk = open_disk(resolve(name), cache_dir=cache_dir)
             kept.append(disk)
-            found = [v.fh for v in volumes(disk, detect=False) if looks_like_zfs(v.fh) or left_at_the_end(v.fh)]
+            found = [v.fh for v in volumes(disk, detect=False) if looks_like_zfs(v.fh, slice(0, 4))]
             if not found:
                 raise ZfsError(f"{name}: no ZFS label on it")
             members.extend(found)
@@ -326,10 +321,11 @@ class Pool:
         return f"ZFS pool {self.name!r}{side}, txg {self.ub.txg}, last written {when}{host}"
 
 
-def pool_volumes(fh) -> tuple[str, list] | None:
+def pool_volumes(fh, at_end: bool = False) -> tuple[str, list] | None:
     """(the pool's description, [(dataset object, name, its description)]) for a vdev holding a pool; else None. A
-    pool that cannot be listed gives its description and the reason, with no datasets."""
-    if not looks_like_zfs(fh) and not left_at_the_end(fh):
+    pool that cannot be listed gives its description and the reason, with no datasets. `at_end`: also one of which only
+    the two labels at the volume's end are left."""
+    if not looks_like_zfs(fh, slice(0, 4) if at_end else slice(0, 2)):
         return None
     try:
         pool = Pool(fh)

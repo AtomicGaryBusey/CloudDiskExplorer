@@ -547,7 +547,8 @@ volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (inc
 Encryption on Linux). Cloud Disk Explorer records the detected kind of each volume it probes in `volumes.json` in
 the disk's cache directory (remote disks only), so `auto` does not probe every partition on every
 command.
-A pool whose start was damaged or wiped is read by the two labels at the end of its volume, unless a file system is there now.
+A pool whose start was damaged or wiped is read by the two labels at the end of its volume; where something else starts the volume
+now, the pool is listed all the same, as one that can be left from an earlier use.
 
 Azure Disk Encryption on a Linux **OS disk** uses LUKS with a *detached header*: the encrypted root
 partition has no LUKS header of its own. ADE adds a small (256 MiB) ext2 boot partition that holds

@@ -33,7 +33,7 @@
   damaged, finds folders that only the disc's path table still names, and says what it found and what is lost.
 - **Added:** where the start of a disk is damaged or wiped, a Windows dynamic disk is read by the copies of its private header at its end, also
   with no partition table left, and a ZFS pool by its last two labels. With `ldm:`, the group's database is taken from the first given disk
-  whose copy can be read. What was read instead is said. A file system made there since is still what the volume is.
+  whose copy can be read. What was read instead is said, also that it can be left from an earlier use.
 - **Fixed, can affect results:** a raw CD image (2,352-byte sectors) whose first sectors are damaged was not recognized, so nothing of it was
   listed. It is now recognized by the sectors of its volume descriptors.
 - **Fixed, can affect results:** an ISO image made by macOS's `hdiutil` without UDF opened on a tree that has only the ISO 9660 names: accents were
