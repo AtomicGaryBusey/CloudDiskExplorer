@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_ntfs_damage import BadDisk
 from workcount import at_most
 
 from cdexp import cli, files, qnxfs
@@ -391,18 +392,20 @@ def test_a_cleared_qnx6_slot_that_keeps_a_name_is_listed_by_name_alone(name, cle
 
 
 def test_a_cleared_qnx6_slot_with_no_usable_name_is_not_listed():
-    """A length past a short name's 27 (a long name's slot holds no name), a zero byte inside the length, a slash,
-    and nothing: none of them is listed (".." is, flagged as a live one is), and a live name beside a cleared slot of the same name says so."""
+    """A length past a short name's 27 (a long name's slot holds no name), a zero byte inside the length,
+    and nothing: none of them is listed (".." is, flagged as a live one is, and a name with a slash), and a live name beside a cleared slot of the same name says so."""
     data = bytearray(_image("qnx6-le"))
     at = _root_slot(bytes(data), "qnx6-le", b"file.txt")
     struct.pack_into("<I", data, at, 0)
-    for length, held in ((0xFF, b"file.txt"), (28, b"x" * 27), (8, b"fi\0e.txt"), (3, b"a/b"), (0, b"")):
+    for length, held in ((0xFF, b"file.txt"), (28, b"x" * 27), (8, b"fi\0e.txt"), (0, b"")):
         bad = bytearray(data)
         bad[at + 4] = length
         bad[at + 5:at + 32] = held.ljust(27, b"\0")
         fs = QnxFS(io.BytesIO(bytes(bad)))
         assert not any(e.deleted for e in fs.entries()), (length, held)
     bad = bytearray(data)
+    bad[at + 4:at + 32] = b"\x03a/b".ljust(28, b"\0")
+    assert [e.path for e in QnxFS(io.BytesIO(bytes(bad))).entries() if e.deleted] == ["/a\\x2fb"]
     bad[at + 4:at + 32] = b"\x02..".ljust(28, b"\0")
     e, = [e for e in QnxFS(io.BytesIO(bytes(bad))).entries() if e.deleted]
     assert e.path == "/\\x2E\\x2E" and "which only a folder itself or its parent has" in e.note
@@ -785,3 +788,157 @@ def test_a_live_qnx4_folder_that_a_deleted_one_names_too_is_not_listed_as_delete
     got = {e.path: e for e in QnxFS(io.BytesIO(bytes(data))).entries()}
     assert not got["/directory/another.txt"].deleted and got["/dir"].deleted and got["/dir/too"].deleted
     assert "/dir/too/another.txt" not in got
+
+
+NAMES = {"/file.txt": 519264, "long": 519392}                           # where the slots of two entries of / are
+
+
+def _qnx6_changed(name: str, edits, bad=range(0), error=None):
+    """What the QNX6 image lists as it is, and with bytes changed (each (at, bytes); an int is one in its byte order)."""
+    data, endian = bytearray(_image(name)), ">" if name == "qnx6-be" else "<"
+    assert data[NAMES["/file.txt"] + 5:][:8] == b"file.txt" and data[NAMES["long"] + 4] == 0xFF
+    whole = {e.path for e in QnxFS(io.BytesIO(bytes(data))).entries()}
+    for at, new in edits:
+        new = struct.pack(endian + "I", new) if isinstance(new, int) else new
+        data[at:at + len(new)] = new
+    fs = QnxFS(BadDisk(bytes(data), bad, *([error] if error else [])))
+    return whole, fs, {e.path: e for e in fs.entries()}
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+def test_a_qnx6_entry_that_names_no_inode_there_is_is_listed(name):
+    """It was left out, and what was said of it did not give its name."""
+    whole, fs, got = _qnx6_changed(name, [(NAMES["/file.txt"], 65)])
+    assert set(got) == whole and got["/file.txt"].kind == "other"
+    assert "inode 65, past the 64 there are" in got["/file.txt"].note
+    assert any(p.startswith("/file.txt: it names inode 65") for p in fs.problems) and not fs.unreadable
+    last = _qnx6_changed(name, [(NAMES["/file.txt"], 64)])[2]["/file.txt"]
+    assert "past the" not in last.note                                  # the last there is
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+@pytest.mark.parametrize("edits, bad, why", [
+    ([(NAMES["long"] + 8, 2)], range(0), "it is to be block 2 of the long-name file, which has 2"),
+    ([(37 * 1024, bytes(1024))], range(0), "block 0 of the long-name file holds none"),
+    ([], range(37 * 1024, 37 * 1024 + 512), "block 0 of the long-name file cannot be read")])
+def test_a_qnx6_file_whose_long_name_is_lost_is_listed_and_read(name, edits, bad, why):
+    """Its file was left out, though all of it is there."""
+    before = QnxFS(io.BytesIO(_image(name)))
+    one = next(e for e in before.entries() if e.ref == 8)
+    whole, fs, got = _qnx6_changed(name, edits, bad)
+    assert set(got) == whole - {one.path} | {"/(inode 8)"}
+    assert why in got["/(inode 8)"].note and got["/(inode 8)"].size == one.size > 0
+    assert fs.open(got["/(inode 8)"]).read() == before.open(one).read()
+
+
+def test_a_source_that_does_not_answer_for_a_long_name_is_raised_not_called_damage():
+    from cdexp.blob import RemoteError
+
+    whole, fs, got = _qnx6_changed("qnx6-le", [], range(37 * 1024, 37 * 1024 + 512), lambda at: RemoteError("no answer"))
+    assert "/(inode 8)" not in got and "no answer" in fs.unreadable["/"]
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+def test_a_qnx6_long_name_that_was_changed_is_said(name):
+    _, _, got = _qnx6_changed(name, [(37 * 1024 + 2, b"V")])
+    changed = next(e for e in got.values() if e.ref == 8)
+    assert changed.name.startswith("Very_long") and "does not fit the checksum" in changed.note
+    assert not next(e for e in got.values() if e.ref == 9).note         # the other long name is whole
+    _, _, got = _qnx6_changed(name, [(37 * 1024, b"\xff\xff")])
+    longer = next(e for e in got.values() if e.ref == 8)
+    assert longer.name.endswith("entry.txt") and "65535 bytes long" in longer.note
+
+
+def test_the_checksum_of_a_long_name_as_linux_may_have_taken_it():
+    assert len(qnxfs.long_name_sums(b"plain name" * 5)) == 1
+    assert qnxfs.long_name_sums(b"\xc3") == {0xC3, 0xFFFFFFC3}
+
+
+def test_a_qnx6_volume_of_the_form_without_such_checksums_is_not_said_to_be_damaged():
+    fs = QnxFS(io.BytesIO(_image("qnx6-le")))
+    raw = bytearray(_image("qnx6-le")[NAMES["long"]:][:32])
+    raw[12:16] = bytes(4)
+    assert "checksum" in fs._qnx6_long_name(bytes(raw))[1]
+    fs.fs._long_file = io.BytesIO(_image("qnx6-le")[37 * 1024:39 * 1024])
+    fs.fs._blocks_offset = qnxfs.c_qnx6.QNX6_SUPERBLOCK_AREA // 1024    # its superblock is at the volume's start
+    assert fs._qnx6_long_name(bytes(raw))[1] == ""
+
+
+def test_what_is_there_of_a_qnx6_name_whose_length_is_none_a_name_has():
+    whole, fs, got = _qnx6_changed("qnx6-le", [(NAMES["/file.txt"] + 4, b"\x1c")])
+    assert set(got) == whole and "gives its name 28 bytes" in got["/file.txt"].note and got["/file.txt"].size
+    longest = _qnx6_changed("qnx6-le", [(NAMES["/file.txt"] + 4, b"\x1b" + b"n" * 27)])[2]
+    assert not longest["/" + "n" * 27].note
+
+
+def test_qnx6_entries_with_neither_name_nor_inode_are_counted():
+    _, fs, got = _qnx6_changed("qnx6-le", [(NAMES["/file.txt"], b"\xff" * 32)])
+    assert fs.unreadable == {"/": "in part: 1 of its entries hold neither a name nor an inode that can be read"}
+    assert "/directory/another.txt" in got
+
+
+def test_a_block_of_a_qnx6_folder_that_cannot_be_read_leaves_the_rest():
+    """The folder made two blocks long, its second one unreadable: nothing of the folder was listed."""
+    data = bytearray(_image("qnx6-le"))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    table = next(iter(qnxfs._qnx6_runs(fs.fs, 128, fs.fs.sb.Inode.ptr, fs.fs.sb.Inode.levels)))[0] * 1024
+    base = fs.fs._blocks_offset
+    first = fs._runs(fs._root_inode)[0][0]
+    assert struct.unpack_from("<I", data, table + 36)[0] == first - base
+    struct.pack_into("<Q", data, table, 2048)
+    other = 400                                                         # a block nothing else is read from
+    struct.pack_into("<I", data, table + 40, other - base)
+    fs = QnxFS(BadDisk(bytes(data), range(other * 1024, other * 1024 + 1024)))
+    got = {e.path for e in fs.entries()}
+    assert {"/file.txt", "/directory/another.txt"} <= got
+    assert fs.unreadable == {"/": "in part: 1 of its blocks could not be read: names are missing"}
+
+
+def test_a_folder_longer_than_is_read_is_said(monkeypatch):
+    monkeypatch.setattr(qnxfs, "MAX_DIR_BYTES", 512)
+    fs = QnxFS(io.BytesIO(_image("qnx6-le")))
+    fs.entries()
+    assert fs.unreadable["/"].startswith("in part: only its first 512 bytes were read")
+
+
+@pytest.mark.parametrize("place", ["none", "past", "slot"])
+def test_a_qnx4_link_that_names_no_inode_there_can_be_is_listed(place):
+    """One with no block, or a slot no block has, was left out with no word."""
+    data = bytearray(_image("qnx4"))
+    at = _qnx4_slot(bytes(data), b"file.txt")
+    link = bytearray(_qnx4_link(b"linked", 31))
+    if place == "slot":
+        link[52] = 8
+    else:
+        struct.pack_into("<I", link, 48, 0 if place == "none" else len(data) // 512 + 1)
+    data[at:at + 64] = link
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    one = {e.path: e for e in fs.entries()}["/linked"]
+    assert one.kind == "other" and "as its inode, which there cannot be" in one.note
+
+
+def test_a_qnx4_link_whose_long_name_cannot_be_read_does_not_hide_its_folder():
+    data = bytearray(_image("qnx4"))
+    whole = {e.path for e in QnxFS(io.BytesIO(bytes(data))).entries()}
+    inode = _qnx4_slot(bytes(data), b"file.txt")
+    data += _qnx4_link(b"short", inode // 64).ljust(512, b"\0")
+    struct.pack_into("<I", data, len(data) - 512 + 53, 1 << 24)         # its long name is past the end of the volume
+    at = _qnx4_slot(bytes(data), b"symlink.txt")
+    data[at:at + 64] = data[-512:-448]
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    got = {e.path: e for e in fs.entries()}
+    assert set(got) == whole - {"/symlink.txt"} | {"/short"}
+    assert "its long name, in block 16777216, cannot be read" in got["/short"].note and got["/short"].size
+
+
+def test_a_block_of_a_qnx4_folder_that_cannot_be_read_leaves_the_rest():
+    data = _image("qnx4")
+    fs = QnxFS(io.BytesIO(data))
+    whole, blocks = {e.path for e in fs.entries()}, [s + n for s, c in fs._runs(fs._root_inode) for n in range(c)]
+    assert len(blocks) > 1
+    lost = _qnx4_slot(data, b"file.txt") // 512
+    assert lost in blocks
+    fs = QnxFS(BadDisk(data, range(lost * 512, lost * 512 + 512)))
+    got = {e.path for e in fs.entries()}
+    assert "/file.txt" not in got and got & {p for p in whole if p.count("/") == 1}
+    assert "1 of its blocks could not be read" in fs.unreadable["/"]

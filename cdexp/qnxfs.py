@@ -14,6 +14,9 @@ not (found 2026-11-20, reading its source):
   only the blocks the size needs.
 - QNX6 directories: dissect.qnxfs stops a listing at the first entry whose inode or name length is 0; Linux's qnx6
   driver (fs/qnx6/dir.c) skips such an entry and reads on, so the live names after a cleared one are listed here.
+- An entry whose inode number is past the inode table, or whose long name cannot be read, is listed with a note, by what
+  is known of it: the file of a lost long name as "(inode N)", with its contents. A long name is compared with the
+  checksum its entry keeps of it.
 - Directory slots and symbolic-link targets are read only within the entry's size.
 
 cdexp adapts the volume to the reader interface ``index._build_optical`` and ``files.open_entry`` share with the
@@ -58,7 +61,7 @@ from dissect.util.stream import RunlistStream
 
 from . import bounded
 from .names import entry_name, escape_component
-from .unread import EMPTY_INODE, IN_PART, NO_DOT
+from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage, unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -71,6 +74,8 @@ MAX_DIR_BYTES = 64 << 20        # bytes of one directory read for its entries
 MAX_MAPPED_BLOCKS = 1 << 26     # deleted files' blocks checked against the bitmap, in all (then the check is left out)
 TABLE_PIECE = 1 << 20           # bytes of the inode table scanned at a time for deleted inodes
 NO_BLOCK = 0xFFFFFFFF           # an unused QNX6 block pointer
+LONG_NAME = 0xFF                # the name length of a QNX6 directory entry whose name is in the long-name file
+NO_INODE = "the entry is damaged, and what it was of (its kind, size, times and contents) is not known"
 
 _READ_ERRORS = (_DissectQnxError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
                 KeyError, UnicodeError)
@@ -207,6 +212,18 @@ def _superblock_ok(fh, offset: int, endian: str) -> bool:
     return magic == c_qnx6.QNX6_SUPER_MAGIC and crc32_be(raw[8:512]) == stored
 
 
+def long_name_sums(name: bytes) -> set[int]:
+    """The checksum a QNX6 directory entry keeps of its long name (fs/qnx6/dir.c: qnx6_lfile_checksum): two for a name
+    with bytes over 0x7F, which that function takes as signed or not by how it was compiled."""
+    sums = set()
+    for signed in (0, 0x100):
+        crc = 0
+        for byte in name:
+            crc = ((crc >> 1) + byte - (signed if byte > 0x7F else 0) ^ (0x80000000 if crc & 1 else 0)) & 0xFFFFFFFF
+        sums.add(crc)
+    return sums
+
+
 EARLIER = "which can be of an earlier state of the volume, without the files written last"
 
 
@@ -258,7 +275,7 @@ def _left_name(raw: bytes) -> tuple[bytes, bool] | None:
     if length > c_qnx6.QNX6_SHORT_NAME_MAX:
         return None
     name = held[:length] if length else held.split(b"\0", 1)[0]
-    if not name or b"\0" in name or b"/" in name:
+    if not name or b"\0" in name:
         return None
     return name, not length
 
@@ -441,21 +458,36 @@ class QnxFS:
             raise QnxError("it is made of blocks named over a million times: not gone through")
         return False
 
-    def _listdir(self, node, path: str) -> list[tuple[str, object]]:
-        """The (name, inode) pairs of the directory at `path`, "." and ".." among them, read within its size."""
+    def _listdir(self, node, path: str) -> tuple[list, str]:
+        """The entries of the directory at `path`, "." and ".." among them, read within its size, each (name, inode, what
+        is wrong with it or ""), the inode None where the entry names none there can be; and what of the directory could
+        not be read, or ""."""
         if not node.is_dir():
             raise QnxError(f"inode {node.inum} is not a directory")
-        out = []
+        out, lost, bad = [], 0, set()
+
+        def broken() -> str:
+            return "; ".join(filter(None, [
+                f"only its first {MAX_DIR_BYTES} bytes were read" if node.size > MAX_DIR_BYTES else "",
+                f"{len(bad)} of its blocks could not be read: names are missing" if bad else "",
+                f"{lost} of its entries hold neither a name nor an inode that can be read" if lost else ""]))
+
         if self.version == 4:
             remaining = min(node.size, MAX_DIR_BYTES) // c_qnx4.QNX4_DIR_ENTRY_SIZE
             fh = self.fs.fh
             for block, i in ((start + n, i) for start, count in self._runs(node, MAX_DIR_BYTES) for n in range(count)
                              if self._take(start + n, path) for i in range(c_qnx4.QNX4_INODES_PER_BLOCK)):
                 if remaining <= 0:
-                    return out
+                    return out, broken()
                 remaining -= 1
                 fh.seek(block * self.fs.block_size + i * c_qnx4.QNX4_DIR_ENTRY_SIZE)
-                raw = fh.read(c_qnx4.QNX4_DIR_ENTRY_SIZE)
+                try:
+                    raw = fh.read(c_qnx4.QNX4_DIR_ENTRY_SIZE)
+                except OSError as exc:
+                    if damage(exc) is None:
+                        raise
+                    bad.add(block)
+                    continue
                 if len(raw) != c_qnx4.QNX4_DIR_ENTRY_SIZE:
                     raise QnxError("a directory entry is cut short")
                 status = raw[-1]
@@ -468,50 +500,84 @@ class QnxFS:
                     continue
                 if not raw[0] or not status & (c_qnx4.QNX4_FILE_USED | c_qnx4.QNX4_FILE_LINK):
                     continue
+                why = ""
                 if status & c_qnx4.QNX4_FILE_LINK:
                     info = c_qnx4.qnx4_link_info(raw)
-                    if not info.dl_inode_blk or info.dl_inode_ndx >= c_qnx4.QNX4_INODES_PER_BLOCK:
-                        continue
                     inum = (info.dl_inode_blk - 1) * c_qnx4.QNX4_INODES_PER_BLOCK + info.dl_inode_ndx
+                    name = raw[:c_qnx4.QNX4_NAME_MAX]
                     if info.dl_lfn_blk:
-                        fh.seek((info.dl_lfn_blk - 1) * self.fs.block_size)
-                        name = c_qnx4.qnx4_longfilename_entry(fh).lfn_name
-                    else:
-                        name = raw[:c_qnx4.QNX4_NAME_MAX]
+                        try:
+                            fh.seek((info.dl_lfn_blk - 1) * self.fs.block_size)
+                            name = c_qnx4.qnx4_longfilename_entry(fh).lfn_name
+                        except _READ_ERRORS as exc:
+                            if unanswered(exc) is not None:
+                                raise
+                            why = f"its long name, in block {info.dl_lfn_blk}, cannot be read: this is the name in its entry"
+                    if not info.dl_inode_blk or info.dl_inode_ndx >= c_qnx4.QNX4_INODES_PER_BLOCK or (
+                            self._volume_blocks is not None and info.dl_inode_blk > self._volume_blocks):
+                        out.append((name.split(b"\x00")[0].decode(errors="surrogateescape"), None, "; ".join(filter(None, [
+                            f"it names slot {info.dl_inode_ndx} of block {info.dl_inode_blk} as its inode, which there "
+                            f"cannot be: {NO_INODE}", why]))))
+                        continue
                 else:
                     inum = block * c_qnx4.QNX4_INODES_PER_BLOCK + i
                     name = raw[:c_qnx4.QNX4_SHORT_NAME_MAX]
-                out.append((name.split(b"\x00")[0].decode(errors="surrogateescape"), self.fs.inode(inum)))
-            return out
+                out.append((name.split(b"\x00")[0].decode(errors="surrogateescape"), self.fs.inode(inum), why))
+            return out, broken()
         c = self.fs._c_qnx
-        long_blocks = -(-self.fs.sb.Longfile.size // self.fs.block_size)
-        for raw in self._qnx6_slots(node, path):
+        for raw in self._qnx6_slots(node, path, bad):
             entry = c.qnx6_dir_entry(raw)
             if not entry.de_inode or not entry.de_size:
                 left = _left_name(raw)
                 if left and len(self._slots.get(node.inum, ())) < MAX_ENTRIES:
                     self._slots.setdefault(node.inum, []).append(left)
                 continue            # a cleared slot: Linux reads on past it (dissect.qnxfs stopped the listing)
-            if entry.de_inode > self.fs.num_inodes:
-                self.problems.append(f"a directory entry names inode {entry.de_inode}, past the "
-                                     f"{self.fs.num_inodes} inodes; left out")
-                continue
-            if entry.de_size > c_qnx6.QNX6_SHORT_NAME_MAX:
-                long = c.qnx6_long_dir_entry(raw)
-                if long.de_long_inode >= long_blocks:
-                    self.problems.append(f"a long name at block {long.de_long_inode} of the long-name file, past "
-                                         f"its {long_blocks} blocks; left out")
-                    continue
-                self.fs._long_file.seek(long.de_long_inode * self.fs.block_size)
-                found = c.qnx6_long_filename(self.fs._long_file)
-                name = found.lf_fname[:min(found.lf_size, c_qnx6.QNX6_LONG_NAME_MAX)]
+            if entry.de_size == LONG_NAME:
+                name, why = self._qnx6_long_name(raw)
+            elif entry.de_size > c_qnx6.QNX6_SHORT_NAME_MAX:
+                name = entry.de_fname.split(b"\0", 1)[0]
+                why = f"its entry gives its name {entry.de_size} bytes, which none has: this is what is there of a name"
             else:
-                name = entry.de_fname[:entry.de_size]
-            out.append((name.decode(errors="surrogateescape"), self.fs.inode(entry.de_inode)))
-        return out
+                name, why = entry.de_fname[:entry.de_size], ""
+            inode = self.fs.inode(entry.de_inode) if entry.de_inode <= self.fs.num_inodes else None
+            if inode is None and not name:
+                lost += 1
+                continue
+            if inode is None:
+                why = "; ".join(filter(None, [f"it names inode {entry.de_inode}, past the {self.fs.num_inodes} there "
+                                              f"are: {NO_INODE}", why]))
+            text = name.decode(errors="surrogateescape")
+            out.append((text or why and f"(inode {entry.de_inode})", inode, why))
+        return out, broken()
 
-    def _qnx6_slots(self, node, path: str):
-        """The 32 bytes of each slot of a QNX6 directory that holds anything: one of zeros never held a name."""
+    def _qnx6_long_name(self, raw: bytes) -> tuple[bytes, str]:
+        """The long name a QNX6 directory entry (32 bytes) names, b"" where it cannot be read, and what is wrong with it
+        or ""."""
+        long, block_size = self.fs._c_qnx.qnx6_long_dir_entry(raw), self.fs.block_size
+        blocks, unknown = -(-self.fs.sb.Longfile.size // block_size), "its name is not known"
+        if long.de_long_inode >= blocks:
+            return b"", f"{unknown}: it is to be block {long.de_long_inode} of the long-name file, which has {blocks}"
+        try:
+            self.fs._long_file.seek(long.de_long_inode * block_size)
+            found = self.fs._c_qnx.qnx6_long_filename(self.fs._long_file)
+        except _READ_ERRORS as exc:
+            if unanswered(exc) is not None:
+                raise
+            return b"", f"{unknown}: block {long.de_long_inode} of the long-name file cannot be read"
+        name = found.lf_fname[:min(found.lf_size, c_qnx6.QNX6_LONG_NAME_MAX)]
+        if not name:
+            return b"", f"{unknown}: block {long.de_long_inode} of the long-name file holds none"
+        if found.lf_size > c_qnx6.QNX6_LONG_NAME_MAX:
+            return name.split(b"\0", 1)[0], f"its name is to be {found.lf_size} bytes long, which none is: it is damaged"
+        # a volume of Audi's MMI 3G, whose superblock is at its start, keeps no such checksum (fs/qnx6/dir.c)
+        if self.fs._blocks_offset * block_size > c_qnx6.QNX6_SUPERBLOCK_AREA and (
+                long.de_checksum not in long_name_sums(name)):
+            return name, "its name does not fit the checksum its entry keeps of it: the name can be wrong, or another file's"
+        return name, ""
+
+    def _qnx6_slots(self, node, path: str, bad: set):
+        """The 32 bytes of each slot of a QNX6 directory that holds anything: one of zeros never held a name. The
+        blocks that cannot be read are put in `bad`."""
         step, left = c_qnx6.QNX6_DIR_ENTRY_SIZE, min(node.size, MAX_DIR_BYTES)
         for start, count in self._runs(node, MAX_DIR_BYTES):
             for block in range(start, start + count):
@@ -519,8 +585,14 @@ class QnxFS:
                 left -= size
                 if not self._take(block, path):
                     continue
-                self.fs.fh.seek(block * self.fs.block_size)
-                data = self.fs.fh.read(size)
+                try:
+                    self.fs.fh.seek(block * self.fs.block_size)
+                    data = self.fs.fh.read(size)
+                except OSError as exc:
+                    if damage(exc) is None:
+                        raise
+                    bad.add(block)
+                    continue
                 if not any(data):
                     continue
                 for at in range(0, len(data) - step + 1, step):
@@ -531,7 +603,7 @@ class QnxFS:
     def _own(self, name: str, child, node, above) -> bool:
         """Whether an entry named "." or ".." is the folder's own: "." names the folder `node`, ".." the one `above`
         it. (Every entry of those names was passed by, so a file given one of them was not listed.)"""
-        if name not in (".", ".."):
+        if child is None or name not in (".", ".."):
             return False
         named = node if name == "." else above
         try:
@@ -579,25 +651,28 @@ class QnxFS:
                 continue
             walked.add(node.inum)
             try:
-                listing = self._listdir(node, parent_path or "/")
+                listing, broken = self._listdir(node, parent_path or "/")
             except (QnxError, *_READ_ERRORS) as exc:
                 self.unreadable[parent_path or "/"] = str(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
                 continue
             if self.version == 4:
-                listing = [(n, c, False) for n, c in listing] + self._deleted_slots(node, parent_path)
+                listing = [(n, c, False, w) for n, c, w in listing] + self._deleted_slots(node, parent_path)
             else:
-                listing = [(n, c, False) for n, c in listing]
+                listing = [(n, c, False, w) for n, c, w in listing]
                 for name, cut in self._slots.pop(node.inum, []):
                     self._left += [(parent_path, name, cut)][:MAX_ENTRIES - len(self._left)]
-            if not gone and not any(n == "." and self._own(n, c, node, above) for n, c, _ in listing):
-                self.unreadable[parent_path or "/"] = IN_PART + NO_DOT      # a block of zeros, as damage leaves, too
-                self.problems.append(f"{parent_path or '/'}: {NO_DOT}")
+            if not gone and not any(n == "." and self._own(n, c, node, above) for n, c, _, _ in listing):
+                broken = "; ".join(filter(None, [broken, NO_DOT]))          # a block of zeros, as damage leaves, too
+            if broken:
+                self.unreadable[parent_path or "/"] = IN_PART + broken
+                self.problems.append(f"{parent_path or '/'}: {broken}")
             seen_names: set[str] = set()
-            for name, child, slot_deleted in listing:
+            for name, child, slot_deleted, why in listing:
                 if self._own(name, child, node, above):
                     continue
                 text, odd = entry_name(name)
+                odd = "; ".join(filter(None, [why, odd]))
                 if (name, slot_deleted) in seen_names:
                     odd = "; ".join(filter(None, [odd, "another entry of this folder has the same name"]))
                 seen_names.add((name, slot_deleted))
@@ -607,6 +682,9 @@ class QnxFS:
                     continue
                 if odd:
                     self.problems.append(f"{path}: {odd}")
+                if child is None:
+                    out.append(Entry(path, text, "other", 0, -(len(out) + 1), note=odd))
+                    continue
                 try:
                     kind = self._kind(child)
                     ref = child.inum
@@ -702,11 +780,11 @@ class QnxFS:
         return bitmap
 
     def _deleted_slots(self, node, parent_path: str) -> list:
-        """QNX4: the slots of this folder that hold a name but are not in use, as (name, inode, True)."""
+        """QNX4: the slots of this folder that hold a name but are not in use, as (name, inode, True, "")."""
         found = []
         for name, inum, _status in self._slots.pop(node.inum, []):
             try:
-                found.append((name, self.fs.inode(inum), True))
+                found.append((name, self.fs.inode(inum), True, ""))
             except _READ_ERRORS as exc:
                 self.problems.append(f"{parent_path or '/'}/{escape_component(name)}: a deleted entry not read ({exc})")
         return found

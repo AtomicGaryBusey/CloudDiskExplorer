@@ -103,8 +103,9 @@ JFFS2_READER = "7"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
 # are listed (they were left out). 3: a live folder that a deleted one names too is not listed as deleted. 4: a damaged
-# folder is not taken for an empty one.
-QNX_READER = "4"
+# folder is not taken for an empty one. 5: an entry whose inode or long name is damaged is listed, with a note;
+# a cleared slot whose name holds a slash too.
+QNX_READER = "5"
 # UFS volumes indexed by this version of ufs.py. 1: damaged folders are read past the damage, and said; two files of one
 # name, and names of deleted files, are listed; 2: a superblock whose numbers cannot be right gives way to its copy
 UFS_READER = "2"

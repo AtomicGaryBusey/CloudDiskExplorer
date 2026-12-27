@@ -40,6 +40,11 @@
   QNX6 volume whose second superblock is damaged can show an earlier state, and says so; a superblock that fails its
   checksum gives way to one that does not. UFS also lists both of two files of one name, and names that deleted files left.
   Volumes of these kinds are indexed again.
+- **Fixed, can affect results:** on a QNX6 volume, a file whose long name was damaged was left out of its folder, though the file itself was whole.
+  It is now listed as `(inode N)`, with its contents and a note. An entry that names an inode past the inode table is listed
+  too. A long name that does not fit the checksum its entry keeps of it has a note. On QNX4, a link to a place that holds no
+  inode was left out with no word, and one lost long name hid the whole folder. On both, one unreadable block no longer hides
+  the rest of a folder. QNX volumes are indexed again.
 - **Fixed, can affect results:** an EROFS file or folder whose inode was overwritten was listed as something empty, and now has a note. EROFS volumes are
   indexed again.
 - **Fixed, can affect results:** where part of the catalog of an HFS+ volume was overwritten, the names in it were left out, and nothing said so.
