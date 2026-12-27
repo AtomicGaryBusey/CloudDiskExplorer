@@ -193,8 +193,9 @@ Commit `00a50b4059d857205369339386fc0703bce0c34d`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,063 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 57 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,099 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 139 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 9,117 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as in 20261226d | 942 of 942 | 3.11, 3.12, 3.13, 3.14: 192 passed each; locked and unpinned installs passed | 59 min |
 
-Linux ARM64 and Windows ARM64 (tier 2) have not run it yet.
+Windows ARM64 (tier 2) has not run it yet. The MCP server's suite against it on Linux ARM64: 11,871 passed, 95 skipped, 0 failed.
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
 `stable-20261226d`. The readers of damaged volumes were tried on test images damaged on purpose, not on a real failing disk.
