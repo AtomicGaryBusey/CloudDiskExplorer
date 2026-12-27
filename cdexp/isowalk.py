@@ -78,6 +78,7 @@ class IsoWalk:
         self.problems = bounded.Notes(MAX_PROBLEMS)
         self.unreadable: dict[str, str] = {}
         self.rr_names = 0
+        self.promoted: set[str] = set()         # folders whose record is marked as a file's
         self._blocks, self._paths = bounded.Blocks(), bounded.Paths(longest=32767 + 4 * MAX_TARGET)
         self._left = MAX_READ
         self._cut = False                       # whether fields were left out for want of room
@@ -270,6 +271,14 @@ class IsoWalk:
                 moved = True
         return name, (b"/".join(parts) or b"/") if linked else b"", child, moved
 
+    def _is_folder(self, record: Record) -> bool:
+        """Whether it leads to a folder: marked so, or one by the path table and by what is there."""
+        return record.is_dir or record.extent[0] in self._folders and any(record.size) and self._itself(record.extent[0]) is not None
+
+    def _is_plain(self, record: Record) -> bool:
+        """Whether it is a file's, and neither a folder's nor one that stands for a moved folder (CL)."""
+        return not self._is_folder(record) and (self.tree != "rockridge" or self._posix(record)[2] is None)
+
     # -- the walk ---------------------------------------------------------------------------------
 
     def entries(self) -> list:
@@ -354,13 +363,12 @@ class IsoWalk:
                 record, pieces = records[i], [records[i]]
                 # A file in several extents: records of one name, all but the last flagged. A folder has one extent
                 while pieces[-1].flags & 0x80 and i + 1 < len(records) and records[i + 1].name == record.name and \
-                        not record.is_dir and not records[i + 1].is_dir:
+                        self._is_plain(record) and self._is_plain(records[i + 1]):
                     i += 1
                     pieces.append(records[i])
                 i += 1
-                is_dir = record.is_dir
-                if not is_dir and record.extent[0] in self._folders and any(record.size) and self._itself(record.extent[0]):
-                    is_dir = True
+                is_dir = self._is_folder(record)
+                if is_dir and not record.is_dir:
                     self.problems.append(f"{path}: the record at block {record.extent[0]} is marked as a file, and is a folder by the "
                                          f"disc's path table and its own contents: read as a folder")
                 name, link, child, relocated = self._posix(record) if self.tree == "rockridge" else (b"", b"", None, False)
@@ -372,6 +380,8 @@ class IsoWalk:
                 target = _bytes_name(link[:MAX_TARGET])
                 if not self._paths.take(full + target):
                     continue
+                if is_dir and not record.is_dir:
+                    self.promoted.add(full)
                 if odd:
                     self.problems.append(f"{full}: {odd}")
                 if is_dir and record.flags & 0x80:

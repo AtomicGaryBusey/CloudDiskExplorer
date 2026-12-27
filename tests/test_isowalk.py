@@ -158,6 +158,41 @@ def test_a_folder_marked_as_going_on_hides_no_record_after_it():
     assert any("marked as going on" in p for p in walk.problems)
 
 
+def test_what_is_no_plain_file_takes_no_record_after_it_either():
+    """(The commit security review.) A folder whose record is marked as a file's, and an entry that stands for a moved
+    folder (CL): neither goes on in the next record of its name."""
+    disc = _disc()
+    sub, hello = _record(disc, b"SUB"), _record(disc, b"HELLO.TXT;1")
+    disc[sub + 25] = 0x80                                       # marked as a file's that goes on
+    after = sub + disc[sub]
+    disc[after:after + 34 + 2] = bytes([36]) + disc[hello + 1:hello + 32] + bytes([3]) + b"SUB"
+    disc[after + 25] = 0
+    walk = IsoWalk(io.BytesIO(disc), "iso9660")
+    assert [e.kind for e in walk.entries() if e.path == "/SUB"] in (["dir", "file"], ["file", "dir"])
+    disc = _rock_ridge({20: [(b"MOVED", 21, 2048, 2, _fields((b"RE", b""))), (b"X", 0, 0, 0x80, _fields((b"CL", _both(21)))),
+                             (b"X", 30, 5, 0)], 21: [(b"IN", 22, 2048)], 22: []})
+    walk = IsoWalk(io.BytesIO(disc), "rockridge")
+    assert sorted((e.path, e.kind, e.size) for e in walk.entries()) == [("/X", "dir", 0), ("/X", "file", 5), ("/X/IN", "dir", 0)]
+
+
+def test_a_flood_of_odd_names_does_not_hide_that_the_disc_is_damaged(monkeypatch):
+    """(The commit security review.)"""
+    from cdexp import bounded
+
+    monkeypatch.setattr(bounded.Notes.__init__, "__defaults__", (3,))
+    disc = _made({20: [(b";%d" % n, 30, 5, 0) for n in range(9)] + [(b"A", 21, 2048), (b"FAR", 5000, 5, 0)], 21: []})
+    disc[_record(disc, b"A") + 25] = 0
+    table = 50 * 2048                                           # a path table, which still knows A as a folder
+    disc[table:table + 20] = struct.pack("<BBIH", 1, 0, 20, 1) + b"\0\0" + struct.pack("<BBIH", 1, 0, 21, 1) + b"A\0"
+    struct.pack_into("<I", disc, 16 * 2048 + 132, 20)
+    struct.pack_into("<I", disc, 16 * 2048 + 140, 50)
+    fs = OpticalFS(io.BytesIO(disc), "iso9660")
+    found = fs.entries()
+    assert [e.kind for e in found if e.path == "/A"] == ["dir"]
+    assert any("are behind damage" in p or "this disc is damaged" in p for p in fs.problems)
+    assert any("run past the end of the image" in p for p in fs.problems)
+
+
 @pytest.mark.parametrize("name,shown", [(b".", "\\x2E"), (b"..", "\\x2E\\x2E"), (b";1", "\\(empty)")])
 def test_a_name_that_only_a_folder_itself_has_does_not_bend_a_path(name, shown):
     disc = _made({20: [(name, 21, 2048)], 21: [(b"IN", 22, 2048)], 22: []})
@@ -258,10 +293,10 @@ def test_folders_that_come_to_more_than_a_disc_has_are_read_in_part_and_said(mon
 
 def test_a_fields_chain_that_never_ends_is_left(monkeypatch):
     disc = _disc()
-    walk = IsoWalk(io.BytesIO(disc), "rockridge")
     here = 60 * 2048
     disc[here:here + 28] = b"CE\x1c\x01" + b"".join(struct.pack(order + "I", n) for n in (60, 0, 28) for order in "<>")
+    walk = IsoWalk(io.BytesIO(disc), "rockridge")
     read, reads = walk._read, []
     monkeypatch.setattr(walk, "_read", lambda *a: reads.append(a) or read(*a))
     record = isowalk.Record((0, 0), (0, 0), None, 0, b"A", bytes(disc[here:here + 28]))
-    assert list(walk._fields(record)) == [] and len(reads) <= isowalk.MAX_CONTINUED
+    assert list(walk._fields(record)) == [] and len(reads) == isowalk.MAX_CONTINUED == 32

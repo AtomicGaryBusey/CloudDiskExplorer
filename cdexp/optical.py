@@ -188,6 +188,14 @@ def _udf_time(ts) -> int | None:
         return None
 
 
+def _is_plain(record) -> bool:
+    """Whether pycdlib's record is a file's, and neither a folder's nor one that stands for a moved folder (Rock Ridge CL)."""
+    try:
+        return not record.is_dir() and not (record.rock_ridge is not None and record.rock_ridge.child_link_record_exists())
+    except Exception:
+        return False
+
+
 def _iso_name(raw: bytes, encoding: str) -> str:
     """A directory record identifier without its ";1" version (other versions are kept: "A;2")."""
     if encoding == "utf-16-be":
@@ -296,7 +304,8 @@ class OpticalFS:
             raise OpticalError(f"not a readable ISO 9660/UDF image: {why}; nor by its folders: {exc}") from None
         self.block, self.label = self.walk.block, self.walk.label
         self._entries, self.rr_names, self.unreadable = None, 0, self.walk.unreadable
-        self.problems = [f"this disc is damaged, or was changed after it was written ({why}). Its folders were read one by one, "
+        self.problems = bounded.Notes()
+        self.problems += [f"this disc is damaged, or was changed after it was written ({why}). Its folders were read one by one, "
                          f"passing over what is damaged"
                          + ("; what is missing from this tree can be in another of the disc's trees, each a volume of its own"
                             if len(self.trees) > 1 else "")]
@@ -351,7 +360,7 @@ class OpticalFS:
                 entry.ref = i + 1
                 beyond += any(at is not None and at + n > end for at, n in entry.runs or () if n)
             if beyond:
-                self.problems.append(f"{beyond} file(s) run past the end of the image ({end} bytes): the image is cut "
+                self.problems.always(f"{beyond} file(s) run past the end of the image ({end} bytes): the image is cut "
                                      f"short, or their records are damaged; those cannot be read whole")
             self._entries = out
         return self._entries
@@ -364,19 +373,19 @@ class OpticalFS:
         try:
             walk = IsoWalk(self.fh, self.tree)
         except ValueError as exc:
-            self.problems.append(f"the folders of this tree could not be read a second time, one by one: {exc}. What is listed can "
+            self.problems.always(f"the folders of this tree could not be read a second time, one by one: {exc}. What is listed can "
                                  f"be incomplete")
             return out
         found, listed = walk.entries(), {(e.path, e.kind == "dir") for e in out}
         missed = [e for e in found if (e.path, e.kind == "dir") not in listed]
         self.unreadable = walk.unreadable
         if missed:
-            self.problems.append(f"{len(missed)} entr{'y' if len(missed) == 1 else 'ies'} of this tree are behind damage, and were "
+            self.problems.always(f"{len(missed)} entr{'y' if len(missed) == 1 else 'ies'} of this tree are behind damage, and were "
                                  f"found by reading its folders one by one, the first {missed[0].path}: this disc is damaged, or was "
                                  f"changed after it was written")
             self.problems += walk.problems
-            there = {e.path for e in found}
-            return found + [e for e in out if e.path not in there]
+            there = {(e.path, e.kind == "dir") for e in found}
+            return found + [e for e in out if (e.path, e.kind == "dir") not in there and e.path not in walk.promoted]
         self.problems += [f"{path}: {why}" for path, why in list(walk.unreadable.items())[:MAX_FOLDERS_SAID]]
         return out
 
@@ -393,7 +402,7 @@ class OpticalFS:
             pieces = [record]
             while pieces[-1].file_flags & 0x80 and i + 1 < len(records) and \
                     records[i + 1].file_identifier() == record.file_identifier() and \
-                    not record.is_dir() and not records[i + 1].is_dir():
+                    _is_plain(record) and _is_plain(records[i + 1]):
                 i += 1
                 pieces.append(records[i])
             i += 1
