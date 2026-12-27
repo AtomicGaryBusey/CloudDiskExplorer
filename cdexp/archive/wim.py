@@ -34,6 +34,7 @@ STREAM = 38                     # an extra stream entry's fixed part
 MAX_TABLE = 64 << 20            # bytes of the table of data that are read (1.3 million pieces)
 MAX_METADATA = 512 << 20        # bytes of one image's metadata, unpacked
 MAX_METADATA_ALL = 2 << 30      # and of all the images'
+MAX_FAILED = 1 << 30            # and of those that cannot be unpacked, so that they do not take what the others need
 MAX_PATHS = 256 << 20           # characters in all the paths listed: folders in each other make long ones of a few bytes
 MEMBER = 100                    # counted with each path, for what else is kept of it
 MAX_SAID = 20                   # damaged places of a list of files that are each told
@@ -173,7 +174,7 @@ class WimFS(ArchiveFS):
         out: list[Member] = []
         self._used: set[bytes] = set()
         self._characters = self._damaged = 0
-        self._unpacked, done = 0, set()
+        self._unpacked, self._failed, done = 0, 0, set()
         for number, image in enumerate(self.images, 1):
             above = f"{number}/" if len(self.images) > 1 else ""
             name = self.names.get(number)
@@ -217,10 +218,25 @@ class WimFS(ArchiveFS):
 
     def _unpack(self, image: Resource) -> bytes:
         """An image's metadata. Each piece counts for the budget before it is unpacked, so that damage does not make the work
-        free. What the table says of the size does not count: entries that only say they are large would else keep the images
-        after them from being listed."""
+        free. What the table says of the size does not count, and what fails has a budget of its own: damaged entries would else
+        keep the images after them from being listed."""
+        if self._failed > MAX_FAILED:
+            raise _TooMuch(f"the lists of files before it that cannot be unpacked took more than {MAX_FAILED} bytes: "
+                           f"the rest is not listed")
+        before = self._unpacked
+        try:
+            return self._pieces(image)
+        except _TooMuch:
+            raise
+        except ArchiveError:
+            self._failed += self._unpacked - before
+            self._unpacked = before
+            raise
+
+    def _pieces(self, image: Resource) -> bytes:
         stream, data, step = self._stream(image), bytearray(), 1 << 20
         if isinstance(stream, _Chunks):
+            step = self.chunk
             self._spend(min(stream.base, stream.TABLE_WINDOW * stream.entry))   # what the first piece reads of its table
         while len(data) < image.size:
             self._spend(min(step, image.size - len(data)))
@@ -390,7 +406,7 @@ class WimFS(ArchiveFS):
     def _left(self, out: list[Member], whole: bool) -> None:
         """The data that no file listed has, and the images' lists of files as they are: what is marked as one can be other
         data, and one can hold more than the files it gives. `whole`: all the lists were read."""
-        done = set()
+        used, done = frozenset(self._used), set()       # by the files: before the lists here are noted as used
         for n, (sha1, blob) in enumerate(self._lists):
             if blob not in done:
                 done.add(blob)
@@ -399,7 +415,6 @@ class WimFS(ArchiveFS):
                                 info={"note": f"the list of files of image {n + 1}, as the WIM has it (WIM metadata)"})
                 self._holds(member, sha1, blob)
                 out.append(member)
-        used = frozenset(self._used)
         for n, (sha1, blob) in enumerate(self._order):
             again = blob is not self.blobs[sha1]
             if sha1 not in used or again:       # (a SHA-1 of zeros is never in `used`)

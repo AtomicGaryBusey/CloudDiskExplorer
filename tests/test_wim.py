@@ -251,14 +251,39 @@ def test_what_fails_counts_before_it_is_unpacked(made, monkeypatch):
     entry = next(whole[table + n * wim.ENTRY:][:wim.ENTRY] for n in range(count) if whole[table + n * wim.ENTRY + 7] & wim.IS_METADATA)
     packed, offset, size = struct.unpack_from("<QQQ", entry)
     assert packed >> 56 & wim.IS_COMPRESSED
-    entries = b"".join(struct.pack("<QQQ", packed, offset + 1 + n % 7, size + n) + entry[24:] for n in range(1000))
+    entries = b"".join(struct.pack("<QQQ", packed, offset + 1 + n % 7, size + n) + entry[24:] for n in range(1000)) + entry
     data = bytearray(whole + entries)
     struct.pack_into("<QQQ", data, 48, len(entries), len(whole), len(entries))
-    monkeypatch.setattr(wim, "MAX_METADATA_ALL", 100 * size)
+    monkeypatch.setattr(wim, "MAX_FAILED", 100 * size)
     fs, tried = _open(bytes(data)), []
     monkeypatch.setattr(wim._Chunks, "_chunk", lambda self, n, chunk=wim._Chunks._chunk: tried.append(n) or chunk(self, n))
     fs.members()
-    assert 0 < len(tried) <= 100 and any("that are read: the rest is not listed" in p for p in fs.problems)
+    assert 0 < len(tried) <= 102 and any("cannot be unpacked took more than" in p for p in fs.problems)
+    # within that, they take nothing of what the images after them need
+    monkeypatch.setattr(wim, "MAX_FAILED", 1 << 30)
+    monkeypatch.setattr(wim, "MAX_METADATA_ALL", 2 * size)
+    fs = _open(bytes(data))
+    assert fs.lookup("/1001/text.txt") is not None
+
+
+def test_a_large_piece_that_fails_counts_as_the_chunk_it_took(monkeypatch):
+    spent = []
+    monkeypatch.setattr(wim.WimFS, "_spend", lambda self, size: spent.append(size))
+    good = _wim(_tree(_dentry("f")))
+    data = bytearray(good)
+    struct.pack_into("<II", data, 16, wim.FLAG_LZX, 32768)
+    at = len(good) - wim.ENTRY
+    packed = struct.unpack_from("<Q", good, at)[0] & (1 << 56) - 1
+    struct.pack_into("<Q", data, at, packed | (wim.IS_METADATA | wim.IS_COMPRESSED) << 56)
+    struct.pack_into("<Q", data, at + 16, 32768 * 20)
+    _open(bytes(data)).members()
+    assert spent and sum(spent) <= 32768 + 4 * 19
+
+
+def test_data_with_the_sha1_of_a_list_of_files_is_there():
+    fs = _open(_wim(_tree(_dentry("f")), [(b"m" * 20, b"hidden")]))
+    assert fs._lists[0][0] == b"m" * 20
+    assert fs.open(fs.lookup(f"/{wim.UNREFERENCED}/{(b'm' * 20).hex()}")).read() == b"hidden"
 
 
 def test_the_streams_names_count_too():
