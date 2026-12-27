@@ -161,9 +161,11 @@ has every change; what matters most:
 - **New:** `udf-history` says when a file or folder got another name.
 - **Changed:** `fat-orphans` looks at the first 256 MiB written outside the partitions where there are more than 2 GiB, and says how much it did not look at.
 
-**Known in it.** Those marked * are fixed after it, on the development branch. The first three are older than this build: take every earlier
+**Known in it.** Those marked * are fixed after it, on the development branch. The first five are older than this build: take every earlier
 stable build as affected too (each was not tried).
 
+- **Can affect results:** a false UFS superblock at 64 KiB, which is looked at first, has a volume whose own, at 8 KiB, is whole listed as empty*.
+- One damaged number in a UFS volume's superblock can keep every volume of the disk from being listed: the command ends with an error ("division by zero")*.
 - **Can affect results:** on an HFS+, UFS, QNX, F2FS or EROFS volume, names can be missing from a folder a part of which was overwritten, with no word*.
 - **Can affect results:** on a JFFS2 volume, one node's header with a false size has the nodes after it passed by, and their files left out*. One whose
   first node is damaged is not recognised*.
@@ -188,14 +190,13 @@ Commit `1a1f6942ce183f5f84bf04855cbfe48d6729f011`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,972 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 62 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,008 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 134 min |
 | Linux ARM64 (ZGX) | 2 | `tools/ci.py run --jobs 3` | 9,026 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11, 3.12, 3.13, 3.14: 192 passed each; locked and unpinned installs passed | 58 min |
-
-Windows ARM64 (tier 2) has not run it yet.
+| Windows 11 ARM64 (RTX Spark laptop) | 2 | `tools/ci.py run` | 9,012 passed, 135 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as before | 942 of 942 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | not given |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
 `stable-20261226c`.
 
-The MCP server's build for it is `ebbf119e` (`mcp-stable-20261226d`, tag object `63b26739`), whose suite passed against it on macOS (11,823 passed, 88 skipped, 0 failed) and
-Windows x64 (11,788 passed, 123 skipped, 0 failed).
+The MCP server's build for it is `ebbf119e` (`mcp-stable-20261226d`, tag object `63b26739`), whose suite passed against it on macOS (11,823 passed, 88 skipped, 0 failed),
+Windows x64 (11,788 passed, 123 skipped, 0 failed), Linux ARM64 (11,816 passed, 95 skipped, 0 failed) and Windows ARM64 (11,817 passed, 94 skipped, 0 failed).
 
 ### stable-20261226c: ad1a27c1 (named 2026-12-26, tag object `38bebfc9`)
 
