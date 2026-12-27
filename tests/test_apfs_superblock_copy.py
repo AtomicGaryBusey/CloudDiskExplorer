@@ -130,5 +130,9 @@ def test_a_volume_that_starts_as_another_is_not_read_for_checkpoints():
 def test_a_listing_the_source_does_not_answer_is_raised(images):
     """Past the superblocks, in what the listing of the volumes reads: never "no volumes" for a source that is away."""
     raw = _damaged(images["apfs-snapshots"], "zeros").getvalue()
+    source = BadDisk(raw, range(316 * 4096, 317 * 4096), lambda at: RemoteError("no answer"))
     with pytest.raises(RemoteError):
-        disk.volumes(BadDisk(raw, range(316 * 4096, 317 * 4096), lambda at: RemoteError("no answer")))
+        disk.volumes(source)
+    container = disk.Volume("0", START, len(raw) - START, "", disk.SubFile(source, START, len(raw) - START))
+    with pytest.raises(RemoteError):                    # by itself too: what calls it need not watch for that
+        disk._apfs_volumes(container)
