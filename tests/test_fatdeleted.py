@@ -896,13 +896,13 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
         patched.setattr(diskcheck.Boots, "_main", lambda *_: boot_at)               # both say they are of the one file system
         for first, second in ((short, boot), (boot, short)):
             held[boot_at:boot_at + 512], held[boot_at + 512:boot_at + 1024] = first, second
-            (got,) = diskcheck.earlier_fats(disk, places, 1 << 30)["fitting"]
+            (got,) = diskcheck.earlier_fats(disk, places, 1 << 30, 0)["fitting"]
             assert got["directories"] == 2 and got["size"] == (size - 512 - boot_at) // 512 * 512
             assert [*got["alike"]] == [f"at:{boot_at}:{(layout['data'] // 512 + 2 * (places[0][1] - 1)) * 512}"]
         tiny = bytearray(boot)                                  # one that ends before them all is tried, and hides nothing
         struct.pack_into("<I", tiny, 32, layout["data"] // 512 + 2 * (places[0][1] - 3))
         held[boot_at:boot_at + 512], held[boot_at + 512:boot_at + 1024] = tiny, boot
-        got = diskcheck.earlier_fats(disk, places, 1 << 30)
+        got = diskcheck.earlier_fats(disk, places, 1 << 30, 0)
         assert [f["directories"] for f in got["fitting"]] == [2] and len(got["others"]) == 1
         held[boot_at:boot_at + 512] = boot
         # a third directory, which only a boot sector with another data area places
@@ -910,7 +910,7 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
         struct.pack_into("<H", moved, 14, 3)                                        # its data area 1024 bytes on
         held[boot_at + 512:boot_at + 1024] = moved
         lone = (data + 1024 + 50 * 1024, 52)
-        got = diskcheck.earlier_fats(disk, [*places, lone], 1 << 30)["fitting"]
+        got = diskcheck.earlier_fats(disk, [*places, lone], 1 << 30, 0)["fitting"]
         assert [f["directories"] for f in got] == [2, 1] and fatdeleted.fits(got[1], *lone)
     # and more alike than are named are said, in the row and in the note (the commit security review of f4a98c07)
     found = diskcheck.earlier_fats
@@ -927,10 +927,27 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
         rows, tried, notes = run()
     assert sum("and 2 more boot sectors that give the same place, not named here" in r["contents"] for r in rows) == 4          # 2, and their entries
     assert tried[0]["alike_more"] == 2 and "2 more give the same places as those named" in notes
-    # what was not looked for is not said to be absent, and what could not be read there is said
+    # where there is more than is read whole, the first part is looked at (the MCP server's round r1229), and what was not
+    # looked at is not said to hold none; what could not be read there is said
     monkeypatch.setattr(recovery, "MAX_OUTSIDE", 0)
+    monkeypatch.setattr(recovery, "PART_OUTSIDE", boot_at + 512)
     rows, tried, notes = run()
-    assert tried is None and len(rows) == 6 and "not looked for:" in notes and "check-disk` reads them all" in notes
+    assert tried[0]["offset"] == boot_at and tried[0]["directories"] == 2
+    left = re.search(r"(\d+) bytes written outside the partitions, from byte (\d+) of the disk on, were not looked at", notes)
+    assert int(left[1]) > 0 and int(left[2]) >= boot_at + 512 and "check-disk` reads them all" in notes
+    monkeypatch.setattr(recovery, "PART_OUTSIDE", 512)
+    rows, tried, notes = run()
+    assert all(t["offset"] != boot_at for t in tried) and "were not looked at, so one can be there" in notes
+    held = bytearray(8192)                                      # in pieces: the part ends inside the second, or with the first
+    held[4096:4608] = boot
+    with monkeypatch.context() as patched:
+        patched.setattr(diskcheck, "_partitions", lambda _: [(2048, 4096, "0")])
+        patched.setattr(diskcheck, "_outside", lambda *_: [(512, 2048), (4096, 8192)])
+        patched.setattr(diskcheck, "_read", lambda _, start, end: bytes(held[start:end]))
+        disk = types.SimpleNamespace(size=8192, allocated=None)
+        for part, here, begins in ((1536, 0, 4096), (2048, 1, 4608), (5632, 1, None)):
+            got = diskcheck.earlier_fats(disk, places, 0 if begins else 1 << 30, part)
+            assert (len(got["others"]) + len(got["fitting"]), got["from"], got["not_looked"]) == (here, begins, 5632 - part)
     monkeypatch.setattr(recovery, "MAX_OUTSIDE", 1 << 30)
     monkeypatch.setattr(diskcheck, "_pieces", lambda *_: iter([(512, 1536, b"", "damaged")]))
     rows, tried, notes = run()

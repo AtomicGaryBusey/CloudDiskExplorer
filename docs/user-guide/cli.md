@@ -6775,8 +6775,10 @@ Where there are such directories, the boot sectors of earlier FAT file systems o
 its `.` entry names. Its rows then name the volume (`at:OFFSET:SIZE`) that opens the earlier file system, with the
 folder's files; `fat-orphans` itself still reads nothing by it. `summary.unplaced_boot_sectors` lists each boot sector tried
 (`offset`, `fs`, `volume`, `cluster_size`, `data_start` as a byte of this volume, and `directories`, how many fit it, `alike` and `alike_more`: volumes of other boot sectors that place the same ones), those that fit first, and a note says it, also where none was found, none fits, or some of that space could not be read. The 64 that fit the most and 32
-that do not are listed, while the rows name one for every directory that any of them places; `summary.unplaced_boot_sectors_more` counts the rest (`fitting`, `others`), each of them tried too. Both are `null` where they were not looked for: more than 2 GiB
-written outside the partitions, or a volume that is not one run of the disk; the note says which.
+that do not are listed, while the rows name one for every directory that any of them places; `summary.unplaced_boot_sectors_more` counts the rest (`fitting`, `others`), each of them tried too. Where more than
+2 GiB are written outside the partitions, only the first 256 MiB of them are looked at: `unplaced_boot_sectors_more.bytes_not_looked_at` and the
+note say how much was not (`check-disk` reads it all). Both are `null` where they were not looked for, as for a volume that is not one run of the
+disk; the note says why.
 
 Two or more of them can tell the geometry they were written under: each records its own cluster's number, so for each
 cluster size FAT has (512 bytes to 256 KiB) it gives the byte where the data area would start, and directories of one

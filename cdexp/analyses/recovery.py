@@ -51,7 +51,8 @@ def _with_zeros(contents: str, zeros, clusters: int | None = None) -> str:
 
 
 MAX_BOOTS_SAID, MAX_BOOTS_LISTED = 8, 64     # boot sectors that place some, named in a note and in the summary: the rows name each
-MAX_OUTSIDE = 2 << 30       # bytes outside the partitions that fat-orphans reads for an earlier format's boot sector
+MAX_OUTSIDE = 2 << 30       # bytes outside the partitions that fat-orphans reads for an earlier format's boot sector, all of them
+PART_OUTSIDE = 256 << 20    # where more are written there: the first of them
 
 
 def _earlier_fats(session, places: list, log) -> tuple[dict | None, str | None]:
@@ -62,12 +63,10 @@ def _earlier_fats(session, places: list, log) -> tuple[dict | None, str | None]:
         return None, "this volume's place on the disk is not one run"
     log("looking outside the partitions for the boot sector of an earlier FAT file system")
     try:
-        found = diskcheck.earlier_fats(session.disk, [(session.volume.offset + at, named) for at, named in places], MAX_OUTSIDE)
+        found = diskcheck.earlier_fats(session.disk, [(session.volume.offset + at, named) for at, named in places], MAX_OUTSIDE,
+                                       PART_OUTSIDE)
     except Exception as exc:                # the volume's own rows are given, whatever this meets
         return None, f"the space outside the partitions could not be read: {failed_because(exc)}"
-    if found["too_much"] is not None:
-        return None, (f"{found['too_much']} bytes are written outside the partitions, more than the {MAX_OUTSIDE} read for this: "
-                      f"`check-disk` reads them all")
     return found, None
 
 
@@ -349,7 +348,8 @@ def run_fat_orphans(session, opts, log) -> Result:
                  "data_start": f["offset"] + f["layout"]["data"] - session.volume.offset, "directories": f["directories"],
                  "alike": [*f["alike"]] if "alike" in f else [], "alike_more": f["alike"].dropped if "alike" in f else 0}
                 for f in boots]
-            result.summary["unplaced_boot_sectors_more"] = None if tried is None else {"fitting": uncounted[0], "others": uncounted[1]}
+            result.summary["unplaced_boot_sectors_more"] = None if tried is None else {
+                "fitting": uncounted[0], "others": uncounted[1], "bytes_not_looked_at": tried["not_looked"]}
             said = [f"the {f['fs']} one at byte {f['offset']} of the disk places {f['directories'] or 'none'} of the {listed} listed"
                     + (f": volume {f['volume']} opens it, with those folders' files" if f["directories"] else
                        " (tried, and does not fit)") for f in boots[:MAX_BOOTS_SAID]]
@@ -362,6 +362,9 @@ def run_fat_orphans(session, opts, log) -> Result:
                 said.append(f"{unnamed} more give the same places as those named (alike_more; the rows say which)")
             if tried and tried["unread"]:
                 said.append(f"{tried['unread']} bytes there could not be read, so one can have been missed")
+            if tried and tried["not_looked"]:
+                said.append(f"{tried['not_looked']} bytes written outside the partitions, from byte {tried['from']} of the disk on, were not "
+                            f"looked at, so one can be there: `check-disk` reads them all")
             result.notes.append("earlier file systems' boot sectors (outside the partitions): " + (
                 f"not looked for: {why_not}" if tried is None else
                 ("" if boots else "none of a FAT file system was found" + ("; " if said else "")) + "; ".join(said)))
