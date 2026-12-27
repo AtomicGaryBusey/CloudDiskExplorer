@@ -629,7 +629,7 @@ def test_deleted_entries_count_toward_the_entry_limit(monkeypatch):
     monkeypatch.setattr(Q, "MAX_ENTRIES", 3)
     fs = QnxFS(io.BytesIO(bytes(data)))
     entries = fs.entries()
-    assert len(entries) == 3 and sum(p.startswith("more than 3 entries") for p in fs.problems) == 1
+    assert len(entries) == 3 and sum("more than 3 entries" in p for p in fs.problems) == 1
 
 
 def test_the_bitmap_check_has_a_budget_for_all_deleted_files(monkeypatch):
@@ -942,3 +942,25 @@ def test_a_block_of_a_qnx4_folder_that_cannot_be_read_leaves_the_rest():
     got = {e.path for e in fs.entries()}
     assert "/file.txt" not in got and got & {p for p in whole if p.count("/") == 1}
     assert "1 of its blocks could not be read" in fs.unreadable["/"]
+
+
+@pytest.mark.parametrize("why", ["no inode", "not read"])
+def test_entries_that_are_not_read_count_toward_the_limit(why, monkeypatch):
+    """They were listed past it: a folder of nothing but damaged entries had none."""
+    data = bytearray(_image("qnx6-le"))
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    for n in range(16):                                                 # after the folder's nine entries
+        at = 519168 + (9 + n) * 32
+        assert not any(data[at:at + 32])
+        data[at:at + 32] = struct.pack("<IB", 65, 3) + b"x%02d" % n + bytes(24)
+    fs = QnxFS(io.BytesIO(bytes(data)))
+    if why == "not read":
+        inode, kind = fs.fs.inode, fs._kind
+        fs.fs.num_inodes, fs.fs.inode = 65, lambda inum: SimpleNamespace(inum=65) if inum == 65 else inode(inum)
+        monkeypatch.setattr(QnxFS, "_kind", staticmethod(
+            lambda node: kind(node) if hasattr(node, "mode") else (_ for _ in ()).throw(EOFError("past the end"))))
+    whole = fs.entries()
+    assert sum(e.kind == "other" and e.ref < 0 for e in whole) == 16
+    monkeypatch.setattr(qnxfs, "MAX_ENTRIES", 12)
+    fs._entries = None
+    assert len(fs.entries()) == 12 and any("more than 12 entries" in p for p in fs.problems)

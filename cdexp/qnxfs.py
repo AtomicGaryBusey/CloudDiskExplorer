@@ -680,6 +680,13 @@ class QnxFS:
                 path = f"{parent_path}/{text}"
                 if not self._paths.take(path):
                     continue
+                count += 1                      # each one, also those that are not read
+                if count > MAX_ENTRIES:
+                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
+                    self._qnx4_deleted_notes(out)
+                    self._said_at_the_end()
+                    self._entries = out
+                    return out                  # no deleted pass: the limit is reached
                 if odd:
                     self.problems.append(f"{path}: {odd}")
                 if child is None:
@@ -714,13 +721,6 @@ class QnxFS:
                     self._by_ref.setdefault(entry.ref, entry)
                     self._inodes.setdefault(entry.ref, child)
                 out.append(entry)
-                count += 1
-                if count > MAX_ENTRIES:
-                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
-                    self._qnx4_deleted_notes(out)
-                    self._said_at_the_end()
-                    self._entries = out
-                    return out                  # no deleted pass: the limit is reached
                 if kind == "dir":
                     if depth >= MAX_DEPTH:
                         self.unreadable[path] = f"directories nested deeper than {MAX_DEPTH}; not descended"
