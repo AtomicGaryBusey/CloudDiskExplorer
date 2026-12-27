@@ -67,7 +67,7 @@ def _volume_under(window, fh, udf: bool) -> Under | None:
     if encryption:
         return Under({"bitlocker": "BitLocker volume", "luks": "LUKS volume"}.get(encryption, encryption), None, True)
     kind = detect_filesystem(fh)[0]
-    if kind and getattr(window, "cdexp_boot", None) is not None:   # it can be the volume from before a later format
+    if kind and less_sure(window) and getattr(window, "cdexp_boot", None) is not None:   # it can be the volume from before a later format
         return Under(f"{NAMES.get(kind, kind)} file system, opened by the copy of its {_copied(kind)}", kind, False)
     if kind and less_sure(window):
         return Under(f"{NAMES.get(kind, kind)} file system, with a damaged start", kind, False)

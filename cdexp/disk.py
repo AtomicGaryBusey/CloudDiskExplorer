@@ -195,7 +195,7 @@ def detect_into(vol: Volume) -> None:
     vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
     if vol.fs is None:
         return
-    by_copy = [vol.fh.cdexp_note] if less_sure(vol.fh) else []
+    by_copy = [vol.fh.cdexp_note] if less_sure(vol.fh) or getattr(vol.fh, "cdexp_boot", None) is not None else []
     without = list(getattr(vol.fs, "cdexp_not_opened", None) or ())
     if by_copy or without:
         vol.trouble = "; ".join(by_copy + [f"opened without {part}" for part in without])
@@ -203,8 +203,10 @@ def detect_into(vol: Volume) -> None:
 
 def less_sure(fh) -> bool:
     """Whether the volume was not recognised by its own start, but by a boot sector's or superblock's copy or the nodes of flash after a
-    damaged start: it can be what was there before, or what something else holds."""
-    return getattr(fh, "cdexp_boot", None) is not None or bool(getattr(fh, "cdexp_guessed", False))
+    damaged start: it can be what was there before, or what something else holds. One opened by a copy whose own superblock has
+    its signature at its place (`cdexp_own_start`) was recognised by its start."""
+    return getattr(fh, "cdexp_boot", None) is not None and not getattr(fh, "cdexp_own_start", False) \
+        or bool(getattr(fh, "cdexp_guessed", False))
 
 
 def _not_read(fh, what: str, exc: Exception) -> tuple[None, None]:
@@ -327,14 +329,13 @@ def _detect(fh, seen: Soft, tree: str | None):
         seen.note(exc)
     from .apple import AppleError, HfsFS, is_hfs
 
+    header = None               # why no volume opens by an HFS+ volume header that is there
     try:
         if is_hfs(seen):
             return "hfs", HfsFS(fh)
     except AppleError as exc:
-        other = unanswered(exc) is None and _by_other_superblock(fh, "hfs", str(exc))
-        if other:
-            return other
         _not_read(fh, "", exc)
+        header = str(exc)
     except RemoteError:
         raise
     except OSError as exc:
@@ -356,15 +357,23 @@ def _detect(fh, seen: Soft, tree: str | None):
     # UDF's anchor is at sector 256, where Btrfs, ReiserFS, UFS2 and others have no structure of their own: one left
     # from an earlier use of the disk opens as UDF does, so theirs are looked for before UDF is taken for the volume
     before = getattr(fh, "cdexp_unreadable", None)
-    kind, fs = _detect_by_signature(fh, seen)
+    refused = []                           # [(kind, why)] of one there by its superblock, whose numbers cannot be right
+    kind, fs = _detect_by_signature(fh, seen, refused)
     if kind:
+        if refused:
+            kind, fs = _by_other_superblock(fh, seen, *refused[0]) or (kind, fs)
         fh.cdexp_also_udf = udf is not None
         return kind, fs
     if udf is not None:
         fh.cdexp_unreadable = before
         return "udf", udf
     if getattr(fh, "cdexp_unreadable", None) != before:
-        return None, None                   # one by its signature that does not open
+        # one by its signature that does not open
+        return refused and _by_other_superblock(fh, seen, *refused[0]) or (None, None)
+    # Only now: a header left from before, with its copy, must not go before what is there
+    other = header is not None and _by_other_superblock(fh, seen, "hfs", header)
+    if other:
+        return other
     if udf_reason and not before:
         fh.cdexp_unreadable, fh.cdexp_udf_reason = udf_reason, True
     kind, fs = _by_boot_copy(fh, seen)
@@ -378,8 +387,9 @@ def _detect(fh, seen: Soft, tree: str | None):
     return kind, fs
 
 
-def _detect_by_signature(fh, seen: Soft):
-    """_detect's readers that go by a signature at a place of its own, the last it asks."""
+def _detect_by_signature(fh, seen: Soft, refused: list):
+    """_detect's readers that go by a signature at a place of its own, the last it asks. `refused` is given (kind, why) of a
+    UFS or QNX volume whose superblock is there and cannot be right."""
     from .refs import open_refs
 
     refs = open_refs(fh)  # a RefsFS, or the boot record's facts with why the metadata cannot be read
@@ -449,16 +459,20 @@ def _detect_by_signature(fh, seen: Soft):
         try:
             fs = UfsFS(fh)
             doubt = fs.doubt()
-            return doubt and _by_other_superblock(fh, "ufs", doubt) or ("ufs", fs)
+            if doubt:
+                refused.append(("ufs", doubt))
+            return "ufs", fs
         except (UfsError, OSError, ValueError, struct.error) as exc:
-            return unanswered(exc) is None and _by_other_superblock(fh, "ufs", words(exc)) or _not_read(fh, "UFS/FFS, recognised by its superblock but not read", exc)
+            refused.append(("ufs", words(exc)))
+            return _not_read(fh, "UFS/FFS, recognised by its superblock but not read", exc)
     from .qnxfs import QnxError, QnxFS, is_qnxfs
 
     if is_qnxfs(seen):
         try:
             return "qnx", QnxFS(fh)
         except (QnxError, OSError, ValueError, struct.error) as exc:
-            return unanswered(exc) is None and _by_other_superblock(fh, "qnx", words(exc)) or _not_read(fh, "QNX4 or QNX6, recognised by its root entry or superblock but not read", exc)
+            refused.append(("qnx", words(exc)))
+            return _not_read(fh, "QNX4 or QNX6, recognised by its root entry or superblock but not read", exc)
     known = recognize_unread(seen)
     if known:
         fh.cdexp_unreadable = known
@@ -539,9 +553,9 @@ def _by_superblock_copy(fh, seen: Soft):
     return None, None
 
 
-def _by_other_superblock(fh, kind: str, why: str):
+def _by_other_superblock(fh, seen: Soft, kind: str, why: str):
     """(kind, its reader) of an HFS+, UFS or QNX6 volume by the copy of its superblock, where the first is there and no volume
-    opens by it (`why`). None where there is no copy, or it does no better."""
+    opens by it (`why`). None where there is no copy, it does no better, or something else that is known is there."""
     from . import bootcopy
     from .qnxfs import EARLIER
 
@@ -549,7 +563,7 @@ def _by_other_superblock(fh, kind: str, why: str):
     size = fh.seek(0, io.SEEK_END) if size is None else size
     _, name, what, find, open_by = next(one for one in bootcopy.SUPERBLOCKS if one[0] == kind)
     found = find(fh, size)
-    if found is None:
+    if found is None or _holds_other(seen, name):
         return None
     try:
         fs = open_by(fh, found)
@@ -560,8 +574,9 @@ def _by_other_superblock(fh, kind: str, why: str):
             raise
         return None
     fh.cdexp_note = (f"the {what} of this {name} volume, at byte {found[2]}, holds numbers that cannot be right ({why}): opened "
-                     f"by the copy of it at byte {found[0]}" + (f", {EARLIER}" if kind == "qnx" else ""))
-    fh.cdexp_boot = found
+                     f"by the copy of it at byte {found[0]}" + (f", {EARLIER}" if kind == "qnx" else "")
+                     + ". If the volume was formatted again, the copy can be from before")
+    fh.cdexp_boot, fh.cdexp_own_start, fh.cdexp_unreadable = found, True, None
     return kind, fs
 
 

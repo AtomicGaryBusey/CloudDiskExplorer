@@ -102,14 +102,50 @@ def test_a_superblock_with_its_signature_and_wrong_numbers(name, kind, own, copy
     data[own + field:own + field + 4] = value
     fh = _Noted(io.BytesIO(bytes(data)))
     found, fs = disk.detect_filesystem(fh)
-    assert found == kind and _live(fs) == want and disk.less_sure(fh)
-    assert f"at byte {own}, holds numbers that cannot be right (" in fh.cdexp_note and why in fh.cdexp_note
+    assert found == kind and _live(fs) == want and not disk.less_sure(fh)        # its own signature is there
+    under = volume_under(io.BytesIO(bytes(data)), len(data))
+    assert under is not None and under.sure
+    assert "formatted again" in fh.cdexp_note and f"at byte {own}, holds numbers that cannot be right (" in fh.cdexp_note and why in fh.cdexp_note
     assert f"opened by the copy of it at byte {copy}" in fh.cdexp_note and not getattr(fh, "cdexp_unreadable", None)
     data[copy + field:copy + field + 4] = value                 # the copy no better: as without one
     fh = _Noted(io.BytesIO(bytes(data)))
     found, fs = disk.detect_filesystem(fh)
     assert "opened by the copy" not in str(getattr(fh, "cdexp_note", None)) and not disk.less_sure(fh)
     assert fs is not None and _live(fs) != want or why in fh.cdexp_unreadable or kind == "hfs" and fh.cdexp_unreadable
+
+
+def test_a_volume_with_a_damaged_superblock_goes_before_an_old_gpt():
+    """(The commit security review.) It took the whole disk, its own signature is there, and a GPT's copy is left at the end:
+    the volume stays listed, and what it is does not turn on whether its superblock's numbers are right."""
+    from test_gptcheck import _gpt
+
+    data = _image("ufs2.img.gz")
+    sectors = len(data) // 512 + 2048
+    raw = bytearray(bytes(data) + bytes(_gpt(sectors=sectors, parts=[(0, 100, 900, "old")])[len(data):]))
+    whole = [vol.label for vol in disk.volumes(BadDisk(bytes(raw)))]
+    raw[8192 + 120:8192 + 124] = bytes(4)
+    vols = disk.volumes(BadDisk(bytes(raw)))
+    assert [vol.label for vol in vols] == whole == ["0"]
+    assert vols[0].fs_type == "ufs" and "opened by the copy" in vols[0].trouble and "a GPT lists 1 partition" in vols[0].description
+
+
+def test_what_is_there_now_goes_before_an_old_header_and_its_copy(monkeypatch):
+    """(The commit security review.) A volume made over an HFS+ one, whose damaged header and whole copy are still there."""
+    old, new = _image("hfs-finder.img.gz"), _image("reiserfs-3.6.img.gz")
+    old[1024 + 0x28:1024 + 0x2C] = b"\xff" * 4
+    data = new.ljust(max(len(new), len(old)), b"\0")
+    data[1024:1536], data[-1024:-512] = old[1024:1536], old[-1024:-512]
+    if len(data) != len(old):                                   # the copy's own numbers place it
+        struct.pack_into(">I", data, len(data) - 1024 + 0x2C, len(data) // struct.unpack_from(">I", old, len(old) - 1024 + 0x28)[0])
+    assert bootcopy.hfs(io.BytesIO(bytes(data)), len(data)) is not None
+    fh = _Noted(io.BytesIO(bytes(data)))
+    with monkeypatch.context() as patched:                      # as if enough of the old volume were left for it to open
+        patched.setattr(bootcopy, "SUPERBLOCKS", [(*one[:4], lambda fh, found: "the old one") for one in bootcopy.SUPERBLOCKS])
+        kind, fs = disk.detect_filesystem(fh)
+    assert kind == "reiserfs" and not getattr(fh, "cdexp_note", None)
+    old[4086:4096] = b"SWAPSPACE2"                              # known, and no reader opens it: swap
+    fh = _Noted(io.BytesIO(bytes(old)))
+    assert disk.detect_filesystem(fh) == (None, None) and not getattr(fh, "cdexp_note", None)
 
 
 def test_a_source_that_does_not_answer_for_the_other_superblock_is_raised():
