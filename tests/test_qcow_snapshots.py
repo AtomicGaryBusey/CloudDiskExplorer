@@ -209,3 +209,15 @@ def test_a_signed_url_in_it_is_not_shown():
     assert "SECRET" not in cli._describe(source) and cli._describe(source).startswith("snapshot:1#https://host.example/")
     assert "SECRET" not in case.source_text(source) and case.source_text(source).startswith("snapshot:")
     assert "example" not in cli._describe(source, hide_paths=True)        # a session's disk: neither host nor path
+
+
+@pytest.mark.parametrize("kind", ["chain", "parts", "zpool"])
+def test_a_set_with_a_hash_in_a_members_name_is_known_by_every_member(tmp_path, kind):
+    """These pick nothing after a "#": cut there, the files after it were left out of what an index is kept by."""
+    first, second = tmp_path / "disk#1.vhd", tmp_path / "base.vhd"
+    first.write_bytes(b"a")
+    second.write_bytes(b"b")
+    before = cli._local_identity(f"{kind}:{first}+{second}")
+    second.write_bytes(b"longer")
+    assert cli._local_identity(f"{kind}:{first}+{second}") != before
+    assert cli._local_identity(f"md:{second}#0") != cli._local_identity(f"md:{second}#1")

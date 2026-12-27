@@ -1117,6 +1117,18 @@ def _format_of(disk) -> str | None:
     return f"{what}; {container}" if container else what
 
 
+def joined_members(source: str) -> tuple[list[str], str] | None:
+    """The members of a source that joins several with +, and what it picks from them after a "#": each kind split as
+    its opener splits it. chain:, parts: and zpool: pick nothing, so a "#" there is a member's own. None for others."""
+    kind, colon, body = source.partition(":")
+    if colon and kind in ("chain", "parts", "zpool"):
+        return body.split("+"), ""
+    if colon and kind in ("optical", "md", "ldm", "vg", "spaces"):
+        body, _, selector = body.partition("#")
+        return body.split("+"), selector
+    return None
+
+
 def _local_identity(source: str) -> str:
     """Path, size and modification time of a local image; for chain:, spaces: and optical: sources, of every
     member (a differencing disk's contents depend on its parents too), plus what follows "#"."""
@@ -1136,10 +1148,7 @@ def _local_identity(source: str) -> str:
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
         return f"parents:{folders}#{_local_identity(child)}"
-    for prefix in ("chain:", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:", "parts:"):
-        if source.startswith(prefix):
-            body, _, selector = source[len(prefix):].partition("#")
-            parts = body.split("+")
+    parts, selector = joined_members(source) or (parts, selector)
     out = []
     for part in parts:
         try:

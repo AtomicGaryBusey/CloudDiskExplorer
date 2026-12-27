@@ -400,6 +400,7 @@ def test_secrets_held_in_memory_are_scrubbed_from_any_text_until_released():
     ("{0}", 1), ("snapshot:1#{0}", 1), ("inner:{0}#0:/a.zip", 1), ("inner:snapshot:1#{0}#0:/a.zip", 1),
     ("snapshot:1#inner:{0}#/a.qcow2", 1), ("parents:{0}+{1}#{2}", 3), ("snapshot:1#parents:/dir+{0}#{1}", 2),
     ("chain:{0}+saved+{1}", 2), ("spaces:{0}+{1}#Space", 2), ("optical:{0}+{1}#2", 2), ("parts:{0}+{1}", 2),
+    ("chain:/a#b.vhd+{0}+{1}", 2), ("parts:{0}#1+{1}", 2), ("zpool:/a#b+{0}", 1),
     ("md:{0}+/a.img", 1), ("vg:{0}#VG/LV", 1), ("web01", 0), ("/a/b.img", 0), ("ebs://snap-0?region=us-east-2", 0)])
 def test_every_url_of_a_disk_opened_for_the_session_is_held(form, count):
     """Only a source that is one URL was held: a chain's, a parents: folder's or a snapshot:'s could be quoted by an

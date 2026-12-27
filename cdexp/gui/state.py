@@ -120,20 +120,22 @@ def source_urls(source: str) -> list[str]:
     if kind == "parents":
         folders, _, child = body.partition("#")
         return [url for folder in folders.split("+") for url in source_urls(folder)] + source_urls(child)
-    if kind in ("chain", "optical", "md", "zpool", "ldm", "vg", "spaces", "parts"):
-        return [url for part in body.partition("#")[0].split("+") for url in source_urls(part)]
-    return []
+    joined = cli.joined_members(source)
+    return [url for part in joined[0] for url in source_urls(part)] if joined else []
+
+
+def _source_secrets(source: str) -> list[str]:
+    """Each URL as it was given and as it is asked for (with no "#..."), and its query."""
+    return [text for url in source_urls(source) for text in (url, url.partition("#")[0], urlsplit(url).query)]
 
 
 def hold_source(source: str) -> None:
     """The URLs of a disk opened for the session, and their queries, redacted from here on (release_source)."""
-    for url in source_urls(source):
-        hold_secret(url, urlsplit(url).query)
+    hold_secret(*_source_secrets(source))
 
 
 def release_source(source: str) -> None:
-    for url in source_urls(source):
-        release_secret(url, urlsplit(url).query)
+    release_secret(*_source_secrets(source))
 
 
 class Waits:
