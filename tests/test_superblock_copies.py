@@ -106,11 +106,13 @@ def test_a_superblock_with_its_signature_and_wrong_numbers(name, kind, own, copy
     under = volume_under(io.BytesIO(bytes(data)), len(data))
     assert under is not None and under.sure
     assert "formatted again" in fh.cdexp_note and f"at byte {own}, holds numbers that cannot be right (" in fh.cdexp_note and why in fh.cdexp_note
-    assert f"opened by the copy of it at byte {copy}" in fh.cdexp_note and not getattr(fh, "cdexp_unreadable", None)
+    assert f"opened by the copy at byte {copy}" in fh.cdexp_note and not getattr(fh, "cdexp_unreadable", None)
     data[copy + field:copy + field + 4] = value                 # the copy no better: as without one
     fh = _Noted(io.BytesIO(bytes(data)))
     found, fs = disk.detect_filesystem(fh)
     assert "opened by the copy" not in str(getattr(fh, "cdexp_note", None)) and not disk.less_sure(fh)
+    if fs is not None and kind == "ufs":                        # it opens, and what is wrong with it is said all the same
+        assert "cannot be right" in fh.cdexp_note and any("no copy of it does better" in p for p in fs.problems)
     assert fs is not None and _live(fs) != want or why in fh.cdexp_unreadable or kind == "hfs" and fh.cdexp_unreadable
 
 
@@ -143,9 +145,66 @@ def test_what_is_there_now_goes_before_an_old_header_and_its_copy(monkeypatch):
         patched.setattr(bootcopy, "SUPERBLOCKS", [(*one[:4], lambda fh, found: "the old one") for one in bootcopy.SUPERBLOCKS])
         kind, fs = disk.detect_filesystem(fh)
     assert kind == "reiserfs" and not getattr(fh, "cdexp_note", None)
-    old[4086:4096] = b"SWAPSPACE2"                              # known, and no reader opens it: swap
-    fh = _Noted(io.BytesIO(bytes(old)))
-    assert disk.detect_filesystem(fh) == (None, None) and not getattr(fh, "cdexp_note", None)
+
+
+@pytest.mark.parametrize("name, field, value", [("hfs-finder.img.gz", 0x28, b"\xff" * 4), ("ufs2.img.gz", 16, bytes(4)),
+                                                ("qnx6-le.bin.gz", 48, b"\xff" * 4)])
+def test_marks_of_something_else_do_not_keep_the_copy_from_being_used(name, field, value):
+    """(The commit security review.) Ten bytes of a swap area's mark, which anyone can write, hid the volume's files."""
+    data, own = _image(name), 1024 if name.startswith("hfs") else 8192
+    want = _live(disk.detect_filesystem(io.BytesIO(bytes(data)))[1])
+    data[own + field:own + field + 4] = value
+    data[4086:4096] = b"SWAPSPACE2"
+    fh = _Noted(io.BytesIO(bytes(data)))
+    _, fs = disk.detect_filesystem(fh)
+    assert _live(fs) == want and "The marks of something else are here too" in fh.cdexp_note and disk.less_sure(fh)
+
+
+@pytest.mark.parametrize("there", [True, False])
+@pytest.mark.parametrize("place", [65536, 0, 262144])
+def test_a_false_superblock_at_another_place_does_not_hide_the_volume(place, there):
+    """(The commit security review, and what its test found.) A UFS superblock is looked for at 64 KiB first: one put there,
+    with numbers that cannot be right, hid a volume whose own, at 8 KiB, was whole (`there`) or gone."""
+    data = _image("ufs2.img.gz")
+    want = _live(disk.detect_filesystem(io.BytesIO(bytes(data)))[1])
+    false = data[8192:8192 + 1376]
+    false[16:20] = bytes(4)
+    if not there:
+        data[8192:8192 + 1376] = bytes(1376)
+    kept = data[place:place + 1376]
+    data[place:place + 1376] = false
+    fh = _Noted(io.BytesIO(bytes(data)))
+    kind, fs = disk.detect_filesystem(fh)
+    assert kind == "ufs"
+    # What is at that place is part of a file on this volume: it is read as it is now
+    changed = {path: value for path, value in _live(fs).items() if value != want[path]}
+    assert list(_live(fs)) == list(want) and len(changed) <= 1
+    assert all(bytes(false) in value[3] and value[3].replace(bytes(false), bytes(kept)) == want[path][3]
+               for path, value in changed.items())
+    if there and place != 65536:                                # its own is read before that place is
+        assert not getattr(fh, "cdexp_note", None)
+    else:
+        assert f"at byte {place}, holds numbers" in fh.cdexp_note and "one that belongs at byte 8192" in fh.cdexp_note
+        assert disk.less_sure(fh)
+
+
+@pytest.mark.parametrize("copies", [True, False])
+def test_a_udf_volume_there_too_does_not_hide_a_damaged_ufs_one(copies, monkeypatch):
+    """(The commit security review.) One whose numbers are right goes before UDF, so one opened by its copy does too."""
+    from cdexp import udf
+
+    data = _image("ufs2.img.gz")
+    want = _live(disk.detect_filesystem(io.BytesIO(bytes(data)))[1])
+    data[8192 + 120:8192 + 124] = bytes(4)
+    if not copies:
+        monkeypatch.setattr(bootcopy, "FIND_IN", 8192)
+    monkeypatch.setattr(udf, "UdfFS", lambda fh, **k: "a UDF volume")
+    fh = _Noted(io.BytesIO(bytes(data)))
+    kind, fs = disk.detect_filesystem(fh)
+    if copies:
+        assert kind == "ufs" and _live(fs) == want and fh.cdexp_also_udf
+    else:
+        assert kind == "udf" and "also here: UFS/FFS, recognised by its superblock but not read: " in fh.cdexp_note
 
 
 def test_a_source_that_does_not_answer_for_the_other_superblock_is_raised():

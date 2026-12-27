@@ -359,17 +359,25 @@ def _detect(fh, seen: Soft, tree: str | None):
     before = getattr(fh, "cdexp_unreadable", None)
     refused = []                           # [(kind, why)] of one there by its superblock, whose numbers cannot be right
     kind, fs = _detect_by_signature(fh, seen, refused)
+    if refused:                 # before UDF, as one whose numbers are right is
+        other = _by_other_superblock(fh, seen, *refused[0])
+        if other:
+            kind, fs = other
+        elif kind:
+            said = f"its superblock holds numbers that cannot be right ({refused[0][1]}), and no copy of it does better"
+            fs.problems.append(said)
+            fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), said]))
     if kind:
-        if refused:
-            kind, fs = _by_other_superblock(fh, seen, *refused[0]) or (kind, fs)
         fh.cdexp_also_udf = udf is not None
         return kind, fs
     if udf is not None:
+        there = getattr(fh, "cdexp_unreadable", None)
+        if there != before:
+            fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), f"also here: {there}"]))
         fh.cdexp_unreadable = before
         return "udf", udf
     if getattr(fh, "cdexp_unreadable", None) != before:
-        # one by its signature that does not open
-        return refused and _by_other_superblock(fh, seen, *refused[0]) or (None, None)
+        return None, None                   # one by its signature that does not open
     # Only now: a header left from before, with its copy, must not go before what is there
     other = header is not None and _by_other_superblock(fh, seen, "hfs", header)
     if other:
@@ -555,15 +563,17 @@ def _by_superblock_copy(fh, seen: Soft):
 
 def _by_other_superblock(fh, seen: Soft, kind: str, why: str):
     """(kind, its reader) of an HFS+, UFS or QNX6 volume by the copy of its superblock, where the first is there and no volume
-    opens by it (`why`). None where there is no copy, it does no better, or something else that is known is there."""
+    opens by it (`why`). None where there is no copy, or it does no better. The marks of something else do not keep it from being
+    opened, as they do not keep one whose numbers are right: anyone can write them. They are said."""
     from . import bootcopy
     from .qnxfs import EARLIER
+    from .ufs import superblock_at
 
     size = getattr(fh, "size", None)
     size = fh.seek(0, io.SEEK_END) if size is None else size
     _, name, what, find, open_by = next(one for one in bootcopy.SUPERBLOCKS if one[0] == kind)
     found = find(fh, size)
-    if found is None or _holds_other(seen, name):
+    if found is None:
         return None
     try:
         fs = open_by(fh, found)
@@ -573,10 +583,15 @@ def _by_other_superblock(fh, seen: Soft, kind: str, why: str):
         if unanswered(exc) is not None:
             raise
         return None
-    fh.cdexp_note = (f"the {what} of this {name} volume, at byte {found[2]}, holds numbers that cannot be right ({why}): opened "
-                     f"by the copy of it at byte {found[0]}" + (f", {EARLIER}" if kind == "qnx" else "")
+    # The one whose numbers were read can be at another of UFS's places than the one that this is a copy of
+    read_at = superblock_at(seen) if kind == "ufs" else found[2]
+    own, marks = read_at == found[2], _holds_other(seen, name)
+    fh.cdexp_note = (f"the {what} of this {name} volume, at byte {read_at}, holds numbers that "
+                     f"cannot be right ({why}): opened by the copy at byte {found[0]}" + (f", {EARLIER}" if kind == "qnx" else "")
+                     + ("" if own else f", of one that belongs at byte {found[2]}")
+                     + (". The marks of something else are here too" if marks else "")
                      + ". If the volume was formatted again, the copy can be from before")
-    fh.cdexp_boot, fh.cdexp_own_start, fh.cdexp_unreadable = found, True, None
+    fh.cdexp_boot, fh.cdexp_own_start, fh.cdexp_unreadable = found, own and not marks, None
     return kind, fs
 
 

@@ -20,7 +20,7 @@ from .unread import damage
 
 FIND_IN = 1 << 20                       # bytes from a UFS volume's start in which a superblock's copy is looked for
 TAIL = 64 << 10                         # and from a QNX6 volume's end
-UFS_MAGIC_AT, UFS_SB = 1372, 1376       # in the superblock (struct fs), and its size
+UFS_MAGIC_AT, UFS_SB = 1372, 1376       # in the superblock (struct fs), and its size (ufs.SB_SIZE)
 SECTOR_SIZES = (512, 1024, 2048, 4096)
 FAT32_COPY, EXFAT_COPY = 6, 12          # sectors
 
@@ -149,23 +149,23 @@ def qnx6(fh, size: int) -> tuple[int, bytes, int] | None:
 def _served(reader):
     """reader(stream) with the copy in the place of the damaged one, for as long as the volume is open."""
     def open_by(fh, found):
-        return reader(mftmirror.Patched(fh, [(found[2], found[1])]))
+        return reader(mftmirror.Patched(fh, [(found[2], found[1])]), found[2])
     return open_by
 
 
-def _hfs(view):
+def _hfs(view, _place):
     from .apple import HfsFS
 
     return HfsFS(view)
 
 
-def _ufs(view):
+def _ufs(view, place):
     from .ufs import UfsFS
 
-    return UfsFS(view)
+    return UfsFS(view, place)
 
 
-def _qnx(view):
+def _qnx(view, _place):
     from .qnxfs import QnxFS
 
     return QnxFS(view)

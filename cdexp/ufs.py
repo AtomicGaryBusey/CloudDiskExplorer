@@ -22,6 +22,7 @@ from dissect.ffs.ffs import FFS, SBLOCKSEARCH
 from dissect.util.stream import RunlistStream
 
 from . import bounded
+from .mftmirror import Patched
 from .names import entry_name
 from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage, reason, unanswered
 
@@ -41,6 +42,7 @@ _READ_ERRORS = (_DissectFfsError, NotImplementedError, ArithmeticError, OSError,
                 KeyError, zlib.error, lzma.LZMAError)
 
 
+SB_SIZE = 1376                  # of a superblock (struct fs)
 GONE = "deleted: its directory entry names no inode any more, so nothing but the name is known"
 TWICE = "another entry of this folder has the same name"
 
@@ -69,15 +71,19 @@ class Entry:
     note: str | None = None
 
 
-def is_ffs(fh: BinaryIO) -> bool:
-    """True if a UFS1 or UFS2 superblock is at one of the standard locations (dissect.ffs's own check)."""
+def superblock_at(fh: BinaryIO) -> int | None:
+    """Where the UFS1 or UFS2 superblock is that dissect.ffs reads: the first of the standard places that has one."""
     for offset in SBLOCKSEARCH:
         try:
             if FFS.read_sb(fh, offset) is not None:
-                return True
+                return offset
         except (OSError, ValueError, struct.error, EOFError):
             continue
-    return False
+    return None
+
+
+def is_ffs(fh: BinaryIO) -> bool:
+    return superblock_at(fh) is not None
 
 
 def _time(node, name: str) -> int | None:
@@ -98,14 +104,17 @@ def _odd_inode(node) -> str:
 class UfsFS:
     tells_no_answer = True      # `unreadable` has an unread.NoAnswer for what the source did not answer for
 
-    def __init__(self, fh: BinaryIO):
+    def __init__(self, fh: BinaryIO, place: int | None = None):
+        """`place`: where the superblock to read is, and one at another standard place is not looked at."""
         self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
         self._blocks, self._paths = bounded.Blocks(), bounded.Paths()
         self._longest: dict[int, int] = {}      # folder blocks: how much of each was read, in whole DIRBLKs
         try:
             fh.seek(0)
-            self.fs = FFS(fh)
+            others = [(at, bytes(SB_SIZE)) for at in SBLOCKSEARCH if place is not None and at != place]
+            self.fs = FFS(Patched(fh, others) if others else fh)       # it reads the superblock now, and no more
+            self.fs.fh = fh
             try:   # the inodes in use and the directories' blocks in parallel batches, before the walk (planners.py)
                 from .planners import ufs_metadata
 
