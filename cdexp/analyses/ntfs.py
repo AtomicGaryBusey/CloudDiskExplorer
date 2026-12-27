@@ -8,6 +8,7 @@ from .. import bounded
 from .. import cli
 from .. import private
 from ..account import MAX_NAMED, NO_ANSWER
+from .. import unread
 from ..unread import answered, needed, unanswered
 from ..winpath import io_path
 from collections import Counter
@@ -85,6 +86,19 @@ def run_journal(session, opts, log) -> Result:
     except Exception as exc:
         if unanswered(exc) is not None:
             raise
+        # "There is none" only where the folder was read and does not list it, and no file record in use says that it is
+        # the journal: a damaged record or folder got that sentence too (the cdexp MCP server's list, 2026-12-26)
+        if not (type(exc) is LookupError if refs else
+                isinstance(exc, FileNotFoundError) and str(exc).startswith("File not found")):
+            raise SystemExit(f"whether this volume has a change journal is not known: it could not be looked up "
+                             f"({unread.failed_because(exc)}); `journal` on an older snapshot or shadow copy may find it")
+        held = None if refs else session.index.db.execute(
+            "SELECT ref FROM entries WHERE name = '$UsnJrnl' COLLATE NOCASE AND kind = 'file' AND deleted = 0 AND "
+            "streams LIKE '%\"$J\"%' ORDER BY ref LIMIT 1").fetchone()
+        if held is not None:
+            raise SystemExit(f"this volume's change journal could not be looked up: the folder $Extend does not list it, but "
+                             f"file record {held[0]} is in use and is a change journal's. The folder's list is damaged or "
+                             f"was changed")
         raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
                          "system volumes, not always for data volumes) or it was deleted (fsutil usn "
                          "deletejournal); `journal` on an older snapshot or shadow copy may still find one")

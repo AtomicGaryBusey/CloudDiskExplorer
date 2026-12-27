@@ -1063,3 +1063,27 @@ def test_a_posix_delete_says_where_the_file_was_and_a_record_where_its_file_is(m
     assert lives["42-1"]["deleted_as"].startswith("recycled: deleted from inside a Recycle Bin, at /$Recycle.Bin/")
     emptied = lives["46-1"]
     assert "then deleted from it at" in emptied["deleted_as"] and emptied["names_outside_bin"] is None
+
+
+MFT = 65536 + 68176 * 4096          # where history.vhd's $MFT starts; its records are of 1,024 bytes
+
+
+@pytest.mark.parametrize("record,at,put,said", [
+    (36, 0, b"XXXX", "is not known: it could not be looked up (Invalid MFT record"),       # $UsnJrnl's own record
+    (11, 510, b"\x99\x99", "is not known: it could not be looked up (Fixup"),              # $Extend's
+    (11, 0x38, b"\xff" * 8, "is not known: it could not be looked up (No such"),           # $Extend's list is gone
+    (11, None, b"q", "does not list it, but file record 36 is in use and is a change journal's"),
+])
+def test_a_journal_that_cannot_be_looked_up_is_not_said_to_be_none(image, env, record, at, put, said):
+    """(The cdexp MCP server's list, 2026-12-26, found by reading the code.) Any error of the lookup was taken for "this
+    volume has no change journal", though the journal lay there whole."""
+    raw = bytearray(image.read_bytes())
+    start = MFT + record * 1024
+    if at is None:
+        at = raw[start:start + 1024].index("$UsnJrnl".encode("utf-16-le"))
+    raw[start + at:start + at + len(put)] = put
+    path = env / "damaged.vhd"
+    path.write_bytes(raw)
+    with pytest.raises(SystemExit) as failed:
+        cli.main(["journal", str(path)])
+    assert said in str(failed.value) and "has no change journal" not in str(failed.value)
