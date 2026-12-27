@@ -6,8 +6,9 @@ what a scratched disc looks like, and what somebody who wants a disc not to be r
 the damaged record is passed over: the next one that can be nothing else is looked for in the same sector, and each such place
 is said (`problems`), with the folder it is in (`unreadable`). optical.OpticalFS turns to it only where pycdlib fails.
 
-A number is on the disc twice, in each byte order. Where the two differ, the one that leads to a folder that names itself, or
-that lies on the disc, is taken, the little-endian one first (as Linux and Windows read it), and that is said.
+A number is on the disc twice, in each byte order. Where the two places of a file or folder differ, the one that leads to a
+folder that names itself, or that lies on the disc, is taken, the little-endian one first (as Linux and Windows read it); of
+two sizes of a file, always the little-endian one. Both numbers are said.
 """
 
 from __future__ import annotations
@@ -140,7 +141,8 @@ class IsoWalk:
             self.problems.append(f"{path}: its record gives two {what}, {pair[0]} and {pair[1]}: {taken} was taken, so what is "
                                  f"read as the file may not be it")
             return taken
-        size = one(record.size, "sizes", lambda n: min(record.extent) * self.block + n <= self.end)
+        # Of two sizes always the one Linux, Windows and pycdlib take: a crafted 0 beside one too large hides no contents
+        size = one(record.size, "sizes", lambda n: True)
         return one(record.extent, "places (blocks)", lambda n: n * self.block + size <= self.end) * self.block, size
 
     def _path_table(self) -> list[tuple[int, int, bytes]]:

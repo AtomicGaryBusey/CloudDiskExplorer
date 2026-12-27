@@ -351,6 +351,22 @@ def test_two_files_of_one_name_are_two_files_and_two_at_one_place_have_their_own
     assert fs.walk is None and (found["/HELLO.TXT"].size, found["/RANDOM.BIN"].size) == (14, 5)
 
 
+def test_a_size_of_0_in_the_other_byte_order_hides_no_contents():
+    """(The commit security review.) The size Linux and Windows take runs past the image, and the other is 0: the file was
+    listed as empty."""
+    disc = _disc()
+    hello = _record(disc, b"HELLO.TXT;1")
+    for damaged, other in ((False, 0), (False, 3), (True, 0), (True, 3)):
+        disc = _disc()
+        disc[hello + 10:hello + 18] = struct.pack("<I", len(disc) * 2) + struct.pack(">I", other)
+        if damaged:
+            disc[_record(disc, b"RANDOM.BIN;1") + 6] ^= 0x40        # and pycdlib refuses the disc
+        fs, found = _open(disc, "iso9660")
+        assert (fs.walk is None) != damaged and found["/HELLO.TXT"].size > 14
+        assert fs.open(found["/HELLO.TXT"]).read(14) == b"hello optical\n"
+        assert not damaged or any(p.startswith("/HELLO.TXT: its record gives two sizes") for p in fs.problems)
+
+
 def test_folders_that_come_to_more_than_a_disc_has_are_read_in_part_and_said(monkeypatch):
     disc = _made({20: [(b"A", 21, 2048), (b"B", 22, 2048)], 21: [(b"IN", 23, 2048)], 22: [(b"IN", 24, 2048)], 23: [], 24: []})
     monkeypatch.setattr(isowalk, "MAX_READ", 3 * 2048)

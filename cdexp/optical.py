@@ -393,7 +393,8 @@ class OpticalFS:
                                  f"changed after it was written")
             self.problems += walk.problems
             # pycdlib joins files of one name into one, and gives two that start at one place the first one's size: such an
-            # entry of its list is in `found` as it is on the disc. One that leads anywhere else is kept
+            # entry of its list is in `found` as it is on the disc (of the same size: both take the little-endian one). One
+            # that leads anywhere else is kept
             starts = collections.defaultdict(set, {path: set(at) for path, at in walk.promoted.items()})
             for e in found:
                 starts[e.path].update(at for at, _ in e.runs)
