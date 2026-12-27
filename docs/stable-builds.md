@@ -167,6 +167,11 @@ has every change; what matters most:
   not has no copy looked for*.
 - **Can affect results:** a false UFS superblock at 64 KiB, which is looked at first, can hide a volume whose own superblock, at 8 KiB, is whole: it is then listed as empty*.
 - **Can affect results:** on an F2FS volume, a damaged address can have a folder listed with another folder's names, with no word*.
+- **Can affect results:** on a ReiserFS volume with a damaged tree, files that no folder names any more are not listed, and nothing counts them. A
+  file whose contents the tree has lost has its right size and reads as zeros, with no word. One unreadable sector in the tree stops the volume from
+  being opened*.
+- **Can affect results:** on a QNX6 volume, a file whose long name is damaged, or whose entry names an inode past the table, is left out of its folder.
+  The volume's notes say so, but do not name the file. On QNX4, a link to a place that holds no inode is left out with no word*.
 - Windows: a case folder on a drive or share that gives no locks makes each command that writes to the record wait 60 seconds before its error*.
 - The index of an NTFS volume with a damaged `$Extend` folder says that the change journal was not read, though `journal` reads it*.
 - `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
