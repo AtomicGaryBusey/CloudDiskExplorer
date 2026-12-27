@@ -55,6 +55,24 @@ def _replacement(record, left: dict, pairs: dict, show) -> None:
                              f"{show(tuple(record.ref))}, {when - before[1]} s after this was {before[2]}")
 
 
+MAX_NAMESAKES = 100         # files looked at that have the change journal's name, where $Extend does not list it
+
+
+def _in_extend(fs, ref: int) -> bool:
+    """Whether a file record says that its folder is $Extend, which is record 11 on every NTFS volume that has it."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+    from dissect.ntfs.util import segment_reference
+
+    with needed():
+        try:
+            return any(segment_reference(name.attribute.attr.ParentDirectory) == 11
+                       for name in fs.mft.get(ref).attributes[ATTRIBUTE_TYPE_CODE.FILE_NAME])
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                raise
+            return False
+
+
 def run_journal(session, opts, log) -> Result:
     from .. import files, journal, journalbin, recyclebin
 
@@ -92,16 +110,25 @@ def run_journal(session, opts, log) -> Result:
                 isinstance(exc, FileNotFoundError) and str(exc).startswith("File not found")):
             raise SystemExit(f"whether this volume has a change journal is not known: it could not be looked up "
                              f"({unread.failed_because(exc)}); `journal` on an older snapshot or shadow copy may find it")
-        held = None if refs else session.index.db.execute(
-            "SELECT ref FROM entries WHERE name = '$UsnJrnl' COLLATE NOCASE AND kind = 'file' AND deleted = 0 AND "
-            "streams LIKE '%\"$J\"%' ORDER BY ref LIMIT 1").fetchone()
-        if held is not None:
-            raise SystemExit(f"this volume's change journal could not be looked up: the folder $Extend does not list it, but "
-                             f"file record {held[0]} is in use and is a change journal's. The folder's list is damaged or "
-                             f"was changed")
+        # Anyone can give a file this name and this stream: the journal's own record names $Extend as its folder
+        others = ""
+        named = [] if refs else session.index.db.execute(
+                "SELECT ref, path FROM entries WHERE name = '$UsnJrnl' COLLATE NOCASE AND kind = 'file' AND deleted = 0 "
+                "AND streams LIKE '%\"$J\"%' ORDER BY ref LIMIT ?", (MAX_NAMESAKES + 1,)).fetchall()
+        for ref, path in named[:MAX_NAMESAKES]:
+            if _in_extend(session.volume.fs, ref):
+                raise SystemExit(f"this volume's change journal could not be looked up: the folder $Extend does not list it, "
+                                 f"but file record {ref} is in use and is a change journal's. The folder's list is damaged "
+                                 f"or was changed")
+            others = others or (f". A file elsewhere has the journal's name and a stream of its name, and is not it: "
+                                f"{cli._printable(path)}")
+        if len(named) > MAX_NAMESAKES:
+            raise SystemExit(f"whether this volume has a change journal is not known: the folder $Extend does not list one, but "
+                             f"more than {MAX_NAMESAKES} files have its name and a stream of its name, and the rest were not "
+                             f"looked at{others}")
         raise SystemExit("this volume has no change journal: it was never turned on (Windows turns it on for "
                          "system volumes, not always for data volumes) or it was deleted (fsutil usn "
-                         "deletejournal); `journal` on an older snapshot or shadow copy may still find one")
+                         "deletejournal); `journal` on an older snapshot or shadow copy may still find one" + others)
     from ..index import ref_paths
 
     # ReFS, exact refs: a folder whose ID is past 2^63 was a float key here, so its records lost their paths (an MFT

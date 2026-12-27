@@ -1087,3 +1087,23 @@ def test_a_journal_that_cannot_be_looked_up_is_not_said_to_be_none(image, env, r
     with pytest.raises(SystemExit) as failed:
         cli.main(["journal", str(path)])
     assert said in str(failed.value) and "has no change journal" not in str(failed.value)
+
+
+def test_a_file_elsewhere_with_the_journals_name_is_not_the_journal(image, env, monkeypatch):
+    """(The commit security review.) Anyone can call a file $UsnJrnl and give it a stream $J."""
+    raw = bytearray(image.read_bytes())
+    listed, own = MFT + 11 * 1024, MFT + 36 * 1024
+    raw[listed + raw[listed:listed + 1024].index("$UsnJrnl".encode("utf-16-le"))] = ord("q")
+    name = raw[own:own + 1024].index("$UsnJrnl".encode("utf-16-le"))
+    assert struct.unpack_from("<Q", raw, own + name - 66)[0] & 0xFFFFFFFFFFFF == 11
+    struct.pack_into("<Q", raw, own + name - 66, 5 | 5 << 48)       # its folder is now the volume's root
+    path = env / "decoy.vhd"
+    path.write_bytes(raw)
+    with pytest.raises(SystemExit) as failed:
+        cli.main(["journal", str(path)])
+    assert str(failed.value).startswith("this volume has no change journal: ")
+    assert str(failed.value).endswith("and is not it: /$UsnJrnl")
+    monkeypatch.setattr("cdexp.analyses.ntfs.MAX_NAMESAKES", 0)     # more of them than are looked at: that is no "none"
+    with pytest.raises(SystemExit) as failed:
+        cli.main(["journal", str(path)])
+    assert "is not known" in str(failed.value) and "has no change journal" not in str(failed.value)
