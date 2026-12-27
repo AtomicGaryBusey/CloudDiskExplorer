@@ -9,9 +9,9 @@ On disk (big-endian throughout; the public descriptions of the format, checked a
 2003 R2 and 2008 R2 made, from libldm's test data):
 
 - **PRIVHEAD**, the disk's private header: on an MBR disk (partition type 0x42) at sector 6; on a GPT disk in the
-  last sector of the "LDM metadata partition". It names the disk (a GUID), its disk group, where the disk's data
+  last sector of the "LDM metadata partition", with copies in the database's sectors 1856 and 2047. It names the disk (a GUID), its disk group, where the disk's data
   area (the "logical disk") starts, and where the database (the "config") is.
-- **TOCBLOCK**, a table of contents in the database's sectors 1 or 2: where the config region is within it.
+- **TOCBLOCK**, a table of contents in the database's sectors 1 or 2, and 2045 or 2046: where the config region is within it.
 - **VMDB**, the config region's header: the size of each record slot (VBLK) and where the first one is.
 - **VBLKs**, the records, each in one or more slots of a group: a disk group (0x35, 0x45), disks (0x34, 0x44),
   volumes (0x51), components (0x32), partitions (0x33). A volume has one component, or two for a mirror; a
@@ -72,6 +72,7 @@ class PrivHead:
     config_size: int
     version: tuple[int, int]
     at: int                     # the sector the header was read from
+    note: str = ""              # said of it: another copy was read, or its checksum does not hold
 
 
 @dataclass
@@ -186,24 +187,45 @@ def _size(fh) -> int:
     return fh.seek(0, io.SEEK_END)
 
 
+def sound(raw: bytes) -> bool:
+    """Whether a PRIVHEAD's or TOCBLOCK's checksum holds: the sum of its bytes, those of the checksum itself left out
+    (so on every copy of both on the 19 disks of the test data, Windows Server 2003 R2's and 2008 R2's)."""
+    return struct.unpack_from(">I", raw, 8)[0] == sum(raw) - sum(raw[8:12])
+
+
+def _metadata_partition(fh, end: int) -> tuple[int, int] | None:
+    """(first, last sector) of a GPT disk's LDM metadata partition, by the table at the disk's start or its copy at the end."""
+    for at in (1, end - 1):
+        try:
+            header = _read(fh, at * SECTOR, SECTOR)
+            if header[:8] != b"EFI PART":
+                continue
+            lba, count, entry_size = struct.unpack_from("<QII", header, 72)
+            if not (128 <= entry_size <= 4096 and 0 < count <= 1024):
+                continue
+            table = _read(fh, lba * SECTOR, min(count * entry_size, 1 << 20))
+        except (LdmError, OSError, ValueError):
+            continue
+        for entry in range(0, len(table) - entry_size + 1, entry_size):
+            if uuid.UUID(bytes_le=table[entry:entry + 16]) == LDM_METADATA_GUID:
+                return struct.unpack_from("<QQ", table, entry + 32)
+    return None
+
+
 def find_privhead(fh) -> PrivHead | None:
     """The disk's PRIVHEAD: at sector 6 of an MBR dynamic disk, or in the last sector of a GPT disk's LDM metadata
-    partition. None when the disk has neither."""
+    partition; else a copy of it in the database (its sectors 1856 and 2047: on an MBR disk the database is the disk's
+    last 2,048 sectors). The first whose checksum holds; where none does, the first there is, which is said (`note`).
+    None when the disk has none."""
     from .unread import soft
 
     fh = soft(fh)                       # a place that cannot be read is no answer about the other
-    candidates = [MBR_PRIVHEAD_SECTOR]
-    try:
-        header = _read(fh, SECTOR, SECTOR)
-        if header[:8] == b"EFI PART":
-            lba, count, entry_size = struct.unpack_from("<QII", header, 72)
-            if 128 <= entry_size <= 4096 and 0 < count <= 1024:
-                table = _read(fh, lba * SECTOR, min(count * entry_size, 1 << 20))
-                for at in range(0, len(table) - entry_size + 1, entry_size):
-                    if uuid.UUID(bytes_le=table[at:at + 16]) == LDM_METADATA_GUID:
-                        candidates.insert(0, struct.unpack_from("<Q", table, at + 40)[0])
-    except (LdmError, OSError, ValueError, struct.error):
-        pass
+    end = _size(fh) // SECTOR
+    metadata = _metadata_partition(fh, end)
+    candidates = [MBR_PRIVHEAD_SECTOR, end - 1, end - 192]
+    if metadata is not None:
+        candidates = [metadata[1], metadata[1] - 191, metadata[0] + 1856, *candidates]
+    damaged = None
     for sector in candidates:
         try:
             raw = _read(fh, sector * SECTOR, SECTOR)
@@ -213,9 +235,15 @@ def find_privhead(fh) -> PrivHead | None:
             continue
         major, minor = struct.unpack_from(">HH", raw, 0x0C)
         logical_start, logical_size, config_start, config_size = struct.unpack_from(">QQQQ", raw, 0x11B)
-        return PrivHead(_text(raw[0x30:0x70]).lower(), _text(raw[0xB0:0xF0]).lower(), _text(raw[0xF0:0x110]),
+        head = PrivHead(_text(raw[0x30:0x70]).lower(), _text(raw[0xB0:0xF0]).lower(), _text(raw[0xF0:0x110]),
                         logical_start, logical_size, config_start, config_size, (major, minor), sector)
-    return None
+        if sound(raw):
+            if sector != candidates[0]:
+                head.note = f"its private header in sector {candidates[0]} is damaged: the copy in sector {sector} was read"
+            return head
+        head.note = f"the checksum of its private header in sector {sector} does not hold, and there is no sound copy"
+        damaged = damaged or head
+    return damaged
 
 
 class _Cursor:
@@ -249,16 +277,22 @@ class _Cursor:
 
 def read_database(fh, head: PrivHead) -> Database:
     """The disk group's records, from the copy of the database on this disk."""
+    from .unread import soft
+
     if not 0 < head.config_size <= MAX_CONFIG_SECTORS:
         raise LdmError(f"a database of {head.config_size} sectors")
     base = head.config_start * SECTOR
-    toc = None
+    toc, seen = None, soft(fh)
     for sector in (1, 2, head.config_size - 3, head.config_size - 2):      # the TOCBLOCK and its copies
         if 0 < sector < head.config_size:
-            raw = _read(fh, base + sector * SECTOR, SECTOR)
-            if raw[:8] == b"TOCBLOCK" and raw[0x24:0x2A] == b"config":
+            try:
+                raw = _read(seen, base + sector * SECTOR, SECTOR)
+            except OSError:
+                continue
+            if raw[:8] == b"TOCBLOCK" and raw[0x24:0x2A] == b"config" and (toc is None or sound(raw)):
                 toc = raw
-                break
+                if sound(raw):
+                    break
     if toc is None:
         raise LdmError("no TOCBLOCK in the database")
     config_at, config_sectors = struct.unpack_from(">QQ", toc, 0x2E)
@@ -706,7 +740,17 @@ def _open_volume(spec: str, resolve, open_disk, cache_dir, kept: list) -> LdmDis
     groups = {m.head.group_guid for m in members}
     if len(groups) > 1:
         raise LdmError("the disks belong to different disk groups: name the disks of one group")
-    db = read_database(members[0].fh, members[0].head)
+    db, failed = None, []
+    for member in members:              # each disk of the group has the whole database
+        try:
+            db = read_database(member.fh, member.head)
+            if db.volumes:
+                break
+            failed.append("no volume in it")
+        except LdmError as exc:
+            failed.append(str(exc))
+    if db is None:
+        raise LdmError(failed[0] if len(members) == 1 else f"no disk's copy of the database can be read: {failed[0]}")
     given = {m.head.disk_guid for m in members}
     names = {guid: name for name, guid in db.disks.values()}
     unknown = [m.head.disk_guid for m in members if m.head.disk_guid not in names]
@@ -770,7 +814,8 @@ def describe_member(fh) -> str | None:
                             for v in sorted(db.volumes.values(), key=lambda v: v.name)[:20])
     except (LdmError, OSError, ValueError, struct.error) as exc:
         return f"Windows dynamic disk (its LDM database was not read: {exc})"
-    return (f"Windows dynamic disk {me} of disk group {db.group_name!r}: {volumes}; open one with "
+    note = f" ({head.note})" if head.note else ""
+    return (f"Windows dynamic disk {me} of disk group {db.group_name!r}{note}: {volumes}; open one with "
             f"`ldm:DISK[+DISK...][#VOLUME]`")
 
 

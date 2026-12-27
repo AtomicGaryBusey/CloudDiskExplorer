@@ -66,7 +66,7 @@ def _size(fh) -> int:
     return fh.tell()
 
 
-def looks_like_zfs(fh) -> bool:
+def looks_like_zfs(fh, places: slice = slice(0, 2)) -> bool:
     """Whether label 0 or 1 ends its configuration with ZFS's embedded-checksum magic: one 8-byte read each, so a
     volume that is not ZFS costs next to nothing. A pool is then read in full, checksums and all."""
     fh = soft(fh)
@@ -74,7 +74,7 @@ def looks_like_zfs(fh) -> bool:
         size = _size(fh)
         if size < 4 * label.LABEL_SIZE:
             return False
-        for at in (0, label.LABEL_SIZE):
+        for at in label.places(size)[places]:
             fh.seek(at + label.NVLIST_AT + label.NVLIST_SIZE - label.ECK_SIZE)
             raw = fh.read(8)
             if len(raw) == 8 and label.ECK_MAGIC in (int.from_bytes(raw, "little"), int.from_bytes(raw, "big")):
@@ -82,6 +82,17 @@ def looks_like_zfs(fh) -> bool:
     except (OSError, ValueError):
         return False
     return False
+
+
+def left_at_the_end(fh) -> bool:
+    """Whether only labels 2 and 3, at the volume's end, are left of a pool whose start was damaged or written over. A file
+    system made there since leaves them too: where its mark is known at the start, it is not a pool."""
+    from ..partsaid import known_at
+
+    if not looks_like_zfs(fh, slice(2, 4)):
+        return False
+    fh = soft(fh)
+    return known_at(fh, 0, _size(fh)) is None
 
 
 def _members(fh) -> list:
@@ -106,7 +117,7 @@ def open_pool(spec: str, resolve, open_disk, cache_dir=None):
         for name in [n for n in spec[len("zpool:"):].split("+") if n]:
             disk = open_disk(resolve(name), cache_dir=cache_dir)
             kept.append(disk)
-            found = [v.fh for v in volumes(disk, detect=False) if looks_like_zfs(v.fh)]
+            found = [v.fh for v in volumes(disk, detect=False) if looks_like_zfs(v.fh) or left_at_the_end(v.fh)]
             if not found:
                 raise ZfsError(f"{name}: no ZFS label on it")
             members.extend(found)
@@ -318,7 +329,7 @@ class Pool:
 def pool_volumes(fh) -> tuple[str, list] | None:
     """(the pool's description, [(dataset object, name, its description)]) for a vdev holding a pool; else None. A
     pool that cannot be listed gives its description and the reason, with no datasets."""
-    if not looks_like_zfs(fh):
+    if not looks_like_zfs(fh) and not left_at_the_end(fh):
         return None
     try:
         pool = Pool(fh)

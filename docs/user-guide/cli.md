@@ -343,7 +343,7 @@ one.
 | `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
 | `LABEL:md` | The Linux MD RAID1 array partition `LABEL` is a member of, read from that member alone. The description says when this member was last written: one that dropped out of the mirror holds old data, and only the others tell. |
 | `LABEL:md:N`, `LABEL:md:lvm:VG/LV` | A partition or an LVM volume inside that array. |
-| `LABEL:ldmN` | A Windows dynamic volume readable from the dynamic disk alone (simple; spanned or striped wholly on it; one side of a mirror). `N` is its place among the disk group's volumes by name; the description gives its name. The dynamic disk's own partition (`LABEL`, MBR type 0x42 or GPT's LDM data partition) is still probed: a file system found where it begins is listed, flagged as possibly only the first part of a spanned, striped or RAID-5 volume. Volumes that need other disks are named in `info`: open them with `ldm:DISK1+DISK2[#VOLUME]`; for a mirror with both disks given, `#VOLUME:N` reads side N (by default the first, and the description says which side was read). |
+| `LABEL:ldmN` | A Windows dynamic volume readable from the dynamic disk alone (simple; spanned or striped wholly on it; one side of a mirror). `N` is its place among the disk group's volumes by name; the description gives its name. The dynamic disk's own partition (`LABEL`, MBR type 0x42 or GPT's LDM data partition) is still probed: a file system found where it begins is listed, flagged as possibly only the first part of a spanned, striped or RAID-5 volume. Volumes that need other disks are named in `info`: open them with `ldm:DISK1+DISK2[#VOLUME]`; for a mirror with both disks given, `#VOLUME:N` reads side N (by default the first, and the description says which side was read). Where the disk's private header is damaged, or its first sectors are wiped, the copies at its end are used, which is said |
 | `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
 | `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
 | `auto` | The default. See below. |
@@ -547,6 +547,7 @@ volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (inc
 Encryption on Linux). Cloud Disk Explorer records the detected kind of each volume it probes in `volumes.json` in
 the disk's cache directory (remote disks only), so `auto` does not probe every partition on every
 command.
+A pool whose start was damaged or wiped is read by the two labels at the end of its volume, unless a file system is there now.
 
 Azure Disk Encryption on a Linux **OS disk** uses LUKS with a *detached header*: the encrypted root
 partition has no LUKS header of its own. ADE adds a small (256 MiB) ext2 boot partition that holds

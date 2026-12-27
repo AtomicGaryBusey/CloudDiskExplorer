@@ -418,7 +418,8 @@ text) had these already. Left:
 - [x] Btrfs: check the checksums of the files' contents (the checksum tree), and read their second copy where there is one. (Done 2026-12-25.)
 - [ ] Btrfs: `check-volume` that checks every tree block and every sector of the files, as `btrfs scrub` does; a faster XXH64; and a sector
   the acquisition could not read, where the second copy is sound, is still said to be "never read" (cdexp/neverread.py).
-- [ ] ZFS's last two labels, LDM's second copy of its database, and raw CD sectors, where the first is damaged.
+- [ ] Raw CD sectors where the first is damaged. (Done 2026-12-26: a ZFS pool by its last two labels, and a dynamic disk by the copies of its
+  private header and table of contents; its database itself is once on each disk of the group.)
 - [ ] Windows: make the git time limit hold with Git for Windows' `cmd\git.exe`, which starts a second git.
 - [x] (done 2026-12-24) Damaged FAT: `cat`, export, the API, `stat`, `hashset`, a bookmark's hash and the GUI's viewer say when a
   file was read through the second FAT; `stat` and the GUI's details say it of a folder too.

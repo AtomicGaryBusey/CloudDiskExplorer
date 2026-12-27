@@ -79,7 +79,7 @@ def test_a_damaged_label_is_said_and_the_others_read(pool):
     assert labels.problems == ["label 0: its configuration's checksum does not hold"]
     wiped = bytearray(data)
     _, size = _vdev(wiped)
-    for at in label._label_places(size):
+    for at in label.places(size):
         wiped[PART_AT + at:PART_AT + at + label.LABEL_SIZE] = bytes(label.LABEL_SIZE)
     with pytest.raises(label.LabelError, match="no label's configuration verifies"):
         label.read(*_vdev(wiped))
@@ -644,8 +644,8 @@ def test_each_dataset_and_snapshot_is_a_volume_that_reads_back(tank_files):
             assert vol.fs.problems == []
 
 
-def test_a_volume_that_is_not_zfs_costs_two_small_reads():
-    """looks_like_zfs reads 8 bytes at each of two places; zeros, random bytes and a short volume are not ZFS."""
+def test_a_volume_that_is_not_zfs_costs_a_few_small_reads():
+    """looks_like_zfs reads 8 bytes at each of two places, and pool_volumes at two more; zeros, random bytes and a short volume are not ZFS."""
     import io
 
     from cdexp.zfs import volume
@@ -659,7 +659,26 @@ def test_a_volume_that_is_not_zfs_costs_two_small_reads():
     for data in (bytes(2 << 20), random.Random(5).randbytes(2 << 20), bytes(100)):
         Counting.reads = 0
         assert volume.looks_like_zfs(Counting(data)) is False and Counting.reads <= 2
-        assert volume.pool_volumes(Counting(data)) is None
+        Counting.reads = 0
+        assert volume.pool_volumes(Counting(data)) is None and Counting.reads <= 4
+
+
+def test_a_pool_whose_start_was_wiped_is_read_by_its_last_labels(tmp_path):
+    """Labels 2 and 3, at the volume's end, are enough; a file system made there since is what the volume is."""
+    from cdexp.disk import LocalDisk, volumes
+
+    data = bytearray(lzma.decompress((FIXTURES / "tank1.img.xz").read_bytes()))
+    at, path = _gpt_first(data)[0], tmp_path / "wiped.img"
+    path.write_bytes(data)
+    before = {v.label: v.description for v in volumes(LocalDisk(str(path))) if ":zfs" in v.label}
+    data[at:at + 2 * 256 * 1024] = bytes(2 * 256 * 1024)
+    path.write_bytes(data)
+    after = volumes(LocalDisk(str(path)))
+    assert before and {v.label: v.description for v in after if ":zfs" in v.label} == before
+    assert any("ZFS pool 'tank1'" in v.description and "2 problems reading it" in v.description for v in after)
+    data[at + 1080:at + 1082] = b"\x53\xef"                               # ext's mark
+    path.write_bytes(data)
+    assert not any("ZFS" in v.description for v in volumes(LocalDisk(str(path))))
 
 
 def test_a_pool_of_several_disks_is_listed_and_said_not_read(monkeypatch):

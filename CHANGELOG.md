@@ -31,6 +31,9 @@
 - **Security, can affect results:** one damaged or changed byte in an ISO 9660 image could keep its files from being listed: the whole disc was
   refused, or, worse, some of its files were missing and nothing said so. cdexp now also reads the folders itself. It passes over only what is
   damaged, finds folders that only the disc's path table still names, and says what it found and what is lost.
+- **Added:** where the start of a disk is damaged or wiped, a Windows dynamic disk is read by the copies of its private header at its end, also
+  with no partition table left, and a ZFS pool by its last two labels. With `ldm:`, the group's database is taken from the first given disk
+  whose copy can be read. What was read instead is said. A file system made there since is still what the volume is.
 - **Fixed, can affect results:** an ISO image made by macOS's `hdiutil` without UDF opened on a tree that has only the ISO 9660 names: accents were
   lost and letters were in upper case ("RSUM FINAL.DOCX" for "résumé final.docx"), so a search by name could miss a file. Volume `0` is now
   the Joliet tree there, and the other tree is `0:rockridge`. Volume `0:joliet` no longer exists on such an image: use `0`.

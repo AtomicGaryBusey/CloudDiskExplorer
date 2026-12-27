@@ -2777,7 +2777,7 @@ def cmd_info(args):
                 kind = mdraid.describe_member(vol.fh)
             elif swap := describe_swap(vol.fh):
                 kind = swap
-            elif any(mark in vol.description.lower() for mark in ("type=0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")):
+            elif getattr(vol, "ldm_container", False) or any(mark in vol.description.lower() for mark in ("type=0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")):
                 from . import ldm
 
                 try:

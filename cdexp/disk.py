@@ -1116,11 +1116,12 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
             result.append(vol)
         if not raw_trees:
             what = f"whole disk (partition table not readable: {problem})" if problem else "whole disk"
-            result.append(Volume("0", 0, usable, what, SubFile(disk, 0, usable)))
+            result.append(whole := Volume("0", 0, usable, what, SubFile(disk, 0, usable)))
             # A bare APFS container (a dd of a Mac's container disk, Apple's cryptex images): its volumes
             result.extend(_apfs_volumes(result[-1]))
             result.extend(_zfs_volumes(result[-1]))
             result.extend(_md_volumes(result[-1], SubFile(disk, 0, usable)))
+            result.extend(_ldm_volumes(whole, None, SubFile(disk, 0, disk.size)))
             if table:
                 # Sector 0 holds no partition table, but a whole GPT is on the disk: its first sectors were wiped or
                 # damaged, or the disk was partitioned once and is used whole now.
@@ -1271,16 +1272,27 @@ LDM_PARTITION_TYPES = ("0x42", "af9b60a0-1431-4f62-bc68-3311714a69ad")    # MBR'
 
 
 @answered()
-def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
+def _ldm_volumes(part: "Volume", type_text: str | None, whole) -> list:
     """The volumes of a dynamic disk (an MBR partition of type 0x42, or GPT's LDM data partition) that can be read
     from this disk alone, each its own volume ("LABEL:ldmN", N its place among the group's volumes by name), read
     through a handle of the whole disk (`whole`: the database is at the disk's own offsets). The partition itself is
     still probed for a file system (nothing is hidden on a type byte or a header an image can write), and one found
     there is flagged: it may be only the first part of a spanned, striped or RAID-5 volume. Volumes that need other
-    disks are named in `info` with how to open them (ldm:)."""
-    if not any(mark in type_text.lower() for mark in LDM_PARTITION_TYPES):
+    disks are named in `info` with how to open them (ldm:). `type_text` None: a disk without a partition table (its first
+    sectors damaged or wiped), which is a dynamic one where a copy of the private header says so and no file system
+    starts the disk: one made on it since leaves the copies at its end."""
+    from .ldm import find_privhead, lone_volumes
+    from .partsaid import known_at
+
+    if type_text is None:
+        try:
+            seen = soft(whole)
+            if find_privhead(seen) is None or known_at(seen, 0, whole.size) is not None:
+                return []
+        except (OSError, ValueError):
+            return []
+    elif not any(mark in type_text.lower() for mark in LDM_PARTITION_TYPES):
         return []
-    from .ldm import lone_volumes
 
     try:
         found = lone_volumes(whole)
@@ -1298,6 +1310,9 @@ def _ldm_volumes(part: "Volume", type_text: str, whole) -> list:
                           f"Windows dynamic volume {volume.name!r} ({kind}, disk group {group!r}), read from this "
                           f"disk alone{said}", stream))
     part.ldm_container = True
+    head = find_privhead(whole)
+    if head is not None and head.note:
+        part.description += f" ({head.note})"
     part.description += " (a dynamic disk: its volumes readable from it alone are the :ldm volumes below; info " \
                         "names the others and how to open them)"
     return out

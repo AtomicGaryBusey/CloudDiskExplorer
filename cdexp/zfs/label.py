@@ -70,7 +70,7 @@ def _verifies(area: bytes, offset: int, order: str) -> bool:
     return digest == stored
 
 
-def _label_places(size: int) -> list[int]:
+def places(size: int) -> list[int]:
     end = size - size % LABEL_SIZE
     return [0, LABEL_SIZE, end - 2 * LABEL_SIZE, end - LABEL_SIZE]
 
@@ -80,7 +80,7 @@ def read(read_at, size: int) -> Labels:
     if size < 4 * LABEL_SIZE:
         raise LabelError(f"{size} bytes: smaller than four ZFS labels")
     configs, valid, ubs, problems = [], [], [], []
-    for number, at in enumerate(_label_places(size)):
+    for number, at in enumerate(places(size)):
         area = read_at(at + NVLIST_AT, NVLIST_SIZE)
         order = None
         for candidate in ("little", "big"):

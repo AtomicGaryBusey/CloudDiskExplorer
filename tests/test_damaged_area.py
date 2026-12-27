@@ -334,7 +334,7 @@ ONE_OF_SEVERAL = {
     "a Btrfs volume's first sector, which it does not use": (lambda: gzip.decompress(
         (FIXTURES / "btrfs-plain.img.gz").read_bytes()), 0, ("0", "btrfs"), "not all of it could be read: 512 bytes"),
     "an optical image's first descriptor": (lambda: gzip.decompress(
-        (FIXTURES / "optical-xorriso.iso.gz").read_bytes()), 32768, ("0", None), "Joliet tree"),
+        (FIXTURES / "optical-xorriso.iso.gz").read_bytes()), 32768, ("0", "iso9660"), "Joliet tree"),
     "a dynamic disk's private header": (_ldm, 1065472, ("2", None), "512 bytes at byte 1065472 (a damaged"),
     "a GPT's first header": (_gpt_disk, 512, ("0", "fat"), "the primary GPT is damaged (LBA 1 could not be read)"),
 }

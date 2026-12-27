@@ -447,3 +447,64 @@ def test_a_storage_spaces_copy_cut_short_or_disagreeing_is_said_not_raised():
     meta = head.ljust(4608, b"\0") + record(7, 0, 2) + record(7, 2, 3) + record(7, 1, 2)
     member = spaces.parse_member(io.BytesIO(meta.ljust(8192, b"\0")))
     assert member.disks == {} and member.spaces == {}
+
+
+def _damaged(images, tmp_path, name: str, *sectors) -> Path:
+    data = bytearray((images / f"ldm-{name}.img").read_bytes())
+    for first, count in sectors:
+        data[first * 512:(first + count) * 512] = bytes(count * 512)
+    path = tmp_path / f"{name}.img"
+    path.write_bytes(data)
+    return path
+
+
+@pytest.mark.parametrize("name", ["2003r2-simple-1", "2008r2-mirrored-1", "2008r2-mirrored-2"])     # MBR, MBR, GPT
+def test_a_damaged_private_header_gives_way_to_its_copies(images, env, tmp_path, capsys, name):
+    import io
+
+    data = bytearray((images / f"ldm-{name}.img").read_bytes())
+    first = ldm.find_privhead(io.BytesIO(data))
+    copies = [n for n in range(len(data) // 512) if data[n * 512:n * 512 + 8] == b"PRIVHEAD"]
+    assert first.note == "" and all(ldm.sound(data[n * 512:n * 512 + 512]) for n in copies)
+    at = first.at
+    for left in range(len(copies) - 1, 0, -1):
+        data[at * 512 + 0x120] ^= 1                         # one bit: the mark still there, its checksum wrong
+        head = ldm.find_privhead(io.BytesIO(data))
+        assert (head.disk_guid, head.config_start) == (first.disk_guid, first.config_start), left
+        assert head.at in copies and head.at != at and f"the copy in sector {head.at} was read" in head.note
+        at = head.at
+    data[at * 512 + 0x120] ^= 1
+    assert "does not hold, and there is no sound copy" in ldm.find_privhead(io.BytesIO(data)).note
+    path = _damaged(images, tmp_path, name, (first.at, 1))
+    said = run(capsys, "info", str(path)).out
+    assert f"its private header in sector {first.at} is damaged" in said and "Windows dynamic volume" in said
+
+
+def test_a_dynamic_disk_whose_partition_table_is_wiped_is_read_from_its_end(images, env, tmp_path, capsys):
+    """`diskpart clean`, or anything that writes over a disk's start, leaves the last MiB's copies."""
+    path = _damaged(images, tmp_path, "2003r2-simple-1", (0, 63))
+    said = run(capsys, "info", str(path)).out
+    assert "'Volume1' (simple, " in said and "0:ldm" in said
+    label = said.split("0:ldm")[1].split("]")[0].split()[0]
+    assert run(capsys, "cat", str(path), "-v", f"0:ldm{label}", "/test.txt").out == "Filesystem test"
+    # a file system made on the bare disk since is what the disk is
+    data = bytearray(path.read_bytes())
+    data[1080:1082] = b"\x53\xef"                                       # ext's mark
+    path.write_bytes(data)
+    assert "0:ldm" not in run(capsys, "info", str(path)).out
+
+
+def test_the_database_is_read_from_another_disk_of_the_group(images, env, tmp_path, capsys):
+    path = _damaged(images, tmp_path, "2003r2-raid5-1", (100352 + 17, 1))       # its VMDB
+    others = [str(images / f"ldm-2003r2-raid5-{n}.img") for n in (2, 3)]
+    assert run(capsys, "cat", "ldm:" + "+".join([str(path), *others]), "/test.txt").out == "Filesystem test"
+
+
+def test_a_damaged_table_of_contents_gives_way_to_its_copies(images):
+    import io
+
+    data = bytearray((images / "ldm-2003r2-simple-1.img").read_bytes())
+    whole = ldm.describe_member(io.BytesIO(data))
+    for sector in (1, 2, 2045):
+        data[(100352 + sector) * 512 + 0x2E + 7] ^= 0x40                # where its config region starts: the mark stays
+        assert ldm.describe_member(io.BytesIO(data)) == whole, sector
