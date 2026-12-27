@@ -858,12 +858,13 @@ class JFFS2:
         return out
 
     def _said_at_the_end(self, out: list[Entry]) -> None:
-        for entry in [self.root_entry, *out] if self._inside_inodes or self._inside_xids else ():
+        marked = {ino for refs in (self.xrefs, self._unused_xrefs) for ino, xids in refs.items()
+                  if not self._inside_xids.isdisjoint(xids)} if self._inside_xids else set()
+        for entry in [self.root_entry, *out] if self._inside_inodes or marked else ():
             ino = 1 if entry is self.root_entry else entry.ino
             if ino in self._inside_inodes and INSIDE not in (entry.note or ""):
                 entry.note = "; ".join(filter(None, [entry.note, INSIDE]))
-            elif (entry.streams or entry.attribute_history) and not self._inside_xids.isdisjoint(
-                    self.xrefs.get(ino, {}).keys() | self._unused_xrefs.get(ino, {}).keys()):
+            elif ino in marked and (entry.streams or entry.attribute_history):
                 entry.note = "; ".join(filter(None, [entry.note, f"an extended attribute of it is {INSIDE}"]))
         for said in self._paths.notes():
             self.problems.always(said)

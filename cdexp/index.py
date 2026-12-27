@@ -2457,6 +2457,21 @@ def _entries_of(fs, log) -> tuple[list, int, bool]:
         raise
 
 
+def _noted(e, volume: Volume) -> str | None:
+    """The extra column of an entry, the root's too: its note (a deleted one: what it was read from; a live one: what is
+    damaged or odd in it) as `recovery_note`, that it is cut short, and its earlier attributes."""
+    note = getattr(e, "note", None) if volume.fs_type in RECOVERY_NOTE_FS else None
+    extra = {"recovery_note": note} if note else {}
+    cut = (getattr(e, "info", None) or {}).get("cut") if volume.fs_type == "archive" else None
+    if cut:                             # a member the archive ends inside (files.cut_short)
+        extra["cut_short"] = cut
+    history = getattr(e, "attribute_history", None)    # JFFS2: extended attributes since removed or replaced
+    if history:
+        extra["attribute_history"] = [{"name": h["name"], "state": h["state"], "value": None if h["value"] is None
+                                       else value_text(h["value"])} for h in history[:MAX_ATTRIBUTE_HISTORY]]
+    return json.dumps(extra) if extra else None
+
+
 def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     """A file system listed by its reader's entries(): optical.py (one tree of an ISO 9660/UDF image; `ref`
     is the position in the walk, `attributes` the ISO 9660 flags or UDF characteristics) and apple.py
@@ -2473,7 +2488,7 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     # gave all nulls on a disc)
     rows = [("/", None, "", "dir", 0, None, 0, getattr(root, "btime", None), getattr(root, "mtime", None),
              getattr(root, "ctime", None), getattr(root, "atime", None), None, None, None,
-             json.dumps(root_streams) if root_streams else None, None)]
+             json.dumps(root_streams) if root_streams else None, None, None, _noted(root, volume), None, None, None)]
     # The readers escape '/' and NUL in each name (names.escape_component) before joining, so the last '/' of a
     # path always ends its parent's path.
     escaped = too_deep = 0
@@ -2487,20 +2502,9 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         # (deleted ones are not readable)
         streams = {st.name: st.size for st in getattr(e, "streams", ()) if not st.deleted}
         deleted = bool(getattr(e, "deleted", False))
-        # an entry's note (a deleted one: what it was read from; a live one: what is damaged or odd in it), in the
-        # extra column as `recovery_note`
-        note = getattr(e, "note", None) if volume.fs_type in RECOVERY_NOTE_FS else None
-        extra = {"recovery_note": note} if note else {}
-        cut = (getattr(e, "info", None) or {}).get("cut") if volume.fs_type == "archive" else None
-        if cut:                             # a member the archive ends inside (files.cut_short)
-            extra["cut_short"] = cut
-        history = getattr(e, "attribute_history", None)    # JFFS2: extended attributes since removed or replaced
-        if history:
-            extra["attribute_history"] = [{"name": h["name"], "state": h["state"], "value": None if h["value"] is None
-                                           else value_text(h["value"])} for h in history[:MAX_ATTRIBUTE_HISTORY]]
         rows.append((e.path, parent, e.name, e.kind, e.size, e.ref, int(deleted), e.btime,
                      e.mtime, e.ctime, e.atime, None, None, e.link, json.dumps(streams) if streams else None,
-                     e.attributes, None, json.dumps(extra) if extra else None, None, None,
+                     e.attributes, None, _noted(e, volume), None, None,
                      getattr(e, "added", None)))
     index._insert(rows)
     log(f"indexed {len(entries)} entries")

@@ -379,6 +379,10 @@ def test_what_nodes_inside_others_add_is_told_apart_everywhere():
     assert not next(e for e in fs.entries() if e.path == "/f").streams
     assert any("1 other inodes have references to attributes" in p for p in fs.problems)
 
+    # A live name that only such a node gives, of an inode outside
+    fs = _fs("<", _holding("<", _dirent("<", 1, 1, 6, b"alias")), _inode("<", 6, 1, 1, 0, b"z"))
+    assert next(e.note for e in fs.entries() if e.path == "/alias") == J.INSIDE
+
     # A deleted name, one in a folder that nothing reaches, and the name of an inode that is not reachable
     gone = _dirent("<", 1, 1, 8, b"gone"), _dirent("<", 1, 2, 0, b"gone", 0), _dirent("<", 30, 1, 9, b"lost")
     fs = _fs("<", _holding("<", *gone), _inode("<", 8, 1, 1, 0, b"g"), _inode("<", 9, 1, 1, 0, b"l"))
@@ -390,6 +394,22 @@ def test_what_nodes_inside_others_add_is_told_apart_everywhere():
     assert "'lost'" in said and J.INSIDE in said
     outside = _fs("<", _holding("<", gone[2]), _dirent("<", 31, 1, 9, b"own"))
     assert outside._known_as(9) == "an entry names it 'own' in the folder of inode 31"
+
+
+def test_what_is_said_of_the_root_folder_is_in_the_index(tmp_path, monkeypatch):
+    """The commit security review of 024c63eb: its row had neither its note nor its earlier attributes."""
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    path = tmp_path / "root.img"
+    path.write_bytes((_node("<", 0x2003, b"") + _holding("<", _xattr("<", 1, 1, 1, b"a", b"planted"))
+                      + _xattr("<", 2, 1, 1, b"a", b"earlier") + _xref("<", 1, 1, 4) + _xref("<", 1, 2, 2)
+                      + _dirent("<", 1, 1, 5, b"f") + _inode("<", 5, 1, 1, 0, b"f")).ljust(0x10000, b"\xff"))
+    session = cli.Session(argparse.Namespace(disk=str(path), volume="auto"))
+    row = session.entry("/")
+    found = entry_json(row, "jffs2")
+    assert found["entry_note"] == f"an extended attribute of it is {J.INSIDE}"
+    assert [h["value"] for h in found["attribute_history"]] == ["earlier"] and "user.a" in row["streams"]
+    session.close()
 
 
 def test_a_deletion_stored_before_the_name_it_deletes():
