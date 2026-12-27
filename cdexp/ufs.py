@@ -37,7 +37,7 @@ DIRBLK = 512                    # no directory entry crosses such a block (DIRBL
 MAX_FOLDER = 256 << 20          # bytes of one folder read: a crafted size is not
 DELETED_REF = 1 << 40           # deleted names' refs start here: an inode number is 32 bits
 
-_READ_ERRORS = (_DissectFfsError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
+_READ_ERRORS = (_DissectFfsError, NotImplementedError, ArithmeticError, OSError, ValueError, struct.error, EOFError, IndexError,
                 KeyError, zlib.error, lzma.LZMAError)
 
 

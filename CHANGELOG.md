@@ -45,6 +45,8 @@
   How many records are damaged is said now, and that names can be missing. HFS+ and APFS volumes are indexed again.
 - **Security:** on JFFS2, one node's header that gave a false size could have the whole nodes after it passed by, and their files left out. What
   only such nodes give is listed, each with a note; they never take the place of what the other nodes give. JFFS2 volumes are indexed again.
+- **Fixed:** one damaged number in a UFS volume's superblock kept every volume of the disk from being listed, with an error. A volume whose
+  reader fails on what it holds now says so, and the disk's other volumes are listed.
 - **Added:** an APFS container whose first block is damaged is opened by the superblock of one of its checkpoints, and that is said. None of its
   volumes was listed.
 - **Added:** an HFS+, UFS or QNX6 volume whose superblock (HFS+: volume header) is damaged is opened by the copy that the volume keeps, and that

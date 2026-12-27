@@ -171,6 +171,11 @@ def detect_filesystem(fh, tree: str | None = None):
         if not seen.note(exc):
             raise                       # the source did not answer, or a fault of another kind
         kind = fs = None
+    except Exception as exc:            # a reader's own fault, on numbers it did not expect: the disk's other volumes are listed
+        if unanswered(exc) is not None:
+            raise
+        kind = fs = None
+        fh.cdexp_unreadable = f"its reader failed on what this volume holds ({type(exc).__name__}: {words(exc)})"
     if kind is None and seen.lost and not getattr(fh, "cdexp_unreadable", None) \
             and not getattr(fh, "cdexp_encrypted", None):
         from .archive.tail import _signature
