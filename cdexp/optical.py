@@ -19,8 +19,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from .names import escape_component, escape_lone_surrogates
-from . import seeking
+from .names import entry_name, escape_lone_surrogates
+from . import bounded, seeking
 from .unread import unanswered
 
 TREES = ("udf", "rockridge", "joliet", "iso9660")
@@ -275,7 +275,7 @@ class OpticalFS:
         self.tree = tree if tree in self.trees else self.trees[0]
         self._entries: list[Entry] | None = None
         self.rr_names = 0  # Rock Ridge names found (some images carry only the marker)
-        self.problems: list[str] = []
+        self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}    # folders read in part, or not, and why
         self._relocated: list = []      # (record, path, name, mtime) of RE directories, listed only if no CL leads there
         self._followed: set = set()     # extents of the relocated directories CL entries led to
@@ -392,7 +392,8 @@ class OpticalFS:
             # A multi-extent file: records with the same identifier, all but the last flagged.
             pieces = [record]
             while pieces[-1].file_flags & 0x80 and i + 1 < len(records) and \
-                    records[i + 1].file_identifier() == record.file_identifier():
+                    records[i + 1].file_identifier() == record.file_identifier() and \
+                    not record.is_dir() and not records[i + 1].is_dir():
                 i += 1
                 pieces.append(records[i])
             i += 1
@@ -413,8 +414,10 @@ class OpticalFS:
                     name = None
             if not name:
                 name = _iso_name(record.file_identifier(), encoding)
-            name = escape_component(name)  # a '/' in a name must not place it in another directory
+            name, odd = entry_name(name)  # a '/' in a name, or one of dots, must not place it in another directory
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
+            if odd:
+                self.problems.append(f"{child_path}: {odd}")
             when = _dr_time(record.date)
             if relocated:           # RE: listed at its real place, where a CL entry leads (or, if none does, here)
                 self._relocated.append((record, child_path, name, when))
@@ -453,9 +456,11 @@ class OpticalFS:
                 name = escape_lone_surrogates(raw.decode("utf-16-be", "surrogatepass"))
             else:
                 name = raw.decode("latin-1")
-            name = escape_component(name)
+            name, odd = entry_name(name)
             fe = fid.file_entry
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
+            if odd:
+                self.problems.append(f"{child_path}: {odd}")
             times = dict(mtime=_udf_time(fe.mod_time), atime=_udf_time(fe.access_time), ctime=_udf_time(fe.attr_time))
             if fid.is_dir():
                 out.append(Entry(child_path, name, "dir", 0, attributes=fid.file_characteristics, **times))

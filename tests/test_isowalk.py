@@ -147,13 +147,82 @@ def test_moved_folders_whose_marks_are_damaged_are_not_hidden():
         assert any(("not a relocated directory" if mark[:2] == b"RE" else "no CL entry leads to") in p for p in walk.problems)
 
 
+def test_a_folder_marked_as_going_on_hides_no_record_after_it():
+    """(The commit security review.) A record of the folder's name after it was taken for a piece of it, and not listed."""
+    disc = _made({20: [(b"AA", 21, 2048), (b"AA", 22, 2048, 0)], 21: [(b"IN", 23, 2048)], 22: [], 23: []})
+    disc[_record(disc, b"AA") + 25] |= 0x80
+    found = [(e.path, e.kind) for e in IsoWalk(io.BytesIO(disc), "iso9660").entries()]
+    assert sorted(found) == [("/AA", "dir"), ("/AA", "file"), ("/AA/IN", "dir")]
+    walk = IsoWalk(io.BytesIO(disc), "iso9660")
+    walk.entries()
+    assert any("marked as going on" in p for p in walk.problems)
+
+
+@pytest.mark.parametrize("name,shown", [(b".", "\\x2E"), (b"..", "\\x2E\\x2E"), (b";1", "\\(empty)")])
+def test_a_name_that_only_a_folder_itself_has_does_not_bend_a_path(name, shown):
+    disc = _made({20: [(name, 21, 2048)], 21: [(b"IN", 22, 2048)], 22: []})
+    for reader in (IsoWalk, OpticalFS):
+        read = reader(io.BytesIO(disc), "iso9660")
+        assert {e.path for e in read.entries()} == {f"/{shown}", f"/{shown}/IN"}
+        assert any(p.startswith(f"/{shown}: it") for p in read.problems)
+
+
+def _fields(*fields: tuple) -> bytes:
+    return b"".join(kind + bytes([4 + len(data), 1]) + data for kind, data in fields)
+
+
+def _both(n: int) -> bytes:
+    return struct.pack("<I", n) + struct.pack(">I", n)
+
+
+def _rock_ridge(folders) -> bytearray:
+    disc = _made(folders)
+    at = 20 * 2048                      # the root folder's own record says that the disc has Rock Ridge fields
+    mark = b"SP\x07\x01\xbe\xef\0"
+    rest = bytes(disc[at + 34:at + 2048 - 8])
+    disc[at:at + 2048] = bytes([42]) + bytes(disc[at + 1:at + 34]) + mark + b"\0" + rest
+    return disc
+
+
+def test_a_moved_folder_found_late_and_what_stands_for_it_are_both_listed():
+    """(The commit security review.) A folder that no entry leads to was gone into last, and what stands (CL) in it for
+    another folder was then never listed."""
+    disc = _rock_ridge({20: [(b"LOST", 21, 2048, 2, _fields((b"RE", b"")))],
+                        21: [(b"HERE", 0, 0, 0, _fields((b"CL", _both(22)))), (b"DEEP", 22, 2048, 2, _fields((b"RE", b""))),
+                             (b"NONE", 0, 0, 0, _fields((b"CL", _both(40))))],
+                        22: [(b"FILE", 30, 5, 0)]})
+    walk = IsoWalk(io.BytesIO(disc), "rockridge")
+    assert {e.path: e.kind for e in walk.entries()} == {
+        "/LOST": "dir", "/LOST/HERE": "dir", "/LOST/HERE/FILE": "file", "/LOST/NONE": "file"}
+
+
+def test_link_targets_have_a_length_and_the_fields_of_all_records_a_total(monkeypatch):
+    """(The commit security review.) A link of 64 KiB on each record of a disc took memory that nothing counted."""
+    long = _fields(*[(b"SL", b"\0" + bytes([0, 200]) + b"x" * 200)] * 9)
+    go_on = b"CE\x1c\x01" + _both(40) + _both(0) + _both(2000)
+    disc = _rock_ridge({20: [(b"L%d" % n, 30, 0, 0, go_on) for n in range(8)]})
+    disc[40 * 2048:40 * 2048 + len(long)] = long
+    disc[40 * 2048 + len(long):40 * 2048 + len(long) + 28] = go_on
+    walk = IsoWalk(io.BytesIO(disc), "rockridge")
+    links = [e.link for e in walk.entries()]
+    assert len(links) == 8 and {len(link) for link in links} == {isowalk.MAX_TARGET}
+    assert sum("link target is over 4096 bytes" in p for p in walk.problems) == 8
+    monkeypatch.setattr(isowalk, "MAX_READ", 40_000)
+    walk = IsoWalk(io.BytesIO(disc), "rockridge")
+    reads, read = [], walk._read
+    monkeypatch.setattr(walk, "_read", lambda *a: reads.append(a) or read(*a))
+    assert len(walk.entries()) == 8 and len(reads) < 60
+    assert sum("not all Rock Ridge fields were read" in p for p in walk.problems) == 1
+
+
 def _made(folders: dict[int, list], sectors: int = 64) -> bytearray:
-    """A disc of folders alone: {block: [(name, block it leads to, size)]}."""
-    def record(name, block, size, flags=2):
-        length = 33 + len(name) + (len(name) % 2 == 0)
+    """A disc of folders: {block: [(name, block it leads to, size, flags (2: a folder), Rock Ridge fields)]}."""
+    def record(name, block, size, flags=2, use=b""):
+        use = bytes(len(name) % 2 == 0) + use + bytes(len(use) % 2)
+        length = 33 + len(name) + len(use)
         return struct.pack("<BBIIII", length, 0, 0, 0, 0, 0)[:2] + struct.pack("<I", block) + struct.pack(">I", block) + \
             struct.pack("<I", size) + struct.pack(">I", size) + bytes([124, 1, 1, 0, 0, 0, 0, flags, 0, 0]) + \
-            struct.pack("<H", 1) + struct.pack(">H", 1) + bytes([len(name)]) + name + bytes(len(name) % 2 == 0)
+            struct.pack("<H", 1) + struct.pack(">H", 1) + bytes([len(name)]) + name + use
     disc = bytearray(sectors * 2048)
     first = min(folders)
     disc[16 * 2048:16 * 2048 + 7] = b"\x01CD001\x01"
@@ -177,6 +246,14 @@ def test_a_crafted_disc_costs_little():
     walk = IsoWalk(io.BytesIO(large), "iso9660")
     assert {"/BIG", "/BIG/A"} <= {e.path for e in walk.entries()} and "gives its size as 2048 bytes" in walk.unreadable["/BIG"]
     assert time.monotonic() - started < 20
+
+
+def test_folders_that_come_to_more_than_a_disc_has_are_read_in_part_and_said(monkeypatch):
+    disc = _made({20: [(b"A", 21, 2048), (b"B", 22, 2048)], 21: [(b"IN", 23, 2048)], 22: [(b"IN", 24, 2048)], 23: [], 24: []})
+    monkeypatch.setattr(isowalk, "MAX_READ", 3 * 2048)
+    walk = IsoWalk(io.BytesIO(disc), "iso9660")
+    assert len(walk.entries()) == 3
+    assert "come to more than a disc has" in walk.unreadable["/B"] and any(p.startswith("/B: read in part") for p in walk.problems)
 
 
 def test_a_fields_chain_that_never_ends_is_left(monkeypatch):

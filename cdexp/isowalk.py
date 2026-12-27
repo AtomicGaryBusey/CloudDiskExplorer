@@ -20,15 +20,16 @@ import types
 from dataclasses import dataclass
 
 from . import bounded
-from .names import escape_component
+from .names import entry_name
 from .unread import soft
 
 SECTOR = 2048
 MAX_DIRECTORY = 64 << 20        # bytes of one folder that are read: about a million names
-MAX_READ = 1 << 30              # and of all folders
+MAX_READ = 1 << 30              # and of all folders, with the Rock Ridge fields kept outside them
 MAX_TABLE = 16 << 20            # and of the list of all folders (the path table)
 MAX_TRIED = 1000                # folders of that list tried for one that is there, where the root folder is not
 MAX_PROBLEMS = 200
+MAX_TARGET = 4096               # bytes of a link's target (Linux's PATH_MAX)
 MAX_CONTINUED = 32              # areas one record's Rock Ridge fields go on in
 IN_PART = "in part: "           # (index.IN_PART: a folder read, but not whole)
 
@@ -77,8 +78,9 @@ class IsoWalk:
         self.problems = bounded.Notes(MAX_PROBLEMS)
         self.unreadable: dict[str, str] = {}
         self.rr_names = 0
-        self._blocks, self._paths = bounded.Blocks(), bounded.Paths()
-        self._left = MAX_READ // SECTOR
+        self._blocks, self._paths = bounded.Blocks(), bounded.Paths(longest=32767 + 4 * MAX_TARGET)
+        self._left = MAX_READ
+        self._cut = False                       # whether fields were left out for want of room
         self._walked: dict[int, tuple] = {}     # the folders gone into, by their block: (block, path, the one above)
         self._skip = 0                          # bytes before Rock Ridge's fields in each record (SP)
         self.descriptor = self._descriptor()
@@ -176,7 +178,7 @@ class IsoWalk:
                 break
             if not self._blocks.take(at, path):
                 continue
-            self._left -= 1
+            self._left -= SECTOR
             data = self._read(at, min(SECTOR, stop - at))
             if len(data) < min(SECTOR, stop - at):
                 lost.add(f"byte {at} of the volume could not be read")
@@ -235,7 +237,14 @@ class IsoWalk:
                 at += length
             if more is None:
                 return
+            if self._left <= 0:
+                if not self._cut:
+                    self.problems.always("not all Rock Ridge fields were read, as those of this disc come to more than a disc has: "
+                                         "names and link targets can be cut")
+                self._cut = True
+                return
             area = self._read(more[0] * self.block + more[1], min(more[2], SECTOR))
+            self._left -= max(256, len(area))
 
     def _posix(self, record: Record) -> tuple[bytes, bytes, int | None, bool]:
         """A record's Rock Ridge name, link target, the block of the folder it stands for (CL), and whether it is a folder
@@ -268,6 +277,23 @@ class IsoWalk:
         moved: dict[int, tuple] = {}            # folders marked as moved (RE), by their block
         stands: collections.deque = collections.deque()         # the entries that stand for one of them (CL)
         self._walk(self.root, "/", None, out, moved, stands)
+        self._settle(out, moved, stands)
+        self._from_table(out, moved, stands)
+        while stands or moved:          # a folder gone into can hold more of both: until none of either is left
+            self._settle(out, moved, stands)
+            if not moved:
+                break
+            # one that nothing leads to is listed where it is, not hidden
+            target, path, name, above = moved.pop(next(iter(moved)))
+            self.problems.append(f"{path}: a directory marked relocated (Rock Ridge RE) that no CL entry leads to: listed where it is")
+            out.append(self._entry(target, path, name, "dir"))
+            self._walk(target, path, above, out, moved, stands)
+        for note in [*self._blocks.notes(), *self._paths.notes()]:
+            self.problems.always(note)
+        return out
+
+    def _settle(self, out: list, moved: dict, stands: collections.deque) -> None:
+        """List each entry that stands for a moved folder (CL) as that folder, or as it is where it leads to none."""
         while stands:
             record, path, name, above, block = stands.popleft()
             if block in moved:
@@ -278,15 +304,6 @@ class IsoWalk:
                 self.problems.append(f"{path}: a Rock Ridge CL entry whose target is not a relocated directory, or one another CL "
                                      f"entry leads to already: listed as it is")
                 out.append(self._entry(record, path, name, "file", [self._file(record, path)]))
-        self._from_table(out, moved, stands)
-        while moved:            # one that nothing leads to is listed where it is, not hidden
-            target, path, name, above = moved.pop(next(iter(moved)))
-            self.problems.append(f"{path}: a directory marked relocated (Rock Ridge RE) that no CL entry leads to: listed where it is")
-            out.append(self._entry(target, path, name, "dir"))
-            self._walk(target, path, above, out, moved, stands)
-        for note in [*self._blocks.notes(), *self._paths.notes()]:
-            self.problems.always(note)
-        return out
 
     def _from_table(self, out: list, moved: dict, stands) -> None:
         """The folders that only the path table still names: the record that led to each is damaged."""
@@ -298,9 +315,11 @@ class IsoWalk:
             itself, over = self._itself(block), self._walked.get(self._table[above - 1][0])
             if itself is None or over is None:
                 continue
-            shown = escape_component(_iso_name(name, "utf-16-be" if self.tree == "joliet" else "latin-1"))
+            shown, odd = entry_name(_iso_name(name, "utf-16-be" if self.tree == "joliet" else "latin-1"))
             path = f"{over[1]}{shown}" if over[1] == "/" else f"{over[1]}/{shown}"
             if self._paths.take(path):
+                if odd:
+                    self.problems.append(f"{path}: {odd}")
                 self.problems.append(f"{path}: only the disc's path table names this folder: its record in the folder above is damaged")
                 out.append(self._entry(itself, path, shown, "dir"))
                 self._walk(itself, path, over, out, moved, stands)
@@ -333,7 +352,9 @@ class IsoWalk:
             deeper, i = [], 0
             while i < len(records):
                 record, pieces = records[i], [records[i]]
-                while pieces[-1].flags & 0x80 and i + 1 < len(records) and records[i + 1].name == record.name:
+                # A file in several extents: records of one name, all but the last flagged. A folder has one extent
+                while pieces[-1].flags & 0x80 and i + 1 < len(records) and records[i + 1].name == record.name and \
+                        not record.is_dir and not records[i + 1].is_dir:
                     i += 1
                     pieces.append(records[i])
                 i += 1
@@ -344,10 +365,17 @@ class IsoWalk:
                                          f"disc's path table and its own contents: read as a folder")
                 name, link, child, relocated = self._posix(record) if self.tree == "rockridge" else (b"", b"", None, False)
                 self.rr_names += bool(name)
-                shown = escape_component(_bytes_name(name) if name else _iso_name(record.name, encoding))
+                shown, odd = entry_name(_bytes_name(name) if name else _iso_name(record.name, encoding))
                 full = f"{path}{shown}" if path == "/" else f"{path}/{shown}"
-                if not self._paths.take(full):
+                if len(link) > MAX_TARGET:
+                    self.problems.append(f"{full}: its link target is over {MAX_TARGET} bytes: cut there")
+                target = _bytes_name(link[:MAX_TARGET])
+                if not self._paths.take(full + target):
                     continue
+                if odd:
+                    self.problems.append(f"{full}: {odd}")
+                if is_dir and record.flags & 0x80:
+                    self.problems.append(f"{full}: a folder marked as going on in the next record, as only a file can")
                 if relocated and is_dir and record.extent[0] not in moved:
                     moved[record.extent[0]] = record, full, shown, here
                 elif child is not None and not is_dir:
@@ -357,5 +385,5 @@ class IsoWalk:
                     deeper.append((record, full, here))
                 else:
                     out.append(self._entry(record, full, shown, "symlink" if link else "file", [self._file(p, full) for p in pieces],
-                                           _bytes_name(link) if link else None))
+                                           target or None))
             stack += reversed(deeper)
