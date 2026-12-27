@@ -347,6 +347,51 @@ def test_a_header_that_says_it_is_large_does_not_hide_the_nodes_after_it(order, 
     assert any("more than 3 nodes" in p for p in fs.problems) and any("1 whole nodes lie" in p for p in fs.problems)
 
 
+def _holding(order, *inside):
+    """A node of file 2 whose data does not hold, with nodes in it."""
+    data = b"".join(inside)
+    broken = bytearray(_inode(order, 2, 1, len(data) + 8, 0, b"x" * (len(data) + 8)))
+    broken[68:68 + len(data)] = data
+    return bytes(broken)
+
+
+def test_what_nodes_inside_others_add_is_told_apart_everywhere():
+    """The commit security review of 8520972a: folder times, attributes and the names of deleted files went without."""
+    folder = _dirent("<", 1, 1, 4, b"d", 4), _inode("<", 4, 1, 0, 0, b"", mode=0o040755)
+    was = next(e for e in _fs("<", *folder).entries() if e.path == "/d").mtime
+    fs = _fs("<", _holding("<", _dirent("<", 4, 9, 7, b"new"), _inode("<", 7, 1, 1, 0, b"n")), *folder)
+    found = {e.path: e for e in fs.entries()}
+    assert found["/d"].mtime == was and found["/d"].note is None                        # its time is not the inside one's
+    assert found["/d/new"].note == J.INSIDE
+
+    # An attribute whose reference is outside and whose value is inside; and a value outside is not taken over
+    names = _dirent("<", 1, 1, 5, b"f"), _inode("<", 5, 1, 1, 0, b"f"), _xref("<", 5, 1, 2)
+    inside = _xattr("<", 1, 9, 1, b"a", b"planted")
+    held = next(e for e in _fs("<", _holding("<", inside), *names).entries() if e.path == "/f")
+    assert held.streams[0].value == b"planted" and held.note == f"an extended attribute of it is {J.INSIDE}"
+    for marked in (0x2000, 0):                                      # in use, and marked as no longer used
+        real = bytearray(_xattr("<", 1, 1, 1, b"a", b"real"))
+        struct.pack_into("<H", real, 2, struct.unpack_from("<H", real, 2)[0] & ~0x2000 | marked)
+        held = next(e for e in _fs("<", _holding("<", inside), *names, bytes(real)).entries() if e.path == "/f")
+        values = [s.value for s in held.streams] + [h["value"] for h in held.attribute_history]
+        assert values == [b"real"] and held.note is None
+    fs = _fs("<", _holding("<", inside, _xref("<", 5, 1, 2)), *names[:2])
+    assert not next(e for e in fs.entries() if e.path == "/f").streams
+    assert any("1 other inodes have references to attributes" in p for p in fs.problems)
+
+    # A deleted name, one in a folder that nothing reaches, and the name of an inode that is not reachable
+    gone = _dirent("<", 1, 1, 8, b"gone"), _dirent("<", 1, 2, 0, b"gone", 0), _dirent("<", 30, 1, 9, b"lost")
+    fs = _fs("<", _holding("<", *gone), _inode("<", 8, 1, 1, 0, b"g"), _inode("<", 9, 1, 1, 0, b"l"))
+    for name in ("gone", "lost"):
+        notes = [e.note for e in fs.entries() if e.name == name]
+        assert notes and all(J.INSIDE in note for note in notes)
+    fs = _fs("<", _holding("<", gone[2]), _inode("<", 9, 1, 1, 0, b"l"))
+    said = fs._known_as(9)
+    assert "'lost'" in said and J.INSIDE in said
+    outside = _fs("<", _holding("<", gone[2]), _dirent("<", 31, 1, 9, b"own"))
+    assert outside._known_as(9) == "an entry names it 'own' in the folder of inode 31"
+
+
 def test_a_deletion_stored_before_the_name_it_deletes():
     o = "<"
     fs = _fs(o,

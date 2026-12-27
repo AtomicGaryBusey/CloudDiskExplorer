@@ -528,6 +528,7 @@ class JFFS2:
         whole = self._walk(0, len(self.image), rests)
         self._inside_names: set[tuple[int, bytes]] = set()
         self._inside_inodes: set[int] = set()
+        self._inside_xids: set[int] = set()
         if whole and rests:
             whole = self._inside(rests)
         if not whole:
@@ -603,19 +604,23 @@ class JFFS2:
         known_inodes = outside["meta"].keys() | outside["_unused_meta"].keys()
         self._inside_names = (found["dirents"].keys() | found["_unused_dirents"].keys()) - known_names
         self._inside_inodes = (found["meta"].keys() | found["_unused_meta"].keys()) - known_inodes
+        self._inside_xids = (found["xdatums"].keys() | found["_unused_xdatums"].keys()) - (
+            outside["xdatums"].keys() | outside["_unused_xdatums"].keys())
         self.mixed = mixed | self.mixed & self._inside_inodes
         for kept in self.KEPT:
             new = (self._inside_names if kept in ("dirents", "named", "_unused_dirents") else
-                   self._inside_inodes if kept in ("meta", "data", "xrefs", "_unused_meta", "_unused_data", "_unused_xrefs")
-                   else None)
+                   self._inside_xids if kept in ("xdatums", "_unused_xdatums") else self._inside_inodes)
             for key, value in found[kept].items():
-                if new is None or key in new:
+                if key in new or kept == "_unused_versions" and key[0] in new:
                     outside[kept].setdefault(key, value)
+        attributes = len((found["xrefs"].keys() | found["_unused_xrefs"].keys()) - self._inside_inodes)
         if self._inside_count:
             self.problems.always(
                 f"{self._inside_count} whole nodes lie in what other nodes say is theirs. Linux passes them by. The "
                 f"{len(self._inside_names)} names and {len(self._inside_inodes)} inodes that no node outside gives are listed"
-                + (f"; {newer} are of a later version than the node outside, which is the one that is read" if newer else ""))
+                + (f"; {newer} are of a later version than the node outside, which is the one that is read" if newer else "")
+                + (f"; {attributes} other inodes have references to attributes in them, which are not read" if attributes
+                   else ""))
         if self._unchecked:
             self.problems.always(f"{self._unchecked} nodes of inodes or attributes in what other nodes say is theirs were not checked, and are "
                                  "not read: too much of them overlaps")
@@ -853,9 +858,13 @@ class JFFS2:
         return out
 
     def _said_at_the_end(self, out: list[Entry]) -> None:
-        for entry in out if self._inside_inodes else ():
-            if entry.ino in self._inside_inodes and INSIDE not in (entry.note or ""):
+        for entry in [self.root_entry, *out] if self._inside_inodes or self._inside_xids else ():
+            ino = 1 if entry is self.root_entry else entry.ino
+            if ino in self._inside_inodes and INSIDE not in (entry.note or ""):
                 entry.note = "; ".join(filter(None, [entry.note, INSIDE]))
+            elif (entry.streams or entry.attribute_history) and not self._inside_xids.isdisjoint(
+                    self.xrefs.get(ino, {}).keys() | self._unused_xrefs.get(ino, {}).keys()):
+                entry.note = "; ".join(filter(None, [entry.note, f"an extended attribute of it is {INSIDE}"]))
         for said in self._paths.notes():
             self.problems.always(said)
         if self._attributes_left_out:
@@ -976,14 +985,15 @@ class JFFS2:
         """What entries on the flash say of an inode that no listed name reaches: its name and folder, or ""."""
         if not hasattr(self, "_names_by_ino"):
             self._names_by_ino = {}
-            for key, inos in self.named.items():
-                for i in inos:
+            for key in sorted(self.named, key=self._inside_names.__contains__):         # those outside first
+                for i in self.named[key]:
                     self._names_by_ino.setdefault(i, key)
         if ino not in self._names_by_ino:
             return ""
         pino, name = self._names_by_ino[ino]
         shown = entry_name(name.decode("utf-8", "backslashreplace"))[0]
-        return f"an entry names it {shown!r} in the folder of inode {pino}"
+        return f"an entry names it {shown!r} in the folder of inode {pino}" + (
+            f" (a name {INSIDE})" if (pino, name) in self._inside_names else "")
 
     def _names_of(self, folders: list, out: list[Entry], live: set[int]) -> bool:
         """The names each of `folders`, and each folder found in them, held and no longer holds; with a folder that is
@@ -1009,7 +1019,7 @@ class JFFS2:
                 key = (pino, name)
                 newest_version, newest_ino, newest_type, deleted_at = self.dirents[key]
                 path, shown_name, odd = self._path(folder, name)
-                odd = f"; {odd}" if odd else ""
+                odd = "".join(f"; {said}" for said in (odd, INSIDE if key in self._inside_names else None) if said)
                 former = sorted(((v, i, t, m) for i, (v, t, m) in self.named.get(key, {}).items()
                                  if i != newest_ino and i not in live), reverse=True)
                 if state != "live" and newest_ino:
