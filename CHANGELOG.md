@@ -55,6 +55,8 @@
   without its root folder. Marks of something else on the volume do not prevent that, and are said.
 - **Fixed, can affect results:** on an F2FS volume, a damaged address could have a folder listed with the names of another folder, or of another part
   of itself, with no word. Such a name now has a note, and the folder says that names of its own can be missing.
+- **Fixed (Windows):** a case folder on a drive or share that gives no locks made each command wait 60 seconds before its error. It ends at once, and
+  says so.
 - **Fixed:** a JFFS2 volume whose first node is damaged, or with one changed byte where the flash is erased, was not recognised at all. It is read from
   its first sound node on, which is said.
 - **Security:** a UFS file named `.` or `..` was left out of the listing. It is listed, with its dots shown as `\x2E`. The listing of a crafted UFS

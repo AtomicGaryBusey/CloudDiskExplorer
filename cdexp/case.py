@@ -28,6 +28,7 @@ Several cdexp processes may append at once (the GUI and a terminal): each append
 
 from __future__ import annotations
 
+import errno
 import getpass
 import hashlib
 import json
@@ -40,7 +41,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import bulkhash
+from . import bulkhash, proclock
 
 RECORD = "examination-record.jsonl"
 GENESIS = "0" * 64
@@ -104,7 +105,7 @@ def line_hash(line: bytes) -> str:
 # stop `cdexp case verify`, the case report or a viewer reading the record during an append (found by the Windows
 # run of 0.1.0, 2026-11-24). So the lock covers one byte far past the record's end, which no reader reads and every
 # appender locks first. 2 GiB - 1: under any limit of the C runtime's file offsets, and far over any record's size.
-WINDOWS_LOCK_AT = (1 << 31) - 1
+WINDOWS_LOCK_AT = proclock.LOCK_AT
 
 
 # One append at a time in this process (the GUI appends from a thread per request). A waiter here wakes as soon as the
@@ -118,33 +119,26 @@ LOCK_POLL = 0.01
 
 def _lock(fh) -> None:
     if sys.platform == "win32":
-        import msvcrt
-
         deadline = time.monotonic() + LOCK_WAIT
-        while True:                     # LK_NBLCK and a short sleep: LK_LOCK sleeps a whole second between tries
-            fh.seek(WINDOWS_LOCK_AT)
-            try:
-                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
-                return
-            except OSError:
+        try:
+            while not proclock.try_hold(fh):        # tried again after a short sleep: LK_LOCK sleeps a whole second
                 if time.monotonic() >= deadline:
-                    raise
+                    raise TimeoutError(errno.ETIMEDOUT, f"another cdexp has held the case's record for {LOCK_WAIT:g} seconds",
+                                       fh.name)
                 time.sleep(LOCK_POLL)
+        except TimeoutError:
+            raise
+        except OSError as exc:                      # refused, not held: waiting would not help
+            raise OSError(exc.errno, f"the drive or share of the case folder does not give locks, which the case's record "
+                                     f"needs ({exc.strerror or exc})", fh.name) from exc
+        return
     import fcntl
 
     fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
 
 
 def _unlock(fh) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-
-        fh.seek(WINDOWS_LOCK_AT)
-        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-        return
-    import fcntl
-
-    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    proclock.release(fh)
 
 
 def _last_line(fh) -> bytes | None:

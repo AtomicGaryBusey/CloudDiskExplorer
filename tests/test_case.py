@@ -1,6 +1,7 @@
 """cdexp/case.py: the examination record, written by `cdexp` commands while a case is open, and its hash chain."""
 
 import argparse
+import errno
 import json
 import multiprocessing
 
@@ -277,7 +278,7 @@ class _FakeMsvcrt:
         self.calls.append(mode)
         if mode == self.LK_NBLCK and self.busy:
             self.busy -= 1
-            raise OSError(36, "Resource deadlock avoided")
+            raise OSError(errno.EACCES, "Permission denied")        # as the C runtime says of a lock another holds
 
 
 def test_on_windows_a_busy_lock_is_retried_at_once_not_each_second(tmp_path, monkeypatch):
@@ -303,8 +304,43 @@ def test_on_windows_a_lock_held_too_long_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "msvcrt", fake)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(case, "LOCK_WAIT", 0.05)
-    with open(tmp_path / "f", "a+b") as fh, pytest.raises(OSError):
+    with open(tmp_path / "f", "a+b") as fh, pytest.raises(TimeoutError, match="another cdexp has held the case's record") as raised:
         case._lock(fh)
+    assert "does not give locks" not in str(raised.value)
+
+
+def test_the_records_lock_is_let_go_before_its_file_is_closed(tmp_path):
+    from cdexp import proclock
+
+    with open(tmp_path / "f", "a+b") as fh, open(tmp_path / "f", "a+b") as other:
+        case._lock(fh)
+        assert proclock.try_hold(other) is False
+        case._unlock(fh)
+        assert proclock.try_hold(other) is True
+        proclock.release(other)
+
+
+@pytest.mark.parametrize("number, winerror", [(errno.EACCES, 5), (errno.EINVAL, 1)])
+def test_on_windows_a_share_that_gives_no_locks_is_said_at_once(tmp_path, monkeypatch, number, winerror):
+    """Every refusal was taken for a lock that another cdexp holds, and the case folder waited its 60 seconds for it."""
+    import sys
+
+    from cdexp import crterror
+
+    kept, tried = [33], []
+
+    def locking(_fd, _mode, _length):
+        tried.append(1)
+        kept[0] = winerror
+        raise OSError(number, "refused")
+
+    monkeypatch.setitem(sys.modules, "msvcrt", argparse.Namespace(LK_NBLCK=2, LK_UNLCK=0, locking=locking))
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(crterror, "_doserrno", lambda: lambda: kept)
+    monkeypatch.setattr(case.time, "sleep", lambda _seconds: pytest.fail("it waited"))
+    with open(tmp_path / "f", "a+b") as fh, pytest.raises(OSError, match="does not give locks") as raised:
+        case._lock(fh)
+    assert raised.value.errno == number and tried == [1]
 
 
 def test_a_gui_job_that_outlives_its_case_still_ends_in_that_cases_record(env):

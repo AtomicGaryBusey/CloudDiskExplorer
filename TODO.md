@@ -395,8 +395,8 @@ text) had these already. Left:
 
 ## Left by the swarm's work of 2026-12-23
 
-- [ ] A case folder on a Windows share that refuses every lock: `case._lock` takes the refusal for another cdexp's lock, and waits its
-  60 seconds before it ends with the error. `proclock.try_hold` tells the two apart; use it there.
+- [x] (done 2026-12-27) A case folder on a Windows share that refuses every lock: said at once, not after 60 seconds as if another cdexp
+  held it.
 - [ ] A record of the source's reliability in every result and export manifest (after the account of failed reads per run):
   reads made, retried and failed for good, when, and how many files they touched; whether the source could be tied to one
   version and was seen to change; "complete" only where nothing failed. Counted per run, not per process; what came from the
