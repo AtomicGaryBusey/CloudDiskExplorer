@@ -8,7 +8,8 @@
 - QNX6 has two superblocks, one at each end, which it writes in turn (F2FS's two are beside each other: f2fs.py).
 
 A copy is taken only where its own numbers place it: its sector size, its volume's size, where it is. The detector
-(disk.py) asks for one when nothing else is recognised, and the volume says that it was opened so."""
+(disk.py) asks for one when nothing else is recognised, and for a superblock's also where the first has its signature and
+no volume opens by its numbers. The volume says that it was opened so."""
 
 from __future__ import annotations
 

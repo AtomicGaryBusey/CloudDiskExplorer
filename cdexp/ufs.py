@@ -125,6 +125,15 @@ class UfsFS:
         self._inodes: dict[int, INode] = {root.inum: root}
         self._entries: list[Entry] | None = None
 
+    def doubt(self) -> str | None:
+        """Why the superblock that was read cannot be right, though the volume opens by it; None where nothing says so."""
+        sb = self.fs.sb
+        if sb.fs_fsize < 512 or sb.fs_fsize & (sb.fs_fsize - 1) or sb.fs_bsize != sb.fs_fsize * sb.fs_frag:
+            return f"its blocks of {sb.fs_bsize} bytes are not {sb.fs_frag} fragments of {sb.fs_fsize}"
+        if sb.fs_fpg < 1:
+            return f"its cylinder groups have {sb.fs_fpg} fragments"
+        return None if self._root_inode.is_dir() else "the root folder is not where it says"
+
     def describe(self) -> str:
         return f"UFS{self.fs.version} file system"
 

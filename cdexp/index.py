@@ -106,8 +106,8 @@ JFFS2_READER = "7"
 # folder is not taken for an empty one.
 QNX_READER = "4"
 # UFS volumes indexed by this version of ufs.py. 1: damaged folders are read past the damage, and said; two files of one
-# name, and names of deleted files, are listed
-UFS_READER = "1"
+# name, and names of deleted files, are listed; 2: a superblock whose numbers cannot be right gives way to its copy
+UFS_READER = "2"
 # HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
 # when each name was put in its folder; 2: APFS times before 1970; 3: damage in HFS+'s
 # catalog is said.

@@ -12,6 +12,7 @@ from cdexp.blob import RemoteError
 from test_ntfs_damage import BadDisk
 
 FIXTURES = Path(__file__).parent / "fixtures"
+MAGIC = struct.pack("<I", 0x19540119)                   # UFS2's, at byte 1372 of each copy of its superblock
 
 
 def _two(first: bytes, second: bytes) -> bytes:
@@ -31,7 +32,10 @@ def _two(first: bytes, second: bytes) -> bytes:
 
 def _ufs(field: int, value: bytes = bytes(4)) -> bytes:
     raw = bytearray(gzip.decompress((FIXTURES / "ufs2.img.gz").read_bytes()))
-    raw[8192 + field:8192 + field + 4] = value
+    at = raw.find(MAGIC)
+    while at >= 0:                                      # in each copy too, or the volume opens by one
+        raw[at - 1372 + field:at - 1372 + field + 4] = value
+        at = raw.find(MAGIC, at + 1)
     return bytes(raw)
 
 

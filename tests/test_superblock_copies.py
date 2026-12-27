@@ -1,4 +1,5 @@
-"""Volumes opened by the second copy of their superblock (cdexp/bootcopy.py, f2fs.py), where the first is damaged."""
+"""Volumes opened by the second copy of their superblock (cdexp/bootcopy.py, f2fs.py), where the first is damaged, or holds
+numbers that no volume opens by."""
 
 import argparse
 import errno
@@ -82,6 +83,42 @@ class _Noted(io.RawIOBase):
 
     def seekable(self):
         return True
+
+
+@pytest.mark.parametrize("name, kind, own, copy, field, value, why", [
+    ("hfs-finder.img.gz", "hfs", 1024, 4193280, 0x28, b"\xff" * 4, "unable to open volume"),        # the block size
+    ("hfs-finder.img.gz", "hfs", 1024, 4193280, 288, bytes(4), "unable to open volume"),            # the catalog's place
+    ("ufs1.img.gz", "ufs", 8192, 16384, 16, bytes(4), "the root folder is not where it says"),      # the inodes' place
+    ("ufs2.img.gz", "ufs", 8192, 16384, 16, b"\xff" * 4, "negative seek"),
+    ("ufs2.img.gz", "ufs", 8192, 16384, 52, bytes(4), "fragments of 0"),
+    ("ufs2.img.gz", "ufs", 8192, 16384, 120, bytes(4), "division"),                                 # inodes in a block
+    ("ufs2.img.gz", "ufs", 8192, 16384, 184, bytes(4), "division"),
+    ("ufs2-groups.img.gz", "ufs", 8192, 16384, 188, bytes(4), "its cylinder groups have 0 fragments"),
+    ("qnx6-le.bin.gz", "qnx", 8192, 520192, 48, b"\xff" * 4, "block size 4294967295"),
+    ("qnx6-le.bin.gz", "qnx", 8192, 520192, 60, bytes(4), "past the file system's")])
+def test_a_superblock_with_its_signature_and_wrong_numbers(name, kind, own, copy, field, value, why):
+    data = _image(name)
+    want = _live(disk.detect_filesystem(io.BytesIO(bytes(data)))[1])
+    data[own + field:own + field + 4] = value
+    fh = _Noted(io.BytesIO(bytes(data)))
+    found, fs = disk.detect_filesystem(fh)
+    assert found == kind and _live(fs) == want and disk.less_sure(fh)
+    assert f"at byte {own}, holds numbers that cannot be right (" in fh.cdexp_note and why in fh.cdexp_note
+    assert f"opened by the copy of it at byte {copy}" in fh.cdexp_note and not getattr(fh, "cdexp_unreadable", None)
+    data[copy + field:copy + field + 4] = value                 # the copy no better: as without one
+    fh = _Noted(io.BytesIO(bytes(data)))
+    found, fs = disk.detect_filesystem(fh)
+    assert "opened by the copy" not in str(getattr(fh, "cdexp_note", None)) and not disk.less_sure(fh)
+    assert fs is not None and _live(fs) != want or why in fh.cdexp_unreadable or kind == "hfs" and fh.cdexp_unreadable
+
+
+def test_a_source_that_does_not_answer_for_the_other_superblock_is_raised():
+    from cdexp.blob import RemoteError
+
+    data = _image("ufs2.img.gz")
+    data[8192 + 120:8192 + 124] = bytes(4)
+    with pytest.raises(RemoteError):
+        disk.detect_filesystem(BadDisk(bytes(data), range(16384, 16896), lambda at: RemoteError("no answer")))
 
 
 @pytest.mark.parametrize("name, find, at, value", [
