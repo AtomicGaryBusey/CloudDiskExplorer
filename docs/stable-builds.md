@@ -161,7 +161,8 @@ has every change; what matters most:
 - **New:** `udf-history` says when a file or folder got another name.
 - **Changed:** `fat-orphans` looks at the first 256 MiB written outside the partitions where there are more than 2 GiB, and says how much it did not look at.
 
-**Known in it.** Those marked * are fixed after it, on the development branch.
+**Known in it.** Those marked * are fixed after it, on the development branch. The first three are older than this build: take every earlier
+stable build as affected too (each was not tried).
 
 - **Can affect results:** on an HFS+, UFS, QNX, F2FS or EROFS volume, names can be missing from a folder a part of which was overwritten, with no word*.
 - **Can affect results:** on a JFFS2 volume, one node's header with a false size has the nodes after it passed by, and their files left out*. One whose
@@ -186,8 +187,9 @@ Commit `1a1f6942ce183f5f84bf04855cbfe48d6729f011`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,972 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 62 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,008 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 134 min |
+| Linux ARM64 (ZGX) | 2 | `tools/ci.py run --jobs 3` | 9,026 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11, 3.12, 3.13, 3.14: 192 passed each; locked and unpinned installs passed | 58 min |
 
-Linux ARM64 and Windows ARM64 (tier 2) have not run it yet.
+Windows ARM64 (tier 2) has not run it yet.
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
 `stable-20261226c`.
