@@ -203,6 +203,7 @@ def test_cli_and_gui_say_so(server, env, fat_image, monkeypatch, capsys):  # noq
     job = server.wait_job(server.json("POST", vol_url("t", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
     assert job["status"] == "done" and job["incomplete"] is True and job["unreadable_dirs"] == 1
     assert job["unreadable_paths"][0].lower() == "/windows/system32" and "with gaps" in job["message"]
+    assert job["unreadable_why"] == {job["unreadable_paths"][0]: "example.org did not answer in time"}
     assert job["unanswered_dirs"] == 1 and "index the volume again to try them again" in job["message"]
     root = server.json("GET", vol_url("t", label, "ls", path="/"))
     windows = next(r for r in root if r["name"].lower() == "windows")["name"]

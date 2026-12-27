@@ -7,6 +7,7 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** an index job that finished with gaps gives the reason for each directory it names (`unreadable_why` in the GUI's API).
 - **Security:** `gcp open` attaches the evidence only once its reader VM has started from its own disk and published its certificate. Evidence
   made from the same public image as the reader has the same partition IDs, and the VM could start the evidence's system in place of its own.
   The reader's private key is now in the VM's memory only, and Google does not restart the VM: one that starts again cannot pass for the
