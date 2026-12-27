@@ -478,6 +478,9 @@ text) had these already. Left:
   - [x] (done 2026-12-25) A volume whose root is all zeros: the index says "damaged on the disk", `volinfo` "reads as zeros". Say the same in both.
   - [x] (done 2026-12-26: `--hash-changed` reads only the files that already show a change) `diff` inside images: hashes for one folder of the
     image, where the whole costs too much.
+- [ ] From the MCP server's round r1230 (stable-20261226c, no fault found): `clock-changes --check-time` leaves a time ambiguous between two
+  sessions where the records allow both. An outside anchor could tell them apart, such as the time a mail server wrote in a received mail
+  (its `Received` header, not the sender's `Date`): it is another computer's clock, so to be given as evidence with its source, not as proof.
 - [ ] From the MCP server's evaluation of stable-20261226b (no fault found; wishes): (done 2026-12-26: `fat-orphans` tries the boot sectors of
   earlier FAT file systems; `clock-changes` has `basis`, `explained_by` and `summary.stretches`)
   - [ ] The messages of `check-disk`, `fat-orphans` and `udf-history` name routes of the command line and of the GUI's API, which the MCP server's
