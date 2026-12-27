@@ -238,8 +238,11 @@ def chunks_of(image):
                           "media): run without --sample")
     if getattr(image, "aff4_evidence", None) is not None:
         return Aff4Chunks(image)
+    if hasattr(image, "master_stored"):
+        raise SampleError("check-image --sample: a DMG has a checksum for each partition, none for a chunk: run without "
+                          "--sample")
     if getattr(image, "evidence", None) is None or not hasattr(image, "chunk_data"):
-        raise SampleError("check-image checks EnCase (E01), AFF and AFF4 images; this source is not one")
+        raise SampleError("check-image checks EnCase (E01), AFF and AFF4 images, and DMGs; this source is not one")
     return EwfChunks(image)
 
 

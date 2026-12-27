@@ -223,7 +223,7 @@ class Sweep:
                 "fat-damaged": str(img / "fat-damaged.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "xfs-cut": str(img / "xfs-cut.img"), "replay-made": str(img / "ext4-cut.img"), "replay-none": str(img / "ext4-cut-fast.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
+                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "xfs-cut": str(img / "xfs-cut.img"), "replay-made": str(img / "ext4-cut.img"), "replay-none": str(img / "ext4-cut-fast.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "mac-dmg": str(FIXTURES / "dmg-hfs-zlib.dmg"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -1434,6 +1434,25 @@ class Sweep:
         self.shot(page, "aff4-check-image-results")
         self.record("aff4-check", "the map's unreadable range is named",
                     page.get_by_text(re.compile("not read at acquisition")).count() > 0)
+
+    def step_dmg_check(self, page):
+        """Check image on a DMG: offered on its overview, and its partitions' checksums match."""
+        page.goto(self.url)
+        page.wait_for_timeout(1500)
+        self.open_disk(page, "mac-dmg")
+        self.shot(page, "dmg-disk")
+        button = page.get_by_role("button", name="Check image…")
+        self.record("dmg-check", "a DMG's overview says what it keeps and offers Check image",
+                    button.count() > 0 and page.get_by_text(re.compile("of 8 of its 8 partitions")).count() > 0)
+        if not button.count():
+            return
+        button.first.click()
+        page.wait_for_timeout(700)
+        self.shot(page, "dmg-check-image-dialog")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(4000)
+        self.shot(page, "dmg-check-image-results")
+        self.record("dmg-check", "its checksums match", page.get_by_text(re.compile("8 of 8 match")).count() > 0)
 
     def step_fast_job(self, page):
         """A job done before its start reply is written: the server starts the job's thread first, so a job of a
@@ -2836,7 +2855,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "dmg_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

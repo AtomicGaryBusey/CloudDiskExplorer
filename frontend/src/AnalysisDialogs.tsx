@@ -1850,7 +1850,8 @@ export function AnalysisDialog({
                     Reads every chunk of the EnCase image (checking each one's checksum), every page of the AFF
                     image, or every chunk of the AFF4 image's streams, and compares the hashes (MD5 and SHA-1; SHA-256
                     too for AFF; for AFF4 each stream's, whichever it stores) with the ones stored when the image was
-                    made. Without sampling, this reads the whole image.
+                    made. For a DMG: every chunk, and each partition's CRC-32 (no sampling). Without sampling, this reads
+                    the whole image.
                   </span>
                   <Checkbox checked={sampling} onChange={(_, d) => setSampling(!!d.checked)}
                             label="Check a sample of the chunks only (--sample): not a verification of the image, and no hash is computed" />

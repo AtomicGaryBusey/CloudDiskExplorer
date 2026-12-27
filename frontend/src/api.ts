@@ -277,7 +277,7 @@ export interface DiskInfo extends DiskSummary {
   size: number;
   vhd: { type: string; size: number } | null;
   image: string | null;
-  /** What an EnCase (E01) image records about its acquisition: case details, stored hashes, unread sectors. */
+  /** What an EnCase (E01) image records about its acquisition: case details, stored hashes, unread sectors; a DMG's stored checksums. */
   evidence: { key: string; value: string }[];
   written_bytes: number | null;
   page_ranges: number | null;

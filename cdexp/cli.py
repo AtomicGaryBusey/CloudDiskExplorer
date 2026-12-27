@@ -937,7 +937,7 @@ def _open_inner(source: str):
 def evidence_lines(disk) -> list[tuple[str, str]]:
     """What an EnCase image records about its acquisition, for `info` and the GUI: case details, segment files,
     the stored hashes, and the sectors that could not be read; a VHD Set's snapshots, each with the .avhdx that
-    holds it (open that file to read the disk as it was). Empty for other sources."""
+    holds it (open that file to read the disk as it was); how many checksums a DMG keeps. Empty for other sources."""
     shots = getattr(disk, "parallels_snapshots", None)
     if shots and len(shots) > 1:   # a Parallels bundle's snapshot tree: the base, the snapshots, the current state
         lines = []
@@ -947,6 +947,10 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
             notes += ["read here"] if guid == disk.snapshot else [f"open as SOURCE#{guid}"]
             lines.append(("snapshot", f"{guid}, " + ", ".join(notes)))
         return lines
+    tables = getattr(disk, "tables", None)
+    if tables is not None and hasattr(disk, "master_stored"):      # a DMG: what check-image compares
+        kept = sum(table.stored[0] != 0 for table in tables)
+        return [("stored checksums", f"of {kept} of its {len(tables)} partitions; check-image compares them")]
     snapshots = getattr(disk, "vhd_set_snapshots", None)
     if isinstance(snapshots, str):
         return [("snapshots", f"unreadable: {_printable(snapshots)}")]
@@ -9340,7 +9344,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                                "the unexplained ones")
 
     p = disk_command("check-image", cmd_check_image,
-                     "EnCase (E01) images: read every chunk, check its checksum, and compare the media's MD5 and "
+                     "EnCase (E01), AFF and AFF4 images, and DMGs: read every chunk, check its checksum (a DMG has "
+                     "one for each partition), and compare the media's MD5 and "
                      "SHA-1 with the ones stored when the image was made (reads the whole image; --sample reads a "
                      "share of the chunks and verifies nothing as a whole)", volume=False)
     p.add_argument("--json", action="store_true", help="print the report as JSON")

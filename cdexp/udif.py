@@ -60,6 +60,50 @@ class Chunk:
     length: int          # compressed length
 
 
+CRC32 = 2                # a checksum's type: the one hdiutil writes
+
+
+@dataclass
+class Table:
+    """One blkx table: a partition's chunks in the order written, and the checksum stored of them (type, value)."""
+    name: str
+    sector: int
+    sectors: int
+    chunks: list[Chunk]
+    stored: tuple[int, int]
+
+
+def _stored(raw: bytes, at: int) -> tuple[int, int]:
+    """(type, value) of a checksum as the trailer and the tables keep it: a type, a size in bits, and its bytes."""
+    kind, bits, value = struct.unpack_from(">III", raw, at)
+    return kind if bits == 32 else -1 if kind == CRC32 else kind, value
+
+
+def crc32_of_zeros(crc: int, count: int) -> int:
+    """zlib.crc32(bytes(count), crc) with nothing built: a zero chunk's length is the image's to say. One zero bit is a
+    linear step of the CRC's register, so `count` bytes are that step squared and multiplied."""
+    def times(matrix, vector):
+        out = 0
+        for row in matrix:
+            if vector & 1:
+                out ^= row
+            vector >>= 1
+            if not vector:
+                break
+        return out
+
+    register, step = crc ^ 0xFFFFFFFF, [0xEDB88320] + [1 << n for n in range(31)]
+    for _ in range(3):                      # one bit, squared three times: one byte
+        step = [times(step, row) for row in step]
+    while count:
+        if count & 1:
+            register = times(step, register)
+        count >>= 1
+        if count:
+            step = [times(step, row) for row in step]
+    return register ^ 0xFFFFFFFF
+
+
 @answered()
 def is_udif(fh) -> bool:
     try:
@@ -109,7 +153,7 @@ def segment_names(source: str, count: int) -> list[str] | None:
 
 
 def _segments(fh, count: int):
-    """(the first segment's trailer, the data fork pieces) of a segmented image open as a set of its parts (a
+    """(the first segment's trailer, the data fork pieces, each piece's stored checksum) of a segmented image open as a set of its parts (a
     ConcatDisk): each part ends with a koly trailer naming it segment n of `count`, all with one segment ID; each
     part's data fork, at its own offsets, continues the one before."""
     from .parts import boundaries_of
@@ -119,7 +163,7 @@ def _segments(fh, count: int):
         found = len(bounds) if bounds else 1
         raise UdifError(f"a segmented DMG of {count} segments, {found} found: its .dmgpart files must be beside it "
                         f"(X.002.dmgpart ...)")
-    first, pieces, ident, position = None, [], None, 0
+    first, pieces, stored, ident, position = None, [], [], None, 0
     for n, (start, size) in enumerate(bounds, 1):
         if size < KOLY:
             raise UdifError(f"segment {n} is too short for a trailer")
@@ -138,8 +182,9 @@ def _segments(fh, count: int):
         ident = koly[0x40:0x50]
         first = first or koly
         pieces.append((position, start + fork, fork_length))
+        stored.append(_stored(koly, 0x50))
         position += fork_length
-    return first, pieces
+    return first, pieces, stored
 
 
 def encrypted_reason(fh) -> str | None:
@@ -280,11 +325,17 @@ class UdifDisk(io.RawIOBase):
             raise UdifError("no UDIF trailer (koly)")
         data_fork, = struct.unpack_from(">Q", koly, 0x18)
         segment, segments = struct.unpack_from(">II", koly, 0x38)
+        # forks: the data fork in each part, as its trailer has it: (where in fh, length, the checksum stored of it)
         # The data fork, as (where it starts in the chunk offsets, where in fh, length): one piece, or one a segment.
         self._fork: list[tuple[int, int, int]] = [(0, data_fork, end - data_fork)]
         if segments > 1 or segment > 1:
-            koly, self._fork = _segments(fh, segments)
+            koly, self._fork, stored = _segments(fh, segments)
+            self.forks = [(at, length, kept) for (_, at, length), kept in zip(self._fork, stored)]
             data_fork = 0
+        else:
+            self.forks = [(data_fork, struct.unpack_from(">Q", koly, 0x20)[0], _stored(koly, 0x50))]
+        self.master_stored = _stored(koly, 0x160)
+        self.tables: list[Table] = []
         xml_offset, xml_length = struct.unpack_from(">QQ", koly, 0xD8)
         self.sector_count, = struct.unpack_from(">Q", koly, 0x1EC)
         if not xml_length:
@@ -307,11 +358,14 @@ class UdifDisk(io.RawIOBase):
                                 f"bytes, starting {bytes(mish[:4])!r}, for {count} chunks")
             first, _count, data_offset = struct.unpack_from(">QQQ", mish, 8)
             self.partitions.append(entry.get("Name") or entry.get("CFName") or "")
+            table = Table(self.partitions[-1], first, _count, [], _stored(mish, 0x40))
+            self.tables.append(table)
             for n in range(count):
                 kind, _comment, sector, sectors, offset, length = struct.unpack_from(">IIQQQQ", mish, 0xCC + 40 * n)
                 if kind in (COMMENT, END) or not sectors:
                     continue
-                chunks.append(Chunk(first + sector, sectors, kind, data_fork + data_offset + offset, length))
+                table.chunks.append(Chunk(first + sector, sectors, kind, data_fork + data_offset + offset, length))
+            chunks += table.chunks
         self._fork_starts = [piece[0] for piece in self._fork]
         if not chunks:
             raise UdifError("no blkx chunk table")
@@ -363,23 +417,31 @@ class UdifDisk(io.RawIOBase):
         return None
 
     def _chunk_data(self, i: int) -> bytes:
-        """A stored or compressed chunk's bytes (zero and ignored chunks are served without being built)."""
+        """A stored or compressed chunk's bytes (zero and ignored chunks are served without being built), kept."""
         with self._lock:
             data = self._cache.get(i)
             if data is not None:
                 self._cache.move_to_end(i)
                 neverread.again(self, i)
                 return data
-        c = self.chunks[i]
+        with neverread.making(self, i):
+            data = self.chunk_bytes(self.chunks[i])
+        with self._lock:
+            self._cache[i] = data
+            while len(self._cache) > self._cache_max:
+                self._cache.popitem(last=False)
+        return data
+
+    def chunk_bytes(self, c: Chunk) -> bytes:
+        """The same of any chunk, not kept."""
         size = c.sectors * SECTOR
         if size > MAX_CHUNK or c.length > MAX_CHUNK + (1 << 20):   # stored as well as compressed: both are built whole
             raise UdifReadError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk of {size} bytes ({c.length} stored) is larger "
                             f"than any hdiutil writes; refused (at most {MAX_CHUNK >> 20} MiB)")
         raw = b""
-        with neverread.making(self, i):
-            for start, length in self._in_file(c.offset, c.length):   # a chunk may span two segments
-                self.fh.seek(start)
-                raw += self.fh.read(length)
+        for start, length in self._in_file(c.offset, c.length):   # a chunk may span two segments
+            self.fh.seek(start)
+            raw += self.fh.read(length)
         if len(raw) < c.length:
             raise UdifReadError(f"short read of a chunk at {c.offset}")
         try:
@@ -389,12 +451,7 @@ class UdifDisk(io.RawIOBase):
         if len(data) < size:   # zero-filled before the zlib truncation audit: other bytes for a damaged chunk
             raise UdifReadError(f"a {NAMES.get(c.kind, hex(c.kind))} chunk at {c.offset} gives {len(data)} bytes, not "
                             f"the {size} its sectors need")
-        data = data[:size]
-        with self._lock:
-            self._cache[i] = data
-            while len(self._cache) > self._cache_max:
-                self._cache.popitem(last=False)
-        return data
+        return data[:size]
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
         """Fetch the compressed chunks behind disk ranges in one batch (the underlying disk's prefetch)."""

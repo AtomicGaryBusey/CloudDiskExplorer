@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `check-image` checks a DMG against the CRC-32s that it keeps of its own contents, as `hdiutil verify` does, on any system: each partition's,
+  the trailer's of those, and the data fork's. It names damaged chunks and the files in them (feature `check-image-dmg`; in the GUI too).
 - **Fixed, can affect results:** an image of a file system with no partition table that was cut short was listed as a whole volume, with no word.
   The size that the file system records is now compared with what is there, and `info`, `check-disk` and the GUI's volume list say how much is missing
   (ext, XFS, Btrfs, NTFS, FAT, exFAT, HFS+, F2FS, ReiserFS, UFS, QNX6, EROFS, SquashFS, cramfs, ISO 9660, UDF). `check-disk` has an `incomplete:` line for it.

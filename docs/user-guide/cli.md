@@ -131,7 +131,7 @@ PowerShell and `cmd.exe` read the same way. On Windows:
 | [`seal`](#seal) | Make your seal key; seal an export manifest, a custody record or the case record (ML-DSA-87 and Ed25519 signatures); verify a seal offline | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1, SHA-256 and SHA-384 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
-| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images: check every chunk or page and the stored hashes, or a sample of the chunk checksums | no |
+| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images, and DMGs: check every chunk or page and the stored hashes, or a sample of the chunk checksums | no |
 | [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
@@ -7637,12 +7637,20 @@ Check an EnCase (E01) image whole: read every chunk, check its checksum, and com
 the media with the ones stored when the image was made. For an AFF image: every page is decompressed, and the MD5,
 SHA-1 and SHA-256 are compared with the stored ones; a page the file does not hold is a finding.
 
+For a DMG, `check-image` checks what `hdiutil verify` checks, on any system, and the data fork too: every chunk is decompressed, and the
+CRC-32 of each partition's data is compared with the one stored with its chunk table, the CRC-32 of those with the one in
+the image's trailer (`master checksum`), and the data fork's where one is stored (`data fork checksum`; `hdiutil create`
+stores none, and `hdiutil verify` does not compare it). A chunk that does not decompress is a finding with its place, and the files whose data is there; so is a
+partition whose data differs from its checksum. `bytes marked ignored` counts what hdiutil left out when it made the image
+(free space): it reads as zeros and is in no checksum. A CRC-32 shows damage. It does not show that nobody changed the
+image, because anybody can compute it again. A DMG has no checksum for a chunk, so there is no `--sample`.
+
 ```
 cdexp check-image [--json] [--sample PERCENT [--seed N] [--resume]] DISK
 ```
 
 Without `--sample`, this reads the whole image (from a URL, every segment file is downloaded). Other
-sources stop with `check-image checks EnCase (E01) images; this source is not one`. The report gives the
+sources stop with `check-image checks EnCase (E01), AFF and AFF4 images, and DMGs; this source is not one`. The report gives the
 image, its segment files and media, the case details, the number of chunks checked and damaged, the MD5
 and SHA-1 computed from the chunks, and for each whether it `matches`, `DIFFERS (stored ...)` or is `not
 stored in the image`. It gives the media's SHA-256 and SHA-384 too, from the same read: E01 stores neither, so

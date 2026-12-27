@@ -727,6 +727,123 @@ def _check_aff(image, log, volumes=None) -> Result:
                   rows, {"txt": as_text, "json": as_json}, summary)
 
 
+FORK_PIECE = 4 << 20
+DMG_BATCH = 64              # chunks of a DMG fetched ahead at once
+
+
+def _check_udif(image, log, volumes=None) -> Result:
+    """A DMG checked whole, as `hdiutil verify` does: every chunk decompressed, the CRC-32 of each partition's data against
+    the one stored with its chunk table, the CRC-32 of those against the trailer's, and the data fork's where one is stored, which
+    hdiutil does not compare (tried 2026-12-27; cdexp/udif.py). A chunk marked "ignored" holds what hdiutil left out, and is in no checksum."""
+    import time
+    import zlib
+
+    from ..udif import CRC32, IGNORE, ZERO, UdifReadError, crc32_of_zeros
+    from ..unread import damage
+
+    rows, damaged, done, ignored, matching, verdicts = [], 0, 0, 0, 0, {}
+    total = sum(len(t.chunks) for t in image.tables)
+    last_said = time.monotonic()
+    log(f"checking {total} chunks")
+
+    def judged(stored: tuple[int, int], computed: int | None) -> str:
+        if stored[0] == 0:
+            return "not stored in the image"
+        if stored[0] != CRC32:
+            return f"not checked: its type is {stored[0]}, not CRC-32"
+        if computed is None:
+            return "not checked: not all of its data could be read"
+        return "matches" if computed == stored[1] else f"DIFFERS (stored {stored[1]:08x}, computed {computed:08x})"
+
+    for number, table in enumerate(image.tables, 1):
+        crc, whole = 0, True
+        for n, chunk in enumerate(table.chunks):
+            if n % DMG_BATCH == 0:
+                image.prefetch_ranges([(c.sector * 512, c.sectors * 512) for c in table.chunks[n:n + DMG_BATCH]
+                                       if c.kind not in (ZERO, IGNORE)])
+            if time.monotonic() - last_said >= PROGRESS_SECONDS:
+                log(f"checking chunk {done} of {total} ({100 * done // total}%)")
+                last_said = time.monotonic()
+            done += 1
+            size = chunk.sectors * 512
+            if chunk.kind == IGNORE:
+                ignored += size
+            elif chunk.kind == ZERO:
+                crc = crc32_of_zeros(crc, size)
+            else:
+                try:
+                    crc = zlib.crc32(image.chunk_bytes(chunk), crc)
+                except OSError as exc:
+                    if not isinstance(exc, UdifReadError) and damage(exc) is None:
+                        raise               # the source did not answer: not the image's damage
+                    whole, damaged = False, damaged + 1
+                    rows.append({"offset": chunk.sector * 512, "length": size, "finding": True, "what": f"damaged chunk: {exc}"})
+        name = f"partition {number}" + (f" ({table.name.strip()})" if table.name.strip() else "")
+        verdicts[name] = judged(table.stored, crc if whole else None)
+        matching += verdicts[name] == "matches"
+        if "DIFFERS" in verdicts[name]:
+            rows.append({"offset": table.sector * 512, "length": table.sectors * 512, "finding": True, "whole": True,
+                         "what": f"the CRC-32 of {name} differs from the one stored with it"})
+    kept = b"".join(t.stored[1].to_bytes(4, "big") for t in image.tables if t.stored[0] == CRC32)
+    all_kept = all(t.stored[0] == CRC32 for t in image.tables)
+    master = judged(image.master_stored, zlib.crc32(kept) if all_kept else None)
+    if not all_kept and master.startswith("not checked: not all"):
+        master = "not checked: not every partition has a CRC-32"
+    forks = []
+    for at, left, stored in image.forks:        # one, or one in each part of a segmented image
+        crc = 0
+        while left > 0 and stored[0] == CRC32:
+            try:
+                image.fh.seek(at)
+                piece = image.fh.read(min(FORK_PIECE, left))
+            except OSError as exc:
+                if damage(exc) is None:
+                    raise
+                piece = b""
+            if not piece:
+                break
+            crc, at, left = zlib.crc32(piece, crc), at + len(piece), left - len(piece)
+            if time.monotonic() - last_said >= PROGRESS_SECONDS:
+                log(f"checking the data fork, {left} bytes left")
+                last_said = time.monotonic()
+        forks.append(judged(stored, None if left else crc))
+    fork = forks[0] if len(set(forks)) == 1 else "; ".join(f"part {n}: {verdict}" for n, verdict in enumerate(forks, 1))
+    for what, verdict in (("the partitions' checksums", master), ("the data fork", fork)):
+        if "DIFFERS" in verdict:
+            rows.append({"offset": 0, "length": image.size, "finding": True, "whole": True,
+                         "what": f"the CRC-32 of {what} differs from the one in the image's trailer"})
+    rows.sort(key=lambda r: r["offset"])
+    if volumes is not None and any(not r.get("whole") for r in rows):
+        log("naming the files in the damaged ranges")
+        place_findings(rows, volumes, log)
+    bad = "; ".join(f"{name}: {verdict}" for name, verdict in list(verdicts.items())[:MAX_VERDICTS] if verdict != "matches")
+    summary = {"image": image.describe(), "chunks checked": done, "damaged chunks": damaged,
+               "bytes marked ignored": ignored, "partition checksums": f"{matching} of {len(verdicts)} match" + (f" ({bad})" if bad else ""),
+               "master checksum": master, "data fork checksum": fork,
+               "verified": not rows and matching == len(verdicts) > 0 and not master.startswith("not checked")
+                           and "not checked" not in fork}
+
+    def as_text(rows, summary):
+        for key, value in summary.items():
+            yield f"{key}: {cli._printable(str(value))}\n"
+        for r in rows:
+            yield f"! {r['offset']:>16} +{r['length']:<12} {cli._printable(r['what'])}\n"
+            if r.get("files"):
+                yield f"  {'':>16}  {'':<12} files: {cli._printable(r['files'])}\n"
+
+    def as_json(rows, summary):
+        yield json.dumps({**summary, "findings": [{k: v for k, v in r.items() if k != "whole"} for r in rows]},
+                         indent=2) + "\n"
+
+    result = Result("check-image", [("offset", "offset"), ("length", "length"), ("what", "what"), ("files", "files")],
+                    rows, {"txt": as_text, "json": as_json}, summary)
+    result.notes.append("A CRC-32 shows damage, not whether somebody changed the image: anybody can compute it again")
+    return result
+
+
+MAX_VERDICTS = 1000         # partitions whose checksum does not match, named in the summary
+
+
 def _check_aff4(image, log, volumes) -> Result:
     """An AFF4 image checked whole: every chunk of every image stream read (a damaged one is a finding), and each
     stream's hashes (aff4:hash: MD5, SHA-1, SHA-256, SHA-512, BLAKE2b, whichever it stores) computed from them; and
@@ -973,6 +1090,7 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
     computed from the chunks, against the ones the acquisition stored (see cdexp/ewf.py). With `volumes` (see
     place_findings), each damaged range also names the files whose data is there."""
     from ..ewf import EwfReadError
+    from ..udif import UdifDisk
 
     image = getattr(disk, "disk", disk)          # the GUI passes a view of the shared disk
     if getattr(opts, "sample", None) is not None:
@@ -984,9 +1102,11 @@ def run_check_image(disk, opts, log, volumes=None) -> Result:
         return _check_aff(image, log, volumes)
     if getattr(image, "aff4_evidence", None) is not None:
         return _check_aff4(image, log, volumes)
+    if isinstance(image, UdifDisk):
+        return _check_udif(image, log, volumes)
     evidence = getattr(image, "evidence", None)
     if evidence is None or not hasattr(image, "chunk_data"):
-        raise SystemExit("check-image checks EnCase (E01), AFF and AFF4 images; this source is not one")
+        raise SystemExit("check-image checks EnCase (E01), AFF and AFF4 images, and DMGs; this source is not one")
     import time
 
     # SHA-256 and SHA-384 of the media too, from the same read: E01 stores only MD5 and SHA-1 (collision-broken), so

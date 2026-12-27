@@ -4,7 +4,9 @@
 - exFAT keeps its whole boot region again from sector 12 on, with a checksum;
 - NTFS keeps it in the partition's last sector (mftmirror.backup_boot);
 - HFS+ keeps its volume header again 1,024 bytes before the volume's end;
-- UFS keeps its superblock again in each cylinder group: one of those in the first FIND_IN bytes is taken;
+- UFS keeps its superblock again in each cylinder group: one of those in the first FIND_IN bytes is taken. One of a later
+  group would open nothing more: the root folder's inode lies just after the first group's copy, and is lost with it
+  (tried 2026-12-27);
 - QNX6 has two superblocks, one at each end, which it writes in turn (F2FS's two are beside each other: f2fs.py).
 
 A copy is taken only where its own numbers place it: its sector size, its volume's size, where it is. The detector
