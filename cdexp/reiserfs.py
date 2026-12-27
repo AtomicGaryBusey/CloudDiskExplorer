@@ -12,7 +12,7 @@ key's two 32-bit fields (type 0 stat data, 0xFFFFFFFE indirect, 0xFFFFFFFF direc
 File offsets in keys start at 1. The root directory's key is (1, 2).
 
 The whole tree is walked from the root, bounded (MAX_NODES nodes, MAX_ITEMS items): no key comparisons are needed,
-and a damaged node is skipped with a note rather than ending the walk. The journal's committed transactions (a
+and a damaged node is skipped with a note rather than ending the walk; objects that no name leads to are listed at the root. The journal's committed transactions (a
 descriptor block ending "ReIsErLB", the logged blocks, a commit block with the same transaction ID and length) give
 earlier copies of leaves: `history` lists the objects whose stat data they hold and the live tree does not (deleted
 files). Transactions Linux would replay at its next mount are not put in place here, but said (`_find_pending`). Not read yet: deleted items left in free blocks outside the journal, and 3.6's extended attributes (kept as
@@ -21,6 +21,7 @@ files under a hidden .reiserfs_priv folder, which is listed as it is).
 
 from __future__ import annotations
 
+import bisect
 import heapq
 import io
 import stat as statmod
@@ -29,11 +30,13 @@ from dataclasses import dataclass, field
 
 from . import bounded
 from .names import entry_name, escape_component
+from .unread import IN_PART, NO_DOT, damage
 
 SUPERBLOCK_AT = (0x10000, 0x2000)
 MAGICS = {b"ReIsErFs": "3.5", b"ReIsEr2Fs": "3.6", b"ReIsEr3Fs": "3.6 (journal on another device)"}
 ROOT = (1, 2)
 ROOT_PARENT = (0, 1)                # what the root directory's ".." names
+SAVED = 0xFFFFFFFF                  # the first part of the keys of Linux's own notes on files to be freed or cut
 MAX_NODES = 2_000_000
 MAX_ITEMS = 20_000_000
 MAX_DEPTH = 64
@@ -42,6 +45,12 @@ MAX_HISTORY_OBJECTS = 1_000_000     # objects and names `history` keeps from the
 MAX_FREE_SCAN = 1 << 24             # free blocks `history` reads looking for stale leaves (64 GiB of 4 KiB blocks)
 FREE_RUN = 256                      # free blocks read at once
 TYPE_STAT, TYPE_INDIRECT, TYPE_DIRECT, TYPE_DIRECTORY = 0, 1, 2, 3
+LOST_PART = "a part of the tree that can hold entries of it could not be read: names in it can be missing"
+NO_STAT = "its stat data was not found in the tree: its kind, size and times are not known"
+NO_NAME = "no folder has an entry for it, as where a part of the tree is damaged: its name and its place are not known"
+OUT_OF_PLACE = ("no folder has an entry for it, and it lies where the tree's keys do not lead to it: it can be left from an "
+                "earlier state of the volume")
+UNLINKED = "it has no links left: it was deleted while a program had it open, and never freed"
 V1_TYPES = {0: TYPE_STAT, 0xFFFFFFFE: TYPE_INDIRECT, 0xFFFFFFFF: TYPE_DIRECT, 500: TYPE_DIRECTORY}
 
 
@@ -166,6 +175,7 @@ class ReiserFS:
         self._by_ref: dict[int, Entry] = {}
         self.pending: dict[int, int] = {}       # block -> the journal block of what a replay would put there
         self._replayed = False                  # while reading the tree as a replay would leave it
+        self.lost: list = []                    # (first key, the key past them) of what the tree's lost nodes held
         self.tree_nodes: set[int] = set()       # the blocks the live tree's nodes are in, once items() has read it
         self.root_entry = Entry("/", "", "dir", 0, ROOT[0] << 32 | ROOT[1])
 
@@ -179,8 +189,13 @@ class ReiserFS:
             raise ReiserError(f"block {number} is outside the volume")
         if self._replayed:
             number = self.pending.get(number, number)
-        self.fh.seek(number * self.block_size)
-        data = self.fh.read(self.block_size)
+        try:
+            self.fh.seek(number * self.block_size)
+            data = self.fh.read(self.block_size)
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            raise ReiserError(f"block {number} cannot be read ({exc})") from exc
         if len(data) < self.block_size:
             raise ReiserError(f"block {number} is cut short")
         return data
@@ -196,25 +211,32 @@ class ReiserFS:
             root, = struct.unpack_from("<I", self.block(self.sb["offset"] // self.block_size), 8)
         stack, seen, nodes, count = [(root, 0, None, None)], set(), 0, 0
         bs = self.block_size
+        self.lost = lost = []
         while stack:
             number, depth, low, high = stack.pop()
             if number in seen or depth > MAX_DEPTH:
+                self.problems.append(f"tree node {number}: " + (
+                    "the tree leads to it twice" if number in seen else f"more than {MAX_DEPTH} levels down"))
+                lost.append((low, high))
                 continue
             seen.add(number)
             self.tree_nodes = seen
             nodes += 1
             if nodes > MAX_NODES:
                 self.problems.append(f"more than {MAX_NODES} tree nodes: the rest are not read")
+                lost += [(low, high), *((n[2], n[3]) for n in stack)]
                 return
             try:
                 node = self.block(number)
             except ReiserError as exc:
                 self.problems.append(f"tree node {number}: {exc}")
+                lost.append((low, high))
                 continue
             level, nr, free = struct.unpack_from("<3H", node, 0)
             if level > 1:                       # internal: nr keys, then nr + 1 children
                 if 24 + 16 * nr + 8 * (nr + 1) > bs:
                     self.problems.append(f"internal node {number}: {nr} keys do not fit its block")
+                    lost.append((low, high))
                     continue
                 at = 24 + 16 * nr
                 children = [struct.unpack_from("<I", node, at + 8 * i)[0] for i in range(nr + 1)]
@@ -226,13 +248,19 @@ class ReiserFS:
                 continue
             if level != 1:
                 self.problems.append(f"tree node {number}: level {level} is not a node's")
+                lost.append((low, high))
                 continue
+            whole = 0
             for item in self._leaf_items(node, number, self.problems):
                 count += 1
                 if count > MAX_ITEMS:
                     self.problems.append(f"more than {MAX_ITEMS} items: the rest are not read")
+                    lost += [(low, high), *((n[2], n[3]) for n in stack)]
                     return
+                whole += 1
                 yield *item, not (low and item[0] < low or high and item[0] >= high)
+            if whole < nr:
+                lost.append((low, high))
 
     def _is_node(self, raw: bytes) -> bool:
         """Whether `raw` is a whole tree node: a leaf whose every item is inside it, or an internal node whose every child
@@ -281,6 +309,7 @@ class ReiserFS:
                     self._entries_of(body, count, f"directory {dir_id}/{objectid}"))
             elif kind in (TYPE_INDIRECT, TYPE_DIRECT):
                 data.setdefault(obj, bounded.Capped(MAX_FILE_RUNS)).add((offset, kind, body, where))
+        self.out_of_place = set()               # the objects whose stat data or entries are only there
         # items out of place: only what the tree has nothing else of
         had = {TYPE_STAT: set(stats), TYPE_DIRECTORY: set(dirs), TYPE_DIRECT: set(data)}
         used = 0
@@ -288,6 +317,8 @@ class ReiserFS:
             if obj in had.get(TYPE_DIRECT if kind == TYPE_INDIRECT else kind, (obj,)):
                 continue
             used += 1
+            if kind in (TYPE_STAT, TYPE_DIRECTORY):
+                self.out_of_place.add(obj)
             if kind == TYPE_STAT:
                 stats.setdefault(obj, (v2, body))
             elif kind == TYPE_DIRECTORY:
@@ -357,28 +388,99 @@ class ReiserFS:
         return {"mode": mode, "links": nlink, "size": size, "uid": uid, "gid": gid, "atime": atime,
                 "mtime": mtime, "ctime": ctime}
 
+    def _is_lost(self):
+        """A function of an object: whether a node of the tree that could not be read can have held items of it."""
+        spans = []
+        for low, high in sorted((low or (0,), high or (1 << 32,)) for low, high in self.lost):
+            if spans and low <= spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], high)
+            else:
+                spans.append([low, high])
+        starts = [low for low, _ in spans]
+
+        def asked(obj) -> bool:
+            last = bisect.bisect_left(starts, (*obj, 1 << 64)) - 1      # the last that starts before the object's end
+            return last >= 0 and spans[last][1] > (*obj, 0, 0)
+        return asked
+
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
         self._find_pending()
         stats, dirs, data = self._gather()
-        self._data = data
+        self._data, is_lost = data, self._is_lost()
         out: list[Entry] = []
         root = self._stat(*stats[ROOT]) if ROOT in stats else {}
         self.root_entry.mtime, self.root_entry.ctime = _ns(root.get("mtime")), _ns(root.get("ctime"))
         self.root_entry.atime, self.root_entry.attributes = _ns(root.get("atime")), root.get("mode")
         paths = bounded.Paths()
         shared: dict = {}                    # what the names of one object share: its runs and link, built once
-        stack, walked = [("/", ROOT, ROOT_PARENT)], {}
-        while stack:
+        stack, walked, reached = [("/", ROOT, ROOT_PARENT)], {}, {ROOT}
+        places: dict[int, str] = {}          # a folder's number -> its path
+
+        def put(child_path: str, text: str, child, parent, note: str | None) -> None:
+            """Lists the object `child` under a path."""
+            reached.add(child)
+            info = self._stat(*stats[child]) if child in stats else {}
+            mode = info.get("mode")
+            kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
+                    if statmod.S_ISLNK(mode) else "other") if mode is not None else "dir" if child in dirs else "other"
+            notes = [note, None if info else NO_STAT, UNLINKED if info.get("links") == 0 else None]
+            size, link, runs = 0 if kind == "dir" else info.get("size", 0), None, []
+            if kind in ("file", "symlink"):
+                if child not in shared:
+                    if kind == "symlink":
+                        try:
+                            link = self._read(child, size, 4096).decode("utf-8", "backslashreplace")
+                        except ReiserError as exc:
+                            self.problems.append(f"{child_path}: link target not read: {exc}")
+                    shared[child] = *self._runs(child, size), link
+                runs, missing, link = shared[child]
+                if missing:
+                    notes.append(f"the tree holds nothing for {missing} of its {size} bytes: they are given as zeros, and "
+                                 "are not known")
+            said = "; ".join(filter(None, notes)) or None
+            if said:
+                self.problems.append(f"{child_path}: {said}")
+            entry = Entry(child_path, text, kind, size, child[0] << 32 | child[1], runs, mtime=_ns(info.get("mtime")),
+                          ctime=_ns(info.get("ctime")), atime=_ns(info.get("atime")), link=link, attributes=mode,
+                          uid=info.get("uid"), gid=info.get("gid"), links=info.get("links"), note=said)
+            out.append(entry)
+            self._by_ref[entry.ref] = entry
+            if kind == "dir":
+                # one named "." or "..", or with a damaged name, last: a folder is listed at its own place first
+                stack.insert(0 if note else len(stack), (child_path, child, parent))
+
+        nameless = None                      # once every name is followed: the objects none led to
+        while stack or nameless is None or nameless:
+            if not stack:
+                if nameless is None:
+                    left = [obj for obj in {**stats, **dirs} if obj not in reached]
+                    inside = {child for obj in left for name, child, _ in dirs.get(obj, []) if name not in (b".", b"..")}
+                    # first those that no other of them names; then what is left, folders that name each other
+                    nameless = [obj for obj in left if obj in inside][::-1] + [obj for obj in left if obj not in inside][::-1]
+                    continue
+                obj = nameless.pop()
+                text = f"(object {obj[0]}/{obj[1]})"
+                if obj not in reached and paths.take(f"/{text}"):
+                    # an object's key starts with the number of the folder it was made in, and keeps it when it is moved
+                    made_in = places.get(obj[0])
+                    put(f"/{text}", text, obj, None, (OUT_OF_PLACE if obj in self.out_of_place else NO_NAME) + (
+                        f"; it was made in the folder {made_in}" if made_in else ""))
+                continue
             path, obj, parent = stack.pop()
             if obj in walked:
                 self.problems.append(f"{path}: the same folder as {walked[obj]}: its names are listed there only")
                 continue
             walked[obj] = path
+            places.setdefault(obj[1], path)
+            broken = [LOST_PART if is_lost(obj) else None,
+                      None if any(name == b"." and child == obj for name, child, _ in dirs.get(obj, [])) else NO_DOT]
+            if any(broken):
+                self.unreadable[path] = IN_PART + "; ".join(filter(None, broken))
             named: set[str] = set()
             for name, child, odd in dirs.get(obj, []):
-                if name == b"." and child == obj or name == b".." and child == parent:
+                if name == b"." and child == obj or name == b".." and parent in (child, None):
                     continue
                 text, dots = entry_name(name.decode("utf-8", "backslashreplace"))
                 notes = [odd, dots if name or not odd else None]
@@ -388,34 +490,10 @@ class ReiserFS:
                 child_path = f"/{text}" if path == "/" else f"{path}/{text}"
                 if not paths.take(child_path):
                     continue
-                note = "; ".join(filter(None, notes)) or None
-                if note:
-                    self.problems.append(f"{child_path}: {note}")
-                info = self._stat(*stats[child]) if child in stats else {}
-                mode = info.get("mode")
-                kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
-                        if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
-                entry = Entry(child_path, text, kind, 0 if kind == "dir" else info.get("size", 0),
-                              child[0] << 32 | child[1], mtime=_ns(info.get("mtime")), ctime=_ns(info.get("ctime")),
-                              atime=_ns(info.get("atime")), attributes=mode, uid=info.get("uid"),
-                              gid=info.get("gid"), links=info.get("links"), note=note)
-                if child not in stats:
-                    self.problems.append(f"{child_path}: its stat data was not found in the tree")
-                if kind in ("file", "symlink"):
-                    if child not in shared:
-                        link = None
-                        if kind == "symlink":
-                            try:
-                                link = self._read(child, entry.size, 4096).decode("utf-8", "backslashreplace")
-                            except ReiserError as exc:
-                                self.problems.append(f"{child_path}: link target not read: {exc}")
-                        shared[child] = self._runs(child, entry.size), link
-                    entry.runs, entry.link = shared[child]
-                out.append(entry)
-                self._by_ref[entry.ref] = entry
-                if kind == "dir":
-                    # one named "." or "..", or with a damaged name, last: a folder is listed at its own place first
-                    stack.insert(0 if note else len(stack), (child_path, child, obj))
+                put(child_path, text, child, obj, "; ".join(filter(None, notes)) or None)
+        alone = sum(obj not in reached and obj[0] != SAVED for obj in data)
+        if alone:
+            self.problems.append(f"{alone} object(s) have contents in the tree, but neither a name nor stat data: not listed")
         for said in paths.notes():
             self.problems.always(said)
         self._entries = out
@@ -471,16 +549,20 @@ class ReiserFS:
             yield lo, length, number * bs + into if number else None, None
             lo += length
 
-    def _runs(self, obj, size: int) -> list[tuple[int, int]]:
+    def _runs(self, obj, size: int) -> tuple[list[tuple[int, int]], int]:
+        """The runs of a file's blocks, and how many of its bytes the tree holds nothing for (not a hole: that it says)."""
         runs: list[list[int]] = []
-        for _, length, at, inline in self._pieces(obj, size):
+        end = missing = 0
+        for start, length, at, inline in self._pieces(obj, size):
+            missing += max(0, start - end)
+            end = max(end, start + length)
             if at is None or inline is not None:
                 continue
             if runs and runs[-1][0] + runs[-1][1] == at:
                 runs[-1][1] += length
             else:
                 runs.append([at, length])
-        return [(a, n) for a, n in runs]
+        return [(a, n) for a, n in runs], missing + max(0, size - end)
 
     def _read(self, obj, size: int, limit: int | None = None) -> bytes:
         want = size if limit is None else min(size, limit)

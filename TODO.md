@@ -510,7 +510,7 @@ text) had these already. Left:
 - [x] (done 2026-12-26) 0 rows: each of those says what it looked for and how much of it was found, as the others do.
 - [x] (done 2026-12-23) `sqlite`: read a `-wal`'s frames left from before its last checkpoint (they can hold older rows), and say when
   a `-wal` was read in part though there are rows. One whose header is lost has its frames read (done 2026-12-25).
-- [ ] ReiserFS: count the objects no name reaches.
+- [x] (done 2026-12-27) ReiserFS: the objects no name reaches are listed, and what a damaged tree lost is said of the file and folder.
 - [x] (done 2026-12-27) QNX6: an entry whose inode is past the table, one whose long name is lost, and a cleared slot whose name
   holds a slash are listed. QNX4: the same for a link.
 - [ ] `ext-deleted`: 1 to 2% of its rows have other contents than the file had, where nothing in the journal shows the reuse

@@ -15,6 +15,7 @@ import reiserfswriter as rw
 from cdexp import cli, index as indexmod
 from cdexp.disk import volumes
 from cdexp.reiserfs import ReiserError, ReiserFS, superblock
+from test_ntfs_damage import BadDisk
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -51,8 +52,9 @@ def test_a_file_of_more_items_than_are_kept_says_so(monkeypatch):
     monkeypatch.setattr(reiserfs, "MAX_FILE_RUNS", 1)
     fs = ReiserFS(io.BytesIO(rw.sample(True)[0]))
     fs.entries()
-    assert [p.split(" has ")[1] for p in fs.problems] == [
+    assert [p.split(" has ")[1] for p in fs.problems if " has " in p] == [
         "more than 1 data items: 1 not used, so its contents there read as zeros"]
+    assert "are given as zeros" in next(e for e in fs.entries() if e.name == "big.bin").note
 
 
 def test_through_the_index_and_the_commands(env, tmp_path, capsys):
@@ -355,7 +357,7 @@ def test_an_item_outside_its_leafs_keys_is_used_only_where_nothing_else_is_of_it
             (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, names, count)]
     old = [stat(4, 3), (rw.key(2, 4, 1, rw.DIRECT), 1, b"old", 0xFFFF)]
     new = [stat(4, 5), (rw.key(2, 4, 1, rw.DIRECT), 1, b"newer", 0xFFFF)]
-    last = [stat(5, 1), (rw.key(2, 5, 1, rw.DIRECT), 1, b"b", 0xFFFF)]
+    last = [stat(5, 1), (rw.key(2, 5, 1, rw.DIRECT), 1, b"b", 0xFFFF), stat(6, 0)]
     nodes = {100: rw.internal(3, [rw.key(2, 9, 0, rw.STAT)], [101, 105]),
              101: rw.internal(2, [rw.key(2, 4, 0, rw.STAT), rw.key(2, 5, 0, rw.STAT)], [102, 103, 104]),
              102: rw.leaf(root + old), 103: rw.leaf(new),
@@ -363,9 +365,10 @@ def test_an_item_outside_its_leafs_keys_is_used_only_where_nothing_else_is_of_it
              105: rw.leaf(last)}                # below (2, 9): only the node above the last leaf's says so
     fs = ReiserFS(io.BytesIO(rw.image(nodes, 100, 4)))
     got = {e.path: fs.open(e).read() for e in fs.entries()}
-    assert got == {"/a": b"newer", "/b": b"b"}
-    said, = fs.problems
-    assert said.startswith("4 item(s) lie in leaves where") and "2 used" in said
+    assert got == {"/a": b"newer", "/b": b"b", "/(object 2/8)": b"", "/(object 2/6)": b""}
+    left, placed, said = sorted(fs.problems)
+    assert "5 item(s) lie in leaves where" in said and "3 used" in said and "a part of the tree is damaged" in placed
+    assert "it can be left from an earlier state of the volume; it was made in the folder /" in left
 
 
 def test_an_internal_nodes_keys_of_both_forms():
@@ -444,3 +447,139 @@ def test_a_folder_is_told_from_a_later_one_with_its_key_by_its_generation(then, 
     row = _free_space_rows({300: rw.leaf(items)}, now)["x"]
     assert row["path"] == path
     assert row["name_note"] is None if note is None else row["name_note"].startswith(note)
+
+
+LINUX = "reiserfs-3.6.img.gz"               # its tree: node 8213 over the leaves 8211, 8212 and 8214 to 8223
+
+
+def _without(node: int | None, how: str = "zeros"):
+    """The volume Linux wrote with one node of its tree lost: what it lists, by path."""
+    data = bytearray(gzip.decompress((FIXTURES / LINUX).read_bytes()))
+    bad = range(0)
+    if node is not None and how == "zeros":
+        data[node * 4096:(node + 1) * 4096] = bytes(4096)
+    elif node is not None:
+        bad = range(node * 4096 + 512, node * 4096 + 1024)
+    fs = ReiserFS(BadDisk(bytes(data), bad))
+    return fs, {e.path: e for e in fs.entries()}
+
+
+@pytest.mark.parametrize("how", ["zeros", "unreadable"])
+def test_files_that_no_folder_names_are_listed_with_their_contents(how):
+    """The leaf with the folders' entries lost: 307 of 309 files and folders were not listed, and nothing counted them.
+    With a sector of it unreadable, the volume was not opened at all."""
+    before, whole = _without(None)
+    assert not before.unreadable and not any(e.note for e in whole.values()) and before.lost == []
+    fs, got = _without(8212, how)
+    docs = whole["/docs"].ref
+    found = got[f"/(object {docs >> 32}/{docs & 0xFFFFFFFF})"]
+    assert found.kind == "dir" and found.ref == docs and "it was made in the folder /" in found.note
+    assert "in part" in fs.unreadable["/"] and "can be missing" in fs.unreadable["/"]
+    same = {e.ref: e for e in got.values()}
+    assert [path for path, e in whole.items() if e.ref not in same] == ["/.reiserfs_priv"]     # was in that leaf itself
+    for e in whole.values():
+        if e.kind == "file" and "given as zeros" not in str(same[e.ref].note):
+            assert fs.open(same[e.ref]).read() == before.open(e).read()
+    assert found.path + "/big.bin" in got                       # by its own name, in the folder that has none
+    assert not any("\\x2E" in path for path in got)             # nor is the folder's own ".." listed as one in it
+
+
+@pytest.mark.parametrize("how", ["zeros", "unreadable"])
+def test_a_folder_whose_leaf_is_lost_in_part_says_so_and_only_it(how):
+    fs, got = _without(8219, how)
+    assert list(fs.unreadable) == ["/docs"] and "a part of the tree that can hold entries of it" in fs.unreadable["/docs"]
+    nameless = [e for e in got.values() if e.path.startswith("/(object ")]
+    assert len(nameless) == 126 and all("made in the folder /docs" in e.note for e in nameless)
+
+
+@pytest.mark.parametrize("node", [8211, 8216, 8218])
+def test_a_file_whose_contents_the_tree_lost_says_how_much(node):
+    """It had its right size, and zeros for its contents, with no word."""
+    before, whole = _without(None)
+    fs, got = _without(node)
+    wrong = [e for path, e in got.items() if e.kind == "file" and e.size == whole[path].size
+             and fs.open(e).read() != before.open(whole[path]).read()]
+    assert len(wrong) == 1 and f"of its {wrong[0].size} bytes: they are given as zeros" in wrong[0].note
+    assert not fs.unreadable
+
+
+def test_a_folder_one_item_of_whose_leaf_is_damaged_says_so():
+    data = bytearray(gzip.decompress((FIXTURES / LINUX).read_bytes()))
+    struct.pack_into("<H", data, 8219 * 4096 + 24 + 20, 0xFFF0)         # where its first item lies
+    fs = ReiserFS(io.BytesIO(bytes(data)))
+    fs.entries()
+    assert any("item 0 lies outside its block" in p for p in fs.problems) and "in part" in fs.unreadable["/docs"]
+
+
+def test_a_name_whose_object_is_lost_has_a_note():
+    fs, got = _without(8214)
+    lost = [e for e in got.values() if e.note]
+    assert len(lost) > 30 and all("its stat data was not found" in e.note for e in lost) and set(got) == set(_without(None)[1])
+
+
+def _small(items=()):
+    """A volume whose root folder holds the file a, with more items in its one leaf."""
+    names, count = rw.directory([(b".", 1, 2), (b"..", 0, 1), (b"a", 2, 4)])
+    every = [(rw.key(1, 2, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 0, 1_600_000_000), 0xFFFF),
+             (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, names, count),
+             (rw.key(2, 4, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, 1, 1_600_000_000), 0xFFFF),
+             (rw.key(2, 4, 1, rw.DIRECT), 1, b"a", 0xFFFF), *items]
+    fs = ReiserFS(io.BytesIO(rw.image({100: rw.leaf(every)}, 100, 2)))
+    return fs, {e.path: e for e in fs.entries()}
+
+
+def test_a_file_deleted_while_open_and_folders_that_name_each_other():
+    def folder(dir_id, objectid, name, child):
+        body, count = rw.directory([(b".", dir_id, objectid), (b"..", *child), (name, *child)])
+        return [(rw.key(dir_id, objectid, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 0, 1_600_000_000), 0xFFFF),
+                (rw.key(dir_id, objectid, 1, rw.DIRECTORY, v2=False), 0, body, count)]
+
+    fs, got = _small(items=[
+        (rw.key(2, 7, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, 4, 1_600_000_000, nlink=0), 0xFFFF),
+        (rw.key(2, 7, 1, rw.DIRECT), 1, b"open", 0xFFFF),
+        (rw.key(2, 12, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, 9, 1_600_000_000), 0xFFFF),
+        (rw.key(2, 12, 5, rw.DIRECT), 1, b"after", 0xFFFF),
+        *folder(8, 9, b"x", (9, 8)), *folder(9, 8, b"y", (8, 9)), *folder(20, 21, b"inside", (2, 12)),
+        (rw.key(2, 30, 1, rw.DIRECT), 1, b"no stat data", 0xFFFF),
+        (rw.key(0xFFFFFFFF, 7, 1, rw.DIRECT), 1, b"note", 0xFFFF)])     # Linux's own note that 7 is to be freed
+    gone = got["/(object 2/7)"]
+    assert "deleted while a program had it open" in gone.note and fs.open(gone).read() == b"open"
+    assert "deleted while" not in str(got["/a"].note)
+    assert set(got) == {"/a", "/(object 2/7)", "/(object 8/9)", "/(object 8/9)/x", "/(object 8/9)/x/y", "/(object 20/21)",
+                        "/(object 20/21)/inside"}               # the last one's file only there, though its key is before
+    inside = got["/(object 20/21)/inside"]
+    assert "holds nothing for 4 of its 9 bytes" in inside.note and fs.open(inside).read() == b"\0\0\0\0after"
+    assert [p for p in fs.problems if "neither a name nor stat data" in p] == [
+        "1 object(s) have contents in the tree, but neither a name nor stat data: not listed"]
+
+
+def test_which_objects_a_lost_node_can_have_held():
+    fs, _ = _small()
+    fs.lost = [((2, 5, 0, 0), (2, 7, 1, 2)), ((2, 6, 0, 0), (2, 8, 0, 0)), ((3, 1, 9, 1), None)]
+    is_lost = fs._is_lost()
+    assert [obj for obj in [(1, 2), (2, 4), (2, 5), (2, 6), (2, 7), (2, 8), (3, 0), (3, 1), (3, 2), (9, 9)] if is_lost(obj)] == [
+        (2, 5), (2, 6), (2, 7), (3, 1), (3, 2), (9, 9)]
+    fs.lost = [((2, 5, 0, 0), (2, 9, 0, 0)), ((2, 6, 0, 0), (2, 7, 0, 0))]
+    assert fs._is_lost()((2, 8))
+    fs.lost = [(None, (1, 2, 1, 3))]
+    assert fs._is_lost()((1, 2)) and not fs._is_lost()((1, 3))
+    fs.lost = []
+    assert not fs._is_lost()((1, 2))
+
+
+def test_a_source_that_does_not_answer_is_raised_not_called_damage():
+    from cdexp.blob import RemoteError
+
+    data = gzip.decompress((FIXTURES / LINUX).read_bytes())
+    fs = ReiserFS(BadDisk(data, range(8212 * 4096, 8213 * 4096), lambda at: RemoteError("no answer")))
+    with pytest.raises(RemoteError):
+        fs.entries()
+
+
+@pytest.mark.parametrize("limit, value, folder", [("MAX_NODES", 3, "/docs"), ("MAX_ITEMS", 20, "/docs/deep")])
+def test_a_tree_not_read_to_its_end_says_which_folders_can_lack_names(limit, value, folder, monkeypatch):
+    from cdexp import reiserfs
+
+    monkeypatch.setattr(reiserfs, limit, value)
+    fs, _ = _without(None)
+    assert any("the rest are not read" in p for p in fs.problems) and "in part" in fs.unreadable[folder]

@@ -137,8 +137,9 @@ BTRFS_READER = "2"
 # damaged folder is not taken for an empty one. 3: names of another folder's block are said to be so
 F2FS_READER = "3"
 # ReiserFS volumes indexed by this version of reiserfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): link
-# targets that are not UTF-8, items outside their leaf's keys, and a note on a journal still to be replayed
-REISERFS_READER = "1"
+# targets that are not UTF-8, items outside their leaf's keys, and a note on a journal still to be replayed. 2: objects no folder names are listed, and what a damaged tree does not
+# give is said of the folder and the file
+REISERFS_READER = "2"
 # EROFS volumes indexed by this version of erofs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
 # 1970, and link targets that are not UTF-8. 2: an inode of zeros is said, not taken for something empty
 EROFS_READER = "2"
