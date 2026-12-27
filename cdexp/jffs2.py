@@ -98,6 +98,7 @@ def crc(data: bytes) -> int:
     return zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF
 
 
+CRC_BYTES = 4 << 30                  # bytes of data of damaged nodes put through a CRC, some seconds' worth
 FIND_IN = 1 << 20                   # how far past a volume's erased (0xFF) start a first node is looked for
 # NAND page sizes and their out-of-band areas, as a dump with them (nanddump --oob, a chip-off read) interleaves them
 NAND_LAYOUTS = ((2048, 64), (4096, 128), (4096, 224), (512, 16), (8192, 448), (8192, 640), (16384, 1280))
@@ -522,6 +523,7 @@ class JFFS2:
         magic = struct.pack(order + "H", MAGIC)
         end = len(image)
         at = image.find(magic)
+        budget, inside, until = CRC_BYTES, 0, 0
         while 0 <= at <= end - 12:
             if at % 4:
                 at = image.find(magic, at + 1)
@@ -539,17 +541,30 @@ class JFFS2:
             accurate = bool(nodetype & ACCURATE)
             self.counts["obsolete"] += not accurate and nodetype & 0xC000 == 0xC000
             kind = nodetype | ACCURATE
+            covered = 0
             if kind == DIRENT and total >= DIRENT_HEAD:
-                self._dirent(at, total, accurate)
+                covered = self._dirent(at, total, accurate)
             elif kind == INODE and total >= INODE_HEAD:
-                self._inode(at, total, accurate)
+                covered = self._inode(at, total, accurate)
             elif kind == XATTR and total >= XATTR_HEAD:
-                self._xattr(at, total, accurate)
+                covered = self._xattr(at, total, accurate)
             elif kind == XREF and total >= XREF_SIZE:
-                self._xref(at, accurate)
+                covered = self._xref(at, accurate)
             else:
                 self.counts["other"] += 1
-            at = image.find(magic, at + ((total + 3) & ~3))
+            # Linux goes by the size a node says it has, whether or not the rest of it holds. A header alone could so have
+            # whole nodes after it passed by: here only what a node's CRCs cover is, and the nodes in the rest are read
+            inside += covered > 0 and at < until
+            until = max(until, at + total)
+            budget += min(covered, 0)
+            step = covered if covered > 0 else 12 if budget >= 0 else total
+            at = image.find(magic, at + ((step + 3) & ~3))
+        if budget < 0:
+            self.problems.append("damaged nodes were looked into until too much of them overlapped: whole nodes can lie in "
+                                 "the later ones, and are not read")
+        if inside:
+            self.problems.append(f"{inside} whole nodes lie in what other nodes say is theirs, which no flash's do: Linux "
+                                 "passes them by, and they are read here")
 
     def _take_unused(self) -> None:
         """Give what nodes marked as no longer used hold to what has no other: a name with no entry in use is
@@ -567,7 +582,10 @@ class JFFS2:
                 self.folder_times[ino] = times
         del self._unused_dirents, self._unused_meta, self._unused_data, self._unused_times, self._unused_versions
 
-    def _dirent(self, at: int, total: int, accurate: bool) -> None:
+    # Each of these gives how many bytes the node's CRCs cover, if they hold; else how many bytes of data were put through
+    # a CRC for nothing, below 0.
+
+    def _dirent(self, at: int, total: int, accurate: bool) -> int:
         image, order = self.image, self.order
         pino, version, ino, mctime, nsize, dtype = struct.unpack_from(order + "IIIIBB", image, at + 12)
         node_crc, name_crc = struct.unpack_from(order + "II", image, at + 32)
@@ -575,7 +593,7 @@ class JFFS2:
         if (crc(_as_made(image, at, 32, order)) != node_crc or len(name) != nsize or DIRENT_HEAD + nsize > total
                 or crc(name) != name_crc or not nsize):
             self.counts["bad_crc"] += 1
-            return
+            return 0
         times = self.folder_times if accurate else self._unused_times
         if version > times.get(pino, (-1, 0))[0]:
             times[pino] = version, mctime
@@ -588,17 +606,18 @@ class JFFS2:
             named = self.named.setdefault(key, {})
             if ino not in named or version > named[ino][0]:
                 named[ino] = (version, dtype, mctime)
+        return DIRENT_HEAD + nsize
 
-    def _inode(self, at: int, total: int, accurate: bool) -> None:
+    def _inode(self, at: int, total: int, accurate: bool) -> int:
         image, order = self.image, self.order
         (ino, version, mode, uid, gid, isize, atime, mtime, ctime, offset, csize, dsize, compr, _usercompr,
          _flags, data_crc, node_crc) = struct.unpack_from(order + "IIIHHIIIIIIIBBHII", image, at + 12)
         if crc(_as_made(image, at, 60, order)) != node_crc or INODE_HEAD + csize > total:
             self.counts["bad_crc"] += 1
-            return
+            return 0
         if csize and crc(image[at + INODE_HEAD:at + INODE_HEAD + csize]) != data_crc:
             self.counts["bad_crc"] += 1
-            return
+            return -csize
         metas, datas = (self.meta, self.data) if accurate else (self._unused_meta, self._unused_data)
         have = metas.get(ino)
         if have is None or version > have[0]:
@@ -607,8 +626,9 @@ class JFFS2:
                 node_crc, data_crc):
             self.mixed.add(ino)
         datas.setdefault(ino, []).append(_Data(version, offset, dsize, isize, compr, at + INODE_HEAD, csize))
+        return INODE_HEAD + csize
 
-    def _xattr(self, at: int, total: int, accurate: bool) -> None:
+    def _xattr(self, at: int, total: int, accurate: bool) -> int:
         image, order = self.image, self.order
         xid, version, prefix, name_len, value_len, data_crc, node_crc = struct.unpack_from(order + "IIBBHII", image,
                                                                                             at + 12)
@@ -616,25 +636,27 @@ class JFFS2:
         if (crc(_as_made(image, at, XATTR_HEAD - 4, order)) != node_crc or XATTR_HEAD + len(data) > total
                 or len(data) != name_len + 1 + value_len or crc(data) != data_crc):
             self.counts["bad_crc"] += 1
-            return
+            return -len(data)
         name = XPREFIXES.get(prefix, f"prefix {prefix}.") + data[:name_len].decode("utf-8", "surrogateescape")
         datums = self.xdatums if accurate else self._unused_xdatums
         have = datums.get(xid)
         if have is None or version > have[0]:
             datums[xid] = (version, name, data[name_len + 1:])
+        return XATTR_HEAD + len(data)
 
-    def _xref(self, at: int, accurate: bool) -> None:
+    def _xref(self, at: int, accurate: bool) -> int:
         image, order = self.image, self.order
         ino, xid, seqno, node_crc = struct.unpack_from(order + "IIII", image, at + 12)
         if crc(_as_made(image, at, XREF_SIZE - 4, order)) != node_crc:
             self.counts["bad_crc"] += 1
-            return
+            return 0
         refs = (self.xrefs if accurate else self._unused_xrefs).setdefault(ino, {})
         if xid in refs or len(refs) < MAX_ATTRS:
             refs[xid] = max(refs.get(xid, -1), seqno)
         elif len(refs) == MAX_ATTRS:
             self.problems.append(f"inode {ino}: more than {MAX_ATTRS} attribute references: the rest not read")
             refs[-1] = -1                          # said once
+        return XREF_SIZE
 
     def _attributes(self, entry: Entry, ino: int) -> None:
         """Give the entry its inode's extended attributes in effect (streams), and the earlier ones the flash still

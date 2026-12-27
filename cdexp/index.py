@@ -97,8 +97,9 @@ UDF_READER = "3"
 # note (`recovery_note`).
 # 2: extended attributes; 3: NAND dumps, a deleted file's missing bytes; 4: names whose folder is not reachable (their
 # inodes were said to have no name left); 5: a folder that a deleted one names too is not listed as deleted; 6: as Linux
-# 6.8 reads the same volumes (tests/linuxvm): folder times, and deleted files on NOR flash
-JFFS2_READER = "6"
+# 6.8 reads the same volumes (tests/linuxvm): folder times, and deleted files on NOR flash; 7: whole nodes in what a
+# damaged one says is its own
+JFFS2_READER = "7"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
 # are listed (they were left out). 3: a live folder that a deleted one names too is not listed as deleted. 4: a damaged
