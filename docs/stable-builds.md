@@ -145,6 +145,56 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261226d: 1a1f6942 (named 2026-12-26, tag object `ca35476b`)
+
+The thirty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19. 22 commits after `stable-20261226c`. CHANGELOG.md
+has every change; what matters most:
+
+- **Security, can affect results:** one damaged or changed byte in an ISO 9660 image could have the disc refused, or some of its files left out with no
+  word. cdexp now also reads the folders itself, passes over only what is damaged, and says what it found and what is lost.
+- **Fixed, can affect results:** two files of one name in a folder of an ISO disc were listed as one, of both contents; and of two files that start at one
+  place, the second got the size of the first.
+- **Fixed, can affect results:** an ISO image made by macOS's `hdiutil` without UDF was listed by its short names, without accents. Volume `0` is now the
+  Joliet tree there, and `0:rockridge` the other one; `0:joliet` no longer exists on such an image.
+- **Fixed, can affect results:** a raw CD image whose first sectors are damaged is recognized.
+- **New:** where a disk's start is damaged, a Windows dynamic disk and a ZFS pool are read by the copies at its end, and that is said.
+- **New:** `udf-history` says when a file or folder got another name.
+- **Changed:** `fat-orphans` looks at the first 256 MiB written outside the partitions where there are more than 2 GiB, and says how much it did not look at.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- **Can affect results:** on an HFS+, UFS, QNX, F2FS or EROFS volume, names can be missing from a folder a part of which was overwritten, with no word*.
+- **Can affect results:** on a JFFS2 volume, one node's header with a false size has the nodes after it passed by, and their files left out*. One whose
+  first node is damaged is not recognised*.
+- **Can affect results:** `journal` can say "this volume has no change journal" of an NTFS volume that has one, where its folder's records are damaged*.
+- A UDF disc can be refused for one damaged sector, though it keeps a second copy of what is in it*.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `1a1f6942ce183f5f84bf04855cbfe48d6729f011`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,972 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 62 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,008 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 134 min |
+
+Linux ARM64 and Windows ARM64 (tier 2) have not run it yet.
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
+`stable-20261226c`.
+
+The MCP server's build for it is `ebbf119e` (`mcp-stable-20261226d`), whose suite passed against it on macOS (11,823 passed, 88 skipped, 0 failed) and
+Windows x64 (11,788 passed, 123 skipped, 0 failed).
+
 ### stable-20261226c: ad1a27c1 (named 2026-12-26, tag object `38bebfc9`)
 
 The thirty-fifth named build, named on my own judgment under the owner's standing word of 2026-12-19. 21 commits after `stable-20261226b`. CHANGELOG.md
