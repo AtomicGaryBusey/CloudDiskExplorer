@@ -56,7 +56,7 @@ from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
 from ..disk import at_place, holds_note, merged_data_label
 from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
-                    hold_secret, iso_time, redactable, release_secret, resolve_entry, retry_after, scrub, source_waiting, waiting_on)
+                    hold_source, iso_time, redactable, release_source, resolve_entry, retry_after, scrub, source_waiting, waiting_on)
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
@@ -148,11 +148,12 @@ def _save_flag(body) -> tuple[dict, bool]:
 
 
 def _base_source(source: str) -> str:
-    """The source at the bottom of an inner: chain (a saved disk's name, a URL or a path); others as they are."""
+    """The source at the bottom of an inner: and snapshot: chain (a saved disk's name, a URL or a path); others as
+    they are."""
     from ..inner import split_outer
 
-    while source.startswith("inner:"):
-        source = split_outer(source)[0]
+    while source.startswith(("inner:", "snapshot:")):
+        source = split_outer(source)[0] if source.startswith("inner:") else source.partition("#")[2]
     return source
 
 
@@ -537,8 +538,6 @@ class App:
         if row["kind"] != "file":
             raise ApiError(400, f"{row['path']} is a {row['kind']}, not an image file", "bad_request")
         source = f"inner:{outer if outer is not None else name}#{label}:{row['path']}"
-        base = _base_source(source)
-        hold = outer is not None and base.startswith(("http://", "https://"))
         try:
             split(source)
         except ValueError as exc:
@@ -552,9 +551,9 @@ class App:
             known = inner_name in self.library.transient
             self.library.transient[inner_name] = source
         # The outer transient disk's URL is in this source too: held for as long as this image is open, so its SAS stays
-        # redacted after the outer disk is closed (released by _release_source when this one is)
-        if hold and not known:
-            hold_secret(base, urlsplit(base).query)
+        # redacted after the outer disk is closed (released when this one is)
+        if not known:
+            hold_source(source)
         try:
             layout = self._layout(inner_name)
         except ApiError as exc:
@@ -668,10 +667,9 @@ class App:
                 raise ApiError(409, f"at most {MAX_TRANSIENT} disks are open this way; remove one first", "busy")
             previous = self.library.transient.get(name)
             self.library.transient[name] = url
-        if url.startswith(("http://", "https://")):
-            hold_secret(url, urlsplit(url).query)
+        hold_source(url)
         if previous is not None:
-            self._release_source(previous)
+            release_source(previous)
         self.library.forget(name)
         self.library.drop(name)
         try:
@@ -683,14 +681,6 @@ class App:
                 self.remove_disk(name)
             raise
         return {"name": name, "description": cli._describe(url, hide_paths=True), "transient": True, **layout}
-
-    @staticmethod
-    def _release_source(source: str) -> None:
-        """Release what one transient disk's URL held (counted: another disk with the same URL keeps it redacted). An
-        image open-inner opened from a transient disk names that disk's URL inside its own source, and held it too."""
-        base = _base_source(source)
-        if base.startswith(("http://", "https://")):
-            release_secret(base, urlsplit(base).query)
 
     def remove_disk(self, name):
         if name in self.library.transient:   # open-inner or transient: forget it, nothing is saved
@@ -714,7 +704,7 @@ class App:
         # next reopen naming a disk that is gone: they are closed with it. (One opened from another opened image
         # stays open when that one is closed: its source names the saved disk itself, not the image's handles.)
         with self.lock:
-            under = [n for n, s in self.library.transient.items() if s.startswith("inner:") and _base_source(s) == name]
+            under = [n for n, s in self.library.transient.items() if s != name and _base_source(s) == name]
         for inner in under:
             self._close_transient(inner)
         return {"removed": name, **({"closed": sorted(under)} if under else {})}
@@ -725,7 +715,7 @@ class App:
         self.library.forget(name)
         self.library.drop(name)
         if source:
-            self._release_source(source)
+            release_source(source)
 
     def _layout(self, name) -> dict:
         return self._when_read(name, lambda state, **how: state.layout(**how))

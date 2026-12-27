@@ -104,6 +104,38 @@ def release_secret(*values) -> None:
                 _HELD.pop(value, None)
 
 
+def source_urls(source: str) -> list[str]:
+    """Every http(s) URL a disk's source is made of, split as cdexp splits it to open it."""
+    if source.startswith(("http://", "https://")):
+        return [source]
+    if source.startswith("inner:"):
+        from ..inner import split_outer
+
+        return source_urls(split_outer(source)[0])
+    kind, colon, body = source.partition(":")
+    if kind == "raw":
+        return source_urls(body)
+    if kind == "snapshot":
+        return source_urls(body.partition("#")[2])
+    if kind == "parents":
+        folders, _, child = body.partition("#")
+        return [url for folder in folders.split("+") for url in source_urls(folder)] + source_urls(child)
+    if kind in ("chain", "optical", "md", "zpool", "ldm", "vg", "spaces", "parts"):
+        return [url for part in body.partition("#")[0].split("+") for url in source_urls(part)]
+    return []
+
+
+def hold_source(source: str) -> None:
+    """The URLs of a disk opened for the session, and their queries, redacted from here on (release_source)."""
+    for url in source_urls(source):
+        hold_secret(url, urlsplit(url).query)
+
+
+def release_source(source: str) -> None:
+    for url in source_urls(source):
+        release_secret(url, urlsplit(url).query)
+
+
 class Waits:
     """The reads of one job or download that are waiting out an outage of the disk's source, by thread (a job's
     prefetch threads wait each on its own read): blob.FAILED_REQUESTS.counted's `waiting` callback. Registered

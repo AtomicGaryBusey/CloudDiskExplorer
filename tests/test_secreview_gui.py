@@ -396,6 +396,29 @@ def test_secrets_held_in_memory_are_scrubbed_from_any_text_until_released():
     assert "hunter2-key" in scrub("hunter2-key")
 
 
+@pytest.mark.parametrize("form, count", [
+    ("{0}", 1), ("snapshot:1#{0}", 1), ("inner:{0}#0:/a.zip", 1), ("inner:snapshot:1#{0}#0:/a.zip", 1),
+    ("snapshot:1#inner:{0}#/a.qcow2", 1), ("parents:{0}+{1}#{2}", 3), ("snapshot:1#parents:/dir+{0}#{1}", 2),
+    ("chain:{0}+saved+{1}", 2), ("spaces:{0}+{1}#Space", 2), ("optical:{0}+{1}#2", 2), ("parts:{0}+{1}", 2),
+    ("md:{0}+/a.img", 1), ("vg:{0}#VG/LV", 1), ("web01", 0), ("/a/b.img", 0), ("ebs://snap-0?region=us-east-2", 0)])
+def test_every_url_of_a_disk_opened_for_the_session_is_held(form, count):
+    """Only a source that is one URL was held: a chain's, a parents: folder's or a snapshot:'s could be quoted by an
+    error or a job message (the commit security review, 2026-12-27)."""
+    from cdexp.gui.state import _HELD, hold_source, release_source, scrub
+
+    urls = [f"https://host{n}.example/tok-{n}aaaa/disk{n}.vhdx?key=secret{n}" for n in range(count)]
+    before = dict(_HELD)
+    source = form.format(*urls)
+    hold_source(source)
+    try:
+        for n, url in enumerate(urls):
+            text = scrub(f"cannot open {url}: refused; query key=secret{n}")
+            assert f"tok-{n}" not in text and f"secret{n}" not in text
+    finally:
+        release_source(source)
+    assert dict(_HELD) == before
+
+
 def test_a_secret_two_disks_share_stays_redacted_until_both_are_gone(monkeypatch, tmp_path):
     """Held secrets are counted (automated security review): one password kept in memory for two disks, or a key
     replaced by another, never stops being redacted while something still holds it."""

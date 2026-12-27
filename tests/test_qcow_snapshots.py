@@ -181,6 +181,29 @@ def test_the_gui_opens_one(tmp_path, env, server):  # noqa: F811
     assert "qcow2-snapshots" in server.json("GET", "/api/info")["features"]
 
 
+def test_a_snapshot_opened_from_a_saved_disk_is_closed_with_it(tmp_path, env, server):  # noqa: F811
+    with tarfile.open(FIXTURES / "qcow-snapshots.tar.gz") as t:
+        t.extractall(tmp_path, filter="data")
+    server.json("POST", "/api/disks", {"name": "web01", "url": str(tmp_path / "many.qcow2")}, expect=201)
+    server.json("POST", "/api/disks", {"name": "then", "url": "snapshot:1#web01", "transient": True}, expect=201)
+    assert server.json("DELETE", "/api/disks/web01")["closed"] == ["then"]
+
+
+def test_a_url_opened_for_the_session_is_in_no_message(env, server, monkeypatch):  # noqa: F811
+    from cdexp.gui.state import _HELD
+
+    before = dict(_HELD)
+    url = "http://127.0.0.1:9/tok-0f3a9c/a.qcow2?key=hunter22"
+
+    def refused(*_args, **_kwargs):
+        raise ValueError(f"no reader for {url}")
+
+    monkeypatch.setattr(cli, "open_any", refused)
+    answer = server.json("POST", "/api/disks", {"name": "mem", "url": f"snapshot:1#{url}", "transient": True}, expect=502)
+    assert "no reader for" in answer["error"] and "tok-0f3a9c" not in json.dumps(answer) and "hunter22" not in json.dumps(answer)
+    assert dict(_HELD) == before                    # and released, as it did not open
+
+
 def test_a_signed_url_in_it_is_not_shown():
     source = "snapshot:1#https://host.example/a/b.qcow2?sig=SECRET"
     assert "SECRET" not in cli._describe(source) and cli._describe(source).startswith("snapshot:1#https://host.example/")

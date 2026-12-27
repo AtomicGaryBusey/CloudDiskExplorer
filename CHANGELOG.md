@@ -9,6 +9,8 @@
 
 - **Added:** a qcow2 image is read as it was at one of its internal snapshots: `snapshot:ID#IMAGE`, as any disk (feature `qcow2-snapshots`; in the GUI too).
   `info` lists the snapshots with their times, and says when some could not be listed.
+- **Security:** the GUI keeps each URL of a disk opened for the session out of its messages when the source has several (`chain:`, `parents:`, `parts:`,
+  `optical:`, `spaces:`, `md:`, ...), not only when it is one URL. An error could quote such a URL, with its access token.
 - **Fixed, can affect results:** where a part of a sparse VMDK's grain directory or tables was damaged to zeros, what it maps was read as zeros (in a
   snapshot, as the parent's data), with no word. It is now read from the second copy that the image keeps, and a warning says so. `check-disk`
   compares the two copies (`grain tables`).
