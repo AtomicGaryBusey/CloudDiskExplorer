@@ -9641,10 +9641,10 @@ def _warn_not_pinned(prog: str) -> None:
 
 def _warn_second_tables(prog: str, before: int) -> None:
     """Parts of a VMDK's map that were damaged, and read from the copy that the image keeps."""
-    from .vmdk import SECOND
+    from .vmdk import MAX_MENDED, SECOND
 
     if count := SECOND.count - before:
-        print(f"{prog}: warning: {count} damaged sector(s) of a VMDK's grain directory or tables were read from the image's "
+        print(f"{prog}: warning: {count}{' or more' if count >= MAX_MENDED else ''} damaged sector(s) of a VMDK's grain directory or tables were read from the image's "
               "second copy: other programs can show other contents there. check-disk compares the two copies", file=sys.stderr)
 
 

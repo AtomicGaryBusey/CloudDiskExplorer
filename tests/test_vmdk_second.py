@@ -86,6 +86,65 @@ def test_a_table_that_two_entries_name_is_mended_for_each_by_its_own_copy(sets):
         assert {n: disk.grain_sector(n * 512) for n in order} == dict(enumerate(want))      # from the cache
 
 
+def test_an_entry_whose_copy_is_no_better_does_not_keep_the_other_from_its_own(sets):
+    """Two entries name one damaged table; only the second one's copy is good."""
+    folder, _ = sets
+    good = (folder / "base.vmdk").read_bytes()
+    first, other = struct.unpack_from("<2I", good, SECOND_GD * 512)
+    both = _put(_put(_put(good, GT, bytes(512)), GD, struct.pack("<2I", GT, GT)), first, bytes(512))
+    right = _put(both, other, struct.pack("<I", 128).ljust(512, b"\0"))
+    for order in ((0, 1), (1, 0)):
+        disk = _open(right)
+        assert {n: disk.grain_sector(n * 512) for n in order} == {0: 0, 1: 128}
+
+
+def test_a_mended_table_from_unread_sectors_is_said_of_every_file(sets):
+    """The image's own container could not read the first copy (an E01's zeros): each file read by the table hears of it."""
+    from cdexp import neverread
+
+    folder, _ = sets
+
+    class Outer(BadDisk):
+        def read(self, n=-1):
+            at = self.tell()
+            data = super().read(n)
+            neverread.note(self, at, len(data))
+            return data
+
+    fh = Outer(_put((folder / "base.vmdk").read_bytes(), GT, bytes(512)))
+    fh.cdexp_never_read = neverread.Record([(GT * 512, 512)], fh.size)
+    disk = vmdk.VmdkDisk(fh)
+    heard = []
+
+    class Asker:
+        @property
+        def top(self):
+            return self
+
+        def asked(self, _disk, offset, length):
+            if offset <= GT * 512 < offset + length:
+                heard[-1].append(offset)
+
+    for _ in range(2):
+        heard.append([])
+        token = neverread._reading.set(Asker())
+        try:
+            disk.grain_sector(0)
+        finally:
+            neverread._reading.reset(token)
+    assert heard[0] and heard[1]
+
+
+def test_what_is_kept_of_a_crafted_image_is_bounded(sets, monkeypatch):
+    folder, _ = sets
+    monkeypatch.setattr(vmdk, "MAX_MENDED", 1)
+    disk = _open(_put(_put((folder / "base.vmdk").read_bytes(), GT, bytes(512)), GT + 5, bytes(512)))
+    assert disk.grain_sector(0) > 1 and any(disk._table(1)[128:256]) and len(disk.mended) == 1
+    assert "1 or more damaged sector" in disk.describe()
+    small = vmdk.VmdkDisk(io.BytesIO((folder / "base.vmdk").read_bytes()), table_bytes=1 << 20)
+    assert small._table_limit == (1 << 20) // (2048 + 256)          # what a table costs beside its entries counts too
+
+
 def test_a_mended_table_is_kept(sets):
     folder, _ = sets
     disk = _open(_put((folder / "base.vmdk").read_bytes(), GT, bytes(512)))

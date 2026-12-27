@@ -50,6 +50,8 @@ MAX_GRAIN = 1 << 24                  # 16 MiB: far above any grain VMware makes 
 MAX_DESCRIPTOR = 1 << 20
 MAX_GD_ENTRIES = 1 << 24
 GRAIN_CACHE = 64
+TABLE_COST = 256                     # and what each costs beside its entries: a crafted image's can have one entry
+MAX_MENDED = 1 << 16                 # damaged sectors counted of one extent
 MAX_COMPARED = 256 << 20             # bytes of grain tables compared by check-disk: a 4 TiB disk's, at 64 KiB grains
 PER_SECTOR = SECTOR // 4             # entries of a directory or table in a sector
 MAX_DESCRIPTOR_LINE = 4096
@@ -209,9 +211,9 @@ class VmdkDisk(io.RawIOBase):
         self.mended_said: int | None = None     # how many of them describe() says, once keep_said has fixed it
         self.second_at = header["rgd"] if header["flags"] & FLAG_SECOND and not self.compressed else 0
         self._second_gd: array | None = None
-        self.gd = self._mend(-1, header["gd"], self.second_at, tables)
+        self.gd, _ = self._mend(-1, header["gd"], self.second_at, tables)
         self._tables: OrderedDict[int, array] = OrderedDict()   # by file sector: aliased entries share one copy
-        self._table_limit = max(1, table_bytes // (self.gtes * 4))
+        self._table_limit = max(1, table_bytes // (self.gtes * 4 + TABLE_COST))
         self._decoded: OrderedDict[int, bytes] = OrderedDict()
         self.pos = 0
         self.cache_path = getattr(fh, "cache_path", None)
@@ -270,9 +272,9 @@ class VmdkDisk(io.RawIOBase):
                 self._second_gd = array("I")
         return self._second_gd[index] if index < len(self._second_gd) else 0
 
-    def _mend(self, index: int, first: int, second, count: int) -> array:
+    def _mend(self, index: int, first: int, second, count: int) -> tuple[array, bool]:
         """The directory (`index` -1) or grain table `index` at sector `first`, each sector of it that is damaged taken
-        from the copy at `second` (a sector, or what gives it when asked), where that copy's is not."""
+        from the copy at `second` (a sector, or what gives it when asked), where that copy's is not. And whether any was damaged."""
         entries, why, lost = None, None, set()      # lost: not read at all, so the second copy's, zeros too, is all there is
         try:
             entries = self._directory(first, count, index)
@@ -295,12 +297,12 @@ class VmdkDisk(io.RawIOBase):
                     for at in bad:
                         if at in lost or at not in worse:
                             entries[at:at + PER_SECTOR] = copy[at:at + PER_SECTOR]
-                            if (index, at) not in self.mended:
+                            if (index, at) not in self.mended and len(self.mended) < MAX_MENDED:
                                 self.mended.add((index, at))
                                 SECOND.count += 1
         if why is not None:
             raise why
-        return entries
+        return entries, bool(bad)
 
     def _by_sector(self, first: int, count: int, index: int) -> tuple[array, set[int]]:
         """What can be read of a directory or table, sector by sector, and the sectors that cannot."""
@@ -329,20 +331,18 @@ class VmdkDisk(io.RawIOBase):
         sector = self.gd[index]
         if sector == 0:
             return None
-        # A table mended from its second copy is kept for its own number only: another entry of the directory that names
-        # the same sector has another second copy.
+        # A table with a damaged sector is kept for its own number only, mended or not: another entry of the directory that
+        # names the same sector has another second copy.
         own = -1 - index
         kept = own if own in self._tables else sector
         table = self._tables.get(kept)
         if table is not None:
             self._tables.move_to_end(kept)
-            neverread.again(self, ("table", kept))
+            neverread.again(self, ("table", sector))
             return table
         with neverread.making(self, ("table", sector)):
-            table = self._mend(index, sector, lambda: self._second(index), self.gtes)
-        if any((index, at) in self.mended for at in range(0, self.gtes, PER_SECTOR)):
-            sector = own
-        self._tables[sector] = table
+            table, damaged = self._mend(index, sector, lambda: self._second(index), self.gtes)
+        self._tables[own if damaged and self.second_at else sector] = table
         while len(self._tables) > self._table_limit:
             self._tables.popitem(last=False)
         return table
@@ -519,7 +519,7 @@ class VmdkDisk(io.RawIOBase):
         if self.header["unclean"]:
             notes.append("not closed cleanly (uncleanShutdown set)")
         if count := len(self.mended) if self.mended_said is None else self.mended_said:
-            notes.append(f"{count} damaged sector{'s' if count > 1 else ''} of its grain directory or "
+            notes.append(f"{count}{' or more' if count >= MAX_MENDED else ''} damaged sector{'s' if count > 1 else ''} of its grain directory or "
                          "tables read from the image's second copy")
         return (f"VMDK, {kind}, {self.size / 2**30:.2f} GiB, {self.grain >> 10} KiB grains"
                 + (f"; {', '.join(notes)}" if notes else ""))
