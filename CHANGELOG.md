@@ -57,7 +57,8 @@
   refused. It is now read by the copy that the disc keeps of each, and a note says so.
 - **Fixed, can affect results:** `journal` said "this volume has no change journal" for almost any error in looking it up, such as a damaged
   file record of the journal or of the folder `$Extend`. It says so now only where that folder was read, does not list the journal, and no
-  file record in use is a change journal's. Otherwise it says that the journal could not be looked up, and why (the MCP server's list).
+  file record in use is a change journal's. Otherwise it says that the journal could not be looked up, and why (the MCP server's list). Every stable build up to
+  `stable-20261226d` has this fault. The API's feature `journal-absence-known` tells a program that the first message can be relied on.
 - **Added:** where the folder `$Extend` is damaged, `journal`, `check-times`, `recycle-bin` and `burns` read the change journal by its own
   file record, if the volume's index has it. A note says so.
 - **Fixed, can affect results:** two files of one name in one folder of an ISO 9660 disc were listed as one file, of both contents; and of two

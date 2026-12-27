@@ -1111,7 +1111,11 @@ def test_a_journal_is_read_by_its_own_record_where_extend_is_damaged(image, env,
 
 
 def test_a_file_elsewhere_with_the_journals_name_is_not_the_journal(image, env, monkeypatch):
-    """(The commit security review.) Anyone can call a file $UsnJrnl and give it a stream $J."""
+    """(The commit security review.) Anyone can call a file $UsnJrnl and give it a stream $J. The two messages are what the
+    feature journal-absence-known promises (the Codex review of the MCP server, 2026-12-27)."""
+    from cdexp.gui import server
+
+    assert "journal-absence-known" in server.FEATURES
     raw = image.read_bytes()
     own = MFT + 36 * 1024
     name = raw[own:own + 1024].index("$UsnJrnl".encode("utf-16-le"))
