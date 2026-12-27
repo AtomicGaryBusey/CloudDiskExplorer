@@ -632,7 +632,7 @@ def test_the_note_of_a_nameless_file_does_not_grow_with_its_folders_path():
     assert "made in the folder /nnn" in lost.note and "[...]" in lost.note and len(lost.note) < 700
 
 
-def test_blocks_of_the_journal_and_free_ones_that_cannot_be_read_are_counted():
+def test_blocks_of_the_journal_and_free_ones_that_cannot_be_read_are_counted(monkeypatch):
     """Deleted files whose records lay there were missing with no word."""
     whole, _ = _busy()
     every = {f["object"] for f in whole.history()}
@@ -649,6 +649,10 @@ def test_blocks_of_the_journal_and_free_ones_that_cannot_be_read_are_counted():
     fs = ReiserFS(BadDisk(data, range(free[3] * 4096, free[3] * 4096 + 512)))
     assert [block for block, _ in fs.free_leaves()] == free[:3] + free[4:]
     assert any(p.startswith("1 free block(s) could not be read") for p in fs.problems)
+    fs = ReiserFS(BadDisk(data, range(free[3] * 4096, free[3] * 4096 + 512)))
+    monkeypatch.setattr("cdexp.reiserfs.MAX_FREE_SCAN", len(free))      # what was not read is said where the scan stops, too
+    assert len(list(fs.free_leaves())) < len(free) - 1
+    assert [p.split()[0] for p in fs.not_read] == ["more", "1"]
 
 
 def test_a_block_number_past_the_volume_is_not_read_from_what_lies_after_it():
@@ -687,3 +691,14 @@ def test_a_deleted_files_block_number_past_the_volume_gives_no_bytes_and_no_hash
     item = 1, 1, struct.pack("<4I", 200, 513, 0, 202), None             # a block, none of the volume's, a hole, a block
     assert fs._pieces((9, 9), 4 * 4096, [item]) == [
         (0, 4096, 200 * 4096, None), (2 * 4096, 4096, None, None), (3 * 4096, 4096, 202 * 4096, None)]
+
+
+def test_bitmaps_that_cannot_be_read_are_one_note_however_many():
+    """A crafted number of blocks gives a million bitmaps past the end: each had a note, compared with all before it."""
+    fs, _ = _busy()
+    fs.sb["block_count"] = 1 << 32
+    assert sum(1 for _ in fs.free_leaves()) > 0
+    groups = (1 << 32) // (4096 * 8)
+    held = -(-len(fs.fh.getvalue()) // (4096 * 4096 * 8))
+    assert fs.not_read == [f"{groups - held} bitmap block(s) could not be read: which of the blocks they tell of are free is "
+                           "not known, and none was looked at"]

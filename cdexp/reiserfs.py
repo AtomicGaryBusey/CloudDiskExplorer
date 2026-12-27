@@ -603,12 +603,20 @@ class ReiserFS:
         bs, count = self.block_size, self.sb["block_count"]
         per = bs * 8
         first_bitmap = 0x10000 // bs + 1
-        scanned = bad = 0
+        scanned = bad = unmapped = 0
+
+        def tell() -> None:
+            if unmapped:
+                self._not_read(f"{unmapped} bitmap block(s) could not be read: which of the blocks they tell of are free is not "
+                               "known, and none was looked at")
+            if bad:
+                self._not_read(f"{bad} free block(s) could not be read: deleted files whose records lie there are missing")
+
         for group in range(-(-count // per)):
             try:
                 bitmap = self.block(first_bitmap if group == 0 else group * per)
             except ReiserError:
-                self._not_read(f"bitmap of blocks {group * per} on: not read; its free blocks not scanned")
+                unmapped += 1
                 continue
             run: list[int] = []
             for bit in range(min(per, count - group * per) + 1):
@@ -619,6 +627,7 @@ class ReiserFS:
                 if run:
                     if scanned + len(run) > MAX_FREE_SCAN:
                         self._not_read(f"more than {MAX_FREE_SCAN} free blocks: the rest not scanned for stale leaves")
+                        tell()
                         return
                     scanned += len(run)
                     try:
@@ -642,8 +651,7 @@ class ReiserFS:
                         if level == 1 and 0 < nr <= (bs - 24) // 24 and free_space <= bs - 24 - 24 * nr:
                             yield block, raw
                 run = [group * per + bit] if free else []
-        if bad:
-            self._not_read(f"{bad} free block(s) could not be read: deleted files whose records lie there are missing")
+        tell()
         log(f"{scanned} free block(s) scanned for stale leaves")
 
     def journal_copies(self):
