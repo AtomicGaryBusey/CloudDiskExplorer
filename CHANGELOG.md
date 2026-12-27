@@ -9,6 +9,9 @@
 
 - **Fixed:** a qcow image that does not say what its backing file is (qcow version 1, and qcow2 images that older QEMUs made) opens over a raw one:
   a file of that name beside it that is no qcow, VHD, VHDX, VMDK or VDI is read as raw, as QEMU does, and `info` says so. It was refused as "not a VHD or VHDX".
+- **Fixed:** what cdexp keeps of a disk that reads several files, one of them at a URL (an image over a parent, a qcow2 with a data file, a set), is kept
+  under the versions of all of them. It was kept under the first file's: after a change of another one, the earlier list of volumes was used, and where that
+  one has no strong ETag the earlier index too. Such a disk is indexed again once.
 - **Added:** qcow2 images that keep their data in an external file (`data_file=`) are read: the file is looked for by its name only, beside the image or in
   a `parents:` folder, and the image is refused without it. They were refused.
 - **Added:** qcow2 images with extended L2 entries (`extended_l2=on`: subclusters) are read. They were refused.

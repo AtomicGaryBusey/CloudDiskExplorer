@@ -196,6 +196,8 @@ CASES = {
     "inner: of a sparse bundle": (None, lambda f, fat, raws: _first_file(f, _bundle(f))),
     "inner: of a Parallels bundle": (None, lambda f, fat, raws: _first_file(f, _parallels(f))),
     "qcow2 chain": (3, lambda f, fat, raws: _taken(f, "qcow-sets.tar.gz", "grandchild.qcow2", "child.qcow2", "base.qcow2")[0]),
+    "snapshot: of a qcow2": (1, lambda f, fat, raws: "snapshot:@1#" + _taken(f, "qcow-snapshots.tar.gz", "many.qcow2")[0]),
+    "qcow2 with a data file": (2, lambda f, fat, raws: _taken(f, "qcow-datafile.tar.gz", "plain.qcow2", "plain.data")[0]),
     "qcow2 on a raw file": (2, lambda f, fat, raws: _taken(f, "qcow-sets.tar.gz", "onraw.qcow2", "raw.img")[0]),
     "VDI chain": (3, lambda f, fat, raws: _taken(f, "vdi-chain.tar.xz", "grandchild.vdi", "child.vdi", "base.vdi")[0]),
     "VHDX chain": (None, lambda f, fat, raws: _taken(f, "avhdx-win11.tar.xz")[1]),

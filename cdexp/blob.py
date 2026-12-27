@@ -626,6 +626,25 @@ def source_version(disk) -> str | None:
     return hashlib.sha256("\n".join(sorted(said)).encode("utf-8", "surrogateescape")).hexdigest()[:24]
 
 
+def kept_by_all_sources(disk, source: str, cache_dir) -> None:
+    """Where what is made of a disk that reads several files is kept (its list of volumes, its indexes), when one of them is
+    at a URL: a folder that every one of them names. The folder of the file opened first said nothing of the others (a
+    parent, a qcow2's data file, a set's later parts), so what was made of an earlier version of one of those was used. With
+    one that has no strong version marker it is a folder of this session's own, as for such a file alone."""
+    noted = getattr(disk, "cdexp_sources", None) or []
+    if len(noted) < 2 or isinstance(disk, RemoteDisk) or not readers_under(disk):
+        return
+    version, base = source_version(disk), getattr(disk, "cache_path", None)
+    if version is not None and base is not None:
+        disk.cache_path = Path(base) / f"sources-{version}"
+    else:
+        named = f"{source}|{base}|{version or SESSION}"
+        disk.cache_path = Path(cache_dir) / f"sources-{hashlib.sha256(named.encode('utf-8', 'surrogateescape')).hexdigest()[:24]}"
+    disk.cache_path.mkdir(parents=True, exist_ok=True)
+    if version is None:
+        _forget_at_exit(disk.cache_path)
+
+
 MOST_LOOKED = 10_000        # objects under one disk looked at for them: an E01 set or a split image can have hundreds of files
 
 
