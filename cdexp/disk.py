@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .blob import RemoteError
 from .blob import LocalDisk, RemoteDisk
-from .unread import Lost, Soft, answered, hard, lost_of, met, place, soft, unanswered
+from .unread import Lost, Soft, answered, hard, lost_of, met, place, soft, unanswered, words
 
 VHD_FOOTER = 512
 VHD_TYPES = {2: "fixed", 3: "dynamic", 4: "differencing"}
@@ -483,7 +483,7 @@ def _by_boot_copy(fh, seen: Soft):
             if unanswered(exc) is not None:
                 raise
             fh.cdexp_note = (f"sector 0 {why}, and nothing is recognised; an {name} boot sector's copy is at {where}, but "
-                             f"no {name} volume opens by it: {exc or type(exc).__name__}").replace("an FAT32", "a FAT32")
+                             f"no {name} volume opens by it: {words(exc)}").replace("an FAT32", "a FAT32")
             continue
         fh.cdexp_note = (f"sector 0 {why}: opened by the copy of the {name} boot sector at {where}. No other file "
                          f"system is recognised here, but if the volume was formatted again, this is what it held before")
@@ -518,7 +518,7 @@ def _by_superblock_copy(fh, seen: Soft):
             if unanswered(exc) is not None:
                 raise
             fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), (
-                f"{said}. A copy of it is at byte {at}, but no volume opens by it: {exc or type(exc).__name__}")]))
+                f"{said}. A copy of it is at byte {at}, but no volume opens by it: {words(exc)}")]))
             continue
         fh.cdexp_note = (f"{said}: opened by the copy of it at byte {at}"
                          + (f", {EARLIER}" if kind == "qnx" else "")
@@ -1517,21 +1517,50 @@ def _zfs_volumes(container: "Volume", at_end: bool = False) -> list:
     return out
 
 
+def _apfs_by_copy(container: "Volume") -> str:
+    """What is said of an APFS container whose block 0 is damaged and that a checkpoint's superblock opens (kept as
+    `cdexp_nx`), "" for none: only where nothing else is recognised, as the checkpoints outlast a format."""
+    from .apple import apfs_superblock_copy
+    from .archive.tail import _signature
+
+    other = SubFile(container.fh, 0, container.size)            # its notes are not the container's
+    seen = soft(other)
+    if _signature(seen):        # another file system's start: 64 KiB of it are not asked for, as a source may not give them
+        return ""
+    found = apfs_superblock_copy(container.fh)
+    if found is None:
+        return ""
+    if detect_encryption(seen) or detect_filesystem(other)[0] or _holds_other(seen, "APFS"):
+        return ""
+    container.fh.cdexp_nx = found
+    return (f"block 0, the superblock of an APFS container, is damaged: opened by the one of a checkpoint, at byte {found[0]}. "
+            "No other file system is recognised here, but if the volume was formatted again, this is what it held before")
+
+
+def _as_opened(vol: "Volume", container: "Volume", by_copy: str) -> "Volume":
+    if by_copy:
+        vol.fh.cdexp_nx = vol.fh.cdexp_boot = container.fh.cdexp_nx
+        vol.fh.cdexp_note = vol.trouble = by_copy
+    return vol
+
+
 @answered()
 def _apfs_volumes(container: "Volume") -> list:
     """The volumes inside an APFS container partition, each its own Volume ("LABEL:apfsN")."""
     from .apple import apfs_declared_size, apfs_volumes, is_apfs_container
 
-    is_container = False
+    is_container, by_copy = False, ""
     try:
-        is_container = is_apfs_container(container.fh)
+        is_container = is_apfs_container(soft(container.fh))
         if not is_container:
-            return []
+            by_copy = _apfs_by_copy(container)
+            if not by_copy:
+                return []
         declared = apfs_declared_size(container.fh)
         found = apfs_volumes(container.fh)
     except Exception as exc:                # a damaged container is said, and the disk's other volumes still listed
-        if is_container:
-            container.trouble = f"APFS container, its volumes not listed: {exc or type(exc).__name__}"
+        if is_container or by_copy:
+            container.trouble = f"APFS container, its volumes not listed: {words(exc)}"
             container.description += f" ({container.trouble})"
         else:
             soft(container.fh).note(exc)
@@ -1540,7 +1569,7 @@ def _apfs_volumes(container: "Volume") -> list:
         container.fh.seek(0)
     short = f", {declared} bytes by its own superblock but only {container.size} here: what lies past them is not " \
             f"read" if declared > container.size else ""
-    container.description += f" (APFS container{short})"
+    container.description += f" (APFS container{short})" + (f" ({by_copy})" if by_copy else "")
     out = []
     for index, name, why, encrypted, hint in found:
         description = f"APFS volume {name!r}" + (", encrypted (FileVault)" if encrypted else "") + \
@@ -1549,7 +1578,7 @@ def _apfs_volumes(container: "Volume") -> list:
                      SubFile(container.fh, 0, container.size) if not isinstance(container.fh, SubFile) else
                      SubFile(container.fh.parent, container.fh.offset, container.size))
         vol.tree = f"apfs:{index}"
-        out.append(vol)
+        out.append(_as_opened(vol, container, by_copy))
     from .apple import apfs_groups
 
     try:   # each macOS install (10.15+), also as one volume: what macOS shows at / once booted
@@ -1565,7 +1594,7 @@ def _apfs_volumes(container: "Volume") -> list:
                         f"firmlinks", SubFile(container.fh, 0, container.size) if not isinstance(container.fh, SubFile)
                         else SubFile(container.fh.parent, container.fh.offset, container.size))
         merged.tree = f"apfsmac:{system}:{data}"
-        out.append(merged)
+        out.append(_as_opened(merged, container, by_copy))
     container.holds += [vol.label for vol in out]
     return out
 

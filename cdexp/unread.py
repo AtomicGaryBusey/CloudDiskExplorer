@@ -123,6 +123,11 @@ class NoAnswer(str):
     """Why a folder was not read, when its source did not answer: told apart so from what is damaged (index.py)."""
 
 
+def words(exc: BaseException) -> str:
+    """The error's own words, or some where it has none: a message must not end in ": "."""
+    return str(exc) or ("what is there ends too early" if isinstance(exc, EOFError) else type(exc).__name__)
+
+
 def reason(exc: BaseException, text: str | None = None) -> str:
     """Why a folder could not be listed, in `text` (or the error's own words): a NoAnswer where that is the reason."""
     return (NoAnswer if unanswered(exc) is not None else str)(str(exc) if text is None else text)

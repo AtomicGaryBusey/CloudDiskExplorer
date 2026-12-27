@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from .names import escape_component, escape_lone_surrogates
 from . import account, seeking
-from .unread import IN_PART, answered, reason, unanswered
+from .unread import IN_PART, answered, damage, reason, unanswered, words
 
 
 class AppleError(Exception):
@@ -409,8 +409,8 @@ def _join(path: str, name: str) -> str:
 
 def _unread(reader, path: str, exc: Exception) -> None:
     """A directory the reader could not list: a problem to log, and a gap the index keeps (reader.unreadable)."""
-    _note(reader.problems, f"unreadable directory {path}: {exc}")
-    reader.unreadable[path] = reason(exc, f"{type(exc).__name__}: {exc}"[:500])
+    _note(reader.problems, f"unreadable directory {path}: {words(exc)}")
+    reader.unreadable[path] = reason(exc, f"{type(exc).__name__}: {words(exc)}"[:500])
 
 
 def _note(problems: list, text: str) -> None:
@@ -436,9 +436,69 @@ def is_apfs_container(fh) -> bool:
 
 def apfs_declared_size(fh) -> int:
     """An APFS container's size in bytes by its superblock (nx_block_size times nx_block_count, not yet checked)."""
+    copy = getattr(fh, "cdexp_nx", None)
+    if copy is not None:
+        block_size, block_count = struct.unpack_from("<IQ", copy[1], 36)
+        return block_size * block_count
     fh.seek(36)
     block_size, block_count = struct.unpack("<IQ", fh.read(12))
     return block_size * block_count
+
+
+NX_LOOK_IN = 64 << 10       # bytes from an APFS container's start in which a checkpoint's superblock is looked for
+
+
+def apfs_superblock_copy(fh) -> tuple[int, bytes] | None:
+    """(where, the block) of the newest superblock of a container among its first checkpoints, for one whose block 0, which
+    is a copy of the newest of all, is damaged. Its checksum holds, and it is where its own numbers have it, the last block
+    of its checkpoint: one of a partition further on is not taken for this volume's."""
+    from dissect.apfs.util import fletcher64
+
+    def read(at: int, size: int) -> bytes | None:
+        try:
+            fh.seek(at)
+            return fh.read(size)
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            return None
+
+    window = read(4096, NX_LOOK_IN)
+    if window is None:                                  # a bad sector among them: the other blocks, one by one
+        window = b"".join((read(at, 4096) or b"").ljust(4096, b"\0") for at in range(4096, 4096 + NX_LOOK_IN, 4096))
+    best = None
+    for at in range(0, len(window) - 4096 + 1, 4096):
+        if window[at + 32:at + 36] != b"NXSB":
+            continue
+        size, = struct.unpack_from("<I", window, at + 36)
+        blocks, first = struct.unpack_from("<I4xq", window, at + 104)
+        index, length = struct.unpack_from("<II", window, at + 136)         # its checkpoint, in the ring of `blocks`
+        place = at + 4096
+        block = window[at:at + size]
+        if size not in (4096, 8192, 16384, 32768, 65536) or len(block) < size or place % size or \
+                not 0 < blocks < 1 << 31 or not length or place // size != first + (index + length - 1) % blocks or \
+                fletcher64(block[8:]) != int.from_bytes(block[:8], "little"):
+            continue
+        xid, = struct.unpack_from("<Q", block, 16)
+        if best is None or xid > best[0]:
+            best = xid, place, block
+    return best and best[1:]
+
+
+def open_container(fh):
+    """dissect.apfs's APFS of a container: with a checkpoint's superblock in block 0's place where the volume's listing
+    found that one damaged (`cdexp_nx`: disk._apfs_volumes)."""
+    from dissect.apfs import APFS
+
+    copy = getattr(fh, "cdexp_nx", None)
+    if copy is None:
+        fh.seek(0)
+        return APFS(fh)
+    from .mftmirror import Patched
+
+    container = APFS(Patched(fh, [(0, copy[1])]))
+    container.fh = fh                                   # nothing asks for block 0 again
+    return container
 
 
 # -- HFS+ ---------------------------------------------------------------------------------------------
@@ -559,7 +619,7 @@ class HfsFS:
                 if fork.size:
                     out.append(XattrStream(RESOURCE_FORK, fork.size))
         except Exception as exc:
-            _note(self.problems, f"unreadable extended attributes of {path}: {exc}")
+            _note(self.problems, f"unreadable extended attributes of {path}: {words(exc)}")
         return out
 
     def describe(self) -> str:
@@ -769,11 +829,11 @@ class HfsFS:
 def apfs_volumes(fh) -> list[tuple[int, str, str | None, bool, str | None]]:
     """(index, name, why it cannot be read or None, encrypted, password hint) of each volume in an APFS container."""
     try:
-        from dissect.apfs import APFS
+        import dissect.apfs  # noqa: F401
     except ImportError:
         return [(0, "", 'APFS needs dissect.apfs (pip install -e ".[apple]" in the checkout)', False, None)]
     fh.seek(0)
-    container = APFS(fh)
+    container = open_container(fh)
     out = []
     for i, volume in enumerate(container.volumes):
         name = escape_lone_surrogates(volume.name or "")
@@ -814,10 +874,7 @@ def _snapshots(volume) -> list:
 def apfs_snapshots(fh, index: int) -> list[tuple[int, str, int | None, int]]:
     """(number from 1, oldest first; name; creation time in ns since 1970 or None; transaction) of each snapshot of
     volume `index` of an APFS container. The list is not encrypted, so a locked volume's snapshots are listed too."""
-    from dissect.apfs import APFS
-
-    fh.seek(0)
-    volume = list(APFS(fh).volumes)[index]
+    volume = list(open_container(fh).volumes)[index]
     out = []
     for n, snap in enumerate(_snapshots(volume), 1):
         try:
@@ -888,7 +945,7 @@ class ApfsFS:
         """Volume `index` of the container, or its snapshot number `snapshot` (from 1, oldest first): the volume as it
         was then, read through its object map at the snapshot's transaction."""
         try:
-            from dissect.apfs import APFS
+            import dissect.apfs  # noqa: F401
         except ImportError:
             raise AppleError('APFS needs dissect.apfs (pip install -e ".[apple]" in the checkout)') from None
         from . import apfsfix
@@ -905,7 +962,7 @@ class ApfsFS:
         apfsfast.patch()   # B-tree lookups: cached nodes, struct instead of cstruct (a walk 4x faster)
         fh.seek(0)
         try:
-            self.container = APFS(fh)
+            self.container = open_container(fh)
             self.volume = list(self.container.volumes)[index]
         except Exception as exc:
             raise AppleError(f"not a readable APFS volume: {exc}") from None
@@ -990,7 +1047,7 @@ class ApfsFS:
                     size = x.value.xdata_len
                 out.append(XattrStream(name, size))
         except Exception as exc:
-            _note(self.problems, f"unreadable extended attributes of {path}: {exc}")
+            _note(self.problems, f"unreadable extended attributes of {path}: {words(exc)}")
         return out
 
     def describe(self) -> str:
@@ -1123,11 +1180,8 @@ OID_LIMIT = 1 << 60   # APFS object IDs, inode numbers among them, are 60 bits (
 def apfs_groups(fh) -> list[tuple[int, int]]:
     """(system volume, Data volume) indexes of each macOS install in an APFS container: a System-role and a
     Data-role volume sharing a volume group ID (macOS 10.15 and later)."""
-    from dissect.apfs import APFS
-
-    fh.seek(0)
     systems, datas = {}, {}
-    for i, volume in enumerate(APFS(fh).volumes):
+    for i, volume in enumerate(open_container(fh).volumes):
         o = volume.object
         group = bytes(o.apfs_volume_group_id)
         if group == bytes(16):

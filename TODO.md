@@ -430,7 +430,7 @@ text) had these already. Left:
 - [x] (done 2026-12-26: `cdexp/bootcopy.py`) UFS, QNX6, F2FS and HFS+: read by the second copy of the superblock where the first
   is damaged. Left: a UFS copy past the first MiB; one whose signature is whole and whose numbers are not (F2FS: done).
 - [ ] Damaged areas in the other readers. F2FS: a folder entry in the wrong block by its hash (one changed bit in a block's address). A
-  survey still to be made of ZFS and APFS, and of larger volumes than so far. (ISO and
+  survey still to be made of larger volumes than so far (ZFS and APFS: made 2026-12-27; what is missing is said). (ISO and
   UDF: done 2026-12-26, every sector they are opened by damaged in turn. Of UDF is left what a disc keeps once: the file set
   descriptor, the root's file entry, a write-once disc's last allocation table; and the anchor of a disc that is not closed.)
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
