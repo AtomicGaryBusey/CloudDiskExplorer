@@ -180,7 +180,7 @@ Commit `ad1a27c1370cb056763f973c134119b80e2ae1fa`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2`, the second run | 8,921 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 57 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 jobs | 8,957 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 131 min |
-| Linux ARM64 | 2 | (pending) | | | | | |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 8,975 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as in 20261226b | 942 of 942 | 3.11, 3.12, 3.13, 3.14: 192 passed each; locked and unpinned installs passed | 57 min |
 | Windows ARM64 | 2 | (pending) | | | | | |
 
 The first whole run on macOS had 1 failure in 8,921 tests, and the build was run whole again unchanged. The failure was the tests' own: their web server let 5
@@ -191,7 +191,7 @@ Not verified: on Google Cloud, a reader under an organization policy, a Spot rea
 against a live AWS or Azure account for this build. The refusals to delete what somebody else made were tested with a stand-in only.
 
 The MCP server's build for it is `fe9eb3c2` (`mcp-stable-20261226c`, tag object `3eca5b53`), whose suite passed against it on macOS (11,730 passed, 88 skipped,
-0 failed) and Windows x64 (11,695 passed, 123 skipped, 0 failed).
+0 failed), Windows x64 (11,695 passed, 123 skipped, 0 failed) and Linux ARM64 (11,723 passed, 95 skipped, 0 failed).
 
 ### stable-20261226b: 3c6d4728 (named 2026-12-26, tag object `890120ab`)
 
