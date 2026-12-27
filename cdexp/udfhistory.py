@@ -77,6 +77,8 @@ class Found:
     removed_by: Version | None = None
     # Without a removal of its own: the nearest folder above it that has one, (path, the version that removed it)
     gone_with: tuple[str, Version] | None = None
+    # (old names, new names, the folder's version before, the first with the new name), oldest first
+    renames: list = field(default_factory=list)
 
 
 def _fids(data: bytes):
@@ -234,6 +236,35 @@ def folder_removal(uid: int, named: dict, by_id: dict, live: set) -> tuple[int, 
     return None
 
 
+def renames(uid: int, listed: list) -> list[tuple[list, list, Version, Version]]:
+    """Where a folder's versions (`listed`: (version, {child: its live names}), in the order scanned) give `uid` a name in
+    place of another: a name that is only added is a second one (a hard link), and one only taken away is no rename."""
+    out, before = [], None
+    for version, names in listed:
+        now = names.get(uid)
+        if not now:
+            continue
+        if before is not None:
+            old, new = [n for n in before[1] if n not in now], [n for n in now if n not in before[1]]
+            if old and new:
+                out.append((old, new, before[0], version))
+        before = version, now
+    return out
+
+
+def live_names(versions: list) -> list[tuple[Version, dict]]:
+    """Each directory version with the names its live identifiers give each child."""
+    listed = []
+    for version in versions:
+        if version.is_dir:
+            names: dict[int, dict] = {}         # a dict for its names, in order: many of one child cost no search
+            for name, child, deleted, _ in version.names:
+                if child is not None and not deleted:
+                    names.setdefault(child, {})[name] = None
+            listed.append((version, names))
+    return listed
+
+
 def history(fs, log=lambda message: None) -> list[Found]:
     """Entries earlier directory versions name that the current tree does not reach, with paths and contents."""
     versions = scan(fs, log)
@@ -257,6 +288,7 @@ def history(fs, log=lambda message: None) -> list[Found]:
         return path_of(parent, depth + 1) + "/" + name
 
     out = []
+    listed: dict[int, list] = {}        # a folder's versions with their names, read once for all its children
     for uid in sorted(set(named) | {u for u in by_id if u}):
         if uid in live or uid == 0:
             continue
@@ -285,8 +317,14 @@ def history(fs, log=lambda message: None) -> list[Found]:
         if last_named is not None and removed_by is None and \
                 (above := folder_removal(uid, named, by_id, live)) is not None:
             gone_with = path_of(above[0]), above[1]
+        changes = []
+        if uid in named:
+            parent = named[uid][-1][0]
+            if parent not in listed:
+                listed[parent] = live_names(by_id.get(parent, []))
+            changes = renames(uid, listed[parent])
         out.append(Found(uid, path_of(uid) or f"/(unknown {uid})", [n for _, n in named.get(uid, [])], version,
-                         len(mine), contents, overlap, list(mine), last_named, removed_by, gone_with))
+                         len(mine), contents, overlap, list(mine), last_named, removed_by, gone_with, changes))
     return out
 
 

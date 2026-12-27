@@ -469,8 +469,8 @@ text) had these already. Left:
   - [ ] `diff`: clock-corrected times, and the size limit for hashes, for rows inside images.
   - [ ] `fat-orphans`: read the files of a directory with no place by a given geometry, or the one its directories agree on
     (told since 2026-12-25: `unplaced_geometries`).
-  - [ ] `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.
-  - [ ] A file system that a newer format wrote over is said to be "damaged on the disk" when indexed: say overwritten, where that is known.
+  - [x] (done 2026-12-26: `renamed`) `udf-history`: when a folder was renamed, as `last_named` says only when the old name was last seen.
+  - [x] (done 2026-12-24: "damaged or overwritten") A file system that a newer format wrote over is said to be "damaged on the disk" when indexed: say overwritten, where that is known.
   - [x] (done 2026-12-25) `clock-changes`: its sessions are in the order of the records, so `until` can come before `boot`: the row says so.
 - [ ] From the MCP server's evaluation of stable-20261225 (no fault found; asked again there: the geometries `fat-orphans` tried and why
   those `check-disk` found do not fit, and the order and length of `clock-changes`):

@@ -22,6 +22,8 @@
   wrong clock in fields, with a verdict of a few words (feature `clock-changes-basis`).
 - **Added:** `srum --clock-corrected` (API `clock_corrected`, feature `srum-clock-corrected`; in the GUI too): beside each time that Windows wrote on a
   wrong clock, the corrected time or an estimate, and why, as `tasks` and the other analyses do.
+- **Added:** `udf-history` says when a file or folder got another name (`renamed`, `renamed_json`; feature `udf-renamed`), from the versions of its
+  folder. `last_named` said only when a name was last seen.
 - **Fixed:** the note of a folder that was not read whole gives the reason in words, without a Python name before it ("ValueError: ..."), for indexes built
   from now on.
 - **Changed:** where more than 2 GiB are written outside the partitions, `fat-orphans` looks at the first 256 MiB of them for an earlier boot sector and

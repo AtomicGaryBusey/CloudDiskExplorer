@@ -468,3 +468,37 @@ def test_only_a_removed_folder_takes_its_files_with_it():
     gone.times["mtime"] = 25                                              # before the file was last named, at 30
     assert folder_removal(9, named, by_id, {0}) is None
     assert folder_removal(9, {9: [(6, "f")], 6: [(9, "loop")]}, by_id, {0}) is None             # names in a ring
+
+
+def test_a_row_says_when_the_entry_was_renamed(env, disc, capsys):
+    """The MCP server's evaluation of stable-20261224d: `last_named` says when the old name was last seen, not when the new
+    one came."""
+    rows = {r["path"]: r for r in _rows(capsys, str(disc), "--no-hash")}
+    de = rows["/de"]
+    change, = json.loads(de["renamed_json"])
+    assert (change["from"], change["to"], change["order_uncertain"]) == (["design"], ["de"], False)
+    assert change["before_offset"] < change["offset"] <= 107450368 and change["before_written"] <= change["written"]
+    assert de["renamed"].startswith(f"'design' became 'de' when the folder was written at {change['written']} (@{change['offset']})")
+    assert all(bool(r["renamed"]) == bool(r["renamed_json"]) for r in rows.values())
+
+
+def test_only_a_name_in_place_of_another_is_a_rename():
+    import types
+
+    from cdexp.analyses.recovery import MAX_UDF_VERSIONS_SAID, _udf_renames
+    from cdexp.udfhistory import Version, live_names, renames
+
+    def folder(offset, names, mtime=None):
+        return Version(offset, 5, True, 0, {"mtime": mtime}, [], None, [(n, 7, gone, False) for n, gone in names])
+
+    a, linked, b = folder(1, [("a", False)], 20), folder(2, [("a", False), ("b", False)]), folder(3, [("b", False)])
+    away, c = folder(4, [("b", True)]), folder(5, [("b", True), ("c", False)], 10)
+    assert renames(7, live_names([a, linked, b])) == []             # a second name, then the first taken away
+    assert renames(7, live_names([a, away, c])) == [(["a"], ["c"], a, c)]       # the last version that named it is the bound
+    assert renames(8, live_names([a, c])) == []
+    said = _udf_renames(types.SimpleNamespace(renames=renames(7, live_names([a, c]))))
+    assert "which name came first is not certain" in said["renamed"] and json.loads(said["renamed_json"])[0]["order_uncertain"]
+    many = [folder(i, [(str(i), False)]) for i in range(MAX_UDF_VERSIONS_SAID + 3)]
+    said = _udf_renames(types.SimpleNamespace(renames=renames(7, live_names(many))))
+    assert said["renamed"].endswith("| and 2 more") and len(json.loads(said["renamed_json"])) == MAX_UDF_VERSIONS_SAID
+    assert _udf_renames(types.SimpleNamespace(renames=[])) == {"renamed": None, "renamed_json": None}

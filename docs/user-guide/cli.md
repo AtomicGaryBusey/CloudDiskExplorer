@@ -6702,6 +6702,8 @@ the current tree does not reach, with:
 | `kind` | file or folder |
 | `earlier_names` | Names it had before (a rename: `design` before `de`), joined with ` \| ` |
 | `earlier_names_json` | The same as a JSON list, one item per name whatever it holds |
+| `renamed` | When it got another name in the same folder: the first version of the folder that has the new name, with its modified time and offset, and the version before it. The rename came between the two. One item per rename, joined with ` \| `, at most 32. It says so where the two times are the other way round. A move to another folder is not in it |
+| `renamed_json` | The same as a JSON list: `from` and `to` (lists of names), `written` and `offset` (the version with the new name), `before_written` and `before_offset`, `order_uncertain` |
 | `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
 | `version_times` | With more than one: each File Entry's byte offset, size (a file's) and modified time, in the order found, the one the row describes marked `(this row)` (on the Data Leakage CD, `/de`'s three: two at 20:54:42, the row's at 20:58:06); at most 32 |
 | `last_named` | The modified time and offset of the parent folder's latest version that still names it (a rename keeps it named: `/de` was named `de` there) |
@@ -6720,6 +6722,8 @@ Each file whose data is recorded also gets `file_type` and `type_mismatch` (see 
 (names sanitized, never overwriting), with a `cdexp-recovered.csv` manifest of paths, sizes and SHA-256 hashes (`size` is what was written; `note` says when that is not the
 whole file); `extracted` names the copy. In the GUI
 it is **Analyze > Earlier directory versions…**.
+
+On CFReDS's Data Leakage rm#3 disc, `renamed` dates the renames of the five folders to between 5 and 30 seconds each.
 
 Checked on CFReDS's Data Leakage rm#3 disc: the five folders the current tree shows only as deleted names come back
 with their 17 files, under the names they were renamed to (`design` became `de`, and so on), and the files recovered

@@ -1034,6 +1034,7 @@ def _run_columns(pieces, size: int) -> tuple[list[tuple[int, int]], str | None, 
 
 
 UDF_HISTORY_COLUMNS = ["path", "kind", "size", "file_type", "type_mismatch", "earlier_names", "earlier_names_json",
+                       "renamed", "renamed_json",
                        "unique_id", "entry_offset", "versions", "version_times", "last_named", "removed", "removal",
                        "contents", "inside", "data_runs", "data_map", "runs_complete", "unread_bytes", "modified",
                        "created", "changed", "accessed", "sha256", "extracted"]

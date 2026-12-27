@@ -1380,6 +1380,27 @@ def _udf_removal(item) -> dict:
     return {"last_named": said(item.last_named), "removed": removed, "removal": removal}
 
 
+def _udf_renames(item) -> dict:
+    """When an entry got another name in its folder, from the folder's versions as `removed` is: `last_named` gave only when
+    the old name was last seen (the MCP server's evaluation of stable-20261224d)."""
+    said, fields = [], []
+    for old, new, before, after in item.renames[:MAX_UDF_VERSIONS_SAID]:
+        first, second = before.times.get("mtime"), after.times.get("mtime")
+        doubt = first is not None and second is not None and second < first
+        earlier = "a time not recorded" if first is None else cli._time_full(first)
+        when = "a time not recorded" if second is None else cli._time_full(second)
+        said.append(f"{', '.join(repr(cli._printable(n)) for n in old)} became {', '.join(repr(cli._printable(n)) for n in new)} "
+                    f"when the folder was written at {when} (@{after.offset}); the version before, written at {earlier} "
+                    f"(@{before.offset}), had the old name"
+                    + ("; their times are the other way round, so which name came first is not certain" if doubt else ""))
+        fields.append({"from": old, "to": new, "written": None if second is None else when, "offset": after.offset,
+                       "before_written": None if first is None else earlier, "before_offset": before.offset,
+                       "order_uncertain": doubt})
+    more = len(item.renames) - MAX_UDF_VERSIONS_SAID
+    return {"renamed": (" | ".join(said) + (f" | and {more} more" if more > 0 else "")) or None,
+            "renamed_json": json.dumps(fields, ensure_ascii=False) if fields else None}
+
+
 def _udf_version_times(item) -> str | None:
     """Every File Entry found for an entry, in the order scanned: its byte offset, its size (a file's) and its
     modified time, the one the row describes marked (the MCP server's eval round r1205: the row gave one version's
@@ -1517,7 +1538,7 @@ def run_udf_history(session, opts, log) -> Result:
                    "earlier_names_json": json.dumps(item.names[:-1], ensure_ascii=False) if item.names[:-1] else None,
                    "unique_id": item.unique_id, "entry_offset": version.offset,
                    "versions": item.versions, "version_times": _udf_version_times(item),
-                   **_udf_removal(item),
+                   **_udf_removal(item), **_udf_renames(item),
                    "contents": "; ".join(filter(None, (_with_zeros(item.contents, zeros), short))),
                    "inside": inside(item),
                    "data_runs": ";".join(f"{o}+{n}" for o, n in version.runs if o is not None) or None,
