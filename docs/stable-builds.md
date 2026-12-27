@@ -145,6 +145,57 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261227b: d0c167d3 (named 2026-12-27, tag object `5fc2d160`)
+
+The thirty-eighth named build, named on my own judgment under the owner's standing word of 2026-12-19. 26 commits after `stable-20261227`. CHANGELOG.md
+has every change; what matters most:
+
+- **Fixed:** one damaged number in a UFS volume's superblock kept every volume of the disk from being listed, whole ones too. A fault in one volume's reader
+  is now said of that volume, and the others are listed.
+- **Fixed, can affect results:** an HFS+, UFS or QNX6 superblock with its signature and impossible numbers gives way to its copy, and says so. A false UFS
+  superblock at 64 KiB no longer hides the volume.
+- **Fixed, can affect results:** on an F2FS volume, names in a folder's block that belongs to another folder are said to be so.
+- **Fixed, can affect results:** on a damaged ReiserFS volume, files that no folder names any more are listed at the root as `(object D-N)`, and contents that
+  the tree has lost are said. One unreadable sector no longer stops the volume from being opened.
+- **Fixed, can affect results:** on a QNX volume, a file whose long name or inode number is damaged is listed, with a note.
+- **Fixed (Windows):** a case folder on a share that gives no locks is said at once, not after 60 seconds.
+- **New:** an index job gives why each folder it names was not read (feature `unreadable-why`).
+
+UFS, F2FS, QNX and ReiserFS volumes are indexed again.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- **Can affect results:** a split image (`X.001`, `X.002`, ...) whose last parts are missing passes for a whole, shorter disk. Only the volume that goes on
+  past them says that it runs past the end of the disk*.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `d0c167d34319d9de1215a4a34ef000c5535b3c49`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,165 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 57 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,201 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 138 min |
+
+Linux ARM64 and Windows ARM64 (tier 2) have not run it yet.
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. The readers of damaged volumes were tried on test images
+damaged on purpose, not on a real failing disk.
+
+The MCP server's build for it is `91486079`, whose suite passed against it on macOS (11,934 passed, 88 skipped, 0 failed) and Windows x64 (11,899 passed,
+123 skipped, 0 failed).
+
 ### stable-20261227: 00a50b40 (named 2026-12-27, tag object `623780e9`)
 
 The thirty-seventh named build, named on my own judgment under the owner's standing word of 2026-12-19. 24 commits after `stable-20261226d`. CHANGELOG.md
