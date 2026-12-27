@@ -2,6 +2,7 @@
 the index that was there is as it was whenever the new one does not come (test_source_gone.py has the build itself).
 Time is counted by the sleeps asked for, so nothing here waits."""
 
+import re
 import sqlite3
 import time
 from types import SimpleNamespace
@@ -53,8 +54,8 @@ def made(tmp_path):
     return whole, *_open(tmp_path, IMAGE), tmp_path / "ix"
 
 
-def _is_old(path, whole):
-    assert _kept(path) == whole and not path.with_name("ix.new").exists()
+def _is_old(path, whole, beside=False):
+    assert _kept(path) == whole and path.with_name("ix.new").exists() == beside
     ix = index.open_index(path)
     try:
         return ix.meta().get("mark") == "old"
@@ -73,6 +74,87 @@ def test_a_reader_that_stays_ends_the_wait_and_the_index_stays(made, monkeypatch
     assert len(waits) == index.PUT_WAIT / index.PUT_SAID and "(5 of 60 seconds)" in waits[1]
     assert reader.rows.fetchall()                       # it read on undisturbed
     reader.close()
+    assert _is_old(path, whole, beside=True)
+
+
+def _left(made, monkeypatch):
+    """Builds while the index is read all the time: gives the id of the build that is kept beside it."""
+    _, source, volume, path = made
+    reader = _Reader(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(index, "time", _Clock())
+        with pytest.raises(index.IndexInUse, match="The new one is kept too.*without building it again"):
+            index.build_index(volume, source, path, log=lambda _: None)
+    reader.close()
+    ix = index.Index(path.with_name("ix.new"))
+    try:
+        assert ix.complete
+        return ix.build_id()
+    finally:
+        ix.db.close()
+
+
+def _next(made, volume=None):
+    """(the id, whether anything was built, what was said) of the next build."""
+    _, source, own, path = made
+    said, built, real = [], [], index._build
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(index, "_build", lambda *args: built.append(1) or real(*args))
+        ix = index.build_index(volume or own, source, path, log=said.append)
+    try:
+        assert not path.with_name("ix.new").exists()
+        return ix.build_id(), bool(built), said
+    finally:
+        ix.db.close()
+
+
+def test_the_next_build_uses_the_one_that_was_finished(made, monkeypatch):
+    whole, _, _, path = made
+    left = _left(made, monkeypatch)
+    build, built, said = _next(made)
+    assert build == left and not built and not _is_old(path, whole)
+    assert any(re.search(r"finished at 20\d\d-\d\d-\d\d.\d\d:\d\d:\d\d\S*, which could not take its place then, is used", m) for m in said), said
+    build, built, _ = _next(made)                       # once: the next makes another
+    assert built and build != left
+
+
+def test_one_that_waits_in_vain_again_stays(made, monkeypatch):
+    left = _left(made, monkeypatch)
+    assert _left(made, monkeypatch) == left and _next(made)[:2] == (left, False)
+
+
+@pytest.mark.parametrize("key, value", [("source_version", "another"), ("source_version", index.NOT_KNOWN), ("volume", "7"),
+                                        ("fs_type", "ext"), ("volume_offset", "512"), ("complete", "0"), ("schema", "1"),
+                                        ("ufs_reader", "0"), ("unanswered_dirs", "1")])
+def test_one_that_is_not_right_is_not_used(made, monkeypatch, key, value):
+    left, path = _left(made, monkeypatch), made[-1]
+    db = sqlite3.connect(path.with_name("ix.new"))
+    db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+    db.commit()
+    db.close()
+    build, built, _ = _next(made)
+    assert built and build != left
+
+
+def test_a_source_with_no_known_version_loses_it_as_before(made, monkeypatch):
+    whole, source, volume, path = made
+    monkeypatch.setattr(index, "source_version", lambda disk: None)
+    reader = _Reader(path)
+    monkeypatch.setattr(index, "time", _Clock())
+    with pytest.raises(index.IndexInUse, match="and the new one is lost"):
+        index.build_index(volume, source, path, log=lambda _: None)
+    reader.close()
+    assert _is_old(path, whole)
+
+
+def test_a_full_disk_is_not_filled_further(made, monkeypatch):
+    whole, source, volume, path = made
+
+    def full(*args):
+        raise sqlite3.OperationalError("database or disk is full")
+    monkeypatch.setattr(index, "_copy", full)
+    with pytest.raises(sqlite3.OperationalError, match="disk is full"):
+        index.build_index(volume, source, path, log=lambda _: None)
     assert _is_old(path, whole)
 
 
@@ -112,7 +194,8 @@ def test_a_cancel_is_heard_while_it_waits(made, monkeypatch):
         index.build_index(volume, source, path, log=log)
     assert clock.count == index.PUT_SAID / index.PUT_AGAIN
     reader.close()
-    assert _is_old(path, whole)
+    assert _is_old(path, whole, beside=True)
+    assert _next(made)[1] is False                      # it was finished: nothing is read again
 
 
 def test_a_reader_that_comes_as_the_copy_starts_does_not_hold_it(made):

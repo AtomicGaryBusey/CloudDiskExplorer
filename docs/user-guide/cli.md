@@ -1375,7 +1375,10 @@ A rebuild is made beside the index that is there and takes its place when it is 
 is cancelled or is killed, the earlier one is what it was.
 When another cdexp is reading the earlier one at that moment (a long analysis, a window), the finished index waits for up to
 60 seconds, says so, and can be cancelled. The earlier one can be read meanwhile. After that the build ends with an error,
-and the earlier index stays: close what reads it and index again.
+and the earlier index stays. The new one is kept beside it (`NAME.new`): close what reads the earlier one and run
+[`cdexp index`](#index) again, which puts the finished one in its place at once and says when it was built. That is done
+only when it is of this version of the source and of cdexp's index, and nothing is missing from it. A source that has no
+strong version marker can have changed since, so there the new index is lost.
 Two builds of the same volume at once (a command and the window, or two commands) are made one after the other: the second
 says that it waits, can be cancelled, and uses the index the first made if that is whole and of the same version of the
 source. Otherwise it builds its own. Commands that only read an index do not wait.

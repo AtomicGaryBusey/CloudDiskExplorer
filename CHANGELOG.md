@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Changed:** an index that is finished while another cdexp reads the earlier one, for longer than the 60 seconds it waits, is no longer lost: it
+  is kept, and the next `cdexp index` of the volume puts it in place without reading the disk again. Also after a cancel of that wait.
 - **Fixed:** a qcow image that does not say what its backing file is (qcow version 1, and qcow2 images that older QEMUs made) opens over a raw one:
   a file of that name beside it that is no qcow, VHD, VHDX, VMDK or VDI is read as raw, as QEMU does, and `info` says so. It was refused as "not a VHD or VHDX".
 - **Added:** Windows images (WIM: `winre.wim`, `install.wim`, what DISM captured) open as an archive does, with XPRESS and LZX data, every image of the file,

@@ -103,13 +103,13 @@ def test_the_second_build_goes_on_when_the_first_is_killed(tmp_path):
 def test_an_index_that_is_not_as_good_as_a_new_one_is_not_taken(tmp_path, change):
     whole = _reads(tmp_path, IMAGE)[0]
     source, volume = _open(tmp_path, IMAGE)
-    taken = index._made_meanwhile(volume, source, tmp_path / "ix")
+    taken = index._finished(volume, source, tmp_path / "ix")
     assert _entries(taken) == whole
     for key, value in change.items():
         taken.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
     taken.db.commit()
     taken.db.close()
-    assert index._made_meanwhile(volume, source, tmp_path / "ix") is None
+    assert index._finished(volume, source, tmp_path / "ix") is None
 
 
 def test_builds_started_together_each_end_with_a_whole_index(tmp_path):

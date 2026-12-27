@@ -314,6 +314,7 @@ class Index:
     def __init__(self, path: Path):
         self.path = path
         self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as its largest value (_insert)
+        self.stays = False              # kept beside the index whose place it could not take (_put_or_keep)
         self.kept_before = ""           # build_index gave the index made before, not the new one: why (_before)
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
@@ -907,9 +908,9 @@ def _copy(made: Index, path: Path) -> None:
         target.close()
 
 
-def _put(made: Index, path: Path, log) -> None:
+def _put(made: Index, path: Path, log, stays: bool = False) -> None:
     """The finished index put in the place of the one at `path`, which is waited for while something reads it (a command
-    of another cdexp, an analysis): for PUT_WAIT seconds, and then it is IndexInUse."""
+    of another cdexp, an analysis): for PUT_WAIT seconds, and then it is IndexInUse. `stays`: the new one is then kept."""
     started, said = time.monotonic(), None
     while True:
         try:
@@ -918,13 +919,31 @@ def _put(made: Index, path: Path, log) -> None:
             waited = time.monotonic() - started
         if waited >= PUT_WAIT:
             raise IndexInUse(f"the new index is finished, but {path.name} was in use for {waited:.0f} seconds (another cdexp "
-                             f"command or window reads it), so the index made before is kept and the new one is lost: close "
-                             f"what uses it and index the volume again")
+                             f"command or window reads it), so the index made before is kept"
+                             + (" for now. The new one is kept too: close what uses it and index the volume again, which puts "
+                                "the new one in its place without building it again" if stays else
+                                " and the new one is lost: close what uses it and index the volume again"))
         if said is None or waited - said >= PUT_SAID:
             said = waited
             log("the index is finished, and waits for another cdexp that is reading the one it replaces"
                 + (f" ({waited:.0f} of {PUT_WAIT:.0f} seconds)" if waited >= 1 else ""))
         time.sleep(PUT_AGAIN)
+
+
+def _put_or_keep(index: Index, made: Path, path: Path, volume: Volume, disk, log) -> Index:
+    """_put, and the index that is then at `path`. One that does not get there because the other is read all the time, or
+    because the wait is cancelled, stays at `made` for the next build of the volume, if that could use it (_finished)."""
+    stays = made.name == path.name + ".new" and _is_right(index, volume, disk)
+    try:
+        _put(index, path, log, stays)
+    except (sqlite3.Error, OSError):        # no copy can be made: a full disk is not filled further
+        raise
+    except BaseException:
+        index.stays = stays
+        raise
+    whole = open_index(path)
+    whole.sizes_unknown = index.sizes_unknown
+    return whole
 
 
 LOCK_SAID = 5.0             # seconds between the messages of a build that waits for another of the same volume
@@ -934,7 +953,7 @@ LOCK_SAID = 5.0             # seconds between the messages of a build that waits
 def _one_build(path: Path, label: str, log):
     """Held while the volume's index is built, by one build of one process: (the name to build it under, whether another
     build was waited for). It waits as long as that takes, which a cancel ends (each message asks), and is not refused:
-    the index it was asked for is then most often there (_made_meanwhile). The lock is on a file of its own, NAME.lock,
+    the index it was asked for is then most often there (_finished). The lock is on a file of its own, NAME.lock,
     which stays: SQLite locks its database itself, and who only opens an index asks for none. A process that ends lets go
     of it, however it ends. Where the file system has no locks each build has a name of its own."""
     with os.fdopen(os.open(io_path(path.with_name(path.name + ".lock")), os.O_RDWR | os.O_CREAT, 0o600), "r+b") as fh:
@@ -970,34 +989,55 @@ def _state(path: Path) -> tuple | None:
     return found.st_mtime_ns, found.st_size
 
 
-def _made_meanwhile(volume: Volume, disk, path: Path) -> Index | None:
-    """The index another build put at `path` while this one waited for it, when nothing would be better in a new one: it is
-    whole, and of this volume and this version of the source (one that has no known version can have changed)."""
+def _is_right(index: Index, volume: Volume, disk) -> bool:
+    """Whether nothing would be better in a new index: it lacks nothing, and is of this volume and this version of the
+    source (one that has no known version can have changed)."""
+    meta, place = index.meta(), getattr(volume, "place", getattr(volume, "offset", None))
+    return meta.get("volume") == volume.label and meta.get("fs_type") == volume.fs_type and not any(_missing(meta)) \
+        and (not isinstance(place, int) or meta.get("volume_offset") == str(place)) \
+        and meta.get("source_version", NOT_KNOWN) == (source_version(disk) or "")
+
+
+def _finished(volume: Volume, disk, path: Path) -> Index | None:
+    """The index at `path` when it is whole, made by this version of the readers, and right (_is_right): one that another
+    build put in its place while this one waited, or one that an earlier build finished and could not put there."""
     if not open_complete(path):
         return None
     index = open_index(path)
-    try:
-        meta, place = index.meta(), getattr(volume, "place", getattr(volume, "offset", None))
-        if meta.get("volume") == volume.label and meta.get("fs_type") == volume.fs_type and not any(_missing(meta)) \
-                and (not isinstance(place, int) or meta.get("volume_offset") == str(place)) \
-                and meta.get("source_version", NOT_KNOWN) == (source_version(disk) or ""):
-            found, index = index, None
-            return found
-        return None
-    finally:
-        if index is not None:
-            index.db.close()
+    if _is_right(index, volume, disk):
+        return index
+    index.db.close()
+    return None
 
 
 def _built(volume: Volume, disk, path: Path, log) -> Index:
     before = _state(path)
     with _one_build(path, volume.label, log) as (made, waited):
         if waited and _state(path) != before:
-            index = _made_meanwhile(volume, disk, path)
+            index = _finished(volume, disk, path)
             if index is not None:
                 log("the index the other one made is used")
                 return index
+        # Every build of the volume that has the lock begins by emptying `made`, so what is whole there is the latest
+        index = _finished(volume, disk, made)
+        if index is not None:
+            try:
+                at = bounded.utc_text(int(index.meta()["built_at"]))
+                log(f"the index finished at {at}, which could not take its place then, is used (index the "
+                    f"volume once more to build another)")
+                return _put_or_keep(index, made, path, volume, disk, log)
+            finally:
+                _end(index, made)
         return _build(volume, disk, path, made, log)
+
+
+def _end(index: Index, made: Path) -> None:
+    """Closed also when a build fails or is cancelled (a GUI job's connection would stay open, and on Windows keep the file
+    locked), and removed unless it stays for the next build."""
+    index.db.close()
+    if not index.stays:
+        with contextlib.suppress(OSError):
+            made.unlink()
 
 
 def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
@@ -1071,14 +1111,9 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
             log(f"warning: {said}")
         if kept is not None:
             return kept
-        _put(index, path, say)
-        whole = open_index(path)
-        whole.sizes_unknown = index.sizes_unknown
-        return whole
-    finally:                    # closed also when a build fails or is cancelled (a GUI job's connection would stay
-        index.db.close()        # open, and on Windows keep the file locked)
-        with contextlib.suppress(OSError):
-            made.unlink()
+        return _put_or_keep(index, made, path, volume, disk, say)
+    finally:
+        _end(index, made)
 
 
 def _progress(log, label):

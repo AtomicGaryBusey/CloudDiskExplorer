@@ -27,9 +27,8 @@ and an order.
 - [ ] From the same comparison: (done 2026-12-23: said, with the places to try) a disk of 4096-byte sectors with only an MBR; (done 2026-12-27) a qcow version 1
   image over a raw backing file; (done 2026-12-27) qcow2
   internal snapshots, extended L2 entries and external data files.
-- [ ] An index that waited 60 seconds for a program reading the earlier one is lost. Keeping it (`NAME.new`) and putting it in
-  place at the next `cdexp index` was not built: it needs rules for when such a file is still the right one (the source's
-  version, cdexp's, the volume, and whether a newer index was made since) (2026-12-24).
+- [x] (done 2026-12-27: kept as `NAME.new` and put in place by the next build, where the source's version is known) An index that
+  waited 60 seconds for a program reading the earlier one is lost (2026-12-24).
 - [x] An event log record whose size is damaged ended its chunk, and how many records are lost was not said (done 2026-12-23). A chunk
   whose header is lost has its records read (done 2026-12-25).
 - [x] (done 2026-12-23; tried again 2026-12-27 with eight kinds of archive over ext4 and Btrfs: both are listed) The start of a disk hides a file system as the ZIP at its end did: a tar, gzip or zstd header in ext4's unused
