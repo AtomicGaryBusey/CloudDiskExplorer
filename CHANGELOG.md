@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** where a part of a sparse VMDK's grain directory or tables was damaged to zeros, what it maps was read as zeros (in a
+  snapshot, as the parent's data), with no word. It is now read from the second copy that the image keeps, and a warning says so. `check-disk`
+  compares the two copies (`grain tables`).
 - **Added:** `check-image` checks a DMG against the CRC-32s that it keeps of its own contents, as `hdiutil verify` does, on any system: each partition's,
   the trailer's of those, and the data fork's. It names damaged chunks and the files in them (feature `check-image-dmg`; in the GUI too).
 - **Fixed, can affect results:** an image of a file system with no partition table that was cut short was listed as a whole volume, with no word.

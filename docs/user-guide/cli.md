@@ -7610,6 +7610,11 @@ lost. Past the first MiB of one damaged area, three sectors of each further MiB 
 whole MiB counts as not readable. Of a split set read only to its missing part, `incomplete` says which part is missing:
 the disk goes on past what was checked.
 
+Of a VMDK that keeps the map of its grains twice (VMware's and qemu's sparse ones do), `grain tables` says whether the two
+copies agree, and how many grains only one of them has. Every command reads by the first copy. Where a sector of it cannot be
+read, holds only zeros or names a place past the file's end, and the second copy has something better there, the second is
+used, and a warning says so: other programs can show zeros there.
+
 A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
 runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures
 would get its name:

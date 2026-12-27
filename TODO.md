@@ -21,7 +21,7 @@ and an order.
 - [x] (done 2026-12-23) Explorer tree: a volume's "Open in new tab" opens two tabs.
 - [ ] Jump lists: the property stores of `DestList` version 6 and its `DestListPropertyStore` stream are counted, not
   decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
-- [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; a VMDK's second grain directory is never compared; a WIM made by 7-Zip is refused.
+- [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; (done 2026-12-27) a VMDK's second grain directory; a WIM made by 7-Zip is refused.
   (done 2026-12-27) A split set whose last parts are gone says so where a partition goes on past them.
 - [ ] From the same comparison: (done 2026-12-23: said, with the places to try) a disk of 4096-byte sectors with only an MBR; a qcow version 1
   image over a raw backing file is refused with a misleading message; qcow2 extended L2 entries, external data files and

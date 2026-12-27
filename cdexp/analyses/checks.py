@@ -1281,6 +1281,11 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     incomplete = getattr(disk, "cdexp_incomplete", None) or last_parts_missing(disk) or cut_short(disk)
     if incomplete:                      # the disk is longer than was looked at
         summary["incomplete"] = incomplete
+    from ..vmdk import compare_tables, tables_said
+
+    tables = compare_tables(getattr(disk, "disk", disk), log)
+    if tables is not None:              # a VMDK keeps the map of its grains twice
+        summary["grain tables"] = tables_said(tables)
     if unread:
         summary["not readable"] = (f"{len(report['unreadable'])} region(s), {unread} bytes outside partitions: what "
                                    f"they hold is not known")
@@ -1328,7 +1333,7 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
     def as_text(rows, summary):
         rows = list(rows)
         for key in ("partitions", "gpt", "written ranges from", "unpartitioned bytes", "written outside partitions",
-                    "unexplained", "incomplete", "not readable", "not readable in a volume", "mirror copies", "parity", "read without"):
+                    "unexplained", "incomplete", "grain tables", "not readable", "not readable in a volume", "mirror copies", "parity", "read without"):
             if key in summary:
                 yield f"{key}: {summary[key]}\n"
         for r in rows:

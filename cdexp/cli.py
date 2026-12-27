@@ -9639,6 +9639,15 @@ def _warn_not_pinned(prog: str) -> None:
         print(f"{prog}: warning: the source {_printable(line)}", file=sys.stderr)
 
 
+def _warn_second_tables(prog: str, before: int) -> None:
+    """Parts of a VMDK's map that were damaged, and read from the copy that the image keeps."""
+    from .vmdk import SECOND
+
+    if count := SECOND.count - before:
+        print(f"{prog}: warning: {count} damaged sector(s) of a VMDK's grain directory or tables were read from the image's "
+              "second copy: other programs can show other contents there. check-disk compares the two copies", file=sys.stderr)
+
+
 def _warn_failed_reads(prog: str, before: int, run: account.Account, no_output: bool = False) -> None:
     """A read that failed after every retry (a server error, a lost connection) leaves out what it held; the command
     names that in its own messages, among others, so say it last, where it is seen."""
@@ -9707,6 +9716,9 @@ def main(argv=None, prog: str = "cdexp"):
     from .blob import FAILED_REQUESTS
 
     failed_before = FAILED_REQUESTS.count
+    from .vmdk import SECOND
+
+    second_before = SECOND.count
     run = account.Account()                 # of what the disk's source does not give this command
     run.log = log
     blob.NOT_PINNED.clear()
@@ -9780,6 +9792,7 @@ def main(argv=None, prog: str = "cdexp"):
             except Exception as exc:        # said, not passed over
                 log(f"warning: closing a {type(thing).__name__} the command opened: {type(exc).__name__}: {exc}")
         _warn_not_pinned(prog)
+        _warn_second_tables(prog, second_before)
         _warn_failed_reads(prog, failed_before, run, no_output)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n, files.NOT_WHOLE.get(p, 0)) for p, n in files.EXPORTED.items()]
