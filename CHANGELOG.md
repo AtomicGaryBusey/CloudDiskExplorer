@@ -9,7 +9,8 @@
 
 - **Fixed, can affect results:** an image of a file system with no partition table that was cut short was listed as a whole volume, with no word.
   The size that the file system records is now compared with what is there, and `info`, `check-disk` and the GUI's volume list say how much is missing
-  (ext, XFS, Btrfs, NTFS, FAT, exFAT, HFS+, F2FS, ReiserFS, UFS, EROFS, SquashFS, cramfs, ISO 9660). A split set without its last parts is said so by this too.
+  (ext, XFS, Btrfs, NTFS, FAT, exFAT, HFS+, F2FS, ReiserFS, UFS, QNX6, EROFS, SquashFS, cramfs, ISO 9660, UDF). `check-disk` has an `incomplete:` line for it.
+  A QNX6 volume whose image lacks its end is opened by its first superblock, which can be the older one, and says so: it was not opened, as the second lies there. A split set without its last parts is said so by this too.
 - **Fixed, can affect results:** a DMG that was cut short (a copy that stopped) was opened as an empty raw disk, or as the xz or bzip2 data of its first chunk,
   with no word. It is now said to be cut short, most likely, and that its disk cannot be read.
 - **Fixed, can affect results:** a split image (`X.001`, `X.002`, ...) without its last parts passed for a whole, shorter disk. Where a partition goes on past

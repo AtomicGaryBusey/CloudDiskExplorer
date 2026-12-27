@@ -239,12 +239,13 @@ def _open_qnx6(fh) -> QNX6:
         raise QnxError(f"block size {bs} is not one QNX6 uses")
     sb2_offset = fs.sb1.sb_num_blocks * bs + sb_offset + c_qnx6.QNX6_SUPERBLOCK_AREA
     fh.seek(sb2_offset)
-    fs.sb2 = fs._c_qnx.qnx6_super_block(fh)
-    fs.older = None
+    second = fh.read(len(fs._c_qnx.qnx6_super_block))       # nothing, or a part of it, where the image was cut short
+    fs.sb2 = fs._c_qnx.qnx6_super_block(second) if len(second) == len(fs._c_qnx.qnx6_super_block) else None
+    fs.older, fs.size = None, sb2_offset + 512
     endian = fs._c_qnx.endian
     sound = _superblock_ok(fh, sb_offset, endian), _superblock_ok(fh, sb2_offset, endian)
     fs.damage = ""
-    if fs.sb2.sb_magic == c_qnx6.QNX6_SUPER_MAGIC and fs.sb2.sb_blocksize == bs:
+    if fs.sb2 is not None and fs.sb2.sb_magic == c_qnx6.QNX6_SUPER_MAGIC and fs.sb2.sb_blocksize == bs:
         newer_first = sound[0] if sound[0] != sound[1] else fs.sb1.sb_serial >= fs.sb2.sb_serial
         if sound[0] != sound[1]:
             fs.damage = f"its {'second' if sound[0] else 'first'} superblock fails its checksum: the other one is read, {EARLIER}"

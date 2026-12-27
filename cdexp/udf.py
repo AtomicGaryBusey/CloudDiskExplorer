@@ -263,6 +263,9 @@ def identifiers(data: bytes, search: Search, lost: list | None = None):
         at = found[0]
 
 
+WRITE_ONCE = 2          # a partition's access type (ECMA-167 3/10.5.7)
+
+
 class UdfFS:
     def __init__(self, fh, also_trees: list[str] | None = None):
         self.fh = fh
@@ -380,6 +383,7 @@ class UdfFS:
         length, location = struct.unpack_from("<II", avdp, 16)
         partitions: dict[int, int] = {}
         self.partition_lengths: dict[int, int] = {}
+        self.size = 0           # where its partitions end, in bytes; a write-once disc's can go on where nothing was written
         # The Partition Header Descriptor (4/14.3) of a partition of +NSR02/+NSR03 contents: its unallocated space
         # bitmap, (length, partition block)
         self._bitmap_at: dict[int, tuple[int, int]] = {}
@@ -403,6 +407,8 @@ class UdfFS:
             start, = struct.unpack_from("<I", raw, 188)
             partitions[number] = start
             self.partition_lengths[number], = struct.unpack_from("<I", raw, 192)
+            if struct.unpack_from("<I", raw, 184)[0] != WRITE_ONCE:
+                self.size = max(self.size, (start + self.partition_lengths[number]) * self.block)
             bitmap = struct.unpack_from("<II", raw, 56 + 8)
             if raw[25:31] in (b"+NSR02", b"+NSR03") and bitmap[0] & 0x3FFFFFFF:
                 self._bitmap_at[number] = (bitmap[0] & 0x3FFFFFFF, bitmap[1])

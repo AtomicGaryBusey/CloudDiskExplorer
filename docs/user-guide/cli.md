@@ -369,7 +369,7 @@ The description says what is odd about one:
 | It says | What it means |
 |---|---|
 | `starts past the end of the disk`, `runs past the end of the disk, which holds N of its M bytes` | The image was cut short, or the table is wrong. What is there is read |
-| `the file system says it is N bytes and M are here: what lay in the last K is missing` | The file system is larger than its volume by its own record: the image was cut short, the partition was made smaller, or the number is wrong. What is there is read. Not said of QNX, JFFS2 and UDF; an APFS container has a sentence of its own |
+| `the file system says it is N bytes and M are here: what lay in the last K is missing` | The file system is larger than its volume by its own record: the image was cut short, the partition was made smaller, or the number is wrong. What is there is read. Not said of QNX4, JFFS2 and write-once UDF discs, which record no such size; an APFS container has a sentence of its own |
 | `overlaps volume N` | Two entries give the same bytes; both are read as the table has them |
 | `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
 | `listed by an extended boot record with no 55 AA signature` | Linux does not read such a record; what it lists was there once, or was put there |
@@ -1158,7 +1158,7 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 
 A local set with a part missing in the middle (`X.003` gone, `X.004` there) is read up to the gap, and `info`'s
 `image` line and a warning say `INCOMPLETE` and which part is missing. When every later part is gone, only the partition table can
-tell: where a partition goes on past the last part that is here, the `image` line says `INCOMPLETE, most likely` and names the next part. If the
+tell: where a partition goes on past the last part that is here, the `image` line says `INCOMPLETE, most likely` and names the next part. Of a single image, `check-disk` says `incomplete:` where a partition or a file system goes on past its end. If the
 missing parts held no partition's end, nothing can tell. This is said of remote sets too.
 
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they

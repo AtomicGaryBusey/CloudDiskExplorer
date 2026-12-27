@@ -240,19 +240,36 @@ def next_name(source: str, found: list[str] | None) -> str | None:
     return names[count] if names and re.search(r"\.0+1$", names[0]) and count < len(names) else None
 
 
+def _past_its_end(disk) -> list[str]:
+    """The volumes that go on past the disk's end: by numbers, as a description can hold text from the disk."""
+    from .disk import volumes
+    from .unread import answered
+
+    with answered():
+        return [v.label for v in volumes(disk)
+                if v.offset is not None and v.offset + v.size + (v.missing_bytes or 0) > disk.size]
+
+
+def _some(labels: list[str]) -> str:
+    return f"volume {', '.join(labels[:5])}{' and others' if len(labels) > 5 else ''}"
+
+
+def cut_short(disk) -> str | None:
+    """That an image which is no numbered set is most likely not whole: a volume goes on past its end."""
+    cut = _past_its_end(disk)
+    return (f"the image is cut short, most likely (a copy that stopped), or a size on it is wrong: {_some(cut)} "
+            f"{'goes' if len(cut) == 1 else 'go'} on past its end") if cut else None
+
+
 def last_parts_missing(disk) -> str | None:
     """That a numbered set lacks its last parts, where a partition or a file system goes on past the last one that is here: nothing else
     tells, as no later part shows that there is more."""
     after = getattr(disk, "cdexp_next_part", None)
     if not after:
         return None
-    from .disk import volumes
-    from .unread import answered
-
-    with answered():
-        cut = [v.label for v in volumes(disk) if v.missing_bytes or v.offset is not None and v.offset + v.size > disk.size]
-    return (f"INCOMPLETE, most likely: volume {', '.join(cut[:5])}{' and others' if len(cut) > 5 else ''} goes on past the "
-            f"last part that is here, so {after} and those after it can be missing") if cut else None
+    cut = _past_its_end(disk)
+    return (f"INCOMPLETE, most likely: {_some(cut)} goes on past the last part that is here, so {after} and those after it "
+            "can be missing") if cut else None
 
 
 def _local_identity(name: str, disk) -> str:

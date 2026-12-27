@@ -18,7 +18,7 @@ IMAGES = {
     "ext": "ext2-full-directory.img.gz", "xfs": "kernel-xfs-v5.img.xz", "btrfs": "btrfs-plain.img.gz",
     "ntfs": "ntfs-meta.img.gz", "fat": "fat16-zip.img.gz", "exfat": "exfat-deleted-dirs.img.gz", "hfs": "hfs-finder.img.gz",
     "f2fs": "f2fs-android.img.gz", "reiserfs": "kernel-reiserfs-cut.img.xz", "ufs": "ufs1-groups.img.gz",
-    "erofs": "erofs-chunked.img.gz", "cramfs": "cramfs-be.img.xz", "iso9660": "optical-xorriso.iso.gz",
+    "udf": "optical-udf.img.gz", "qnx": "qnx6-le.bin.gz", "erofs": "erofs-chunked.img.gz", "cramfs": "cramfs-be.img.xz", "iso9660": "optical-xorriso.iso.gz",
 }
 
 
@@ -50,7 +50,7 @@ def test_a_file_system_larger_than_its_image_is_said_to_be(kind):
     assert cut and all(SAID in text and f" bytes and {size} are here: what lay in the last " in text for text in cut), cut
 
 
-@pytest.mark.parametrize("name", ["ufs2.img.gz", "cramfs.img.xz", "kernel-xfs-v4.img.xz"])
+@pytest.mark.parametrize("name", ["ufs2.img.gz", "cramfs.img.xz", "kernel-xfs-v4.img.xz", "qnx6-be.bin.gz"])
 def test_the_other_forms_of_a_kind(name):
     data = _image(name)
     vol = disk.volumes(Image(data[:len(data) * 6 // 10 // 4096 * 4096]))[0]
@@ -80,7 +80,7 @@ def test_a_ufs1_file_system_gives_its_size_in_the_older_field():
         assert ownsize._ufs(None, fs) == size * 1024
 
 
-@pytest.mark.parametrize("kind", [k for k in ownsize.SIZES if k not in ("ufs", "f2fs", "reiserfs")])
+@pytest.mark.parametrize("kind", [k for k in ownsize.SIZES if k not in ("ufs", "f2fs", "reiserfs", "udf", "qnx")])
 def test_a_start_that_is_not_there_gives_no_size(kind):
     """The volume can have been opened by a copy of its start."""
     for data in (b"", bytes(100_000), b"\xff" * 100_000):
@@ -140,3 +140,72 @@ def test_a_partitions_name_does_not_make_a_split_set_incomplete():
     held.cdexp_next_part = "disk.img.003"
     assert any("past the end of the disk" in v.description for v in disk.volumes(held))
     assert last_parts_missing(held) is None
+
+
+@pytest.mark.parametrize("name", ["qnx6-le", "qnx6-be"])
+@pytest.mark.parametrize("left", [0, 100])
+def test_a_qnx6_volume_without_its_second_superblock_is_opened(name, left):
+    """It lies at the end, so an image that was cut short was not opened at all: "not readable yet: ", and no reason."""
+    from cdexp.qnxfs import EARLIER
+
+    data = _image(f"{name}.bin.gz")
+    whole = disk.volumes(Image(data))[0]
+    second = data.rfind(struct.pack("<I" if name.endswith("le") else ">I", 0x68191122))
+    assert len(data) // 2 < second and whole.missing_bytes is None
+    cut = disk.volumes(Image(data[:second + left]))[0]
+    assert cut.fs_type == "qnx" and cut.missing_bytes == 512 - left, cut.description
+    assert f"its second superblock was not found: the first is read, {EARLIER}" in " ".join(cut.fs.problems)
+    # the first is the older one here: the snapshot before the files were written, and the note says so
+    assert [e.path for e in cut.fs.entries()] == ["/.boot"] and len(list(whole.fs.entries())) == 8
+
+
+def test_a_qnx4_volume_has_no_size_to_compare():
+    data = _image("qnx4.bin.gz")
+    for held in (data, data[:len(data) * 6 // 10 // 512 * 512]):
+        volume = disk.volumes(Image(held))[0]
+        assert volume.fs_type == "qnx" and volume.missing_bytes is None
+
+
+def test_a_udf_partitions_end_counts_from_the_discs_start():
+    data = _image("optical-udf.img.gz")
+    at = next(n * 2048 for n in range(len(data) // 2048) if data[n * 2048:n * 2048 + 2] == b"\x05\x00"
+              and data[n * 2048 + 25:n * 2048 + 30] == b"+NSR0")          # its Partition Descriptor
+    start, length = struct.unpack_from("<II", data, at + 188)
+    volume = next(v for v in disk.volumes(Image(data)) if v.fs_type == "udf")
+    assert start and volume.fs.size == (start + length) * 2048 <= len(data)
+
+
+def test_a_write_once_discs_partition_is_not_taken_for_its_size():
+    """It is as long as the disc, written or not."""
+    data = _image("optical-vat.img.gz")
+    found = [v for v in disk.volumes(Image(data)) if v.fs_type == "udf"]
+    assert found and all(v.missing_bytes is None and v.fs.size == 0 for v in found)
+
+
+def _checked(path, capsys) -> str:
+    cli.main(["check-disk", str(path)])
+    return " ".join(capsys.readouterr().out.split())
+
+
+def test_check_disk_says_that_an_image_is_cut_short(tmp_path, env, capsys):  # noqa: F811
+    from test_damaged_area import _gpt
+
+    said = "the image is cut short, most likely (a copy that stopped), or a size on it is wrong: volume 0 goes on past its end"
+    data = _image("ext2-full-directory.img.gz")
+    partition = bytes(_gpt(sectors=8192, parts=((0, 2048, 6143, "one"),)))
+    for name, held, short in (("whole", data, 0), ("cut", data[:600 * 1024], 1), ("disk", partition, 0),
+                              ("cut-disk", partition[:2 << 20], 1)):
+        (tmp_path / f"{name}.img").write_bytes(held)
+        assert (said in _checked(tmp_path / f"{name}.img", capsys)) == short, name
+
+
+def test_a_partition_made_smaller_than_its_file_system_is_no_image_cut_short(tmp_path, env, capsys):  # noqa: F811
+    from test_damaged_area import _gpt
+
+    data = _gpt(sectors=8192, parts=((0, 2048, 3047, "one"),))
+    held = _image("ext2-full-directory.img.gz")
+    data[1 << 20:(1 << 20) + len(held)] = held
+    (tmp_path / "small.img").write_bytes(data)
+    volume = disk.volumes(Image(bytes(data)))[0]
+    assert volume.missing_bytes == len(held) - 1000 * 512
+    assert "cut short" not in _checked(tmp_path / "small.img", capsys)

@@ -1156,10 +1156,10 @@ def run_check_disk(disk, opts, log, volumes=None) -> Result:
         rest = max(0, report["unpartitioned"] - summary["written outside partitions"] - unread)
         summary["outside partitions, the rest"] = (f"{rest} bytes read as zeros (or were never written)" if rest
                                                    else "none: every byte outside partitions is in a region above")
-    from ..parts import last_parts_missing
+    from ..parts import cut_short, last_parts_missing
 
-    incomplete = getattr(disk, "cdexp_incomplete", None) or last_parts_missing(disk)
-    if incomplete:                      # a split set read to its missing part: the disk is longer than was looked at
+    incomplete = getattr(disk, "cdexp_incomplete", None) or last_parts_missing(disk) or cut_short(disk)
+    if incomplete:                      # the disk is longer than was looked at
         summary["incomplete"] = incomplete
     if unread:
         summary["not readable"] = (f"{len(report['unreadable'])} region(s), {unread} bytes outside partitions: what "

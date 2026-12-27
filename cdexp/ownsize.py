@@ -2,7 +2,7 @@
 bare file system looked whole, as no partition table tells where it ends.
 
 The numbers are read from the superblock or boot sector that the reader has just used, so nothing more is asked of the
-source than a page that is there. QNX4 and JFFS2 record no size, and a UDF disc's is not compared. Anybody can write such a
+source than a page that is there. QNX4 and JFFS2 record no size, and a write-once UDF disc's partition is as long as the disc, written or not. Anybody can write such a
 number, so what is said is what it says and what is here, not why.
 """
 
@@ -87,7 +87,8 @@ def _ufs(fh, fs) -> int | None:
 
 
 SIZES = {"ext": _ext, "xfs": _xfs, "btrfs": _btrfs, "ntfs": _boot, "fat": _boot, "exfat": _boot, "hfs": _hfs, "erofs": _erofs,
-         "squashfs": _squashfs, "cramfs": _cramfs, "iso9660": _iso, "ufs": _ufs,
+         "squashfs": _squashfs, "cramfs": _cramfs, "iso9660": _iso, "ufs": _ufs, "udf": lambda fh, fs: fs.size,
+         "qnx": lambda fh, fs: fs.fs.size if fs.version == 6 else None,
          "f2fs": lambda fh, fs: fs.sb["block_count"] * 4096,
          "reiserfs": lambda fh, fs: fs.sb["block_count"] * fs.block_size}
 
