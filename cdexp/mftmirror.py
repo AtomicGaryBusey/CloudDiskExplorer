@@ -20,7 +20,7 @@ import io
 import struct
 
 from . import damaged, seeking
-from .unread import answered, damage, unanswered
+from .unread import answered, damage, unanswered, words
 from dataclasses import dataclass
 
 MIRROR_RECORDS = 4
@@ -316,7 +316,8 @@ def open_ntfs(fh):
         try:
             setattr(fs, name, opened())
         except Exception as exc:
-            fs.cdexp_not_opened.append(f"{part}: {exc or type(exc).__name__}")
+            more = "; `journal` looks for it by its own file record too" if name == "usnjrnl" else ""
+            fs.cdexp_not_opened.append(f"{part}: {words(exc)}{more}")
     return fs, broken
 
 

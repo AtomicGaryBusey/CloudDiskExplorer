@@ -1110,6 +1110,17 @@ def test_a_journal_is_read_by_its_own_record_where_extend_is_damaged(image, env,
     assert "read by its own file record, 36" in got.err and "not readable" not in got.out
 
 
+def test_a_volume_opened_without_its_journal_says_where_it_is_looked_for(image, env, capsys):
+    """(The cdexp MCP server's list, 2026-12-27.) The index said only "not read, the change journal" of one that `journal`
+    then read whole."""
+    path = _damaged(image, env / "opened.vhd", (11, 0, b"\xff" * 1024))
+    cli.main(["index", path])
+    said = next(line for line in capsys.readouterr().err.splitlines() if "not read, the change journal ($UsnJrnl): " in line)
+    assert said.endswith("; `journal` looks for it by its own file record too")
+    cli.main(["journal", path])
+    assert len(capsys.readouterr().out.splitlines()) > 900
+
+
 def test_a_file_elsewhere_with_the_journals_name_is_not_the_journal(image, env, monkeypatch):
     """(The commit security review.) Anyone can call a file $UsnJrnl and give it a stream $J. The two messages are what the
     feature journal-absence-known promises (the Codex review of the MCP server, 2026-12-27)."""

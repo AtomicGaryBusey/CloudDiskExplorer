@@ -60,7 +60,7 @@
   file record in use is a change journal's. Otherwise it says that the journal could not be looked up, and why (the MCP server's list). Every stable build up to
   `stable-20261226d` has this fault. The API's feature `journal-absence-known` tells a program that the first message can be relied on.
 - **Added:** where the folder `$Extend` is damaged, `journal`, `check-times`, `recycle-bin` and `burns` read the change journal by its own
-  file record, if the volume's index has it. A note says so.
+  file record, if the volume's index has it. A note says so. The index's warning that the volume was opened without its journal names this way.
 - **Fixed, can affect results:** two files of one name in one folder of an ISO 9660 disc were listed as one file, of both contents; and of two
   files that start at the same place, the second got the first one's size. Each is now listed as the disc has it.
 - **Fixed, can affect results:** a raw CD image (2,352-byte sectors) whose first sectors are damaged was not recognized, so nothing of it was
