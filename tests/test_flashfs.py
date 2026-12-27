@@ -327,13 +327,24 @@ def test_a_header_that_says_it_is_large_does_not_hide_the_nodes_after_it(order, 
         fs = _fs(order, before, *after, b"\xff" * 200)
         assert "/b" in {e.path for e in fs.entries()}
         assert any("2 whole nodes lie in what other nodes say is theirs" in p for p in fs.problems)
+        assert next(e.note for e in fs.entries() if e.path == "/b") == J.INSIDE
+        assert fs.open(next(e for e in fs.entries() if e.path == "/b")).read() == b"data"
     broken = bytearray(_inode(order, 2, 1, 150, 0, b"x" * 150))   # its data does not hold, and has nodes in it
     broken[68:68 + sum(map(len, after))] = b"".join(after)
     assert "/b" in {e.path for e in _fs(order, bytes(broken)).entries()}
-    monkeypatch.setattr(J, "CRC_BYTES", 100)
-    fs = _fs(order, bytes(broken), *after)
-    assert "/b" in {e.path for e in fs.entries()} and any("too much of them overlapped" in p for p in fs.problems)
-    assert not any("lie in what other nodes" in p for p in fs.problems)
+    # What a node outside gives stays, though one inside is of a later version: a file can hold a flash image
+    outside = _dirent(order, 1, 1, 5, b"b"), _inode(order, 5, 1, 4, 0, b"real")
+    fs = _fs(order, bytes(broken), *outside)
+    entry = next(e for e in fs.entries() if e.path == "/b")
+    assert entry.ino == 5 and entry.note is None and fs.open(entry).read() == b"real"
+    assert any("1 are of a later version" in p for p in fs.problems)
+    assert J.INSIDE in next(e.note for e in fs.entries() if e.ino == 3)         # no name outside is this one's
+    monkeypatch.setattr(J, "CRC_BYTES", 3)                          # names are read all the same, and it is said
+    fs = _fs(order, bytes(broken))
+    assert "/b" in {e.path for e in fs.entries()} and any("1 nodes of inodes or attributes" in p for p in fs.problems)
+    monkeypatch.setattr(J, "MAX_NODES", 3)
+    fs = _fs(order, bytes(broken))
+    assert any("more than 3 nodes" in p for p in fs.problems) and any("1 whole nodes lie" in p for p in fs.problems)
 
 
 def test_a_deletion_stored_before_the_name_it_deletes():

@@ -99,6 +99,8 @@ def crc(data: bytes) -> int:
 
 
 CRC_BYTES = 4 << 30                  # bytes of data of damaged nodes put through a CRC, some seconds' worth
+INSIDE = ("known only from a node that lies in what another node says is its own, which Linux does not read: that other one is "
+          "damaged, or this is part of what a file holds")
 FIND_IN = 1 << 20                   # how far past a volume's erased (0xFF) start a first node is looked for
 # NAND page sizes and their out-of-band areas, as a dump with them (nanddump --oob, a chip-off read) interleaves them
 NAND_LAYOUTS = ((2048, 64), (4096, 128), (4096, 224), (512, 16), (8192, 448), (8192, 640), (16384, 1280))
@@ -494,6 +496,7 @@ class JFFS2:
         self._unused_xrefs: dict[int, dict[int, int]] = {}
         self.renumbered: set[int] = set()        # inodes whose name may be another file's (_number_again)
         self.mixed: set[int] = set()             # inodes with two such nodes of one version: of more than one file
+        self._crc_left: int | None = None        # how much more of damaged inodes' data is put through a CRC (_inside)
         self._scan()
         self._take_unused()
         # What the names of one inode share, by inode: built once, however many names a crafted flash gives it
@@ -519,52 +522,104 @@ class JFFS2:
                 f"{self.counts['bad_crc']} with a wrong CRC)")
 
     def _scan(self) -> None:
+        """Read the nodes, as Linux does: after each it goes on by the size that its header gives, whether or not the rest
+        of it holds. A header alone could so have whole nodes passed by. Those are read as well, apart (_inside)."""
+        rests: list[tuple[int, int]] = []
+        whole = self._walk(0, len(self.image), rests)
+        self._inside_names: set[tuple[int, bytes]] = set()
+        self._inside_inodes: set[int] = set()
+        if whole and rests:
+            whole = self._inside(rests)
+        if not whole:
+            self.problems.always(f"more than {MAX_NODES} nodes: the rest not read")
+
+    def _walk(self, at: int, end: int, rests: list | None = None) -> bool:
+        """Read the nodes from `at` to `end`; False past MAX_NODES. With `rests`, by the sizes that they give, and what
+        their CRCs do not cover of those, where there can be nodes in it, is put there; else by what the CRCs cover."""
         image, order = self.image, self.order
         magic = struct.pack(order + "H", MAGIC)
-        end = len(image)
-        at = image.find(magic)
-        budget, inside, until = CRC_BYTES, 0, 0
+        at = image.find(magic, at, end)
         while 0 <= at <= end - 12:
             if at % 4:
-                at = image.find(magic, at + 1)
+                at = image.find(magic, at + 1, end)
                 continue
             _m, nodetype, total, check = struct.unpack_from(order + "HHII", image, at)
             sound = crc(_as_made(image, at, 8, order)) == check
-            if not sound or total < 12 or at + total > end:
+            if not sound or total < 12 or at + total > len(image):
                 self.counts["bad_crc"] += not sound
-                at = image.find(magic, at + 4)
+                at = image.find(magic, at + 4, end)
                 continue
             self.counts["nodes"] += 1
             if self.counts["nodes"] > MAX_NODES:
-                self.problems.append(f"more than {MAX_NODES} nodes: the rest not read")
-                return
-            accurate = bool(nodetype & ACCURATE)
-            self.counts["obsolete"] += not accurate and nodetype & 0xC000 == 0xC000
-            kind = nodetype | ACCURATE
-            covered = 0
-            if kind == DIRENT and total >= DIRENT_HEAD:
-                covered = self._dirent(at, total, accurate)
-            elif kind == INODE and total >= INODE_HEAD:
-                covered = self._inode(at, total, accurate)
-            elif kind == XATTR and total >= XATTR_HEAD:
-                covered = self._xattr(at, total, accurate)
-            elif kind == XREF and total >= XREF_SIZE:
-                covered = self._xref(at, accurate)
+                return False
+            total = min(total, end - at)
+            covered = self._node(at, total, nodetype)
+            read = ((covered or 12) + 3) & ~3
+            if rests is None:
+                self._inside_count += covered > 0
             else:
-                self.counts["other"] += 1
-            # Linux goes by the size a node says it has, whether or not the rest of it holds. A header alone could so have
-            # whole nodes after it passed by: here only what a node's CRCs cover is, and the nodes in the rest are read
-            inside += covered > 0 and at < until
-            until = max(until, at + total)
-            budget += min(covered, 0)
-            step = covered if covered > 0 else 12 if budget >= 0 else total
-            at = image.find(magic, at + ((step + 3) & ~3))
-        if budget < 0:
-            self.problems.append("damaged nodes were looked into until too much of them overlapped: whole nodes can lie in "
-                                 "the later ones, and are not read")
-        if inside:
-            self.problems.append(f"{inside} whole nodes lie in what other nodes say is theirs, which no flash's do: Linux "
-                                 "passes them by, and they are read here")
+                if image.find(magic, at + read, at + total) >= 0:
+                    rests.append((at + read, at + total))
+                read = (total + 3) & ~3
+            at = image.find(magic, at + read, end)
+        return True
+
+    def _node(self, at: int, total: int, nodetype: int) -> int:
+        """Read one node: how many bytes its CRCs cover, 0 where one does not hold or it is of another kind."""
+        accurate = bool(nodetype & ACCURATE)
+        self.counts["obsolete"] += not accurate and nodetype & 0xC000 == 0xC000
+        kind = nodetype | ACCURATE
+        if kind == DIRENT and total >= DIRENT_HEAD:
+            return self._dirent(at, total, accurate)
+        if kind == INODE and total >= INODE_HEAD:
+            return self._inode(at, total, accurate)
+        if kind == XATTR and total >= XATTR_HEAD:
+            return self._xattr(at, total, accurate)
+        if kind == XREF and total >= XREF_SIZE:
+            return self._xref(at, accurate)
+        self.counts["other"] += 1
+        return 0
+
+    KEPT = ("dirents", "named", "meta", "data", "folder_times", "xdatums", "xrefs", "_unused_dirents", "_unused_times",
+            "_unused_meta", "_unused_data", "_unused_versions", "_unused_xdatums", "_unused_xrefs")
+
+    def _inside(self, rests: list[tuple[int, int]]) -> bool:
+        """Read the nodes that lie in what others say is theirs. They can be the flash's own, behind a damaged or made-up
+        header, or what a file holds (a flash image): they only add what no node outside gives, each with a note, and
+        never take its place (the commit security review of 4f625159)."""
+        outside, mixed = {kept: getattr(self, kept) for kept in self.KEPT}, self.mixed
+        for kept in self.KEPT:
+            setattr(self, kept, {})
+        self.mixed, self._crc_left, self._inside_count, self._unchecked = set(), CRC_BYTES, 0, 0
+        whole = all(self._walk(start, end) for start, end in rests)
+        self._crc_left = None
+        found = {kept: getattr(self, kept) for kept in self.KEPT}
+        for kept in self.KEPT:
+            setattr(self, kept, outside[kept])
+        newer = sum(key in outside["dirents"] and value[0] > outside["dirents"][key][0]
+                    for key, value in found["dirents"].items())
+        newer += sum(ino in outside["meta"] and value[0] > outside["meta"][ino][0] for ino, value in found["meta"].items())
+        known_names = outside["dirents"].keys() | outside["_unused_dirents"].keys()
+        known_inodes = outside["meta"].keys() | outside["_unused_meta"].keys()
+        self._inside_names = (found["dirents"].keys() | found["_unused_dirents"].keys()) - known_names
+        self._inside_inodes = (found["meta"].keys() | found["_unused_meta"].keys()) - known_inodes
+        self.mixed = mixed | self.mixed & self._inside_inodes
+        for kept in self.KEPT:
+            new = (self._inside_names if kept in ("dirents", "named", "_unused_dirents") else
+                   self._inside_inodes if kept in ("meta", "data", "xrefs", "_unused_meta", "_unused_data", "_unused_xrefs")
+                   else None)
+            for key, value in found[kept].items():
+                if new is None or key in new:
+                    outside[kept].setdefault(key, value)
+        if self._inside_count:
+            self.problems.always(
+                f"{self._inside_count} whole nodes lie in what other nodes say is theirs. Linux passes them by. The "
+                f"{len(self._inside_names)} names and {len(self._inside_inodes)} inodes that no node outside gives are listed"
+                + (f"; {newer} are of a later version than the node outside, which is the one that is read" if newer else ""))
+        if self._unchecked:
+            self.problems.always(f"{self._unchecked} nodes of inodes or attributes in what other nodes say is theirs were not checked, and are "
+                                 "not read: too much of them overlaps")
+        return whole
 
     def _take_unused(self) -> None:
         """Give what nodes marked as no longer used hold to what has no other: a name with no entry in use is
@@ -582,8 +637,7 @@ class JFFS2:
                 self.folder_times[ino] = times
         del self._unused_dirents, self._unused_meta, self._unused_data, self._unused_times, self._unused_versions
 
-    # Each of these gives how many bytes the node's CRCs cover, if they hold; else how many bytes of data were put through
-    # a CRC for nothing, below 0.
+    # Each of these gives how many bytes the node's CRCs cover, if they hold, else 0
 
     def _dirent(self, at: int, total: int, accurate: bool) -> int:
         image, order = self.image, self.order
@@ -615,9 +669,13 @@ class JFFS2:
         if crc(_as_made(image, at, 60, order)) != node_crc or INODE_HEAD + csize > total:
             self.counts["bad_crc"] += 1
             return 0
+        if self._crc_left is not None and csize > self._crc_left:       # crafted ones can overlap (_inside)
+            self._unchecked += 1
+            return 0
         if csize and crc(image[at + INODE_HEAD:at + INODE_HEAD + csize]) != data_crc:
             self.counts["bad_crc"] += 1
-            return -csize
+            self._crc_left = None if self._crc_left is None else self._crc_left - csize
+            return 0
         metas, datas = (self.meta, self.data) if accurate else (self._unused_meta, self._unused_data)
         have = metas.get(ino)
         if have is None or version > have[0]:
@@ -632,11 +690,15 @@ class JFFS2:
         image, order = self.image, self.order
         xid, version, prefix, name_len, value_len, data_crc, node_crc = struct.unpack_from(order + "IIBBHII", image,
                                                                                             at + 12)
+        if self._crc_left is not None and name_len + 1 + value_len > self._crc_left:
+            self._unchecked += 1
+            return 0
         data = image[at + XATTR_HEAD:at + XATTR_HEAD + name_len + 1 + value_len]
         if (crc(_as_made(image, at, XATTR_HEAD - 4, order)) != node_crc or XATTR_HEAD + len(data) > total
                 or len(data) != name_len + 1 + value_len or crc(data) != data_crc):
             self.counts["bad_crc"] += 1
-            return -len(data)
+            self._crc_left = None if self._crc_left is None else self._crc_left - len(data)
+            return 0
         name = XPREFIXES.get(prefix, f"prefix {prefix}.") + data[:name_len].decode("utf-8", "surrogateescape")
         datums = self.xdatums if accurate else self._unused_xdatums
         have = datums.get(xid)
@@ -761,6 +823,8 @@ class JFFS2:
                 path, shown, odd = self._path(folder, name)
                 if not self._paths.take(path):
                     continue
+                if (folder.ino or 1, name) in self._inside_names:
+                    odd = "; ".join(filter(None, [odd, INSIDE]))
                 kind = self._kind(ino, dtype)
                 entry = Entry(path, shown, kind, 0, ino, ino=ino, note=odd)
                 if odd:
@@ -771,7 +835,7 @@ class JFFS2:
                 self._by_ref.setdefault(ino, entry)
                 if len(out) > MAX_ENTRIES:
                     self.problems.always(f"more than {MAX_ENTRIES} entries: the rest not listed")
-                    self._said_at_the_end()
+                    self._said_at_the_end(out)
                     self._entries = out
                     return out
                 if kind == "dir":
@@ -784,11 +848,14 @@ class JFFS2:
                         stack.append((entry, depth + 1))
         live = {e.ino for e in out} | {1}
         self._deleted(out, live, walked)
-        self._said_at_the_end()
+        self._said_at_the_end(out)
         self._entries = out
         return out
 
-    def _said_at_the_end(self) -> None:
+    def _said_at_the_end(self, out: list[Entry]) -> None:
+        for entry in out if self._inside_inodes else ():
+            if entry.ino in self._inside_inodes and INSIDE not in (entry.note or ""):
+                entry.note = "; ".join(filter(None, [entry.note, INSIDE]))
         for said in self._paths.notes():
             self.problems.always(said)
         if self._attributes_left_out:
