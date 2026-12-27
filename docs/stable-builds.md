@@ -190,7 +190,7 @@ when it was run again with the errors recorded; with 128 connections (`37b35958`
 Not verified: on Google Cloud, a reader under an organization policy, a Spot reader, a customer-managed key, and two computers in one project. No command was run
 against a live AWS or Azure account for this build. The refusals to delete what somebody else made were tested with a stand-in only.
 
-The MCP server's build for it is `fe9eb3c2` (`mcp-stable-20261226c`), whose suite passed against it on macOS (11,730 passed, 88 skipped,
+The MCP server's build for it is `fe9eb3c2` (`mcp-stable-20261226c`, tag object `3eca5b53`), whose suite passed against it on macOS (11,730 passed, 88 skipped,
 0 failed) and Windows x64 (11,695 passed, 123 skipped, 0 failed).
 
 ### stable-20261226b: 3c6d4728 (named 2026-12-26, tag object `890120ab`)
