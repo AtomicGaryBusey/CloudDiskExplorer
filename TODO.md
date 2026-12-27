@@ -510,6 +510,12 @@ text) had these already. Left:
 - [x] (done 2026-12-26) 0 rows: each of those says what it looked for and how much of it was found, as the others do.
 - [x] (done 2026-12-23) `sqlite`: read a `-wal`'s frames left from before its last checkpoint (they can hold older rows), and say when
   a `-wal` was read in part though there are rows. One whose header is lost has its frames read (done 2026-12-25).
+- [ ] `check-disk`'s summary says that a single image is cut short, as it does of a split set (the MCP server's idea, 2026-12-27). Not for
+  likely boot code or a GPT's protective entry. `info` says it in the volume's description, since 2026-12-27 also of a file system with no
+  partition table (`ownsize.py`); still not compared: a UDF disc's size and QNX6's.
+- [ ] `tools/ci.py --jobs N`: the test that unpacks a RAR 7 member with a 4 GiB dictionary (`test_archives.py`) takes about 4 GB, and can run
+  beside three other parts (14.2 GB for the group on Linux ARM64, 2026-12-27). Move it to a file of its own, in the part that starts last.
+- [ ] A QNX6 volume cut short is "recognised by its root entry or superblock but not read: " with no reason after it.
 - [x] (done 2026-12-27) An index job gives why beside its `unreadable_paths` (the MCP server's idea, 2026-12-27: it asks `ls` for each today).
 - [x] (done 2026-12-27) ReiserFS: the objects no name reaches are listed, and what a damaged tree lost is said of the file and folder.
 - [x] (done 2026-12-27) QNX6: an entry whose inode is past the table, one whose long name is lost, and a cleared slot whose name

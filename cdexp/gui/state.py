@@ -918,6 +918,11 @@ def inner_title(name: str, source: str) -> str:
         where_from = base(outer)
     return f"{file_of(selector)} (inside {where_from})"
 
+def _missing_bytes(vol) -> dict:
+    """A field of its own: the description can hold text from the disk, such as a partition's name."""
+    return {"missing_bytes": vol.missing_bytes} if vol.missing_bytes else {}
+
+
 class DiskState:
     def __init__(self, name: str, source: str, disk, library: "Library | None" = None):
         self.name, self.source, self.disk = name, source, disk
@@ -1288,7 +1293,7 @@ class DiskState:
                 encryption, locked, fs_type, description = state(vol, keys)
                 vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
                              "description": description, "offset": vol.offset, "encryption": encryption,
-                             "key_saved": vol.label in keys, "locked": locked})
+                             "key_saved": vol.label in keys, "locked": locked, **_missing_bytes(vol)})
                 continue
             encryption = encryption_of(vol, others, keys.get(vol.label))[0] if not vol.fs_type else None
             fs_type, description, locked = vol.fs_type, vol.description, False
@@ -1309,7 +1314,7 @@ class DiskState:
             vols.append({"label": vol.label, "size": vol.size, "fs_type": fs_type,
                          "description": description, "offset": vol.offset,
                          "encryption": encryption, "key_saved": bool(encryption and vol.label in keys),
-                         "locked": locked})
+                         "locked": locked, **_missing_bytes(vol)})
         replayed = self._replayed_volumes(view, vols, keys)
         vols += self._shadow_volumes(view, vols, keys) + replayed
         vols += self._apfs_snapshots(listed, vols)

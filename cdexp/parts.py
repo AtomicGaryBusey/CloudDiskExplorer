@@ -241,7 +241,7 @@ def next_name(source: str, found: list[str] | None) -> str | None:
 
 
 def last_parts_missing(disk) -> str | None:
-    """That a numbered set lacks its last parts, where a partition goes on past the last one that is here: nothing else
+    """That a numbered set lacks its last parts, where a partition or a file system goes on past the last one that is here: nothing else
     tells, as no later part shows that there is more."""
     after = getattr(disk, "cdexp_next_part", None)
     if not after:
@@ -250,7 +250,7 @@ def last_parts_missing(disk) -> str | None:
     from .unread import answered
 
     with answered():
-        cut = [v.label for v in volumes(disk, detect=False) if "past the end of the disk" in v.description]
+        cut = [v.label for v in volumes(disk) if v.missing_bytes or v.offset is not None and v.offset + v.size > disk.size]
     return (f"INCOMPLETE, most likely: volume {', '.join(cut[:5])}{' and others' if len(cut) > 5 else ''} goes on past the "
             f"last part that is here, so {after} and those after it can be missing") if cut else None
 

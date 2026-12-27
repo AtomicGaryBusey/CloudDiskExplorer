@@ -369,6 +369,7 @@ The description says what is odd about one:
 | It says | What it means |
 |---|---|
 | `starts past the end of the disk`, `runs past the end of the disk, which holds N of its M bytes` | The image was cut short, or the table is wrong. What is there is read |
+| `the file system says it is N bytes and M are here: what lay in the last K is missing` | The file system is larger than its volume by its own record: the image was cut short, the partition was made smaller, or the number is wrong. What is there is read. Not said of QNX, JFFS2 and UDF; an APFS container has a sentence of its own |
 | `overlaps volume N` | Two entries give the same bytes; both are read as the table has them |
 | `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
 | `listed by an extended boot record with no 55 AA signature` | Linux does not read such a record; what it lists was there once, or was put there |

@@ -43,6 +43,7 @@ class Volume:
     replay: object = field(default=None, repr=False)        # LABEL@replayed: what the view was made of (replayed.py)
     header_note: str | None = None   # which of a LUKS2 volume's two headers it was unlocked by, where one is damaged
     aside: bool = False              # listed, but no partition in use has its bytes: check-disk still looks there
+    missing_bytes: int | None = None # how much larger than the volume its file system is, by its own record (ownsize.py)
 
     @property
     def is_contiguous(self) -> bool:
@@ -191,14 +192,19 @@ def detect_filesystem(fh, tree: str | None = None):
 
 def detect_into(vol: Volume) -> None:
     """Detect a volume's file system. One opened without a part it needs, or by a copy of it, says so in `trouble`:
-    each reader's `cdexp_not_opened` ([what is missing and why]), and what a boot sector's copy opened."""
+    each reader's `cdexp_not_opened` ([what is missing and why]), and what a boot sector's copy opened; so does one that
+    is larger than its volume by its own record (ownsize.py)."""
+    from . import ownsize
+
     vol.fs_type, vol.fs = detect_filesystem(vol.fh, vol.tree)
     if vol.fs is None:
         return
     by_copy = [vol.fh.cdexp_note] if less_sure(vol.fh) or getattr(vol.fh, "cdexp_boot", None) is not None else []
     without = list(getattr(vol.fs, "cdexp_not_opened", None) or ())
-    if by_copy or without:
-        vol.trouble = "; ".join(by_copy + [f"opened without {part}" for part in without])
+    vol.missing_bytes = ownsize.missing(vol)
+    larger = [ownsize.words(vol)] if vol.missing_bytes else []
+    if by_copy or without or larger:
+        vol.trouble = "; ".join(by_copy + [f"opened without {part}" for part in without] + larger)
 
 
 def less_sure(fh) -> bool:
@@ -1625,6 +1631,7 @@ def _apfs_volumes(container: "Volume") -> list:
         container.fh.seek(0)
     short = f", {declared} bytes by its own superblock but only {container.size} here: what lies past them is not " \
             f"read" if declared > container.size else ""
+    container.missing_bytes = max(declared - container.size, 0) or None
     container.description += f" (APFS container{short})" + (f" ({by_copy})" if by_copy else "")
     out = []
     for index, name, why, encrypted, hint in found:
