@@ -213,3 +213,19 @@ def test_session_view_mirrors_the_descriptor_area():
     assert view.read(2048) == bytes([20]) * 2048          # absolute sector 1020 = track sector 20
     view.seek(500 * 2048)
     assert view.read(2048) == bytes(2048)                 # session 1: not in this track
+
+
+@pytest.mark.parametrize("name,size", [("single.bin", 2352), ("xa.bin", 2352), ("sub.mdf", 2448)])
+@pytest.mark.parametrize("gone", [1, 16])
+def test_damaged_first_sectors_do_not_hide_the_disc(raw, env, tmp_path, capfdbinary, name, size, gone):
+    """The first 16 sectors hold no file system: with one of them damaged the image was no raw CD, and nothing was listed."""
+    data = bytearray((raw / name).read_bytes())
+    whole = rawcd.detect(io.BytesIO(data))
+    data[:gone * size] = b"\xa5" * (gone * size)
+    assert rawcd.detect(io.BytesIO(data)) == whole is not None
+    path = tmp_path / name
+    path.write_bytes(data)
+    assert volumes(LocalDisk(str(path)))[0].fs_type == "iso9660"
+    _check(str(path), capfdbinary)
+    data[17 * size + 3] ^= 1
+    assert rawcd.detect(io.BytesIO(data)) is None

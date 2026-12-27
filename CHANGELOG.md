@@ -34,6 +34,8 @@
 - **Added:** where the start of a disk is damaged or wiped, a Windows dynamic disk is read by the copies of its private header at its end, also
   with no partition table left, and a ZFS pool by its last two labels. With `ldm:`, the group's database is taken from the first given disk
   whose copy can be read. What was read instead is said. A file system made there since is still what the volume is.
+- **Fixed, can affect results:** a raw CD image (2,352-byte sectors) whose first sectors are damaged was not recognized, so nothing of it was
+  listed. It is now recognized by the sectors of its volume descriptors.
 - **Fixed, can affect results:** an ISO image made by macOS's `hdiutil` without UDF opened on a tree that has only the ISO 9660 names: accents were
   lost and letters were in upper case ("RSUM FINAL.DOCX" for "résumé final.docx"), so a search by name could miss a file. Volume `0` is now
   the Joliet tree there, and the other tree is `0:rockridge`. Volume `0:joliet` no longer exists on such an image: use `0`.

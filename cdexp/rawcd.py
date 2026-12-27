@@ -52,9 +52,11 @@ class Track:
 
 
 def detect(fh, offset: int = 0) -> Track | None:
-    """A raw data track starting at `offset`, recognized from its sync patterns, or None."""
-    for size in SIZES:
-        fh.seek(offset)
+    """A raw data track starting at `offset`, recognized from the sync patterns of its first three sectors, or None. Where
+    those are damaged (a disc is scratched there first, and a file system does not use them), from sectors 16 to 18: those
+    of its first volume descriptors."""
+    for first, size in ((first, size) for first in (0, 16) for size in SIZES):
+        fh.seek(offset + first * size)
         head = fh.read(size * 3)
         if len(head) < size * 3 or any(head[i * size:i * size + 12] != SYNC for i in range(3)):
             continue
@@ -62,7 +64,7 @@ def detect(fh, offset: int = 0) -> Track | None:
         if mode == 1:
             data_offset = 16
         elif mode == 2:
-            if head[16 + 2] & 0x20:  # submode form 2 on the first sector: not a form 1 data track
+            if head[16 + 2] & 0x20:  # submode form 2 on the first of them: not a form 1 data track
                 return None
             data_offset = 24
         else:
