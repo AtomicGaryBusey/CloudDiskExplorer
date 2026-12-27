@@ -190,8 +190,7 @@ Commit `d0c167d34319d9de1215a4a34ef000c5535b3c49`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,165 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 57 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,201 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 138 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 9,219 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as in 20261227 | 942 of 942 | 3.11, 3.12, 3.13, 3.14: 192 passed each; locked and unpinned installs passed | 59 min |
-
-Windows ARM64 (tier 2) has not run it yet.
+| Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,205 passed, 135 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as in 20261227 | 942 of 942 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | 126 min |
 
 Memory of the run on Linux ARM64: 14.2 GB at the most, 7.6 GB of it file cache, while a test that takes 4 GB ran beside others.
 
@@ -199,7 +198,8 @@ Not verified: no command was run against a live AWS, Azure or Google Cloud accou
 damaged on purpose, not on a real failing disk.
 
 The MCP server's build for it is `91486079` (`mcp-stable-20261227b`, tag object `f11d580b`), whose suite passed against it on macOS (11,934 passed, 88 skipped, 0 failed) and Windows x64 (11,899 passed,
-123 skipped, 0 failed). On Linux ARM64: 11,927 passed, 95 skipped, 0 failed.
+123 skipped, 0 failed). On Linux ARM64: 11,927 passed, 95 skipped, 0 failed. On Windows ARM64: 11,928
+passed, 94 skipped, 0 failed.
 
 ### stable-20261227: 00a50b40 (named 2026-12-27, tag object `623780e9`)
 
