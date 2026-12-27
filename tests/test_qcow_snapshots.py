@@ -89,11 +89,12 @@ def test_every_snapshot_can_be_opened_whatever_its_id(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     size = 512 * 64
     path = tmp_path / "odd.qcow2"
-    path.write_bytes(_table([(b"7", b"@1"), (b"7", b"b"), (b"", b"c"), (b"a#b", b"d"), (b"\xe2\x80\xae", b"e"), (b"x", b"x")], size))
+    path.write_bytes(_table([(b"7", b"@1"), (b"7", b"b"), (b"", b"c"), (b"a#b", b"d"), (b"\xe2\x80\xae", b"e"), (b"x", b"x"),
+                              (b"1;id", b"f"), (b"$(id)", b"g"), (b"-v", b"h"), (b"9" * 61, b"i"), (b"2024-a.b_c", b"j")], size))
     disk = cli.open_any(str(path))
     named = disk.selectors()
     disk.close()
-    assert named == ["@1", "@2", "@3", "@4", "@5", "x"]
+    assert named == ["@1", "@2", "@3", "@4", "@5", "x", "@7", "@8", "@9", "@10", "2024-a.b_c"]
     for n, which in enumerate(named, 1):
         disk = cli.open_any(f"snapshot:{which}#{path}")
         assert disk.read(4) == bytes([n]) * 4

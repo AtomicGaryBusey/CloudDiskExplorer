@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import errno
 import io
+import re
 import struct
 import threading
 import zlib
@@ -47,6 +48,7 @@ MAX_SIZE = 1 << 56
 MAX_LUKS_HEADER = 256 << 20     # a LUKS header in the image: LUKS1's, or LUKS2's metadata and key slots
 MAX_BACKING_NAME = 1023
 MAX_SNAPSHOTS = 65536
+PLAIN_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,59}")   # a snapshot's ID that a command can be suggested with
 TABLE_CACHE = 256
 CLUSTER_CACHE = 64
 
@@ -322,11 +324,10 @@ class QcowDisk(io.RawIOBase):
         return found
 
     def selectors(self) -> list[str]:
-        """What names each snapshot in snapshot:ID#IMAGE: its ID, or where that is no use (none, given twice, or with
-        a character that would end it or not print) @ and its place in the table, from 1."""
+        """What names each snapshot in snapshot:ID#IMAGE: its ID, or where that is no use (none, given twice, or more
+        than plain letters and digits: `info` prints it in a command to copy) @ and its place in the table, from 1."""
         ids = Counter(shot.id for shot in self.snapshots)
-        return [shot.id if shot.id and ids[shot.id] == 1 and shot.id.isprintable() and not set(shot.id) & set("#+@ ")
-                else f"@{n}" for n, shot in enumerate(self.snapshots, 1)]
+        return [shot.id if ids[shot.id] == 1 and PLAIN_ID.fullmatch(shot.id) else f"@{n}" for n, shot in enumerate(self.snapshots, 1)]
 
     def at_snapshot(self, which: str) -> None:
         """Read the disk as it was at a snapshot: by its selector, else by its name when only one has it."""
