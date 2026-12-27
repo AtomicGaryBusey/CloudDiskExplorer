@@ -40,7 +40,8 @@
   QNX6 volume whose second superblock is damaged can show an earlier state, and says so; a superblock that fails its
   checksum gives way to one that does not. UFS also lists both of two files of one name, and names that deleted files left.
   Volumes of these kinds are indexed again.
-- **Fixed, can affect results:** an EROFS file or folder whose inode was overwritten was listed as something empty, and now has a note.
+- **Fixed, can affect results:** an EROFS file or folder whose inode was overwritten was listed as something empty, and now has a note. EROFS volumes are
+  indexed again.
 - **Fixed, can affect results:** where part of the catalog of an HFS+ volume was overwritten, the names in it were left out, and nothing said so.
   How many records are damaged is said now, and that names can be missing. HFS+ and APFS volumes are indexed again.
 - **Security:** on JFFS2, one node's header that gave a false size could have the whole nodes after it passed by, and their files left out. What

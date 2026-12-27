@@ -194,7 +194,7 @@ Linux ARM64 and Windows ARM64 (tier 2) have not run it yet.
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
 `stable-20261226d`. The readers of damaged volumes were tried on test images damaged on purpose, not on a real failing disk.
 
-The MCP server's build for it is `611af50a` (`mcp-stable-20261227`), whose suite passed against it on macOS (11,878 passed, 88 skipped, 0 failed) and
+The MCP server's build for it is `611af50a` (`mcp-stable-20261227`, tag object `f41a43cb`), whose suite passed against it on macOS (11,878 passed, 88 skipped, 0 failed) and
 Windows x64 (11,843 passed, 123 skipped, 0 failed).
 
 ### stable-20261226d: 1a1f6942 (named 2026-12-26, tag object `ca35476b`)
@@ -242,7 +242,7 @@ Commit `1a1f6942ce183f5f84bf04855cbfe48d6729f011`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 8,972 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 62 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 parts | 9,008 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 134 min |
 | Linux ARM64 (ZGX) | 2 | `tools/ci.py run --jobs 3` | 9,026 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11, 3.12, 3.13, 3.14: 192 passed each; locked and unpinned installs passed | 58 min |
-| Windows 11 ARM64 (RTX Spark laptop) | 2 | `tools/ci.py run` | 9,012 passed, 135 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as before | 942 of 942 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | not given |
+| Windows 11 ARM64 (RTX Spark laptop) | 2 | `tools/ci.py run` | 9,012 passed, 135 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, as before | 942 of 942 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | 168 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build; the reader for Google Cloud is as in
 `stable-20261226c`.
