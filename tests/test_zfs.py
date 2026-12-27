@@ -665,7 +665,7 @@ def test_a_volume_that_is_not_zfs_costs_a_few_small_reads():
 
 def test_a_pool_whose_start_was_wiped_is_read_by_its_last_labels(tmp_path):
     """Labels 2 and 3, at the volume's end, are enough; a file system's mark at the start, which anyone can write, hides nothing."""
-    from cdexp.disk import LocalDisk, volumes
+    from cdexp.disk import LocalDisk, volumes, volumes_at
 
     data = bytearray(lzma.decompress((FIXTURES / "tank1.img.xz").read_bytes()))
     at, path = _gpt_first(data)[0], tmp_path / "wiped.img"
@@ -677,6 +677,9 @@ def test_a_pool_whose_start_was_wiped_is_read_by_its_last_labels(tmp_path):
     said = "; known only by what is at the end: the start is damaged or was written over"
     assert before and {v.label: v.description for v in after if ":zfs" in v.label} == {k: v + said for k, v in before.items()}
     assert any("ZFS pool 'tank1'" in v.description and "2 problems reading it" in v.description for v in after)
+    size = _gpt_first(data)[1]
+    placed = volumes_at(LocalDisk(str(path)), f"at:{at}:{size}")
+    assert [v.description for v in placed if ":zfs" in v.label] == [v + said for v in before.values()]
     data[at + 1080:at + 1082] = b"\x53\xef"                               # ext's mark
     path.write_bytes(data)
     flagged = [v for v in volumes(LocalDisk(str(path))) if ":zfs" in v.label]

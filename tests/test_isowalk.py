@@ -229,6 +229,9 @@ def test_a_moved_folder_found_late_and_what_stands_for_it_are_both_listed():
     walk = IsoWalk(io.BytesIO(disc), "rockridge")
     assert {e.path: e.kind for e in walk.entries()} == {
         "/LOST": "dir", "/LOST/HERE": "dir", "/LOST/HERE/FILE": "file", "/LOST/NONE": "file"}
+    disc = _rock_ridge({20: [(b"LOST", 21, 2048, 2, _fields((b"RE", b"")))], 21: [(b"NONE", 0, 0, 0, _fields((b"CL", _both(40))))]})
+    walk = IsoWalk(io.BytesIO(disc), "rockridge")
+    assert {e.path: e.kind for e in walk.entries()} == {"/LOST": "dir", "/LOST/NONE": "file"}
 
 
 def test_link_targets_have_a_length_and_the_fields_of_all_records_a_total(monkeypatch):
@@ -290,6 +293,25 @@ def test_rock_ridge_fields_start_where_the_disc_says():
     disc[at] = 3
     [entry] = IsoWalk(io.BytesIO(disc), "rockridge").entries()
     assert entry.path == "/long name"
+
+
+def test_two_files_of_one_name_with_damage_between_them_are_both_listed():
+    """(The security review.) pycdlib takes a damaged length for the folder's end: the second file, of the same name as the
+    first, was left out in silence when the two lists were compared by path."""
+    disc = _disc()
+    at, places = _root(disc, 17), []
+    while disc[at]:
+        places.append(at)
+        at += disc[at]
+    hello, lost, sub = places[2:]
+    again = bytearray(disc[hello:hello + disc[hello]])
+    again[10:18] = struct.pack("<I", 7) + struct.pack(">I", 7)
+    disc[sub:sub + disc[sub]] = bytes(disc[sub])
+    disc[sub:sub + len(again)] = again
+    disc[lost] |= 0x80                                          # it takes in what follows it
+    fs, _ = _open(disc, "joliet")
+    assert fs.walk is None                                      # pycdlib opens it
+    assert sorted(e.size for e in fs.entries() if e.path == "/hello.txt") == [7, 14] and fs.unreadable
 
 
 def test_folders_that_come_to_more_than_a_disc_has_are_read_in_part_and_said(monkeypatch):

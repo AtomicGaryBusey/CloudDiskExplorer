@@ -1390,7 +1390,6 @@ def _md_volumes(member: "Volume", fresh) -> list:
     return out
 
 
-@answered()
 def _left_there(fh) -> str:
     """What is said of volumes that only the end of a disk or a partition still tells of: its start is damaged, or in use for
     something else since, by a mark that anyone can write. They are listed all the same, and this is said."""
@@ -1402,6 +1401,7 @@ def _left_there(fh) -> str:
             f"earlier use" if mark else "known only by what is at the end: the start is damaged or was written over")
 
 
+@answered()
 def _zfs_volumes(container: "Volume", at_end: bool = False) -> list:
     """The datasets and snapshots of a ZFS pool on a partition (or a whole disk), each its own Volume
     ("LABEL:zfsOBJ", OBJ the dataset's object number, zdb's ID). One that is not readable yet (native encryption) is
@@ -1973,7 +1973,7 @@ def volumes_at(disk, label: str, detect: bool = False) -> list[Volume]:
     """The volume at the offset `label` names, then those of the APFS container or ZFS pool it is, listed and labelled
     as a partition's are (at:OFFSET:apfsN, at:OFFSET:zfsID). KeyError when the place does not fit the disk."""
     found = [volume_at(disk, at_place(label) or label)]
-    found += _apfs_volumes(found[0]) + _zfs_volumes(found[0])
+    found += _apfs_volumes(found[0]) + (_zfs_volumes(found[0]) or _zfs_volumes(found[0], at_end=True))
     if detect:
         for vol in found:
             _detect_listed(vol)

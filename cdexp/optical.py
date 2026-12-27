@@ -14,6 +14,7 @@ fragmented (several allocation descriptors) or held inside their file entry ("em
 
 from __future__ import annotations
 
+import collections
 import io
 import re
 from dataclasses import dataclass, field
@@ -376,16 +377,22 @@ class OpticalFS:
             self.problems.always(f"the folders of this tree could not be read a second time, one by one: {exc}. What is listed can "
                                  f"be incomplete")
             return out
-        found, listed = walk.entries(), {(e.path, e.kind == "dir") for e in out}
-        missed = [e for e in found if (e.path, e.kind == "dir") not in listed]
+        def key(e):         # what it leads to, and not its path alone: two records of a crafted disc can have one name
+            return e.path, e.kind == "dir", e.size, tuple(e.runs)
+
+        found, left, missed = walk.entries(), collections.Counter(map(key, out)), []
+        for e in found:
+            if left[key(e)] > 0:
+                left[key(e)] -= 1
+            else:
+                missed.append(e)
         self.unreadable = walk.unreadable
         if missed:
             self.problems.always(f"{len(missed)} entr{'y' if len(missed) == 1 else 'ies'} of this tree are behind damage, and were "
                                  f"found by reading its folders one by one, the first {missed[0].path}: this disc is damaged, or was "
                                  f"changed after it was written")
             self.problems += walk.problems
-            there = {(e.path, e.kind == "dir") for e in found}
-            return found + [e for e in out if (e.path, e.kind == "dir") not in there and e.path not in walk.promoted]
+            return found + [e for e in out if left[key(e)] > 0 and e.path not in walk.promoted]
         self.problems += [f"{path}: {why}" for path, why in list(walk.unreadable.items())[:MAX_FOLDERS_SAID]]
         return out
 
