@@ -1352,13 +1352,11 @@ def test_encrypted_rar5_volume_sets(first, monkeypatch, tmp_path):
             locked.open(next(m for m in locked.entries() if m.path == "/random.bin")).read()
 
 
-def test_rar7_compression_is_named_and_read_through_unrar(monkeypatch, tmp_path):
+def test_rar7_compression_is_named_and_what_reads_it_is_said(monkeypatch):
     """RAR 7.23's -md8g archive of a 4.4 GB file (research log 98): RAR 7 compression, a 4,224 MiB dictionary.
-    cdexp's decoder does not read it, bsdtar 3.7.7 and 7-Zip 26.05 refuse it, and RARLAB's unrar unpacks it: the
+    cdexp's decoder does not read it, bsdtar 3.7.7 and 7-Zip 26.05 refuse it, and RARLAB's unrar unpacks it (test_rar7_unpack.py): the
     method says what it is, the refusal says what reads it, and the memory a tool is allowed is bounded by this
     machine's, since the dictionary's size is the archive's word."""
-    import tempfile
-
     from cdexp.archive import external
     from cdexp.archive import rar as rarmod
 
@@ -1376,19 +1374,9 @@ def test_rar7_compression_is_named_and_read_through_unrar(monkeypatch, tmp_path)
     small = open_archive(_open(HERE / "libarchive" / "rar5_solid.rar", "rb"))
     assert external._memory_switch(small, next(iter(small.entries()))) == []
     monkeypatch.undo()
-    unrar = shutil.which("unrar")
     monkeypatch.setenv("PATH", "/nonexistent")
     with pytest.raises(ArchiveError, match="install RARLAB's unrar to read it"):
         fs.open(member)
-    if unrar is None or shutil.disk_usage(tmp_path).free < 40 << 30:
-        pytest.skip("unrar is not installed (or under 40 GiB free): the 4.4 GB member is not unpacked")
-    monkeypatch.setenv("PATH", str(Path(unrar).parent))
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    digest = hashlib.sha256()
-    with open_archive(_open(HERE / "rar7" / "far-md8g.rar", "rb")).open(member) as out:
-        for block in iter(lambda: out.read(1 << 22), b""):
-            digest.update(block)
-    assert digest.hexdigest() == "196a8422faf7c62115ab4f2dcb4d496ca9462f731d0c7a2562fd68996b989e06"
 
 
 def test_a_damaged_gzip_stream_is_a_bad_row_not_an_error(tmp_path, capsys):

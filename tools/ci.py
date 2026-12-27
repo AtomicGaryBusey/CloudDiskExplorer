@@ -10,7 +10,7 @@ On Windows: `.venv/Scripts/python tools/ci.py run` (either slash). Every step ru
 
 `run` does, in order, stopping no step for another's failure:
 
-1. the suite, in four parts (test files dealt round-robin, the heavy ones apart), each with its own temporary
+1. the suite, in four parts (test files dealt round-robin, the heavy ones apart; tests/blackbox and the file in ALONE after them), each with its own temporary
    folder deleted after it; a file or connection a test leaves open fails that test (pyproject.toml); a part is stopped when the disk's free
    space falls under 30 GiB (docs/testing.md, "Disk and memory");
 2. every validation report (`cdexp validation --run`), compared with the last run's (`--compare`): repeatability
@@ -58,6 +58,7 @@ PARTS = 4
 # files that unpack the most: each in a part of its own place in the deal, so no part gets two
 HEAVY = ("test_dedup.py", "test_refs_reader.py", "test_vhdx.py", "test_history.py", "test_spaces.py",
          "test_spaces_cache.py", "test_spaces_parity.py", "test_refs_efs.py")
+ALONE = ("test_rar7_unpack.py",)    # takes about 4 GB of memory: the last part, with no other beside it whatever `jobs` is
 
 
 def git(*args: str) -> str:
@@ -242,10 +243,12 @@ def with_datasets() -> None:
 
 def run_suite(run: Path, jobs: int = 1, runs: Path | None = None) -> dict:
     """The suite in its parts, dealt by the latest earlier run's test times where there are some, and `jobs` parts at
-    a time (1, the default: one after the other; each machine opts in to more, the owner's choice of 2026-12-03)."""
+    a time (1, the default: one after the other; each machine opts in to more, the owner's choice of 2026-12-03). The
+    files in ALONE come after them all, in a part of their own."""
     files = sorted(str(p.relative_to(ROOT)).replace("\\", "/") for p in (ROOT / "tests").glob("test_*.py"))
     weights, source = weights_from(runs, run) if runs is not None else ({}, None)
-    groups = deal(files, weights=weights) + [["tests/blackbox"]]
+    alone = [f for f in files if Path(f).name in ALONE]
+    groups = deal([f for f in files if f not in alone], weights=weights) + [["tests/blackbox"]]
     if jobs <= 1:
         parts = [run_part(run, n, group) for n, group in enumerate(groups, 1)]
     else:
@@ -253,6 +256,8 @@ def run_suite(run: Path, jobs: int = 1, runs: Path | None = None) -> dict:
 
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             parts = list(pool.map(lambda item: run_part(run, *item), enumerate(groups, 1)))
+    if alone:
+        parts.append(run_part(run, len(groups) + 1, alone))
     total = {k: sum(p.get(k, 0) for p in parts) for k in ("passed", "failed", "skipped", "error", "resource_warnings")}
     return {"ok": all(p["exit"] == 0 for p in parts), "parts": parts, "jobs": max(1, jobs),
             "dealt_by": f"test times of {source}" if source else "name (no earlier run's test times)", **total}

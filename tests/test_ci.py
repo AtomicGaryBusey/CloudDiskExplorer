@@ -85,11 +85,11 @@ def test_each_suite_part_keeps_its_test_times(tmp_path, monkeypatch):
     monkeypatch.setattr(ci, "step", step)
     monkeypatch.setattr(ci, "deal", lambda files, **kw: [files[:1]])
     found = ci.run_suite(tmp_path)
-    assert found["passed"] == 10 and found["failed"] == 0
+    assert found["passed"] == 15 and found["failed"] == 0
     commands = [[str(a) for a in c] for c in commands]
     assert all("--durations=30" in c and "--durations-min=1.0" in c for c in commands)
     assert [next(a for a in c if a.startswith("--junitxml=")) for c in commands] == [
-        f"--junitxml={tmp_path / 'suite-1.xml'}", f"--junitxml={tmp_path / 'suite-2.xml'}"]
+        f"--junitxml={tmp_path / f'suite-{n}.xml'}" for n in (1, 2, 3)]
 
 
 def test_the_sweep_runs_one_whole_sweep_per_size_at_once(tmp_path, monkeypatch):
@@ -170,12 +170,15 @@ def test_jobs_run_parts_at_once_and_the_default_one_after_another(tmp_path, monk
     import time
 
     running, peak = [0], [0]
+    beside = []             # how many ran while the part with the file that needs much memory did
     lock = threading.Lock()
 
     def step(command, log, watch=False):
         with lock:
             running[0] += 1
             peak[0] = max(peak[0], running[0])
+            if any(str(a).endswith("test_rar7_unpack.py") for a in command):
+                beside.append((running[0], log.name, len([a for a in command if str(a).startswith("tests/")])))
         time.sleep(0.2)
         with lock:
             running[0] -= 1
@@ -186,8 +189,9 @@ def test_jobs_run_parts_at_once_and_the_default_one_after_another(tmp_path, monk
     assert peak[0] == 1 and serial["jobs"] == 1 and serial["dealt_by"].startswith("name")
     peak[0] = 0
     both = ci.run_suite(tmp_path, jobs=4)
-    assert peak[0] == 4 and both["passed"] == serial["passed"] == 15 and both["ok"]
-    assert [p["log"] for p in both["parts"]] == [f"suite-{n}.log" for n in range(1, 6)]      # in their order
+    assert peak[0] == 4 and both["passed"] == serial["passed"] == 18 and both["ok"]
+    assert [p["log"] for p in both["parts"]] == [f"suite-{n}.log" for n in range(1, 7)]      # in their order
+    assert beside == [(1, "suite-6.log", 1)] * 2                       # alone in its part, and no part beside it
 
 
 def test_the_docs_step_runs_npm_through_node_and_says_when_node_is_missing(tmp_path, monkeypatch):
