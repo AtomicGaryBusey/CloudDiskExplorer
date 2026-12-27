@@ -1187,6 +1187,13 @@ class ContainerError(Exception):
     pass
 
 
+class PlainFile(ContainerError):
+    """A parent that is there and holds no disk image cdexp knows. A qcow2 whose header does not say what its backing
+    file is reads such a one as raw, as QEMU does (qcow.py)."""
+
+    plain_file = True
+
+
 @answered()
 def _unsupported_format(disk) -> str | None:
     """The name of a disk image format cdexp does not read yet, from its first bytes, or None. Refused by name rather
@@ -1450,7 +1457,7 @@ def _open_parent(source: str, seen: tuple = (), search=()):
         raise
     if inner is None:
         disk.close()
-        raise ContainerError(f"{source}: not a VHD or VHDX, so not a differencing disk's parent")
+        raise PlainFile(f"{source}: not a VHD or VHDX, so not a differencing disk's parent")
     return inner
 
 

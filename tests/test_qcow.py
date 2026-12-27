@@ -174,6 +174,54 @@ def test_a_raw_backing_file_is_found_by_its_name_only(sets):
     disk.close()
 
 
+EXT_FORMAT = struct.pack(">I", qcow.EXT_BACKING_FORMAT)
+
+
+def test_a_backing_file_of_no_stated_format_is_read_as_raw_when_it_is_no_image(sets):
+    """Older QEMUs wrote no format, and qcow version 1 has no place for one: refused as "not a VHD or VHDX"."""
+    folder, want = sets
+    for name, was_raw in (("onraw", True), ("child", False)):
+        data = (folder / f"{name}.qcow2").read_bytes()
+        assert data.count(EXT_FORMAT) == 1
+        (folder / f"{name}.qcow2").write_bytes(data.replace(EXT_FORMAT, b"\0\0\0\x77"))      # an extension of no known kind
+        disk = cli.open_any(str(folder / f"{name}.qcow2"))
+        assert (_sha(disk), disk.size) == want[f"{name}.qcow2"]
+        assert ("read as raw: the image does not say its format" in disk.describe()) is was_raw
+        disk.close()
+    old = bytearray(1024)           # version 1 over the raw file: nothing of its own
+    size = want["onraw.qcow2"][1]
+    struct.pack_into(">4sIQIIQBBHIQ", old, 0, qcow.MAGIC, 1, 48, 7, 0, size, 12, 9, 0, 0, 512)
+    old[48:55] = b"raw.img"
+    (folder / "old.qcow").write_bytes(old)
+    disk = cli.open_any(str(folder / "old.qcow"))
+    assert disk.read() == (folder / "raw.img").read_bytes()
+    disk.close()
+
+
+def test_a_stated_format_or_a_path_is_not_taken_as_raw(sets):
+    folder, _ = sets
+    outside = folder.parent / "outside2"
+    outside.mkdir()
+    (outside / "secret.img").write_bytes(b"SECRET" * 10_000)
+    data = (folder / "onraw.qcow2").read_bytes()
+    at, _size = struct.unpack_from(">QI", data, 8)
+    name = b"../outside2/secret.img"
+    crafted = bytearray(data.replace(EXT_FORMAT, b"\0\0\0\x77"))
+    crafted[at:at + len(name)] = name
+    struct.pack_into(">I", crafted, 16, len(name))
+    (folder / "crafted.qcow2").write_bytes(bytes(crafted))
+    with pytest.raises(SystemExit, match="backing file could not be opened"):
+        cli.open_any(str(folder / "crafted.qcow2"))
+    # one that says qcow2 over a raw file, and a known image that is damaged, are refused as before
+    (folder / "base.qcow2").write_bytes((folder / "raw.img").read_bytes())
+    with pytest.raises(SystemExit, match="backing file could not be opened"):
+        cli.open_any(str(folder / "child.qcow2"))
+    (folder / "child.qcow2").write_bytes((folder / "child.qcow2").read_bytes().replace(EXT_FORMAT, b"\0\0\0\x77"))
+    (folder / "base.qcow2").write_bytes(qcow.MAGIC + b"\0\0\0\x09" + bytes(4096))
+    with pytest.raises(SystemExit, match="backing file could not be opened"):
+        cli.open_any(str(folder / "child.qcow2"))
+
+
 def test_no_backing_file_is_followed_when_parents_are_not(sets):
     folder, _ = sets
     with pytest.raises(qcow.QcowError, match="is needed"):

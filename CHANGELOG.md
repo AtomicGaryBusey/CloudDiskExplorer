@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed:** a qcow image that does not say what its backing file is (qcow version 1, and qcow2 images that older QEMUs made) opens over a raw one:
+  a file of that name beside it that is no qcow, VHD, VHDX, VMDK or VDI is read as raw, as QEMU does, and `info` says so. It was refused as "not a VHD or VHDX".
 - **Added:** qcow2 images with extended L2 entries (`extended_l2=on`: subclusters) are read. They were refused.
 - **Added:** a qcow2 image is read as it was at one of its internal snapshots: `snapshot:ID#IMAGE`, as any disk (feature `qcow2-snapshots`; in the GUI too).
   `info` lists the snapshots with their times, and says when some could not be listed.

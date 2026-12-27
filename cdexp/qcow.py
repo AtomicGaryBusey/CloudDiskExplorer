@@ -177,6 +177,7 @@ class QcowDisk(io.RawIOBase):
                 raise QcowError(f"incompatible features {incompatible:#x} this does not know")
         self.dirty = bool(incompatible & INCOMPAT_DIRTY)
         self.backing_format = None
+        self.taken_as_raw = False       # its backing file, whose format it does not say
         if version > 1:                 # version 1 has no header extensions
             self._extensions(header_length, backing_at)
         if self.encrypted and self.crypto is None:      # never ciphertext read as the disk
@@ -364,18 +365,25 @@ class QcowDisk(io.RawIOBase):
         use = open_raw if raw else opener
         if use is None:
             raise QcowError(f"its backing file {clip(self.backing, 200)!r} is needed")
-        if raw:
-            # A raw file is any file: only its name is taken, beside the image or in a parents: folder, never a path
-            # from the evidence (which could name any file on this computer and show it as the disk's data)
-            name = file_name(self.backing)
-            candidates = ([sibling(self.source, name)] if name and self.source else []) + \
-                [in_folder(folder, name) for folder in search if name]
-        else:
-            candidates = parent_search(self.source, self.backing, [self.backing], search)
+        # A raw file is any file: only its name is taken, beside the image or in a parents: folder, never a path
+        # from the evidence (which could name any file on this computer and show it as the disk's data)
+        name = file_name(self.backing)
+        by_name = ([sibling(self.source, name)] if name and self.source else []) + \
+            [in_folder(folder, name) for folder in search if name]
+        candidates = by_name if raw else parent_search(self.source, self.backing, [self.backing], search)
         errors = []
         for candidate in candidates:
             try:
-                disk = use(candidate)
+                try:
+                    disk = use(candidate)
+                except Exception as exc:
+                    # Version 1, and qcow2 images of older QEMUs, do not say what the backing file is: QEMU reads one
+                    # that is no image it knows as raw
+                    if self.backing_format is not None or open_raw is None or candidate not in by_name or \
+                            not getattr(exc, "plain_file", False):
+                        raise
+                    disk = open_raw(candidate)
+                    self.taken_as_raw = True
             except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
                 errors.append(f"{clip(scrub(candidate), 200)}: {clip(scrub(str(exc)), 500)}")
                 continue
@@ -654,6 +662,8 @@ class QcowDisk(io.RawIOBase):
             notes.append("zstd compression: its compressed clusters are Zstandard frames")
         if self.parent is not None:
             notes.append(f"backing file {self.backing[:200]!r}"
+                         + (", read as raw: the image does not say its format, and it is no qcow, VHD, VHDX, VMDK or VDI"
+                            if self.taken_as_raw else "")
                          + (f" ({self.parent.describe()})" if hasattr(self.parent, "describe") else ""))
         return (f"qcow{'2' if self.version > 1 else ''} version {self.version}, {self.size / 2**30:.2f} GiB; "
                 + "; ".join(notes))

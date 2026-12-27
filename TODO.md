@@ -23,8 +23,8 @@ and an order.
   decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
 - [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; (done 2026-12-27) a VMDK's second grain directory; a WIM made by 7-Zip is refused.
   (done 2026-12-27) A split set whose last parts are gone says so where a partition goes on past them.
-- [ ] From the same comparison: (done 2026-12-23: said, with the places to try) a disk of 4096-byte sectors with only an MBR; a qcow version 1
-  image over a raw backing file is refused with a misleading message; a qcow2 whose data is in an external file
+- [ ] From the same comparison: (done 2026-12-23: said, with the places to try) a disk of 4096-byte sectors with only an MBR; (done 2026-12-27) a qcow version 1
+  image over a raw backing file; a qcow2 whose data is in an external file
   is not read (internal snapshots and extended L2 entries: done 2026-12-27).
 - [ ] An index that waited 60 seconds for a program reading the earlier one is lost. Keeping it (`NAME.new`) and putting it in
   place at the next `cdexp index` was not built: it needs rules for when such a file is still the right one (the source's
