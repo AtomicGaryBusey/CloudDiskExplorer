@@ -1320,11 +1320,14 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
     if session.volume.fs_type != "reiserfs" or not isinstance(session.volume.fs, ReiserFS):
         raise SystemExit("reiserfs-deleted works on ReiserFS volumes only")
     fs = session.volume.fs
+    live = fs.entries()
+    before = set(fs.problems)                       # what is wrong with the live tree: the index says it
     found = fs.history(log)
     hashing = not getattr(opts, "no_hash", False)
-    overlaps = _live_overlap(fs.entries())
+    overlaps = _live_overlap(live)
     reused, compared = _reiserfs_reused(fs, found)
     names = _reiserfs_names(fs, found)
+    not_read = [said for said in fs.problems if said not in before]
     result = Result("reiserfs-deleted", [(c, c.replace("_", " ")) for c in REISERFS_DELETED_COLUMNS], [], {})
     budget = {"bytes": _ops.MAX_TOTAL_HASHED}
 
@@ -1384,6 +1387,7 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                             f"byte OFFSET+LENGTH ranges, read with {rawread.how_to_read()}; data_map gives each "
                             f"run's place in the file (FILEOFF@VOLOFF+LEN), and runs_complete is false when part of "
                             f"the file has no run")
+        result.notes.extend(not_read[:20] + ([f"{len(not_read) - 20} more such note(s)"] if len(not_read) > 20 else []))
         if not compared:
             result.notes.append("too many blocks to compare every deleted object's with the others': reused_by may be "
                                 "empty where they were reused")

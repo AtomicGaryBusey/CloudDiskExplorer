@@ -41,10 +41,11 @@
   checksum gives way to one that does not. UFS also lists both of two files of one name, and names that deleted files left.
   Volumes of these kinds are indexed again.
 - **Fixed, can affect results:** on a ReiserFS volume with a damaged tree, files that no folder names any more were not listed, and nothing counted
-  them. They are listed now as `(object D/N)` at the root, with their contents, and with the folder they were made in where
+  them. They are listed now as `(object D-N)` at the root, with their contents, and with the folder they were made in where
   that is known. A file whose contents the tree has lost reads as zeros: its note now says for how many bytes. A folder that
   can lack names is said to be read in part. One unreadable sector in the tree no longer stops the volume from being opened.
-  A file deleted while a program had it open is listed too. ReiserFS volumes are indexed again.
+  A file deleted while a program had it open is listed too. `reiserfs-deleted` says how many blocks of the journal and of
+  free space it could not read. ReiserFS volumes are indexed again.
 - **Fixed, can affect results:** on a QNX6 volume, a file whose long name was damaged was left out of its folder, though the file itself was whole.
   It is now listed as `(inode N)`, with its contents and a note. An entry that names an inode past the inode table is listed
   too. A long name that does not fit the checksum its entry keeps of it has a note. On QNX4, a link to a place that holds no

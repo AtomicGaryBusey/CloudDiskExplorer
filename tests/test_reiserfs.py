@@ -365,7 +365,7 @@ def test_an_item_outside_its_leafs_keys_is_used_only_where_nothing_else_is_of_it
              105: rw.leaf(last)}                # below (2, 9): only the node above the last leaf's says so
     fs = ReiserFS(io.BytesIO(rw.image(nodes, 100, 4)))
     got = {e.path: fs.open(e).read() for e in fs.entries()}
-    assert got == {"/a": b"newer", "/b": b"b", "/(object 2/8)": b"", "/(object 2/6)": b""}
+    assert got == {"/a": b"newer", "/b": b"b", "/(object 2-8)": b"", "/(object 2-6)": b""}
     left, placed, said = sorted(fs.problems)
     assert "5 item(s) lie in leaves where" in said and "3 used" in said and "a part of the tree is damaged" in placed
     assert "it can be left from an earlier state of the volume; it was made in the folder /" in left
@@ -472,7 +472,7 @@ def test_files_that_no_folder_names_are_listed_with_their_contents(how):
     assert not before.unreadable and not any(e.note for e in whole.values()) and before.lost == []
     fs, got = _without(8212, how)
     docs = whole["/docs"].ref
-    found = got[f"/(object {docs >> 32}/{docs & 0xFFFFFFFF})"]
+    found = got[f"/(object {docs >> 32}-{docs & 0xFFFFFFFF})"]
     assert found.kind == "dir" and found.ref == docs and "it was made in the folder /" in found.note
     assert "in part" in fs.unreadable["/"] and "can be missing" in fs.unreadable["/"]
     same = {e.ref: e for e in got.values()}
@@ -542,12 +542,12 @@ def test_a_file_deleted_while_open_and_folders_that_name_each_other():
         *folder(8, 9, b"x", (9, 8)), *folder(9, 8, b"y", (8, 9)), *folder(20, 21, b"inside", (2, 12)),
         (rw.key(2, 30, 1, rw.DIRECT), 1, b"no stat data", 0xFFFF),
         (rw.key(0xFFFFFFFF, 7, 1, rw.DIRECT), 1, b"note", 0xFFFF)])     # Linux's own note that 7 is to be freed
-    gone = got["/(object 2/7)"]
+    gone = got["/(object 2-7)"]
     assert "deleted while a program had it open" in gone.note and fs.open(gone).read() == b"open"
     assert "deleted while" not in str(got["/a"].note)
-    assert set(got) == {"/a", "/(object 2/7)", "/(object 8/9)", "/(object 8/9)/x", "/(object 8/9)/x/y", "/(object 20/21)",
-                        "/(object 20/21)/inside"}               # the last one's file only there, though its key is before
-    inside = got["/(object 20/21)/inside"]
+    assert set(got) == {"/a", "/(object 2-7)", "/(object 8-9)", "/(object 8-9)/x", "/(object 8-9)/x/y", "/(object 20-21)",
+                        "/(object 20-21)/inside"}               # the last one's file only there, though its key is before
+    inside = got["/(object 20-21)/inside"]
     assert "holds nothing for 4 of its 9 bytes" in inside.note and fs.open(inside).read() == b"\0\0\0\0after"
     assert [p for p in fs.problems if "neither a name nor stat data" in p] == [
         "1 object(s) have contents in the tree, but neither a name nor stat data: not listed"]
@@ -583,3 +583,96 @@ def test_a_tree_not_read_to_its_end_says_which_folders_can_lack_names(limit, val
     monkeypatch.setattr(reiserfs, limit, value)
     fs, _ = _without(None)
     assert any("the rest are not read" in p for p in fs.problems) and "in part" in fs.unreadable[folder]
+
+
+def test_nameless_files_are_in_the_index_where_a_person_looks(env, tmp_path, capsys):
+    """Their name held a slash, so they were indexed in a folder there is not, and `ls /` did not show them."""
+    data = bytearray(gzip.decompress((FIXTURES / LINUX).read_bytes()))
+    data[8212 * 4096:8213 * 4096] = bytes(4096)
+    path = tmp_path / "damaged.img"
+    path.write_bytes(bytes(data))
+    docs = _without(None)[1]["/docs"].ref
+    name = f"(object {docs >> 32}-{docs & 0xFFFFFFFF})"
+    cli.main(["ls", str(path), "/"])
+    assert name in capsys.readouterr().out
+    cli.main(["ls", str(path), "/" + name])
+    assert "many-0.txt" in capsys.readouterr().out.split()
+    _, got = _without(8212)
+    assert all(e.path.rpartition("/")[0] in {"", *got} for e in got.values())
+
+
+def test_a_file_with_the_name_a_nameless_one_is_given_is_told_from_it():
+    names, count = rw.directory([(b".", 1, 2), (b"..", 0, 1), (b"(object 2-7)", 2, 4)])
+    stat = [(rw.key(2, n, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, 0, 1_600_000_000), 0xFFFF) for n in (4, 7)]
+    fs = ReiserFS(io.BytesIO(rw.image({100: rw.leaf([
+        (rw.key(1, 2, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 0, 1_600_000_000), 0xFFFF),
+        (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, names, count), *stat])}, 100, 2)))
+    named, nameless = fs.entries()
+    assert named.path == nameless.path and named.ref != nameless.ref and not named.note
+    assert "another entry of this folder has the same name" in nameless.note
+
+
+def test_the_note_of_a_nameless_file_does_not_grow_with_its_folders_path():
+    long = [b"n" * 200 for _ in range(6)]
+    items, parent = [], (2, 4)
+    names, count = rw.directory([(b".", 1, 2), (b"..", 0, 1), (long[0], 2, 10)])
+    items = [(rw.key(1, 2, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 0, 1_600_000_000), 0xFFFF),
+             (rw.key(1, 2, 1, rw.DIRECTORY, v2=False), 0, names, count)]
+    above = 1, 2
+    for n, name in enumerate(long):
+        own = (above[1], 10 + n)
+        inside = [(b".", *own), (b"..", *above)] + ([(name, own[1], 11 + n)] if n + 1 < len(long) else [])
+        body, count = rw.directory(inside)
+        items += [(rw.key(*own, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFDIR | 0o755, 0, 1_600_000_000), 0xFFFF),
+                  (rw.key(*own, 1, rw.DIRECTORY, v2=False), 0, body, count)]
+        above = own
+    items.append((rw.key(above[1], 99, 0, rw.STAT), 1, rw.stat_v2(rw.S_IFREG | 0o644, 0, 1_600_000_000), 0xFFFF))
+    fs = ReiserFS(io.BytesIO(rw.image({100: rw.leaf(items)}, 100, 2)))
+    lost = next(e for e in fs.entries() if e.name.startswith("(object"))
+    assert "made in the folder /nnn" in lost.note and "[...]" in lost.note and len(lost.note) < 700
+
+
+def test_blocks_of_the_journal_and_free_ones_that_cannot_be_read_are_counted():
+    """Deleted files whose records lay there were missing with no word."""
+    whole, _ = _busy()
+    every = {f["object"] for f in whole.history()}
+    assert not any("could not be read" in p for p in whole.problems)
+    held = [where for _, _, where, _ in whole.journal_copies()]
+    data = whole.fh.getvalue()
+    bad = held[len(held) // 2]
+    fs = ReiserFS(BadDisk(data, range(bad * 4096, bad * 4096 + 512)))
+    assert {f["object"] for f in fs.history()} <= every
+    list(fs.journal_copies())
+    assert [p for p in fs.problems if "of the journal could not be read" in p] == [
+        "1 block(s) of the journal could not be read: earlier states and deleted files that they hold are missing"]
+    free = [block for block, _ in whole.free_leaves()]
+    fs = ReiserFS(BadDisk(data, range(free[3] * 4096, free[3] * 4096 + 512)))
+    assert [block for block, _ in fs.free_leaves()] == free[:3] + free[4:]
+    assert any(p.startswith("1 free block(s) could not be read") for p in fs.problems)
+
+
+def test_a_block_number_past_the_volume_is_not_read_from_what_lies_after_it():
+    data, _ = rw.sample(True)
+    at = data.index(struct.pack("<I", 202), 100 * 4096)
+    changed = bytearray(data) + b"\xEE" * 4096 * 4                      # the disk goes on after the volume
+    struct.pack_into("<I", changed, at, 513)                            # the volume has blocks 0 to 511
+    fs = ReiserFS(io.BytesIO(bytes(changed)))
+    big = {e.path: e for e in fs.entries()}["/docs/big.bin"]
+    assert "holds nothing for 4096 of its" in big.note and b"\xEE" not in fs.open(big).read()
+
+
+def test_reiserfs_deleted_says_what_of_the_journal_was_not_read(env, tmp_path, capsys, monkeypatch):
+    path = tmp_path / "r.img"
+    path.write_bytes(_linux_image())
+    fs = ReiserFS(io.BytesIO(_linux_image()))
+    lost, block = next(where for _, _, where, _ in fs.journal_copies()), ReiserFS.block
+
+    def damaged(self, number):
+        if number == lost:
+            raise ReiserError(f"block {number} cannot be read")
+        return block(self, number)
+    cli.main(["reiserfs-deleted", str(path)])
+    assert "of the journal could not be read" not in "".join(capsys.readouterr())
+    monkeypatch.setattr(ReiserFS, "block", damaged)
+    cli.main(["reiserfs-deleted", str(path)])
+    assert "".join(capsys.readouterr()).count("1 block(s) of the journal could not be read") == 1

@@ -417,6 +417,7 @@ class ReiserFS:
         shared: dict = {}                    # what the names of one object share: its runs and link, built once
         stack, walked, reached = [("/", ROOT, ROOT_PARENT)], {}, {ROOT}
         places: dict[int, str] = {}          # a folder's number -> its path
+        at_root: set[str] = set()            # the names in the root folder
 
         def put(child_path: str, text: str, child, parent, note: str | None) -> None:
             """Lists the object `child` under a path."""
@@ -461,12 +462,14 @@ class ReiserFS:
                     nameless = [obj for obj in left if obj in inside][::-1] + [obj for obj in left if obj not in inside][::-1]
                     continue
                 obj = nameless.pop()
-                text = f"(object {obj[0]}/{obj[1]})"
+                text = f"(object {obj[0]}-{obj[1]})"         # one name: with a slash it would be in a folder there is not
                 if obj not in reached and paths.take(f"/{text}"):
                     # an object's key starts with the number of the folder it was made in, and keeps it when it is moved
                     made_in = places.get(obj[0])
-                    put(f"/{text}", text, obj, None, (OUT_OF_PLACE if obj in self.out_of_place else NO_NAME) + (
-                        f"; it was made in the folder {made_in}" if made_in else ""))
+                    put(f"/{text}", text, obj, None, "; ".join(filter(None, [
+                        OUT_OF_PLACE if obj in self.out_of_place else NO_NAME,
+                        f"it was made in the folder {bounded.short(made_in, 400)}" if made_in else None,
+                        "another entry of this folder has the same name" if text in at_root else None])))
                 continue
             path, obj, parent = stack.pop()
             if obj in walked:
@@ -478,7 +481,7 @@ class ReiserFS:
                       None if any(name == b"." and child == obj for name, child, _ in dirs.get(obj, [])) else NO_DOT]
             if any(broken):
                 self.unreadable[path] = IN_PART + "; ".join(filter(None, broken))
-            named: set[str] = set()
+            named: set[str] = at_root if obj == ROOT else set()
             for name, child, odd in dirs.get(obj, []):
                 if name == b"." and child == obj or name == b".." and parent in (child, None):
                     continue
@@ -532,6 +535,8 @@ class ReiserFS:
                 here = start + i * bs
                 if here >= size:
                     break
+                if number >= self.sb["block_count"]:        # no block of the volume: nothing is known of this part
+                    continue
                 out.append((here, min(bs, size - here), number * bs if number else None, None))
         return out
 
@@ -574,8 +579,8 @@ class ReiserFS:
             if inline is not None:
                 out[start:start + length] = inline[:length]
             elif at is not None:
-                self.fh.seek(at)
-                out[start:start + length] = self.fh.read(length).ljust(length, b"\0")
+                block, into = divmod(at, self.block_size)
+                out[start:start + length] = self.block(block)[into:into + length]
         return bytes(out)
 
     # -- the journal: leaves as they were ---------------------------------------------------------------------
@@ -587,7 +592,7 @@ class ReiserFS:
         bs, count = self.block_size, self.sb["block_count"]
         per = bs * 8
         first_bitmap = 0x10000 // bs + 1
-        scanned = 0
+        scanned = bad = 0
         for group in range(-(-count // per)):
             try:
                 bitmap = self.block(first_bitmap if group == 0 else group * per)
@@ -606,8 +611,19 @@ class ReiserFS:
                                              f"stale leaves")
                         return
                     scanned += len(run)
-                    self.fh.seek(run[0] * bs)
-                    data = self.fh.read(len(run) * bs)
+                    try:
+                        self.fh.seek(run[0] * bs)
+                        data = self.fh.read(len(run) * bs)
+                    except OSError as exc:
+                        if damage(exc) is None:
+                            raise
+                        data = bytearray()              # one by one: zeros, which are no leaf, for one not read
+                        for block in run:
+                            try:
+                                data += self.block(block)
+                            except ReiserError:
+                                bad += 1
+                                data += bytes(bs)
                     for i, block in enumerate(run):
                         raw = data[i * bs:(i + 1) * bs]
                         if len(raw) < bs:
@@ -616,6 +632,8 @@ class ReiserFS:
                         if level == 1 and 0 < nr <= (bs - 24) // 24 and free_space <= bs - 24 - 24 * nr:
                             yield block, raw
                 run = [group * per + bit] if free else []
+        if bad:
+            self.problems.append(f"{bad} free block(s) could not be read: deleted files whose records lie there are missing")
         log(f"{scanned} free block(s) scanned for stale leaves")
 
     def journal_copies(self):
@@ -627,10 +645,12 @@ class ReiserFS:
             return
         half = (bs - 24) // 4
         claimed: set[int] = set()       # each journal block once, whatever transactions claim it
+        bad = 0                         # those that cannot be read: each is asked for here once
         for offset in range(size):
             try:
                 desc = self.block(start + offset)
             except ReiserError:
+                bad += 1
                 continue
             if desc[bs - 12:bs - 4] != b"ReIsErLB":
                 continue
@@ -651,9 +671,14 @@ class ReiserFS:
                     continue
                 claimed.add(where)
                 try:
-                    yield trans, real, where, self.block(where)
+                    raw = self.block(where)
                 except ReiserError:
                     continue
+                yield trans, real, where, raw
+        said = (f"{bad} block(s) of the journal could not be read: earlier states and deleted files that they hold are "
+                "missing")
+        if bad and said not in self.problems:           # the journal is read more than once
+            self.problems.append(said)
 
     def _find_pending(self):
         """Fills `pending` from the journal's transactions that Linux would replay when it mounts the volume: from where
