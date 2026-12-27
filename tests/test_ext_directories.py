@@ -108,7 +108,7 @@ def test_a_damaged_block_costs_a_folder_that_block_only_and_is_said(tmp_path):
     kept = {p for p in rows if p.startswith("/large/")}
     in_first = {p for p in TRUTH["ext4-inline"] if p.startswith("/large/")} - kept
     assert kept and in_first and info["unreadable_dirs"] == "1"
-    assert json.loads(info["unreadable_paths"])["/large"].startswith("in part: ValueError: block 0: a damaged entry at 0 ")
+    assert json.loads(info["unreadable_paths"])["/large"].startswith("in part: block 0: a damaged entry at 0 ")
 
 
 def test_an_entry_naming_an_inode_the_volume_does_not_have_is_said():

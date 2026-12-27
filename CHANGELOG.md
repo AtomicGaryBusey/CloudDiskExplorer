@@ -22,6 +22,10 @@
   wrong clock in fields, with a verdict of a few words (feature `clock-changes-basis`).
 - **Added:** `srum --clock-corrected` (API `clock_corrected`, feature `srum-clock-corrected`; in the GUI too): beside each time that Windows wrote on a
   wrong clock, the corrected time or an estimate, and why, as `tasks` and the other analyses do.
+- **Fixed:** the note of a folder that was not read whole gives the reason in words, without a Python name before it ("ValueError: ..."), for indexes built
+  from now on.
+- **Changed:** where more than 2 GiB are written outside the partitions, `fat-orphans` looks at the first 256 MiB of them for an earlier boot sector and
+  says how much it did not look at (`bytes_not_looked_at`). It did not look at all.
 - **Fixed, can affect results:** the manifest of a carve started in the GUI (or through the MCP server) names only the
   carved disk's own source where that has no strong version marker. It named every such source open in the program. The
   files, hashes and offsets in it were right.

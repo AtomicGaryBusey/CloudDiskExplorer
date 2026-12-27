@@ -482,8 +482,8 @@ text) had these already. Left:
   earlier FAT file systems; `clock-changes` has `basis`, `explained_by` and `summary.stretches`)
   - [ ] The messages of `check-disk`, `fat-orphans` and `udf-history` name routes of the command line and of the GUI's API, which the MCP server's
     callers have to pass over: the server maps them.
-  - [ ] The note of a folder read in part gives the examiner a Python exception's name ("ValueError: it reads as zeros, though ..."): the reason
-    alone is clear (cli.py's text, with the reason that index.py kept). Warn the MCP server before: it matches how the note begins.
+  - [x] (done 2026-12-26, for indexes built from then on) The note of a folder read in part gives the examiner a Python exception's name ("ValueError: it reads as zeros, though ..."): the reason
+    alone is clear (cli.py's text, with the reason that index.py kept).
 - [x] (done 2026-12-25) A fault of cdexp's own inside a read (a TypeError, say) was taken by `grep` for a file that cannot be read, and by the
   other analyses that go on past one.
 - [ ] A source that does not answer: a cancel is not heard while a job waits for another's hold on the volume, while a disk is opened, inside

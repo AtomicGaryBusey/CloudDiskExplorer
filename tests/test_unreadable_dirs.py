@@ -65,7 +65,7 @@ def test_a_directory_that_keeps_failing_is_recorded(tmp_path):
 def test_damage_is_recorded_but_not_retried(tmp_path):
     broken = Node("broken", [], fail=99, error=ValueError("a bad directory entry"), inum=11)
     ix = _build(tmp_path, Node("", [broken], inum=10))
-    assert broken.listed == 1 and ix.unreadable() == {"/broken": "ValueError: a bad directory entry"}
+    assert broken.listed == 1 and ix.unreadable() == {"/broken": "a bad directory entry"}
 
 
 def test_a_folder_not_given_is_told_from_a_damaged_one(tmp_path):
@@ -395,3 +395,14 @@ def test_the_merged_mac_volume_places_both_volumes_gaps():
     assert merged.unreadable == {"/System/Library": "system volume: RemoteError: a",       # /Users/old is hidden
                                  apple.DATA_MOUNT + "/Users/x": "Data volume: RemoteError: c",
                                  "/Users/x": "Data volume: RemoteError: c"}
+
+
+def test_the_reason_is_in_the_errors_own_words(tmp_path):
+    """The MCP server's round r1229: "ValueError: it reads as zeros, though ..." gave the examiner a Python name. It stays
+    where nobody foresaw the error, and where the error has no words."""
+    gaps = indexmod._Unreadable(lambda _: None)
+    for path, exc in (("/a", ValueError("it reads as zeros")), ("/b", KeyError("x")), ("/c", EOFError()),
+                      ("/d", TypeError("'NoneType' object is not iterable"))):
+        gaps.record(path, exc, indexmod.IN_PART if path == "/a" else "")
+    assert gaps.paths == {"/a": indexmod.IN_PART + "it reads as zeros", "/b": "KeyError: 'x'", "/c": "EOFError",
+                          "/d": "TypeError: 'NoneType' object is not iterable"}

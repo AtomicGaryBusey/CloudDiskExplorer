@@ -27,7 +27,7 @@ from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .unread import NoAnswer, answered, unanswered
+from .unread import NoAnswer, answered, unanswered, unexpected
 from .winpath import io_path, sqlite_path, sqlite_uri
 
 SCHEMA = """
@@ -1315,7 +1315,10 @@ class _Unreadable:
         self.count += 1
         self.partial += what == IN_PART
         if len(self.paths) < MAX_UNREADABLE_KEPT:
-            self.paths[path] = f"{what}{type(exc).__name__}: {exc}"[:500]
+            # in the error's own words: its Python name says nothing to an examiner (the MCP server's round r1229), but where
+            # nobody foresaw the error, or it has no words
+            words = [type(exc).__name__] if unexpected(exc) or not str(exc) else []
+            self.paths[path] = (what + ": ".join([*words, *([str(exc)] if str(exc) else [])]))[:500]
         if self.unanswered is not None and _remote_failure(exc):
             self.unanswered.append(path)
         self.log(f"  unreadable directory {path}: {what}{exc}")

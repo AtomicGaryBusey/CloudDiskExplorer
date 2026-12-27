@@ -92,12 +92,13 @@ def test_a_folders_block(tmp_path, capsys):
     path = _unpack(tmp_path, "xfs-deleted.img.xz")
     at = _blocks(path, b"XDB3", b"XDD3")[0]
     whole = _read(path, at, 4096)
-    for offset, start in ((3000, "in part: ValueError: inode "), (100, "ValueError: ")):
+    for offset, in_part in ((3000, True), (100, False)):
         _patch(path, at, whole)
         _patch(path, at + offset, bytes([whole[offset] ^ 1]))
         session = _session(path)
         (folder, why), = session.index.unreadable().items()
-        assert why.startswith(start) and f"a block of its entries at byte {at} of the volume: {WRONG}" in why
+        assert why.startswith("in part: inode ") == why.startswith("in part: ") == in_part and "ValueError" not in why
+        assert f"a block of its entries at byte {at} of the volume: {WRONG}" in why
         ref = session.index.lookup(folder)["ref"]
         assert f"node {ref}: a block of its entries" in why
         session.close()
