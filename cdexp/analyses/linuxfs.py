@@ -1320,14 +1320,12 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
     if session.volume.fs_type != "reiserfs" or not isinstance(session.volume.fs, ReiserFS):
         raise SystemExit("reiserfs-deleted works on ReiserFS volumes only")
     fs = session.volume.fs
-    live = fs.entries()
-    before = set(fs.problems)                       # what is wrong with the live tree: the index says it
     found = fs.history(log)
     hashing = not getattr(opts, "no_hash", False)
-    overlaps = _live_overlap(live)
+    overlaps = _live_overlap(fs.entries())
     reused, compared = _reiserfs_reused(fs, found)
     names = _reiserfs_names(fs, found)
-    not_read = [said for said in fs.problems if said not in before]
+    not_read = fs.not_read
     result = Result("reiserfs-deleted", [(c, c.replace("_", " ")) for c in REISERFS_DELETED_COLUMNS], [], {})
     budget = {"bytes": _ops.MAX_TOTAL_HASHED}
 

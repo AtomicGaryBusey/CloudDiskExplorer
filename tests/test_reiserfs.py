@@ -674,5 +674,16 @@ def test_reiserfs_deleted_says_what_of_the_journal_was_not_read(env, tmp_path, c
     cli.main(["reiserfs-deleted", str(path)])
     assert "of the journal could not be read" not in "".join(capsys.readouterr())
     monkeypatch.setattr(ReiserFS, "block", damaged)
-    cli.main(["reiserfs-deleted", str(path)])
-    assert "".join(capsys.readouterr()).count("1 block(s) of the journal could not be read") == 1
+    for limit in (1000, 0):                                             # also where the live tree's notes fill the list
+        monkeypatch.setattr("cdexp.bounded.Notes.__init__.__defaults__", (limit,))
+        cli.main(["reiserfs-deleted", str(path)])
+        assert "".join(capsys.readouterr()).count("1 block(s) of the journal could not be read") == 1
+
+
+def test_a_deleted_files_block_number_past_the_volume_gives_no_bytes_and_no_hash():
+    """What lies after the volume was given as the file's, and its hash with it."""
+    data, _ = rw.sample(True)
+    fs = ReiserFS(io.BytesIO(data + b"\xEE" * 4096 * 4))
+    item = 1, 1, struct.pack("<4I", 200, 513, 0, 202), None             # a block, none of the volume's, a hole, a block
+    assert fs._pieces((9, 9), 4 * 4096, [item]) == [
+        (0, 4096, 200 * 4096, None), (2 * 4096, 4096, None, None), (3 * 4096, 4096, 202 * 4096, None)]

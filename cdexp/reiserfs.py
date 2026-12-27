@@ -171,6 +171,7 @@ class ReiserFS:
         self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
+        self.not_read: list[str] = []           # what of the journal and of free space `history` could not read
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self.pending: dict[int, int] = {}       # block -> the journal block of what a replay would put there
@@ -551,6 +552,9 @@ class ReiserFS:
             n, into = divmod(lo - start, bs)
             number, = struct.unpack_from("<I", body, 4 * n)
             length = min(bs - into, hi - lo)
+            if number >= self.sb["block_count"]:        # no block of the volume, as in _pieces
+                lo += length
+                continue
             yield lo, length, number * bs + into if number else None, None
             lo += length
 
@@ -585,6 +589,13 @@ class ReiserFS:
 
     # -- the journal: leaves as they were ---------------------------------------------------------------------
 
+    def _not_read(self, said: str) -> None:
+        """Notes what `history` did not read, once (the journal is read more than once). Kept apart from what is wrong with
+        the live tree, whose notes can be so many that no more are kept."""
+        if said not in self.not_read:
+            self.not_read.append(said)
+            self.problems.append(said)
+
     def free_leaves(self, log=lambda m: None):
         """(block number, its bytes) of each block the bitmaps mark free that still looks like a leaf (level 1, item
         heads that fit): a leaf the tree let go when it shrank (files deleted), not yet written over. Read in runs of
@@ -597,7 +608,7 @@ class ReiserFS:
             try:
                 bitmap = self.block(first_bitmap if group == 0 else group * per)
             except ReiserError:
-                self.problems.append(f"bitmap of blocks {group * per} on: not read; its free blocks not scanned")
+                self._not_read(f"bitmap of blocks {group * per} on: not read; its free blocks not scanned")
                 continue
             run: list[int] = []
             for bit in range(min(per, count - group * per) + 1):
@@ -607,8 +618,7 @@ class ReiserFS:
                     continue
                 if run:
                     if scanned + len(run) > MAX_FREE_SCAN:
-                        self.problems.append(f"more than {MAX_FREE_SCAN} free blocks: the rest not scanned for "
-                                             f"stale leaves")
+                        self._not_read(f"more than {MAX_FREE_SCAN} free blocks: the rest not scanned for stale leaves")
                         return
                     scanned += len(run)
                     try:
@@ -633,7 +643,7 @@ class ReiserFS:
                             yield block, raw
                 run = [group * per + bit] if free else []
         if bad:
-            self.problems.append(f"{bad} free block(s) could not be read: deleted files whose records lie there are missing")
+            self._not_read(f"{bad} free block(s) could not be read: deleted files whose records lie there are missing")
         log(f"{scanned} free block(s) scanned for stale leaves")
 
     def journal_copies(self):
@@ -641,7 +651,7 @@ class ReiserFS:
         transaction in the journal logged (its descriptor and commit blocks agree)."""
         bs, start, size = self.block_size, self.sb["journal_block"], self.sb["journal_size"]
         if not 0 < size <= self.sb["block_count"] - start:
-            self.problems.append(f"journal of {size} blocks at {start}: outside the volume, not read")
+            self._not_read(f"journal of {size} blocks at {start}: outside the volume, not read")
             return
         half = (bs - 24) // 4
         claimed: set[int] = set()       # each journal block once, whatever transactions claim it
@@ -675,10 +685,9 @@ class ReiserFS:
                 except ReiserError:
                     continue
                 yield trans, real, where, raw
-        said = (f"{bad} block(s) of the journal could not be read: earlier states and deleted files that they hold are "
-                "missing")
-        if bad and said not in self.problems:           # the journal is read more than once
-            self.problems.append(said)
+        if bad:
+            self._not_read(f"{bad} block(s) of the journal could not be read: earlier states and deleted files that they "
+                           "hold are missing")
 
     def _find_pending(self):
         """Fills `pending` from the journal's transactions that Linux would replay when it mounts the volume: from where
@@ -780,8 +789,8 @@ class ReiserFS:
                         # another item's when two were alike (the engineering review's D-516)
                         held[offset] = (rank, kind, body, at if kind == TYPE_DIRECT else None)
             if full:
-                self.problems.append(f"the journal's copies hold more than this keeps ({MAX_ITEMS} items, "
-                                     f"{MAX_HISTORY_OBJECTS} objects): the rest are not read")
+                self._not_read(f"the journal's copies hold more than this keeps ({MAX_ITEMS} items, "
+                               f"{MAX_HISTORY_OBJECTS} objects): the rest are not read")
                 break
         log(f"{leaves} leaves (the journal's copies, and stale ones in free space); {len(found)} object(s) not in the "
             f"live tree")
