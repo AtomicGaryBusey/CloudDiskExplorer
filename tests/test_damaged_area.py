@@ -349,6 +349,23 @@ def test_a_place_that_cannot_be_read_is_no_answer_about_the_others(name):
 
 # -- a set of files with a part missing, and the readers beside the listing ----------------------------------------
 
+@pytest.mark.parametrize("here", [1, 2, 3, 4])
+def test_a_split_set_that_lacks_its_last_parts_is_said_to_where_a_partition_goes_on(here, tmp_path, env, capsys):  # noqa: F811
+    """Nothing said that parts can be missing: only that the volume runs past the disk's end."""
+    for n in range(here):
+        (tmp_path / f"disk.img.{n + 1:03d}").write_bytes(PLAIN[n * MB:(n + 1) * MB])
+    first = str(tmp_path / "disk.img.001")
+    said = (f"INCOMPLETE, most likely: volume 0 goes on past the last part that is here, so disk.img.{here + 1:03d} and "
+            "those after it can be missing")
+    for command in ("info", "check-disk"):
+        cli.main([command, first])
+        out = " ".join(capsys.readouterr().out.split())
+        assert (said in out) == (here < 3), (command, out)
+    (tmp_path / "whole.img").write_bytes(PLAIN[:2 * MB])                # not a set: no part's name to give
+    cli.main(["info", str(tmp_path / "whole.img")])
+    assert "INCOMPLETE" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("gone", [2, 3, 4])
 def test_a_split_set_is_read_to_its_missing_part(gone, tmp_path, env, capsys):  # noqa: F811
     """The disk ends where the missing part starts: said, where a later part shows that there is more, and the volumes
@@ -363,6 +380,7 @@ def test_a_split_set_is_read_to_its_missing_part(gone, tmp_path, env, capsys):  
     assert f"size:     {(gone - 1) * MB} " in out and ("INCOMPLETE" in out) == (gone < 4)
     opened = cli.open_any(first)
     [volume] = disk.volumes(opened)
+    assert "most likely" not in out         # a later part shows it, or the partition ends in what is here
     assert (volume.offset, volume.size, volume.fs_type) == (MB, 2 * MB, None if gone == 2 else "fat")
     assert ("starts past the end of the disk" in volume.description) == (gone == 2)
     assert ("which holds 1048576 of its 2097152 bytes" in volume.description) == (gone == 3)

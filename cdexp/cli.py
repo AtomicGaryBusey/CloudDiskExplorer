@@ -479,7 +479,7 @@ def _open_any(source: str, keys: dict | None = None, settled: bool = False):
     elif _is_afd(source):           # an AFD: a folder of AFF files, file_000.aff, file_001.aff, ...
         return _open_afd(source)
     else:
-        from .parts import discover, missing
+        from .parts import discover, missing, next_name
 
         cloud = source.startswith(("ebs://", "gcp://"))
         found = discover(source, cache_dir=CACHE) if not cloud else None
@@ -488,6 +488,8 @@ def _open_any(source: str, keys: dict | None = None, settled: bool = False):
         if lacking:
             log(f"warning: {lacking}")
             disk.cdexp_incomplete = lacking
+        elif not cloud:
+            disk.cdexp_next_part = next_name(source, found)
         try:
             # tracked from here: a probe below that fails (a remote source's error on its first read) left this disk
             # open until garbage collection, its audit log and page store with it (the Windows x86 session,
@@ -1004,10 +1006,11 @@ def image_format(disk) -> str | None:
     """What a container image (VHDX, DMG) or an archive says about itself, and a split set's missing part; None for raw
     images and fixed VHDs. With a ZIP, a DMG or a VHD that is a file at the end of the disk, that is said too."""
     from .archive.tail import foreign_trailer
+    from .parts import last_parts_missing
 
     said, trailer = _format_of(disk), foreign_trailer(disk)
     said = [f"{said or 'disk image'}; {trailer}" if trailer else said, getattr(disk, "cdexp_incomplete", None),
-            getattr(disk, "cdexp_start", None)]
+            last_parts_missing(disk), getattr(disk, "cdexp_start", None)]
     return "; ".join(text for text in said if text) or None
 
 

@@ -233,6 +233,28 @@ def missing(source: str, found: list[str] | None) -> str | None:
             f"{'s' if count > 1 else ''} before it {'are' if count > 1 else 'is'} read")
 
 
+def next_name(source: str, found: list[str] | None) -> str | None:
+    """The name of the part after the last one that is here, for a numbered set (X.001, ...)."""
+    names = candidates(source)
+    count = len(found) if found else 1
+    return names[count] if names and re.search(r"\.0+1$", names[0]) and count < len(names) else None
+
+
+def last_parts_missing(disk) -> str | None:
+    """That a numbered set lacks its last parts, where a partition goes on past the last one that is here: nothing else
+    tells, as no later part shows that there is more."""
+    after = getattr(disk, "cdexp_next_part", None)
+    if not after:
+        return None
+    from .disk import volumes
+    from .unread import answered
+
+    with answered():
+        cut = [v.label for v in volumes(disk, detect=False) if "past the end of the disk" in v.description]
+    return (f"INCOMPLETE, most likely: volume {', '.join(cut[:5])}{' and others' if len(cut) > 5 else ''} goes on past the "
+            f"last part that is here, so {after} and those after it can be missing") if cut else None
+
+
 def _local_identity(name: str, disk) -> str:
     """A local part as the cache knows it: its absolute path, size, modification time and inode, so another case's
     parts with the same names and sizes (or parts replaced in place) don't reuse this set's index."""

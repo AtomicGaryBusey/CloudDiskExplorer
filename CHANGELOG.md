@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** a split image (`X.001`, `X.002`, ...) without its last parts passed for a whole, shorter disk. Where a partition goes on past
+  the last part that is here, `info` and `check-disk` now say that parts are most likely missing, and name the next one.
 - **Added:** an index job that finished with gaps gives the reason for each directory it names (`unreadable_why` in the GUI's API).
 - **Security:** `gcp open` attaches the evidence only once its reader VM has started from its own disk and published its certificate. Evidence
   made from the same public image as the reader has the same partition IDs, and the VM could start the evidence's system in place of its own.

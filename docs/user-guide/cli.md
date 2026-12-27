@@ -1155,7 +1155,9 @@ the same folder, or at the same URL with the same SAS query), or given as `parts
 | `A.cab`, then the cabinets its header names | cabinet sets (`makecab`, installers) | a folder that continues into the next cabinet is joined, a data block split between two cabinets too; each file once |
 
 A local set with a part missing in the middle (`X.003` gone, `X.004` there) is read up to the gap, and `info`'s
-`image` line and a warning say `INCOMPLETE` and which part is missing. When every later part is gone nothing can tell.
+`image` line and a warning say `INCOMPLETE` and which part is missing. When every later part is gone, only the partition table can
+tell: where a partition goes on past the last part that is here, the `image` line says `INCOMPLETE, most likely` and names the next part. If the
+missing parts held no partition's end, nothing can tell. This is said of remote sets too.
 
 The last part of a split zip read alone lists every member and reads those stored in it; the others say they
 are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
