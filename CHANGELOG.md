@@ -34,6 +34,8 @@
 - **Added:** where the start of a disk is damaged or wiped, a Windows dynamic disk is read by the copies of its private header at its end, also
   with no partition table left, and a ZFS pool by its last two labels. With `ldm:`, the group's database is taken from the first given disk
   whose copy can be read. What was read instead is said, also that it can be left from an earlier use.
+- **Fixed, can affect results:** two files of one name in one folder of an ISO 9660 disc were listed as one file, of both contents; and of two
+  files that start at the same place, the second got the first one's size. Each is now listed as the disc has it.
 - **Fixed, can affect results:** a raw CD image (2,352-byte sectors) whose first sectors are damaged was not recognized, so nothing of it was
   listed. It is now recognized by the sectors of its volume descriptors.
 - **Fixed, can affect results:** an ISO image made by macOS's `hdiutil` without UDF opened on a tree that has only the ISO 9660 names: accents were

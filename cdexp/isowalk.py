@@ -78,7 +78,7 @@ class IsoWalk:
         self.problems = bounded.Notes(MAX_PROBLEMS)
         self.unreadable: dict[str, str] = {}
         self.rr_names = 0
-        self.promoted: set[str] = set()         # folders whose record is marked as a file's
+        self.promoted: dict[str, set[int]] = {}         # folders whose record is marked as a file's: where they start
         self._blocks, self._paths = bounded.Blocks(), bounded.Paths(longest=32767 + 4 * MAX_TARGET)
         self._left = MAX_READ
         self._cut = False                       # whether fields were left out for want of room
@@ -381,7 +381,7 @@ class IsoWalk:
                 if not self._paths.take(full + target):
                     continue
                 if is_dir and not record.is_dir:
-                    self.promoted.add(full)
+                    self.promoted.setdefault(full, set()).add(record.extent[0] * self.block)
                 if odd:
                     self.problems.append(f"{full}: {odd}")
                 if is_dir and record.flags & 0x80:

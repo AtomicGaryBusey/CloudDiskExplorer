@@ -314,6 +314,43 @@ def test_two_files_of_one_name_with_damage_between_them_are_both_listed():
     assert sorted(e.size for e in fs.entries() if e.path == "/hello.txt") == [7, 14] and fs.unreadable
 
 
+def test_a_file_only_pycdlib_lists_is_kept_beside_a_folder_of_its_name(monkeypatch):
+    """(The commit security review.) SUB's record is marked as a file's, and is listed once, as the folder it is; another
+    file of that name is not taken for it."""
+    disc = _disc()
+    sub, hello = _record(disc, b"SUB"), _record(disc, b"HELLO.TXT;1")
+    disc[sub + 25] = 0
+    kinds = [e.kind for e in OpticalFS(io.BytesIO(disc), "iso9660").entries() if e.path == "/SUB"]
+    assert kinds == ["dir"]
+    at = _record(disc, b"RANDOM.BIN;1")
+    disc[at + 32:at + 36] = bytes([3]) + b"SUB"                 # RANDOM.BIN;1 is now a file called SUB
+    entries = IsoWalk.entries                                   # (its own list holds both: kept from it here)
+    monkeypatch.setattr(IsoWalk, "entries", lambda self: [e for e in entries(self) if (e.path, e.kind) != ("/SUB", "file")])
+    fs = OpticalFS(io.BytesIO(disc), "iso9660")
+    found = [(e.kind, e.size) for e in fs.entries() if e.path == "/SUB"]
+    assert fs.walk is None and sorted(found)[0] == ("dir", 0) and len(found) == 2
+
+
+def test_two_files_of_one_name_are_two_files_and_two_at_one_place_have_their_own_sizes():
+    """pycdlib marks the first of two records of one name as going on in the second, though the disc does not: they were
+    listed as one file, of both contents. Two records of one place got the size of the first."""
+    disc = _disc()
+    hello, sub = _record(disc, b"HELLO.TXT;1"), _record(disc, b"SUB")
+    random_at = _record(disc, b"RANDOM.BIN;1")
+    disc[random_at + 32:random_at + 36] = bytes([3]) + b"SUB"
+    disc[sub + 25] = 0
+    disc[sub + 2:sub + 18] = disc[hello + 2:hello + 10] + struct.pack("<I", 5) + struct.pack(">I", 5)     # SUB: 5 bytes of HELLO.TXT
+    fs = OpticalFS(io.BytesIO(disc), "iso9660")
+    entries = fs.entries()
+    assert fs.walk is None
+    assert sorted(e.size for e in entries if e.path == "/SUB" and e.kind == "file") == [5, 204803]
+    assert next(e.size for e in entries if e.path == "/HELLO.TXT") == 14
+    disc = _disc()
+    disc[random_at + 2:random_at + 18] = disc[hello + 2:hello + 10] + struct.pack("<I", 5) + struct.pack(">I", 5)
+    fs, found = _open(disc, "iso9660")
+    assert fs.walk is None and (found["/HELLO.TXT"].size, found["/RANDOM.BIN"].size) == (14, 5)
+
+
 def test_folders_that_come_to_more_than_a_disc_has_are_read_in_part_and_said(monkeypatch):
     disc = _made({20: [(b"A", 21, 2048), (b"B", 22, 2048)], 21: [(b"IN", 23, 2048)], 22: [(b"IN", 24, 2048)], 23: [], 24: []})
     monkeypatch.setattr(isowalk, "MAX_READ", 3 * 2048)

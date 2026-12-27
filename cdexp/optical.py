@@ -368,7 +368,7 @@ class OpticalFS:
 
     def _looked_again(self, out: list) -> list:
         """What pycdlib lists, with what it passes over in silence: it takes a record whose length is damaged for the end of the
-        folder's names, and those after it are not listed, nor is it said."""
+        folder's names, and those after it are not listed; and it joins files of one name into one. Neither is said by it."""
         from .isowalk import IsoWalk
 
         try:
@@ -388,11 +388,21 @@ class OpticalFS:
                 missed.append(e)
         self.unreadable = walk.unreadable
         if missed:
-            self.problems.always(f"{len(missed)} entr{'y' if len(missed) == 1 else 'ies'} of this tree are behind damage, and were "
+            self.problems.always(f"{len(missed)} entr{'y' if len(missed) == 1 else 'ies'} of this tree are behind damage, or of a name or place that another has, and were "
                                  f"found by reading its folders one by one, the first {missed[0].path}: this disc is damaged, or was "
                                  f"changed after it was written")
             self.problems += walk.problems
-            return found + [e for e in out if left[key(e)] > 0 and e.path not in walk.promoted]
+            # pycdlib joins files of one name into one, and gives two that start at one place the first one's size: such an
+            # entry of its list is in `found` as it is on the disc. One that leads anywhere else is kept
+            starts = collections.defaultdict(set, {path: set(at) for path, at in walk.promoted.items()})
+            for e in found:
+                starts[e.path].update(at for at, _ in e.runs)
+            for e in out:
+                if left[key(e)] > 0:
+                    left[key(e)] -= 1
+                    if not e.runs or not {at for at, _ in e.runs} <= starts[e.path]:
+                        found.append(e)
+            return found
         self.problems += [f"{path}: {why}" for path, why in list(walk.unreadable.items())[:MAX_FOLDERS_SAID]]
         return out
 
