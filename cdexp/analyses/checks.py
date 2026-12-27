@@ -422,7 +422,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
 
     from .. import journal as change_journal
 
-    found = change_journal.seek(session)
+    found = change_journal.look_for(session)
     reports = {}
     stitched = log_records = log_from = None
     history_lines: list[str] = []

@@ -137,8 +137,8 @@ F2FS_READER = "2"
 # targets that are not UTF-8, items outside their leaf's keys, and a note on a journal still to be replayed
 REISERFS_READER = "1"
 # EROFS volumes indexed by this version of erofs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
-# 1970, and link targets that are not UTF-8
-EROFS_READER = "1"
+# 1970, and link targets that are not UTF-8. 2: an inode of zeros is said, not taken for something empty
+EROFS_READER = "2"
 # ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
 # its note (they were left out)
 FOLDER_READER = "1"

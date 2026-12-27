@@ -154,6 +154,27 @@ def byte_order(fh) -> str | None:
     return found
 
 
+def after_damage(fh) -> tuple[str, int] | None:
+    """(byte order, where) of the first sound node in the first FIND_IN bytes of a volume that does not start with one,
+    as where its start was overwritten, or on from there while most of what is read is erased. Only for a volume that
+    nothing else is recognised on, and no larger than what is read of one: a file can hold a flash image."""
+    fh.seek(0, io.SEEK_END)
+    if fh.tell() > MAX_IMAGE:
+        return None
+    for start in range(0, MAX_IMAGE, FIND_IN):
+        fh.seek(start)
+        window = fh.read(FIND_IN + 12)               # a node's first 12 bytes can go on into the next
+        order = _order_in(window)
+        if order is not None:
+            magic, at = struct.pack(order + "H", MAGIC), -1
+            while (at := window.find(magic, at + 1)) >= 0:
+                if at % 4 == 0 and _order_at(window[at:at + 12]) == order:
+                    return order, start + at
+        if len(window) < FIND_IN or window.count(b"\xff") < len(window) // 2:
+            return None
+    return None
+
+
 def _order_in(window: bytes) -> str | None:
     for order in ("<", ">"):
         magic = struct.pack(order + "H", MAGIC)
@@ -399,8 +420,8 @@ class _Data:
 
 
 class JFFS2:
-    def __init__(self, fh):
-        order = byte_order(fh)
+    def __init__(self, fh, order: str | None = None):
+        order = order or byte_order(fh)
         if order is None:
             raise Jffs2Error("no JFFS2 node at the start of the volume")
         self.order = order

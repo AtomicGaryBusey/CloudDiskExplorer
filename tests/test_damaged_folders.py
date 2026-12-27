@@ -1,14 +1,17 @@
-"""UFS, QNX and F2FS: what an overwritten folder block, inode or superblock takes away is said, never listed as if the
+"""UFS, QNX, F2FS, EROFS and JFFS2: what an overwritten folder block, inode or superblock takes away is said, never listed as if the
 folder or the file were empty (found 2026-12-26 by damaging, one at a time, each block that the readers read)."""
 
 import gzip
 import io
+import lzma
 import struct
 from pathlib import Path
 
 import pytest
+from dissect.ffs import ffs
+from workcount import at_most
 
-from cdexp import cli, qnxfs
+from cdexp import cli, disk, jffs2, qnxfs, ufs
 from cdexp.f2fs import BLOCK, F2fsFS
 from cdexp.qnxfs import QnxFS
 from cdexp.ufs import DIRBLK, GONE, UfsFS
@@ -48,28 +51,72 @@ def _dirent(ino: int, name: bytes, length: int, kind: int = 8) -> bytes:
     return struct.pack("<IHBB", ino, length, kind, len(name)) + name.ljust(length - 8, b"\0")
 
 
-def test_ufs_names_after_damage_twice_deleted_and_of_the_old_form():
+def _with_folder(blocks: bytes, size: int | None = None) -> bytearray:
+    """ufs2.img with /dir/sub made of these bytes: {SUB}, {DIR} and {FILE} inode numbers are those of _numbers."""
     data = _image("ufs2.img.gz")
     whole = UfsFS(io.BytesIO(data))
     at, folder = _place(whole, "/dir/sub"), next(e.ref for e in whole.entries() if e.path == "/dir/sub")
-    ino = next(e.ref for e in whole.entries() if e.path == "/dir/sub/deep.txt")
-    first = (_dirent(folder, b".", 12, 4) + _dirent(whole.root_entry.ref, b"..", 12, 4) + _dirent(ino, b"a.txt", 16)
-             + b"\xff" * (DIRBLK - 40))
+    raw = whole._inodes[folder].inode.dumps()
+    assert data.count(raw) == 1 and len(blocks) <= whole.fs.block_size
+    data[at:at + len(blocks)] = blocks
+    struct.pack_into("<Q", data, data.find(raw) + 16, size or len(blocks))       # di_size
+    return data
+
+
+def _numbers() -> tuple[int, int, int]:
+    refs = {e.path: e.ref for e in UfsFS(io.BytesIO(_image("ufs2.img.gz"))).entries()}
+    return refs["/dir/sub"], refs["/dir"], refs["/dir/sub/deep.txt"]
+
+
+def test_ufs_names_after_damage_twice_deleted_and_of_the_old_form():
+    sub, above, ino = _numbers()
+    dots = _dirent(sub, b".", 12, 4) + _dirent(above, b"..", 12, 4)
+    first = dots + _dirent(ino, b"a.txt", 16) + b"\xff" * (DIRBLK - 40)
     second = (_dirent(0, b"gone.txt", 20) + _dirent(ino, b"a.txt", 16)
               + struct.pack("<IHBB", ino, DIRBLK - 36, 7, 0) + b"old.txt".ljust(DIRBLK - 44, b"\0"))
-    data[at:at + 2 * DIRBLK] = first + second
-    whole._inodes[folder].__dict__["size"] = 2 * DIRBLK
-    whole.fs.fh = io.BytesIO(data)
-    found, gone, said = whole._listing(whole._inodes[folder])
-    assert [n for n, _ in found] == [".", "..", "a.txt", "a.txt", "old.txt"] and gone == ["gone.txt"]
-    assert said.startswith("1 of its 512-byte blocks") and NO_DOT not in said
-    whole._listing, listed = (lambda n: listed if n.inum == folder else ([], [], None)), (found, gone, said)
-    whole._entries, whole._root_inode, whole.root_entry.ref = None, whole._inodes[folder], folder
-    entries = whole.entries()
-    assert [(e.path, e.deleted) for e in entries] == [("/gone.txt", True), ("/a.txt", False), ("/a.txt", False),
-                                                      ("/old.txt", False)]
-    assert entries[0].note == GONE and "same name" in entries[2].note and entries[3].note is None
-    assert whole.entry(entries[0].ref) is entries[0]
+    fs = UfsFS(io.BytesIO(_with_folder(first + second)))
+    found = [e for e in fs.entries() if e.path.startswith("/dir/sub/")]
+    assert [(e.name, e.deleted) for e in found] == [("gone.txt", True), ("a.txt", False), ("a.txt", False),
+                                                    ("old.txt", False)]
+    assert found[0].note == GONE and "same name" in found[2].note and found[1].note is found[3].note is None
+    assert fs.entry(found[0].ref) is found[0]
+    assert fs.unreadable["/dir/sub"].startswith(IN_PART + "1 of its 512-byte") and NO_DOT not in fs.unreadable["/dir/sub"]
+
+
+def test_a_ufs_file_named_as_the_folder_itself_is_listed():
+    """The commit security review of cadf481b: any entry named "." or ".." was passed by, whatever it named."""
+    sub, above, ino = _numbers()
+    names = (_dirent(sub, b".", 12, 4) + _dirent(above, b"..", 12, 4) + _dirent(ino, b"..", 12) + _dirent(ino, b".", 12)
+             + _dirent(ino, b"a\0hidden", DIRBLK - 48))
+    fs = UfsFS(io.BytesIO(_with_folder(names)))
+    found = {e.name: e.note for e in fs.entries() if e.path.startswith("/dir/sub/")}
+    assert list(found) == ["\\x2E\\x2E", "\\x2E", "a\\x00hidden"]
+    assert "only a folder itself" in found["\\x2E"] and sum("only a folder itself" in p for p in fs.problems) == 2
+
+
+def test_ufs_listing_limits(monkeypatch):
+    """The same review: every name counts, deleted ones too, a folder is not read past the room left, and a block that
+    folders share is read only so many times. A crafted size costs nothing."""
+    sub, above, ino = _numbers()
+    dots = _dirent(sub, b".", 12, 4) + _dirent(above, b"..", 12, 4)
+    names = dots + _dirent(ino, b"live", DIRBLK - 24)
+    names += b"".join(_dirent(0, b"g%d" % n, DIRBLK) for n in range(7))
+    data = _with_folder(names)
+    assert sum(e.deleted for e in UfsFS(io.BytesIO(data)).entries()) == 7
+    monkeypatch.setattr(ufs, "MAX_ENTRIES", 9)
+    fs = UfsFS(io.BytesIO(data))
+    assert len(fs.entries()) == 9 and any("more than 9 entries" in p for p in fs.problems)
+    folder = fs.fs.inode(sub)
+    found, gone, _ = fs._listing(folder, "/x", 3)
+    assert len(found) + len(gone) == 6                          # the two blocks of 512 bytes read last, no more
+    fs._blocks.again = 0
+    assert fs._listing(folder, "/y")[:2] == ([], [])            # its block, read before
+    monkeypatch.undo()
+    fs = UfsFS(io.BytesIO(_with_folder(names, 1 << 60)))
+    monkeypatch.setattr(ufs, "MAX_FOLDER", 1 << 20)
+    with at_most(60_000, ufs, ffs):
+        fs.entries()
+    assert "only its first 1 MiB are read" in fs.unreadable["/dir/sub"]
 
 
 def test_a_ufs_file_whose_inode_was_overwritten_is_not_an_empty_file(tmp_path, monkeypatch, capsys):
@@ -158,3 +205,48 @@ def test_f2fs_folder_blocks_of_zeros_are_said():
         assert lost and all(p.startswith("/many/") for p in lost)
         assert fs.unreadable["/many"].startswith(IN_PART) and said in fs.unreadable["/many"]
         assert any(p.startswith("/many: ") for p in fs.problems)
+
+
+def test_an_erofs_folder_whose_inode_was_overwritten_is_said():
+    from cdexp.erofs import ErofsFS
+
+    data = _image("erofs-plain.img.gz")
+    whole = ErofsFS(io.BytesIO(data))
+    before = _paths(whole)
+    many = next(e for e in whole.entries() if e.path == "/many")
+    at = whole.inode(many.ref)["at"]
+    data[at:at + 32] = bytes(32)
+    fs = ErofsFS(io.BytesIO(data))
+    lost = before - _paths(fs)
+    assert lost and all(p.startswith("/many/") for p in lost)
+    assert fs.unreadable == {"/many": EMPTY_INODE} and f"/many: {EMPTY_INODE}" in list(fs.problems)
+    assert next(e.note for e in fs.entries() if e.path == "/many") == EMPTY_INODE
+
+
+def _paths(fs) -> set:
+    return {e.path for e in fs.entries()}
+
+
+@pytest.mark.parametrize("name, at, damage", [("jffs2.img.xz", 0, bytes(12)), ("jffs2-be.img.xz", 0, b"\xff\0" * 6),
+                                              ("jffs2-deleted.img.xz", 0, b"\xf7")])
+def test_a_jffs2_volume_is_read_after_a_damaged_start(name, at, damage):
+    """The first node overwritten, or one changed bit where the flash is erased, had the whole volume refused."""
+    data = bytearray(lzma.decompress((FIXTURES / name).read_bytes()))
+    before = _paths(disk.detect_filesystem(io.BytesIO(data))[1])
+    assert data[at:at + len(damage)] != damage
+    data[at:at + len(damage)] = damage
+    kind, fs = disk.detect_filesystem(io.BytesIO(data))
+    left = {p.rsplit("/", 1)[-1] for p in _paths(fs)}           # below "/(inode N)" where the root's names were
+    assert kind == "jffs2" and left >= {p.rsplit("/", 1)[-1] for p in before if p.count("/") > 1}
+    assert any("no JFFS2 node at the start" in p for p in fs.problems)
+
+
+def test_a_flash_image_in_something_else_is_not_the_volume(monkeypatch):
+    flash = lzma.decompress((FIXTURES / "jffs2.img.xz").read_bytes())
+    assert disk.detect_filesystem(io.BytesIO(bytes(4096) + flash))[0] == "jffs2"
+    swap = bytearray(bytes(8192) + flash)
+    swap[4086:4096] = b"SWAPSPACE2"
+    assert disk.detect_filesystem(io.BytesIO(swap))[0] is None                   # known to be something else
+    assert disk.detect_filesystem(io.BytesIO(bytes(jffs2.FIND_IN + 4096) + flash))[0] is None   # too far on, and not erased
+    monkeypatch.setattr(jffs2, "MAX_IMAGE", len(flash))
+    assert disk.detect_filesystem(io.BytesIO(bytes(4096) + flash))[0] is None    # larger than what is read of one

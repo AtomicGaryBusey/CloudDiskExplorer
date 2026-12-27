@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli
+from cdexp import bounded, cli
 from cdexp.disk import volumes
 from cdexp.ufs import Entry, is_ffs, UfsError, UfsFS
 
@@ -148,13 +148,14 @@ class _FakeNode:
 
 def _fs_over(root):
     fs = UfsFS.__new__(UfsFS)
-    fs.problems, fs.unreadable = [], {}
+    fs.problems, fs.unreadable = bounded.Notes(), {}
+    fs._blocks, fs._paths = bounded.Blocks(), bounded.Paths()
     fs._root_inode = root
     fs.root_entry = Entry("/", "", "dir", 0, root.inum)
     fs._by_ref = {root.inum: fs.root_entry}
     fs._inodes = {root.inum: root}
     fs._entries = None
-    fs._listing = lambda node: (list(node.listdir().items()), [], None)
+    fs._listing = lambda node, path, room: (list(node._children.items()), [], None)
     return fs
 
 

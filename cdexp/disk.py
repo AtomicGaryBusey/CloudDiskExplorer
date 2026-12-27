@@ -354,6 +354,8 @@ def _detect(fh, seen: Soft, tree: str | None):
     if udf_reason and not before:
         fh.cdexp_unreadable, fh.cdexp_udf_reason = udf_reason, True
     kind, fs = _by_boot_copy(fh, seen)
+    if kind is None and not getattr(fh, "cdexp_unreadable", None):
+        kind, fs = _flash_after_damage(fh, seen)
     if kind is None and no_records and not getattr(fh, "cdexp_note", None):
         fh.cdexp_note = (f"an NTFS boot sector, but no volume opens by it: {no_records}. `cdexp mft-search` looks for its "
                          f"records all over the volume")
@@ -482,6 +484,24 @@ def _by_boot_copy(fh, seen: Soft):
         fh.cdexp_boot = found
         return kind, fs
     return None, None
+
+
+def _flash_after_damage(fh, seen: Soft):
+    """A JFFS2 volume whose first node is damaged: each of its nodes says what it is, so the others are read."""
+    from .jffs2 import JFFS2, Jffs2Error, after_damage
+
+    found = after_damage(seen)
+    if found is None or _holds_other(seen, "JFFS2"):
+        return None, None
+    try:
+        fs = JFFS2(fh, found[0])
+    except (Jffs2Error, ValueError, struct.error):
+        return None, None
+    said = (f"no JFFS2 node at the start of the volume, where one is: the first whole one is at byte {found[1]}. What is "
+            "before it is damaged, or something else's. No other file system is recognised here")
+    fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), said]))
+    fs.problems.append(said)
+    return "jffs2", fs
 
 
 SECTOR_0 = 512

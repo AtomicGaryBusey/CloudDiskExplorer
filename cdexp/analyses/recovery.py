@@ -533,7 +533,7 @@ def run_recycle_bin(session, opts, log) -> Result:
             return removals
         from .. import journal
 
-        found = journal.seek(session)
+        found = journal.look_for(session)
         if found:
             journal_notes.append(found)
 

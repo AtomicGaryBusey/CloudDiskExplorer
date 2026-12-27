@@ -21,7 +21,8 @@ from dissect.ffs.exceptions import Error as _DissectFfsError
 from dissect.ffs.ffs import FFS, SBLOCKSEARCH
 from dissect.util.stream import RunlistStream
 
-from .names import escape_component
+from . import bounded
+from .names import entry_name
 from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage, reason, unanswered
 
 if TYPE_CHECKING:
@@ -98,8 +99,9 @@ class UfsFS:
     tells_no_answer = True      # `unreadable` has an unread.NoAnswer for what the source did not answer for
 
     def __init__(self, fh: BinaryIO):
-        self.problems: list[str] = []
+        self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
+        self._blocks, self._paths = bounded.Blocks(), bounded.Paths()
         try:
             fh.seek(0)
             self.fs = FFS(fh)
@@ -147,40 +149,39 @@ class UfsFS:
             return None
         return inode.link
 
-    def _listing(self, node: INode) -> tuple[list, list[str], str | None]:
-        """([(name, inode)], names of deleted files, what is damaged) of a folder. dissect.ffs ended at the first damaged
-        entry, with a line in its log only, and kept one of two files of one name; here the entries go on in the next
-        block, as none crosses one. The first entry of a block keeps its name when its file is deleted."""
-        size, stream = node.size or 0, node.open()
-        found, gone, bad, at = [], [], 0, 0
+    def _listing(self, node: INode, path: str = "/", room: int = MAX_ENTRIES) -> tuple[list, list[str], str | None]:
+        """([(name, inode)], names of deleted files, what is damaged) of a folder, up to one more than `room` names.
+        dissect.ffs ended at the first damaged entry, with a line in its log only, and kept one of two files of one name;
+        here the entries go on in the next block, as none crosses one. The first entry of a block keeps its name when its
+        file is deleted. The folder's blocks are asked for one by one, so a crafted size costs nothing."""
+        if not node.is_dir():
+            raise UfsError(f"inode {node.inum} is not a folder")
+        found, gone, bad, at, step = [], [], 0, 0, 2 * DIRBLK
+        size, whole = node.size or 0, self.fs.block_size
         end = min(size, MAX_FOLDER)
-        while at < end:
-            block = at - at % (2 * DIRBLK)
-            try:
-                stream.seek(block)
-                data = stream.read(min(2 * DIRBLK, end - block))
-            except OSError as exc:
-                if damage(exc) is None:
-                    raise
-                data = b""
-            off = at - block
-            while off < min(2 * DIRBLK, end - block):
-                ino, length, kind, named = struct.unpack_from("<IHBB", data, off) if off + 8 <= len(data) else (0,) * 4
-                last = off + length - 1
-                if ino and kind and not named:              # as before 4.4BSD and on Solaris: the length in 16 bits, no type
-                    kind, named = 0, kind
-                if length % 4 or ino and not named or length < 8 + named or last >= 2 * DIRBLK or (
-                        off // DIRBLK != last // DIRBLK and last != 2 * DIRBLK - 1):
-                    bad += 1
-                    off += DIRBLK - off % DIRBLK
-                    continue
-                name = data[off + 8:off + 8 + named].split(b"\0")[0].decode(errors="surrogateescape")
-                if ino:
-                    found.append((name, self.fs.inode(ino, name, kind << 12, parent=node)))
-                elif name:
-                    gone.append(name)
-                off += length
-            at = block + 2 * DIRBLK
+        for place in node._iter_blocks():
+            if at >= end:
+                break
+            length, at = min(whole, end - at), at + whole
+            if not place:                                   # a hole, which no folder has
+                bad += -(-length // DIRBLK)
+                continue
+            if not self._blocks.take(place, path):
+                if self._blocks.spent:
+                    raise UfsError("it is made of blocks named over a million times: not gone through")
+                continue
+            for start in range(0, length, step):
+                if len(found) + len(gone) > room + 2:                   # its own "." and ".." are not listed
+                    return found, gone, "more names than are listed"
+                many = min(step, length - start)
+                try:
+                    self.fs.fh.seek(place * self.fs.fragment_size + start)
+                    data = self.fs.fh.read(many)
+                except OSError as exc:
+                    if damage(exc) is None:
+                        raise
+                    data = b""
+                bad += self._names(data, many, node, found, gone)
         said = [f"{bad} of its {DIRBLK}-byte blocks hold what no entry does: names in them are missing"] if bad else []
         if not any(name == "." and child.inum == node.inum for name, child in found):
             said.append(NO_DOT)
@@ -188,75 +189,102 @@ class UfsFS:
             said.append(f"only its first {MAX_FOLDER >> 20} MiB are read")
         return found, gone, "; ".join(said) or None
 
+    def _names(self, data: bytes, many: int, node: INode, found: list, gone: list) -> int:
+        """Adds the entries of two directory blocks (`many` bytes); how many of the blocks are damaged."""
+        bad = off = 0
+        while off < many:
+            ino, length, kind, named = struct.unpack_from("<IHBB", data, off) if off + 8 <= len(data) else (0,) * 4
+            last = off + length - 1
+            if ino and kind and not named:              # as before 4.4BSD and on Solaris: the length in 16 bits, no type
+                kind, named = 0, kind
+            if length % 4 or ino and not named or length < 8 + named or last >= 2 * DIRBLK or (
+                    off // DIRBLK != last // DIRBLK and last != 2 * DIRBLK - 1):
+                bad += 1
+                off += DIRBLK - off % DIRBLK
+                continue
+            name = data[off + 8:off + 8 + named].decode(errors="surrogateescape")
+            if ino:
+                found.append((name, self.fs.inode(ino, name, kind << 12, parent=node)))
+            elif named:
+                gone.append(name)
+            off += length
+        return bad
+
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
         out: list[Entry] = []
-        walked: set[int] = {self._root_inode.inum}
-        stack: list[tuple[str, INode, int]] = [("", self._root_inode, 0)]
-        count = 0
+        self._walk(out)
+        for said in self._blocks.notes() + self._paths.notes():
+            self.problems.always(said)
+        self._entries = out
+        return out
+
+    def _walk(self, out: list[Entry]) -> None:
+        root = self._root_inode
+        walked, room = {root.inum}, MAX_ENTRIES
+        stack: list[tuple[str, INode, int, int]] = [("", root, root.inum, 0)]   # path, folder, the one it is in, depth
         while stack:
-            parent_path, node, depth = stack.pop()
+            parent_path, node, above, depth = stack.pop()
             try:
-                listing, gone, broken = self._listing(node)
-            except _READ_ERRORS as exc:
+                listing, gone, broken = self._listing(node, parent_path or "/", room)
+            except (UfsError, *_READ_ERRORS) as exc:
                 self.unreadable[parent_path or "/"] = reason(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
                 continue
             if broken:
                 self.unreadable[parent_path or "/"] = IN_PART + broken
                 self.problems.append(f"{parent_path or '/'}: {broken}")
-            for name in gone[:MAX_ENTRIES - len(out)]:
-                text = escape_component(name)
-                entry = Entry(f"{parent_path}/{text}", text, "other", 0, DELETED_REF + len(out), deleted=True, note=GONE)
-                self._by_ref[entry.ref] = entry
-                out.append(entry)
             names: set[str] = set()
-            for name, child in listing:
-                if name in (".", ".."):
+            for name, child in [*((name, None) for name in gone), *listing]:
+                if child is not None and (name == "." and child.inum == node.inum or name == ".." and child.inum == above):
                     continue
-                text = escape_component(name)
+                if not room:
+                    self.problems.always(f"more than {MAX_ENTRIES} entries: the rest are not listed")
+                    return
+                text, odd = entry_name(name)
                 path = f"{parent_path}/{text}"
-                twice = name in names
-                if twice:
-                    self.problems.append(f"{path}: {TWICE}")
+                if not self._paths.take(path):
+                    continue
+                room -= 1                       # one entry is added below, whatever becomes of it
+                if child is None:
+                    out.append(Entry(path, text, "other", 0, DELETED_REF + len(out), deleted=True, note=GONE))
+                    self._by_ref[out[-1].ref] = out[-1]
+                    continue
+                notes = [odd, TWICE if name in names else None]
                 names.add(name)
                 try:
                     kind = self._kind(child)
                     ref = child.inum
+                    notes.append(_odd_inode(child))
+                    note = "; ".join(filter(None, notes)) or None
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_time(child, "btime"), mtime=_time(child, "mtime"),
                                   ctime=_time(child, "ctime"), atime=_time(child, "atime"),
                                   link=self._link(child, path) if kind == "symlink" else None,
-                                  attributes=child.mode, uid=self._owner(child)[0], gid=self._owner(child)[1],
-                                  note="; ".join(filter(None, [TWICE if twice else "", _odd_inode(child)])) or None)
+                                  attributes=child.mode, uid=self._owner(child)[0], gid=self._owner(child)[1], note=note)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
                     if unanswered(exc) is not None:         # it may be a folder
                         self.unreadable[path] = reason(exc)
-                    out.append(Entry(path, text, "other", 0, -(len(out) + 1)))
+                    out.append(Entry(path, text, "other", 0, -(len(out) + 1), note="; ".join(filter(None, notes)) or None))
                     continue
-                if _odd_inode(child):
-                    self.problems.append(f"{path}: {_odd_inode(child)}")
+                if note:
+                    self.problems.append(f"{path}: {note}")
                 out.append(entry)
                 self._by_ref.setdefault(entry.ref, entry)
                 self._inodes.setdefault(entry.ref, child)
-                count += 1
-                if count > MAX_ENTRIES:
-                    self.problems.append(f"more than {MAX_ENTRIES} entries: the rest are not listed")
-                    self._entries = out
-                    return out
                 if kind == "dir":
                     if ref in walked:
                         self.problems.append(f"{path}: a directory (inode {ref}) already walked; listed but not "
                                              f"descended (a cycle in the image)")
                     elif depth >= MAX_DEPTH:
-                        self.problems.append(f"{path}: directories nested deeper than {MAX_DEPTH}; not descended")
+                        self.unreadable[path] = f"directories nested deeper than {MAX_DEPTH}; not descended"
+                        self.problems.append(f"{path}: {self.unreadable[path]}")
                     else:
                         walked.add(ref)
-                        stack.append((path, child, depth + 1))
-        self._entries = out
-        return out
+                        # one named "." or "..", or a second of its name, last: a folder is listed at its own place first
+                        stack.insert(0 if note else len(stack), (path, child, node.inum, depth + 1))
 
     def entry(self, ref: int) -> Entry:
         if self._entries is None:

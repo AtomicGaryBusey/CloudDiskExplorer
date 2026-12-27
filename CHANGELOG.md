@@ -40,6 +40,11 @@
   QNX6 volume whose second superblock is damaged can show an earlier state, and says so; a superblock that fails its
   checksum gives way to one that does not. UFS also lists both of two files of one name, and names that deleted files left.
   Volumes of these kinds are indexed again.
+- **Fixed, can affect results:** an EROFS file or folder whose inode was overwritten was listed as something empty, and now has a note.
+- **Fixed:** a JFFS2 volume whose first node is damaged, or with one changed byte where the flash is erased, was not recognised at all. It is read from
+  its first sound node on, which is said.
+- **Security:** a UFS file named `.` or `..` was left out of the listing. It is listed, with its dots shown as `\x2E`. The listing of a crafted UFS
+  volume keeps to the limits that the other readers have.
 - **Fixed:** one damaged sector of a UDF disc's anchor, of its volume descriptors or of its metadata file's file entry had the whole disc
   refused. It is now read by the copy that the disc keeps of each, and a note says so.
 - **Fixed, can affect results:** `journal` said "this volume has no change journal" for almost any error in looking it up, such as a damaged

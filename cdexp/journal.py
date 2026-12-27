@@ -189,7 +189,7 @@ def locate(fs, db) -> str | None:
     raise NoJournal(others)
 
 
-def seek(session) -> str | None:
+def look_for(session) -> str | None:
     """`locate` for an analysis that goes on without a journal, and says so where it reads it: only the note, if any."""
     try:
         return locate(session.volume.fs, session.index.db)
