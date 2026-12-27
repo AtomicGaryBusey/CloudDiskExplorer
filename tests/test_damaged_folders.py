@@ -274,6 +274,20 @@ def test_one_f2fs_name_with_a_changed_hash_does_not_speak_for_its_block():
     assert len([e for e in hurt.entries() if e.note]) == 1 and not hurt.unreadable
 
 
+def test_an_f2fs_volume_is_listed_as_far_as_the_limit_of_nodes_goes(monkeypatch):
+    """(The commit security review.) Wherever the limit is met, what was listed before it stays, and it is said."""
+    from cdexp import f2fs
+
+    data = _image("f2fs-default.img.gz")
+    fs = F2fsFS(io.BytesIO(data))
+    before, need = {e.path for e in fs.entries()}, fs._nodes_read
+    for limit in range(1, need):
+        monkeypatch.setattr(f2fs, "MAX_NODES", limit)
+        fs = F2fsFS(io.BytesIO(data))
+        assert {e.path for e in fs.entries()} <= before
+        assert any(f"more than {limit} node blocks read" in p for p in fs.problems)
+
+
 @pytest.mark.parametrize("level, at", [(0, [(1, 0), (1, 0), (2, 0), (2, 0), (2, 1), (2, 1), (4, 0)]), (1, [(2, 0), (2, 0), (2, 1)])])
 def test_the_place_of_an_f2fs_name(level, at):
     from cdexp.f2fs import hash_place

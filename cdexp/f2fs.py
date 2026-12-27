@@ -198,7 +198,9 @@ class F2fsFS:
         self._blocks = bounded.Blocks()              # the folders' blocks: many inodes can name one
         self.unreadable: dict[str, str] = {}
         self._blank: dict[int, int] = {}      # folders: how many of their blocks hold nothing
-        self._block_of: list[int] = []        # of each entry that children gave last: which block of the folder it is in
+        # Of the folder that children gave last: its inode, and which of its blocks each entry is in
+        self._folder: dict = {}
+        self._block_of: list[int] = []
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self._nodes_read = 0
@@ -619,7 +621,7 @@ class F2fsFS:
         """(name, inode, type, dentry hash) of each entry in a folder. With its `path`, for the listing: a block that
         other folders name over and over is read only so many times (bounded.Blocks)."""
         ino = self.inode(nid)
-        out, self._block_of = [], []
+        out, self._folder, self._block_of = [], ino, []
         if ino["inline"] & INLINE_DENTRY:
             area = self._inline(ino)
             slots = len(area) * 8 // ((DENTRY_SIZE + SLOT_LEN) * 8 + 1)
@@ -689,10 +691,7 @@ class F2fsFS:
                 self.unreadable[path] = str(exc)
                 self.problems.append(f"{path}: not read ({exc})")
                 continue
-            try:
-                sealed = self.inode(nid)["encrypted"]       # its entries' names are encrypted
-            except F2fsError:
-                sealed = False
+            sealed, level = self._folder["encrypted"], self._folder["raw"][I_DIR_LEVEL]     # sealed: its names are encrypted
             broken = [] if any(name == b"." and child == nid for name, child, _, _ in found) else [NO_DOT]
             if nid in self._blank:
                 broken.append(f"{self._blank[nid]} of its blocks hold nothing, which no folder's do: names are missing")
@@ -700,7 +699,6 @@ class F2fsFS:
                 self.unreadable[path] = IN_PART + "; ".join(broken)
                 self.problems.append(f"{path}: {'; '.join(broken)}")
             named: set[str] = set()
-            level = self.inode(nid)["raw"][I_DIR_LEVEL]
             blocks = self._block_of                      # none where the folder is kept in its inode
             places = {number: hash_place(number, level) for number in set(blocks)}
             strange: dict[int, list[int]] = {number: [0, 0] for number in places}       # block: entries, and of those misplaced
