@@ -96,6 +96,13 @@ def test_a_container_that_cannot_be_opened_says_why(images):
     assert said == "APFS container, its volumes not listed: what is there ends too early"
 
 
+def test_the_newest_checkpoint_is_taken(images):
+    """An older one would list the container as it was before. Block 0 has the newest one's transaction number."""
+    for name, raw in images.items():
+        _, block = apple.apfs_superblock_copy(BadDisk(raw[START:]))
+        assert block[16:24] == raw[START + 16:START + 24], name
+
+
 def test_a_superblock_whose_checksum_or_place_does_not_hold_is_not_taken(images):
     raw = bytearray(images["apfs-times"][START:])
     raw[:4096] = bytes(4096)
