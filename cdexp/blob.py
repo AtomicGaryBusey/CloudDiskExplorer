@@ -647,7 +647,7 @@ def readers_found(disk) -> tuple[list, bool]:
         if isinstance(one, RemoteDisk):
             found.append(one)
             continue
-        for name in ("fh", "_fh", "parent", "disk", "base", "raw", "backing", "parts", "disks", "extents", "members",
+        for name in ("fh", "_fh", "data", "parent", "disk", "base", "raw", "backing", "parts", "disks", "extents", "members",
                      "children", "segments", "files"):
             value = getattr(one, name, None)
             if isinstance(value, (list, tuple)):

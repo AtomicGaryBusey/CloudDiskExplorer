@@ -43,25 +43,6 @@ def test_rpm_berkeley_db_is_a_problem_not_silence(tmp_path, monkeypatch):
     assert result.summary["problems"] == 1
 
 
-@pytest.mark.parametrize("flag, said", [(4, "its data is in an external data file: not read")])
-def test_qcow2_external_data_is_refused_by_name(tmp_path, flag, said):
-    """A version 3 qcow2 whose incompatible features name an external data file is refused,
-    naming the feature, rather than read as if its clusters were in the image."""
-    from cdexp import qcow
-
-    with tarfile.open(FIXTURES / "qcow-sets.tar.gz") as t:
-        t.extract("./v3.qcow2", tmp_path, filter="data")
-    path = tmp_path / "v3.qcow2"
-    with open(path, "r+b") as f:
-        f.seek(72)
-        features, = struct.unpack(">Q", f.read(8))
-        f.seek(72)
-        f.write(struct.pack(">Q", features | flag))
-    with open(path, "rb") as f, pytest.raises(qcow.QcowError, match=re.escape(said)):
-        qcow.QcowDisk(f, str(path))
-    assert "not read" in _limit("qcow-external-data").reported
-
-
 def test_a_deleted_files_blocks_held_by_a_live_file_are_said():
     """reiserfs-deleted and f2fs-deleted: a deleted file's runs that a live file's data runs hold now are flagged
     (live_overlap), and the note says what it means; runs no live file holds are not."""

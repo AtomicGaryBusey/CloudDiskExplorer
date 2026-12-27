@@ -21,7 +21,8 @@ them; checked against qemu-img's own decryption, tests/fixtures/make-qcow-aes.sh
 has no check of the password: a wrong one reads as noise, and that is said. Compressed clusters are not encrypted
 in it, as QEMU reads them. With extended L2 entries (version 3, extended_l2=on) each entry has a second word: two bits
 for each 32nd of the cluster (a subcluster), stored in it or read as zeros; with neither it is the backing file's.
-Not read: an image whose data is in an external file, which is refused by name.
+An image can keep its data in another file (version 3, data_file=), with the tables here: that file is found by its name
+only, as a raw backing file is, and the image is refused without it.
 """
 
 from __future__ import annotations
@@ -118,12 +119,14 @@ class QcowDisk(io.RawIOBase):
 
     def __init__(self, fh, source: str = "", opener=None, open_raw=None, parent=None, search=(), password=None):
         self.fh, self.source = fh, source
+        self.data, self.data_size, self.data_name = fh, 0, None     # where clusters are: another file when it names one
+        self.identity_files: list[str] = []
         self.password = password
         self.crypto = None              # the LUKS volume key once unlocked (see _unlock)
         self.aes_key = None             # qcow's old AES: the key from the password
         self.lock = threading.Lock()
         fh.seek(0, io.SEEK_END)
-        self.file_size = fh.tell()
+        self.file_size = self.data_size = fh.tell()
         head = self._read(0, 104)
         (magic, version, backing_at, backing_size, cluster_bits, size, crypt, l1_size, l1_at, _rc_at, _rc_clusters,
          snapshots, snapshots_at) = struct.unpack_from(">4sIQIIQIIQQIIQ", head, 0)
@@ -169,11 +172,9 @@ class QcowDisk(io.RawIOBase):
                 if cluster_bits < 14:
                     raise QcowError(f"extended L2 entries with clusters of {self.cluster} bytes: QEMU's have 16 KiB or more")
                 self.extended, self.l2_entries = True, self.cluster // 16
-            if incompatible & INCOMPAT_DATA_FILE:
-                raise QcowError("its data is in an external data file: not read")
             if incompatible & INCOMPAT_CORRUPT:
                 raise QcowError("QEMU marked this image corrupt: not read")
-            if incompatible & ~(INCOMPAT_DIRTY | INCOMPAT_COMPRESSION | INCOMPAT_EXTENDED_L2):
+            if incompatible & ~(INCOMPAT_DIRTY | INCOMPAT_COMPRESSION | INCOMPAT_EXTENDED_L2 | INCOMPAT_DATA_FILE):
                 raise QcowError(f"incompatible features {incompatible:#x} this does not know")
         self.dirty = bool(incompatible & INCOMPAT_DIRTY)
         self.backing_format = None
@@ -189,6 +190,8 @@ class QcowDisk(io.RawIOBase):
         self.snapshots = self._snapshot_table(snapshots, snapshots_at)
         self.snapshots_said = snapshots         # by the header
         self.snapshot: Snapshot | None = None   # the one read (at_snapshot); None: the current state
+        if incompatible & INCOMPAT_DATA_FILE:
+            self._open_data(open_raw, search)
         # the backing file
         self.backing = None
         self.parent = None
@@ -196,18 +199,67 @@ class QcowDisk(io.RawIOBase):
             if backing_size > MAX_BACKING_NAME or backing_at + backing_size > self.file_size:
                 raise QcowError("the backing file's name runs past the image")
             self.backing = self._read(backing_at, backing_size).decode("utf-8", "replace")
-            self.parent = parent if parent is not None else self._open_backing(opener, open_raw, search)
+            try:
+                self.parent = parent if parent is not None else self._open_backing(opener, open_raw, search)
+            except BaseException:
+                if self.data is not fh:
+                    self.data.close()
+                raise
         self.pos = 0
         self.cache_path = getattr(fh, "cache_path", None)
         self.allocated = None
 
-    def _read(self, offset: int, length: int) -> bytes:
+    def _read(self, offset: int, length: int, fh=None) -> bytes:
+        fh = self.fh if fh is None else fh
         with self.lock:
-            self.fh.seek(offset)
-            data = self.fh.read(length)
+            fh.seek(offset)
+            data = fh.read(length)
         if len(data) < length:
-            raise QcowReadError(f"short read at byte {offset} of the qcow2 image")
+            raise QcowReadError(f"short read at byte {offset} of the qcow2 image" + ("" if fh is self.fh else "'s data file"))
         return data
+
+    @property
+    def _apart(self) -> bool:
+        """The data is in another file. There, the first cluster can be at byte 0: bit 63 says that it is used."""
+        return self.data is not self.fh
+
+    def _placed(self, entry: int) -> bool:
+        return bool(entry & L1_MASK or (self._apart and entry >> 63))
+
+    def _check(self, number: int, end: int) -> None:
+        if end > self.data_size:
+            raise QcowReadError(f"cluster {number} lies past the end of the image" + ("'s data file" if self._apart else ""))
+
+    def _by_name(self, name: str | None, search) -> list[str]:
+        """Where a raw file that the image names may be: beside it, or in a parents: folder. A raw file is any file, so
+        only its name is taken, never a path from the evidence (which could name any file on this computer and show it as
+        the disk's data)."""
+        from .parts import sibling
+        from .vhd import file_name, in_folder
+
+        name = file_name(name) if name else None
+        return ([sibling(self.source, name)] if name and self.source else []) + \
+            [in_folder(folder, name) for folder in search if name]
+
+    def _open_data(self, open_raw, search) -> None:
+        from .blob import scrub
+        from .vhd import clip
+
+        if self.data_name is None:
+            raise QcowError("its data is in an external data file, which it does not name: not read")
+        errors = []
+        for candidate in self._by_name(self.data_name, search) if open_raw is not None else []:
+            try:
+                self.data = open_raw(candidate)
+            except Exception as exc:  # noqa: BLE001 (any reason a candidate fails is reported)
+                errors.append(f"{clip(scrub(candidate), 200)}: {clip(scrub(str(exc)), 500)}")
+                continue
+            self.data.seek(0, io.SEEK_END)
+            self.data_size = self.data.tell()
+            self.identity_files.append(candidate)
+            return
+        raise QcowError(f"its data is in an external data file, {clip(self.data_name, 200)!r}, which could not be opened "
+                        f"({'; '.join(errors) or 'nowhere to look for it'}): give a folder to look in as parents:DIR#IMAGE")
 
     def _extensions(self, at: int, end_hint: int) -> None:
         limit = min(self.file_size, self.cluster, end_hint or self.cluster)
@@ -223,8 +275,8 @@ class QcowDisk(io.RawIOBase):
                 self.backing_format = self._read(at + 8, length).decode("ascii", "replace")
             elif kind == EXT_CRYPTO and length >= 16:
                 self._unlock(*struct.unpack(">QQ", self._read(at + 8, 16)))
-            elif kind == EXT_DATA_FILE:
-                raise QcowError("its data is in an external data file: not read")
+            elif kind == EXT_DATA_FILE and length <= MAX_BACKING_NAME:
+                self.data_name = self._read(at + 8, length).decode("utf-8", "replace")
             at += 8 + -(-length // 8) * 8
 
     def _unlock(self, at: int, length: int) -> None:
@@ -280,7 +332,7 @@ class QcowDisk(io.RawIOBase):
 
         first, end = at // 512 * 512, -(-(at + n) // 512) * 512
         sector = (guest - (at - first)) // 512
-        raw = self._read(first, end - first).ljust(end - first, b"\0")
+        raw = self._read(first, end - first, self.data).ljust(end - first, b"\0")
         out = bytearray()
         for i in range(0, len(raw), 512):
             decryptor = Cipher(algorithms.AES(self.aes_key),
@@ -293,7 +345,7 @@ class QcowDisk(io.RawIOBase):
         from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
         first, end = at // 512 * 512, -(-(at + n) // 512) * 512
-        raw = self._read(first, end - first).ljust(end - first, b"\0")
+        raw = self._read(first, end - first, self.data).ljust(end - first, b"\0")
         out = bytearray()
         for i in range(0, len(raw), 512):
             decryptor = Cipher(algorithms.AES(self.crypto),
@@ -356,8 +408,7 @@ class QcowDisk(io.RawIOBase):
 
     def _open_backing(self, opener, open_raw, search):
         from .blob import scrub
-        from .parts import sibling
-        from .vhd import clip, file_name, in_folder, parent_search
+        from .vhd import clip, parent_search
 
         raw = (self.backing_format or "").lower() == "raw"
         if opener is None:                      # the caller does not follow parents: nor a raw backing file
@@ -365,11 +416,7 @@ class QcowDisk(io.RawIOBase):
         use = open_raw if raw else opener
         if use is None:
             raise QcowError(f"its backing file {clip(self.backing, 200)!r} is needed")
-        # A raw file is any file: only its name is taken, beside the image or in a parents: folder, never a path
-        # from the evidence (which could name any file on this computer and show it as the disk's data)
-        name = file_name(self.backing)
-        by_name = ([sibling(self.source, name)] if name and self.source else []) + \
-            [in_folder(folder, name) for folder in search if name]
+        by_name = self._by_name(self.backing, search)
         candidates = by_name if raw else parent_search(self.source, self.backing, [self.backing], search)
         errors = []
         for candidate in candidates:
@@ -439,7 +486,7 @@ class QcowDisk(io.RawIOBase):
         bit that says it is stored in the cluster and one that says it reads as zeros; neither, and it is the backing
         file's. Parts of one kind that follow each other are given as one."""
         stored, zeros, offset = bits & 0xFFFFFFFF, bits >> 32, entry & L1_MASK
-        if stored & zeros or (stored and not offset):       # as QEMU refuses them
+        if stored & zeros or (stored and not self._placed(entry)):       # as QEMU refuses them
             raise QcowReadError(f"cluster {number}'s entry contradicts itself: the image is damaged")
         size, end = self.cluster // 32, inside + n
         while inside < end:
@@ -503,6 +550,8 @@ class QcowDisk(io.RawIOBase):
             number, inside = divmod(offset, self.cluster)
             n = min(end - offset, self.cluster - inside)
             entry, bits = self._words(number)
+            if entry & self.compressed_flag and self._apart:
+                raise QcowReadError(f"cluster {number} is compressed, which one in a data file cannot be: the image is damaged")
             if entry & self.compressed_flag:
                 yield offset, n, ("compressed", number, entry, inside)
             elif self.extended:
@@ -510,17 +559,16 @@ class QcowDisk(io.RawIOBase):
                     self._aligned(entry & L1_MASK, f"cluster {number}")
                 at = offset
                 for length, what in self._parts(number, entry, bits, inside, n):
-                    if isinstance(what, int) and what + length > self.file_size:
-                        raise QcowReadError(f"cluster {number} lies past the end of the image")
+                    if isinstance(what, int):
+                        self._check(number, what + length)
                     yield at, length, what
                     at += length
             elif entry & ZERO_FLAG and self.version == 3:
                 yield offset, n, "zero"
-            elif entry & L1_MASK:
+            elif self._placed(entry):
                 self._aligned(entry & L1_MASK, f"cluster {number}")
                 at = (entry & L1_MASK) + inside
-                if at + n > self.file_size:
-                    raise QcowReadError(f"cluster {number} lies past the end of the image")
+                self._check(number, at + n)
                 yield offset, n, at
             else:
                 yield offset, n, "below" if self.parent is not None else "zero"
@@ -562,7 +610,7 @@ class QcowDisk(io.RawIOBase):
             elif self.aes_key is not None:
                 buffer[at:at + n] = self._aes_decrypted(what, n, voff)
             else:
-                buffer[at:at + n] = self._read(what, n)
+                buffer[at:at + n] = self._read(what, n, self.data)
             done = at + n
         self.pos += done
         return done
@@ -581,7 +629,7 @@ class QcowDisk(io.RawIOBase):
                     for run in data_ranges(self.parent, voff, n):
                         joined(out, *run)
                 elif isinstance(what, int):
-                    in_file(out, self.fh, voff, n, what)    # stored as it is: what the image's file holds of it
+                    in_file(out, self.data, voff, n, what)    # stored as it is: what the image's file holds of it
                 elif what != "zero":
                     joined(out, voff, n)
         except (QcowError, OSError, struct.error):
@@ -614,7 +662,7 @@ class QcowDisk(io.RawIOBase):
                             (below if what == "below" else own).append((at, min(at + length, self.size)))
                         at += length
                     continue
-                if entry & self.compressed_flag or (entry & L1_MASK and not (entry & ZERO_FLAG and self.version == 3)):
+                if entry & self.compressed_flag or (self._placed(entry) and not (entry & ZERO_FLAG and self.version == 3)):
                     own.append((start, min(start + self.cluster, self.size)))
                 elif not (entry & ZERO_FLAG and self.version == 3):
                     below.append((start, min(start + self.cluster, self.size)))
@@ -627,11 +675,11 @@ class QcowDisk(io.RawIOBase):
         return merge_ranges(own, clipped)
 
     def prefetch_ranges(self, ranges, progress=None) -> int:
-        if not hasattr(self.fh, "prefetch_ranges"):
+        if not hasattr(self.data, "prefetch_ranges"):
             return 0
         own = [(what, n) for offset, length in ranges for _, n, what in self.runs(offset, length)
                if isinstance(what, int)]
-        return self.fh.prefetch_ranges(own, progress) if own else 0
+        return self.data.prefetch_ranges(own, progress) if own else 0
 
     @property
     def stats(self):
@@ -654,6 +702,8 @@ class QcowDisk(io.RawIOBase):
         if len(self.snapshots) < self.snapshots_said:
             notes.append(f"its header counts {self.snapshots_said} internal snapshots, of which "
                          f"{len(self.snapshots)} could be listed")
+        if self._apart:
+            notes.append(f"its data in the file {self.data_name[:200]!r}")
         if self.extended:
             notes.append(f"extended L2 entries ({self.cluster // 32}-byte subclusters)")
         if self.dirty:
@@ -671,6 +721,8 @@ class QcowDisk(io.RawIOBase):
     def close(self):
         try:
             self.fh.close()
+            if self.data is not self.fh:
+                self.data.close()
             if getattr(self, "parent", None) is not None:      # (not set when the image was refused)
                 self.parent.close()
         finally:

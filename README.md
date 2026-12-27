@@ -332,7 +332,7 @@ the current state is read, or an internal snapshot (`snapshot:ID#IMAGE`; `info` 
 LUKS-encrypted images (qemu's `encrypt.format=luks`, aes-xts-plain64) are read with their password (`cdexp unlock
 DISK -v image`, or the GUI's Image password, as for encrypted Apple images), checked against qemu-img's own
 decryption; so are images in qcow's old AES encryption (qcow2 and version 1), which has no check of the password,
-so a wrong one reads as noise and that is said. Extended L2 entries (subclusters) are read; an image whose data is in an external file is refused by name. QEMU's first qcow format (version
+so a wrong one reads as noise and that is said. Extended L2 entries (subclusters) are read, and an image whose data is in an external file (`data_file=`), found by its name beside the image or in a `parents:` folder; without that file it is refused. QEMU's first qcow format (version
 1) is read too, compressed clusters and backing files included, checked against qemu-img. VirtualBox VDI images (dynamic and fixed) are read too, checked against qemu-img, and VDI snapshots
 (differencing images) through their parents, found by UUID beside them or above their Snapshots folder and checked,
 identical to VirtualBox 7.2's own flattening of a two-level chain.

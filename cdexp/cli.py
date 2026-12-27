@@ -1179,6 +1179,8 @@ def _chain_identity(disk) -> str:
         source = getattr(layer, "source", "")
         if source:
             out.append(_local_identity(source))
+        out += [_local_identity(path) for path in getattr(layer, "identity_files", None) or []
+                if isinstance(path, str) and not path.startswith(("http://", "https://"))]
         layer = getattr(layer, "parent", None)
     return "".join(f"<{part}" for part in out)
 
