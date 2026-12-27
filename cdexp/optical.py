@@ -21,10 +21,12 @@ from datetime import datetime, timedelta, timezone
 
 from .names import escape_component, escape_lone_surrogates
 from . import seeking
+from .unread import unanswered
 
 TREES = ("udf", "rockridge", "joliet", "iso9660")
 TREE_NAMES = {"udf": "UDF", "rockridge": "Rock Ridge", "joliet": "Joliet", "iso9660": "ISO 9660"}
 SECTOR = 2048
+MAX_FOLDERS_SAID = 20           # folders read in part that are named among the problems
 
 
 class OpticalError(Exception):
@@ -104,8 +106,12 @@ def trees(fh) -> list[str]:
         vd = fh.read(SECTOR)
         if len(vd) < SECTOR and fh.missed(sector * SECTOR, SECTOR):
             continue
-        if len(vd) < SECTOR or vd[1:6] != b"CD001":
+        if len(vd) < SECTOR:
             break
+        if vd[1:6] != b"CD001":
+            if sector > 20 or found - {"udf"}:
+                break
+            continue                    # one damaged descriptor hides none after it
         if vd[0] == 1:  # primary: ISO 9660, and Rock Ridge if the root's "." record carries SUSP "SP"
             found.add("iso9660")
             root_extent = int.from_bytes(vd[156 + 2:156 + 6], "little")
@@ -185,7 +191,8 @@ def _udf_time(ts) -> int | None:
 def _iso_name(raw: bytes, encoding: str) -> str:
     """A directory record identifier without its ";1" version (other versions are kept: "A;2")."""
     if encoding == "utf-16-be":
-        name = escape_lone_surrogates(raw.decode("utf-16-be", "surrogatepass"))
+        whole = len(raw) & ~1           # a damaged record can end a name inside a letter: that byte is shown as one
+        name = escape_lone_surrogates(raw[:whole].decode("utf-16-be", "surrogatepass")) + "".join(f"\\x{b:02x}" for b in raw[whole:])
     else:
         name = raw.decode("latin-1")
     base, sep, version = name.rpartition(";")
@@ -237,6 +244,8 @@ def _reader(base):
 class OpticalFS:
     """One directory tree of an ISO 9660 / UDF image."""
 
+    walk = None             # isowalk.IsoWalk, for a disc that pycdlib refuses
+
     def __init__(self, fh, tree: str | None = None):
         try:
             import pycdlib
@@ -255,7 +264,10 @@ class OpticalFS:
         try:
             self.iso.open_fp(fh)
         except Exception as exc:
-            raise OpticalError(f"not a readable ISO 9660/UDF image: {exc}") from None
+            if unanswered(exc) is not None:
+                raise OpticalError(f"not a readable ISO 9660/UDF image: {exc}") from None
+            self._tolerant(tree, exc)
+            return
         self.block = self.iso.logical_block_size
         self.trees = [t for t in TREES if self._has(t)]
         if not self.trees:
@@ -264,9 +276,30 @@ class OpticalFS:
         self._entries: list[Entry] | None = None
         self.rr_names = 0  # Rock Ridge names found (some images carry only the marker)
         self.problems: list[str] = []
+        self.unreadable: dict[str, str] = {}    # folders read in part, or not, and why
         self._relocated: list = []      # (record, path, name, mtime) of RE directories, listed only if no CL leads there
         self._followed: set = set()     # extents of the relocated directories CL entries led to
         self.label = self._label()
+
+    def _tolerant(self, tree: str | None, refused: Exception) -> None:
+        """Read by isowalk.py, where pycdlib refused the disc for `refused`."""
+        from .isowalk import IsoWalk
+
+        self.trees = [t for t in trees(self.fh) if t != "udf"]
+        self.tree = tree if tree in self.trees else self.trees[0] if self.trees else ""
+        why = " ".join(str(refused).split())[:200] or type(refused).__name__
+        try:
+            if not self.tree:
+                raise ValueError("no directory tree found")
+            self.walk = IsoWalk(self.fh, self.tree)
+        except ValueError as exc:
+            raise OpticalError(f"not a readable ISO 9660/UDF image: {why}; nor by its folders: {exc}") from None
+        self.block, self.label = self.walk.block, self.walk.label
+        self._entries, self.rr_names, self.unreadable = None, 0, self.walk.unreadable
+        self.problems = [f"this disc is damaged, or was changed after it was written ({why}). Its folders were read one by one, "
+                         f"passing over what is damaged"
+                         + ("; what is missing from this tree can be in another of the disc's trees, each a volume of its own"
+                            if len(self.trees) > 1 else "")]
 
     def _has(self, tree: str) -> bool:
         iso = self.iso
@@ -292,7 +325,11 @@ class OpticalFS:
     def entries(self) -> list[Entry]:
         if self._entries is None:
             out: list[Entry] = []
-            if self.tree == "udf":
+            if self.walk is not None:
+                out = self.walk.entries()
+                self.rr_names = self.walk.rr_names
+                self.problems += self.walk.problems
+            elif self.tree == "udf":
                 self._walk_udf(self.iso.udf_root, "/", out, set())
             else:
                 root = (self.iso.joliet_vd if self.tree == "joliet" else self.iso.pvd).root_directory_record()
@@ -307,6 +344,7 @@ class OpticalFS:
                                          f"leads to: listed where it is")
                     out.append(Entry(path, name, "dir", 0, mtime=when, attributes=record.file_flags))
                     self._walk_iso(record, path, out, seen)
+                out = self._looked_again(out)
             end = self.fh.seek(0, io.SEEK_END)
             beyond = 0
             for i, entry in enumerate(out):
@@ -317,6 +355,30 @@ class OpticalFS:
                                      f"short, or their records are damaged; those cannot be read whole")
             self._entries = out
         return self._entries
+
+    def _looked_again(self, out: list) -> list:
+        """What pycdlib lists, with what it passes over in silence: it takes a record whose length is damaged for the end of the
+        folder's names, and those after it are not listed, nor is it said."""
+        from .isowalk import IsoWalk
+
+        try:
+            walk = IsoWalk(self.fh, self.tree)
+        except ValueError as exc:
+            self.problems.append(f"the folders of this tree could not be read a second time, one by one: {exc}. What is listed can "
+                                 f"be incomplete")
+            return out
+        found, listed = walk.entries(), {(e.path, e.kind == "dir") for e in out}
+        missed = [e for e in found if (e.path, e.kind == "dir") not in listed]
+        self.unreadable = walk.unreadable
+        if missed:
+            self.problems.append(f"{len(missed)} entr{'y' if len(missed) == 1 else 'ies'} of this tree are behind damage, and were "
+                                 f"found by reading its folders one by one, the first {missed[0].path}: this disc is damaged, or was "
+                                 f"changed after it was written")
+            self.problems += walk.problems
+            there = {e.path for e in found}
+            return found + [e for e in out if e.path not in there]
+        self.problems += [f"{path}: {why}" for path, why in list(walk.unreadable.items())[:MAX_FOLDERS_SAID]]
+        return out
 
     def _walk_iso(self, directory, path: str, out: list, seen: set) -> None:
         if id(directory) in seen:

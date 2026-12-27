@@ -1,0 +1,190 @@
+"""ISO 9660 discs that are damaged: cdexp's own tolerant reader (cdexp/isowalk.py) beside pycdlib.
+
+One wrong byte in one record, and pycdlib refused the whole disc, or ended a folder's list there and said nothing. The two
+must agree on every sound disc, and no single damaged byte may lose a file without a word.
+"""
+import gzip
+import io
+import struct
+import time
+from pathlib import Path
+
+import pytest
+
+from cdexp import isowalk, optical
+from cdexp.isowalk import IsoWalk
+from cdexp.optical import OpticalError, OpticalFS
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SOUND = {"optical-xorriso.iso.gz": 3, "optical-mac.iso.gz": 3, "optical-macjoliet.iso.gz": 3, "iso-deep-relocated.iso.gz": 2}
+
+
+def _disc(name="optical-xorriso.iso.gz") -> bytearray:
+    return bytearray(gzip.decompress((FIXTURES / name).read_bytes()))
+
+
+def _facts(entries) -> list:
+    return sorted((e.path, e.kind, e.size, tuple(e.runs), e.mtime, e.link, e.attributes) for e in entries)
+
+
+def _root(disc, sector=16) -> int:
+    return struct.unpack_from("<I", disc, sector * 2048 + 158)[0] * 2048
+
+
+def _record(disc, name: bytes) -> int:
+    at = _root(disc)
+    while disc[at + 33:at + 33 + disc[at + 32]] != name:
+        assert disc[at], name
+        at += disc[at]
+    return at
+
+
+def _open(disc, tree="rockridge"):
+    fs = OpticalFS(io.BytesIO(disc), tree)
+    return fs, {e.path: e for e in fs.entries()}
+
+
+@pytest.mark.parametrize("name", SOUND)
+def test_both_readers_agree_on_a_sound_disc(name):
+    disc = _disc(name)
+    trees = [t for t in optical.trees(io.BytesIO(disc)) if t != "udf"]
+    assert len(trees) == SOUND[name]
+    for tree in trees:
+        fs, walk = OpticalFS(io.BytesIO(disc), tree), IsoWalk(io.BytesIO(disc), tree)
+        assert _facts(fs.entries()) == _facts(walk.entries()) and fs.walk is None and fs.label == walk.label
+        assert fs.problems == [] == walk.problems and fs.unreadable == {} == walk.unreadable
+
+
+@pytest.mark.parametrize("tree,sector", [("rockridge", 16), ("joliet", 17)])
+def test_no_damaged_byte_of_the_root_folder_loses_a_file_in_silence(tree, sector):
+    disc = _disc()
+    sound = _open(disc, tree)[1]
+    root = end = _root(disc, sector)
+    while disc[end]:
+        end += disc[end]
+    fewer = 0
+    for at in range(root, end + 8):
+        for change in (1, 2, 0x80, 0xFF):
+            disc[at] ^= change
+            fs, found = _open(disc, tree)
+            disc[at] ^= change
+            if len(found) < len(sound):
+                fewer += 1
+                assert fs.unreadable and fs.problems, (at - root, change)
+    assert fewer < 10
+
+
+def test_a_damaged_record_costs_that_file_only_and_is_said():
+    disc = _disc()
+    at = _record(disc, b"HELLO.TXT;1")
+    disc[at] = 20
+    fs, found = _open(disc)
+    assert sorted(found) == ["/random.bin", "/sub", "/sub/nested.txt", "/sub/rocket \U0001F680.txt"]
+    assert fs.unreadable == {"/": f"in part: a damaged record at byte {at} of the volume"}
+    assert "this disc is damaged" in fs.problems[0] and "another of the disc's trees" in fs.problems[0]
+
+
+def test_two_places_of_one_file_are_said_and_the_one_on_the_disc_is_taken():
+    disc = _disc()
+    at, content = _record(disc, b"HELLO.TXT;1"), b"hello optical\n"
+    for byte in (at + 2, at + 6):
+        for change in (0x40, 0xFF):
+            other = bytearray(disc)
+            other[byte + (3 if byte == at + 2 else 0)] ^= change            # the high byte: far past the end
+            fs, found = _open(other)
+            assert fs.open(found["/hello.txt"]).read() == content
+            assert any(p.startswith("/hello.txt: its record gives two places (blocks)") for p in fs.problems)
+
+
+def test_a_folder_that_leads_back_is_listed_once():
+    disc = _disc()
+    at, root = _record(disc, b"SUB"), _record(disc, b"\0")
+    disc[at + 2:at + 18] = disc[root + 2:root + 18]
+    fs, found = _open(disc)
+    assert "leads back to /" in fs.unreadable["/sub"] and "/sub/hello.txt" not in found
+    # its own records are found by the path table all the same
+    assert {"/SUB", "/SUB/nested.txt"} <= set(found)
+
+
+def test_a_folder_marked_as_a_file_or_with_no_record_left_is_found():
+    disc = _disc()
+    at = _record(disc, b"SUB")
+    marked = bytearray(disc)
+    marked[at + 25] = 0
+    fs, found = _open(marked)
+    assert found["/sub"].kind == "dir" and "/sub/nested.txt" in found and any("marked as a file" in p for p in fs.problems)
+    disc[at:at + disc[at]] = bytes(disc[at])
+    fs, found = _open(disc)
+    assert found["/SUB"].kind == "dir" and "/SUB/nested.txt" in found and any("only the disc's path table" in p for p in fs.problems)
+
+
+def test_a_wiped_root_folder_is_said_and_what_the_path_table_names_is_found():
+    """pycdlib opens such a disc, and lists nothing."""
+    disc = _disc()
+    root, table = _root(disc), struct.unpack_from("<I", disc, 16 * 2048 + 140)[0] * 2048
+    disc[root:root + 2048] = bytes(2048)
+    fs, found = _open(disc, "iso9660")
+    assert {"/SUB", "/SUB/NESTED.TXT"} <= set(found) and "does not begin with a record of its own" in fs.unreadable["/"]
+    other, sub = bytearray(disc), _record(_disc(), b"SUB")
+    sub = struct.unpack_from("<I", _disc(), sub + 2)[0] * 2048
+    other[sub:sub + 2048] = bytes(2048)
+    fs, found = _open(other, "iso9660")
+    assert found == {} and "its root folder is not where its volume descriptor says" in fs.problems[0]
+    disc[table:table + 2048] = bytes(2048)                               # pycdlib refuses it without its path table
+    with pytest.raises(OpticalError, match="nor by its folders: its root folder is not where"):
+        _open(disc, "iso9660")
+
+
+def test_moved_folders_whose_marks_are_damaged_are_not_hidden():
+    """Rock Ridge's CL (stands for a folder moved elsewhere) and RE (moved from its place), each made unknown."""
+    whole = _disc("iso-deep-relocated.iso.gz")
+    for mark in (b"RE\x04\x01", b"CL\x0c\x01"):
+        fs, found = _open(whole.replace(mark, b"XX" + mark[2:]))
+        assert "/rr_moved/h/i/j/k/deep.txt" in found or "/a/b/c/d/e/f/g/h/i/j/k/deep.txt" in found
+        walk = IsoWalk(io.BytesIO(whole.replace(mark, b"XX" + mark[2:])), "rockridge")
+        found = {e.path: e.kind for e in walk.entries()}
+        assert "/rr_moved/h/i/j/k/deep.txt" in found and found["/a/b/c/d/e/f/g/h"] == "file"
+        assert any(("not a relocated directory" if mark[:2] == b"RE" else "no CL entry leads to") in p for p in walk.problems)
+
+
+def _made(folders: dict[int, list], sectors: int = 64) -> bytearray:
+    """A disc of folders alone: {block: [(name, block it leads to, size)]}."""
+    def record(name, block, size, flags=2):
+        length = 33 + len(name) + (len(name) % 2 == 0)
+        return struct.pack("<BBIIII", length, 0, 0, 0, 0, 0)[:2] + struct.pack("<I", block) + struct.pack(">I", block) + \
+            struct.pack("<I", size) + struct.pack(">I", size) + bytes([124, 1, 1, 0, 0, 0, 0, flags, 0, 0]) + \
+            struct.pack("<H", 1) + struct.pack(">H", 1) + bytes([len(name)]) + name + bytes(len(name) % 2 == 0)
+    disc = bytearray(sectors * 2048)
+    first = min(folders)
+    disc[16 * 2048:16 * 2048 + 7] = b"\x01CD001\x01"
+    struct.pack_into("<H", disc, 16 * 2048 + 128, 2048)
+    disc[16 * 2048 + 156:16 * 2048 + 190] = record(b"\0", first, 2048)
+    disc[17 * 2048:17 * 2048 + 7] = b"\xffCD001\x01"
+    for block, held in folders.items():
+        data = b"".join([record(b"\0", block, 2048), record(b"\1", first, 2048), *(record(*one) for one in held)])
+        disc[block * 2048:block * 2048 + len(data)] = data
+    return disc
+
+
+def test_a_crafted_disc_costs_little():
+    started = time.monotonic()
+    # each folder holds 40 that all are the next one: 40 ** 20 of them, if each were gone into
+    many = _made({20 + n: [(b"%02d" % i, 21 + n, 2048) for i in range(40)] for n in range(20)} | {40: []})
+    walk = IsoWalk(io.BytesIO(many), "iso9660")
+    assert len(walk.entries()) < 60_000 and any("names a block another folder has" in p for p in walk.problems)
+    # a folder that claims 4 GiB
+    large = _made({20: [(b"BIG", 21, 0xFFFFF800)], 21: [(b"A", 22, 2048)], 22: []})
+    walk = IsoWalk(io.BytesIO(large), "iso9660")
+    assert {"/BIG", "/BIG/A"} <= {e.path for e in walk.entries()} and "gives its size as 2048 bytes" in walk.unreadable["/BIG"]
+    assert time.monotonic() - started < 20
+
+
+def test_a_fields_chain_that_never_ends_is_left(monkeypatch):
+    disc = _disc()
+    walk = IsoWalk(io.BytesIO(disc), "rockridge")
+    here = 60 * 2048
+    disc[here:here + 28] = b"CE\x1c\x01" + b"".join(struct.pack(order + "I", n) for n in (60, 0, 28) for order in "<>")
+    read, reads = walk._read, []
+    monkeypatch.setattr(walk, "_read", lambda *a: reads.append(a) or read(*a))
+    record = isowalk.Record((0, 0), (0, 0), None, 0, b"A", bytes(disc[here:here + 28]))
+    assert list(walk._fields(record)) == [] and len(reads) <= isowalk.MAX_CONTINUED

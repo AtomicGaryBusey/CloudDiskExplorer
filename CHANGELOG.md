@@ -28,6 +28,9 @@
   from now on.
 - **Changed:** where more than 2 GiB are written outside the partitions, `fat-orphans` looks at the first 256 MiB of them for an earlier boot sector and
   says how much it did not look at (`bytes_not_looked_at`). It did not look at all.
+- **Security, can affect results:** one damaged or changed byte in an ISO 9660 image could keep its files from being listed: the whole disc was
+  refused, or, worse, some of its files were missing and nothing said so. cdexp now also reads the folders itself. It passes over only what is
+  damaged, finds folders that only the disc's path table still names, and says what it found and what is lost.
 - **Fixed, can affect results:** an ISO image made by macOS's `hdiutil` without UDF opened on a tree that has only the ISO 9660 names: accents were
   lost and letters were in upper case ("RSUM FINAL.DOCX" for "résumé final.docx"), so a search by name could miss a file. Volume `0` is now
   the Joliet tree there, and the other tree is `0:rockridge`. Volume `0:joliet` no longer exists on such an image: use `0`.

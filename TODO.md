@@ -434,7 +434,7 @@ text) had these already. Left:
 - [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither
   for damage nor for a lost source).
 - [ ] evtx: compare with wevtutil on logs of Windows 7, 10 and Server, and on a live log not closed cleanly.
-- [ ] ISO 9660: pycdlib refuses a whole disc for one bad field (a repeated folder name, a folder loop, two byte orders that
+- [x] (done 2026-12-26: `cdexp/isowalk.py`) ISO 9660: pycdlib refuses a whole disc for one bad field (a repeated folder name, a folder loop, two byte orders that
   differ), and an image cut just after its first file shows no volume. Needs a tolerant directory walk of our own.
 - [x] (done 2026-12-26: Joliet is volume 0 there) ISO images made by macOS's `hdiutil` open on their "Rock Ridge" tree, which holds no Rock Ridge names; Joliet has them.
 - [x] (done 2026-12-23) The GUI shows `exfat_recovery` and its `shared_with` in the properties pane.

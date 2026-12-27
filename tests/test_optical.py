@@ -23,7 +23,7 @@ import pytest
 from cdexp import cli, files, index
 from cdexp.blob import LocalDisk
 from cdexp.disk import get_volume, volumes
-from cdexp.optical import RunStream
+from cdexp.optical import OpticalFS, RunStream
 from cdexp.udf import UdfError, UdfFS
 
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
@@ -524,6 +524,8 @@ def _deep_image(tmp_path, monkeypatch, method: str):
     from pycdlib.rockridge import RockRidge
 
     monkeypatch.setattr(RockRidge, method, lambda self: False)
+    # (isowalk.py reads the disc itself, which is sound: its own cases are in test_isowalk.py)
+    monkeypatch.setattr(OpticalFS, "_looked_again", lambda self, out: out)
     path = tmp_path / "deep.iso"
     fixturecopy.unpack(FIXTURES / "iso-deep-relocated.iso.gz", path)
     fs = volumes(LocalDisk(str(path)))[0].fs

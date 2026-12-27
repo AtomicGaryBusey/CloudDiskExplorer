@@ -709,6 +709,9 @@ disagree (a file left out of one, or named differently in each):
 | Joliet (Windows) | pycdlib | UCS-2/UTF-16 |
 | ISO 9660 | pycdlib | upper-case 8.3-style; `;1` versions dropped (`README.;1` shows as `README`), other versions kept (`A;2`) |
 
+A damaged ISO 9660 disc is read as far as it can be. Only the damaged record of a folder is passed over, folders whose record is lost are
+found through the disc's path table (under their ISO 9660 name), and the volume's problems say what was found that way and what can be missing.
+
 ```sh
 cdexp info winsrv              # [0] udf ... [0:iso9660] iso9660 ...   (a Windows install ISO)
 cdexp ls ubuntu -v iso:joliet /
