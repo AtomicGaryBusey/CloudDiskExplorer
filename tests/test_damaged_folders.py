@@ -118,8 +118,8 @@ def test_ufs_listing_limits(monkeypatch):
         return len(found) + len(gone)
 
     fs._longest.clear()
-    fs._extensions = 2
-    assert [listed(512), listed(512), listed(1024), listed(1024), listed(2048)] == [3, 0, 4, 0, 0]    # more of it, twice
+    # only what no folder has read yet, in the 1,024 bytes that it is read by
+    assert [listed(n) for n in (512, 512, 700, 1024, 2048, 1024, 2100, 4096)] == [3, 0, 4, 0, 2, 0, 1, 4]
     monkeypatch.undo()
     fs = UfsFS(io.BytesIO(_with_folder(names, 1 << 60)))
     monkeypatch.setattr(ufs, "MAX_FOLDER", 1 << 20)
@@ -272,17 +272,30 @@ def test_a_node_of_the_other_byte_order_does_not_hide_a_flash_image():
 
 
 def test_costly_nodes_do_not_end_the_search_for_whole_ones(monkeypatch):
-    """The review of 4f489172: a header that only said its node was large used up what may be put through a CRC."""
+    """The reviews of 4f489172 and 38107aa9: nodes that said they were large used up what was put through a CRC."""
     little = lzma.decompress((FIXTURES / "jffs2.img.xz").read_bytes())
     head = struct.pack("<HHI", jffs2.MAGIC, jffs2.INODE, 200_000)
     large = (head + struct.pack("<I", jffs2.crc(head))).ljust(64, b"\0") * 5000
-    monkeypatch.setattr(jffs2, "SOUND_BYTES", 0)
     assert jffs2.after_damage(io.BytesIO(bytes(64) + large.ljust(400_000, b"\0") + little))[0] == "<"
     body = head + struct.pack("<I", jffs2.crc(head)) + bytes(36) + struct.pack("<I", 190_000) + bytes(8)
     body = (body + bytes(4) + struct.pack("<I", jffs2.crc(body))).ljust(80, b"\0")      # sound but for its data
-    crafted = bytes(64) + body * 4000 + bytes(200_000)
-    assert jffs2.after_damage(io.BytesIO(crafted)) == (None, 0)
-    assert disk.detect_filesystem(io.BytesIO(crafted))[0] is None
+    crafted = (bytes(64) + body * 4000).ljust(400_000, b"\0") + little
+    with at_most(500_000, jffs2):
+        assert jffs2.sound_nodes(crafted, "<")[1] == 4000 + jffs2.sound_nodes(little, "<")[1]
+    kind, fs = disk.detect_filesystem(io.BytesIO(crafted))
+    assert kind == "jffs2" and _paths(fs)
+
+
+def test_a_nand_dump_after_a_damaged_start_is_read_in_the_order_most_nodes_have():
+    """The review of 38107aa9: taking the out-of-band bytes out chose the order again, by the first header."""
+    big = lzma.decompress((FIXTURES / "jffs2-be.img.xz").read_bytes())
+    head = struct.pack("<HHI", jffs2.MAGIC, 0x2003, 12)              # a cleanmarker
+    planted = (bytes(16) + head + struct.pack("<I", jffs2.crc(head))).ljust(2048, b"\xff") + big
+    dump = b"".join(planted[at:at + 2048].ljust(2048, b"\xff") + b"\xff" * 64 for at in range(0, len(planted), 2048))
+    fs = jffs2.JFFS2(io.BytesIO(dump), ">")
+    assert fs.nand == (2048, 64) and fs.order == ">"
+    kind, fs = disk.detect_filesystem(io.BytesIO(dump))
+    assert kind == "jffs2" and fs.order == ">" and _paths(fs) >= _paths(jffs2.JFFS2(io.BytesIO(big)))
 
 
 def test_a_volume_told_by_what_follows_its_damaged_start_is_less_sure(tmp_path):

@@ -102,8 +102,7 @@ class UfsFS:
         self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
         self._blocks, self._paths = bounded.Blocks(), bounded.Paths()
-        self._longest: dict[int, int] = {}      # folder blocks: how much of each was read
-        self._extensions = 1000                 # times one is read again because more of it is asked for
+        self._longest: dict[int, int] = {}      # folder blocks: how much of each was read, in whole DIRBLKs
         try:
             fh.seek(0)
             self.fs = FFS(fh)
@@ -168,17 +167,17 @@ class UfsFS:
             if not place:                                   # a hole, which no folder has
                 bad += -(-length // DIRBLK)
                 continue
-            longer = length > self._longest.get(place, 0)
+            read = self._longest.get(place, 0)
+            self._longest[place] = max(read, -(-length // DIRBLK) * DIRBLK)
+            first = 0
             if not self._blocks.take(place, path):
                 if self._blocks.spent:
                     raise UfsError("it is made of blocks named over a million times: not gone through")
-                if not longer or not self._extensions:
-                    shared += 1
+                shared += 1
+                first = read - read % step          # a shorter folder read it in part: what is after that part is read
+                if length <= read:
                     continue
-                self._extensions -= 1           # a shorter folder read it in part: the rest was not read
-            if longer:
-                self._longest[place] = length
-            for start in range(0, length, step):
+            for start in range(first, length, step):
                 if len(found) + len(gone) > room + 2:                   # its own "." and ".." are not listed
                     return found, gone, "more names than are listed"
                 many = min(step, length - start)
@@ -194,7 +193,7 @@ class UfsFS:
         if not any(name == "." and child.inum == node.inum for name, child in found):
             said.append(NO_DOT)
         if shared:
-            said.append(f"{shared} of its blocks are other folders' too, and were not read again")
+            said.append(f"{shared} of its blocks are other folders' too, and what they read of them is not read again")
         if size > end:
             said.append(f"only its first {MAX_FOLDER >> 20} MiB are read")
         return found, gone, "; ".join(said) or None

@@ -500,24 +500,18 @@ def _flash_after_damage(fh, seen: Soft):
     if found is None or _holds_other(seen, "JFFS2"):
         return None, None
     order, at = found
-    if order is None:
-        fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), (
-            f"JFFS2 nodes from byte {at} on overlap, as no flash's do, and the search for whole ones was ended there")]))
-        return None, None
     try:
         fs = JFFS2(fh, order)
         # by the whole of the image, not by where the first is: nodes put before the others must not hide them
-        counts = {each: sound_nodes(fs.image, each) for each in "<>"}
+        counts = {each: sound_nodes(fs.image, each)[1] for each in "<>"}
         other = ">" if order == "<" else "<"
-        if counts[other][1] > counts[order][1]:
+        if counts[other] > counts[order]:
             order, other, fs = other, order, JFFS2(fh, other)
     except (Jffs2Error, ValueError, struct.error):
         return None, None
-    most = "" if all(whole for _, _, whole in counts.values()) else "at least "
     said = (f"no JFFS2 node at the start of the volume, where one is: the first whole entry or inode is at byte {at}. "
             "What is before it is damaged, or something else's. No other file system is recognised here"
-            + (f". {most}{counts[other][1]} whole ones of the other byte order are there too, and are not read"
-               if counts[other][1] or most else ""))
+            + (f". {counts[other]} whole ones of the other byte order are there too, and are not read" if counts[other] else ""))
     fh.cdexp_guessed = True
     fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), said]))
     fs.problems.append(said)
