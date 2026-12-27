@@ -102,6 +102,8 @@ class UfsFS:
         self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}
         self._blocks, self._paths = bounded.Blocks(), bounded.Paths()
+        self._longest: dict[int, int] = {}      # folder blocks: how much of each was read
+        self._extensions = 1000                 # times one is read again because more of it is asked for
         try:
             fh.seek(0)
             self.fs = FFS(fh)
@@ -166,12 +168,16 @@ class UfsFS:
             if not place:                                   # a hole, which no folder has
                 bad += -(-length // DIRBLK)
                 continue
-            # a block that a shorter folder read in part is not the same: its rest was not read
-            if not self._blocks.take(place if length == whole else f"{place} (its first {length} bytes)", path):
+            longer = length > self._longest.get(place, 0)
+            if not self._blocks.take(place, path):
                 if self._blocks.spent:
                     raise UfsError("it is made of blocks named over a million times: not gone through")
-                shared += 1
-                continue
+                if not longer or not self._extensions:
+                    shared += 1
+                    continue
+                self._extensions -= 1           # a shorter folder read it in part: the rest was not read
+            if longer:
+                self._longest[place] = length
             for start in range(0, length, step):
                 if len(found) + len(gone) > room + 2:                   # its own "." and ".." are not listed
                     return found, gone, "more names than are listed"

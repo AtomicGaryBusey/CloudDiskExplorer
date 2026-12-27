@@ -150,6 +150,7 @@ def _fs_over(root):
     fs = UfsFS.__new__(UfsFS)
     fs.problems, fs.unreadable = bounded.Notes(), {}
     fs._blocks, fs._paths = bounded.Blocks(), bounded.Paths()
+    fs._longest, fs._extensions = {}, 1000
     fs._root_inode = root
     fs.root_entry = Entry("/", "", "dir", 0, root.inum)
     fs._by_ref = {root.inum: fs.root_entry}

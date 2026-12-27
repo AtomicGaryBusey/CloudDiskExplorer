@@ -98,6 +98,7 @@ def crc(data: bytes) -> int:
     return zlib.crc32(data, 0xFFFFFFFF) ^ 0xFFFFFFFF
 
 
+SOUND_BYTES = 64 << 20                # bytes put through a CRC in looking for sound nodes, besides four times the image
 FIND_IN = 1 << 20                   # how far past a volume's erased (0xFF) start a first node is looked for
 # NAND page sizes and their out-of-band areas, as a dump with them (nanddump --oob, a chip-off read) interleaves them
 NAND_LAYOUTS = ((2048, 64), (4096, 128), (4096, 224), (512, 16), (8192, 448), (8192, 640), (16384, 1280))
@@ -154,43 +155,53 @@ def byte_order(fh) -> str | None:
     return found
 
 
-def after_damage(fh) -> tuple[str, int, int] | None:
-    """(byte order, where the first sound directory entry or inode is, how many there are of the other order) in the
-    first FIND_IN bytes of a volume that does not start with a node, as where its start was overwritten, or on from there
-    while most of what is read is erased. Only for a volume that nothing else is recognised on, and no larger than what
-    is read of one: a file can hold a flash image. The order is the one that most of them have: a node of the other
-    placed before them must not hide them (the commit security review of ca52dc29)."""
+def after_damage(fh) -> tuple[str | None, int] | None:
+    """(byte order, where) of the first sound directory entry or inode in the first FIND_IN bytes of a volume that does
+    not start with a node, as where its start was overwritten, or on from there while most of what is read is erased.
+    The order is None where the search was ended by nodes made to be costly. Only for a volume that nothing else is
+    recognised on, and no larger than what is read of one: a file can hold a flash image."""
     fh.seek(0, io.SEEK_END)
     if fh.tell() > MAX_IMAGE:
         return None
     for start in range(0, MAX_IMAGE, FIND_IN):
         fh.seek(start)
         window = fh.read(FIND_IN + 4096 + INODE_HEAD)       # a node that starts in it can go on into the next
-        little, big = _sound_in(window, "<"), _sound_in(window, ">")
-        if little or big:
-            order, sound, other = ("<", little, big) if len(little) >= len(big) else (">", big, little)
-            return order, start + sound[0], len(other)
+        found = {order: sound_nodes(window, order) for order in "<>"}
+        order = max(found, key=lambda order: found[order][1])
+        if found[order][1]:
+            return order, start + found[order][0]
+        if not all(whole for _, _, whole in found.values()):
+            return None, start
         if len(window) < FIND_IN or window.count(b"\xff") < len(window) // 2:
             return None
     return None
 
 
-def _sound_in(window: bytes, order: str, most: int = 1000) -> list[int]:
-    """Where the directory entries and inodes are, up to `most`, whose every CRC holds. No more is put through a CRC than
-    four times the window, however the nodes of a crafted one overlap."""
-    magic, found, budget = struct.pack(order + "H", MAGIC), [], 4 * len(window)
-    at = window.find(magic)
-    while 0 <= at <= len(window) - 12 and len(found) < most and budget > 0:
+def sound_nodes(image, order: str) -> tuple[int, int, bool]:
+    """(where the first is, how many, whether all was looked at) of the directory entries and inodes of a byte order whose
+    every CRC holds. A crafted image's nodes can overlap: what is put through a CRC is bounded, and only that counts, not
+    what a header says its node's size is."""
+    magic, first, count, budget = struct.pack(order + "H", MAGIC), 0, 0, 4 * len(image) + SOUND_BYTES
+    at = image.find(magic)
+    while 0 <= at <= len(image) - INODE_HEAD:
         step = 1
-        if at % 4 == 0 and _order_at(window[at:at + 12]) == order:
-            kind, total = struct.unpack_from(order + "HI", window, at + 2)
+        if at % 4 == 0 and _order_at(bytes(image[at:at + 12])) == order:
+            kind, total = struct.unpack_from(order + "HI", image, at + 2)
             kind |= ACCURATE
-            budget -= min(total, len(window))
-            if kind in (DIRENT, INODE) and at + total <= len(window) and _whole(window, at, order, kind, total) is not None:
-                found.append(at)
-                step = max(4, (total + 3) & ~3)
-        at = window.find(magic, at + step)
-    return found
+            if kind in (DIRENT, INODE) and at + total <= len(image):
+                head, stored = (32, 32) if kind == DIRENT else (60, 64)
+                budget -= INODE_HEAD
+                if crc(_as_made(image, at, head, order)) == struct.unpack_from(order + "I", image, at + stored)[0]:
+                    budget -= min(total, struct.unpack_from(order + "I", image, at + 48)[0]) if kind == INODE else 256
+                    if budget < 0:
+                        return first, count, False
+                    if _whole(image, at, order, kind, total) is not None:
+                        first, count = first if count else at, count + 1
+                        step = max(4, (total + 3) & ~3)
+        if budget < 0:
+            return first, count, False
+        at = image.find(magic, at + step)
+    return first, count, True
 
 
 def _order_in(window: bytes) -> str | None:

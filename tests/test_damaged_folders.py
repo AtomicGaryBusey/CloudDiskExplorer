@@ -112,8 +112,14 @@ def test_ufs_listing_limits(monkeypatch):
     fs._blocks.again = 0
     found, gone, said = fs._listing(folder, "/y")               # its block, read before
     assert (found, gone) == ([], []) and "1 of its blocks are other folders' too" in said
-    folder.__dict__["size"] = 512                               # read in part it is another
-    assert len(fs._listing(folder, "/z")[0]) == 3
+    def listed(size: int) -> int:
+        folder.__dict__["size"] = size
+        found, gone, _ = fs._listing(folder, "/z")
+        return len(found) + len(gone)
+
+    fs._longest.clear()
+    fs._extensions = 2
+    assert [listed(512), listed(512), listed(1024), listed(1024), listed(2048)] == [3, 0, 4, 0, 0]    # more of it, twice
     monkeypatch.undo()
     fs = UfsFS(io.BytesIO(_with_folder(names, 1 << 60)))
     monkeypatch.setattr(ufs, "MAX_FOLDER", 1 << 20)
@@ -248,17 +254,35 @@ def test_a_node_of_the_other_byte_order_does_not_hide_a_flash_image():
     """The commit security review of ca52dc29: the first sound header, of either order, gave the order of all."""
     little = lzma.decompress((FIXTURES / "jffs2.img.xz").read_bytes())
     big = lzma.decompress((FIXTURES / "jffs2-be.img.xz").read_bytes())
-    at = jffs2._sound_in(big, ">")[0]
+    at = jffs2.sound_nodes(big, ">")[0]
     one = big[at:at + struct.unpack_from(">I", big, at + 4)[0]]
     data = bytes(64) + one.ljust(4096, b"\xff") + little
     fh = io.BytesIO(data)
-    order, where, others = jffs2.after_damage(fh)
-    assert (order, others) == ("<", 1) and where >= 4096
+    order, where = jffs2.after_damage(fh)
+    assert order == "<" and where >= 4096
     kind, fs = disk.detect_filesystem(fh)
     assert kind == "jffs2" and _paths(fs) >= _paths(disk.detect_filesystem(io.BytesIO(little))[1])
     assert any("1 whole ones of the other byte order" in p for p in fs.problems)
+    far = bytes(64) + one.ljust(jffs2.FIND_IN * 2 - 64, b"\xff") + little       # alone in the first piece read
+    assert jffs2.after_damage(io.BytesIO(far))[0] == ">"
+    kind, fs = disk.detect_filesystem(io.BytesIO(far))
+    assert fs.order == "<" and any("1 whole ones of the other byte order" in p for p in fs.problems)
     header = little[:12]                                        # a header alone is no flash image
     assert jffs2.after_damage(io.BytesIO(bytes(64) + header + bytes(4096))) is None
+
+
+def test_costly_nodes_do_not_end_the_search_for_whole_ones(monkeypatch):
+    """The review of 4f489172: a header that only said its node was large used up what may be put through a CRC."""
+    little = lzma.decompress((FIXTURES / "jffs2.img.xz").read_bytes())
+    head = struct.pack("<HHI", jffs2.MAGIC, jffs2.INODE, 200_000)
+    large = (head + struct.pack("<I", jffs2.crc(head))).ljust(64, b"\0") * 5000
+    monkeypatch.setattr(jffs2, "SOUND_BYTES", 0)
+    assert jffs2.after_damage(io.BytesIO(bytes(64) + large.ljust(400_000, b"\0") + little))[0] == "<"
+    body = head + struct.pack("<I", jffs2.crc(head)) + bytes(36) + struct.pack("<I", 190_000) + bytes(8)
+    body = (body + bytes(4) + struct.pack("<I", jffs2.crc(body))).ljust(80, b"\0")      # sound but for its data
+    crafted = bytes(64) + body * 4000 + bytes(200_000)
+    assert jffs2.after_damage(io.BytesIO(crafted)) == (None, 0)
+    assert disk.detect_filesystem(io.BytesIO(crafted))[0] is None
 
 
 def test_a_volume_told_by_what_follows_its_damaged_start_is_less_sure(tmp_path):
