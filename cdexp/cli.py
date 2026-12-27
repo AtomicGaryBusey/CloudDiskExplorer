@@ -245,7 +245,7 @@ def resolve_source(name: str) -> str:
         # "@/path" entries point at a file holding the URL, so a renewed SAS is picked up automatically.
         return private.read_text(value[1:]).strip() if value.startswith("@") else value
     if name.startswith(("http://", "https://", "ebs://", "gcp://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:", "chain:", "inner:", "parts:",
-                        "parents:", "raw:")) \
+                        "parents:", "raw:", "snapshot:")) \
             or winpath.exists(name):
         return name
     raise SystemExit(f"unknown disk {name!r}; add it with `cdexp add {name} URL` or pass a URL/path")
@@ -308,6 +308,32 @@ def open_any(source: str, keys: dict | None = None):
     return disk
 
 
+def _open_snapshot(source: str, keys: dict | None):
+    """snapshot:ID#IMAGE: the image opened as it is anywhere else (its password, its backing files), then turned to
+    the snapshot's own tables."""
+    from . import qcow
+
+    which, _, child = source[len("snapshot:"):].partition("#")
+    if not which or not child:
+        raise SystemExit("snapshot:ID#IMAGE: the ID or name of an internal snapshot (`cdexp info IMAGE` lists them), "
+                         "then the qcow2 image")
+    child = resolve_source(child)
+    if child.startswith("snapshot:"):
+        raise SystemExit("snapshot:ID#IMAGE: the image is already named as one of its snapshots")
+    disk = _open_any(child, keys)
+    try:
+        if not isinstance(disk, qcow.QcowDisk):
+            raise SystemExit("snapshot:ID#IMAGE: not a qcow2 image, whose internal snapshots these are")
+        disk.at_snapshot(which)
+    except (qcow.QcowError, SystemExit) as exc:
+        disk.close()
+        raise SystemExit(f"qcow2: {exc}" if isinstance(exc, qcow.QcowError) else str(exc)) from None
+    except BaseException:
+        disk.close()
+        raise
+    return disk
+
+
 def _container_or_volume(disk, source: str, keys: dict | None, found: tuple):
     """`disk` starts with a disk image's first bytes and with a volume of its own (start.head_over_volume): the disk
     inside when it opens and holds something cdexp knows, else `disk` as it is, its first bytes being left from an
@@ -361,6 +387,8 @@ def _open_any(source: str, keys: dict | None = None, settled: bool = False):
         if not os.path.isfile(path):
             raise SystemExit("raw:PATH: a local image file (or a saved name for one), read as it is")
         return open_source(path, cache_dir=CACHE)
+    if source.startswith("snapshot:"):  # snapshot:ID#IMAGE: a qcow2 image as it was at one of its internal snapshots
+        return _open_snapshot(source, keys)
     password = _image_password(keys)
     private_key = _image_private_key(keys)
     search: list[str] = []
@@ -371,7 +399,7 @@ def _open_any(source: str, keys: dict | None = None, settled: bool = False):
             raise SystemExit("parents:DIR[+DIR...]#CHILD: the folders (paths or URLs) to look for a differencing "
                              "disk's parents in, then the disk")
         source = resolve_source(child)
-        if source.startswith(("parents:", "chain:", "inner:", "parts:", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:")):
+        if source.startswith(("snapshot:", "parents:", "chain:", "inner:", "parts:", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:")):
             raise SystemExit("parents:DIR#CHILD: the child is a VHD, VHDX or VHD Set file or URL (or a saved name "
                              "for one)")
     from .archive.start import head_over_volume
@@ -947,6 +975,18 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
             notes += ["read here"] if guid == disk.snapshot else [f"open as SOURCE#{guid}"]
             lines.append(("snapshot", f"{guid}, " + ", ".join(notes)))
         return lines
+    if hasattr(disk, "at_snapshot"):       # a qcow2's internal snapshots
+        from . import qcow
+
+        lines = []
+        for shot, selector in list(zip(disk.snapshots, disk.selectors()))[:MAX_SNAPSHOTS_SHOWN]:
+            lines.append(("snapshot", _printable(
+                f"{qcow.clipped(shot.id)}, {qcow.clipped(shot.name)!r}, {_time(shot.taken)}, "
+                + (f"with {shot.memory} bytes of the machine's memory and state, " if shot.memory else "")
+                + ("read here" if shot is disk.snapshot else f"open as snapshot:{selector}#SOURCE"))))
+        if len(disk.snapshots) > len(lines):
+            lines.append(("snapshot", f"and {len(disk.snapshots) - len(lines)} more"))
+        return lines
     tables = getattr(disk, "tables", None)
     if tables is not None and hasattr(disk, "master_stored"):      # a DMG: what check-image compares
         kept = sum(table.stored[0] != 0 for table in tables)
@@ -1028,6 +1068,7 @@ def evidence_lines(disk) -> list[tuple[str, str]]:
     return [(k, _printable(v)) for k, v in lines]
 
 
+MAX_SNAPSHOTS_SHOWN = 100     # a qcow2's internal snapshots listed by `info`
 MAX_ERROR_RANGES = 20     # an E01's unread ranges listed by `info`
 
 
@@ -1087,6 +1128,11 @@ def _local_identity(source: str) -> str:
         return f"inner:{_local_identity(outer)}#{selector}"
     if source.startswith("raw:"):       # not the identity of the disk inside the same file
         return f"raw:{_local_identity(source[len('raw:'):])}"
+    if source.startswith("snapshot:"):  # nor that of the image's current state
+        which, _, child = source[len("snapshot:"):].partition("#")
+        with contextlib.suppress(SystemExit):
+            child = resolve_source(child)
+        return f"snapshot:{which}#{_local_identity(child)}"
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
         return f"parents:{folders}#{_local_identity(child)}"
@@ -2436,6 +2482,10 @@ def cmd_add(args):
         url = f"@{path}"
     elif url.startswith("raw:") and Path(url[len("raw:"):]).expanduser().is_file():
         url = f"raw:{Path(url[len('raw:'):]).expanduser().resolve()}"
+    elif url.startswith("snapshot:"):
+        which, _, child = url.partition("#")
+        if Path(child).expanduser().is_file():
+            url = f"{which}#{Path(child).expanduser().resolve()}"
     elif not url.startswith(("http://", "https://", "md:", "zpool:", "ldm:", "vg:", "spaces:", "ebs://", "gcp://", "optical:", "chain:", "inner:", "parts:",
                              "parents:", "raw:")):
         url = str(Path(url).expanduser().resolve())
@@ -2460,6 +2510,9 @@ def _describe(value: str, hide_paths: bool = False) -> str:
 
         outer, selector = split_outer(value)
         return f"inner:{again(outer)}#{selector}"
+    if value.startswith("snapshot:"):
+        which, sep, child = value.partition("#")
+        return which + (f"#{again(child)}" if sep else "")
     if value.startswith("parents:"):   # folders, then the child: each URL redacted
         folders, sep, child = value[len("parents:"):].partition("#")
         return "parents:" + "+".join(again(f) for f in folders.split("+")) + (f"#{again(child)}" if sep else "")
@@ -6106,7 +6159,7 @@ def _unlock_image(args, source: str) -> None:
     from .applecrypt import IMAGE_LABEL, AppleCipher, AppleCryptError, ImageLocked
 
     locked_qcow = locked_aff4 = locked_ad1 = False
-    if not source.startswith(("inner:", "chain:", "parts:", "parents:", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:")) and not (
+    if not source.startswith(("snapshot:", "inner:", "chain:", "parts:", "parents:", "md:", "zpool:", "ldm:", "vg:", "spaces:", "optical:")) and not (
             "://" not in source and os.path.isdir(source)):     # a sparse bundle or other folder: not a qcow2
         try:
             raw = open_source(source, cache_dir=CACHE)
@@ -8084,7 +8137,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     def disk_command(name, func, help, volume=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); snapshot:ID#IMAGE (a qcow2 image at one of its internal snapshots); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -8347,7 +8400,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = sub.add_parser("unlock", help="verify and save a key for a BitLocker or LUKS volume, an archive's password, "
                                       "or an encrypted Apple disk image's password (-v image)")
-    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); snapshot:ID#IMAGE (a qcow2 image at one of its internal snapshots); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", required=True,
                    help="volume label from `info`; `image` for an encrypted DMG, sparse image or sparse bundle")
     p.add_argument("--bek", help="BitLocker external key file (.BEK)")
@@ -8372,7 +8425,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_unlock)
 
     p = sub.add_parser("collect", help="collect a built-in artifact set (Windows/Linux triage, Azure agent)")
-    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+    p.add_argument("disk", nargs="?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); snapshot:ID#IMAGE (a qcow2 image at one of its internal snapshots); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
     p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
     p.add_argument("-o", "--output", help="output directory")
     p.add_argument("-t", "--target", action="append", help="target name (repeatable; default by filesystem)")

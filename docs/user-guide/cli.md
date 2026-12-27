@@ -224,6 +224,8 @@ Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this or
     needed: a set is found from its first part (see [Split sets](#split-sets)).
 12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
     to look at the container itself, or at a disk that only looks like one.
+13. `snapshot:ID#IMAGE`: a qcow2 image as it was at one of its internal snapshots. See
+    [Internal snapshots of a qcow2 image](#internal-snapshots-of-a-qcow2-image).
 
 #### A disk that starts as two things
 
@@ -323,6 +325,22 @@ the saved entry is used.
 > Passing a SAS URL directly on the command line puts the SAS token in your shell history and in
 > the process list, where other local users can see it. Prefer `cdexp add NAME @FILE`,
 > `cdexp add NAME -` (reads stdin), `cdexp azure open`, or `CDEXP_URL` with `-`.
+
+#### Internal snapshots of a qcow2 image
+
+A qcow2 image can hold earlier states of its disk (`virsh snapshot-create`, `qemu-img snapshot -c`). cdexp reads the
+current state unless told otherwise. `info` lists the snapshots, one line each: the ID, the name, when it was taken (by
+the host's clock), how much of the machine's memory was kept with it, and how to open it:
+
+    cdexp info web01.qcow2
+    cdexp add web01-before "snapshot:1#web01.qcow2"
+    cdexp diff web01-before web01.qcow2
+
+`IMAGE` is any `DISK` argument that leads to a qcow2 image: a path, a URL, a saved name, `inner:SOURCE#PATH`, or
+`parents:DIR#IMAGE` when its backing file is elsewhere. In place of the ID a name will do when only one snapshot has it,
+and `@N` is the Nth in the list. The snapshot has an index of its own. Its disk has the size that it had then.
+The machine's memory is not read. Checked against qemu-img: a copy of each image taken back to each snapshot
+(`tests/fixtures/make-qcow-snapshots.sh`).
 
 ### Volume labels
 

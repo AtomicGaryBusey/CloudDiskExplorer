@@ -283,7 +283,7 @@ def _short_url(url: str) -> str:
 
 
 _SOURCE_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s+#]+")
-_PREFIXES = ("inner:", "parents:", *_JOINED)
+_PREFIXES = ("inner:", "parents:", "snapshot:", *_JOINED)
 
 
 def source_text(value: str) -> str:

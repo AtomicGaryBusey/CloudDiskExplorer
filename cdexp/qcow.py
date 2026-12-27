@@ -6,8 +6,8 @@ virtual size and the L1 table; each L1 entry points to an L2 table, whose entrie
 (bits 9-55), the "reads as zeros" flag (bit 0, version 3), or for a compressed cluster (bit 62) an offset and a
 sector count packed together, its bytes raw deflate (zlib) or zstd (compression type 1, version 3). A cluster with
 no offset and no zero flag is unallocated: it reads from the backing file the header names (another qcow2, or a raw
-file when its format extension says raw), or as zeros when there is none. Internal snapshots are listed; the
-current state is what is read.
+file when its format extension says raw), or as zeros when there is none. The current state is what is read, or one of
+the internal snapshots (snapshot:ID#IMAGE; `at_snapshot`): each keeps an L1 table of its own.
 
 The backing file is found as a differencing VHD's parent is (beside the image, or in a folder given with parents:),
 a raw one by its file name only, never a path the image names, and must be there: an image whose backing file is missing is refused, never read as zeros. Zstandard-compressed
@@ -30,7 +30,8 @@ import io
 import struct
 import threading
 import zlib
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from dataclasses import dataclass
 
 from . import neverread
 from .unread import answered
@@ -54,6 +55,10 @@ class QcowError(Exception):
     pass
 
 
+def clipped(text: str) -> str:
+    return text if len(text) <= 60 else text[:60] + "..."
+
+
 class QcowLocked(QcowError, SystemExit):
     """A LUKS-encrypted image with no password, or a wrong one: a SystemExit too, so the command line says why as
     open_any says any refusal, and a caller that asks for the password (the GUI) can tell it apart."""
@@ -67,6 +72,19 @@ class QcowLocked(QcowError, SystemExit):
 
 class QcowReadError(QcowError, OSError):
     pass
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """One entry of the snapshot table: the disk as it was, by its own L1 table."""
+
+    id: str
+    name: str
+    taken: int                  # ns since 1970, by the host's clock
+    l1_at: int
+    l1_size: int
+    size: int | None            # of the disk then (None: the entry does not say)
+    memory: int                 # bytes of the virtual machine's memory and device state kept with it
 
 
 @answered()
@@ -158,13 +176,12 @@ class QcowDisk(io.RawIOBase):
         if self.encrypted and self.crypto is None:      # never ciphertext read as the disk
             raise QcowError("an encrypted qcow2 image (LUKS) with no encryption header extension: not read")
         # L1 table
-        entries = -(-size // (self.cluster * self.l2_entries)) if size else 0
-        if l1_size < entries or l1_size > MAX_L1 or l1_at + 8 * l1_size > self.file_size:
-            raise QcowError(f"an L1 table of {l1_size} entries at {l1_at}: not one for a disk of {size} bytes")
-        self.l1 = struct.unpack(f">{l1_size}Q", self._read(l1_at, 8 * l1_size)) if l1_size else ()
+        self.l1 = self._l1(l1_at, l1_size, size)
         self._tables: OrderedDict[int, tuple] = OrderedDict()
         self._clusters: OrderedDict[int, bytes] = OrderedDict()
-        self.snapshots = self._snapshot_names(snapshots, snapshots_at)
+        self.snapshots = self._snapshot_table(snapshots, snapshots_at)
+        self.snapshots_said = snapshots         # by the header
+        self.snapshot: Snapshot | None = None   # the one read (at_snapshot); None: the current state
         # the backing file
         self.backing = None
         self.parent = None
@@ -277,21 +294,59 @@ class QcowDisk(io.RawIOBase):
             out += decryptor.update(raw[i:i + 512]) + decryptor.finalize()
         return bytes(out[at - first:at - first + n])
 
-    def _snapshot_names(self, count: int, at: int) -> list[str]:
-        names = []
+    def _l1(self, at: int, count: int, size: int) -> tuple:
+        """An L1 table: the image's own, or a snapshot's."""
+        entries = -(-size // (self.cluster * self.l2_entries)) if size else 0
+        if count < entries or count > MAX_L1 or at + 8 * count > self.file_size:
+            raise QcowError(f"an L1 table of {count} entries at {at}: not one for a disk of {size} bytes")
+        return struct.unpack(f">{count}Q", self._read(at, 8 * count)) if count else ()
+
+    def _snapshot_table(self, count: int, at: int) -> list[Snapshot]:
+        found = []
         for _ in range(min(count, MAX_SNAPSHOTS)):
             if at + 40 > self.file_size:
                 break
-            _l1, _l1_size, id_size, name_size, seconds, _ns, _clock, _state, extra = struct.unpack(
+            l1_at, l1_size, id_size, name_size, seconds, ns, _clock, memory, extra = struct.unpack(
                 ">QIHHIIQII", self._read(at, 40))
             start = at + 40 + extra
             if start + id_size + name_size > self.file_size:
                 break
-            name = self._read(start + id_size, name_size).decode("utf-8", "replace")
-            names.append(name)
+            size = None
+            if extra >= 16:             # always in version 3: the memory's size in 64 bits, and the disk's
+                memory, size = struct.unpack(">QQ", self._read(at + 40, 16))
+            text = self._read(start, id_size + name_size)
+            found.append(Snapshot(text[:id_size].decode("utf-8", "replace"), text[id_size:].decode("utf-8", "replace"),
+                                  seconds * 10**9 + ns, l1_at, l1_size, size, memory))
             at = start + id_size + name_size
             at = -(-at // 8) * 8
-        return names
+        return found
+
+    def selectors(self) -> list[str]:
+        """What names each snapshot in snapshot:ID#IMAGE: its ID, or where that is no use (none, given twice, or with
+        a character that would end it or not print) @ and its place in the table, from 1."""
+        ids = Counter(shot.id for shot in self.snapshots)
+        return [shot.id if shot.id and ids[shot.id] == 1 and shot.id.isprintable() and not set(shot.id) & set("#+@ ")
+                else f"@{n}" for n, shot in enumerate(self.snapshots, 1)]
+
+    def at_snapshot(self, which: str) -> None:
+        """Read the disk as it was at a snapshot: by its selector, else by its name when only one has it."""
+        named = self.selectors()
+        at = [i for i, selector in enumerate(named) if selector == which] or \
+            [i for i, shot in enumerate(self.snapshots) if which in (f"@{i + 1}", shot.name)]
+        if len(at) != 1:
+            some = ", ".join(f"{s} ({clipped(shot.name)!r})" for s, shot in list(zip(named, self.snapshots))[:8])
+            raise QcowError(f"{len(at) or 'no'} snapshot{'s' if at else ''} of the image named {clipped(which)!r}: it has "
+                            + (some + (", ..." if len(named) > 8 else "") if some else "none"))
+        shot = self.snapshots[at[0]]
+        size = self.size if shot.size is None else shot.size
+        if size > MAX_SIZE:
+            raise QcowError(f"a virtual size of {size} bytes is past what this reads")
+        self._aligned(shot.l1_at, "the snapshot's L1 table")
+        self.l1, self.size = self._l1(shot.l1_at, shot.l1_size, size), size
+        self.snapshot, self.pos = shot, 0
+        self._clusters.clear()          # kept by their number on the disk, which is another disk now
+        if self.cache_path is not None:         # an index of the current state is not this one's
+            self.cache_path = self.cache_path / f"snapshot-{shot.l1_at:x}-{shot.taken}"
 
     def _open_backing(self, opener, open_raw, search):
         from .blob import scrub
@@ -535,10 +590,16 @@ class QcowDisk(io.RawIOBase):
         if self.aes_key is not None:
             notes.append("encrypted with qcow's old AES (aes-128-cbc-plain64), read with the password given: the "
                          "format cannot check it, so a wrong one reads as noise")
-        if self.snapshots:
-            shown = ", ".join(repr(n[:60]) for n in self.snapshots[:8])
+        if self.snapshot is not None:
+            notes.append(f"read as it was at its internal snapshot {clipped(self.snapshot.name)!r} "
+                         f"(ID {clipped(self.snapshot.id)!r}), not its current state")
+        elif self.snapshots:
+            shown = ", ".join(repr(s.name[:60]) for s in self.snapshots[:8])
             notes.append(f"{len(self.snapshots)} internal snapshot(s) ({shown}{', ...' if len(self.snapshots) > 8 else ''}"
                          f"): the current state is read")
+        if len(self.snapshots) < self.snapshots_said:
+            notes.append(f"its header counts {self.snapshots_said} internal snapshots, of which "
+                         f"{len(self.snapshots)} could be listed")
         if self.dirty:
             notes.append("marked dirty (not closed cleanly)")
         if self.compression:

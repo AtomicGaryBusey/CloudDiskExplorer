@@ -24,8 +24,8 @@ and an order.
 - [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; (done 2026-12-27) a VMDK's second grain directory; a WIM made by 7-Zip is refused.
   (done 2026-12-27) A split set whose last parts are gone says so where a partition goes on past them.
 - [ ] From the same comparison: (done 2026-12-23: said, with the places to try) a disk of 4096-byte sectors with only an MBR; a qcow version 1
-  image over a raw backing file is refused with a misleading message; qcow2 extended L2 entries, external data files and
-  internal snapshots are not read.
+  image over a raw backing file is refused with a misleading message; qcow2 extended L2 entries and external data files
+  are not read (internal snapshots: done 2026-12-27).
 - [ ] An index that waited 60 seconds for a program reading the earlier one is lost. Keeping it (`NAME.new`) and putting it in
   place at the next `cdexp index` was not built: it needs rules for when such a file is still the right one (the source's
   version, cdexp's, the volume, and whether a newer index was made since) (2026-12-24).

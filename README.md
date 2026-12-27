@@ -328,7 +328,7 @@ snapshot whose journal is still to be replayed is refused, as qemu refuses it.
 QEMU images (qcow2, versions 2 and 3): clusters stored, zero, and zlib- or zstd-compressed (zstd with Python 3.14
 or the `zstandard` package), read through backing chains (a
 qcow2 or raw backing file, found as a differencing VHD's parent is; a missing one is refused, never read as zeros);
-internal snapshots are listed and the current state read. Checked against qemu-img on images it and qemu-io made.
+the current state is read, or an internal snapshot (`snapshot:ID#IMAGE`; `info` lists them). Checked against qemu-img on images it and qemu-io made.
 LUKS-encrypted images (qemu's `encrypt.format=luks`, aes-xts-plain64) are read with their password (`cdexp unlock
 DISK -v image`, or the GUI's Image password, as for encrypted Apple images), checked against qemu-img's own
 decryption; so are images in qcow's old AES encryption (qcow2 and version 1), which has no check of the password,
