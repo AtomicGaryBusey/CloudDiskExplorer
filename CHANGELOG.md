@@ -34,6 +34,12 @@
 - **Added:** where the start of a disk is damaged or wiped, a Windows dynamic disk is read by the copies of its private header at its end, also
   with no partition table left, and a ZFS pool by its last two labels. With `ldm:`, the group's database is taken from the first given disk
   whose copy can be read. What was read instead is said, also that it can be left from an earlier use.
+- **Fixed, can affect results:** on UFS, QNX and F2FS volumes, a folder's block that was overwritten had the folder listed as empty, or without
+  the names after the damage, and nothing said so. The folder is now said to be read in part, and on UFS the names after the
+  damage are listed. A UFS or QNX4 file whose inode was overwritten was listed as an empty file, and now has a note. A
+  QNX6 volume whose second superblock is damaged can show an earlier state, and says so; a superblock that fails its
+  checksum gives way to one that does not. UFS also lists both of two files of one name, and names that deleted files left.
+  Volumes of these kinds are indexed again.
 - **Fixed:** one damaged sector of a UDF disc's anchor, of its volume descriptors or of its metadata file's file entry had the whole disc
   refused. It is now read by the copy that the disc keeps of each, and a note says so.
 - **Fixed, can affect results:** `journal` said "this volume has no change journal" for almost any error in looking it up, such as a damaged

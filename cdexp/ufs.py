@@ -22,7 +22,7 @@ from dissect.ffs.ffs import FFS, SBLOCKSEARCH
 from dissect.util.stream import RunlistStream
 
 from .names import escape_component
-from .unread import reason, unanswered
+from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage, reason, unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -32,9 +32,16 @@ if TYPE_CHECKING:
 MAX_ENTRIES = 10_000_000
 MAX_DEPTH = 256
 MAX_LINK = 4096
+DIRBLK = 512                    # no directory entry crosses such a block (DIRBLKSIZ), or on Apple's UFS one of 1,024 bytes
+MAX_FOLDER = 256 << 20          # bytes of one folder read: a crafted size is not
+DELETED_REF = 1 << 40           # deleted names' refs start here: an inode number is 32 bits
 
 _READ_ERRORS = (_DissectFfsError, NotImplementedError, OSError, ValueError, struct.error, EOFError, IndexError,
                 KeyError, zlib.error, lzma.LZMAError)
+
+
+GONE = "deleted: its directory entry names no inode any more, so nothing but the name is known"
+TWICE = "another entry of this folder has the same name"
 
 
 class UfsError(Exception):
@@ -57,6 +64,8 @@ class Entry:
     attributes: int | None = None  # the POSIX mode
     uid: int | None = None
     gid: int | None = None
+    deleted: bool = False
+    note: str | None = None
 
 
 def is_ffs(fh: BinaryIO) -> bool:
@@ -75,6 +84,14 @@ def _time(node, name: str) -> int | None:
     which drops the nanoseconds and can lose a microsecond: 2024-05-06T07:08:09.123456789 came out .123457024."""
     value = getattr(node, f"{name}_ns")
     return (value or None) if name == "btime" else value     # UFS1 has no birth time: 0, as dissect has it
+
+
+def _odd_inode(node) -> str:
+    """What is wrong with the inode that a live name gives, "" for nothing: one of zeros was listed as an empty file."""
+    named, held = getattr(node, "_type", None), (node.mode or 0) & 0o170000
+    if not node.mode:
+        return EMPTY_INODE
+    return "its inode is damaged, or another file's: it is not of the type that its name says" if named and named != held else ""
 
 
 class UfsFS:
@@ -130,6 +147,47 @@ class UfsFS:
             return None
         return inode.link
 
+    def _listing(self, node: INode) -> tuple[list, list[str], str | None]:
+        """([(name, inode)], names of deleted files, what is damaged) of a folder. dissect.ffs ended at the first damaged
+        entry, with a line in its log only, and kept one of two files of one name; here the entries go on in the next
+        block, as none crosses one. The first entry of a block keeps its name when its file is deleted."""
+        size, stream = node.size or 0, node.open()
+        found, gone, bad, at = [], [], 0, 0
+        end = min(size, MAX_FOLDER)
+        while at < end:
+            block = at - at % (2 * DIRBLK)
+            try:
+                stream.seek(block)
+                data = stream.read(min(2 * DIRBLK, end - block))
+            except OSError as exc:
+                if damage(exc) is None:
+                    raise
+                data = b""
+            off = at - block
+            while off < min(2 * DIRBLK, end - block):
+                ino, length, kind, named = struct.unpack_from("<IHBB", data, off) if off + 8 <= len(data) else (0,) * 4
+                last = off + length - 1
+                if ino and kind and not named:              # as before 4.4BSD and on Solaris: the length in 16 bits, no type
+                    kind, named = 0, kind
+                if length % 4 or ino and not named or length < 8 + named or last >= 2 * DIRBLK or (
+                        off // DIRBLK != last // DIRBLK and last != 2 * DIRBLK - 1):
+                    bad += 1
+                    off += DIRBLK - off % DIRBLK
+                    continue
+                name = data[off + 8:off + 8 + named].split(b"\0")[0].decode(errors="surrogateescape")
+                if ino:
+                    found.append((name, self.fs.inode(ino, name, kind << 12, parent=node)))
+                elif name:
+                    gone.append(name)
+                off += length
+            at = block + 2 * DIRBLK
+        said = [f"{bad} of its {DIRBLK}-byte blocks hold what no entry does: names in them are missing"] if bad else []
+        if not any(name == "." and child.inum == node.inum for name, child in found):
+            said.append(NO_DOT)
+        if size > end:
+            said.append(f"only its first {MAX_FOLDER >> 20} MiB are read")
+        return found, gone, "; ".join(said) or None
+
     def entries(self) -> list[Entry]:
         if self._entries is not None:
             return self._entries
@@ -140,16 +198,29 @@ class UfsFS:
         while stack:
             parent_path, node, depth = stack.pop()
             try:
-                listing = node.listdir()
+                listing, gone, broken = self._listing(node)
             except _READ_ERRORS as exc:
                 self.unreadable[parent_path or "/"] = reason(exc)
                 self.problems.append(f"{parent_path or '/'}: not listed ({exc})")
                 continue
-            for name, child in listing.items():
+            if broken:
+                self.unreadable[parent_path or "/"] = IN_PART + broken
+                self.problems.append(f"{parent_path or '/'}: {broken}")
+            for name in gone[:MAX_ENTRIES - len(out)]:
+                text = escape_component(name)
+                entry = Entry(f"{parent_path}/{text}", text, "other", 0, DELETED_REF + len(out), deleted=True, note=GONE)
+                self._by_ref[entry.ref] = entry
+                out.append(entry)
+            names: set[str] = set()
+            for name, child in listing:
                 if name in (".", ".."):
                     continue
                 text = escape_component(name)
                 path = f"{parent_path}/{text}"
+                twice = name in names
+                if twice:
+                    self.problems.append(f"{path}: {TWICE}")
+                names.add(name)
                 try:
                     kind = self._kind(child)
                     ref = child.inum
@@ -157,13 +228,16 @@ class UfsFS:
                                   btime=_time(child, "btime"), mtime=_time(child, "mtime"),
                                   ctime=_time(child, "ctime"), atime=_time(child, "atime"),
                                   link=self._link(child, path) if kind == "symlink" else None,
-                                  attributes=child.mode, uid=self._owner(child)[0], gid=self._owner(child)[1])
+                                  attributes=child.mode, uid=self._owner(child)[0], gid=self._owner(child)[1],
+                                  note="; ".join(filter(None, [TWICE if twice else "", _odd_inode(child)])) or None)
                 except _READ_ERRORS as exc:
                     self.problems.append(f"{path}: not read ({exc})")
                     if unanswered(exc) is not None:         # it may be a folder
                         self.unreadable[path] = reason(exc)
                     out.append(Entry(path, text, "other", 0, -(len(out) + 1)))
                     continue
+                if _odd_inode(child):
+                    self.problems.append(f"{path}: {_odd_inode(child)}")
                 out.append(entry)
                 self._by_ref.setdefault(entry.ref, entry)
                 self._inodes.setdefault(entry.ref, child)

@@ -27,7 +27,7 @@ from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .unread import NoAnswer, answered, unanswered, unexpected
+from .unread import IN_PART, NoAnswer, answered, unanswered, unexpected
 from .winpath import io_path, sqlite_path, sqlite_uri
 
 SCHEMA = """
@@ -101,8 +101,12 @@ UDF_READER = "3"
 JFFS2_READER = "6"
 # QNX volumes indexed by this version of qnxfs.py. 1: deleted files (QNX6's earlier snapshot and inodes marked
 # deleted, QNX4's entries not in use) listed, with their notes. 2: files named "." or "..", and a second entry of a name,
-# are listed (they were left out). 3: a live folder that a deleted one names too is not listed as deleted.
-QNX_READER = "3"
+# are listed (they were left out). 3: a live folder that a deleted one names too is not listed as deleted. 4: a damaged
+# folder is not taken for an empty one.
+QNX_READER = "4"
+# UFS volumes indexed by this version of ufs.py. 1: damaged folders are read past the damage, and said; two files of one
+# name, and names of deleted files, are listed
+UFS_READER = "1"
 # HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
 # when each name was put in its folder; 2: APFS times before 1970.
 APPLE_READER = "2"
@@ -126,8 +130,9 @@ XFS_READER = "1"
 # before 1970, and what followed it. 2: tree blocks checked, and read from their second copy where the first is damaged
 BTRFS_READER = "2"
 # F2FS volumes indexed by this version of f2fs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
-# 1970, link targets that are not UTF-8, the runs of compressed files, and a note on files synced after the last checkpoint
-F2FS_READER = "1"
+# 1970, link targets that are not UTF-8, the runs of compressed files, and a note on files synced after the last checkpoint. 2: a
+# damaged folder is not taken for an empty one
+F2FS_READER = "2"
 # ReiserFS volumes indexed by this version of reiserfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): link
 # targets that are not UTF-8, items outside their leaf's keys, and a note on a journal still to be replayed
 REISERFS_READER = "1"
@@ -153,7 +158,7 @@ MOST_DECODED = 4                     # times that many are looked at: with the s
 MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
-RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", *FOLDER_READ, *UNIX_WALKED)
+RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", "ufs", *FOLDER_READ, *UNIX_WALKED)
 LINK_UNREAD = "its link target could not be read"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000
@@ -344,6 +349,8 @@ class Index:
             return False   # deleted files only counted: built again (JFFS2 volumes only)
         if meta.get("fs_type") == "qnx" and meta.get("qnx_reader") != QNX_READER:
             return False   # deleted files not listed: built again (QNX volumes only)
+        if meta.get("fs_type") == "ufs" and meta.get("ufs_reader") != UFS_READER:
+            return False   # names after damage left out without a word: built again (UFS volumes only)
         if meta.get("fs_type") == "ntfs" and meta.get("ntfs_reader") != NTFS_READER and \
                 (meta.get("corrupt_records", "0") != "0" or meta.get("deleted_records") != "0"):
             return False   # what lies beside a damaged MFT record was left out, or no word of the clusters two deleted
@@ -615,6 +622,7 @@ class Index:
         info["udf_reader"] = UDF_READER
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
+        info["ufs_reader"] = UFS_READER
         info["ntfs_reader"] = NTFS_READER
         info["unix_reader"] = UNIX_READER
         info["replay_reader"] = REPLAY_READER
@@ -653,7 +661,6 @@ def build_of(meta: dict) -> str | None:
     return meta.get("build_id") or (f"time-{meta['built_at']}" if meta.get("built_at") else None)
 
 
-IN_PART = "in part: "               # what the why of a folder that was read, but not whole or not surely right, starts with
 
 
 def gaps_said(count: int, partial: int, when: str = "", index: str = "the index") -> str:

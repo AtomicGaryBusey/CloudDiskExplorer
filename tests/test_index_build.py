@@ -183,7 +183,7 @@ def test_every_reader_version_an_index_is_checked_for_can_be_met(tmp_path):
     from cdexp import index as I
 
     source = Path(I.__file__).read_text(encoding="utf-8")
-    kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "btrfs": "btrfs", "unix": "ext",
+    kinds = {"exfat": "exfat", "fat": "fat", "udf": "udf", "jffs2": "jffs2", "qnx": "qnx", "ufs": "ufs", "btrfs": "btrfs", "unix": "ext",
              "f2fs": "f2fs", "reiserfs": "reiserfs", "erofs": "erofs", "folder": "erofs", "apple": "hfs",
              "optical": "iso9660", "vss": "ntfs", "ntfs": "ntfs", "refs": "refs", "replay": "ext",
              "xfs_replay": "xfs", "xfs": "xfs"}

@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 
 from . import bounded
 from .names import entry_name, escape_component
+from .unread import IN_PART, NO_DOT
 
 MAGIC = 0xF2F52010
 SB_AT = (0x400, 0x1400)
@@ -167,6 +168,7 @@ class F2fsFS:
         self.problems: list[str] = bounded.Notes()
         self._blocks = bounded.Blocks()              # the folders' blocks: many inodes can name one
         self.unreadable: dict[str, str] = {}
+        self._blank: dict[int, int] = {}      # folders: how many of their blocks hold nothing
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self._nodes_read = 0
@@ -603,6 +605,8 @@ class F2fsFS:
                     continue
                 self.fh.seek(block_at)
                 area = self.fh.read(BLOCK)
+                if not any(area):              # Linux frees a block when its last name goes, and then names are left in it
+                    self._blank[nid] = self._blank.get(nid, 0) + 1
                 if len(area) == BLOCK:
                     out.extend(self._dentries(area, DENTRY_SLOTS, 0, 30, 30 + DENTRY_SIZE * DENTRY_SLOTS))
         return out
@@ -627,6 +631,7 @@ class F2fsFS:
 
     def _list(self, out: list[Entry], paths: bounded.Paths, stack: list) -> None:
         walked: dict[int, str] = {}
+        self._blank.clear()
         shared: dict = {}                    # what the names of one inode share: its runs and link, built once
         room, unmapped, encrypted = MAX_RUNS, 0, 0
         while stack:
@@ -645,6 +650,12 @@ class F2fsFS:
                 sealed = self.inode(nid)["encrypted"]       # its entries' names are encrypted
             except F2fsError:
                 sealed = False
+            broken = [] if any(name == b"." and child == nid for name, child, _, _ in found) else [NO_DOT]
+            if nid in self._blank:
+                broken.append(f"{self._blank[nid]} of its blocks hold nothing, which no folder's do: names are missing")
+            if broken:
+                self.unreadable[path] = IN_PART + "; ".join(broken)
+                self.problems.append(f"{path}: {'; '.join(broken)}")
             named: set[str] = set()
             for name, child, _kind, hash_ in found:
                 if name == b"." and child == nid or name == b".." and child == above:

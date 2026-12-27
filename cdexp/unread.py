@@ -74,6 +74,10 @@ def unread_because(exc: BaseException, otherwise: str | None = None) -> str:
     return f"not read: {failed_because(exc)}" if otherwise is None else otherwise
 
 
+IN_PART = "in part: "       # what the why of a folder that was read, but not whole or not surely right, starts with
+NO_DOT = 'it holds no "." entry of its own, which every folder has: names in it can be missing or wrong'
+EMPTY_INODE = "its inode holds nothing, as where it was overwritten: its size, times and contents are not known"
+
 # What Python raises where a program did not expect what it met: a reader that was given damage, or a fault of the program
 _UNEXPECTED = (TypeError, AttributeError, NameError, AssertionError, LookupError, ArithmeticError, RecursionError)
 

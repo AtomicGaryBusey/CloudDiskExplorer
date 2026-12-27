@@ -58,6 +58,7 @@ from dissect.util.stream import RunlistStream
 
 from . import bounded
 from .names import entry_name, escape_component
+from .unread import EMPTY_INODE, IN_PART, NO_DOT
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -206,6 +207,9 @@ def _superblock_ok(fh, offset: int, endian: str) -> bool:
     return magic == c_qnx6.QNX6_SUPER_MAGIC and crc32_be(raw[8:512]) == stored
 
 
+EARLIER = "which can be of an earlier state of the volume, without the files written last"
+
+
 def _open_qnx6(fh) -> QNX6:
     """dissect.qnxfs's QNX6, set up as its __init__ does but with the inode table and long-name file read through
     _qnx6_runs (its own walk of them is unbounded on a crafted superblock). The other superblock, when its checksum
@@ -220,8 +224,15 @@ def _open_qnx6(fh) -> QNX6:
     fh.seek(sb2_offset)
     fs.sb2 = fs._c_qnx.qnx6_super_block(fh)
     fs.older = None
+    endian = fs._c_qnx.endian
+    sound = _superblock_ok(fh, sb_offset, endian), _superblock_ok(fh, sb2_offset, endian)
+    fs.damage = ""
     if fs.sb2.sb_magic == c_qnx6.QNX6_SUPER_MAGIC and fs.sb2.sb_blocksize == bs:
-        newer_first = fs.sb1.sb_serial >= fs.sb2.sb_serial
+        newer_first = sound[0] if sound[0] != sound[1] else fs.sb1.sb_serial >= fs.sb2.sb_serial
+        if sound[0] != sound[1]:
+            fs.damage = f"its {'second' if sound[0] else 'first'} superblock fails its checksum: the other one is read, {EARLIER}"
+        elif not sound[0]:
+            fs.damage = "both its superblocks fail their checksums: what is listed can be wrong"
         fs.sb = fs.sb1 if newer_first else fs.sb2
         other, other_at = (fs.sb2, sb2_offset) if newer_first else (fs.sb1, sb_offset)
         if (other.sb_serial < fs.sb.sb_serial and other.sb_num_blocks == fs.sb.sb_num_blocks
@@ -229,6 +240,8 @@ def _open_qnx6(fh) -> QNX6:
             fs.older = other
     else:
         fs.sb, fs.sb2 = fs.sb1, None        # the second copy is not there: the first is read (said in describe)
+        fs.damage = f"its second superblock was not found: the first is read, {EARLIER}" + (
+            "" if sound[0] else ", and it fails its checksum")
     fs.block_size = bs
     size = _volume_size(fh)
     fs._volume_blocks = size // bs if size else None    # pointers past the volume are refused (_qnx6_runs)
@@ -373,6 +386,8 @@ class QnxFS:
             else:
                 self.version = 6
                 self.fs = _open_qnx6(fh)
+                if self.fs.damage:
+                    self.problems.append(self.fs.damage)
             self.run_unit = self.fs.block_size      # files.open_entry: runs in blocks from the volume's start
             root = self.fs.root
             self.root_entry = Entry("/", "", "dir", 0, root.inum, btime=_ns(root.ftime), mtime=_ns(root.mtime),
@@ -575,6 +590,9 @@ class QnxFS:
                 listing = [(n, c, False) for n, c in listing]
                 for name, cut in self._slots.pop(node.inum, []):
                     self._left += [(parent_path, name, cut)][:MAX_ENTRIES - len(self._left)]
+            if not gone and not any(n == "." and self._own(n, c, node, above) for n, c, _ in listing):
+                self.unreadable[parent_path or "/"] = IN_PART + NO_DOT      # a block of zeros, as damage leaves, too
+                self.problems.append(f"{parent_path or '/'}: {NO_DOT}")
             seen_names: set[str] = set()
             for name, child, slot_deleted in listing:
                 if self._own(name, child, node, above):
@@ -592,6 +610,9 @@ class QnxFS:
                 try:
                     kind = self._kind(child)
                     ref = child.inum
+                    if not child.mode and not deleted:
+                        odd = "; ".join(filter(None, [odd, EMPTY_INODE]))
+                        self.problems.append(f"{path}: {EMPTY_INODE}")
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_ns(child.ftime), mtime=_ns(child.mtime), ctime=_ns(child.ctime),
                                   atime=_ns(child.atime), link=self._link(child, path) if kind == "symlink" else None,

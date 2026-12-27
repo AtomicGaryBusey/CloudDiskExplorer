@@ -154,6 +154,7 @@ def _fs_over(root):
     fs._by_ref = {root.inum: fs.root_entry}
     fs._inodes = {root.inum: root}
     fs._entries = None
+    fs._listing = lambda node: (list(node.listdir().items()), [], None)
     return fs
 
 
