@@ -133,8 +133,8 @@ XFS_READER = "1"
 BTRFS_READER = "2"
 # F2FS volumes indexed by this version of f2fs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
 # 1970, link targets that are not UTF-8, the runs of compressed files, and a note on files synced after the last checkpoint. 2: a
-# damaged folder is not taken for an empty one
-F2FS_READER = "2"
+# damaged folder is not taken for an empty one. 3: names of another folder's block are said to be so
+F2FS_READER = "3"
 # ReiserFS volumes indexed by this version of reiserfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): link
 # targets that are not UTF-8, items outside their leaf's keys, and a note on a journal still to be replayed
 REISERFS_READER = "1"

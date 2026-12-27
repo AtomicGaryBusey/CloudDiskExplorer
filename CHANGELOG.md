@@ -53,6 +53,8 @@
   is said, as for FAT32, exFAT and NTFS. F2FS is read by its second superblock where the first has numbers that cannot be right.
 - **Added:** the same where an HFS+, UFS or QNX6 superblock still has its signature, but no volume opens by its numbers, or a UFS volume opens
   without its root folder. Marks of something else on the volume do not prevent that, and are said.
+- **Fixed, can affect results:** on an F2FS volume, a damaged address could have a folder listed with the names of another folder, or of another part
+  of itself, with no word. Such a name now has a note, and the folder says that names of its own can be missing.
 - **Fixed:** a JFFS2 volume whose first node is damaged, or with one changed byte where the flash is erased, was not recognised at all. It is read from
   its first sound node on, which is said.
 - **Security:** a UFS file named `.` or `..` was left out of the listing. It is listed, with its dots shown as `\x2E`. The listing of a crafted UFS

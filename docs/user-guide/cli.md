@@ -699,7 +699,8 @@ requests): only the directories and files you open are fetched.
 **Damaged folders and odd names.** On UDF, JFFS2, ReiserFS, EROFS, F2FS and QNX volumes a damaged folder entry costs only its
 own name, and the notes say what was lost. An entry named `.` or `..` that is not the folder itself or its parent is
 listed as `\x2E` or `\x2E\x2E`, one with no name as `\(empty)`, and a second entry of a name already in the folder is
-listed as well; `stat`'s `note` says so for each. No system writes such names, and most tools pass them by.
+listed as well; `stat`'s `note` says so for each. No system writes such names, and most tools pass them by. On F2FS, `stat`'s `note` also says of a name that it can be another folder's, by its hash or
+by the folder that its inode names: a damaged address can lead to another folder's block.
 
 **ISO and UDF images.** Each directory tree an image carries is its own volume, because the trees can
 disagree (a file left out of one, or named differently in each):

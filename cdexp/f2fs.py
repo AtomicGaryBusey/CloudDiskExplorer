@@ -68,7 +68,9 @@ FSYNC_NODE = 0x2                            # a node footer's flag: written by a
 SUM_SIZE, SUM_FOOTER, SUM_JOURNAL = 7, 5, 507      # a segment summary's entry, its footer and its journal
 MAX_LOG_WAY = 1024                          # segments the log is followed through from one copy of an inode
 SUM_KEPT = 64                               # segment summaries kept in memory
+FADVISE_LOST_PINO = 0x02                    # the inode does not know which folder it is in
 FADVISE_ENCRYPT = 0x04
+I_DIR_LEVEL = 347                           # a folder's inode: what its hash table's levels begin at
 DENTRY_SLOTS, SLOT_LEN, DENTRY_SIZE = 214, 8, 11
 NOKEY_BYTES = 149                           # fscrypt_nokey_name: the encrypted name's bytes kept whole, up to this
 MAX_NODES = 5_000_000
@@ -196,6 +198,7 @@ class F2fsFS:
         self._blocks = bounded.Blocks()              # the folders' blocks: many inodes can name one
         self.unreadable: dict[str, str] = {}
         self._blank: dict[int, int] = {}      # folders: how many of their blocks hold nothing
+        self._block_of: list[int] = []        # of each entry that children gave last: which block of the folder it is in
         self._entries: list[Entry] | None = None
         self._by_ref: dict[int, Entry] = {}
         self._nodes_read = 0
@@ -426,6 +429,7 @@ class F2fsFS:
         return {"nid": nid, "raw": raw, "mode": mode, "uid": uid, "gid": gid, "links": links, "size": size,
                 "atime": _ns(atime, atime_ns), "ctime": _ns(ctime, ctime_ns), "mtime": _ns(mtime, mtime_ns),
                 "btime": btime, "inline": inline, "flags": flags, "encrypted": bool(advise & FADVISE_ENCRYPT),
+                "parent_known": not advise & FADVISE_LOST_PINO,
                 "first": I_ADDR + 4 * extra_words, "addrs": addrs, "addrs_per_block": per_block,
                 "generation": generation, "parent": parent,
                 "name": raw[92:92 + min(name_length, 255)],
@@ -615,7 +619,7 @@ class F2fsFS:
         """(name, inode, type, dentry hash) of each entry in a folder. With its `path`, for the listing: a block that
         other folders name over and over is read only so many times (bounded.Blocks)."""
         ino = self.inode(nid)
-        out = []
+        out, self._block_of = [], []
         if ino["inline"] & INLINE_DENTRY:
             area = self._inline(ino)
             slots = len(area) * 8 // ((DENTRY_SIZE + SLOT_LEN) * 8 + 1)
@@ -624,7 +628,7 @@ class F2fsFS:
             entries_at = bitmap + reserved
             out.extend(self._dentries(area, slots, 0, entries_at, entries_at + DENTRY_SIZE * slots))
             return out
-        for _, length, at, _ in self._pieces(nid, ino["size"]):
+        for start, length, at, _ in self._pieces(nid, ino["size"]):
             for block_at in range(at, at + length, BLOCK) if at is not None else ():
                 if path is not None and not self._blocks.take(block_at // BLOCK, path):
                     if self._blocks.spent:
@@ -636,7 +640,19 @@ class F2fsFS:
                     self._blank[nid] = self._blank.get(nid, 0) + 1
                 if len(area) == BLOCK:
                     out.extend(self._dentries(area, DENTRY_SLOTS, 0, 30, 30 + DENTRY_SIZE * DENTRY_SLOTS))
+                    self._block_of += [(start + block_at - at) // BLOCK] * (len(out) - len(self._block_of))
         return out
+
+    @staticmethod
+    def _misplaced(nid: int, info: dict | None, hash_: int, place: tuple[int, int] | None) -> str | None:
+        """Why an entry of folder `nid` can be another folder's, whose block an address leads to by damage: its hash belongs
+        in another block, or its inode says that it is in another folder (a file of several names, or one that does not
+        know, says nothing). None where neither says so. `place`: hash_place of the block that it is in."""
+        if place is not None and hash_ % place[0] != place[1]:
+            return "by its name's hash it does not belong in this block of the folder"
+        if info and info["parent_known"] and info["parent"] != nid and (info["links"] == 1 or statmod.S_ISDIR(info["mode"])):
+            return f"its inode says that it is in another folder (inode {info['parent']})"
+        return None
 
     def entries(self) -> list[Entry]:
         if self._entries is not None:
@@ -684,7 +700,11 @@ class F2fsFS:
                 self.unreadable[path] = IN_PART + "; ".join(broken)
                 self.problems.append(f"{path}: {'; '.join(broken)}")
             named: set[str] = set()
-            for name, child, _kind, hash_ in found:
+            level = self.inode(nid)["raw"][I_DIR_LEVEL]
+            blocks = self._block_of                      # none where the folder is kept in its inode
+            places = {number: hash_place(number, level) for number in set(blocks)}
+            strange: dict[int, list[int]] = {number: [0, 0] for number in places}       # block: entries, and of those misplaced
+            for index, (name, child, _kind, hash_) in enumerate(found):
                 if name == b"." and child == nid or name == b".." and child == above:
                     continue
                 if sealed and name:
@@ -701,14 +721,21 @@ class F2fsFS:
                 child_path = f"/{text}" if path == "/" else f"{path}/{text}"
                 if not paths.take(child_path):
                     continue
-                note = "; ".join(filter(None, notes)) or None
-                if note:
-                    self.problems.append(f"{child_path}: {note}")
                 try:
                     info = self.inode(child)
                 except F2fsError as exc:
                     self.problems.append(f"{child_path}: its inode not read ({exc})")
                     info = None
+                block = blocks[index] if blocks else None
+                away = self._misplaced(nid, info, hash_, places.get(block)) if name not in (b".", b"..") else None
+                if away:
+                    notes.append(f"it can be another folder's: {away}")
+                if block is not None:
+                    strange[block][0] += 1
+                    strange[block][1] += away is not None
+                note = "; ".join(filter(None, notes)) or None
+                if note:
+                    self.problems.append(f"{child_path}: {note}")
                 mode = info["mode"] if info else None
                 kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
                         if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
@@ -743,6 +770,13 @@ class F2fsFS:
                 if kind == "dir":
                     # one named "." or "..", or with a damaged name, last: a folder is listed at its own place first
                     stack.insert(0 if note else len(stack), (child_path, child, nid))
+            others = sum(1 for count, away in strange.values() if away * 2 > count)
+            if others:
+                said = (f"{others} of its blocks hold what seems to be another folder's names: they are listed here, and names "
+                        "of its own can be missing")
+                self.unreadable[path] = "; ".join(filter(None, [self.unreadable.get(path), said])) if path in \
+                    self.unreadable else IN_PART + said
+                self.problems.append(f"{path}: {said}")
         if unmapped:
             self.problems.always(f"{unmapped} file(s) are listed without the place of their data: the volume's files are "
                                  f"in more than {MAX_RUNS} pieces. Their contents are read when opened")
@@ -943,6 +977,18 @@ class F2fsFS:
         from .reiserfs import _Contents
 
         return _Contents(self, entry.ref, entry.size)
+
+
+def hash_place(block: int, dir_level: int) -> tuple[int, int]:
+    """(buckets, bucket) of a folder's block `block`: a name of hash H is in it only where H % buckets == bucket. A folder is a
+    hash table of levels, each of twice the buckets of the one before, two blocks to a bucket (fs/f2fs/dir.c, reference only;
+    checked against every folder of the Linux-written fixtures)."""
+    level = 0
+    while True:
+        buckets, blocks = 1 << min(level + dir_level, 30), 2 if level < 31 else 4
+        if block < buckets * blocks:
+            return buckets, block // blocks
+        block, level = block - buckets * blocks, level + 1
 
 
 def dentry_hash(name: bytes) -> int:

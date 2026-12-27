@@ -216,6 +216,72 @@ def test_f2fs_folder_blocks_of_zeros_are_said():
         assert any(p.startswith("/many: ") for p in fs.problems)
 
 
+def _f2fs_with_block(data: bytearray, folder: str, index: int, other: str, from_: int) -> F2fsFS:
+    """The volume with block `index` of `folder` taken from `other`'s block `from_`: a changed address in the inode."""
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    inodes = {e.path: fs.inode(e.ref) for e in fs.entries()} | {"/": fs.inode(fs.root_entry.ref)}
+    (to, _), = list(fs._addresses(inodes[other], from_ + 1))[from_:]
+    hurt = bytearray(data)
+    struct.pack_into("<I", hurt, fs.node_address(inodes[folder]["nid"]) * BLOCK + inodes[folder]["first"] + 4 * index, to)
+    return F2fsFS(io.BytesIO(bytes(hurt)))
+
+
+@pytest.mark.parametrize("index, other, from_, why", [
+    (2, "/many", 4, "by its name's hash it does not belong in this block"),        # another block of the same folder
+    (4, "/", 0, "by its name's hash it does not belong in this block"),
+    (1, "/", 0, "its inode says that it is in another folder (inode 3)")])         # any hash belongs in a folder's first two
+def test_f2fs_names_of_another_folders_block_are_said_to_be_so(index, other, from_, why):
+    data = _image("f2fs-default.img.gz")
+    whole = F2fsFS(io.BytesIO(data))
+    before = {e.path for e in whole.entries()}
+    assert not any(e.note for e in whole.entries()) and not whole.unreadable
+    fs = _f2fs_with_block(data, "/many", index, other, from_)
+    entries = fs.entries()
+    lost = before - {e.path for e in entries}
+    assert lost and all(p.startswith("/many/") for p in lost)
+    said = [e for e in entries if e.note and why in e.note]
+    assert len(said) > 1 and all(e.path.startswith("/many/") and "it can be another folder's: " in e.note for e in said)
+    assert fs.unreadable["/many"].startswith(IN_PART + "1 of its blocks hold what seems to be another folder's names")
+    assert any(p.startswith("/many: 1 of its blocks") for p in fs.problems)
+    if other == "/":        # a folder that is in both is listed at its own place, and its files with it
+        assert {p for p in before if not p.startswith("/many/")} <= {e.path for e in entries}
+        assert next(e for e in entries if e.path == "/docs/deep/er/file.txt").note is None
+
+
+def test_an_f2fs_file_of_two_names_or_with_no_known_folder_is_not_said_to_be_anothers():
+    """Its inode keeps one folder, of the name it was given last; and a flag says where that is not known."""
+    data = _image("f2fs-default.img.gz")
+    fs = F2fsFS(io.BytesIO(data))
+    entry = next(e for e in fs.entries() if e.path == "/a.txt")
+    at = fs.node_address(entry.ref) * BLOCK
+    for links, advise, said in ((1, 0, True), (2, 0, False), (1, 2, False)):
+        hurt = bytearray(data)
+        hurt[at + 2] |= advise
+        struct.pack_into("<I", hurt, at + 12, links)
+        struct.pack_into("<I", hurt, at + 84, 4)                    # the folder it says it is in
+        found = next(e for e in F2fsFS(io.BytesIO(bytes(hurt))).entries() if e.path == "/a.txt")
+        assert bool(found.note) == said, (links, advise, found.note)
+
+
+def test_one_f2fs_name_with_a_changed_hash_does_not_speak_for_its_block():
+    data = _image("f2fs-default.img.gz")
+    fs = F2fsFS(io.BytesIO(data))
+    many = fs.inode(next(e.ref for e in fs.entries() if e.path == "/many"))
+    at = list(fs._addresses(many, 3))[2][0] * BLOCK
+    slot = next(i for i in range(214) if data[at + i // 8] & 1 << i % 8)
+    data[at + 30 + 11 * slot] ^= 1
+    hurt = F2fsFS(io.BytesIO(bytes(data)))
+    assert len([e for e in hurt.entries() if e.note]) == 1 and not hurt.unreadable
+
+
+@pytest.mark.parametrize("level, at", [(0, [(1, 0), (1, 0), (2, 0), (2, 0), (2, 1), (2, 1), (4, 0)]), (1, [(2, 0), (2, 0), (2, 1)])])
+def test_the_place_of_an_f2fs_name(level, at):
+    from cdexp.f2fs import hash_place
+
+    assert [hash_place(i, level) for i in range(len(at))] == at
+    assert hash_place(1 << 40, 255)[0] == 1 << 30                   # no level has more, whatever the inode says
+
+
 def test_an_erofs_folder_whose_inode_was_overwritten_is_said():
     from cdexp.erofs import ErofsFS
 
