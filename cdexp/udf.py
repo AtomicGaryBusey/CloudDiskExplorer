@@ -4,7 +4,8 @@ UDF is the file system of DVDs, Blu-ray discs, Windows install media and packet-
 carry only UDF, with no ISO 9660 tree (Blu-ray, rewritable media), which pycdlib cannot open, so this reader
 does not depend on ISO 9660 at all. Written from ECMA-167 3rd edition and the OSTA UDF 2.60 specification.
 
-Covered: the anchor at sector 256 (block sizes 512-4096), the volume descriptor sequence (partition and
+Covered: the anchor at sector 256 (block sizes 512-4096), or its copies at the volume's end, the volume descriptor
+sequence, or the reserve one (partition and
 logical volume descriptors, type 1 and metadata partition maps), the file set descriptor, File Entries and
 Extended File Entries, short/long/extended/embedded allocation descriptors with continuation extents,
 recorded, unrecorded and sparse extents (the last two read as zeros), File Identifier Descriptors with
@@ -31,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import bounded
 from .names import entry_name, escape_lone_surrogates
+from .unread import damage
 
 TAG_AVDP, TAG_PD, TAG_LVD, TAG_TD, TAG_LVID = 2, 5, 6, 8, 9
 TAG_FSD, TAG_FID, TAG_AED, TAG_FE, TAG_SBD, TAG_EFE = 256, 257, 258, 261, 264, 266
@@ -266,7 +268,8 @@ class UdfFS:
         self.fh = fh
         self.tree = "udf"
         self.trees = ["udf", *[t for t in (also_trees or []) if t != "udf"]]
-        self.block = self._find_anchor()
+        self.problems: list[str] = []            # shown when the volume is indexed (at most MAX_PROBLEMS)
+        self.block, self.anchor_at = self._find_anchor()
         self._read_volume_descriptors()
         self._entries: list[Entry] | None = None
         self.root_entry: Entry | None = None     # the root directory, with its named streams (set by entries())
@@ -289,7 +292,6 @@ class UdfFS:
         self._passed = 0                         # bytes of the directory being read that were not read again
         self._room = MAX_ENTRIES
         self._left_out = 0                       # names past MAX_ENTRIES
-        self.problems: list[str] = []            # shown when the volume is indexed (at most MAX_PROBLEMS)
 
     # -- low level ------------------------------------------------------------------------------
 
@@ -303,7 +305,9 @@ class UdfFS:
     def _sector(self, number: int, count: int = 1) -> bytes:
         return self._read(number * self.block, count * self.block)
 
-    def _find_anchor(self) -> int:
+    def _find_anchor(self) -> tuple[int, int]:
+        """(block size, the anchor's sector): sector 256, or where that is damaged one of the copies in the last sector and
+        256 before it (ECMA-167 3/8.4.2.1), if the volume begins as UDF's do: an earlier use can have left one there."""
         for block in (2048, 512, 4096, 1024):
             try:
                 self.fh.seek(256 * block)
@@ -311,11 +315,60 @@ class UdfFS:
             except OSError:
                 continue
             if _tag(raw) == TAG_AVDP and struct.unpack_from("<I", raw, 12)[0] == 256:
-                return block
+                return block, 256
+        end = self.fh.seek(0, io.SEEK_END)
+        for block in (2048, 512, 4096, 1024):
+            self.block = block
+            for sector in (end // block - 257, end // block - 1):
+                if sector <= 256 or not self._begins_as_udf():
+                    continue
+                raw = self._if_sound(sector, 1)
+                if _tag(raw) == TAG_AVDP and struct.unpack_from("<I", raw, 12)[0] == sector:
+                    _note(self.problems, f"the anchor at sector 256 is damaged or not there: the volume was read by its copy at sector {sector}")
+                    return block, sector
         raise UdfError("no UDF anchor volume descriptor pointer at sector 256")
 
+    def _begins_as_udf(self) -> bool:
+        """Whether the volume recognition sequence at byte 32768 names UDF (ECMA-167 2/8.3, 3/9.1)."""
+        size = max(2048, self.block)
+        for at in range(SYSTEM_AREA, min(SYSTEM_AREA + 64 * size, 256 * self.block), size):
+            try:
+                raw = self._read(at, 7)
+            except (UdfError, OSError) as exc:
+                if isinstance(exc, OSError) and damage(exc) is None:
+                    raise
+                continue                    # one damaged descriptor hides none after it
+            if raw[1:6] in (b"NSR02", b"NSR03"):
+                return True
+        return False
+
+    def _if_sound(self, number: int, count: int) -> bytes:
+        """Sectors, or b"" where they lie past the image or cannot be read for damage."""
+        try:
+            return self._sector(number, count)
+        except UdfError:
+            return b""
+        except OSError as exc:
+            if damage(exc) is None:
+                raise
+            return b""
+
+    def _sequence(self, location: int, length: int) -> tuple[bytes | None, list[bytes]]:
+        """(the logical volume descriptor, the partition descriptors) of a volume descriptor sequence."""
+        lvd, partitions = None, []
+        for i in range(min(length // self.block, 256)):
+            raw = self._if_sound(location + i, 1)
+            tag = _tag(raw)
+            if tag == TAG_PD:
+                partitions.append(raw)
+            elif tag == TAG_LVD:
+                lvd = raw
+            elif tag == TAG_TD:
+                break
+        return lvd, partitions
+
     def _read_volume_descriptors(self) -> None:
-        avdp = self._sector(256)
+        avdp = self._sector(self.anchor_at)
         length, location = struct.unpack_from("<II", avdp, 16)
         partitions: dict[int, int] = {}
         self.partition_lengths: dict[int, int] = {}
@@ -326,27 +379,25 @@ class UdfFS:
         reserve_length, reserve_location = struct.unpack_from("<II", avdp, 24)
         # Byte ranges of the volume structures outside the partitions, named (what space_at says of them)
         self.layout: list[tuple[int, int, str]] = [
-            (256 * self.block, self.block, "the anchor volume descriptor pointer"),
+            (self.anchor_at * self.block, self.block, "the anchor volume descriptor pointer"),
             (location * self.block, length, "the volume descriptor sequence"),
             (reserve_location * self.block, reserve_length, "the reserve volume descriptor sequence")]
-        lvd = None
-        for i in range(min(length // self.block, 256)):
-            raw = self._sector(location + i)
-            tag = _tag(raw)
-            if tag == TAG_PD:
-                number, = struct.unpack_from("<H", raw, 22)
-                start, = struct.unpack_from("<I", raw, 188)
-                partitions[number] = start
-                self.partition_lengths[number], = struct.unpack_from("<I", raw, 192)
-                bitmap = struct.unpack_from("<II", raw, 56 + 8)
-                if raw[25:31] in (b"+NSR02", b"+NSR03") and bitmap[0] & 0x3FFFFFFF:
-                    self._bitmap_at[number] = (bitmap[0] & 0x3FFFFFFF, bitmap[1])
-            elif tag == TAG_LVD:
-                lvd = raw
-            elif tag == TAG_TD:
-                break
-        if lvd is None or not partitions:
-            raise UdfError("no logical volume or partition descriptor")
+        self.sequence_at = (location, length)
+        lvd, found = self._sequence(location, length)
+        if lvd is None or not found:
+            lvd, found = self._sequence(reserve_location, reserve_length)
+            if lvd is None or not found:
+                raise UdfError("no logical volume or partition descriptor")
+            self.sequence_at = (reserve_location, reserve_length)
+            _note(self.problems, "the volume descriptor sequence is damaged: the volume was read by the reserve sequence")
+        for raw in found:
+            number, = struct.unpack_from("<H", raw, 22)
+            start, = struct.unpack_from("<I", raw, 188)
+            partitions[number] = start
+            self.partition_lengths[number], = struct.unpack_from("<I", raw, 192)
+            bitmap = struct.unpack_from("<II", raw, 56 + 8)
+            if raw[25:31] in (b"+NSR02", b"+NSR03") and bitmap[0] & 0x3FFFFFFF:
+                self._bitmap_at[number] = (bitmap[0] & 0x3FFFFFFF, bitmap[1])
         self.partition_starts = partitions
         self.label = _dstring_name(lvd[84:84 + lvd[84 + 127]] if lvd[84 + 127] else b"").strip()
         integrity = struct.unpack_from("<II", lvd, 432)
@@ -367,7 +418,7 @@ class UdfFS:
                 number, = struct.unpack_from("<H", lvd, pos + 38)
                 if ident.startswith(b"*UDF Metadata Partition"):
                     location, mirror, bitmap = struct.unpack_from("<III", lvd, pos + 40)
-                    maps.append(("metadata", number, location))
+                    maps.append(("metadata", number, location, mirror))
                     for lbn, what in ((mirror, "the metadata mirror file's file entry"),
                                       (bitmap, "the metadata bitmap file's file entry")):
                         if lbn != 0xFFFFFFFF and number in partitions:
@@ -392,9 +443,12 @@ class UdfFS:
         self._metadata_runs = {}
         for i, m in enumerate(maps):
             if m[0] == "metadata":
-                fe = self._read(self._physical(m[1], m[2]), self.block)
+                fe = self._if_sound(self._physical(m[1], m[2]) // self.block, 1)
                 if _tag(fe) not in (TAG_FE, TAG_EFE):
-                    raise UdfError("the metadata partition's file entry is unreadable")
+                    fe = b"" if m[3] == 0xFFFFFFFF else self._if_sound(self._physical(m[1], m[3]) // self.block, 1)
+                    if _tag(fe) not in (TAG_FE, TAG_EFE):
+                        raise UdfError("the metadata partition's file entry is unreadable")
+                    _note(self.problems, "the metadata file's file entry is damaged: the volume was read by its mirror's")
                 self.layout.append((self._physical(m[1], m[2]), self.block, "the metadata file's file entry"))
                 self._metadata_runs[i] = self._runs(fe, partref=None, physical_partition=m[1])
         fsd = self._read(self._address(fsd_part, fsd_lbn), self.block)

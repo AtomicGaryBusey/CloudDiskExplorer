@@ -599,10 +599,12 @@ def _udf(volume, fields: dict, notes: list) -> None:
 
     fh = volume.fh
     block = getattr(volume.fs, "block", None) or 2048
-    avdp = _at(fh, 256 * block, block)
+    anchor = getattr(volume.fs, "anchor_at", 256)            # and the sequence: the ones the volume was opened by
+    avdp = _at(fh, anchor * block, block)
     if _tag(avdp) != TAG_AVDP:
-        raise ValueError("no anchor volume descriptor pointer at sector 256")
+        raise ValueError(f"no anchor volume descriptor pointer at sector {anchor}")
     length, location = struct.unpack_from("<II", avdp, 16)
+    location, length = getattr(volume.fs, "sequence_at", (location, length))
     integrity = None
     for i in range(min(length // block, 64)):
         raw = _at(fh, (location + i) * block, block)

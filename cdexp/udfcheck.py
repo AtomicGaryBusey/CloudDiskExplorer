@@ -119,7 +119,10 @@ def check(fh, size: int, log=lambda message: None) -> tuple[list[dict], dict]:
     # The integrity sequence
     lvd = next((raw for tag, raw in main if tag == 6), None)
     if lvd is None:
-        finding("integrity", "inconsistent", "no logical volume descriptor in the main sequence")
+        lvd = next((raw for tag, raw in reserve if tag == 6), None)
+        finding("integrity", "inconsistent", "no logical volume descriptor in the main sequence"
+                + ("" if lvd is None else ": the reserve sequence's is used here"))
+    if lvd is None:
         return findings, coverage
     length, location = struct.unpack_from("<II", lvd, 432)
     lvid, followed = None, 0

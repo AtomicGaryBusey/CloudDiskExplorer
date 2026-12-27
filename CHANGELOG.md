@@ -34,6 +34,8 @@
 - **Added:** where the start of a disk is damaged or wiped, a Windows dynamic disk is read by the copies of its private header at its end, also
   with no partition table left, and a ZFS pool by its last two labels. With `ldm:`, the group's database is taken from the first given disk
   whose copy can be read. What was read instead is said, also that it can be left from an earlier use.
+- **Fixed:** one damaged sector of a UDF disc's anchor, of its volume descriptors or of its metadata file's file entry had the whole disc
+  refused. It is now read by the copy that the disc keeps of each, and a note says so.
 - **Fixed, can affect results:** `journal` said "this volume has no change journal" for almost any error in looking it up, such as a damaged
   file record of the journal or of the folder `$Extend`. It says so now only where that folder was read, does not list the journal, and no
   file record in use is a change journal's. Otherwise it says that the journal could not be looked up, and why (the MCP server's list).

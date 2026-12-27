@@ -4,6 +4,7 @@ optical-udf.img (make-optical.sh): /sub, /sub/nested.txt, "/sub/rocket ...", /he
 import binascii
 import gzip
 import io
+import lzma
 import struct
 from pathlib import Path
 
@@ -285,3 +286,59 @@ def test_a_folder_that_claims_blocks_past_the_image_is_gone_through_as_far_as_th
                         lambda self, block, folder: taken.append(block) or take(self, block, folder))
     found, fs = _read(data + listing.ljust(B, b"\0"))
     assert "/sub/in" in found and len(taken) < 10 and "/sub" in fs.unreadable
+
+
+def _listed(data) -> list:
+    return sorted((e.path, e.size, tuple(e.runs)) for e in UdfFS(io.BytesIO(bytes(data))).entries())
+
+
+@pytest.mark.parametrize("sectors,said", [
+    ([256], "read by its copy at sector 3839"),                     # the anchor, whose copies are at N-256 and N
+    ([256, 3839], "read by its copy at sector 4095"),
+    (range(96, 112), "read by the reserve sequence"),
+    ([256, *range(96, 112)], "read by the reserve sequence"),
+])
+@pytest.mark.parametrize("damage", [bytes(B), b"\xff" * B])
+def test_a_damaged_disc_is_read_by_the_second_copies_it_keeps(env, capsys, sectors, said, damage):
+    """One damaged sector of these had cdexp refuse the whole disc."""
+    sound = _image()
+    data = bytearray(sound)
+    for sector in sectors:
+        data[sector * B:(sector + 1) * B] = damage
+    fs = UdfFS(io.BytesIO(bytes(data)))
+    assert _listed(data) == _listed(sound) and any(said in p for p in fs.problems)
+    assert not UdfFS(io.BytesIO(bytes(sound))).problems
+    path = env / "disc.iso"
+    path.write_bytes(data)
+    cli.main(["volinfo", str(path)])
+    assert "domain" in capsys.readouterr().out
+
+
+def test_copies_at_the_end_are_no_udf_volume_where_the_start_is_not_udfs():
+    """An earlier use of a disk leaves them there: they say nothing of what the disk holds now."""
+    data = _image()
+    data[256 * B:257 * B] = bytes(B)
+    UdfFS(io.BytesIO(bytes(data)))
+    data[16 * B:32 * B] = bytes(16 * B)
+    with pytest.raises(UdfError, match="no UDF anchor"):
+        UdfFS(io.BytesIO(bytes(data)))
+
+
+def test_a_metadata_file_is_read_by_its_mirrors_file_entry(tmp_path):
+    from cdexp.blob import LocalDisk
+    from cdexp.disk import volumes
+
+    path = tmp_path / "win.vhd"
+    path.write_bytes(lzma.decompress((FIXTURES / "udf-streams-win11-250.vhd.xz").read_bytes()))
+    disk = LocalDisk(str(path))
+    volume = next(v for v in volumes(disk) if v.fs_type == "udf")
+    volume.fh.seek(0)
+    data = bytearray(volume.fh.read(volume.size))
+    disk.close()
+    sound = UdfFS(io.BytesIO(bytes(data)))
+    _, number, location, _ = next(m for m in sound.maps if m[0] == "metadata")
+    at = sound._physical(number, location)
+    data[at:at + sound.block] = bytes(sound.block)
+    fs = UdfFS(io.BytesIO(bytes(data)))
+    assert [e.path for e in fs.entries()] == [e.path for e in sound.entries()]
+    assert any("read by its mirror's" in p for p in fs.problems)

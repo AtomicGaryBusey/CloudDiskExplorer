@@ -425,7 +425,9 @@ text) had these already. Left:
   file was read through the second FAT; `stat` and the GUI's details say it of a folder too.
 - [x] (done 2026-12-24) fatcheck and exfatcheck go on past a FAT, folder or bitmap that cannot be read.
 - [ ] A folder's sector of zeros where it could also end is not said to be damage; check-volume shows the lost clusters.
-- [ ] Damaged areas in the other readers: F2FS, ReiserFS, EROFS, JFFS2, then UDF, QNX, UFS, ZFS, HFS+, APFS, ISO.
+- [ ] Damaged areas in the other readers: F2FS, ReiserFS, EROFS, JFFS2, then QNX, UFS, ZFS, HFS+, APFS. (ISO and
+  UDF: done 2026-12-26, every sector they are opened by damaged in turn. Of UDF is left what a disc keeps once: the file set
+  descriptor, the root's file entry, a write-once disc's last allocation table; and the anchor of a disc that is not closed.)
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [ ] mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
