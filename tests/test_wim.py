@@ -37,6 +37,11 @@ def _open(data: bytes):
     return open_archive(io.BytesIO(data))
 
 
+def _files(fs) -> list:
+    """What it lists beside the images' lists of files themselves."""
+    return [m for m in fs.entries() if not m.path.startswith("/" + wim.LISTS)]
+
+
 def _filetime(ns: int) -> int:
     return ns // 100 + 116444736000000000
 
@@ -44,7 +49,7 @@ def _filetime(ns: int) -> int:
 @pytest.mark.parametrize("name", IMAGES)
 def test_every_file_is_as_windows_had_it(made, said, name):
     fs = _open(made[name])
-    got = {m.path: m for m in fs.entries()}
+    got = {m.path: m for m in _files(fs)}
     assert fs.kind == "wim" and not fs.problems
     apart = 0
     for number, image in enumerate(IMAGES[name], 1):
@@ -126,8 +131,7 @@ def test_what_is_not_read_is_refused_by_name(made):
     struct.pack_into("<I", wide, 20, 1 << 20)
     fs = _open(bytes(wide))
     notes = [m.info["note"] for m in fs.members()]      # its list of files is there too, as what it is
-    assert sum("marked as an image's list of files" in n for n in notes) == 1
-    assert len(notes) > 1 and all("were not all read" in n or "marked as an image's list" in n for n in notes)
+    assert len(notes) > 1 and notes[0].startswith("the list of files of image 1") and all("were not all read" in n for n in notes[1:])
     assert "chunks of 1048576 bytes is not decompressed" in fs.problems[0]
 
 
@@ -161,7 +165,7 @@ def _tree(*entries: bytes) -> bytes:
 
 def test_names_make_no_other_path():
     fs = _open(_wim(_tree(*(_dentry(n) for n in ("a/b", "..", ".", "c\\d", "", "x\ud800")))))
-    assert [m.path for m in fs.entries()] == ["/a\\x2Fb", "/\\x2E\\x2E", "/\\x2E", "/c\\d", "/\\x00", "/x\\x00\\xd8"]
+    assert [m.path for m in _files(fs)] == ["/a\\x2Fb", "/\\x2E\\x2E", "/\\x2E", "/c\\d", "/\\x00", "/x\\x00\\xd8"]
     assert not fs.problems
 
 
@@ -172,14 +176,14 @@ def test_a_reparse_points_own_data_is_not_the_files():
     stream = struct.pack("<QQ20sH", 40, 0, b"s" * 20, 0).ljust(40, b"\0")
     alone = bytearray(_dentry("g", attributes=0x420, sha1=b"t" * 20))
     fs = _open(_wim(_tree(bytes(entry) + stream, bytes(alone)), [(b"t" * 20, b"tag"), (b"s" * 20, b"content")]))
-    assert [(m.path, fs.open(m).read()) for m in fs.entries()] == [
+    assert [(m.path, fs.open(m).read()) for m in _files(fs)] == [
         ("/f", b"content"), ("/f:$REPARSE_POINT", b"tag"), ("/g", b""), ("/g:$REPARSE_POINT", b"tag")]
     assert fs.lookup("/f").info["note"] == "a reparse point (tag 0x9000001a)"
 
 
 def test_lists_that_lead_to_each_other_end():
     loop = _open(_wim(_tree(_dentry("a", below=120, attributes=0x10), _dentry("b"))))
-    assert [m.path for m in loop.entries()] == ["/a", "/b"] and "is damaged at byte 120" in loop.problems[0]
+    assert [m.path for m in _files(loop)] == ["/a", "/b"] and "is damaged at byte 120" in loop.problems[0]
 
 
 def test_lists_that_lie_over_each_other_are_not_read_for_ever():
@@ -236,7 +240,64 @@ def test_an_images_list_counts_once_for_the_budget(monkeypatch):
     assert len(tree) > 2 << 20
     monkeypatch.setattr(wim, "MAX_METADATA_ALL", len(tree) + 1000)
     fs = _open(_wim(tree))
-    assert len(fs.entries()) == 5000 and not fs.problems
+    assert len(_files(fs)) == 5000 and not fs.problems
+
+
+def test_what_fails_counts_before_it_is_unpacked(made, monkeypatch):
+    """Each of many images whose data is damaged cost its first chunk, and nothing was counted."""
+    whole = made["max.wim"]
+    table = struct.unpack_from("<Q", whole, 56)[0]
+    count = struct.unpack_from("<Q", whole, 48)[0] // wim.ENTRY
+    entry = next(whole[table + n * wim.ENTRY:][:wim.ENTRY] for n in range(count) if whole[table + n * wim.ENTRY + 7] & wim.IS_METADATA)
+    packed, offset, size = struct.unpack_from("<QQQ", entry)
+    assert packed >> 56 & wim.IS_COMPRESSED
+    entries = b"".join(struct.pack("<QQQ", packed, offset + 1 + n % 7, size + n) + entry[24:] for n in range(1000))
+    data = bytearray(whole + entries)
+    struct.pack_into("<QQQ", data, 48, len(entries), len(whole), len(entries))
+    monkeypatch.setattr(wim, "MAX_METADATA_ALL", 100 * size)
+    fs, tried = _open(bytes(data)), []
+    monkeypatch.setattr(wim._Chunks, "_chunk", lambda self, n, chunk=wim._Chunks._chunk: tried.append(n) or chunk(self, n))
+    fs.members()
+    assert 0 < len(tried) <= 100 and any("that are read: the rest is not listed" in p for p in fs.problems)
+
+
+def test_the_streams_names_count_too():
+    """A stream entry of 64 KB counted as one of 38 bytes: many entries could lead into the same ones."""
+    streams, each = 200, 60_000
+    run = (struct.pack("<QQ20sH", 38 + each, 0, bytes(20), each) + b"n" * each).ljust(-(-(38 + each) // 8) * 8, b"\0")
+    heads = 100
+    start = 120 + heads * 112 + 8
+    folders = [_dentry("d", below=start + 112 * n, attributes=0x10) for n in range(heads)]
+    # one entry after another, the last with the streams: each is so long that it ends where they begin
+    entries = b"".join(struct.pack("<Q", 112 * (heads - n)) + _dentry("e", extra=streams).ljust(112, b"\0")[8:112] for n in range(heads))
+    fs = _open(_wim(_tree(*folders, bytes(8), entries, run * streams)))
+    fs.entries()
+    assert "lie over each other" in fs.problems[-1]
+    assert sum(len(m.stored) for m in fs.members()) < 3 * streams * each
+
+
+def test_a_short_name_ends_with_its_entry():
+    entry = bytearray(_dentry("f") + b"SECRET")
+    struct.pack_into("<H", entry, 98, 60_000)
+    fs = _open(_wim(_tree(bytes(entry), _dentry("g" * 50))))
+    assert len(fs.lookup("/f").info["short"]) < 10
+
+
+def test_the_images_lists_of_files_are_there(made):
+    """What is marked as one can be anything, and one can hold more than its files."""
+    fs = _open(made["two.wim"])
+    for number, image in enumerate(fs.images, 1):
+        m = fs.lookup(f"/{wim.LISTS}/{number}")
+        assert fs.open(m).read() == fs._stream(image).read() and fs.verify(m) == (True, "SHA-1 matches")
+    hides = _tree(_dentry("f")) + b"and more, of no file"
+    fs = _open(_wim(hides))
+    assert fs.open(fs.lookup(f"/{wim.LISTS}/1")).read() == hides
+
+
+def test_long_paths_do_not_keep_the_data_from_being_listed(monkeypatch):
+    monkeypatch.setattr(wim, "MAX_PATHS", 5000)
+    fs = _open(_wim(_tree(*[_dentry("n" * 300)] * 50), [(b"s" * 20, b"content")]))
+    assert fs.open(fs.lookup(f"/{wim.UNREFERENCED}/{(b's' * 20).hex()}")).read() == b"content"
 
 
 def test_long_paths_of_a_few_bytes_are_bounded(monkeypatch):
@@ -308,7 +369,7 @@ def test_one_images_list_named_again_and_again_is_read_once(monkeypatch):
     struct.pack_into("<QQQ", data, 48, wim.ENTRY * (count + 1), table, wim.ENTRY * (count + 1))
     fs, read = _open(bytes(data)), []
     monkeypatch.setattr(fs, "_walk", lambda *a, walk=fs._walk: read.append(1) or walk(*a))
-    assert [m.path for m in fs.entries()] == ["/1", "/1/f"] and len(read) == 1 and len(fs.problems) == wim.MAX_SAID + 1
+    assert [m.path for m in _files(fs)] == ["/1", "/1/f"] and len(read) == 1 and len(fs.problems) == wim.MAX_SAID + 1
     # at places that differ: no more than so much in all
     monkeypatch.setattr(wim, "MAX_METADATA_ALL", 1000)
     for n in range(count + 1):
@@ -349,7 +410,7 @@ def test_marks_in_the_table_hide_no_data():
         for data in (part, marked):
             fs = _open(bytes(data))
             found = [m for m in fs.entries() if m.kind == "file" and fs.open(m).read() == b"content"]
-            assert len(found) == 1 and (found[0].name == "f") == (named == sha1), data is part
+            assert found and (found[0].name == "f") == (named == sha1), data is part
             assert ("part 7 of a set" in found[0].info.get("caution", "")) == (data is part)
             assert bool(fs.problems) == (data is marked)
 
@@ -376,7 +437,7 @@ def test_two_pieces_with_one_sha1_are_both_there():
     other = got[f"/{wim.UNREFERENCED}/{sha1.hex()}"]
     assert fs.open(got["/f"]).read() == b"shown" and fs.open(other).read() == b"hidden"
     assert "another piece with this SHA-1" in other.info["note"]
-    assert [r["status"] for r in check(fs)] == ["bad", "bad"]
+    assert [r["status"] for r in check(fs)] == ["bad", "bad", "bad"]
 
 
 def test_the_images_names_are_found_in_a_line_of_time():

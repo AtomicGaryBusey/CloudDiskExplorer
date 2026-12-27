@@ -42,6 +42,7 @@ MAX_REPARSE = 16 << 10          # a reparse point's data, by NTFS' own limit
 REPARSE, DIRECTORY, ENCRYPTED = 0x400, 0x10, 0x4000
 SYMLINK, JUNCTION = 0xA000000C, 0xA0000003
 NONE = bytes(20)
+LISTS = "[lists of files]"
 UNREFERENCED = "[data of no image]"
 LEFT_REF = 1 << 60              # the refs of UNREFERENCED: this plus the place in the table
 
@@ -173,7 +174,6 @@ class WimFS(ArchiveFS):
         self._used: set[bytes] = set()
         self._characters = self._damaged = 0
         self._unpacked, done = 0, set()
-        not_read: set[Resource] = set()
         for number, image in enumerate(self.images, 1):
             above = f"{number}/" if len(self.images) > 1 else ""
             name = self.names.get(number)
@@ -193,11 +193,8 @@ class WimFS(ArchiveFS):
                 self._walk(self._unpack(image), number, above, out)
             except _TooMuch as exc:
                 self.problems.append(f"image {number}: {exc}")
-                not_read.update(self.images[number - 1:])
                 break                   # of all the images
             except (ArchiveError, struct.error) as exc:
-                if not again:
-                    not_read.add(image)
                 self._damaged += 1
                 if self._damaged <= MAX_SAID:
                     self.problems.append(f"image {number}: {exc}")
@@ -205,8 +202,9 @@ class WimFS(ArchiveFS):
             self.problems.append(f"{self._damaged - MAX_SAID} more damaged places in the lists of files")
         if self.parts > 1 and not self.images:
             self.problems.append(f"part {self.part} of a set of {self.parts}: the list of files is in the first part")
+        self._characters = 0        # paths too long to be listed do not keep the data from being listed
         try:
-            self._left(out, not self.problems, not_read)
+            self._left(out, not self.problems)
         except _TooMuch as exc:
             self.problems.append(f"the data of no image: {exc}")
         return out
@@ -218,19 +216,25 @@ class WimFS(ArchiveFS):
             raise _TooMuch(f"its paths have more than {MAX_PATHS} characters: the rest is not listed")
 
     def _unpack(self, image: Resource) -> bytes:
-        """An image's metadata. What is unpacked counts for the budget, not what the table says of its size: entries that
-        only say they are large would else keep the images after them from being listed."""
-        stream, data = self._stream(image), bytearray()
+        """An image's metadata. Each piece counts for the budget before it is unpacked, so that damage does not make the work
+        free. What the table says of the size does not count: entries that only say they are large would else keep the images
+        after them from being listed."""
+        stream, data, step = self._stream(image), bytearray(), 1 << 20
+        if isinstance(stream, _Chunks):
+            self._spend(min(stream.base, stream.TABLE_WINDOW * stream.entry))   # what the first piece reads of its table
         while len(data) < image.size:
-            piece = stream.read(min(1 << 20, image.size - len(data)))
+            self._spend(min(step, image.size - len(data)))
+            piece = stream.read(min(step, image.size - len(data)))
             if not piece:
                 raise ArchiveError(f"its list of files ends after {len(data)} of {image.size} bytes")
             data += piece
-            self._unpacked += len(piece)
-            if self._unpacked > MAX_METADATA_ALL:
-                raise _TooMuch(f"the images' lists of files are more than the {MAX_METADATA_ALL} bytes that are read: "
-                               f"the rest is not listed")
         return bytes(data)
+
+    def _spend(self, size: int) -> None:
+        self._unpacked += size
+        if self._unpacked > MAX_METADATA_ALL:
+            raise _TooMuch(f"the images' lists of files are more than the {MAX_METADATA_ALL} bytes that are read: "
+                           f"the rest is not listed")
 
     def _take(self, size: int) -> None:
         """Counted before the bytes are read, so what a damaged entry cost counts too."""
@@ -292,7 +296,7 @@ class WimFS(ArchiveFS):
         self._charge(len(above) + name_size // 2)
         name = _component(data[name_at:name_at + name_size])
         short_at = name_at + name_size + (2 if name_size else 0)
-        short = data[short_at:short_at + short_size].decode("utf-16-le", "backslashreplace") if short_size else ""
+        short = data[short_at:min(short_at + short_size, at + length)].decode("utf-16-le", "backslashreplace")
         streams: list[tuple[int, str | None, bytes]] = []
         nxt = -(-(at + length) // 8) * 8
         for _ in range(extra):
@@ -301,6 +305,7 @@ class WimFS(ArchiveFS):
             stream_name, = struct.unpack_from("<H", data, nxt + 36)
             if size < STREAM + stream_name or nxt + size > len(data):
                 raise ArchiveError(f"the streams of the entry at byte {at} of its list of files are damaged")
+            self._take(size - STREAM)
             raw = data[nxt + STREAM:nxt + STREAM + stream_name]
             streams.append((nxt, _component(raw) if raw else None, data[nxt + 16:nxt + 36]))
             nxt = -(-(nxt + size) // 8) * 8
@@ -382,18 +387,25 @@ class WimFS(ArchiveFS):
                 return raw[names + start:names + start + length].decode("utf-16-le", "backslashreplace")
         return None
 
-    def _left(self, out: list[Member], whole: bool, not_read: set[Resource]) -> None:
-        """The data that no file listed has, and the lists of files that were `not_read` as such: the mark that says that they
-        are lists can be wrong. `whole`: all the lists were read."""
+    def _left(self, out: list[Member], whole: bool) -> None:
+        """The data that no file listed has, and the images' lists of files as they are: what is marked as one can be other
+        data, and one can hold more than the files it gives. `whole`: all the lists were read."""
+        done = set()
+        for n, (sha1, blob) in enumerate(self._lists):
+            if blob not in done:
+                done.add(blob)
+                self._charge(0)
+                member = Member(stored=f"{LISTS}/{n + 1}", kind="file", size=0, ref=LEFT_REF + len(self._order) + n,
+                                info={"note": f"the list of files of image {n + 1}, as the WIM has it (WIM metadata)"})
+                self._holds(member, sha1, blob)
+                out.append(member)
         used = frozenset(self._used)
-        lists = [(sha1, blob) for sha1, blob in self._lists if blob in not_read]
-        for n, (sha1, blob) in enumerate(self._order + lists):
+        for n, (sha1, blob) in enumerate(self._order):
             again = blob is not self.blobs[sha1]
             if sha1 not in used or again:       # (a SHA-1 of zeros is never in `used`)
                 self._charge(0)
                 member = Member(stored=f"{UNREFERENCED}/{sha1.hex()}", kind="file", size=0, ref=LEFT_REF + n, info={
-                    "note": "marked as an image's list of files, and not read as one" if n >= len(self._order) else
-                            "the table of data has another piece with this SHA-1 too: files are read from that one" if again else
+                    "note": "the table of data has another piece with this SHA-1 too: files are read from that one" if again else
                             "no file of an image has this data: its name is not in the WIM" if whole else
                             "no file that could be listed has this data; the lists of files were not all read"})
                 self._holds(member, sha1, blob)
