@@ -76,8 +76,8 @@ def _rock_ridge_names(fh, vd: bytes) -> bool:
             at += SECTOR - at % SECTOR
             continue
         record = data[at:at + length]
-        name = record[32] if length > 33 else 0
-        if not name or 33 + name > len(record):
+        name = record[32] if 33 < length == len(record) else 0      # (a damaged one can go on past the folder's end)
+        if not name or 33 + name > length:
             return True
         if record[33:33 + name] not in (b"\0", b"\1"):         # not "." or ".."
             seen = True

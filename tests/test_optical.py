@@ -120,6 +120,33 @@ def test_joliet_comes_first_where_the_rock_ridge_tree_has_no_names(images, tmp_p
         assert optical.trees(io.BytesIO(other)) == given, change
 
 
+def test_a_damaged_record_of_the_root_folder_hides_no_tree(images, tmp_path):
+    """The commit security review of 61b74157: a record whose length goes on past the folder's end ended the look for names
+    with an IndexError, which disk.py takes for a disc without trees: nothing of it was listed."""
+    whole = bytearray(images["macjoliet"].read_bytes())
+    vd = 16 * 2048
+    at, size = (int.from_bytes(whole[vd + 156 + n:vd + 160 + n], "little") for n in (2, 10))
+    at, used = at * 2048, 0
+    while whole[at + used]:
+        used += whole[at + used]
+    assert used < size
+    # a name longer than its record says that the folder is damaged: the order stays as it is without the look
+    from cdexp import optical
+
+    other = bytearray(whole)
+    other[at + whole[at] + whole[at + whole[at]] + 32] = 255        # the first after "." and ".."
+    assert optical.trees(io.BytesIO(whole))[0] == "joliet"
+    assert optical.trees(io.BytesIO(other))[0] == "rockridge"
+    made = tmp_path / "made.iso"
+    for end in range(used + 1, used + 40):          # the folder ends 1 to 39 bytes into its last record
+        for length in (1, 33, 34, 255):
+            other = bytearray(whole)
+            other[at + used] = length
+            other[vd + 156 + 10:vd + 156 + 14] = end.to_bytes(4, "little")
+            made.write_bytes(other)
+            assert sorted(v.tree for v in volumes(LocalDisk(str(made)), detect=False)) == ["iso9660", "joliet", "rockridge"], (end, length)
+
+
 def test_udf_embedded_and_deleted(images, tmp_path):
     disk, volume, idx = _open(images["udf"], "0", tmp_path)
     entries = {e.path: e for e in volume.fs.entries()}
