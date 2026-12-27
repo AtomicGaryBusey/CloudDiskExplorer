@@ -7,6 +7,7 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** qcow2 images with extended L2 entries (`extended_l2=on`: subclusters) are read. They were refused.
 - **Added:** a qcow2 image is read as it was at one of its internal snapshots: `snapshot:ID#IMAGE`, as any disk (feature `qcow2-snapshots`; in the GUI too).
   `info` lists the snapshots with their times, and says when some could not be listed.
 - **Security:** the GUI keeps each URL of a disk opened for the session out of its messages when the source has several (`chain:`, `parents:`, `parts:`,

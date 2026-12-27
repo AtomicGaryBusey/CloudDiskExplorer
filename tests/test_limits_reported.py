@@ -43,10 +43,9 @@ def test_rpm_berkeley_db_is_a_problem_not_silence(tmp_path, monkeypatch):
     assert result.summary["problems"] == 1
 
 
-@pytest.mark.parametrize("flag, said", [(4, "its data is in an external data file: not read"),
-                                        (16, "extended L2 entries (subclusters): not read")])
-def test_qcow2_external_data_and_subclusters_are_refused_by_name(tmp_path, flag, said):
-    """A version 3 qcow2 whose incompatible features name an external data file or extended L2 entries is refused,
+@pytest.mark.parametrize("flag, said", [(4, "its data is in an external data file: not read")])
+def test_qcow2_external_data_is_refused_by_name(tmp_path, flag, said):
+    """A version 3 qcow2 whose incompatible features name an external data file is refused,
     naming the feature, rather than read as if its clusters were in the image."""
     from cdexp import qcow
 

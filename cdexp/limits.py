@@ -81,9 +81,9 @@ KNOWN: list[Limit] = [
     Limit("rpm-berkeleydb", "packages", "rpm's Berkeley DB package database is not read (rpmdb.sqlite is)",
           "a problem: \"rpm's Berkeley DB package database is not read\"",
           "tests/test_limits_reported.py::test_rpm_berkeley_db_is_a_problem_not_silence"),
-    Limit("qcow-external-data", "qcow2 images", "external data files and subclusters are not read",
+    Limit("qcow-external-data", "qcow2 images", "an image whose data is in an external file is not read",
           "refused, naming the feature: \"...: not read\"",
-          "tests/test_limits_reported.py::test_qcow2_external_data_and_subclusters_are_refused_by_name"),
+          "tests/test_limits_reported.py::test_qcow2_external_data_is_refused_by_name"),
     # Where reading rests on something it cannot check
     Limit("systemd-journal-unchecked", "systemd-journal", "the hashes of a journal's values and the seals of a sealed "
           "journal are not checked", "a note on every run: \"The entries' hashes and a sealed journal's seals are not "

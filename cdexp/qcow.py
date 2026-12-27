@@ -19,8 +19,9 @@ qemu-img 7.2) are read with their password too: AES-128-CBC by 512-byte sector, 
 virtual disk (plain64), the key the password's first 16 bytes, zero-padded (as QEMU's crypto/block-qcow.c sets
 them; checked against qemu-img's own decryption, tests/fixtures/make-qcow-aes.sh). That format
 has no check of the password: a wrong one reads as noise, and that is said. Compressed clusters are not encrypted
-in it, as QEMU reads them. Not read: external data files and extended L2 entries (subclusters); each is refused by
-name.
+in it, as QEMU reads them. With extended L2 entries (version 3, extended_l2=on) each entry has a second word: two bits
+for each 32nd of the cluster (a subcluster), stored in it or read as zeros; with neither it is the backing file's.
+Not read: an image whose data is in an external file, which is refused by name.
 """
 
 from __future__ import annotations
@@ -157,6 +158,7 @@ class QcowDisk(io.RawIOBase):
         self.l2_entries = 1 << self.l2_bits if self.l2_bits else self.cluster // 8
         self.compressed_flag = 1 << 63 if version == 1 else COMPRESSED      # bit 63 in qcow version 1, 62 in qcow2
         self.size, self.compression = size, 0
+        self.extended = False           # extended L2 entries: a second word says what each 32nd of a cluster is
         incompatible, header_length = 0, 72 if version > 1 else 48
         if version == 3:
             incompatible, = struct.unpack_from(">Q", head, 72)
@@ -164,12 +166,14 @@ class QcowDisk(io.RawIOBase):
             if header_length > 104:
                 self.compression = self._read(104, 1)[0]
             if incompatible & INCOMPAT_EXTENDED_L2:
-                raise QcowError("extended L2 entries (subclusters): not read")
+                if cluster_bits < 14:
+                    raise QcowError(f"extended L2 entries with clusters of {self.cluster} bytes: QEMU's have 16 KiB or more")
+                self.extended, self.l2_entries = True, self.cluster // 16
             if incompatible & INCOMPAT_DATA_FILE:
                 raise QcowError("its data is in an external data file: not read")
             if incompatible & INCOMPAT_CORRUPT:
                 raise QcowError("QEMU marked this image corrupt: not read")
-            if incompatible & ~(INCOMPAT_DIRTY | INCOMPAT_COMPRESSION):
+            if incompatible & ~(INCOMPAT_DIRTY | INCOMPAT_COMPRESSION | INCOMPAT_EXTENDED_L2):
                 raise QcowError(f"incompatible features {incompatible:#x} this does not know")
         self.dirty = bool(incompatible & INCOMPAT_DIRTY)
         self.backing_format = None
@@ -399,10 +403,11 @@ class QcowDisk(io.RawIOBase):
             neverread.again(self, ("table", offset))
             return table
         self._aligned(offset, "an L2 table")
-        if offset + 8 * self.l2_entries > self.file_size:
+        words = self.l2_entries * (2 if self.extended else 1)
+        if offset + 8 * words > self.file_size:
             raise QcowReadError(f"an L2 table at {offset} runs past the image")
         with neverread.making(self, ("table", offset)):
-            table = struct.unpack(f">{self.l2_entries}Q", self._read(offset, 8 * self.l2_entries))
+            table = struct.unpack(f">{words}Q", self._read(offset, 8 * words))
         self._tables[offset] = table
         while len(self._tables) > TABLE_CACHE:
             self._tables.popitem(last=False)
@@ -410,11 +415,34 @@ class QcowDisk(io.RawIOBase):
 
     def entry(self, number: int) -> int:
         """Cluster `number`'s L2 entry (0 when its L2 table is not allocated)."""
+        return self._words(number)[0]
+
+    def _words(self, number: int) -> tuple[int, int]:
+        """Cluster `number`'s L2 entry, and what an extended one says of its parts (else 0)."""
         i1, i2 = divmod(number, self.l2_entries)
-        if i1 >= len(self.l1):
-            return 0
-        l2 = self.l1[i1] & L1_MASK
-        return self._l2(l2)[i2] if l2 else 0
+        l2 = self.l1[i1] & L1_MASK if i1 < len(self.l1) else 0
+        if not l2:
+            return 0, 0
+        table = self._l2(l2)
+        return (table[2 * i2], table[2 * i2 + 1]) if self.extended else (table[i2], 0)
+
+    def _parts(self, number: int, entry: int, bits: int, inside: int, n: int):
+        """Extended L2 entries: (bytes, what) for `n` bytes of a cluster from `inside`, by its 32 parts, each with a
+        bit that says it is stored in the cluster and one that says it reads as zeros; neither, and it is the backing
+        file's. Parts of one kind that follow each other are given as one."""
+        stored, zeros, offset = bits & 0xFFFFFFFF, bits >> 32, entry & L1_MASK
+        if stored & zeros or (stored and not offset):       # as QEMU refuses them
+            raise QcowReadError(f"cluster {number}'s entry contradicts itself: the image is damaged")
+        size, end = self.cluster // 32, inside + n
+        while inside < end:
+            part = inside // size
+            kind = (stored >> part & 1, zeros >> part & 1)
+            last = part + 1
+            while last * size < end and (stored >> last & 1, zeros >> last & 1) == kind:
+                last += 1
+            length = min(end, last * size) - inside
+            yield length, offset + inside if kind[0] else "zero" if kind[1] or self.parent is None else "below"
+            inside += length
 
     def _compressed(self, number: int, entry: int) -> bytes:
         data = self._clusters.get(number)
@@ -466,9 +494,18 @@ class QcowDisk(io.RawIOBase):
         while offset < end:
             number, inside = divmod(offset, self.cluster)
             n = min(end - offset, self.cluster - inside)
-            entry = self.entry(number)
+            entry, bits = self._words(number)
             if entry & self.compressed_flag:
                 yield offset, n, ("compressed", number, entry, inside)
+            elif self.extended:
+                if entry & L1_MASK:
+                    self._aligned(entry & L1_MASK, f"cluster {number}")
+                at = offset
+                for length, what in self._parts(number, entry, bits, inside, n):
+                    if isinstance(what, int) and what + length > self.file_size:
+                        raise QcowReadError(f"cluster {number} lies past the end of the image")
+                    yield at, length, what
+                    at += length
             elif entry & ZERO_FLAG and self.version == 3:
                 yield offset, n, "zero"
             elif entry & L1_MASK:
@@ -557,10 +594,18 @@ class QcowDisk(io.RawIOBase):
             if not l2:
                 below.append((first * self.cluster, (first + per) * self.cluster))
                 continue
-            for i2, entry in enumerate(self._l2(l2)):
+            table = self._l2(l2)
+            for i2, entry in enumerate(table[::2] if self.extended else table):
                 start = (first + i2) * self.cluster
                 if start >= self.size:
                     break
+                if self.extended and not entry & self.compressed_flag:
+                    at = start
+                    for length, what in self._parts(first + i2, entry, table[2 * i2 + 1], 0, self.cluster):
+                        if what != "zero":
+                            (below if what == "below" else own).append((at, min(at + length, self.size)))
+                        at += length
+                    continue
                 if entry & self.compressed_flag or (entry & L1_MASK and not (entry & ZERO_FLAG and self.version == 3)):
                     own.append((start, min(start + self.cluster, self.size)))
                 elif not (entry & ZERO_FLAG and self.version == 3):
@@ -601,6 +646,8 @@ class QcowDisk(io.RawIOBase):
         if len(self.snapshots) < self.snapshots_said:
             notes.append(f"its header counts {self.snapshots_said} internal snapshots, of which "
                          f"{len(self.snapshots)} could be listed")
+        if self.extended:
+            notes.append(f"extended L2 entries ({self.cluster // 32}-byte subclusters)")
         if self.dirty:
             notes.append("marked dirty (not closed cleanly)")
         if self.compression:
