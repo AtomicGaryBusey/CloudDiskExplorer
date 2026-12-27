@@ -857,7 +857,7 @@ def test_reiserfs_newer_items_come_first_and_older_ones_fill_what_they_leave():
         assert {at: n for n, lo, hi in got for at in range(lo, hi)} == want
         assert sum(hi - lo for _, lo, hi in got) == len(want) and got == sorted(got, key=lambda p: p[1])
     fs = object.__new__(ReiserFS)
-    fs.block_size = 4096
+    fs.block_size, fs.sb = 4096, {"block_count": 100}
     newer = (4097, TYPE_DIRECT, b"tail" * 25, None)
     older = (1, TYPE_INDIRECT, struct.pack("<3I", 7, 8, 0), None)
     assert fs._pieces((2, 9), 12_000, [newer, older]) == [
