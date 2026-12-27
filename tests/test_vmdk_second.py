@@ -62,6 +62,68 @@ def test_a_sector_that_cannot_be_read_is_taken_from_the_second_copy(sets, sector
     assert _sha(disk) == want["base.vmdk"][0] and disk.mended
 
 
+def test_what_can_be_read_of_the_first_copy_is_still_used(sets):
+    """One sector of the directory's or table's cannot be read, and the second copy lacks what another one holds."""
+    folder, _ = sets
+    good = (folder / "base.vmdk").read_bytes()
+    held = [x for x in struct.unpack_from("<128I", good, GT * 512) if x > 1]
+    three = _put(good, GT + 2, struct.pack("<I", held[0]).ljust(512, b"\0"))      # a grain that only the first copy has
+    disk = vmdk.VmdkDisk(BadDisk(three, range(GT * 512, GT * 512 + 512)))
+    assert disk.grain_sector(256) == held[0] and disk.grain_sector(0) == struct.unpack_from("<I", good, GT * 512)[0]
+    assert disk.mended == {(0, 0)}
+
+
+def test_a_table_that_two_entries_name_is_mended_for_each_by_its_own_copy(sets):
+    folder, _ = sets
+    good = (folder / "base.vmdk").read_bytes()
+    first, other = struct.unpack_from("<2I", good, SECOND_GD * 512)
+    both = _put(_put(good, GT, bytes(512)), GD, struct.pack("<2I", GT, GT))
+    want = [struct.unpack_from("<I", good, at * 512)[0] for at in (first, other)]
+    assert want[0] and want[0] != want[1]
+    for order in ((0, 1), (1, 0)):
+        disk = _open(both)
+        assert {n: disk.grain_sector(n * 512) for n in order} == dict(enumerate(want))
+        assert {n: disk.grain_sector(n * 512) for n in order} == dict(enumerate(want))      # from the cache
+
+
+def test_a_mended_table_is_kept(sets):
+    folder, _ = sets
+    disk = _open(_put((folder / "base.vmdk").read_bytes(), GT, bytes(512)))
+    sector = disk.grain_sector(0)
+    disk._read = None                       # nothing is read again
+    assert sector > 1 and disk.grain_sector(0) == sector
+
+
+def test_zeros_of_the_second_copy_in_an_unread_sectors_place_are_said(sets):
+    """The first copy's sector cannot be read and the second's holds zeros: never written, as far as can be known."""
+    folder, _ = sets
+    good = (folder / "base.vmdk").read_bytes()
+    assert not any(good[(GT + 3) * 512:(GT + 4) * 512])
+    disk = vmdk.VmdkDisk(BadDisk(good, range((GT + 3) * 512, (GT + 4) * 512)))
+    assert disk.grain_sector(384) == 0 and disk.mended == {(0, 384)}
+
+
+def test_a_directory_that_names_one_table_many_times_is_not_compared_each_time(sets, monkeypatch):
+    folder, _ = sets
+    disk = _open((folder / "base.vmdk").read_bytes())
+    reads = []
+    count = disk.file_size // 2048 + 5000
+
+    def directory(sector, tables, index=-1):
+        if index < 0:
+            return [GT] * count
+        reads.append(index)
+        return [0] * tables
+
+    disk.gd = [GT] * count
+    monkeypatch.setattr(disk, "_directory", directory)
+    found = vmdk.compare_tables(disk)
+    assert len(reads) == 2 * (disk.file_size // 2048) and found["not_read"] == 5000 and found["tables"] == count
+    monkeypatch.setattr(vmdk, "MAX_COMPARED", 10 * 2048)
+    reads.clear()
+    assert vmdk.compare_tables(disk)["not_read"] == count - 10 and len(reads) == 20
+
+
 def test_a_source_that_does_not_answer_is_not_the_images_damage(sets):
     folder, _ = sets
     good = (folder / "base.vmdk").read_bytes()
@@ -138,7 +200,22 @@ def test_the_command_and_the_gui_say_that_the_second_copy_was_read(sets, capsys,
     err = capsys.readouterr().err
     assert "warning: 1 damaged sector(s) of a VMDK's grain directory or tables were read from the image's second copy" in err
     server.json("POST", "/api/disks", {"name": "vm", "url": str(path)}, expect=201)
-    assert "read from the image's second copy" in server.json("GET", "/api/disks/vm")["image"]
+    first = server.json("GET", "/api/disks/vm")["image"]
+    assert "1 damaged sector of its grain directory or tables read from the image's second copy" in first
+
+
+def test_the_gui_goes_on_describing_an_open_disk_as_it_did(sets, env, server):  # noqa: F811
+    """The cdexp MCP server tells disks apart by this text, and an unlock makes it again: damage met since does not change it."""
+    folder, _ = sets
+    path = folder / "base.vmdk"
+    path.write_bytes(_put(path.read_bytes(), GT + 5, bytes(512)))           # in the second table: not read when it is opened
+    server.json("POST", "/api/disks", {"name": "vm", "url": str(path)}, expect=201)
+    first = server.json("GET", "/api/disks/vm")["image"]
+    state = server.app.library.disk("vm")
+    disk = getattr(state.disk, "disk", state.disk)
+    disk.mended.add((0, 0))                 # (as a read of the first table would, were it damaged too)
+    state.invalidate()
+    assert server.json("GET", "/api/disks/vm")["image"] == first
 
 
 def test_a_file_named_many_times_is_compared_once(sets):

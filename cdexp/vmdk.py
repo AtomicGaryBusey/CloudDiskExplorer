@@ -50,6 +50,7 @@ MAX_GRAIN = 1 << 24                  # 16 MiB: far above any grain VMware makes 
 MAX_DESCRIPTOR = 1 << 20
 MAX_GD_ENTRIES = 1 << 24
 GRAIN_CACHE = 64
+MAX_COMPARED = 256 << 20             # bytes of grain tables compared by check-disk: a 4 TiB disk's, at 64 KiB grains
 PER_SECTOR = SECTOR // 4             # entries of a directory or table in a sector
 MAX_DESCRIPTOR_LINE = 4096
 TABLE_CACHE_BYTES = 64 << 20         # grain tables kept in memory, most recently used last
@@ -205,6 +206,7 @@ class VmdkDisk(io.RawIOBase):
                 raise
             self.below = self._from_parent
         self.mended: set[tuple[int, int]] = set()   # (a table's number, or -1 for the directory; its sector) from the second
+        self.mended_said: int | None = None     # how many of them describe() says, once keep_said has fixed it
         self.second_at = header["rgd"] if header["flags"] & FLAG_SECOND and not self.compressed else 0
         self._second_gd: array | None = None
         self.gd = self._mend(-1, header["gd"], self.second_at, tables)
@@ -271,13 +273,15 @@ class VmdkDisk(io.RawIOBase):
     def _mend(self, index: int, first: int, second, count: int) -> array:
         """The directory (`index` -1) or grain table `index` at sector `first`, each sector of it that is damaged taken
         from the copy at `second` (a sector, or what gives it when asked), where that copy's is not."""
-        entries, why = None, None
+        entries, why, lost = None, None, set()      # lost: not read at all, so the second copy's, zeros too, is all there is
         try:
             entries = self._directory(first, count, index)
             bad = self._bad_sectors(entries)
         except (VmdkError, OSError) as exc:
             _damaged(exc)
-            why, bad = exc, list(range(0, count, PER_SECTOR))
+            why = exc
+            entries, lost = self._by_sector(first, count, index)
+            bad = sorted(lost.union(self._bad_sectors(entries)))
         if bad:
             other = second() if callable(second) else second
             if other and other != first:
@@ -286,17 +290,28 @@ class VmdkDisk(io.RawIOBase):
                 except (VmdkError, OSError) as exc:
                     _damaged(exc)
                 else:
-                    worse = () if entries is None else set(self._bad_sectors(copy))
-                    entries = entries if entries is not None else copy
+                    worse = set(self._bad_sectors(copy))
+                    why = None
                     for at in bad:
-                        if at not in worse:
+                        if at in lost or at not in worse:
                             entries[at:at + PER_SECTOR] = copy[at:at + PER_SECTOR]
                             if (index, at) not in self.mended:
                                 self.mended.add((index, at))
                                 SECOND.count += 1
-        if entries is None:
+        if why is not None:
             raise why
         return entries
+
+    def _by_sector(self, first: int, count: int, index: int) -> tuple[array, set[int]]:
+        """What can be read of a directory or table, sector by sector, and the sectors that cannot."""
+        entries, lost = array("I", bytes(count * 4)), set()
+        for at in range(0, count, PER_SECTOR):
+            try:
+                entries[at:at + PER_SECTOR] = self._directory(first + at // PER_SECTOR, min(PER_SECTOR, count - at), index)
+            except (VmdkError, OSError) as exc:
+                _damaged(exc)
+                lost.add(at)
+        return entries, lost
 
     def _directory(self, sector: int, tables: int, index: int = -1) -> array:
         if sector * SECTOR + tables * 4 > self.file_size:
@@ -314,13 +329,19 @@ class VmdkDisk(io.RawIOBase):
         sector = self.gd[index]
         if sector == 0:
             return None
-        table = self._tables.get(sector)
+        # A table mended from its second copy is kept for its own number only: another entry of the directory that names
+        # the same sector has another second copy.
+        own = -1 - index
+        kept = own if own in self._tables else sector
+        table = self._tables.get(kept)
         if table is not None:
-            self._tables.move_to_end(sector)
-            neverread.again(self, ("table", sector))
+            self._tables.move_to_end(kept)
+            neverread.again(self, ("table", kept))
             return table
         with neverread.making(self, ("table", sector)):
             table = self._mend(index, sector, lambda: self._second(index), self.gtes)
+        if any((index, at) in self.mended for at in range(0, self.gtes, PER_SECTOR)):
+            sector = own
         self._tables[sector] = table
         while len(self._tables) > self._table_limit:
             self._tables.popitem(last=False)
@@ -497,8 +518,8 @@ class VmdkDisk(io.RawIOBase):
             notes.append("deflate-compressed grains")
         if self.header["unclean"]:
             notes.append("not closed cleanly (uncleanShutdown set)")
-        if self.mended:
-            notes.append(f"{len(self.mended)} damaged sector{'s' if len(self.mended) > 1 else ''} of its grain directory or "
+        if count := len(self.mended) if self.mended_said is None else self.mended_said:
+            notes.append(f"{count} damaged sector{'s' if count > 1 else ''} of its grain directory or "
                          "tables read from the image's second copy")
         return (f"VMDK, {kind}, {self.size / 2**30:.2f} GiB, {self.grain >> 10} KiB grains"
                 + (f"; {', '.join(notes)}" if notes else ""))
@@ -531,10 +552,19 @@ def _with_second(disk):
         disk = getattr(disk, "parent", None)
 
 
+def keep_said(disk) -> None:
+    """From now on describe() says of `disk` what it says now: who tells disks apart by that text (the MCP server) must not
+    take this one for another when more damage is met."""
+    for part in _with_second(disk):
+        if part.mended_said is None:
+            part.mended_said = len(part.mended)
+
+
 def compare_tables(disk, log=lambda text: None) -> dict | None:
     """The first grain tables of a VMDK against the second, whole, as they lie in the file: how many were compared, how many
     differ, and the grains whose entry differs, by which of the two has them. None where nothing is kept twice."""
     found = {"tables": 0, "differ": 0, "only_first": 0, "only_second": 0, "other_place": 0, "not_read": 0}
+    left = MAX_COMPARED // 4
     extents = 0
     for part in _with_second(disk):
         extents += 1
@@ -548,10 +578,19 @@ def compare_tables(disk, log=lambda text: None) -> dict | None:
             found["not_read"] += len(part.gd)
             continue
         empty = array("I", bytes(part.gtes * 4))
+        # A directory can name one table millions of times: true ones cannot hold more than the file does
+        room, said = part.file_size // 4, 0
         for index, places in enumerate(zip(ours, theirs)):
-            if index % 4096 == 0:
-                log(f"comparing the two copies of the VMDK's grain tables: {index} of {len(ours)}")
             found["tables"] += 1
+            if not any(places):
+                continue
+            room, left, said = room - part.gtes, left - part.gtes, said - part.gtes
+            if room < 0 or left < 0:
+                found["not_read"] += 1
+                continue
+            if said < 0:                # (and a job's cancel is heard there)
+                log(f"comparing the two copies of the VMDK's grain tables: {index} of {len(ours)}")
+                said = 1 << 21
             try:
                 first, second = (part._directory(at, part.gtes, index) if at else empty for at in places)
             except (VmdkError, OSError) as exc:
@@ -577,7 +616,8 @@ def tables_said(found: dict) -> str:
                     f"(grains only the first has: {found['only_first']}, only the second: {found['only_second']}, "
                     f"at another place or marked otherwise: {found['other_place']})")
     if found["not_read"]:
-        said.append(f"{found['not_read']} of {found['tables']} could not be compared: one of the two cannot be read")
+        said.append(f"{found['not_read']} of {found['tables']} could not be compared: one of the two cannot be read, or they are "
+                    "more than the file, or this check, can hold")
     return "; ".join(said) + (". Reads use the first copy, and the second for a sector of the first that cannot be read, "
                               "holds zeros or names a place past the file's end")
 
@@ -602,7 +642,7 @@ def _setup(disk: VmdkDisk, fh, source: str, below, capacity_sectors: int, grain_
     disk.grains = -(-capacity_sectors // grain_sectors)
     disk.compressed = False
     disk.descriptor, disk.cid = {}, None
-    disk.second_at, disk.mended = 0, set()      # neither layout's second copy, where there is one, is known
+    disk.second_at, disk.mended, disk.mended_said = 0, set(), None      # neither layout's second copy, where there is one, is known
     disk.header = {"unclean": False}
     disk._tables = OrderedDict()
     disk._table_limit = max(1, table_bytes // (gtes * entry))

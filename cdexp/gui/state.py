@@ -1263,8 +1263,10 @@ class DiskState:
                 footer = read_footer(view)
                 written = sum(end - start for start, end in disk.allocated) if disk.allocated is not None else None
                 from .. import cli
+                from ..vmdk import keep_said
 
                 vols = self._rows(view, volumes(view))
+                keep_said(getattr(disk, "disk", disk))
                 self._layout = {
                     "size": disk.size,
                     "vhd": {"type": footer.disk_type, "size": footer.current_size} if footer else None,
