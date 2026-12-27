@@ -145,6 +145,54 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261226c: ad1a27c1 (named 2026-12-26, tag object `38bebfc9`)
+
+The thirty-fifth named build, named on my own judgment under the owner's standing word of 2026-12-19. 21 commits after `stable-20261226b`. CHANGELOG.md
+has every change; what matters most:
+
+- **Security:** `gcp open` attaches the evidence only once the reader VM has started from its own disk and published its certificate. Before, a reader could
+  start the evidence's own system (see `stable-20261226b`, Known in it). Google does not restart the VM, and its key is in its memory only.
+- **Security:** a running reader gets another disk only after it has shown again that it is the one made here. **Readers started by earlier versions are
+  refused: `cdexp gcp close` them and `cdexp gcp open` again.** Run on Google Cloud at `5ee9e0a0`, the last change to the reader: 30 of 30 checks.
+- **New:** `diff --hash-changed` compares the contents of only the files whose entries differ already, inside disk images too.
+- **New:** `fat-orphans` tries the boot sectors of earlier FAT file systems on the directories that do not fit the volume.
+- **New:** `clock-changes` says what each row rests on, names the logged change that explains one, and gives a verdict for each stretch on a wrong clock.
+- **New:** `srum --clock-corrected` gives the corrected time beside each one written on a wrong clock.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- `fat-orphans` does not look for an earlier boot sector where more than 2 GiB are written outside the partitions, and says so*.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `ad1a27c1370cb056763f973c134119b80e2ae1fa`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2`, the second run | 8,921 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 57 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run`, 5 jobs | 8,957 passed, 147 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 942 of 942 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 131 min |
+| Linux ARM64 | 2 | (pending) | | | | | |
+| Windows ARM64 | 2 | (pending) | | | | | |
+
+The first whole run on macOS had 1 failure in 8,921 tests, and the build was run whole again unchanged. The failure was the tests' own: their web server let 5
+connections wait, macOS reset one on a busy machine, and a test that counts requests saw one more, as the block was asked for again. Each reset was seen
+when it was run again with the errors recorded; with 128 connections (`37b35958`, tests only, after this build) 30 of 30 runs passed, ten at once.
+
+Not verified: on Google Cloud, a reader under an organization policy, a Spot reader, a customer-managed key, and two computers in one project. No command was run
+against a live AWS or Azure account for this build. The refusals to delete what somebody else made were tested with a stand-in only.
+
+The MCP server's build for it is `fe9eb3c2` (`mcp-stable-20261226c`), whose suite passed against it on macOS (11,730 passed, 88 skipped,
+0 failed) and Windows x64 (11,695 passed, 123 skipped, 0 failed).
+
 ### stable-20261226b: 3c6d4728 (named 2026-12-26, tag object `890120ab`)
 
 The thirty-fourth named build, named on my own judgment under the owner's standing word of 2026-12-19. 28 commits after `stable-20261226`. CHANGELOG.md
