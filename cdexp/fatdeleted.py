@@ -127,22 +127,32 @@ def folder_bytes(stream, is_root: bool, budget: Budget | None = None) -> tuple[b
                     + (f" (and {len(bad) - 1} more places)" if len(bad) > 1 else ""))
     if len(data) >= 64 and not is_root and not (bad and bad[0][0] == 0) and data[:11] != b".          ":
         said.append('it does not begin with the "." entry every folder has')
-    at, broken, gaps = 0, 0, []
-    while at < len(data) and (data[at] or _resumes(data, at, bool(broken))):
-        if not data[at]:
-            after = _resumes(data, at, bool(broken))
-            gaps.append((at, after))
-            data[at:after] = NO_ENTRY * ((after - at) // 32)
-            at = after
-            continue
-        broken += _broken(data[at:at + 32])
-        at += 32
+    gaps, broken, _ = past_ends(data)
     if gaps:
         said.append(gaps_said(gaps))
     if broken:
         said.append(f"{broken} of its 32-byte entries hold what no entry does: what was there is lost, and names listed "
                     f"from them are not to be trusted")
     return bytes(data), said
+
+
+def past_ends(data: bytearray) -> tuple[list[tuple[int, int]], int, int | None]:
+    """The places [(first byte, end)] of a folder's `data` that would end it though entries follow (_resumes), how many
+    entries hold what none does, and where it does end (None: at the end of `data`). In `data` those places then hold
+    slots that readers pass over."""
+    at, broken, gaps = 0, 0, []
+    while at < len(data):
+        if not data[at]:
+            after = _resumes(data, at, bool(broken))
+            if not after:
+                return gaps, broken, at
+            gaps.append((at, after))
+            data[at:after] = NO_ENTRY * ((after - at) // 32)
+            at = after
+            continue
+        broken += _broken(data[at:at + 32])
+        at += 32
+    return gaps, broken, None
 
 
 def _resumes(data: bytearray, end: int, broken: bool) -> int | None:

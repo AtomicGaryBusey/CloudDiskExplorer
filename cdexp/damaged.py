@@ -13,6 +13,7 @@ from bisect import bisect_left, bisect_right
 
 from dissect.util.stream import RangeStream
 
+from .bounded import Capped
 from .unread import SECTOR, damage
 
 MAX_FAILED = 1 << 16        # reads that failed, of one `around` that is given no budget: past it a piece that fails is
@@ -160,6 +161,26 @@ def around(stream, at: int, size: int, budget: Budget | None = None) -> tuple[by
         if len(data) < length:
             break
     return b"".join(out), bad
+
+
+class Ends:
+    """The folders of a volume whose entries end where a whole sector of zeros begins. One whose last sector was overwritten
+    looks so, and one that only ends there: alone it says nothing, beside clusters that nothing names it does."""
+
+    def __init__(self):
+        self.folders = Capped(20)
+
+    def met(self, path: str, data, at: int | None) -> None:
+        """`at`: where the folder's entries end in `data`; None at the end of it."""
+        if at is not None and at % 512 == 0 and not any(data[at:at + 512]):
+            self.folders.add(path)
+
+    def said(self, also: str = "") -> str:
+        """`also`: which other sound folders look so on this file system."""
+        count = len(self.folders) + self.folders.dropped
+        return (f"what named the clusters that nothing reaches can have been in {count} folder(s) whose entries end where a "
+                f"whole sector of zeros begins, as they do when that sector was overwritten (about one sound folder in 16 "
+                f"ends so too{also}): {self.folders.said()}")
 
 
 class Gaps:

@@ -2,7 +2,8 @@ r"""check-volume on FAT12, FAT16 and FAT32: what chkdsk looks at, reported and n
 
 Written from Microsoft's FAT specification (FAT: General Overview of On-Disk Format, 1.03), reading the boot sector,
 the FATs and the directories from the volume's bytes here rather than through the parser the volume is browsed with,
-so a fault in one is not hidden by the other.
+so a fault in one is not hidden by the other. One step is shared: where a folder's entries go on after an end mark that is
+damage (fatdeleted.past_ends), or what `ls` lists would be said here to be lost.
 
 - the FAT copies: each FAT should be the same as the first, unless FAT32's mirroring is turned off (BPB_ExtFlags);
 - FAT32's backup boot sector (BPB_BkBootSec, sector 6) against the boot sector;
@@ -28,7 +29,9 @@ from __future__ import annotations
 import struct
 from array import array
 
-from .damaged import MAX_FAILED, Budget, Gaps, pieces
+from .damaged import MAX_FAILED, Budget, Ends, Gaps, pieces
+from .exfat import gaps_said
+from .fatdeleted import NO_ENTRY, past_ends
 from .mftmirror import boot_sector
 
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (FAT32 allows 2^28; arrays of 4 bytes each)
@@ -302,6 +305,20 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         budget[0] -= len(chain)
         return chain, problem
 
+    ends = Ends()
+
+    def whole(path: str, data: bytes, gaps: Gaps) -> bytes:
+        """A folder's bytes, going on where an end mark is damage and entries follow it, as the reader does."""
+        data = bytearray(memoryview(data)[:len(data) // 32 * 32])
+        for start, end in gaps.parts:                       # what was not read is no end mark
+            start, end = start // 32, min(-(-end // 32), len(data) // 32)
+            data[start * 32:end * 32] = NO_ENTRY * (end - start)
+        zeros, _, at = past_ends(data)
+        if zeros and listed_ok("folder"):
+            finding("folder", "inconsistent", gaps_said(zeros), path)
+        ends.met(path, data, at)
+        return bytes(data)
+
     def contents(path: str, chain: list[int]) -> tuple[bytes, Gaps]:
         """A folder's bytes, saying what of them cannot be read."""
         data, gaps = fat.clusters_of(chain)
@@ -313,7 +330,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                                                   f"{fat.offset(chain[first_bad // fat.cluster]) + first_bad % fat.cluster}"
                                                   f", cannot be read: the names there are not known, and what they "
                                                   f"name is not checked", path)
-        return data, gaps
+        return whole(path, data, gaps), gaps
 
     def directory(data: bytes, gaps: Gaps):
         """(name, attributes, first cluster, size) of each live entry in a directory's bytes."""
@@ -408,6 +425,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
             lacking["folders"] += 1
             said_unread("the root directory", where, root[1], "the names there are not known, and what they name is "
                                                               "not checked", "/")
+        root = whole("/", *root), root[1]
     log("check-volume: walking the directory tree")
     walk("/", *root, 0)
     if fat.budget.spent:
@@ -423,7 +441,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         return findings, coverage
     for kind, count in listed.items():
         if count > MAX_LISTED:
-            findings.append({"check": {"cross": "cross-link", "unread": "unread"}.get(kind, "chain"), "severity": "note",
+            findings.append({"check": {"cross": "cross-link", "unread": "unread", "folder": "folder"}.get(kind, "chain"), "severity": "note",
                              "detail": f"{count - MAX_LISTED} more like the above not listed", "path": None})
     # Lost chains: in use, reached by nothing. A chain's head is a lost cluster no other lost cluster points to.
     def lost_heads():
@@ -431,6 +449,8 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
         pointed = {first[c] for c in lost if 2 <= first[c] < fat.end}
         return lost, [c for c in lost if c not in pointed]
     lost, heads = lost_heads()
+    if lost and ends.folders:
+        finding("folder", "note", ends.said())
     why = " and ".join([f"{lacking['folders']} folder(s) could not be read whole"] * bool(lacking["folders"])
                        + [f"{lacking['chains']} chain(s) could not be followed to their end"] * bool(lacking["chains"]))
     # Lost directories first (a chain that starts with a directory's "." entry, as chkdsk turns into FOUND.000\DIR0000):

@@ -762,3 +762,81 @@ def test_stat_hashes_and_the_details_say_the_second_fat_was_read(server, env, tm
     notes = {r["path"]: r["note"] for r in map(json.loads, capsys.readouterr().out.splitlines())}
     assert "1 of the 1 links of this file's cluster chain" in notes["/BIG/F61"]
     assert not any("second FAT" in (note or "") for path, note in notes.items() if path != "/BIG/F61")
+
+
+def _findings_of(data, kind="fat") -> list:
+    volume = next(v for v in volumes(data if isinstance(data, BadDisk) else BadDisk(bytes(data))) if v.fs_type)
+    return (fatcheck if kind == "fat" else exfatcheck).check(volume.fh)[0]
+
+
+def _words(findings, kind) -> str:
+    return "\n".join(f"{f['path']}: {f['detail']}" for f in findings if f["check"] == kind)
+
+
+def test_check_volume_goes_on_after_a_sector_of_zeros_as_the_listing_does():
+    """It ended the folder there: F61, which `ls` lists, had its clusters said to be reached by nothing."""
+    assert not _words(_findings_of(_fat32()), "folder") + _words(_findings_of(_fat32()), "lost")
+    found = _findings_of(_damaged(_fat32(), _cluster(BIG[1]), "zeros"))
+    assert "/BIG: bytes 512 to 1024 of it are zeros" in _words(found, "folder")
+    assert "cluster 200" not in _words(found, "lost")
+
+
+def test_check_volume_names_the_folders_whose_end_can_be_a_lost_sector():
+    found = _findings_of(_damaged(_fat32(), _cluster(BIG[3]), "zeros"))
+    assert "cluster 200" in _words(found, "lost")
+    said = _words(found, "folder")
+    assert "in 1 folder(s)" in said and said.endswith("/BIG") and [
+        f["severity"] for f in found if f["check"] == "folder"] == ["note"]
+    data = _fat32()                                         # the same end, with nothing lost: it only ends there
+    data[_cluster(BIG[3]):_cluster(BIG[3]) + 512] = bytes(512)
+    _link(data, [200, 0])
+    _link(data, [300, 0])
+    for fat in (FAT1, FAT2):
+        struct.pack_into("<2I", data, fat + 4 * 200, 0, 0)
+        struct.pack_into("<I", data, fat + 4 * 300, 0)
+    assert not _words(_findings_of(data), "folder") + _words(_findings_of(data), "lost")
+
+
+def test_check_volume_does_not_take_what_it_cannot_read_for_a_folder_s_end():
+    found = _findings_of(_damaged(_fat32(), _cluster(BIG[1]), "unreadable"))
+    assert "/BIG: 512 bytes of the folder" in _words(found, "unread") and "cluster 200" not in _words(found, "lost")
+    assert not _words(found, "folder")
+
+
+def test_what_cannot_be_read_ends_no_exfat_folder_either():
+    found = _findings_of(_damaged(_image("exfat"), MANY + 512, "unreadable"), "exfat")
+    assert _words(found, "unread") and "of it are zeros" not in _words(found, "folder")
+
+
+def test_check_volume_goes_on_after_a_sector_of_zeros_on_exfat():
+    whole = _findings_of(_image("exfat"), "exfat")
+    assert not _words(whole, "folder") + _words(whole, "lost")
+    found = _findings_of(_damaged(_image("exfat"), MANY + 512, "zeros"), "exfat")
+    assert "/many: bytes 512 to 1024 of it are zeros" in _words(found, "folder")
+    lost = _words(found, "lost")                               # the few files that sector named, not the hundreds after it
+    assert not lost or int(lost.split(" cluster(s)")[0].split()[-1]) < 20
+
+
+def test_check_volume_names_the_exfat_folders_whose_end_can_be_a_lost_sector():
+    data = _image("exfat")
+    fs = next(v for v in volumes(BadDisk(bytes(data))) if v.fs_type).fs
+    folder = next(e for e in fs.directory() if e.name == "many")
+    clusters, held = fs._folder_bytes(folder, [])
+    used = next(at for at in range(0, len(held), 32) if not held[at])
+    start = (used - 1) // 512 * 512                         # the last sector that has entries
+    at = fs.cluster_offset(clusters[start // fs.cluster_size]) + start % fs.cluster_size
+    found = _findings_of(_damaged(data, at, "zeros"), "exfat")
+    assert _words(found, "lost")
+    assert "/many" in _words(found, "folder") and "each empty one" in _words(found, "folder")
+
+
+def test_only_a_whole_sector_of_zeros_can_be_a_lost_one():
+    entry = _entry(b"F", 0x20, 0)
+    for data, named in ((entry * 16 + bytes(512), 1), (entry * 16 + bytes(32) + entry * 15, 0),
+                        (entry * 15 + bytes(544), 0), (entry * 16, 0)):
+        ends = damaged.Ends()
+        ends.met("/a", data, fatdeleted.past_ends(bytearray(data))[2])
+        assert len(ends.folders) == named
+    for n in range(30):
+        ends.met(f"/{n}", bytes(512), 0)
+    assert "in 30 folder(s)" in ends.said() and ends.said().endswith("/19 and 10 more")

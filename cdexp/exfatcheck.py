@@ -23,7 +23,8 @@ clusters are free, and writers leave old values there.
 
 A place that cannot be read costs what lies in it, not the check: it is said ("unread"), and the rest is checked. Where
 a folder's entries or the way on along a chain are not known, a cluster in use that nothing reaches may belong to what
-was not read, so it is given as a note and not called lost.
+was not read, so it is given as a note and not called lost. A folder is read on after a sector of zeros that entries
+follow, as the listing does (exfat.past_zeros).
 """
 
 from __future__ import annotations
@@ -31,7 +32,8 @@ from __future__ import annotations
 import struct
 from array import array
 
-from .damaged import MAX_FAILED, Budget, Gaps, around, pieces
+from .damaged import MAX_FAILED, Budget, Ends, Gaps, around, pieces
+from .exfat import PASSED_OVER, gaps_said, past_zeros
 from .mftmirror import boot_sector
 
 MAX_CLUSTERS = 1 << 26          # clusters checked at most (4 bytes each in the owner and FAT arrays)
@@ -154,7 +156,7 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     listed: dict[str, int] = {}
 
     def finding(kind, severity, detail, path=None):
-        if kind in ("chain", "entry-set", "bitmap", "cross-link", "unread"):
+        if kind in ("chain", "entry-set", "bitmap", "cross-link", "unread", "folder"):
             listed[kind] = listed.get(kind, 0) + 1
             if listed[kind] > MAX_LISTED:
                 return
@@ -360,8 +362,18 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
     walked: set[int] = set()
     read_bytes = [0]
 
+    ends = Ends()
+
     def walk(path: str, data: bytes, gaps: Gaps, depth: int):
         nonlocal entries
+        data = bytearray(memoryview(data)[:len(data) // 32 * 32])
+        for start, end in gaps.parts:                       # what was not read is no end mark
+            start, end = start // 32, min(-(-end // 32), len(data) // 32)
+            data[start * 32:end * 32] = PASSED_OVER * (end - start)
+        zeros, at = past_zeros(data)                        # it goes on where entries follow, as the reader does
+        if zeros:
+            finding("folder", "inconsistent", gaps_said(zeros), path)
+        ends.met(path, data, at)
         at = 0
         while at + 32 <= len(data):
             if gaps and gaps.over(at, at + 32):
@@ -446,7 +458,8 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                     lacking["folders"] += 1
                     said_clusters("the folder", found, inner_gaps, "the names there are not known, and what they name is "
                                                                    "not checked", child)
-                walk(child, inner[:length], inner_gaps, depth + 1)
+                inner = inner[:length]          # one copy kept while what is in it is walked
+                walk(child, inner, inner_gaps, depth + 1)
 
     log("check-volume: walking the directory tree")
     walk("/", root, root_gaps, 0)
@@ -499,6 +512,8 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                            + [f"{lacking['chains']} chain(s) could not be followed to their end"]
                            * bool(lacking["chains"]))
         coverage["clusters in use that nothing reaches"] = f"not known: {why}" if why else len(lost)
+        if lost and ends.folders:
+            finding("folder", "note", ends.said(", and each empty one"))
         if lost:
             runs = []
             for c in lost:

@@ -1289,8 +1289,9 @@ A damaged part of a FAT or exFAT volume costs what lies in it, and the build say
   each. After that a folder is listed up to its first bad place, and its note says that the rest was not looked at.
 - **exFAT checksums.** A live entry set whose checksum is wrong is listed, and its folder's note counts it.
 
-A sector of zeros at the end of a folder looks the same as a folder that ends there, so its loss is not said.
-[`check-volume`](#check-volume) can show it: the clusters of the lost files belong to no file.
+A sector of zeros at the end of a folder looks the same as a folder that ends there, so `ls` and the build do not say it.
+[`check-volume`](#check-volume) shows it when files were lost: their clusters belong to no file (`lost`), and it names the
+folders where the lost names can have been (`folder`).
 
 #### Deleted FAT entries
 
@@ -6319,6 +6320,7 @@ volume is browsed with). None of the NTFS and ReFS options apply.
 | `dirty` | FAT[1]'s clean-shutdown bit is clear (in use, or removed without ejecting), or its hard-error bit (`note`) |
 | `bad` | Clusters marked bad (`note`) |
 | `chain` | A live file's or folder's cluster chain loops, runs into a free or bad cluster or out of the data area, or is shorter than its size needs (its end is lost) or longer |
+| `folder` | A folder has a sector of zeros, or another false end mark, with entries after it (`inconsistent`: the check goes on after it, as `ls` does). Or clusters are lost, and these folders end where a whole sector of zeros begins (`note`: the lost names can have been there, or the folder only ends there) |
 | `cross-link` | Two chains share clusters: once per pair, with the count and the first shared cluster |
 | `lost-directory` | A lost chain that starts with a directory's `.` entry (what chkdsk recovers as FOUND.000\DIR0000): its cluster, the cluster its `..` names (0: it was in the root), and its entries with their sizes; it is walked like the root, so its files' chains are checked under it and not listed again |
 | `lost` | Clusters in use that no file or folder reaches, as chains: each one's first cluster, volume byte offset, length and first bytes (what chkdsk gathers into FOUND.000) |
@@ -6350,6 +6352,8 @@ through the parser it is browsed with), `check-volume` checks, and never repairs
 - each live file's and folder's clusters: a contiguous run when NoFatChain is set (whose FAT entries the specification
   leaves undefined, so they are not judged), the FAT chain otherwise, which may not loop, run into a free or bad
   entry or out of the heap, and must hold the clusters DataLength needs (`chain`);
+- folders with a sector of zeros and entries after it, and, when clusters are lost, the folders that end where a whole
+  sector of zeros begins (`folder`, as on FAT);
 - clusters two files share (`cross-link`), a file's clusters the allocation bitmap marks free (`bitmap`: a later write
   could take them), and clusters the bitmap marks in use that nothing reaches (`lost`, with each run's first bytes);
 - with two FATs (TexFAT), the second against the first (`fat-copies`, a note).

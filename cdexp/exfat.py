@@ -54,6 +54,26 @@ def not_looked_at(at: int) -> str:
     return f"from byte {at} on it was not looked at: too many reads of this volume's folders failed"
 
 
+def past_zeros(data: bytearray) -> tuple[list[tuple[int, int]], int | None]:
+    """The places [(first byte, end)] of a folder's `data` that would end it and have entries after them, and where it does
+    end (None: at the end of `data`). In `data` they then hold entries that readers pass over."""
+    at, gaps = 0, []
+    while at < len(data):
+        if data[at]:
+            at += ENTRY
+            continue
+        start = at - at % SECTOR
+        after = start + SECTOR
+        while after < len(data) and not any(data[after:after + SECTOR]):
+            after += SECTOR
+        if any(data[start:start + SECTOR]) and not _broken(data[start:start + SECTOR]) or after >= len(data):
+            return gaps, at
+        gaps.append((at, after))
+        data[at:after] = PASSED_OVER * ((after - at) // ENTRY)
+        at = after
+    return gaps, None
+
+
 def gaps_said(gaps: list[tuple[int, int]]) -> str:
     """What is said of a folder's places [(first byte, end)] that would end it, with entries after them."""
     more = f" (and {len(gaps) - 1} more places)" if len(gaps) > 1 else ""
@@ -246,20 +266,7 @@ class ExFAT:
         if bad:
             damage.append(f"{sum(end - start for start, end in bad)} bytes at byte {bad[0][0]} of it cannot be read"
                           + (f" (and {len(bad) - 1} more places)" if len(bad) > 1 else ""))
-        at, gaps = 0, []
-        while at < len(data):
-            if data[at]:
-                at += ENTRY
-                continue
-            start = at - at % SECTOR
-            after = start + SECTOR
-            while after < len(data) and not any(data[after:after + SECTOR]):
-                after += SECTOR
-            if any(data[start:start + SECTOR]) and not _broken(data[start:start + SECTOR]) or after >= len(data):
-                break
-            gaps.append((at, after))
-            data[at:after] = PASSED_OVER * ((after - at) // ENTRY)
-            at = after
+        gaps, _ = past_zeros(data)
         if gaps:
             damage.append(gaps_said(gaps))
         return clusters, bytes(data)

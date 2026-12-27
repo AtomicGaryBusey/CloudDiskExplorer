@@ -423,7 +423,8 @@ text) had these already. Left:
 - [x] (done 2026-12-24) Damaged FAT: `cat`, export, the API, `stat`, `hashset`, a bookmark's hash and the GUI's viewer say when a
   file was read through the second FAT; `stat` and the GUI's details say it of a folder too.
 - [x] (done 2026-12-24) fatcheck and exfatcheck go on past a FAT, folder or bitmap that cannot be read.
-- [ ] A folder's sector of zeros where it could also end is not said to be damage; check-volume shows the lost clusters.
+- [x] (done 2026-12-27) FAT and exFAT: a folder's sector of zeros where it could also end. check-volume names such folders beside
+  the lost clusters, and it goes on after a sector of zeros that entries follow, as `ls` does.
 - [x] (done 2026-12-26) UFS, QNX, F2FS and EROFS: an overwritten folder block, inode or QNX6 superblock is said. JFFS2: read after a damaged start. HFS+: damaged catalog
   records are counted and said.
 - [x] (done 2026-12-26: `cdexp/bootcopy.py`) UFS, QNX6, F2FS and HFS+: read by the second copy of the superblock where the first

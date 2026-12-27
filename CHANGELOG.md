@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed:** `check-volume` on FAT and exFAT ended a folder at a sector of zeros that has entries after it, where `ls` goes on: the files after it were
+  said to be lost clusters. It goes on too, and says it (`folder`). When clusters are lost, it also names the folders that can have named them: those whose
+  entries end where a whole sector of zeros begins.
 - **Changed:** an index that is finished while another cdexp reads the earlier one, for longer than the 60 seconds it waits, is no longer lost: it
   is kept, and the next `cdexp index` of the volume puts it in place without reading the disk again. Also after a cancel of that wait.
 - **Fixed:** a qcow image that does not say what its backing file is (qcow version 1, and qcow2 images that older QEMUs made) opens over a raw one:
