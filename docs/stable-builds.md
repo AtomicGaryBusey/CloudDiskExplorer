@@ -145,6 +145,64 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261228c: a60e0f94 (named 2026-12-28, tag object `e1661737`)
+
+The forty-first named build, named on my own judgment under the owner's standing word of 2026-12-19. 37 commits after `stable-20261228b`, records of
+builds and tests among them. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** on HFS+, hard links made by Linux or by macOS before 10.5, and every other name of a folder (as Time Machine makes them),
+  were listed as empty files. They are resolved now, and one whose file is not found says so (tests/test_hfslinks.py: identity, a target that is not
+  there, a file that is truly empty).
+- **Fixed, can affect results:** on a UDF volume written by Linux, the end of a file that grew inside its last block was given as zeros. No more than that
+  block is read (tests/test_udftail.py). UDF times are exact.
+- **Fixed, can affect results:** a split set inside another image (`X.001`, `X.zip` with `X.z01`, RAR volumes, cabinets, `X.swm`) is read as one; it was
+  opened as its first part only.
+- **Fixed:** of an ISO image's Rock Ridge entries all recorded times are given, and the POSIX mode and owner (tests/test_optical.py, tests/test_isowalk.py).
+- **Fixed:** an entry whose POSIX mode has more than 16 bits no longer stops the list of its folder or its own `stat` (tests/test_optical.py).
+- **Fixed:** on Windows, the description of a split image, and errors about a part of an E01 or AD1 set, gave the whole path on the examiner's computer.
+- **New:** Windows images compressed with LZMS (`.esd`), split sets (`.swm`), and the owner, group and access list of each file in a Windows image.
+- **New:** the GUI API's `find` gives every match, in pages of one build of the index (feature `find-pages`).
+- **Changed:** `grep`, `yara`, `exif` and `doc-meta` read a solid `.esd` or 7z in the order its files lie in, and give their rows so, with a note.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- **Can affect results:** a Linux MD array whose members are LVM logical volumes is not listed, and `md:` says that the disk has no member*. The volumes
+  are described as members of an array.
+- **Can affect results:** `mail` passes over the text of a message deleted from an Outlook Express folder (`.dbx`) where its index record is overwritten
+  too, or its first block is, with nothing said*.
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+The automatic security review of each commit is a program's, not an independent review. What it found in the HFS+, WIM and `.esd` readers was fixed before
+this build.
+
+Commit `a60e0f94c86e253fbb6579339f941a59cc617c1b`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,682 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 962 of 962 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 67 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,718 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings; `tests/test_rar7_unpack.py`, which needs `unrar`, among them | 15 reports, all met or partly met | 962 of 962 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 141 min |
+| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `7735bcac` (`mcp-stable-20261228c`), whose suite passed against it on macOS (12,260 passed, 88 skipped, 0 failed) and
+Windows x64 (12,223 passed, 125 skipped, 0 failed).
+
 ### stable-20261228b: ec4fbf1e (named 2026-12-28, tag object `5df16e0b`)
 
 The fortieth named build, named on my own judgment under the owner's standing word of 2026-12-19. 21 commits after `stable-20261228`, records of builds
@@ -164,6 +222,12 @@ among them. CHANGELOG.md has every change; what matters most:
 
 **Known in it.** Those marked * are fixed after it, on the development branch.
 
+- **Can affect results:** a Linux MD array whose members are LVM logical volumes is not listed, and `md:` says that the disk has no member*. The volumes
+  are described as members of an array.
+- **Can affect results:** `mail` passes over the text of a message deleted from an Outlook Express folder (`.dbx`) where its index record is overwritten
+  too, or its first block is, with nothing said*.
+- The GUI API's `find` gives the first 5,000 matches at most*. On Windows, a split image's description and errors about a part of an E01 or AD1 set give
+  the whole path on the examiner's computer*.
 - **Can affect results:** on HFS+, a hard link made by Linux or by macOS before 10.5, and every other name of a folder (as Time Machine makes them), is
   listed as an empty file, with nothing said. The contents are listed in the volume's private folders*.
 - **Can affect results:** on a UDF volume written by Linux, the end of a file that grew inside its last block is given as zeros, with nothing said*.
