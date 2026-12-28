@@ -2601,6 +2601,12 @@ def _duration(value) -> str:
     return value.strip()
 
 
+def _quoted(text: str, safe: str) -> str:
+    """Percent-encoded for a header. Evidence can hold a name that is no UTF-8 (an extended attribute's): its odd bytes
+    are written as \\udcNN, where quote alone raised, and one such name failed the whole answer."""
+    return quote(text, safe=safe, errors="backslashreplace")
+
+
 def _note_header(note) -> dict:
     """X-Cdexp-Note for a note, percent-encoded. A note quotes names from the evidence, and encoded they grow up to
     ninefold: one header line of over 65,536 bytes is refused by Python's http.client, which lost the rows and the
@@ -2609,7 +2615,7 @@ def _note_header(note) -> dict:
         return {}
     if len(note) > 4000:
         note = note[:4000] + "... (the note is cut here)"
-    return {"X-Cdexp-Note": quote(note, safe=" :;,()/$")}
+    return {"X-Cdexp-Note": _quoted(note, safe=" :;,()/$")}
 
 
 def _count(query, key, default, low, high):
@@ -3344,14 +3350,14 @@ class Handler(BaseHTTPRequestHandler):
         start, length = self._range(query, entry, stream, variant)
         filename = (entry["name"] or "download") + (f"_{stream}" if stream else "") + (f".{variant}" if variant else "")
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
-        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{_quoted(filename, safe='')}"
         size = entry_json(entry)["streams"][stream] if stream and variant != "ea" else None
         # What the entry is, beside its bytes: a symbolic link's download is its target's text, which a client took
         # for a file's contents without a second request (asked by the MCP server, 2026-11-12)
         told = {"X-Cdexp-Kind": str(entry["kind"]), **(getattr(self, "_view_headers", None) or {})}
         link = entry["link"] if "link" in entry.keys() else None      # (an entry decoded where it is may have none)
         if link:
-            told["X-Cdexp-Link"] = quote(str(link)[:4000], safe="/")
+            told["X-Cdexp-Link"] = _quoted(str(link)[:4000], safe="/")
             told["X-Cdexp-Link-Cut"] = "1" if len(str(link)) > 4000 else "0"     # said, not guessed by length
         with fs_locked(state):
             volume = state.open_volume()
@@ -3371,7 +3377,7 @@ class Handler(BaseHTTPRequestHandler):
                 chunks = look.over(chunks)
             cut = files.cut_short(entry)
             if cut:                 # an archive's member that the archive ends inside
-                told["X-Cdexp-Cut-Short"] = quote(cut, safe=" (),:")
+                told["X-Cdexp-Cut-Short"] = _quoted(cut, safe=" (),:")
                 if getattr(self, "_view_headers", None):
                     # the viewer says so; a download is broken off there instead
                     chunks = _up_to_the_cut(chunks, lambda: vars(self).update(_cut_sent=True, _not_whole=cut))
@@ -3398,14 +3404,14 @@ class Handler(BaseHTTPRequestHandler):
             if second:              # a FAT file whose cluster chain rests on the second FAT
                 told["X-Cdexp-Second-Fat"] = "{} {}".format(*second)
             elif passed := files.place_damage_said(volume, entry):      # a damaged MFT record or XFS inode, Btrfs tree blocks
-                told["X-Cdexp-Damage-Passed"] = quote(passed, safe=" (),:'")
+                told["X-Cdexp-Damage-Passed"] = _quoted(passed, safe=" (),:'")
             if wrong := files.data_errors_said(volume, entry):      # a floppy's sectors whose checksum was wrong
-                told["X-Cdexp-Data-Errors"] = quote(wrong, safe=" (),:'")
+                told["X-Cdexp-Data-Errors"] = _quoted(wrong, safe=" (),:'")
             if look is not None and look.gap:       # sectors the acquisition could not read: not the evidence's
-                told["X-Cdexp-Never-Read"] = quote(look.gap.said(), safe=" (),:'")
+                told["X-Cdexp-Never-Read"] = _quoted(look.gap.said(), safe=" (),:'")
                 self._not_whole = "; ".join(filter(None, [self._not_whole, look.gap.said()]))
             elif look is not None and look.pending:        # sent before it is all read
-                told["X-Cdexp-Never-Read"] = quote(neverread.NOT_KNOWN, safe=" (),:'")
+                told["X-Cdexp-Never-Read"] = _quoted(neverread.NOT_KNOWN, safe=" (),:'")
                 chunks = self._told_at_the_end(chunks, look)
             if getattr(volume, "fs_type", None) == "btrfs":     # what the header above says is of what was read ahead
                 self._at_the_end = lambda: self._damage_at_the_end(state, volume, entry)
@@ -3414,7 +3420,7 @@ class Handler(BaseHTTPRequestHandler):
             # content, not only by a name (a renamed archive or image)
             from .. import inner
 
-            told["X-Cdexp-Openable"] = quote(inner.openable_as(first) or "", safe=" ()")
+            told["X-Cdexp-Openable"] = _quoted(inner.openable_as(first) or "", safe=" ()")
         # Sent with the volume's lock released, each later chunk read with it held: the lock was held while every
         # chunk was written, so a slow or stalled client (up to REQUEST_SECONDS) held up every other request that
         # needs the volume (the engineering review's D-814). No Content-Length, so a file whose recorded size is
@@ -3561,7 +3567,7 @@ class Handler(BaseHTTPRequestHandler):
         self._redeemed = {"job": job_id, "format": fmt, "file": filename, "by": "ticket"}
         self._record_begin(self.command, self._parts, query)
         fallback = re.sub(r'[^A-Za-z0-9._ -]', "_", filename)
-        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(filename, safe='')}"
+        disposition = f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{_quoted(filename, safe='')}"
         content_type = {"csv": "text/csv", "json": "application/json"}.get(fmt, "text/plain") + "; charset=utf-8"
         chunks = (chunk.encode("utf-8") for chunk in stored.result.render(fmt, stored.rows()))
         try:
