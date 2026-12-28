@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** a file in an ISO image's Rock Ridge tree has the access, change and creation times that its image records, and
+  not only the time it was modified.
 - **Fixed, can affect results:** on UDF volumes written by Linux, the end of a file that had grown inside its last block
   (a line added to a log, for example) was given as zeros, with nothing said: its contents, hashes and searches were wrong.
   Linux leaves the recorded lengths short, and reads the rest from that block. So does cdexp now, and `stat` says which

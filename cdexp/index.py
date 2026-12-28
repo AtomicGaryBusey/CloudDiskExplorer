@@ -117,8 +117,8 @@ UFS_READER = "2"
 APPLE_READER = "4"
 # ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
 # short keep their size; 2: volume 0 is the Joliet tree where the Rock Ridge tree has no names of its own;
-# 3: what is behind damage is found, and said (isowalk.py).
-OPTICAL_READER = "3"
+# 3: what is behind damage is found, and said (isowalk.py); 4: Rock Ridge's access, change and creation times.
+OPTICAL_READER = "4"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it

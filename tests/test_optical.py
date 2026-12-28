@@ -655,3 +655,48 @@ def test_a_name_with_a_version_that_is_no_number_does_not_close_the_disc(images,
     names, _ = _hashed(odd, tmp_path / "a", "0:iso9660")
     assert "/RANDOM.BIN;X" in names and names["/RANDOM.BIN;X"][0] == 204803
     assert _hashed(odd, tmp_path / "b")[0]["/random.bin"][1] == names["/RANDOM.BIN;X"][1]
+
+
+# -- Rock Ridge's own times (RRIP 4.1.6) ---------------------------------------------------------------------------
+
+def test_the_times_of_a_rock_ridge_entry(images, tmp_path):
+    """The access and change times that an image records were not given. pycdlib takes the bits for access and
+    modification for each other: found by comparing with what Linux lists (tests/linuxvm/windowsfs.py)."""
+    whole = bytearray(images["xorriso"].read_bytes())
+    at = found = 0
+    while (at := whole.find(b"TF\x1a\x01\x0e", at)) >= 0:     # short dates: modification, access, attribute change
+        for n, year in enumerate((101, 102, 103)):
+            whole[at + 5 + 7 * n:at + 12 + 7 * n] = bytes([year, 2, 3, 4, 5, 6, 0])
+        at, found = at + 1, found + 1
+    assert found > 3
+    image = tmp_path / "times.iso"
+    image.write_bytes(whole)
+    disk, volume, idx = _open(image, "0", tmp_path)
+    try:
+        rows = [r for r in idx.db.execute("SELECT * FROM entries WHERE path != '/'")]
+        assert len(rows) > 3 and {r["kind"] for r in rows} >= {"file", "dir"}
+        for r in rows:
+            assert [r[n] // 1_000_000_000 for n in ("mtime", "atime", "ctime")] == [981173106, 1012709106, 1044245106], r["path"]
+    finally:
+        idx.db.close()
+        disk.close()
+
+
+def test_a_rock_ridge_entrys_long_dates():
+    """Dates as text, to the hundredth of a second, and where a program left the hundredths as zeros."""
+    import types
+
+    from pycdlib import rockridge
+
+    from cdexp.optical import _rock_ridge_times
+
+    def times(flags, *dates):
+        tf = rockridge.RRTFRecord()
+        body = b"".join(dates)
+        tf.parse(b"TF" + bytes([5 + len(body), 1, flags]) + body)
+        held = types.SimpleNamespace(dr_entries=types.SimpleNamespace(tf_record=None), ce_entries=types.SimpleNamespace(tf_record=tf))
+        return _rock_ridge_times(types.SimpleNamespace(rock_ridge=held))
+
+    assert times(0x87, b"2001020304050625\x00", b"2002020304050600\x04", b"20030203040506\0\0\x00") == {
+        "btime": 981173106_250_000_000, "mtime": (1012709106 - 3600) * 10**9, "atime": 1044245106 * 10**9}
+    assert times(0x82, b"0" * 16 + b"\0") == {}            # not recorded

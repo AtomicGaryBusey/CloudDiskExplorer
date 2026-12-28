@@ -163,6 +163,34 @@ def _ns(dt: datetime | None) -> int | None:
     return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
 
 
+def _rock_ridge_times(record) -> dict:
+    """What a record's Rock Ridge TF entry holds of a file's times (the record itself has one, its modification time). pycdlib 1.x
+    takes the bits for access and modification for each other (RRIP 4.1.6 and Linux: bit 1 is modification), so its two
+    names are swapped here."""
+    out = {}
+    for held in (record.rock_ridge.dr_entries, record.rock_ridge.ce_entries):
+        tf = getattr(held, "tf_record", None)
+        for name, date in (("btime", "creation_time"), ("mtime", "access_time"), ("ctime", "attribute_change_time"),
+                           ("atime", "modification_time")):
+            date = getattr(tf, date, None)
+            when = None if date is None else _long_time(date) if hasattr(date, "year") else _dr_time(date)
+            if when is not None:
+                out[name] = when
+    return out
+
+
+def _long_time(date) -> int | None:
+    """An ISO 9660 volume descriptor's date, which a TF entry can hold too: to the hundredth of a second."""
+    try:
+        if not date.year:
+            return None
+        hundredths = date.hundredthsofsecond if date.hundredthsofsecond < 100 else 0       # MagicISO writes no digits
+        return _ns(datetime(date.year, date.month, date.dayofmonth, date.hour, date.minute, date.second,
+                            hundredths * 10_000, tzinfo=timezone(timedelta(minutes=15 * date.gmtoffset))))
+    except Exception:
+        return None
+
+
 def _dr_time(date) -> int | None:
     """ISO 9660 directory record date: years since 1900, ..., GMT offset in 15-minute units."""
     try:
@@ -286,7 +314,7 @@ class OpticalFS:
         self.rr_names = 0  # Rock Ridge names found (some images carry only the marker)
         self.problems: list[str] = bounded.Notes()
         self.unreadable: dict[str, str] = {}    # folders read in part, or not, and why
-        self._relocated: list = []      # (record, path, name, mtime) of RE directories, listed only if no CL leads there
+        self._relocated: list = []      # (record, path, name, times) of RE directories, listed only if no CL leads there
         self._followed: set = set()     # extents of the relocated directories CL entries led to
         self.label = self._label()
 
@@ -347,12 +375,12 @@ class OpticalFS:
                 self._walk_iso(root, "/", out, seen)
                 # A directory marked relocated (RE) that no CL entry led to is listed where it is, not hidden (the
                 # commit security review: a crafted image could hide a directory by marking it RE)
-                for record, path, name, when in self._relocated:
+                for record, path, name, times in self._relocated:
                     if record.extent_location() in self._followed:
                         continue
                     self.problems.append(f"{path}: a directory marked relocated (Rock Ridge RE) that no CL entry "
                                          f"leads to: listed where it is")
-                    out.append(Entry(path, name, "dir", 0, mtime=when, attributes=record.file_flags))
+                    out.append(Entry(path, name, "dir", 0, attributes=record.file_flags, **times))
                     self._walk_iso(record, path, out, seen)
                 out = self._looked_again(out)
             end = self.fh.seek(0, io.SEEK_END)
@@ -428,11 +456,13 @@ class OpticalFS:
             link = None
             moved = None            # a deep directory Rock Ridge relocated: where it is (its CL entry's target)
             relocated = False
+            times = {}
             if self.tree == "rockridge" and record.rock_ridge is not None:
                 try:
                     relocated = record.is_dir() and record.rock_ridge.relocated_record()
                     name = _bytes_name(record.rock_ridge.name())
                     self.rr_names += bool(name)
+                    times = _rock_ridge_times(record)
                     if record.rock_ridge.is_symlink():
                         link = _bytes_name(record.rock_ridge.symlink_path())
                     if record.rock_ridge.child_link_record_exists() and not record.is_dir():
@@ -445,9 +475,9 @@ class OpticalFS:
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
             if odd:
                 self.problems.append(f"{child_path}: {odd}")
-            when = _dr_time(record.date)
+            times = {"mtime": _dr_time(record.date), **times}
             if relocated:           # RE: listed at its real place, where a CL entry leads (or, if none does, here)
-                self._relocated.append((record, child_path, name, when))
+                self._relocated.append((record, child_path, name, times))
                 continue
             if moved is not None:   # ISO 9660 nests at most 8 deep: mkisofs moves deeper directories to rr_moved
                 # Followed only to a directory marked relocated (RE), once (the commit security review)
@@ -457,19 +487,19 @@ class OpticalFS:
                     target_ok = False
                 if target_ok and moved.extent_location() not in self._followed:
                     self._followed.add(moved.extent_location())
-                    out.append(Entry(child_path, name, "dir", 0, mtime=_dr_time(moved.date),
-                                     attributes=moved.file_flags))
+                    out.append(Entry(child_path, name, "dir", 0, attributes=moved.file_flags,
+                                     **{"mtime": _dr_time(moved.date), **_rock_ridge_times(moved)}))
                     self._walk_iso(moved, child_path, out, seen)
                     continue
                 self.problems.append(f"{child_path}: a Rock Ridge CL entry whose target is not a relocated directory, "
                                      f"or one another CL entry leads to already: listed as it is")
             if record.is_dir():
-                out.append(Entry(child_path, name, "dir", 0, mtime=when, attributes=record.file_flags))
+                out.append(Entry(child_path, name, "dir", 0, attributes=record.file_flags, **times))
                 self._walk_iso(record, child_path, out, seen)
                 continue
             runs = [(p.extent_location() * self.block, p.get_data_length()) for p in pieces]
-            out.append(Entry(child_path, name, "symlink" if link else "file", sum(n for _, n in runs), runs, mtime=when, link=link,
-                             attributes=record.file_flags))
+            out.append(Entry(child_path, name, "symlink" if link else "file", sum(n for _, n in runs), runs, link=link,
+                             attributes=record.file_flags, **times))
 
     def _walk_udf(self, file_entry, path: str, out: list, seen: set) -> None:
         if file_entry is None or id(file_entry) in seen:
