@@ -2798,7 +2798,15 @@ Use the pattern `'*'` to search the whole volume.
 | `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
 | `user-ea` | ext, XFS, Btrfs, F2FS and EROFS: an extended attribute whose name begins with `user.` | (not NTFS) |
 | `acl` | ext, XFS, Btrfs, F2FS and EROFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
+| `compressed-end` | A file compressed by NTFS whose contents cdexp gave **wrong before 2026-12-28**: the last part still compressed, so its hash was wrong too. They are read right now. Use it to check an earlier report | not measured |
 | `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
+
+`--with compressed-end` reads the MFT records of files marked as compressed and of those with alternate data streams, and no
+contents ([the fault it is about](../findings/dissect-ntfs-compressed-end.md)). A note on stderr says how many entries were looked at.
+
+```sh
+cdexp find web01 -v 1 "*" --with compressed-end
+```
 
 #### Find by extended attribute
 

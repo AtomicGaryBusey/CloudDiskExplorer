@@ -562,6 +562,7 @@ export interface AwsOpened {
 
 export const FIND_FILTERS = [
   "acl",
+  "compressed-end",
   "dir-data",
   "ea",
   "mixed-utc-offsets",

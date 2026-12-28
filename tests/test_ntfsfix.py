@@ -9,11 +9,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
 from cdexp import ntfsfix
 
 ntfsfix.patch()
 
+from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE  # noqa: E402
 from dissect.ntfs.mft import MftRecord  # noqa: E402 (after the patch)
 from dissect.ntfs.stream import CompressedRunlistStream  # noqa: E402
 
@@ -141,6 +143,93 @@ def test_clusters_that_hold_no_compressed_data_are_given_as_they_are_only_at_the
 def test_a_damaged_unit_is_an_error_not_other_bytes(raw, said):
     with pytest.raises(OSError, match=said):
         _stream(raw.ljust(CLUSTER, b"\0"), [(0, 1), (None, 15)], 8000).read()
+
+
+def test_a_size_that_a_record_claims_makes_no_list():
+    """dissect's list of units: 2 ** 44 clusters of a hole filled the memory."""
+    raw = _packed(b"A" * 4096).ljust(CLUSTER, b"\0")
+    stream = _stream(raw, [(None, 1 << 44), (0, 1), (None, 15)], (1 << 44) * CLUSTER + 10)
+    stream.seek((1 << 44) * CLUSTER - 5)
+    assert stream.read(100) == bytes(5) + b"A" * 10
+
+
+def test_a_unit_of_several_runs_is_read_in_order():
+    raw = b"".join(bytes([n]) * CLUSTER for n in range(60))
+    stream = _stream(raw, [(4, 3), (None, 0), (0, 2), (15, 40), (7, 3)], 47 * CLUSTER)
+    order = [4, 5, 6, 0, 1, *range(15, 55), 7, 8]
+    assert stream.read() == b"".join(bytes([n]) * CLUSTER for n in order)
+
+
+def test_clusters_past_the_end_of_the_volume_are_an_error():
+    with pytest.raises(OSError, match="past the end of the volume"):
+        _stream(bytes(UNIT - 1), [(0, 16)], UNIT).read()
+
+
+@pytest.mark.parametrize("runs, size, wrong", [
+    ([(0, 1), (None, 15)], CLUSTER, True), ([(0, 1), (None, 15)], CLUSTER - 1, False), ([(0, 1), (None, 15)], CLUSTER + 1, False),
+    ([(0, 1), (3, 1), (None, 14)], 2 * CLUSTER, True), ([(0, 2)], 2 * CLUSTER, False), ([(None, 16)], CLUSTER, False),
+    ([(0, 16), (20, 1), (None, 15)], 17 * CLUSTER, True), ([(0, 1), (None, 15)], 0, False),
+    ([(None, 1), (0, 1), (None, 14)], CLUSTER, False),
+])
+def test_which_streams_were_given_raw(runs, size, wrong):
+    assert ntfsfix.given_raw_before(_stream(bytes(UNIT * 2), runs, size)) is wrong
+
+
+def test_find_lists_the_files_that_were_read_wrong(tmp_path, monkeypatch, capsys, server):  # noqa: F811
+    from cdexp import cli
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "ntfs-compressed.vhd"
+    image.write_bytes(lzma.decompress(FIXTURE.with_suffix(".vhd.xz").read_bytes()))
+    want = {f"/c/{name}.bin" for name in ("half-1", "half-2", "half-17", "words-1", "words-17", "words-33")}
+    cli.main(["find", str(image), "*", "--with", "compressed-end"])
+    out, err = capsys.readouterr()
+    assert {word for word in out.split() if word.startswith("/")} == want and "[attributes" not in out
+    assert f", {len(want)} whose contents cdexp gave wrong before 2026-12-28" in err and "NOT looked at" not in err
+
+    server.json("POST", "/api/disks", {"name": "x", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    cli.main(["index", "x", "-v", label])
+    rows = server.json("GET", vol_url("x", label, "find", **{"with": "compressed-end"}))
+    assert {row["path"] for row in rows} == want and all("xattr_names" not in row for row in rows)
+
+
+def test_what_the_list_did_not_look_at_is_said(monkeypatch):
+    class Group(list):
+        def open(self):
+            return self[0].open()
+
+    class Attributes(dict):
+        def find(self, name, code):
+            return Group(a for a in self[code] if a.name == name)
+
+    def attribute(name, size, resident=False):
+        return SimpleNamespace(name=name, open=lambda: io.BytesIO(bytes(size)) if resident else
+                               _stream(bytes(UNIT), [(0, 1), (None, 15)], size))
+
+    from cdexp import files
+
+    def record(fs, ref):
+        if ref == 9:
+            raise ValueError("no such record")
+        if ref == 8:
+            raise TimeoutError("no answer")
+        held = {1: [attribute("", 5)], 2: [attribute("", 5, True), attribute("s", CLUSTER)], 3: [attribute("", CLUSTER)]}
+        return SimpleNamespace(attributes=Attributes({ATTRIBUTE_TYPE_CODE.DATA: held[ref]}))
+    monkeypatch.setattr(files, "ntfs_record", record)
+
+    def row(ref, attributes=0x800, streams=None):
+        return {"ref": ref, "attributes": attributes, "streams": streams, "path": f"/{ref}"}
+    volume = SimpleNamespace(fs=None)
+    kept, said, whole = ntfsfix.compressed_ends(volume, [row(1), row(2, 0, '{"s": 1}'), row(3), row(3, 0), row(None), row(9)])
+    assert set(kept) == {1, 2}, said
+    assert whole and "6 entries looked at, 2 whose" in said
+    assert said.endswith("; 1 more could not be looked at, the first /9: no such record")
+    kept, said, whole = ntfsfix.compressed_ends(volume, [row(3)] * 5, stop_after=1)
+    assert len(kept) == 2 and not whole and "3 more NOT looked at" in said
+    with pytest.raises(TimeoutError):
+        ntfsfix.compressed_ends(volume, [row(8)])
 
 
 def test_a_unit_no_ntfs_volume_has_and_runs_that_end_early_are_refused():

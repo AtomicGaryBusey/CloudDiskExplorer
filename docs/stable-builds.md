@@ -165,6 +165,9 @@ builds among them. CHANGELOG.md has every change; what matters most:
 
 **Known in it.** Those marked * are fixed after it, on the development branch.
 
+- **Can affect results:** the last part of some NTFS-compressed files is given still compressed, with nothing said, so their contents and hashes are wrong: files
+  whose last 64 KiB part takes as many bytes on the disk as the file has left in it (one of exactly 4,096 bytes is the usual one). Every earlier build has
+  this too ([finding](findings/dissect-ntfs-compressed-end.md))*.
 - **Can affect results:** `find --with` lists nothing, and does not say that cdexp does not look there, for a filter of another file system: `--with ea`
   on ext and XFS, whose files can have extended attributes (`stat` lists one file's)*.
 - In the GUI's API, an extended attribute of an ext or XFS file whose name is not UTF-8 cannot be downloaded; `cat --ea` on macOS and Linux gives it*.

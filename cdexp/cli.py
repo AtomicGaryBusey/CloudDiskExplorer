@@ -3590,10 +3590,11 @@ WITH_FILTERS = {
     "truncated-times": lambda row: _truncated(row),
     "mixed-utc-offsets": lambda row: _mixed_offsets(row),
 }
+IN_RECORDS = ("compressed-end",)       # ntfsfix.compressed_ends: found in the MFT, not in the index
 IN_INODES = ("ext", "xfs", "btrfs", "f2fs", "erofs")     # xattrs.READ_ON: the index does not keep their attributes
 WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES,
-             **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name"),
-                             ("ntfs",))}
+             **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name",
+                              *IN_RECORDS), ("ntfs",))}
 WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})
 
 
@@ -3610,7 +3611,17 @@ def with_filters(names, fs_type: str | None) -> tuple[list, list]:
             raise SystemExit(f"--with {name}: cdexp looks for this on {where} only, and this volume is "
                              f"{fs_type or 'of another kind'}")
     read = [name for name in dict.fromkeys(names) if fs_type in IN_INODES and "ext" in WITH_ONLY.get(name, ())]
+    read += [name for name in dict.fromkeys(names) if name in IN_RECORDS]
     return [WITH_FILTERS[name] for name in names if name not in read], read
+
+
+def having_read(volume, rows, names, stop_after: int | None = None) -> tuple[dict, str, bool]:
+    """The rows that have what with_filters' second list asks for: see xattrs.having."""
+    from . import ntfsfix, xattrs
+
+    if volume.fs_type == "ntfs":
+        return ntfsfix.compressed_ends(volume, rows, stop_after)
+    return xattrs.having(volume, rows, names, stop_after)
 
 
 def _dedup_fields(session, row) -> list:
@@ -3811,8 +3822,8 @@ def cmd_find(args):
         from . import xattrs
 
         found = sorted((item for item in found if item[2] is None), key=lambda item: item[0])
-        held, said, _ = xattrs.having(session.volume, [item[1] for item in found], in_inodes)
-        named = {id(found[at]): names for at, names in held.items()}
+        held, said, _ = having_read(session.volume, [item[1] for item in found], in_inodes)
+        named = {id(found[at]): names for at, names in held.items() if names[1]}
         found = [found[at] for at in held]
         log("note: " + _printable(said))
     if wanted_type is not None:

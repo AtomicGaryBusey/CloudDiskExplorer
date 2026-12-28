@@ -26,6 +26,9 @@ from __future__ import annotations
 
 import io
 import struct
+from bisect import bisect_right
+
+from .unread import failed_because, unanswered
 
 _patched = False
 
@@ -89,21 +92,103 @@ def unit(raw: bytes, size: int) -> bytes:
     return bytes(out[:size]).ljust(size, b"\0")
 
 
+def _set_runs(self, runs) -> None:
+    """CompressedRunlistStream.runlist: the runs and the cluster of the file each begins at. dissect makes a list of every
+    unit, so a size that a crafted record claims filled the memory."""
+    self._runlist, self._begins, at = runs, [], 0
+    for _, count in runs:
+        self._begins.append(at)
+        at += count
+
+
+def _runs_of(self, number: int):
+    """The runs of the unit `number`, (cluster or None for a hole, how many), as far as there are any."""
+    at, end = number << self.compression_unit, number + 1 << self.compression_unit
+    for one in range(max(0, bisect_right(self._begins, at) - 1), len(self._begins)):
+        begin = self._begins[one]
+        if begin >= end:
+            return
+        lcn, count = self._runlist[one]
+        first, last = max(at, begin), min(end, begin + count)
+        if last > first:
+            yield (None if lcn is None else lcn + first - begin), last - first
+
+
+def given_raw_before(stream) -> bool:
+    """Whether dissect alone (cdexp before 2026-12-28) gave the end of this stream still compressed."""
+    if not isinstance(stream, _compressed_class()):       # a resident one's is not
+        return False
+    number = (stream.size - 1) // stream.compression_unit_size
+    left, runs = stream.size - number * stream.compression_unit_size, list(_runs_of(stream, number))
+    for at, (lcn, count) in enumerate(runs):
+        if lcn is None:
+            return False
+        left -= count * stream.block_size
+        if not left:
+            return any(lcn is None for lcn, _ in runs[at + 1:])
+    return False
+
+
+def _compressed_class():
+    from dissect.ntfs.stream import CompressedRunlistStream
+
+    return CompressedRunlistStream
+
+
+def compressed_ends(volume, rows, stop_after: int | None = None) -> tuple[dict, str, bool]:
+    """`find --with compressed-end`, as xattrs.having gives its rows: the files that hold a stream of which
+    `given_raw_before` is true. Only the MFT is read, and only the records of entries marked as compressed or with streams."""
+    from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
+
+    from .bounded import short
+    from .files import ntfs_record
+
+    kept, looked, broken, first = {}, 0, 0, None
+    for at, row in enumerate(rows):
+        if stop_after is not None and len(kept) > stop_after:
+            break
+        looked += 1
+        if row["ref"] is None or not ((row["attributes"] or 0) & 0x800 or row["streams"]):
+            continue
+        try:
+            attributes = ntfs_record(volume.fs, row["ref"]).attributes
+            for name in dict.fromkeys(a.name for a in attributes.get(ATTRIBUTE_TYPE_CODE.DATA, ())):
+                held = attributes.find(name, ATTRIBUTE_TYPE_CODE.DATA)
+                if given_raw_before(held.open()):
+                    kept[at] = ((), 0)
+                    break
+        except Exception as exc:        # noqa: BLE001 - a damaged record fails anywhere: counted, and said
+            if unanswered(exc) is not None:
+                raise
+            broken += 1
+            first = first or f"{short(row['path'], 200)}: {failed_because(exc)}"
+    said = (f"by the end of compressed files: {looked} entries looked at, {len(kept)} whose contents cdexp gave wrong before "
+            "2026-12-28 (the last part still compressed); they are read right now")
+    if broken:
+        said += f"; {broken} more could not be looked at, the first {first}"
+    if looked < len(rows):
+        said += f"; {len(rows) - looked} more NOT looked at, as the result list is full: narrow with the other filters"
+    return kept, said, looked == len(rows)
+
+
 def _read_units(self, offset: int, length: int) -> bytes:
     """CompressedRunlistStream._read: whole units, from the start of one."""
     if self.compression_unit > MAX_UNIT:
         raise DamagedUnit(f"compressed in units of 2 ** {self.compression_unit} clusters, which NTFS does not have")
     size, out = self.compression_unit_size, []
     for number in range(offset // size, -(-(offset + length) // size)):
-        if number >= len(self._cu_blocks):
-            raise DamagedUnit("the file's runs end before its size")
         raw, hole = bytearray(), False
-        for lcn, count in self._cu_blocks[number]:
+        for lcn, count in _runs_of(self, number):
             if lcn is None:
                 hole = True
                 continue
             self._fh.seek(lcn * self.block_size)
-            raw += self._fh.read(count * self.block_size)
+            piece = self._fh.read(count * self.block_size)
+            if len(piece) < count * self.block_size:
+                raise DamagedUnit("a compressed unit lies past the end of the volume")
+            raw += piece
+        if not hole and len(raw) < min(size, self.size - number * size):
+            raise DamagedUnit("the file's runs end before its size")
         if hole and raw:
             try:
                 raw = unit(bytes(raw), size)
@@ -138,4 +223,5 @@ def patch() -> None:
 
     attr.AttributeHeader.__init__ = __init__
     stream.CompressedRunlistStream._read = _read_units
+    stream.CompressedRunlistStream.runlist = property(lambda self: self._runlist, _set_runs)
     _patched = True

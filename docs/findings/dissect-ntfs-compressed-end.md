@@ -38,6 +38,17 @@ Each unit is read by its hole. The chunks in it are decompressed by a decoder of
 one; dissect's goes on with other bytes. A chunk that ends early goes on in zeros, as the format has it. If the clusters
 of a last unit hold no compressed data at all, but exactly as many bytes as the file has left, they are still given as they are.
 
+dissect also makes a list of every unit when a file is opened, so a size that a crafted record claims could fill the memory;
+the units are now looked up as they are read.
+
+## Which files it was
+
+    cdexp find DISK -v VOLUME '*' --with compressed-end
+
+lists the files of an NTFS volume (streams included) whose contents were given wrong before. Any hash, export or search that an
+earlier version of Cloud Disk Explorer made of them has to be made again. An index does not hold contents or hashes, and does
+not have to be rebuilt, except that of a disk image or archive that is itself one of these files.
+
 ## Lesson
 
 Compare contents with another reader at sizes on the edges (one cluster, one unit, one unit and a cluster), not only at random ones.
