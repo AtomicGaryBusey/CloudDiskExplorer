@@ -151,7 +151,8 @@ class HfsLinks:
     and a number: the file itself is `iNode` and that number, in a private folder of the root. macOS from 10.5 on takes
     the file's own catalog ID for the number and marks the record so; earlier ones and Linux take any number, and
     libfshfs takes those records for empty files. A second name of a folder (Time Machine makes them) is an alias's
-    record, and the folder is `dir_` and the number, in a private folder of its own."""
+    record, and the folder is `dir_` and the number, in a private folder of its own. The type is only Finder information,
+    which any program can set: a record with data of its own is no link, whatever its type (`own`)."""
 
     FOLDERS = {"\0\0\0\0HFS+ Private Data": "iNode", ".HFS+ Private Directory Data\r": "dir_"}
     TYPES = {b"hlnkhfs+": "iNode", b"fdrpMACS": "dir_"}
@@ -159,6 +160,9 @@ class HfsLinks:
 
     def __init__(self):
         self.names: dict[int, tuple[str, int]] = {}         # the record's own ID -> what it is a name of
+        self.own: dict[int, tuple[int, int]] = {}           # of those with data: its size, and the first block of it
+        self._created: dict[int, bytes] = {}
+        self._dates: set[bytes] = set()                     # the root's and the private folders' creation dates
         self.kept: dict[tuple[str, int], int] = {}          # that -> its catalog ID
         self._folders: dict[int, str] = {}                  # the private folders' IDs
 
@@ -166,10 +170,13 @@ class HfsLinks:
         kind, flags = struct.unpack_from(">HH", data, record)
         own, = struct.unpack_from(">I", data, record + 8)
         parent, length = struct.unpack_from(">IH", data, key)
+        if own == 2 and kind == 1:
+            self._dates.add(data[record + 12:record + 16])
         if parent == 2 or parent in self._folders:
             name = data[key + 6:key + 6 + 2 * length].decode("utf-16-be", "replace")
             if parent == 2 and kind == 1 and name in self.FOLDERS:
                 self._folders[own] = self.FOLDERS[name]
+                self._dates.add(data[record + 12:record + 16])
             start = self._folders.get(parent)
             number = name[len(start):] if start and name.startswith(start) else ""
             if number.isascii() and number.isdigit() and number == str(int(number[:10])):
@@ -177,6 +184,15 @@ class HfsLinks:
         start = self.TYPES.get(data[record + 48:record + 56]) if kind == 2 else None
         if start == "iNode" or start and flags & self.HAS_CHAIN:
             self.names[own] = start, struct.unpack_from(">I", data, record + 44)[0]
+            self._created[own] = data[record + 12:record + 16]
+            for at in (88, 168) if start == "iNode" else (88,):         # an alias has a resource fork
+                size, extents = _hfs_fork(data, record + at) if record + at + 80 <= len(data) else (0, [])
+                if size or extents:
+                    self.own.setdefault(own, (size, extents[0][0] if extents else 0))
+
+    def dated(self, own: int) -> bool:
+        """Whether a link has the creation date without which macOS and Linux take it for a file of its own."""
+        return self._created[own] in self._dates
 
 
 MAX_LINK_STREAMS = 1 << 20      # attributes listed again under the other names of files, in all
@@ -701,9 +717,9 @@ class HfsFS:
                     if refused:
                         self._forks[entry.ref] = None   # filled in from the catalog after the walk
                     out.append(entry)
-                    link = self._links.names.get(fe.get_link_identifier() or entry.ref)
-                    if link is not None:
-                        self._linked.append((entry, *link))
+                    own = fe.get_link_identifier() or entry.ref
+                    if own in self._links.names:
+                        self._linked.append((entry, own))
                     if self._by_ref.setdefault(entry.ref, entry) is entry:
                         self._slots[entry.ref] = (directory.identifier, i)
                     if entry.kind == "dir" and entry.ref not in seen:
@@ -718,21 +734,33 @@ class HfsFS:
     def _read_links(self) -> None:
         """What each name of a file or folder with several is a name of, where libfshfs did not find it."""
         left = MAX_LINK_STREAMS
-        for entry, start, number in self._linked:
+        for entry, own in self._linked:
+            start, number = self._links.names[own]
             ref = self._links.kept.get((start, number))
+            if own in self._links.own:
+                size, block = self._links.own[own]
+                entry.note = (f"marked as another name (a hard link) of {start}{number} in the volume's private folder, but "
+                              f"its own record holds {size:,} bytes, from the volume's block {block}: "
+                              + ("those are what is given here" if entry.ref == own else "what is given here is "
+                                 f"{start}{number}'s, not those"))
+                continue
+            if not self._links.dated(own):
+                entry.note = ("a hard link, but not dated as macOS and Linux date one: they show an empty file of its own "
+                              "here")
             if ref == entry.ref:        # as macOS marks them: libfshfs went by the number
                 continue
             target = self._by_ref.get(ref)
+            odd = f"{entry.note}; " if entry.note else ""
             if target is not None and target.kind == "dir" and start == "dir_":
                 entry.kind, entry.link = "symlink", target.path         # not walked again: Time Machine's are many
-                entry.note = (f"another name (a hard link, as Time Machine makes) of the folder that the volume keeps at "
+                entry.note = (f"{odd}another name (a hard link, as Time Machine makes) of the folder that the volume keeps at "
                               f"{target.path}: what it holds is listed there")
                 continue
             if target is None or target.kind == "dir" or start == "dir_":
                 if ref is None and entry.ref == number:
                     continue            # libfshfs found a file of that ID, which is not in the private folder
                 what = "folder" if start == "dir_" else "file"
-                entry.note = (f"another name (a hard link) of the {what} that the volume keeps as {start}{number} in its "
+                entry.note = (f"{odd}another name (a hard link) of the {what} that the volume keeps as {start}{number} in its "
                               f"private folder, which is not found there: what it holds is not known")
                 continue
             for name in ("kind", "size", "ref", "runs", "btime", "mtime", "ctime", "atime", "link", "attributes",

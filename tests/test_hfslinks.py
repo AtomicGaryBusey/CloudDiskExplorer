@@ -96,6 +96,66 @@ def test_a_name_whose_file_is_not_there_is_not_an_empty_file(opened, name, kind,
         assert what in note(idx.lookup(path)) and "what it holds is not known" in note(idx.lookup(path))
 
 
+def finder_type(data, name, kind):
+    """The Finder type and creator of a file, set as any program can set them."""
+    key = struct.pack(">H", len(name)) + name.encode("utf-16-be") + b"\0\2"
+    at = data.find(key)
+    assert at > 0 and data.find(key, at + 1) < 0
+    at += len(key) - 2
+    data[at + 48:at + 56] = kind
+    return at
+
+
+def test_a_file_with_data_is_no_link_whatever_its_type(opened):
+    """The commit security review: contents could be hidden behind another file's by setting a type."""
+    def change(data):
+        at = finder_type(data, "alone.txt", b"hlnkhfs+")
+        number = data[data.find(b"hlnkhfs+", 0) - 4:][:4]
+        data[at + 44:at + 48] = number if any(number) else b"\0\0\0\x4d"
+
+    disk, volume, idx = opened("hfs-links-linux.img.gz", change)
+    row = idx.lookup("/alone.txt")
+    assert b"".join(files.stream(volume, disk, row)) == b"one name only\n" and row["size"] == 14
+    assert "its own record holds 14 bytes" in note(row) and "those are what is given here" in note(row)
+
+
+def test_nor_when_it_is_marked_as_macos_marks_one(opened):
+    """libfshfs goes by the mark, and gives the other file: said, with where the record's own data is."""
+    def change(data):
+        at = finder_type(data, "alone.txt", b"hlnkhfs+")
+        data[at + 2:at + 4] = struct.pack(">H", struct.unpack_from(">H", data, at + 2)[0] | 0x20)
+        data[at + 44:at + 48] = struct.pack(">I", kept_id(data))
+
+    _, _, idx = opened("hfs-links-linux.img.gz", change)
+    row = idx.lookup("/alone.txt")
+    assert "its own record holds 14 bytes, from the volume's block " in note(row)
+    assert row["size"] == 22 and "not those" in note(row)
+
+
+def kept_id(data):
+    """The catalog ID of the file that the private folder keeps for /one.txt."""
+    at = -1
+    while (at := data.find("iNode".encode("utf-16-be"), at + 1)) >= 0:
+        length, = struct.unpack_from(">H", data, at - 2)
+        rec = at + 2 * length
+        if data[rec:rec + 2] == b"\0\2" and struct.unpack_from(">Q", data, rec + 88)[0] == 22:
+            return struct.unpack_from(">I", data, rec + 8)[0]
+    raise AssertionError
+
+
+def test_a_link_with_another_date_says_so(opened):
+    """macOS and Linux show an empty file there: what it names is still given."""
+    def change(data):
+        at = data.find(struct.pack(">H", 7) + "one.txt".encode("utf-16-be") + b"\0\2") + 16
+        data[at + 12:at + 16] = struct.pack(">I", 3_000_000_000)
+
+    disk, volume, idx = opened("hfs-links-linux.img.gz", change)
+    row = idx.lookup("/one.txt")
+    assert b"".join(files.stream(volume, disk, row)) == b"shared by three names\n"
+    assert "not dated as macOS and Linux date one" in note(row)
+    assert note(idx.lookup("/folder/two.txt")) is None
+
+
 def record(kind, own, flags=0, finder=b"", number=0):
     return struct.pack(">HHII", kind, flags, 0, own).ljust(44, b"\0") + struct.pack(">I", number) + finder.ljust(200, b"\0")
 
