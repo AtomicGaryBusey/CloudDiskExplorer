@@ -508,7 +508,8 @@ The contents of files are checked too, each sector as it is read, against the vo
 there is another copy whose checksum is right, that copy is read. Where there is none, Linux gives an I/O error. `cat`, `hash` and
 an export give the bytes that are there and say how many sectors fail and where: they are damaged, or somebody changed them outside
 the file system. This is known only of what was read, so `stat` does not say it. A file written without checksums (`chattr +C`, as
-is usual for databases and VM disks) cannot be checked, and nothing is said of it.
+is usual for databases, VM disks and systemd's journals) cannot be checked: `stat`, the GUI's details and the notes of an export say
+that Btrfs keeps no checksums of it.
 
 ZFS is read by cdexp's own reader (`zfs/`): each dataset and each snapshot of a pool is a volume of its own,
 `PART:zfsID` (ID the dataset's object number, as `zdb` gives it), and the pool's partition names the pool, its

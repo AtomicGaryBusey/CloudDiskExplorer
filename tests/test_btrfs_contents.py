@@ -363,3 +363,51 @@ def test_a_sector_size_btrfs_does_not_have_checks_nothing_and_says_so(size):
     except BtrfsError:
         pass
     assert not fs._sectors
+
+
+def _nodatacow() -> bytes:
+    """A volume Linux 6.8 made, with files written without checksums (chattr +C) under /vm."""
+    return gzip.open(FIXTURES / "btrfs-nodatacow.img.gz").read()
+
+
+def test_a_file_without_checksums_is_said_to_have_none():
+    """Its bytes are checked against nothing: a change in them is given with nothing about it, and that was not said."""
+    data = bytearray(_nodatacow())
+    data[_place("/vm/disk.txt", data) + 7] ^= 1
+    fs, entry = _open(data, "/vm/disk.txt")
+    fs.open(entry).read()
+    assert fs.damage_said(entry.ref) == ""          # nothing shows the change
+    said = {e.path: fs.not_checked_said(e.ref) for e in fs.entries()}
+    # (Linux gives a small file of this kind an extent of its own as well); not of files with no data on the disk
+    assert {path for path, words in said.items() if words} == {"/vm/disk.txt", "/vm/small.txt"} and len(said) == 6
+    assert said["/vm/disk.txt"] == btrfs.NOT_CHECKED
+    fs, entry = _open(_image(), "/hello.txt")       # its bytes lie in the tree, whose blocks have checksums of their own
+    fs._inodes[entry.ref].inode.flags = btrfs.NODATASUM
+    assert fs.open(entry).read() and fs.not_checked_said(entry.ref) == ""
+
+
+def test_stat_and_an_export_say_that_there_are_no_checksums(env, capsys):  # noqa: F811
+    path = env / "vm.img"
+    path.write_bytes(_nodatacow())
+    for name, said in (("/vm/disk.txt", True), ("/plain.txt", False)):
+        cli.main(["stat", str(path), name])
+        assert ("keeps no checksums" in capsys.readouterr().out) == said
+        out = env / f"out{said}"
+        cli.main(["cp", str(path), name, "-o", str(out)])
+        manifest, = out.rglob("*manifest*.csv")
+        assert ("keeps no checksums" in manifest.read_text(encoding="utf-8")) == said
+        capsys.readouterr()
+        cli.main(["cat", str(path), name])          # no damage: nothing about it beside the bytes
+        assert "checksum" not in capsys.readouterr().err
+
+
+def test_the_apis_details_say_that_there_are_no_checksums(server, env):  # noqa: F811
+    path = env / "vm.img"
+    path.write_bytes(_nodatacow())
+    server.json("POST", "/api/disks", {"name": "web01", "url": str(path)}, expect=201)
+    label = next(v for v in server.json("GET", "/api/disks/web01")["volumes"] if v["fs_type"])["label"]
+    server.wait_job(server.json("POST", vol_url("web01", label, "index"), {}, expect=202)["job"]["id"])
+    assert server.json("GET", vol_url("web01", label, "entry", path="/vm/disk.txt"))["entry_note"] == btrfs.NOT_CHECKED
+    assert "entry_note" not in server.json("GET", vol_url("web01", label, "entry", path="/plain.txt"))
+    answer, _ = server.request("GET", vol_url("web01", label, "download", path="/vm/disk.txt"))
+    assert answer.getheader("X-Cdexp-Damage-Passed") is None

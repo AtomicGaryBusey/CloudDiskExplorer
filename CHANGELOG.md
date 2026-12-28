@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `stat`, the details in the GUI and its API (`entry_note`), and the notes of an export say when Btrfs keeps no checksums of a file
+  (`nodatacow`, usual for journals and virtual machines' disks). A change in such a file does not show, and nothing said so.
 - **Fixed:** `carve` of a whole local raw image from the GUI or its API gives PhotoRec the image itself, as the command line does. It was copied
   into the cache first, which took time and as much room as the image.
 - **Fixed:** the GUI API's list of the largest files under a diff's root gave a rounded `ref` for a file whose number is past 2^63 (a crafted ReFS

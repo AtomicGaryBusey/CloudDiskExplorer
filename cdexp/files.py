@@ -590,6 +590,14 @@ def damage_passed_said(volume, entry) -> str:
     return "; ".join(filter(None, (place_damage_said(volume, entry), data_errors_said(volume, entry))))
 
 
+def not_checked_said(volume, entry) -> str:
+    """That a file's contents have no checksums on a file system that keeps them of others (Btrfs), for an entry's details
+    and an export's notes; no damage, so no part of damage_passed_said. "" for nothing to say."""
+    if volume is None or volume.fs_type != "btrfs" or entry["kind"] != "file" or entry["ref"] is None:
+        return ""
+    return volume.fs.not_checked_said(entry["ref"])
+
+
 def place_damage_said(volume, entry) -> str:
     """Of damage_passed_said, what is of the file's place on the volume."""
     from dissect.fat.exceptions import Error
@@ -1613,7 +1621,8 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                      else "Interix symlink: its stored bytes, not the target")
     from .replayed import rests_on
 
-    notes += filter(None, (rests_on(volume, entry), damage_passed_said(volume, entry)) if volume is not None else ())
+    notes += filter(None, (rests_on(volume, entry), damage_passed_said(volume, entry),
+                           not_checked_said(volume, entry)) if volume is not None else ())
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
             "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,
             "not_whole": "; ".join(missing), "zeros": zeros}

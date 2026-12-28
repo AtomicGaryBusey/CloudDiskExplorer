@@ -1478,7 +1478,8 @@ class App:
         try:
             with fs_locked(state):
                 result["folder_classes"] = desktopini.of_entry(state.open_volume(), row)
-                if second := files.damage_passed_said(state.open_volume(), row):
+                if second := "; ".join(filter(None, (files.damage_passed_said(state.open_volume(), row),
+                                                     files.not_checked_said(state.open_volume(), row)))):
                     result["entry_note"] = second
                 origin = getattr(state.open_volume().fs, "origin", None)
                 found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None

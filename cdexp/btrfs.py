@@ -159,6 +159,8 @@ CSUM_TREE = 7                       # BTRFS_CSUM_TREE_OBJECTID
 CSUM_OBJECT, CSUM_KEY = (1 << 64) - 10, 128     # BTRFS_EXTENT_CSUM_OBJECTID, BTRFS_EXTENT_CSUM_KEY
 SECTOR_SIZES = (2048, 4096, 8192, 16384, 32768, 65536)      # that Linux takes
 CSUM_SIZES = {0: 4, 1: 8, 2: 32, 3: 32}
+NOT_CHECKED = ("Btrfs keeps no checksums of this file's contents (it was written with nodatacow or nodatasum, as journals and "
+               "virtual machines' disks often are), so damage or a change in them does not show")
 NODATASUM = 1                       # BTRFS_INODE_NODATASUM: the file was written without checksums (chattr +C)
 METADATA_UUID = 1 << 10             # BTRFS_FEATURE_INCOMPAT_METADATA_UUID: btrfstune -m gave the volume another ID
 _XXH = (0x9E3779B185EBCA87, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9, 0x85EBCA77C2B2AE63, 0x27D4EB2F165667C5)
@@ -817,6 +819,23 @@ class BtrfsFS:
             found = (f"sectors of more than {self._said.limit} files fail their checksum: whether this file has any is no "
                      "longer known; read it again")
         return "; ".join(filter(None, (self._led_by_damage(ref), found)))
+
+    def not_checked_said(self, ref: int) -> str:
+        """That a file's contents have no checksums to be held against, where it was written so (nodatacow, nodatasum), or
+        "". Not for one whose bytes lie in the tree itself, whose blocks have theirs, nor for one with none on the disk."""
+        from dissect.btrfs.stream import ExtentStream
+
+        self.entries()
+        inode = self._inodes.get(ref)
+        if inode is None or not inode.inode.flags & NODATASUM:
+            return ""
+        try:
+            stream = _open_inode(self.fs, inode)
+        except _READ_ERRORS as exc:
+            _damage(exc)
+            return ""               # its contents are refused, which says more
+        held = stream._rest if isinstance(stream, _InlineHead) else stream
+        return NOT_CHECKED if isinstance(held, ExtentStream) and any(e.disk_offset for e in held.extents) else ""
 
     def _led_by_damage(self, ref: int) -> str:
         from dissect.btrfs.c_btrfs import c_btrfs
