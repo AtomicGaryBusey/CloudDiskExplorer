@@ -100,6 +100,7 @@ interface SearchResults {
   label: string;
   entries: Entry[];
   truncated: boolean;
+  note: string | null;
 }
 
 export function FolderView(props: Props) {
@@ -539,7 +540,11 @@ export function FolderView(props: Props) {
             <MessageBarBody>
               Search results for <b className="mono">{printable(search.label)}</b> in the whole volume:{" "}
               {formatCount(search.entries.length)} item(s)
-              {search.truncated && ` (showing the first ${formatCount(props.findLimit)}; refine the pattern)`}
+              {search.truncated &&
+                (search.entries.length >= props.findLimit
+                  ? ` (showing the first ${formatCount(props.findLimit)}; refine the pattern)`
+                  : " (not the whole list; refine the pattern)")}
+              {search.note && <div>{printable(search.note.charAt(0).toUpperCase() + search.note.slice(1))}</div>}
             </MessageBarBody>
             <MessageBarActions>
               <Button

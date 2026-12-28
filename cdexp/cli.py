@@ -3590,20 +3590,24 @@ WITH_FILTERS = {
     "truncated-times": lambda row: _truncated(row),
     "mixed-utc-offsets": lambda row: _mixed_offsets(row),
 }
-WITH_ONLY = {"mixed-utc-offsets": "exfat", **dict.fromkeys(
-    ("ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name"), "ntfs")}
+WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "ea": ("ntfs", "ext", "xfs"), "user-ea": ("ext", "xfs"), "acl": ("ext", "xfs"),
+             **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name"),
+                             ("ntfs",))}
+WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})
 
 
-def with_filters(names, fs_type: str | None) -> list:
-    """find --with: the tests of these filters. One whose data the index of such a volume never holds is refused: it
+def with_filters(names, fs_type: str | None) -> tuple[list, list]:
+    """find --with: (the tests of these filters on an index row, those of them that read the inodes of what is left:
+    xattrs.having, on ext and XFS). One whose data the index of such a volume never holds is refused: it
     found nothing, which read as "no file here has one" (an ext file's extended attributes)."""
     for name in names:
         only = WITH_ONLY.get(name)
-        if only and fs_type != only:
-            more = "; `stat` lists the extended attributes of one file" if name == "ea" and fs_type in ("ext", "xfs") else ""
-            raise SystemExit(f"--with {name}: cdexp looks for this on {'NTFS' if only == 'ntfs' else 'exFAT'} only, and this volume is "
-                             f"{fs_type or 'of another kind'}{more}")
-    return [WITH_FILTERS[name] for name in names]
+        if only and fs_type not in only:
+            where = " and ".join({"ntfs": "NTFS", "exfat": "exFAT", "xfs": "XFS"}.get(fs, fs) for fs in only)
+            raise SystemExit(f"--with {name}: cdexp looks for this on {where} only, and this volume is "
+                             f"{fs_type or 'of another kind'}")
+    read = [name for name in dict.fromkeys(names) if fs_type in ("ext", "xfs") and "ext" in WITH_ONLY.get(name, ())]
+    return [WITH_FILTERS[name] for name in names if name not in read], read
 
 
 def _dedup_fields(session, row) -> list:
@@ -3776,7 +3780,7 @@ def cmd_find(args):
     _short_index(session, args.under)
     keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
-    having = with_filters(args.with_ or [], session.volume.fs_type)
+    having, in_inodes = with_filters(args.with_ or [], session.volume.fs_type)
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
     # Alternate data stream names match too: *.dll finds C:\Windows\Tracing:x.dll.
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
@@ -3799,7 +3803,15 @@ def cmd_find(args):
     if getattr(args, "mode", None):
         wanted_mode = mode_filter(args.mode, session.volume.fs_type)
         found = [item for item in found if item[2] is None and wanted_mode(item[1])]
-    kinds = {}
+    kinds, named = {}, {}
+    if in_inodes:
+        from . import xattrs
+
+        found = sorted((item for item in found if item[2] is None), key=lambda item: item[0])
+        held, said, _ = xattrs.having(session.volume, [item[1] for item in found], in_inodes)
+        named = {id(found[at]): names for at, names in held.items()}
+        found = [found[at] for at in held]
+        log("note: " + _printable(said))
     if wanted_type is not None:
         # last of the filters that drop rows, as it reads each candidate's first bytes
         found = sorted((item for item in found if item[2] is None), key=lambda item: item[0])
@@ -3832,6 +3844,7 @@ def cmd_find(args):
         size = row["size"] if stream is None else json.loads(row["streams"])[stream]
         shown = _shown(row["path"], path=True, stream=stream)
         what = f"  [contents: {kinds[id(item)]['file_type']}]" if id(item) in kinds else ""
+        what += f"  [attributes: {_printable(xattrs.names_shown(*named[id(item)]))}]" if id(item) in named else ""
         what += _find_extras(session, args, table, row, stream)
         print(f"{_flag(row)} {_size(size):>8}  {shown}{_ref_hint(row)}{what}")
     session.close()
@@ -8303,12 +8316,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--kind", action="append", choices=FIND_KINDS, help="only entries of this kind (repeatable)")
     p.add_argument("--exclude", action="append", metavar="PATTERN",
                    help="leave out entries whose whole path matches (* and ?; repeatable), e.g. '/.Spotlight-V100*'")
-    p.add_argument("--with", dest="with_", action="append", choices=sorted(WITH_FILTERS),
+    p.add_argument("--with", dest="with_", action="append", choices=WITH_NAMES,
                    help="only entries that have this (repeatable; all must match; refused where cdexp does not look for it). NTFS: extended attributes, "
                         "a TxF marker, an object ID, an 8.3 short name, or one not derived from the long name; "
                         "truncated-times: created, modified and accessed at whole seconds or milliseconds, but "
                         "changed not (what SetFileTime-based forgery tools leave, and package extractors too); "
-                        "exFAT: mixed-utc-offsets, times recorded at different UTC offsets (or some without one)")
+                        "exFAT: mixed-utc-offsets, times recorded at different UTC offsets (or some without one); "
+                        "ext and XFS: ea, user-ea (a user. attribute) and acl, read from the inodes of what the other "
+                        "filters leave")
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "
                         "a picture named .txt); reads the first bytes of each candidate")

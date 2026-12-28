@@ -63,19 +63,20 @@ class _Reader:
 
 
 class Pass:
-    """Asks many files for one attribute: PASS_READ bytes for them all, and none of any other attribute's value."""
+    """Asks many files for one attribute, or for those whose names `wanted` takes: PASS_READ bytes for them all, and none
+    of any other attribute's value. `values` False: the names alone, each with the value None."""
 
-    def __init__(self, volume, only: str):
+    def __init__(self, volume, wanted, values: bool = True):
         from .extdeleted import Layout
 
-        self.only, self.left = only, PASS_READ
+        self.wanted, self.values, self.left = wanted if callable(wanted) else wanted.__eq__, values, PASS_READ
         self.layout = Layout(volume.fs) if volume.fs_type == "ext" else None
 
 
 def of_entry(volume, ref: int, many: Pass | None = None) -> tuple[list[dict], list[str]]:
     """(attributes, problems) of an inode: {name, value (None where it was not read), size, where}. An error of a source
     that did not answer is raised, any other is among the problems. `many`: for a caller that asks this of
-    many files; what is given is then of its one attribute."""
+    many files; what is given is then of the attributes it wants."""
     out: list[dict] = []
     problems = Notes()
     try:
@@ -124,7 +125,9 @@ def _ext(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
                 return
             length, index, offset, number, size = struct.unpack_from("<BBHII", raw, at)
             name = PREFIXES.get(index, f"namespace {index}.") + raw[at + 16:at + 16 + length].decode("utf-8", "surrogateescape")
-            if many and name != many.only:
+            if many and not (many.wanted(name) and many.values):
+                if many.wanted(name):
+                    out.append({"name": name, "value": None, "size": size, "where": where})
                 at += 16 + length + 3 & ~3
                 continue
             value, place = None, where
@@ -170,7 +173,7 @@ def _xfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
     fork, form = raw[start:], raw[83]
     if form == 1:
         there = xfslog.shortform_attributes(fork)
-        out += [{**a, "size": len(a["value"]), "where": "in the inode"} for a in there if not many or a["name"] == many.only]
+        out += [{**a, "size": len(a["value"]), "where": "in the inode"} for a in there if not many or many.wanted(a["name"])]
         if len(there) != fork[2]:
             problems.append(f"the inode counts {fork[2]} attributes, and {len(there)} are there")
         return
@@ -219,9 +222,13 @@ def _xfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
             problems.append(f"attribute block {number} holds no attributes of this inode")
             continue
         for a in found:
-            if many and a["name"] != many.only:
+            if many and not many.wanted(a["name"]):
                 continue
             place = f"in attribute block {number}"
+            if many and not many.values:
+                out.append({"name": a["name"], "value": None, "size": a["remote"][1] if "remote" in a else len(a["value"]),
+                            "where": place})
+                continue
             if "remote" in a:
                 first, size = a.pop("remote")
                 place = f"in blocks of its own, from attribute block {first}"
@@ -314,6 +321,55 @@ def value_of(volume, ref: int, name: str) -> tuple[bytes, int]:
     if held[0]["value"] is None:
         raise ValueError(f"its value, {held[0]['size']} bytes, could not be read{said}")
     return held[0]["value"], len(held)
+
+
+# -- a search (find --with) --------------------------------------------------------------------------------------------
+
+NAMES_KEPT = 32
+SEARCHED = {        # `find --with`: the attributes that each word takes. (system.data is the end of a small file's contents)
+    "ea": lambda name: name != "system.data",
+    "user-ea": lambda name: name.startswith("user."),
+    "acl": lambda name: name.startswith(("system.posix_acl_", "trusted.SGI_ACL_")) or name == "system.richacl",
+}
+
+
+def having(volume, rows, words, stop_after: int | None = None) -> tuple[dict, str, bool]:
+    """Of `rows` (index entries of an ext or XFS volume), those with an attribute for each of `words` (SEARCHED):
+    ({position in rows: (the attributes' names, sorted, NAMES_KEPT at most; how many)}, what was read and what was not, in words, whether all were looked at). Each inode is read once,
+    as it is now, and no value; PASS_READ bytes in all, and no more rows once more than `stop_after` have them."""
+    many = Pass(volume, lambda name: any(SEARCHED[word](name) for word in words), values=False)
+    seen: dict[int, tuple] = {}
+    kept, looked, deleted, first, broken = {}, 0, 0, None, 0
+    for at, row in enumerate(rows):
+        ref = row["ref"]
+        if ref not in seen:
+            if many.left <= 0 or stop_after is not None and len(kept) > stop_after:
+                break
+            found, problems = of_entry(volume, ref, many) if ref is not None else ([], ["it has no inode"])
+            names = sorted({a["name"] for a in found})
+            seen[ref] = (all(any(SEARCHED[word](name) for name in names) for word in words),
+                         (tuple(names[:NAMES_KEPT]), len(names)), problems[0] if problems else None)
+        looked += 1
+        has, names, problem = seen[ref]
+        if has:
+            kept[at] = names
+            deleted += bool(row["deleted"])
+        elif problem:
+            broken += 1
+            first = first or f"{short(row['path'])}: {problem}"
+    said = f"by extended attribute: {looked} entries looked at, {len(kept)} with what was asked for"
+    if broken:
+        said += f"; the attributes of {broken} more were not read whole, so they may have it too, the first {first}"
+    if looked < len(rows):
+        said += (f"; {len(rows) - looked} more NOT looked at (at most {PASS_READ >> 20} MiB are read in a search, and no more "
+                 "once the result list is full): narrow with the name pattern, --under or the other filters")
+    if deleted:
+        said += f"; {deleted} of the matches are deleted: their inodes are read as they are now, and may be another file's"
+    return kept, said, looked == len(rows)
+
+
+def names_shown(names, count: int) -> str:
+    return short(", ".join(names[:8])) + (f" and {count - 8} more" if count > 8 else "")
 
 
 def details(volume, row) -> dict | None:

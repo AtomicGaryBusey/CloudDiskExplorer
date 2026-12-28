@@ -60,7 +60,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -1604,8 +1604,8 @@ class App:
         """find, as the CLI's: (entries, truncated). `told`, where given, gets "note": what a search by type read."""
         state = self.volume(name, label)
         filters = [f for f in query.get("with", "").split(",") if f]
-        if set(filters) - set(cli.WITH_FILTERS):
-            raise ApiError(400, f"with must be among {', '.join(cli.WITH_FILTERS)}", "bad_request")
+        if set(filters) - set(cli.WITH_NAMES):
+            raise ApiError(400, f"with must be among {', '.join(cli.WITH_NAMES)}", "bad_request")
         wanted_type = None
         if query.get("type", "").strip():                # find --type (feature find-type)
             from .. import filetype
@@ -1653,7 +1653,7 @@ class App:
                 except SystemExit as exc:
                     raise ApiError(400, str(exc), "bad_request") from None
             try:
-                having = cli.with_filters(filters, index.meta().get("fs_type"))
+                having, in_inodes = cli.with_filters(filters, index.meta().get("fs_type"))
             except SystemExit as exc:
                 raise ApiError(400, str(exc), "bad_request") from None
             keep = cli.find_filter(query.get("under"), kinds, excludes,
@@ -1669,28 +1669,51 @@ class App:
                 ((row["path"], stream, row) for row, stream in index.find_streams(pattern, **deleted) if keep(row))
             mismatch_only = query.get("type_mismatch", "0") not in ("", "0")
             merged = heapq.merge(names, streams, key=lambda item: item[:2])
-            if mismatch_only or wanted_type is not None:   # every file candidate: read below, outside the index lock
+            by_read = mismatch_only or wanted_type is not None
+            cut = False
+            if by_read or in_inodes:   # every candidate: read below, outside the index lock
                 candidates = list(itertools.islice(merged, MAX_TYPE_CANDIDATES + 1))
                 cut = len(candidates) > MAX_TYPE_CANDIDATES
                 found = [item for item in candidates[:MAX_TYPE_CANDIDATES]
-                         if not item[1] and item[2]["kind"] == "file"]
+                         if not item[1] and (item[2]["kind"] == "file" or not by_read)]
             else:
                 found = list(itertools.islice(merged, FIND_LIMIT + 1))
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
+        attributes: dict = {}
+        if in_inodes:                       # find --with ea, user-ea and acl on ext and XFS (feature find-xattrs)
+            from .. import xattrs
+
+            with fs_locked(state):
+                held, said, whole = xattrs.having(state.open_volume(), [item[2] for item in found], in_inodes,
+                                                  None if by_read else FIND_LIMIT)
+            attributes = {id(found[at][2]): names for at, names in held.items()}
+            found = [found[at] for at in held]
+            if told is not None:
+                told["note"] = said + (f"; only the first {MAX_TYPE_CANDIDATES} entries the other filters leave were taken"
+                                       if cut else "")
+            cut = cut or not whole
+
+        def named(rows, results):
+            for row, result in zip(rows, results):
+                if id(row) in attributes:
+                    names, count = attributes[id(row)]
+                    result.update(xattr_names=list(names), xattr_count=count)
         if wanted_type is not None:
             with fs_locked(state):
                 volume = state.open_volume()
                 rows = [item[2] for item in found]
                 typed, counts = files.by_type(volume, rows, wanted_type, None if mismatch_only else FIND_LIMIT)
             if told is not None:
-                told["note"] = files.by_type_note(counts) + (
-                    f"; only the first {MAX_TYPE_CANDIDATES} entries the other filters leave were taken" if cut else "")
+                told["note"] = "".join(f"{n}. " for n in [told.get("note")] if n) + files.by_type_note(counts) + (
+                    f"; only the first {MAX_TYPE_CANDIDATES} entries the other filters leave were taken"
+                    if cut and not in_inodes else "")
             if mismatch_only:
                 typed = {at: kind for at, kind in typed.items() if kind["type_mismatch"]}
             results = _with_zone([{**entry_json(rows[at], fs_type, clock, mac), **kind}
                                   for at, kind in list(typed.items())[:FIND_LIMIT]], clock)
             shown = [rows[at] for at in list(typed)[:FIND_LIMIT]]
+            named(shown, results)
             self._add_extras(state, query, shown, results)
             return results, len(typed) > FIND_LIMIT or counts["not_reached"] > 0 or cut
         if mismatch_only:
@@ -1706,13 +1729,15 @@ class App:
             found = [item for item, _ in kinds]
             results = _with_zone([{**entry_json(item[2], fs_type, clock, mac), **kind}
                                   for item, kind in kinds[:FIND_LIMIT]], clock)
-            return results, len(found) > FIND_LIMIT
+            named([item[2] for item in found], results)
+            return results, len(found) > FIND_LIMIT or cut
         results = _with_zone([{**entry_json(row, fs_type, clock, mac), "stream": stream} if stream
                               else entry_json(row, fs_type, clock, mac) for _, stream, row in found[:FIND_LIMIT]], clock)
         if query.get("types", "0") not in ("", "0"):
             self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
+        named([row for _, _, row in found[:FIND_LIMIT]], results)
         self._add_extras(state, query, [row for _, _, row in found[:FIND_LIMIT]], results)
-        return results, len(found) > FIND_LIMIT
+        return results, len(found) > FIND_LIMIT or cut
 
     def _add_extras(self, state, query, rows, results) -> None:
         """find's owner, allocated and shared columns, where asked for."""

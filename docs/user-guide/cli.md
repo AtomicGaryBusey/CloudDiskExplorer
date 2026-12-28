@@ -2778,14 +2778,14 @@ the API's `allocated=1` and `shared=1`. A matching stream is printed as `PATH:ST
 stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory stream such as
 `/Windows/Tracing:test.dll`.
 
-`--with WHAT` keeps only entries that have the given metadata; repeat it to require several. All but `truncated-times`
-are looked for on one file system only: NTFS, or exFAT for `mixed-utc-offsets`. On another they are refused, as an empty
-list would read as "no file here has one".
+`--with WHAT` keeps only entries that have the given metadata; repeat it to require several. `truncated-times`
+works on any file system; `mixed-utc-offsets` on exFAT; `ea` on NTFS, ext and XFS; `user-ea` and `acl` on ext and XFS;
+the others on NTFS. Elsewhere they are refused, as an empty list would read as "no file here has one".
 Use the pattern `'*'` to search the whole volume.
 
 | `WHAT` | Entries with | On clean Windows Server 2016, 2019 and 2022 volumes |
 |---|---|---|
-| `ea` | Extended attributes | Thousands (Windows' own code integrity and kernel caches) |
+| `ea` | Extended attributes. On ext and XFS see [below](#find-by-extended-attribute) | Thousands (Windows' own code integrity and kernel caches) |
 | `unusual-ea` | An EA that Windows doesn't write itself (`$KERNEL.*` names count as Windows': only kernel mode can set them) | 0 |
 | `txf` | A `$TXF_DATA` marker (Transactional NTFS) | 10 to 18 (the Credential Vault uses TxF) |
 | `object-id` | An object ID | 6 to 17 |
@@ -2794,7 +2794,23 @@ Use the pattern `'*'` to search the whole volume.
 | `short-name` | An 8.3 short name | Most entries with long names |
 | `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
 | `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
+| `user-ea` | ext and XFS: an extended attribute whose name begins with `user.` | (not NTFS) |
+| `acl` | ext and XFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
 | `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
+
+#### Find by extended attribute
+
+On ext and XFS, `--with ea`, `--with user-ea` and `--with acl` read the inode of each entry that the other filters leave,
+as it is now, and the block where its attributes are; no value is read. Each line ends with `[attributes: NAMES]`. On a
+system with SELinux nearly every file has the attribute `security.selinux`, so `ea` lists them all: `user-ea` is what
+programs and people add. At most 256 MiB are read in one search. A note on stderr says how many entries were looked at,
+how many have attributes that **could not be read whole** (they are not shown, and may have what was asked for), and how
+many were not looked at. The end of a small file's contents that ext4 keeps in the inode is not counted as an attribute.
+
+```sh
+cdexp find web01 -v 1 "*" --with user-ea
+cdexp find web01 -v 1 "*" --under /home --with acl
+```
 
 **exFAT's UTC offsets.** exFAT records, with each time, the UTC offset of the device that wrote it, or no offset.
 `stat` shows it beside each time (`written at UTC-04:00`); a time recorded without one is the writer's local time,

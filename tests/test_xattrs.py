@@ -355,30 +355,113 @@ def test_a_deleted_files_inode_is_said_to_be_as_it_is_now(image, capfdbinary, tm
     assert said not in capfdbinary.readouterr().err
 
 
-@pytest.mark.parametrize("kind", ["ext4", "xfs5"])
-def test_a_search_for_what_is_not_looked_for_here_is_refused(image, kind, capsys, tmp_path, monkeypatch, server):  # noqa: F811
+def _found(capsys, path, *words):
+    capsys.readouterr()
+    cli.main(["find", path, "*", *words])
+    out = capsys.readouterr()
+    return {line.split()[2]: line.partition("  [attributes: ")[2].rstrip("]") for line in out.out.splitlines()}, out.err
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_find_with_attributes_lists_the_files_linux_lists_them_for(image, kind, capsys, tmp_path, monkeypatch, server):  # noqa: F811
     """`find --with ea` listed nothing on a volume where files have attributes."""
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
-    path, fs = str(image(kind)), kind.rstrip("45")
-    assert set(cli.WITH_ONLY) == set(cli.WITH_FILTERS) - {"truncated-times"}
+    path, fs, linux = str(image(kind)), kind.rstrip("2345"), LINUX[kind]
+    takes = {"ea": lambda n: True, "user-ea": lambda n: n.startswith("user."), "acl": lambda n: "acl" in n.lower()}
+    want = {word: {p for p, held in linux.items() if any(map(take, held))} for word, take in takes.items()}
+    assert want["acl"] == {"/etc", "/etc/acl.txt"} and want["user-ea"] < want["ea"] and "/etc/none.txt" not in want["ea"]
+    cli.main(["index", path])
+    for word, files_ in want.items():
+        found, said = _found(capsys, path, "--with", word)
+        assert set(found) == files_, word
+        assert f"entries looked at, {len(files_)} with what was asked for\n" in said and "NOT looked at" not in said
+    found, _ = _found(capsys, path, "--with", "acl", "--with", "user-ea")        # both: the folder alone
+    assert set(found) == {"/etc"} and "user.folder" in found["/etc"] and "acl" in found["/etc"].lower()
+    assert _found(capsys, path, "--with", "user-ea", "--type", "executable")[0] == {}
+
     for name, only in cli.WITH_ONLY.items():
+        if fs in only:
+            continue
         with pytest.raises(SystemExit) as said:
             cli.main(["find", path, "*", "--with", name])
-        assert str(said.value) == (f"--with {name}: cdexp looks for this on {'NTFS' if only == 'ntfs' else 'exFAT'} only, and "
-                                   f"this volume is {fs}"
-                                   + ("; `stat` lists the extended attributes of one file" if name == "ea" else ""))
-        assert len(cli.with_filters([name], only)) == 1
-        with pytest.raises(SystemExit):
-            cli.with_filters([name], {"ntfs": "exfat", "exfat": "ntfs"}[only])
+        assert str(said.value) == (f"--with {name}: cdexp looks for this on {'NTFS' if only == ('ntfs',) else 'exFAT'} only, "
+                                   f"and this volume is {fs}")
     cli.main(["find", path, "*", "--with", "truncated-times"])              # any file system's times
+    if kind == "xfs5":
+        assert _found(capsys, path, "--with", "user-ea")[0]["/etc/long.txt"].endswith("user.n006 and 293 more")
+
     server.json("POST", "/api/disks", {"name": "x", "url": path}, expect=201)
     label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
     cli.main(["index", "x", "-v", label])
-    capsys.readouterr()
-    answer = server.json("GET", vol_url("x", label, "find", **{"with": "ea"}), expect=400)
-    assert f"--with ea: cdexp looks for this on NTFS only, and this volume is {fs}" in json.dumps(answer)
-    server.json("GET", vol_url("x", label, "find", **{"with": "truncated-times"}))
+    for word, files_ in want.items():
+        rows = server.json("GET", vol_url("x", label, "find", **{"with": word}))
+        assert {row["path"] for row in rows} == files_ and all(
+            len(row["xattr_names"]) == min(row["xattr_count"], 32) > 0 for row in rows)
+    answer = server.json("GET", vol_url("x", label, "find", **{"with": "txf"}), expect=400)
+    assert f"--with txf: cdexp looks for this on NTFS only, and this volume is {fs}" in json.dumps(answer)
+
+
+def test_with_filters_by_file_system():
+    assert set(cli.WITH_ONLY) | {"truncated-times"} == set(cli.WITH_NAMES)
+    assert cli.with_filters(["ea"], "ntfs") == ([cli.WITH_FILTERS["ea"]], [])
+    assert cli.with_filters(["acl", "ea", "acl"], "xfs") == ([], ["acl", "ea"])
+    for name, fs, said in (("ea", "fat", "on NTFS, ext and XFS only".replace(",", " and", 1)), ("acl", "ntfs", "on ext and XFS only"),
+                           ("mixed-utc-offsets", "ntfs", "on exFAT only")):
+        with pytest.raises(SystemExit) as refused:
+            cli.with_filters([name], fs)
+        assert said in str(refused.value) and str(refused.value).endswith(f"this volume is {fs}")
+
+
+def test_what_a_search_by_attribute_did_not_read_is_said(image, capsys, tmp_path, monkeypatch, server):  # noqa: F811
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = image("ext4")
+    cli.main(["index", str(path)])
+    whole, _ = _found(capsys, str(path), "--with", "user-ea")
+    volume = _volume(path)
+    rows = [{"ref": volume.fs.get(p).inum, "path": p, "deleted": p == "/etc/long.txt"} for p in sorted(LINUX["ext4"])]
+    kept, said, all_ = xattrs.having(volume, rows, ["user-ea"])
+    assert all_ and "; 1 of the matches are deleted: their inodes are read as they are now" in said
+    twice, _, _ = xattrs.having(volume, rows + rows, ["user-ea"])
+    assert len(twice) == 2 * len(kept)
+    many = xattrs.Pass(volume, lambda n: True, values=False)                    # no value is read, or missed
+    held, problems = xattrs.of_entry(volume, volume.fs.get("/etc/long.txt").inum, many)
+    assert (held[0]["name"], held[0]["value"], held[0]["size"], problems) == ("user.long", None, 9000, [])
+    assert xattrs.PASS_READ - many.left <= 256 + 1024
+    xfs = _volume(image("xfs5"))
+    held, _ = xattrs.of_entry(xfs, xfs.fs.get("/etc/long.txt").inum, xattrs.Pass(xfs, lambda n: True, values=False))
+    assert len(held) == 301 and {a["value"] for a in held} == {None} and 9000 in {a["size"] for a in held}
+    with monkeypatch.context() as less:
+        less.setattr(xattrs, "FILE_READ", 256 + 1024)                           # no room for a value of 9,000 bytes
+        assert xattrs.having(volume, rows, ["user-ea"])[0] == kept
+        less.setattr(xattrs, "PASS_READ", len(rows) * 256 + 5 * 1024)           # nor for any inode twice
+        again, _, all_ = xattrs.having(volume, rows * 3, ["user-ea"])
+        assert all_ and len(again) == 3 * len(kept)
+    few, said, all_ = xattrs.having(volume, rows, ["user-ea"], stop_after=1)
+    assert len(few) == 2 and not all_ and "more NOT looked at" in said
+    assert xattrs.having(volume, [{"ref": None, "path": "/gone", "deleted": 1}], ["ea"])[1].endswith(
+        "; the attributes of 1 more were not read whole, so they may have it too, the first /gone: it has no inode")
+
+    server.json("POST", "/api/disks", {"name": "x", "url": str(path)}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    cli.main(["index", "x", "-v", label])
+    url = vol_url("x", label, "find", **{"with": "user-ea"})
+    response, _ = server.request("GET", url)
+    assert response.headers["X-Cdexp-Truncated"] == "0" and "entries looked at" in response.headers["X-Cdexp-Note"]
+    with monkeypatch.context() as less:
+        less.setattr(xattrs, "PASS_READ", 256 * 4)
+        response, raw = server.request("GET", url)
+        assert response.headers["X-Cdexp-Truncated"] == "1" and "NOT looked at" in response.headers["X-Cdexp-Note"]
+        assert len(json.loads(raw)) < len(whole)
+        response, _ = server.request("GET", url + "&type_mismatch=1")
+        assert response.headers["X-Cdexp-Truncated"] == "1"
+
+    at = _ext_block(path, "/etc/block.txt")
+    _patch(path, at, b"\0" * 4)
+    found, said = _found(capsys, str(path), "--with", "user-ea")
+    assert set(found) == set(whole) - {"/etc/block.txt"}
+    assert "the attributes of 1 more were not read whole, so they may have it too, the first /etc/block.txt: block " in said
 
 
 # -- persistence: programs with file capabilities ----------------------------------------------------------------------

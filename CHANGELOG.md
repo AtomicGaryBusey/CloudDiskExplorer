@@ -7,7 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
-- **Fixed, can affect results:** `find --with` is refused for what cdexp does not look for on that file system, in the GUI and the API too. It listed nothing, as if no file had it: `--with ea` on ext and XFS, whose files can have extended attributes, and `--with short-name` on FAT.
+- **Added:** `find --with ea`, `--with user-ea` and `--with acl` find the files of an ext or XFS volume that have extended attributes, one a program or person added, or an ACL. In the GUI, a search now shows what it did not read.
+- **Fixed, can affect results:** `find --with` is refused for what cdexp does not look for on that file system, in the GUI and the API too. It listed nothing, as if no file had it: `--with short-name` on FAT, for example. (`--with ea` on ext and XFS did the same.)
 - **Added:** `cat --ea NAME`, and the API's download with `variant` `ea`, give the whole value of an extended attribute on ext and XFS.
 - **Added:** `persistence` lists programs with file capabilities on ext and XFS: part of root's rights with no setuid bit, a known way to
   keep root that cdexp did not show.

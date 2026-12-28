@@ -890,6 +890,11 @@ class Sweep:
             page.wait_for_timeout(300)
             self.shot(page, f"linux-xattrs-{name.partition('.')[0]}")
             self.record("linux-xattrs", f"Properties of {name} says {said}", page.get_by_text(said).count() > 0)
+        page.get_by_role("combobox", name="Search filter").first.click()
+        page.get_by_role("option", name="acl", exact=True).click()
+        page.wait_for_timeout(1500)
+        self.shot(page, "linux-xattrs-search")
+        self.record("linux-xattrs", "a search says what it looked at", page.get_by_text("entries looked at, 2 with").count() > 0)
 
     def step_mac_xattrs(self, page):
         self.open_volume(page, "mac-xattrs")

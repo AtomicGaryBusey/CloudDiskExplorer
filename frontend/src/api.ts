@@ -561,6 +561,7 @@ export interface AwsOpened {
 }
 
 export const FIND_FILTERS = [
+  "acl",
   "dir-data",
   "ea",
   "mixed-utc-offsets",
@@ -571,6 +572,7 @@ export const FIND_FILTERS = [
   "truncated-times",
   "txf",
   "unusual-ea",
+  "user-ea",
 ] as const;
 export type FindFilter = (typeof FIND_FILTERS)[number];
 
@@ -786,7 +788,13 @@ export const api = {
       `${volBase(disk, volume)}/find?pattern=${enc(pattern)}&deleted=${deleted ? 1 : 0}` +
         (filters.length ? `&with=${enc(filters.join(","))}` : ""),
     );
-    return { entries: data, truncated: response.headers.get("X-Cdexp-Truncated") === "1" };
+    const note = response.headers.get("X-Cdexp-Note");
+    // What the search did not read, or could not: a list that lacks it is not whole
+    return {
+      entries: data,
+      truncated: response.headers.get("X-Cdexp-Truncated") === "1",
+      note: note ? decodeURIComponent(note) : null,
+    };
   },
   index: async (disk: string, volume: string, rebuild = false) =>
     (await call<{ job: Job | null; indexed?: boolean }>("POST", `${volBase(disk, volume)}/index`, { rebuild })).data,
