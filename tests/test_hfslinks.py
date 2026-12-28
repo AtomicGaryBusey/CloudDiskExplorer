@@ -150,6 +150,37 @@ def test_a_compressed_file_is_no_link_either(opened, marked):
     assert note(idx.lookup("/folder/two.txt")) is None
 
 
+def attribute_of(data, name, own):
+    """Gives the attribute `name` to the file with the ID `own`, in its key in the attributes file."""
+    at = data.find(struct.pack(">H", len(name)) + name.encode("utf-16-be"))
+    assert at > 0
+    data[at - 8:at - 4] = struct.pack(">I", own)
+
+
+def test_attributes_are_looked_for_where_the_mark_is_cleared(opened):
+    """A link that macOS's mark makes libfshfs follow, with neither of the marks for attributes and compression."""
+    def change(data):
+        at = finder_type(data, "one.txt", b"hlnkhfs+")
+        flags, = struct.unpack_from(">H", data, at + 2)
+        data[at + 2:at + 4] = struct.pack(">H", flags & ~4 | 0x20)
+        data[at + 44:at + 48] = struct.pack(">I", kept_id(data))
+        attribute_of(data, "user.k", struct.unpack_from(">I", data, at + 8)[0])
+
+    _, _, idx = opened("hfs-links-linux.img.gz", change)
+    assert "has data or attributes of its own" in note(idx.lookup("/one.txt"))
+    assert note(idx.lookup("/folder/two.txt")) is None
+
+
+def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened):
+    def change(data):
+        start, = struct.unpack_from(">I", data, 1024 + 0x160 + 16)
+        block, = struct.unpack_from(">I", data, 1024 + 0x28)
+        data[start * block + 24:start * block + 28] = b"\xff" * 4         # its first leaf
+
+    _, volume, _ = opened("hfs-links-linux.img.gz", change)
+    assert any("whether hard links have attributes of their own is unknown" in p for p in volume.fs.problems)
+
+
 @pytest.mark.parametrize("holds", [{"streams": [apple.XattrStream("user.k", 4)]}, {"size": 5}, {"runs": [(4096, 5)]}])
 def test_nor_is_one_that_holds_anything(holds):
     """The mark that it has attributes can be cleared, and a crafted catalog can give two records one ID."""

@@ -195,6 +195,29 @@ class HfsLinks:
                 if size or extents:
                     self.own.setdefault(own, (size, extents[0][0] if extents else 0))
 
+    def look_for_attributes(self, fh) -> None:
+        """The links that the attributes file has attributes for: the mark in the catalog can be cleared, and where
+        libfshfs has followed a link it gives the other file's."""
+        if not self.names:
+            return
+        fh.seek(1024)
+        header = fh.read(512)
+        block, = struct.unpack_from(">I", header, 0x28)
+        fork = _hfs_fork(header, 0x160)
+        if not fork[0]:
+            return                      # a volume with none
+        extents = _hfs_complete(fork, None, block)
+        if extents is None:
+            extents = _hfs_complete(fork, _hfs_overflow(fh, block, header, {(0, 8)}).get((0, 8)), block)
+        if extents is None:
+            raise AppleError("the attributes file's extents are not all in the extents overflow file")
+        read = _hfs_read(fh, block, extents, fork[0], "attributes file")
+        for data, key, _, _ in _hfs_leaf_records(read, fork[0], "attributes file"):
+            if key + 6 <= len(data):
+                own, = struct.unpack_from(">I", data, key + 2)
+                if own in self.names:
+                    self.more.add(own)
+
     def dated(self, own: int) -> bool:
         """Whether a link has the creation date without which macOS and Linux take it for a file of its own."""
         return self._created[own] in self._dates
@@ -633,6 +656,12 @@ class HfsFS:
             self.compressed = None   # every attribute is then listed, as `xattr -l` would show a file not compressed
             _note(self.problems, f"which files are compressed is unknown ({exc}): their decmpfs attribute and resource "
                                  f"fork are listed")
+
+        try:
+            self._links.look_for_attributes(fh)
+        except (AppleError, OSError, struct.error) as exc:
+            _note(self.problems, f"whether hard links have attributes of their own is unknown ({exc}): only those of the "
+                                 f"files they are names of are listed")
 
         if damaged[0]:
             self._names_missing(f"{damaged[0]} records of the catalog, which lists the volume's files, are damaged")
