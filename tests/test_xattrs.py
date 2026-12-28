@@ -1,0 +1,264 @@
+"""The extended attributes of ext and XFS files (xattrs.py) against Linux's own list of them, in every form the two keep
+them in; then each place changed in a copy: what cannot be read is said, and nothing else is lost with it."""
+
+import json
+import lzma
+import struct
+from pathlib import Path
+
+import pytest
+
+import fixturecopy
+from cdexp import cli, xattrs
+from cdexp.disk import volumes
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
+
+FIXTURES = Path(__file__).parent / "fixtures"
+LINUX = json.loads(lzma.open(FIXTURES / "xattrs-linux.json.xz").read())
+ACLS = {"system.posix_acl_access": "trusted.SGI_ACL_FILE", "system.posix_acl_default": "trusted.SGI_ACL_DEFAULT"}
+KINDS = sorted(LINUX)
+
+
+@pytest.fixture
+def image(tmp_path):
+    def make(kind):
+        path = tmp_path / f"xattrs-{kind}.img"
+        fixturecopy.unpack(FIXTURES / f"xattrs-{kind}.img.xz", path)
+        return path
+    return make
+
+
+def _volume(path):
+    return next(v for v in volumes(cli.open_any(str(path))) if v.fs_type)
+
+
+def _read(path, name):
+    volume = _volume(path)
+    return xattrs.of_entry(volume, volume.fs.get(name).inum)
+
+
+def _patch(path, at, raw):
+    with open(path, "r+b") as fh:
+        fh.seek(at)
+        fh.write(raw)
+
+
+def _acl(value):
+    """An ACL in the form getxattr gives it: version 2, then a tag, rights and an ID for each."""
+    version, *_ = struct.unpack_from("<I", value)
+    names = {1: "user", 2: "user", 4: "group", 8: "group", 16: "mask", 32: "other"}
+    assert version == 2
+    return ",".join(f"{names[tag]}:{who if tag in (2, 8) else ''}:" + "".join(
+        c if rights & b else "-" for c, b in zip("rwx", (4, 2, 1))) for tag, rights, who in struct.iter_unpack("<HHI", value[4:]))
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_attribute_is_as_linux_gives_it(image, kind):
+    path, places = image(kind), set()
+    for name, want in LINUX[kind].items():
+        found, problems = _read(path, name)
+        assert problems == []
+        got = {a["name"]: a["value"] for a in found}
+        places |= {" ".join(a["where"].split()[:3]) for a in found}
+        plain = {k: bytes.fromhex(v) for k, v in want.items() if k not in ACLS}
+        assert {k: v for k, v in got.items() if k not in ACLS} == plain
+        for linux, xfs in ACLS.items():
+            if linux in want:
+                key = linux if kind.startswith("ext") else xfs
+                assert xattrs.meaning(key, got[key]) == _acl(bytes.fromhex(want[linux]))
+        assert all(a["size"] == len(a["value"]) for a in found) and len(found) == len(got)
+    if kind.startswith("ext"):
+        shared, = _read(path, "/etc/same-a.txt")[0]
+        assert shared["where"].endswith(", which 2 files share")
+    if kind == "ext2":
+        assert "in the inode" not in places
+    else:
+        assert "in the inode" in places and len(places) > 2
+
+
+def test_xfs_attributes_scattered_over_the_volume(tmp_path):
+    """400 values of a block each, whose places are in a B+tree of extents."""
+    path = tmp_path / "extlog.img"
+    fixturecopy.unpack(FIXTURES / "xfs-log-extlog.img.xz", path)
+    found, problems = _read(path, "/work/many.txt")
+    assert problems == [] and {a["name"]: a["value"] for a in found} == {
+        f"user.a{i:03}": f"v{i}-".encode() * 700 for i in range(1, 401)}
+
+
+def test_what_stat_says(image, capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = image("ext4")
+
+    def stat(name):
+        cli.main(["stat", str(path), name])
+        return {" ".join(k.split()): v for k, _, v in
+                (line.partition("  ") if not line.startswith("  ") else ("  " + line[2:].split("  ")[0], "", line[2:].partition("  ")[2].strip())
+                 for line in capsys.readouterr().out.splitlines())}
+    tool = stat("/bin/tool")
+    assert tool["extended attributes"].strip() == "1"
+    assert tool["security.capability"] == "20 bytes, in the inode: cap_setuid,cap_net_raw=ep"
+    assert stat("/etc/labelled.txt")["security.selinux"].endswith("in the inode: system_u:object_r:shadow_t:s0")
+    long = stat("/etc/long.txt")["user.long"]
+    assert long.startswith("9000 bytes, in an inode of its own, ") and "(SHA-256 " in long
+    assert "extended attributes" not in stat("/etc/none.txt")
+
+
+def test_the_api_gives_the_same(server, image):  # noqa: F811
+    path = image("xfs5")
+    name = "x"
+    server.json("POST", "/api/disks", {"name": name, "url": str(path)}, expect=201)
+    label = server.json("GET", f"/api/disks/{name}")["volumes"][0]["label"]
+    cli.main(["index", name, "-v", label])
+    entry = server.json("GET", vol_url(name, label, "entry", path="/bin/tool"))
+    (found,), problems = entry["xattrs"]["attributes"], entry["xattrs"]["problems"]
+    assert problems == [] and (found["name"], found["meaning"]) == ("security.capability", "cap_setuid,cap_net_raw=ep")
+    assert found["value_hex"] == LINUX["xfs5"]["/bin/tool"]["security.capability"]
+    assert "xattrs" not in server.json("GET", vol_url(name, label, "entry", path="/etc/none.txt"))
+
+
+def test_capabilities_in_words():
+    def value(version, effective, permitted, inheritable=0, root=None):
+        return struct.pack("<5I", version << 24 | effective, permitted & 0xFFFFFFFF, inheritable & 0xFFFFFFFF,
+                           permitted >> 32, inheritable >> 32) + (b"" if root is None else struct.pack("<I", root))
+    said = xattrs.capabilities
+    assert said(value(2, 0, 1 << 21)) == "cap_sys_admin=p"
+    assert said(value(2, 1, 1 << 7 | 1 << 39, 1 << 7)) == "cap_setuid=eip cap_bpf=ep"
+    assert said(value(3, 1, 1 << 63, 0, 100000)) == "cap_63=ep (for a user namespace whose root is uid 100000)"
+    assert said(value(2, 0, 0)) == "none"
+    assert said(struct.pack("<3I", 1 << 24 | 1, 1, 0)) == "cap_chown=ep"
+    assert said(value(3, 1, 1)) is None and said(b"") is None and said(bytes(21)) is None
+
+
+def test_what_is_no_acl_is_given_as_it_is():
+    entry = struct.pack("<HH", 1, 7)
+    assert xattrs.acl("system.posix_acl_access", struct.pack("<I", 1) + entry) == "user::rwx"
+    for wrong in (b"", struct.pack("<I", 2) + entry, struct.pack("<I", 1) + entry + b"\0", struct.pack("<IHH", 1, 2, 7),
+                  struct.pack("<IHH", 1, 3, 7), struct.pack("<IHH", 1, 1, 9), struct.pack("<I", 1)):
+        assert xattrs.acl("system.posix_acl_access", wrong) is None
+    assert xattrs.acl("trusted.SGI_ACL_FILE", struct.pack(">I", 2) + bytes(12)) is None
+    assert xattrs.acl("user.note", struct.pack("<I", 1) + entry) is None
+
+
+# -- damaged and crafted -----------------------------------------------------------------------------------------------
+
+def _ext_block(path, name):
+    """Where the file's block of attributes is."""
+    where = next(a["where"] for a in _read(path, name)[0] if a["where"].startswith("in block"))
+    return int(where.split()[2].rstrip(",")) * 1024
+
+
+def test_ext_places_that_are_wrong_are_said(image):
+    path = image("ext4")
+    at = _ext_block(path, "/etc/block.txt")
+    whole = path.read_bytes()[at:at + 1024]
+    before = {a["name"] for a in _read(path, "/etc/block.txt")[0]}
+    offset = 32
+    _patch(path, at + offset + 2, struct.pack("<H", 1020))                  # the first one's value: past the block's end
+    found, problems = _read(path, "/etc/block.txt")
+    lost, = [a for a in found if a["value"] is None]
+    assert {a["name"] for a in found} == before and problems == [f"the value of {lost['name']} is not where its entry says"]
+    _patch(path, at, whole)
+    _patch(path, at + offset, b"\xff" * (1024 - offset))                     # entries with the longest names, to the end
+    found, problems = _read(path, "/etc/block.txt")
+    assert len(found) == 3 and problems[-1] == f"the attributes in block {at // 1024} go on past the end of their place"
+    _patch(path, at, bytes(1024))
+    found, problems = _read(path, "/etc/block.txt")
+    assert problems == [f"block {at // 1024}, which its inode names for attributes, holds none"] and found == []
+    volume = _volume(path)
+    assert xattrs.details(volume, {"ref": volume.fs.get("/etc/block.txt").inum}) == {"attributes": [], "problems": problems}
+
+
+def test_a_large_value_only_from_an_inode_that_is_for_values(image):
+    path = image("ext4")
+    volume = _volume(path)
+    from cdexp.extdeleted import Layout
+
+    ref = volume.fs.get("/etc/long.txt").inum
+    (found,), _ = xattrs.of_entry(volume, ref)
+    number = int(found["where"].rsplit(" ", 1)[1])
+    at = Layout(volume.fs).inode_offset(number)
+    flags, = struct.unpack("<I", path.read_bytes()[at + 32:at + 36])
+    _patch(path, at + 32, struct.pack("<I", flags & ~0x200000))              # an ordinary file's inode
+    (found,), problems = _read(path, "/etc/long.txt")
+    assert found["value"] is None and found["size"] == 9000
+    assert problems == ["the value of user.long is not where its entry says"]
+
+
+def _xfs_blocks(path, magic, at):
+    raw = path.read_bytes()
+    return [i for i in range(0, len(raw), 4096) if raw[i + at:i + at + len(magic)] == magic]
+
+
+def test_xfs_blocks_that_are_wrong_are_said(image):
+    path = image("xfs5")
+    want = LINUX["xfs5"]["/etc/long.txt"]
+    ino = _volume(path).fs.get("/etc/long.txt").inum
+    leaves = [b for b in _xfs_blocks(path, b"\x3b\xee", 8) if path.read_bytes()[b + 48:b + 56] == struct.pack(">Q", ino)]
+    assert len(leaves) > 2
+    whole = path.read_bytes()[leaves[0]:leaves[0] + 4096]
+    _patch(path, leaves[0] + 48, struct.pack(">Q", ino + 1))                # another inode's
+    found, (problem,) = _read(path, "/etc/long.txt")
+    assert 0 < len(found) < len(want) and problem.endswith("holds no attributes of this inode")
+    _patch(path, leaves[0], whole)
+    _patch(path, leaves[0] + 80 + 6, bytes([whole[80 + 6] | 0x80]))         # its first entry: not whole
+    found, (problem,) = _read(path, "/etc/long.txt")
+    hidden, = set(want) - {a["name"] for a in found}
+    assert problem.startswith("1 attribute(s) in attribute block ") and problem.endswith(f"which Linux does not show: {hidden}")
+    _patch(path, leaves[0], whole)
+    node, = [b for b in _xfs_blocks(path, b"\x3e\xbe", 8) if path.read_bytes()[b + 48:b + 56] == struct.pack(">Q", ino)]
+    child, = struct.unpack(">I", path.read_bytes()[node + 68:node + 72])
+    below = bytearray(path.read_bytes()[node:node + 4096])                  # its first child: a node too, of one that is nowhere
+    below[56:58], below[68:72] = struct.pack(">H", 1), struct.pack(">I", 1 << 30)
+    first = node + child * 4096                                             # (the fork is one run of blocks)
+    assert first in leaves
+    kept = path.read_bytes()[first:first + 4096]
+    _patch(path, first, bytes(below))
+    found, problems = _read(path, "/etc/long.txt")
+    assert problems == [f"attribute block {1 << 30} is not in the volume"] and 200 < len(found) < len(want)
+    _patch(path, first, kept)
+    _patch(path, node + 64 + 4, struct.pack(">I", 0))                       # its first child: itself
+    found, problems = _read(path, "/etc/long.txt")
+    assert "attribute block 0 is named twice" in problems and found
+    _patch(path, node + 64 + 4, struct.pack(">I", 1 << 30))
+    assert f"attribute block {1 << 30} is not in the volume" in _read(path, "/etc/long.txt")[1]
+
+
+def test_a_value_that_looks_like_a_block_of_attributes_is_not_read_as_one(image):
+    """On version 4 a large value's blocks have no header: whoever writes one chooses all of its bytes."""
+    path = image("xfs4")
+    raw = path.read_bytes()
+    at = raw.index(b"0123456789" * 400)
+    leaf = _xfs_blocks(path, b"\xfb\xee", 8)[0]
+    _patch(path, at, raw[leaf:leaf + 4000])
+    found, problems = _read(path, "/etc/long.txt")
+    assert problems == [] and {a["name"] for a in found} == set(LINUX["xfs4"]["/etc/long.txt"])
+    assert next(a for a in found if a["name"] == "user.long")["value"][:4000] == raw[leaf:leaf + 4000]
+
+
+@pytest.mark.parametrize("kind, limit, value", [("xfs5", "MAX_READ", 5 * 4096), ("ext4", "MAX_READ", 2048), ("xfs4", "MAX_LISTED", 40)])
+def test_the_bounds_are_said(image, monkeypatch, kind, limit, value):
+    monkeypatch.setattr(xattrs, limit, value)
+    found, problems = _read(image(kind), "/etc/long.txt")
+    if limit == "MAX_LISTED":
+        assert len(found) == 40 and problems[-1] == "more than 40 attributes: the rest not listed"
+    else:
+        assert problems and "the rest not read" in problems[-1]
+
+
+def test_a_source_that_does_not_answer_is_no_file_without_attributes(image):
+    volume = _volume(image("ext4"))
+    ref = volume.fs.get("/bin/tool").inum
+
+    class Gone:
+        def __init__(self, fh):
+            self.fh = fh
+
+        def __getattr__(self, name):
+            return getattr(self.fh, name)
+
+        def read(self, n=-1):
+            raise TimeoutError("no answer")
+    volume.fs.fh = Gone(volume.fs.fh)
+    with pytest.raises(TimeoutError):
+        xattrs.of_entry(volume, ref)

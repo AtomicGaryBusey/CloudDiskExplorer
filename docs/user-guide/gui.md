@@ -279,6 +279,8 @@ For a file or folder, the Properties pane shows:
   flag, what it is when Windows writes it itself, and a preview, with a warning when any is not one
   of Windows' own; and a marker for files that took part in an NTFS transaction (TxF). This is the
   same as `cdexp stat`; see [screenshot 18](../screenshots/18-extended-attributes-properties.png).
+- **Extended attributes** (ext, XFS): each one's value or what it says (a program's capabilities, an ACL), its size and where
+  it is kept, as `cdexp stat` gives them; the first 50, and a warning with what could not be read.
 - **$FILE_NAME timestamps** (NTFS): created, modified, changed and accessed; the 8.3 name's copies
   when they differ; and the **time pattern** of all eight times in the notation of Galhuber and Luh
   (ARES 2021). NTFS times are marked "(whole second)" or "(whole millisecond)" when the digits

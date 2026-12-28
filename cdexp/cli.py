@@ -3490,6 +3490,17 @@ def cmd_stat(args):
             fields.append(("links", owner["links"]))
             if owner["dtime"]:
                 fields.append(("deleted at", f"{_time(owner['dtime'] * 1_000_000_000)} (i_dtime)"))
+    from . import xattrs
+
+    held = xattrs.details(session.volume, row)              # ext, XFS
+    if held:
+        fields.append(("extended attributes", f"{len(held['attributes'])}" + (
+            "  (the inode is read as it is now: a deleted entry's may hold another file)" if row["deleted"] else "")))
+        for a in held["attributes"]:
+            said = a["meaning"] or a["preview"]
+            digest = f"  (SHA-256 {a['sha256']})" if a["sha256"] and "value_hex" not in a else ""
+            fields.append((f"  {a['name']}", f"{a['size']} bytes, {a['where']}" + (f": {said}" if said else "") + digest))
+        fields.extend(("  not read", p) for p in held["problems"])
     if session.volume.fs_type == "ntfs":
         from . import ntfsmeta
 

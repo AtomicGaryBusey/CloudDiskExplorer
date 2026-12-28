@@ -26,6 +26,9 @@ interface Props {
   onZoneChanged: () => void;
 }
 
+/** Rows for a file's extended attributes: Linux allows thousands. */
+const XATTRS_SHOWN = 50;
+
 function Prop({
   name,
   value,
@@ -406,6 +409,22 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
       ) : (
         entry.unix_owner && <Prop name="Owner" value={`uid ${entry.unix_owner.uid}, gid ${entry.unix_owner.gid}`} />
       )}
+      {entry.xattrs && (
+        <Prop
+          name="Extended attributes"
+          value={formatCount(entry.xattrs.attributes.length) +
+            (entry.xattrs.attributes.length > XATTRS_SHOWN ? ` (the first ${XATTRS_SHOWN} here; cdexp stat lists all)` : "")}
+          warn={entry.xattrs.problems.length ? printable(entry.xattrs.problems.join(". ")) : undefined}
+        />
+      )}
+      {entry.xattrs?.attributes.slice(0, XATTRS_SHOWN).map((a, i) => (
+        <Prop
+          key={i}
+          name={printable(a.name)}
+          value={`${printable(a.meaning ?? a.preview ?? "Not read")} (${formatCount(a.size)} bytes, ${a.where})`}
+          mono
+        />
+      ))}
       {entry.ntfs_recovery && (
         <Prop
           name="Contents"

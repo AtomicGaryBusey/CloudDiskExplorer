@@ -1,0 +1,287 @@
+"""The extended attributes of an ext or XFS file, read from its inode as it is now (`cdexp stat`, the GUI's Properties).
+
+What matters in them on Linux: `security.capability` lets a program do some of what root may, with no setuid bit to be
+seen; an access ACL gives a file to users its mode does not name; `security.selinux` is its label; and `user.` ones hold
+whatever a program (or a person) put there, which `ls` never shows.
+
+Where they are:
+- ext: after the inode's own fields (magic 0xEA020000, entries, values from the end), in one block that files with the
+  same attributes share, or, for a large value (the feature ea_inode), in an inode of its own.
+- XFS: in the second fork of the inode, or in blocks the fork names: a leaf, or a tree of nodes and leaves, and blocks for
+  large values. The tree is walked from its root, so a value that is written to look like a leaf is not taken for one.
+
+Nothing read here is trusted: all counts, offsets and block numbers are checked, and what cannot be read is said."""
+
+import bisect
+import hashlib
+import struct
+
+from . import seeking
+from .bounded import Notes, short
+from .unread import failed_because, unanswered
+
+MAX_VALUE = 64 << 10            # Linux's own limit for a value (XATTR_SIZE_MAX)
+MAX_LISTED = 1 << 12            # attributes of one file: Linux's list of names ends at 64 KiB
+MAX_READ = 32 << 20             # bytes read for one file's attributes
+VALUE_SHOWN = 4096              # a value this long is given whole (hex); a longer one by its hash
+XATTR_MAGIC, EA_INODE = 0xEA020000, 0x200000
+PREFIXES = {1: "user.", 2: "system.posix_acl_access", 3: "system.posix_acl_default", 4: "trusted.", 6: "security.",
+            7: "system.", 8: "system.richacl", 9: "encryption."}
+CAPABILITIES = ("chown dac_override dac_read_search fowner fsetid kill setgid setuid setpcap linux_immutable "
+                "net_bind_service net_broadcast net_admin net_raw ipc_lock ipc_owner sys_module sys_rawio sys_chroot "
+                "sys_ptrace sys_pacct sys_admin sys_boot sys_nice sys_resource sys_time sys_tty_config mknod lease "
+                "audit_write audit_control setfcap mac_override mac_admin syslog wake_alarm block_suspend audit_read "
+                "perfmon bpf checkpoint_restore").split()
+ACL_TAGS = {1: "user", 2: "user", 4: "group", 8: "group", 16: "mask", 32: "other"}
+NODES = {0xFEBE: (16, 12), 0x3EBE: (64, 56)}        # XFS: a node block's magic -> its header's length, where its count is
+
+
+class _Reader:
+    """The volume's bytes, no more than MAX_READ of them."""
+
+    def __init__(self, fh):
+        self.fh, self.left = fh, MAX_READ
+
+    def at(self, where: int, size: int) -> bytes:
+        if size > self.left:
+            raise ValueError(f"its attributes are in more than {MAX_READ >> 20} MiB: the rest not read")
+        self.left -= size
+        self.fh.seek(seeking.position(0, None, where))
+        raw = self.fh.read(size)
+        if len(raw) < size:
+            raise ValueError(f"byte {where} of the volume is past its end")
+        return raw
+
+
+def of_entry(volume, ref: int) -> tuple[list[dict], list[str]]:
+    """(attributes, problems) of an inode: {name, value (None where it was not read), size, where}. An error of a source
+    that did not answer is raised, any other is among the problems."""
+    out: list[dict] = []
+    problems = Notes()
+    try:
+        (_ext if volume.fs_type == "ext" else _xfs)(volume.fs, ref, out, problems)
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
+        problems.append(failed_because(exc))
+    if len(out) > MAX_LISTED:
+        problems.append(f"more than {MAX_LISTED} attributes: the rest not listed")
+    return out[:MAX_LISTED], list(problems)
+
+
+# -- ext ---------------------------------------------------------------------------------------------------------------
+
+def _ext(fs, ref: int, out: list, problems: list) -> None:
+    from .extdeleted import Layout, extents
+
+    layout, reader = Layout(fs), _Reader(fs.fh)
+    inode = layout.read_inode(ref)
+    if inode is None:
+        raise ValueError(f"inode {ref} is not one of the volume's")
+
+    def large(number: int, size: int) -> bytes | None:
+        """A value in an inode of its own."""
+        held = layout.read_inode(number)
+        if held is None or not held["flags"] & EA_INODE or held["size"] != size:
+            return None
+        value = bytearray(size)
+        for first, block, count, unwritten in extents(held, lambda n: reader.at(n * layout.block_size, layout.block_size)):
+            start, n = first * layout.block_size, min(count * layout.block_size, size - first * layout.block_size)
+            if n > 0 and not unwritten:
+                value[start:start + n] = reader.at(block * layout.block_size, n)
+        return bytes(value)
+
+    def entries(raw: bytes, at: int, base: int, where: str) -> None:
+        while at + 4 <= len(raw) and raw[at:at + 4] != bytes(4) and len(out) <= MAX_LISTED:
+            if at + 16 > len(raw) or at + 16 + raw[at] > len(raw):
+                problems.append(f"the attributes {where} go on past the end of their place")
+                return
+            length, index, offset, number, size = struct.unpack_from("<BBHII", raw, at)
+            name = PREFIXES.get(index, f"namespace {index}.") + raw[at + 16:at + 16 + length].decode("utf-8", "surrogateescape")
+            value, place = None, where
+            if number:
+                place = f"in an inode of its own, {number}"
+                value = large(number, size) if size <= MAX_VALUE else None
+            elif base + offset + size <= len(raw):
+                value = raw[base + offset:base + offset + size]
+            if value is None:
+                problems.append(f"the value of {short(name)} is not where its entry says")
+            out.append({"name": name, "value": value, "size": size, "where": place})
+            at += 16 + length + 3 & ~3
+
+    if inode["extra"][:4] == struct.pack("<I", XATTR_MAGIC):
+        entries(inode["extra"], 4, 4, "in the inode")
+    block = inode["xattr_block"]
+    if block:
+        if block >= layout.block_count:
+            raise ValueError(f"its block of attributes, {block}, is not in the volume")
+        raw = reader.at(block * layout.block_size, layout.block_size)
+        magic, users, blocks = struct.unpack_from("<III", raw)
+        if magic != XATTR_MAGIC or blocks != 1:
+            raise ValueError(f"block {block}, which its inode names for attributes, holds none")
+        entries(raw, 32, 0, f"in block {block}" + (f", which {users} files share" if users > 1 else ""))
+
+
+# -- XFS ---------------------------------------------------------------------------------------------------------------
+
+def _xfs(fs, ref: int, out: list, problems: list) -> None:
+    from . import xfslog
+    from .xfsdeleted import Geometry, bmbt_record
+
+    geo, reader = Geometry(fs.sb), _Reader(fs.fh)
+    if not geo.inode_valid(ref):
+        raise ValueError(f"inode {ref} is not one of the volume's")
+    bits = geo.agblklog + geo.inopblog
+    raw = reader.at(geo.inode_byte(ref >> bits, ref & (1 << bits) - 1), geo.inode_size)
+    if raw[:2] != b"IN":
+        raise ValueError("what is in its inode's place is not an inode")
+    start = (176 if raw[4] >= 3 else 100) + raw[82] * 8
+    if not raw[82] or start >= len(raw) or not struct.unpack_from(">H", raw, 2)[0]:
+        return
+    fork, form = raw[start:], raw[83]
+    if form == 1:
+        out += [{**a, "size": len(a["value"]), "where": "in the inode"} for a in xfslog.shortform_attributes(fork)]
+        if len(out) != fork[2]:
+            problems.append(f"the inode counts {fork[2]} attributes, and {len(out)} are there")
+        return
+    if form == 2:
+        wide = raw[4] >= 3 and struct.unpack_from(">Q", raw, 120)[0] & 0x10
+        count = struct.unpack_from(">I", raw, 76)[0] if wide else struct.unpack_from(">H", raw, 80)[0]
+        runs = [bmbt_record(fork[i:i + 16]) for i in range(0, min(16 * count, len(fork) - 15), 16)]
+    else:
+        root = xfslog.btree_root(fork) if form == 3 else None
+        if root is None:
+            raise ValueError("where its attributes are is not told in a form that XFS has")
+        runs, wrong = xfslog.btree_extents(
+            root, lambda fsb: (reader.at(geo.fsb_to_byte(fsb), geo.block_size), ""), ref, geo, geo.v5)
+        problems += [f"its list of attribute blocks: {w}" for w in wrong]
+
+    def block(number: int) -> bytes | None:
+        i = bisect.bisect_right(starts, number) - 1
+        first, fsb, n, _ = runs[i] if i >= 0 else (0, 0, 0, False)
+        if number < first + n and geo.fsb_valid(fsb + number - first, 1):
+            return reader.at(geo.fsb_to_byte(fsb + number - first), geo.block_size)
+        return None
+
+    if not runs:
+        return
+    runs.sort()
+    starts = [run[0] for run in runs]
+    waiting, seen = [0], set()
+    while waiting and len(out) <= MAX_LISTED:
+        number = waiting.pop()
+        if number in seen:
+            problems.append(f"attribute block {number} is named twice")
+            continue
+        seen.add(number)
+        data = block(number)
+        if data is None:
+            problems.append(f"attribute block {number} is not in the volume")
+            continue
+        header, at = NODES.get(struct.unpack_from(">H", data, 8)[0], (0, 0))
+        if header and (header == 64) == geo.v5:
+            count = min(struct.unpack_from(">H", data, at)[0], (len(data) - header) // 8)
+            waiting += [struct.unpack_from(">I", data, header + 8 * i + 4)[0] for i in reversed(range(count))]
+            continue
+        unfinished: list = []
+        found = xfslog.attribute_leaf(data, ref, geo.v5, unfinished)
+        if found is None:
+            problems.append(f"attribute block {number} holds no attributes of this inode")
+            continue
+        for a in found:
+            place = f"in attribute block {number}"
+            if "remote" in a:
+                first, size = a.pop("remote")
+                place = f"in blocks of its own, from attribute block {first}"
+                a["value"] = xfslog.remote_value(block, first, size, ref, geo.v5, geo.block_size)
+                if a["value"] is None:
+                    problems.append(f"the value of {short(a['name'])} is not where its entry says")
+            else:
+                size = len(a["value"])
+            out.append({**a, "size": size, "where": place})
+        if unfinished:
+            problems.append(f"{len(unfinished)} attribute(s) in attribute block {number} marked as not whole, which Linux "
+                            "does not show: " + ", ".join(short(n) for n in unfinished[:8]))
+
+
+# -- what the values say -----------------------------------------------------------------------------------------------
+
+def capabilities(value: bytes) -> str | None:
+    """security.capability as getcap writes it: cap_net_raw=ep. None for what is none."""
+    if len(value) not in (12, 20, 24):
+        return None
+    magic, *words = struct.unpack(f"<{len(value) // 4}I", value)
+    if magic >> 24 != {12: 1, 20: 2, 24: 3}[len(value)]:
+        return None
+    permitted, inheritable = words[0], words[1]
+    if len(value) > 12:
+        permitted, inheritable = permitted | words[2] << 32, inheritable | words[3] << 32
+    groups: dict[str, list[str]] = {}
+    for bit in range(64):
+        p, i = permitted >> bit & 1, inheritable >> bit & 1
+        if p or i:
+            groups.setdefault("e" * (magic & 1) + "i" * i + "p" * p, []).append(
+                f"cap_{CAPABILITIES[bit]}" if bit < len(CAPABILITIES) else f"cap_{bit}")
+    said = " ".join(f"{','.join(names)}={how}" for how, names in groups.items()) or "none"
+    return said + (f" (for a user namespace whose root is uid {words[4]})" if len(value) == 24 else "")
+
+
+def acl(name: str, value: bytes) -> str | None:
+    """An access or default ACL as getfacl writes it, with numbers for users and groups. None for what is none."""
+    found = []
+    if name.startswith("system.posix_acl_"):            # ext: version 1, and an ID only where the tag needs one
+        if len(value) < 4 or struct.unpack_from("<I", value)[0] != 1:
+            return None
+        at = 4
+        while at + 4 <= len(value):
+            tag, rights = struct.unpack_from("<HH", value, at)
+            at += 4
+            who = None
+            if tag in (2, 8):
+                if at + 4 > len(value):
+                    return None
+                who, at = struct.unpack_from("<I", value, at)[0], at + 4
+            found.append((tag, who, rights))
+        if at != len(value):
+            return None
+    elif name in ("trusted.SGI_ACL_FILE", "trusted.SGI_ACL_DEFAULT"):       # XFS: a count, then 12 bytes for each
+        if len(value) < 4 or len(value) != 4 + 12 * struct.unpack_from(">I", value)[0]:
+            return None
+        for at in range(4, len(value), 12):
+            tag, who, rights = struct.unpack_from(">IIH", value, at)
+            found.append((tag, who if tag in (2, 8) else None, rights))
+    if not found or any(tag not in ACL_TAGS or rights > 7 for tag, _, rights in found):
+        return None
+    return ",".join(f"{ACL_TAGS[tag]}:{'' if who is None else who}:" + "".join(
+        letter if rights & bit else "-" for letter, bit in (("r", 4), ("w", 2), ("x", 1))) for tag, who, rights in found)
+
+
+def meaning(name: str, value: bytes | None) -> str | None:
+    """What a value says, where it is of a form known here."""
+    if value is None:
+        return None
+    if name == "security.capability":
+        return capabilities(value)
+    if name == "system.data":
+        return "the end of the file's own contents, kept in its inode"
+    return acl(name, value)
+
+
+def details(volume, row) -> dict | None:
+    """{"attributes": [{name, size, where, preview, meaning, sha256, value_hex}], "problems": [...]} of an entry as the
+    CLI and the GUI's API give it, or None: another file system, no inode, or nothing to say."""
+    from .ntfsmeta import preview
+
+    if volume.fs_type not in ("ext", "xfs") or row["ref"] is None:
+        return None
+    found, problems = of_entry(volume, row["ref"])
+    if not found and not problems:
+        return None
+    said = []
+    for a in found:
+        value = a["value"]
+        said.append({"name": a["name"], "size": a["size"], "where": a["where"], "meaning": meaning(a["name"], value),
+                     "preview": None if value is None else preview(value.removesuffix(b"\0")),
+                     "sha256": None if value is None else hashlib.sha256(value).hexdigest(),
+                     **({"value_hex": value.hex()} if value is not None and len(value) <= VALUE_SHOWN else {})})
+    return {"attributes": said, "problems": problems}

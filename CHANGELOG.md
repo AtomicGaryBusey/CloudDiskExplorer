@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `stat`, Properties and the API's `entry` show the extended attributes of files on ext2, ext3, ext4 and XFS, with a program's
+  capabilities and a file's ACL in words. A program with `cap_setuid` had nothing in cdexp that said so.
 - **Added:** `check-volume` on XFS checks the quota records of users, groups and projects: each one's checksum, volume, owner and kind of quota.
 - **Fixed:** one sector of `$LogFile` that cannot be read cost `logfile` and `check-times` the whole log. It costs the records of its log page now, and
   both say so, also of a log page that was written in part, wiped or emptied, and of a restart page that names a later record than any found. Where a

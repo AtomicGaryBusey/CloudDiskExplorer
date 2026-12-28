@@ -2875,6 +2875,20 @@ present:
 | `extended attributes`, `EA NAME` | `NtSetEaFile`, the EaBuffer of `NtCreateFile` | Each EA's size, `NEED_EA` flag, what it is when Windows writes it itself, and a printable preview |
 | `TxF` | Transactional NTFS (`CreateFileTransacted`) | The file took part in an NTFS transaction (`$TXF_DATA`) |
 
+On ext2, ext3, ext4 and XFS, `stat` lists the entry's **extended attributes** (`cdexp/xattrs.py`), which `ls -l` on Linux
+does not show, those that only root may list included. Each has its size, where it is kept, and what it says:
+
+| Attribute | Why it matters | Shown as |
+|---|---|---|
+| `security.capability` | The program does what root may, with no setuid bit to be seen: `find --mode setuid` does not find it | As `getcap` writes it: `cap_setuid,cap_net_raw=ep` |
+| `system.posix_acl_access`, `system.posix_acl_default` (ext), `trusted.SGI_ACL_FILE`, `trusted.SGI_ACL_DEFAULT` (XFS) | Users and groups that have rights the mode does not name | As `getfacl` writes it, with numbers: `user:1000:rw-` |
+| `security.selinux` | The file's SELinux label | Its text |
+| `user.*`, `trusted.*` and others | Whatever a program or person put there | The first 48 characters, others than printable ones as dots; the SHA-256 of a value over 4096 bytes |
+
+A `not read` line says what could not be read, or does not fit: a block that is no attribute block, a value that is not
+where its entry says, and on XFS attributes marked as not whole, whose names Linux does not show. At most 4096 attributes
+and 32 MiB of their blocks are read. For a deleted entry the inode is read as it is now.
+
 Two more NTFS fields come from the MFT record itself:
 
 - `sequence`: the record's sequence number. NTFS raises it when it frees a record, so a file

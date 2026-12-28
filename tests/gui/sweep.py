@@ -147,6 +147,8 @@ class Sweep:
         for name in ("ext4-cut", "ext4-cut-fast"):
             with lzma.open(FIXTURES / f"kernel-{name}.img.xz") as src, open(img / f"{name}.img", "wb") as dst:
                 shutil.copyfileobj(src, dst)
+        with lzma.open(FIXTURES / "xattrs-xfs5.img.xz") as src, open(img / "xattrs-xfs5.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "jffs2-xattr.img.xz") as src, open(img / "jffs2-xattr.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
         with gzip.open(FIXTURES / "ext4-external-journal.img.gz") as src, open(img / "ext-xjournal.img", "wb") as dst:
@@ -216,7 +218,7 @@ class Sweep:
                 "luks": str(img / "luks2.img"), "sealed-7z": str(img / "encrypted-names.7z"),
                 "locked-dmg": str(enc / "e256-udzo.dmg"), "bundle": str(enc / "e256-hfs.sparsebundle"),
                 "split-chain": f"parents:{chain / 'vms'}#{chain / 'child' / newest}",
-                "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"),
+                "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"), "linux-xattrs": str(img / "xattrs-xfs5.img"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "worn": str(img / "worn.imd"), "mft-lost": str(img / "mft-lost.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
@@ -277,7 +279,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"), ("linux-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("xfs-cut", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -868,6 +870,26 @@ class Sweep:
         self.shot(page, "apfs-still-unlocked")
         self.record("apfs-unlock", "the volume stays unlocked with the saved password",
                     page.get_by_text("unlocked with the saved password").count() > 0)
+
+    def step_linux_xattrs(self, page):
+        """A program's capability, an ACL in words, and a file with more attributes than Properties lists."""
+        self.open_volume(page, "linux-xattrs")
+        at = ""
+        for folder, name, said in (("bin", "tool", "cap_setuid,cap_net_raw=ep"), ("etc", "acl.txt", "user:1000:rw-"),
+                                   ("etc", "long.txt", "301 (the first 50 here")):
+            if folder != at:
+                if at:
+                    page.keyboard.press("Backspace")
+                    page.wait_for_timeout(1000)
+                page.get_by_text(folder, exact=True).first.dblclick()
+                page.wait_for_timeout(1200)
+                at = folder
+            page.get_by_text(name, exact=True).first.click()
+            page.wait_for_timeout(1000)
+            page.get_by_text("Extended attributes", exact=True).first.scroll_into_view_if_needed()
+            page.wait_for_timeout(300)
+            self.shot(page, f"linux-xattrs-{name.partition('.')[0]}")
+            self.record("linux-xattrs", f"Properties of {name} says {said}", page.get_by_text(said).count() > 0)
 
     def step_mac_xattrs(self, page):
         self.open_volume(page, "mac-xattrs")
@@ -2855,7 +2877,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "dmg_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "linux_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "dmg_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

@@ -412,8 +412,10 @@ text) had these already. Left:
 - [x] (done 2026-12-25) `check-volume` on XFS version 5: the checksum of every block of the volume's own structures.
 - [x] (done 2026-12-25) XFS: the same said by `ls`, `stat` and the index of the inode or folder they read.
 - [x] (done 2026-12-27) XFS: `check-volume` checks quota records.
-- [ ] XFS and ext: `stat` does not show a file's extended attributes (such as `security.capability`), so says nothing of their
-  blocks either; `check-volume` checks those on XFS. Quota records in a metadata folder (Linux 6.13 on) are not looked for.
+- [x] (done 2026-12-27) ext and XFS: `stat` and Properties show a file's extended attributes, capabilities and ACLs in words.
+- [ ] ext and XFS: find every file with a capability, an ACL or a `user.` attribute (`find --with`, and in `triage`); `cat` one
+  attribute's value. The same for Btrfs, F2FS and EROFS, whose attributes are not shown at all.
+- [ ] XFS: `check-volume` does not look for quota records in a metadata folder (Linux 6.13 on).
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)
 - [x] Btrfs: check the checksums of the files' contents (the checksum tree), and read their second copy where there is one. (Done 2026-12-25.)

@@ -512,9 +512,10 @@ def shortform_attributes(fork: bytes) -> list[dict]:
     return out
 
 
-def attribute_leaf(raw: bytes, ino: int, v5: bool) -> list[dict] | None:
+def attribute_leaf(raw: bytes, ino: int, v5: bool, unfinished: list | None = None) -> list[dict] | None:
     """An attribute leaf block's attributes: {name, value} for a local value, {name, remote: (attribute block,
-    length)} for one held in its own blocks; None when the block is not a leaf (of this inode, on v5)."""
+    length)} for one held in its own blocks; None when the block is not a leaf (of this inode, on v5). `unfinished`
+    gets the names of those marked incomplete, which Linux does not show."""
     if len(raw) < 80:
         return None
     magic, = struct.unpack_from(">H", raw, 8)
@@ -526,6 +527,9 @@ def attribute_leaf(raw: bytes, ino: int, v5: bool) -> list[dict] | None:
     for i in range(min(count, (len(raw) - head) // 8, MAX_ATTRS)):
         _hash, at, flags = struct.unpack_from(">IHB", raw, head + 8 * i)
         if flags & ATTR_INCOMPLETE:
+            name_at = at + (3 if flags & ATTR_LOCAL else 9)
+            if unfinished is not None and name_at <= len(raw):
+                unfinished.append(_attribute_name(flags, raw[name_at:name_at + raw[name_at - 1]]))
             continue
         if flags & ATTR_LOCAL:
             if at + 3 > len(raw):

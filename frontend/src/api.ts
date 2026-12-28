@@ -123,6 +123,19 @@ export interface Entry {
     links: number;
     dtime: string | null;
   } | null;
+  /** ext and XFS, single entry: its extended attributes (feature linux-xattrs). Absent where it has none. */
+  xattrs?: {
+    attributes: {
+      name: string;
+      size: number;
+      where: string;
+      meaning: string | null;
+      preview: string | null;
+      sha256: string | null;
+      value_hex?: string;
+    }[];
+    problems: string[];
+  };
   /** NTFS, a deleted file: how many of its clusters are in use again now, and what that says of its contents. */
   /** NTFS: another deleted file that names some of this deleted one's clusters too, by stream ("": its contents). */
   clusters_shared_with?: Record<string, string>;
