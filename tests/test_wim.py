@@ -894,9 +894,12 @@ def test_a_block_that_cannot_be_takes_nothing_from_the_others(monkeypatch):
     fs = _open(good)
     (m,) = _held(fs)
     fs._runs.append([wim.replace(fs._runs[0][0], packed=17)])
+    made, begin = [], wim._Block.__init__
+    monkeypatch.setattr(wim._Block, "__init__", lambda self, *a: made.append(a) or begin(self, *a))
     for _ in range(9):
         with pytest.raises(ArchiveError, match="says it holds"):
             fs._blocks(1)
+    assert len(made) == 1                       # said again, not read again for each file in it
     assert fs.verify(m)[0] and fs._chunks_left == 4
     fs = _open(bytes(data))                     # and one whose second block is damaged
     second = fs._runs[0][1]
