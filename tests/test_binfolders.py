@@ -169,7 +169,7 @@ def i_file(path, size):
     return struct.pack("<QQQI", 2, size, (T + 10 + 11644473600) * 10_000_000, len(path) + 1) + (path + "\0").encode("utf-16-le")
 
 
-def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), fs_type="ntfs", slack=(), notes=None, log_bytes=b"", broken=0):
+def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), fs_type="ntfs", slack=(), notes=None, log_bytes=b"", missing=()):
     """The one row for a folder recycled as $RAAAAAA, from an index with `extra` rows beside its $I file."""
     data = i_file("C:\\work", size)
     rows = [("/", None, "", "dir", 0, 5, 0), ("/$Recycle.Bin", "/", "$Recycle.Bin", "dir", 0, 70, 0),
@@ -180,7 +180,7 @@ def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), f
     index._insert(rows)
     index._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([data]))
-    monkeypatch.setattr(logfile, "read", lambda fh: logfile.Log((2, 0), 0, 4096, [], broken=broken))
+    monkeypatch.setattr(logfile, "read", lambda fh: logfile.Log((2, 0), 0, 4096, [], broken=int(bool(missing)), missing=list(missing)))
     monkeypatch.setattr(logfile, "operations", lambda *a: list(operations))
     monkeypatch.setattr(indexslack, "scan_directory", slack if callable(slack) else lambda fs, ref, limit: list(slack))
     reads = []
@@ -273,10 +273,13 @@ def test_logfile_past_its_limit_is_not_read_and_the_row_says_so(tmp_path, monkey
 
 def test_a_damaged_logfile_does_not_say_that_nothing_was_added_after(tmp_path, monkeypatch):
     notes = []
-    said = listed(tmp_path, monkeypatch, PURGE, operations=[INTO, OUT], broken=1, notes=notes)[0]["folder_was_empty"]
+    said = listed(tmp_path, monkeypatch, PURGE, operations=[INTO, OUT], missing=[(1, 3)], notes=notes)[0]["folder_was_empty"]
     assert said.startswith("cannot be told") and "$LogFile has a.txt taken out" in said and "an add after that can be" in said
     assert any("1 log page(s) of the $LogFile are damaged" in n for n in notes)
-    said = listed(tmp_path, monkeypatch, PURGE, broken=1)[0]["folder_was_empty"]
+    # what is missing is older than the folder's name in the bin (LSN 1 here): it can hold no add of that name after it
+    said = listed(tmp_path, monkeypatch, PURGE, operations=[INTO, OUT], missing=[(0, 2)])[0]["folder_was_empty"]
+    assert said.startswith("no: $LogFile has a.txt taken out") and said.endswith("not added after")
+    said = listed(tmp_path, monkeypatch, PURGE, missing=[(1, 3)])[0]["folder_was_empty"]
     assert "shows nothing taken out of it after, though not all of the log can be read" in said
 
 

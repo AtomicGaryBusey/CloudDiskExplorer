@@ -630,6 +630,7 @@ def run_recycle_bin(session, opts, log) -> Result:
     logged: dict | None = None      # what $LogFile shows taken out of folders (binfolders.taken_out)
     log_unread = [""]               # why it was not read
     log_partly = [""]               # what is missing from it
+    log_missing: list = []          # and the LSNs that can have had (logfile.Log.missing)
     held_once: dict = {}            # once_held's answers
     slack_left = [MAX_SLACK_READ]   # bytes of index it may still read
 
@@ -708,7 +709,7 @@ def run_recycle_bin(session, opts, log) -> Result:
                 lfs = logfile.read(fh)
                 logged = binfolders.taken_out(logfile.operations(lfs, fs.cluster_size, fs._record_size))
                 if lfs.partly():
-                    log_partly[0] = lfs.partly()
+                    log_partly[0], log_missing[:] = lfs.partly(), lfs.missing
                     journal_notes.append(f"of what recycled folders held, not all can be told by $LogFile: {log_partly[0]}")
             except Exception as exc:
                 log_unread[0] = cli._printable(failed_because(exc))
@@ -784,7 +785,8 @@ def run_recycle_bin(session, opts, log) -> Result:
             names = in_logfile(segment, key[1]) if key and segment is not None else []
             if names:
                 has = f"$LogFile has {binfolders.said_names(names)} taken out of it after it was given its name in the bin, and"
-                if not log_partly[0]:
+                # only what was logged after that can be an add of it
+                if not any(end - 1 > names.since for _, end in log_missing):
                     return f"no: {has} not added after"
                 why.append(f"{has} an add after that can be among what is missing from the log ({log_partly[0]})")
             else:

@@ -522,7 +522,7 @@ def test_what_is_missing_is_placed_by_the_page_it_was_in(raw_log):
             if at <= (whole.current_lsn << 3) % (1 << 21):  # written in this pass: what was there before is gone anyway
                 assert all(first > whole.current_lsn - PAGE // 8 for first, _ in log.missing), at
         else:                                               # a copy: nothing older than the last checkpoint is in doubt
-            assert not lost and all(first >= log.current_lsn or end == first + 1 for first, end in log.missing), at
+            assert not lost and all(first >= log.current_lsn for first, _ in log.missing), at
     assert len(area) == 47
 
 
@@ -546,3 +546,67 @@ def test_a_broken_page_that_a_copy_replaces_is_not_missing(windows):
             assert not any(first <= copied.lsn < end for first, end in log.missing)
             return
     pytest.skip("that page has no older version in this log")
+
+
+def test_parts_without_others_are_what_a_list_of_numbers_gives():
+    from cdexp.damaged import Gaps
+
+    rng = random.Random(3)
+
+    def some():
+        return Gaps([(a, a + rng.randrange(1, 9)) for a in rng.sample(range(60), rng.randrange(0, 8))])
+
+    def numbers(gaps):
+        return {n for start, end in gaps.parts for n in range(start, end)}
+    for _ in range(2000):
+        one, other = some(), some()
+        assert numbers(one.without(other)) == numbers(one) - numbers(other)
+
+
+def test_many_missing_parts_of_several_logs_are_joined_quickly(monkeypatch):
+    """The commit security review of 49e410fd: every range was compared with every one of every other copy."""
+    import time
+    from types import SimpleNamespace
+
+    from cdexp import history
+
+    def log(shift):
+        records = logfile.Records({0: b"", 1 << 20: b""})
+        records.missing = logfile.Gaps([(n + shift, n + shift + 1) for n in range(1, 1 << 20, 8)])
+        return records
+    logs = [log(0), log(0), log(3)]
+    monkeypatch.setattr(history.timecheck, "read_logfile", lambda source: source)
+    copies = [history.Copy(str(n), SimpleNamespace(is_contiguous=False, fs=SimpleNamespace(mft=SimpleNamespace(
+        get=lambda _, one=one: SimpleNamespace(open=lambda: one)))), None, None, 1, live=n == 0) for n, one in enumerate(logs)]
+    began = time.monotonic()
+    assert not history.stitch_logs(copies, lambda text: None)[0].missing         # each has what another lacks
+    assert time.monotonic() - began < 20
+
+
+@pytest.mark.parametrize("forged", ["old", "far too high"])
+def test_the_restart_pages_lsn_widens_nothing(raw_log, forged):
+    """It is one anyone can write: set to an old record's, a broken copy page put all later records in doubt."""
+    import struct
+
+    whole = logfile.read(raw_log)
+    named = whole.records[1].lsn if forged == "old" else 1 << 50
+    data = bytearray(raw_log)
+    copy = next(at for at in range(2 * PAGE, AREA, PAGE) if raw_log[at:at + 4] == b"RCRD")
+    data[copy + 510] ^= 1
+    for page in (0, PAGE):
+        assert data[page:page + 4] == b"RSTR"
+        area = page + struct.unpack_from("<H", data, page + 0x18)[0]
+        struct.pack_into("<Q", data, area, named)
+    log = logfile.read(bytes(data))
+    newest = whole.records[-1].lsn
+    assert log.current_lsn == named and log.broken == 1
+    span = 32 * PAGE // 8
+    assert log.missing == [(newest - span, newest + 1 + span)]
+
+
+def test_what_a_large_log_skipped_can_have_held_later_records():
+    gib = 1 << 30
+    now = AREA + 100 * gib
+    log = logfile.read(_large(now, {now: 9, now - (1 << 20): 9}))
+    newest = log.records[-1].lsn
+    assert log.missing == [(newest + 1, newest + 1 + log.skipped // 8)]

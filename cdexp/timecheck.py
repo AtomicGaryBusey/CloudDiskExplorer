@@ -430,14 +430,15 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
         if raw[value : value + 8] != bytes(created):
             expected = filetime_ns(struct.unpack("<Q", bytes(created))[0])
             actual = filetime_ns(struct.unpack_from("<Q", raw, value)[0])
-            # a later creation time can be in what is missing from the log, or after all that was read of it
-            unsure = partly and (record_lsn > newest or records.lacks(source, record_lsn))
+            unsure = partly and records.later(source, record_lsn, newest)   # a later creation time can be in what is missing
             report.findings.append(Finding(
                 "logfile", segment, paths.get(segment, f"@{segment}"),
                 f"$SI created {_fmt(actual)}, but NTFS last logged it as {_fmt(expected)} (LSN {source}) and "
                 + ("no later change to it is in what was read of the log: one can be in the rest, or the MFT record was written "
                    "outside NTFS" if unsure else
-                   "logged no later change to it: the MFT record was written outside NTFS"),
+                   "logged no later change to it: the MFT record was written outside NTFS")
+                + (f". The record names LSN {record_lsn} as its last change, and the log's newest record is {newest}"
+                   if record_lsn > newest else ""),
                 "note" if unsure else "inconsistent"))
     report.coverage = {"log records": len(records), "files whose creation the log still holds": verifiable}
     if partly:

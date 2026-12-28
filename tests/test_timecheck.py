@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, timecheck
+from cdexp import cli, logfile, timecheck
 from cdexp.disk import volumes
 import fixturecopy
 
@@ -238,27 +238,29 @@ def test_a_record_changed_after_what_was_read_of_the_log_is_a_note(env, clean, t
     changed, real = struct.unpack_from("<Q", raw, 8)[0], timecheck.read_logfile
     # what is missing counts only between the logged creation and the record's own last change
     for partly, missing, last, severity in (
-            ("", (), changed - 1, "inconsistent"), ("in part", (), changed - 1, "note"), ("in part", (), changed, "inconsistent"),
+            ("", (), changed - 1, "inconsistent"), ("in part", [(changed, changed + 99)], changed - 1, "note"),
+            ("in part", (), changed, "inconsistent"),
+            # the record's own LSN is later than any that was read, and nothing missing can have held it: no excuse
+            ("damaged", [(changed - 9, changed)], changed - 1, "inconsistent"), ("in part", (), changed - 1, "inconsistent"),
             ("damaged", [(changed, changed + 9)], changed, "note"), ("damaged", [(changed - 9, changed)], changed, "note"),
-            ("damaged", [(changed + 1, 1 << 64)], changed, "inconsistent"), ("damaged", [(0, 9)], changed, "inconsistent")):
+            ("damaged", [(changed + 1, changed + 99)], changed, "inconsistent"), ("damaged", [(0, 9)], changed, "inconsistent")):
         def read(source, partly=partly, missing=missing, last=last):
             records = real(source)
             for lsn in [lsn for lsn in records if lsn > last]:
                 del records[lsn]
-            records.partly, records.missing = partly, missing
+            records.partly, records.missing = partly, logfile.Gaps(missing)
             return records
         monkeypatch.setattr(timecheck, "read_logfile", read)
         report = run(forged, capsys, "--only", "logfile")
         (finding,) = report["findings"]
         assert finding["path"] == "/normal.txt" and finding["severity"] == severity
         assert ("one can be in the rest" in finding["detail"]) == (severity == "note")
+        assert (f"names LSN {changed}" in finding["detail"]) == (last < changed)
         assert report["coverage"]["logfile"].get("log", "") == partly
 
 
 def test_one_changed_bit_in_another_log_page_does_not_excuse_a_forged_time(env, clean, tmp_path, capsys):
     """The commit security review of 991cd989: it made a note of every finding by the log."""
-    from cdexp import logfile
-
     forged = tmp_path / "forged.vhd"
     fixturecopy.copy(clean, forged)
     setmace(forged, ["normal.txt"], FORGED)

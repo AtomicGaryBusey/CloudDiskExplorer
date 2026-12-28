@@ -107,7 +107,8 @@ class Log:
     skipped: int = 0           # bytes of the file that were not read, as it is larger than MAX_LOG
     unread: int = 0            # bytes of what was read of it that cannot be read
     broken: int = 0            # log pages whose sectors do not belong together
-    # [first, end) of the LSNs that the pages which cannot be read, or are broken, can have held
+    # [first, end) of the LSNs that can have been in what was not read: broken and unreadable pages, and what comes after the
+    # newest record in the part of a large log that was skipped. In order, and apart from each other
     missing: list[tuple[int, int]] = field(default_factory=list)
 
     def partly(self) -> str:
@@ -345,24 +346,27 @@ def read(source) -> Log:
 
     def missing() -> list[tuple[int, int]]:
         """The LSNs that what is damaged can have held, by where it lies: one bad page must not cast doubt on all the log
-        shows (the commit security review of 991cd989: one changed bit made a note of every finding of check-times)."""
+        shows (the commit security review of 991cd989: one changed bit made a note of every finding of check-times). Each
+        range has an end, and the restart page's own LSN, which anyone can write, widens none (the review of 49e410fd)."""
         gone = set(broken)
         for start, end in gaps.parts:
             gone.update(range(max(start, copies_start) // log_page * log_page, end, log_page))
-        if not gone:
+        if not gone and not skipped:
             return []
-        newest = max([current_lsn, *records])
+        newest = max(records, default=current_lsn)
+        copies = FAST_PAGES * log_page // 8
         shift, have = 64 - seq_bits, sorted(records)
         out = [(lsn, lsn + 1) for lsn in unjoined]          # it began on a page that is there, and ran onto others
-        for off in sorted(gone):
-            if off < area:                                  # a copy: of one of the newest pages, if of any use
-                out.append((current_lsn if in_area(current_lsn) else max(0, newest - FAST_PAGES * log_page // 8), 1 << 64))
-                continue
+        if skipped:
+            out.append((newest + 1, newest + 1 + skipped // 8))
+        if any(off < area for off in gone):                 # copies: of the newest pages, if of any use
+            out.append((max(current_lsn if in_area(current_lsn) else 0, newest - copies), newest + 1 + copies))
+        for off in sorted(off for off in gone if off >= area):
             for n in [newest >> shift] + [(newest >> shift) - 1] * (off > offset_of(newest) and newest >> shift > 0):
                 first, end = n << shift | off >> 3, n << shift | (off + log_page) >> 3
                 copied = have[bisect_left(have, first):bisect_left(have, end)]      # by a copy of the page, of that pass
                 out.append((copied[-1] + 1 if copied else first, end))
-        return sorted(set(out))
+        return Gaps(out).parts
 
     def in_area(lsn: int) -> bool:
         return lsn in records and not records[lsn].in_copy
@@ -385,11 +389,12 @@ def prefetch(volume, disk, record, log=lambda message: None) -> None:
 class Records(dict):
     """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole; `missing`: Log.missing."""
 
-    partly, missing = "", ()
+    partly, missing = "", Gaps([])
 
-    def lacks(self, after: int, until: int) -> bool:
-        """Whether a record later than LSN `after`, up to `until`, can be among what is damaged."""
-        return any(first <= until and end - 1 > after for first, end in self.missing)
+    def later(self, after: int, until: int, newest: int) -> bool:
+        """Whether a record later than LSN `after` can be missing, of a file whose last one is `until`, by its own word: one
+        that is later than the `newest` read counts only where the log can have held it."""
+        return self.missing.over(until if until > newest else after + 1, until + 1)
 
 
 def read_logfile(source) -> Records:
@@ -397,7 +402,7 @@ def read_logfile(source) -> Records:
     log = read(source)
     out = Records((r.lsn, r.body) for r in log.records
             if r.kind == CLIENT_RECORD and len(r.body) >= NTFS_LOG_HEADER.size)
-    out.partly, out.missing = log.partly(), log.missing
+    out.partly, out.missing = log.partly(), Gaps(log.missing)
     return out
 
 

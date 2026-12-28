@@ -140,10 +140,18 @@ def follow(records, wanted: dict, gone_folder=lambda parent: False) -> None:
 class _Logged:
     """One folder while it has an item's name, as $LogFile shows it."""
 
-    def __init__(self, parent: int, name: str):
-        self.parent, self.name, self.lost = parent, name, False
+    def __init__(self, parent: int, name: str, since: int):
+        self.parent, self.name, self.since, self.lost = parent, name, since, False
         self.entered: set = set()
         self.left: dict = {}            # MFT record -> its name
+
+
+class Names(list):
+    """Names taken out of a folder; `since`: the LSN at which it was given its name in the bin."""
+
+    def __init__(self, names, since: int):
+        super().__init__(names)
+        self.since = since
 
 
 def taken_out(operations, room: Room | None = None) -> dict:
@@ -172,7 +180,7 @@ def taken_out(operations, room: Room | None = None) -> dict:
                 continue
             del active[op.record]               # renamed again, or moved out
         if adds and ITEM.fullmatch(name) and room.take():
-            active[op.record] = found[op.record, name] = _Logged(op.parent, name)
+            active[op.record] = found[op.record, name] = _Logged(op.parent, name, op.lsn)
         folder = active.get(op.parent)
         if folder is None:
             continue
@@ -185,4 +193,4 @@ def taken_out(operations, room: Room | None = None) -> dict:
                     folder.lost = True
         elif op.record not in folder.entered and not folder.lost and op.record not in folder.left and room.take():
             folder.left[op.record] = op.name
-    return {key: list(folder.left.values()) for key, folder in found.items() if folder.left}
+    return {key: Names(folder.left.values(), folder.since) for key, folder in found.items() if folder.left}

@@ -22,6 +22,7 @@ import struct
 from dataclasses import dataclass, field
 
 from . import timecheck
+from .damaged import Gaps
 from .logfile import Records
 from .mftfast import Corrupt, parse_mft
 from .mftmirror import boot_sector
@@ -170,7 +171,7 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
     and a line per copy. Two copies of a log are continuous where their LSN ranges overlap."""
     logs = []
     merged = Records()
-    merged.missing = []
+    missing: list[tuple[int, int]] = []
     for copy in copies:
         try:
             fs = copy.volume.fs
@@ -182,15 +183,14 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
             continue
         if records.partly:
             merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: {records.partly}"]))
+        missing += records.missing.parts
         if records:
             logs.append((copy, records, min(records), max(records)))
         else:
             log(f"{copy.label}: $LogFile has no record that can be read")
-            merged.missing += records.missing
-    for copy, records, _, _ in logs:
-        merged.missing += [
-            (first, end) for first, end in records.missing                # unless another copy has them
-            if not any(low <= first and end - 1 <= high and not other.lacks(first - 1, end - 1) for _, other, low, high in logs)]
+    merged.missing = Gaps(missing)
+    for copy, records, low, high in logs:
+        merged.missing = merged.missing.without(Gaps([(low, high + 1)]).without(records.missing))    # what this copy has
         for lsn, body in records.items():
             merged.setdefault(lsn, body)
     lines = [f"{copy.label}: LSN {low}-{high} ({len(records)} records)" for copy, records, low, high in logs]

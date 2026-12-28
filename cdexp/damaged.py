@@ -204,6 +204,23 @@ class Gaps:
         found = bisect_left(self.starts, end)
         return found > 0 and self.parts[found - 1][1] > start
 
+    def without(self, other: Gaps) -> Gaps:
+        """What is in these parts and not in `other`'s, in one pass over both."""
+        out, at = [], 0
+        for start, end in self.parts:
+            while at < len(other.parts) and other.parts[at][1] <= start:
+                at += 1
+            here = at
+            while here < len(other.parts) and other.parts[here][0] < end:
+                if start < other.parts[here][0]:
+                    out.append((start, other.parts[here][0]))
+                start = other.parts[here][1]
+                here += 1
+            at = max(at, here - 1)                  # the last one can reach into the next part
+            if start < end:
+                out.append((start, end))
+        return Gaps(out)
+
 
 def pieces(stream, places, size: int, budget: Budget) -> tuple[bytes, Gaps]:
     """(the `size` bytes at each of `places`, one after another, what of them could not be read), as `around`. The gaps
