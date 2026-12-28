@@ -262,3 +262,122 @@ def test_a_source_that_does_not_answer_is_no_file_without_attributes(image):
     volume.fs.fh = Gone(volume.fs.fh)
     with pytest.raises(TimeoutError):
         xattrs.of_entry(volume, ref)
+
+
+# -- persistence: programs with file capabilities ----------------------------------------------------------------------
+
+def _executable(path, kind):
+    """/bin/tool with mode 0755, in the image's own inode (ext2 and XFS version 4 have no checksum of it)."""
+    volume = _volume(path)
+    ref = volume.fs.get("/bin/tool").inum
+    if kind == "ext2":
+        from cdexp.extdeleted import Layout
+
+        at, form = Layout(volume.fs).inode_offset(ref), "<H"
+        assert struct.unpack(form, path.read_bytes()[at:at + 2])[0] == 0o100644
+        _patch(path, at, struct.pack(form, 0o100755))
+    else:
+        from cdexp.xfsdeleted import Geometry
+
+        geo = Geometry(volume.fs.sb)
+        bits = geo.agblklog + geo.inopblog
+        at = geo.inode_byte(ref >> bits, ref & (1 << bits) - 1)
+        assert path.read_bytes()[at:at + 4] == b"IN" + struct.pack(">H", 0o100644)
+        _patch(path, at + 2, struct.pack(">H", 0o100755))
+
+
+@pytest.fixture
+def looked(image, tmp_path, monkeypatch):
+    """(rows, notes) of the persistence part, after `change(index's database)`."""
+    from types import SimpleNamespace
+
+    from cdexp import linuxpersist
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+
+    def look(path, change=lambda db: None):
+        cli.main(["index", str(path)])
+        session = cli.Session(SimpleNamespace(disk=str(path), volume="0"))
+        try:
+            change(session.index.db)
+            reader = linuxpersist.Reader(session.volume, session.disk, session.index)
+            linuxpersist._capabilities(reader)
+            session.index.db.rollback()
+            return [r for r in reader.rows if r], list(reader.notes)
+        finally:
+            session.close()
+    return look
+
+
+@pytest.mark.parametrize("kind", ["ext2", "xfs4"])
+def test_a_program_with_capabilities_is_a_persistence_row(image, looked, kind):
+    path = image(kind)
+    rows, notes = looked(path)
+    assert rows == [] and notes == ["file capabilities: looked for in 0 executable file(s), found in 0"]
+    _executable(path, kind)
+    (row,), notes = looked(path)
+    said = ("cap_setuid,cap_net_raw=ep: part of root's rights for whoever runs it, with no setuid bit; cap_setuid can be "
+            "made into all of root's rights")
+    assert (row["kind"], row["program"], row["note"]) == ("file capabilities", "/bin/tool", said)
+    assert notes == ["file capabilities: looked for in 1 executable file(s), found in 1"]
+
+
+def test_an_unusual_place_every_name_and_what_was_not_read(image, looked, monkeypatch):
+    from cdexp import linuxpersist
+
+    path = image("ext2")
+    _executable(path, "ext2")
+
+    def moved(db):                      # its name in a folder of someone's, and a second name
+        db.execute("UPDATE entries SET path = '/home/a/tool', parent_path = '/home/a' WHERE path = '/bin/tool'")
+        columns = [r[1] for r in db.execute("PRAGMA table_info(entries)") if r[1] not in ("path", "parent_path", "id")]
+        db.execute(f"INSERT INTO entries (path, parent_path, {', '.join(columns)}) SELECT '/bin/other', '/bin', "
+                   f"{', '.join(columns)} FROM entries WHERE path = '/home/a/tool'")
+
+    def more(db):                       # another executable, in a system folder
+        moved(db)
+        db.execute("UPDATE entries SET path = '/bin/a', parent_path = '/bin', attributes = 33261 WHERE path = '/etc/short.txt'")
+    rows, _ = looked(path, moved)
+    assert [(r["program"], "outside the folders" in r["note"]) for r in rows] == [("/bin/other", False), ("/home/a/tool", True)]
+    monkeypatch.setattr(linuxpersist, "MAX_CAPABLE", 1)
+    rows, notes = looked(path, moved)
+    assert len(rows) == 1 and "more than 1 files with file capabilities: 1 not listed" in notes
+    monkeypatch.setattr(linuxpersist, "MAX_CAPABLE_READ", 1)
+    rows, notes = looked(path, more)
+    assert rows and notes[0].startswith("more than 1 executable files: file capabilities were looked for in 1, those outside")
+
+
+def test_a_program_whose_attributes_are_damaged_is_counted(image, looked):
+    path = image("ext2")
+    _executable(path, "ext2")
+    at = _ext_block(path, "/bin/tool")
+    _patch(path, at, bytes(4))
+    rows, notes = looked(path)
+    assert rows == [] and notes[0] == (
+        "the extended attributes of 1 executable file(s) were not read whole, so a capability of theirs can be missing: "
+        f"/bin/tool: block {at // 1024}, which its inode names for attributes, holds none")
+
+
+def test_capabilities_that_give_nothing_by_themselves(image, looked, monkeypatch):
+    path = image("ext2")
+    _executable(path, "ext2")
+    raw = path.read_bytes()
+    value = bytes.fromhex(LINUX["ext2"]["/bin/tool"]["security.capability"])
+    at = raw.index(value, _ext_block(path, "/bin/tool"))
+    _patch(path, at, value[:4] + bytes(4) + value[4:8] + bytes(8))          # inheritable only
+    (row,), _ = looked(path)
+    assert row["note"] == "cap_setuid,cap_net_raw=ei: part of root's rights for whoever runs it, with no setuid bit"
+    _patch(path, at, b"\xff" * 4)
+    (row,), _ = looked(path)
+    assert row["note"] == "a security.capability value that is not in a form Linux takes (stat shows it)"
+
+
+def test_persistence_says_where_capabilities_are_not_looked_for(tmp_path):
+    from types import SimpleNamespace
+
+    from cdexp import linuxpersist
+
+    reader = linuxpersist.Reader(SimpleNamespace(fs_type="btrfs"), None, None)
+    linuxpersist._capabilities(reader)
+    assert list(reader.notes) == ["programs with file capabilities not looked for: cdexp reads those of ext and XFS, not of btrfs"]

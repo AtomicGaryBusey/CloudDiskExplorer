@@ -3509,6 +3509,12 @@ may log in without a password, in the same columns:
   `/usr/libexec`, `/lib*` or `/snap`) is flagged in `note`, a known way to keep root; `/usr/local` is the
   administrator's, so flagged too. A name or folder alone is no proof either way. Flagged files are listed first, so
   the cap (5,000) never leaves one out for files in the system folders, and a note counts them.
+- **file capabilities**: on ext and XFS, every live executable file with a `security.capability` attribute, which lets it do
+  part of what root may for whoever runs it. It has no setuid bit, so `ls -l` and `find --mode setuid` show nothing. `note`
+  gives the capabilities as `getcap` does, names those that can be made into all of root's rights (`cap_setuid`,
+  `cap_dac_override`, `cap_sys_admin` and others), and flags a file outside the folders above. Distributions give some of their
+  own programs capabilities (`ping`, `mtr-packet`). They are read from each file's inode: a note says how many were looked at,
+  and how many could not be read. A file with no execute bit is not looked at.
 
 Commands are given as written, whole: a password or token typed on a cron line, a unit's `ExecStart` or an
 authorized key's `command=` is in the output, in clear. That is on purpose (the command is the evidence, and a

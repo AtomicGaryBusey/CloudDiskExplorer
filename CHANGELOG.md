@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `persistence` lists programs with file capabilities on ext and XFS: part of root's rights with no setuid bit, a known way to
+  keep root that cdexp did not show.
 - **Added:** `stat`, Properties and the API's `entry` show the extended attributes of files on ext2, ext3, ext4 and XFS, with a program's
   capabilities and a file's ACL in words. A program with `cap_setuid` had nothing in cdexp that said so.
 - **Added:** `check-volume` on XFS checks the quota records of users, groups and projects: each one's checksum, volume, owner and kind of quota.

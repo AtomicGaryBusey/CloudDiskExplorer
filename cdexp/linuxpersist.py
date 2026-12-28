@@ -1026,6 +1026,75 @@ def _setuid(reader: Reader) -> None:
         reader.add(row, f"{bits} file", user=owner, label=row["name"], program=row["path"], note=note)
 
 
+MAX_CAPABLE_READ = 200_000      # executable files whose attributes are looked at
+MAX_CAPABLE = 5000              # of those with a capability, listed at most
+# Each lets a program give itself, or whoever runs it, the rest of root's rights: take uid 0, write any file, set another
+# program's capabilities or setuid bit, change a process or the kernel (capabilities(7))
+LIKE_ROOT = frozenset("cap_setuid cap_dac_override cap_chown cap_fowner cap_setfcap cap_sys_admin cap_sys_ptrace "
+                      "cap_sys_module cap_sys_rawio cap_mknod".split())
+
+
+def _capabilities(reader: Reader) -> None:
+    """Every live executable file with file capabilities (the extended attribute security.capability): it does part of what
+    root may for whoever runs it, and has no setuid bit. Read from each file's inode, as the index does not keep it."""
+    from . import xattrs
+
+    fs_type = getattr(reader.volume, "fs_type", None)
+    if fs_type not in ("ext", "xfs"):
+        reader.notes.remark(f"programs with file capabilities not looked for: cdexp reads those of ext and XFS, not of "
+                            f"{fs_type or 'this file system'}")
+        return
+    layout = None
+    if fs_type == "ext":
+        from .extdeleted import Layout
+
+        layout = Layout(reader.volume.fs)
+    system = " OR ".join(["parent_path = ?"] * len(SYSTEM_PROGRAM_DIRS)
+                         + ["substr(path, 1, ?) = ?"] * len(SYSTEM_LIBRARY_DIRS))
+    args = [*SYSTEM_PROGRAM_DIRS, *(x for d in SYSTEM_LIBRARY_DIRS for x in (len(d), d))]
+    where = "deleted = 0 AND kind = 'file' AND ref IS NOT NULL AND (attributes & 73) != 0"
+    # as _setuid: those outside the system's folders first, so files put into those cannot push one past the cap
+    found = list(reader.index.db.execute(
+        f"SELECT ref, MIN(CASE WHEN ({system}) THEN 1 ELSE 0 END) AS usual FROM entries WHERE {where} GROUP BY ref "
+        "ORDER BY usual, ref LIMIT ?", (*args, MAX_CAPABLE_READ + 1)))
+    if len(found) > MAX_CAPABLE_READ:
+        reader.notes.append(f"more than {MAX_CAPABLE_READ} executable files: file capabilities were looked for in "
+                            f"{MAX_CAPABLE_READ}, those outside the system program folders first")
+        found = found[:MAX_CAPABLE_READ]
+    unread, first, listed, more = 0, None, 0, 0
+    for ref, _ in found:
+        held, problems = xattrs.of_entry(reader.volume, ref, layout)
+        value = [a for a in held if a["name"] == "security.capability"]
+        if not value and not problems:
+            continue
+        rows = list(reader.index.db.execute(f"SELECT * FROM entries WHERE {where} AND ref = ? ORDER BY path", (ref,)))
+        if problems:
+            unread += 1
+            first = first or f"{rows[0]['path']}: {problems[0]}"
+        for attribute in value:
+            said = xattrs.capabilities(attribute["value"] or b"")
+            # those the program has when it runs: the inheritable ones count only for a user who has them already
+            strong = sorted(LIKE_ROOT.intersection(*[[n for names, how in re.findall(r"(\S+)=(\w+)", said or "") if "p" in how
+                                                      for n in names.split(",")]]))
+            for row in rows:
+                if listed >= MAX_CAPABLE:
+                    more += 1
+                    continue
+                listed += 1
+                reader.add(row, "file capabilities", label=row["name"], program=row["path"], note=(
+                    f"{said}: part of root's rights for whoever runs it, with no setuid bit" if said else
+                    "a security.capability value that is not in a form Linux takes (stat shows it)") + (
+                    f"; {' and '.join(strong)} can be made into all of root's rights" if strong else "") + (
+                    "" if _system_program(row["path"]) else
+                    "; outside the folders a distribution keeps its own in: seldom, and a known way to keep root"))
+    if more:
+        reader.notes.append(f"more than {MAX_CAPABLE} files with file capabilities: {more} not listed")
+    if unread:
+        reader.notes.append(f"the extended attributes of {unread} executable file(s) were not read whole, so a capability "
+                            f"of theirs can be missing: {bounded.short(first)}")
+    reader.notes.remark(f"file capabilities: looked for in {len(found)} executable file(s), found in {listed + more}")
+
+
 def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str], bool]:
     """(rows, notes, whether a Linux root is here) for `persistence`."""
     reader = Reader(volume, disk, index)
@@ -1079,6 +1148,7 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], list[str
     part("shell start files", lambda: _shell(reader))
     part("PAM", lambda: _pam(reader))
     part("setuid and setgid files", lambda: _setuid(reader))
+    part("programs with file capabilities", lambda: _capabilities(reader))
     part("web roots' scripts", lambda: _web_scripts(reader))
     for home, user in _homes(reader):
         part(f"{home} shell start files", lambda home=home, user=user: [

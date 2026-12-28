@@ -413,7 +413,8 @@ text) had these already. Left:
 - [x] (done 2026-12-25) XFS: the same said by `ls`, `stat` and the index of the inode or folder they read.
 - [x] (done 2026-12-27) XFS: `check-volume` checks quota records.
 - [x] (done 2026-12-27) ext and XFS: `stat` and Properties show a file's extended attributes, capabilities and ACLs in words.
-- [ ] ext and XFS: find every file with a capability, an ACL or a `user.` attribute (`find --with`, and in `triage`); `cat` one
+- [x] (done 2026-12-27) `persistence` lists the programs with file capabilities on ext and XFS.
+- [ ] ext and XFS: find every file with an ACL or a `user.` attribute (`find --with`); `cat` one
   attribute's value. The same for Btrfs, F2FS and EROFS, whose attributes are not shown at all.
 - [ ] XFS: `check-volume` does not look for quota records in a metadata folder (Linux 6.13 on).
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.

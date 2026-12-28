@@ -103,6 +103,12 @@ def test_persistence_lists_setuid_files_and_flags_one_outside_the_system_folders
     assert "/usr/bin" in linuxpersist.SYSTEM_PROGRAM_DIRS
 
 
+def test_persistence_looks_for_file_capabilities_too(env, ext4, capsys):
+    cli.main(["persistence", str(ext4)])
+    out = capsys.readouterr()
+    assert "file capabilities: looked for in " in out.out + out.err
+
+
 def _rows(image, capsys):
     import json as _json
     cli.main(["persistence", "--format", "json", str(image)])

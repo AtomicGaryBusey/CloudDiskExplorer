@@ -53,13 +53,17 @@ class _Reader:
         return raw
 
 
-def of_entry(volume, ref: int) -> tuple[list[dict], list[str]]:
+def of_entry(volume, ref: int, layout=None) -> tuple[list[dict], list[str]]:
     """(attributes, problems) of an inode: {name, value (None where it was not read), size, where}. An error of a source
-    that did not answer is raised, any other is among the problems."""
+    that did not answer is raised, any other is among the problems. `layout`: an ext volume's extdeleted.Layout, for a
+    caller that asks of many files."""
     out: list[dict] = []
     problems = Notes()
     try:
-        (_ext if volume.fs_type == "ext" else _xfs)(volume.fs, ref, out, problems)
+        if volume.fs_type == "ext":
+            _ext(volume.fs, ref, out, problems, layout)
+        else:
+            _xfs(volume.fs, ref, out, problems)
     except Exception as exc:
         if unanswered(exc) is not None:
             raise
@@ -71,10 +75,10 @@ def of_entry(volume, ref: int) -> tuple[list[dict], list[str]]:
 
 # -- ext ---------------------------------------------------------------------------------------------------------------
 
-def _ext(fs, ref: int, out: list, problems: list) -> None:
+def _ext(fs, ref: int, out: list, problems: list, layout=None) -> None:
     from .extdeleted import Layout, extents
 
-    layout, reader = Layout(fs), _Reader(fs.fh)
+    layout, reader = layout or Layout(fs), _Reader(fs.fh)
     inode = layout.read_inode(ref)
     if inode is None:
         raise ValueError(f"inode {ref} is not one of the volume's")
