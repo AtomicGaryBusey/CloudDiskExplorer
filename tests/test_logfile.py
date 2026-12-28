@@ -653,7 +653,7 @@ def test_a_newest_record_that_runs_on_over_more_pages():
     pages = {AREA + n * PAGE: 8 for n in range(16)} | {AREA + n * PAGE: 9 for n in range(3)}
     raw = bytearray(_large(AREA, pages, AREA + 16 * PAGE).read())
     struct.pack_into("<I", raw, AREA + 2 * PAGE + 0x40 + 24, 6000)      # page 2's goes on over page 3, which has none of its own
-    raw[AREA + 3 * PAGE + 0x40:AREA + 4 * PAGE] = bytes(PAGE - 0x40)
+    raw[AREA + 3 * PAGE + 0x40:AREA + 4 * PAGE] = bytes(range(1, 65)) * 63
 
     def turn(*gone):
         log = _turned(raw, *(AREA + n * PAGE for n in gone))
@@ -881,6 +881,9 @@ def test_a_record_that_is_not_whole_explains_the_pages_it_needs_and_no_more():
     log = logfile.read(bytes(raw))
     assert log.unjoined == [_lsn(AREA + 15 * PAGE + 0x40, 9)]
     assert (log.broken, log.loose) == (1, 1) and _doubted(log, 10) == [1, 2]                # page 0 is known to be its
+    struct.pack_into("<I", raw, AREA + 15 * PAGE + 0x40 + 24, room - 0x30 + 2 * room + 100)     # and into page 2
+    log = logfile.read(bytes(raw))
+    assert (log.broken, log.loose) == (1, 0) and _doubted(log, 10) == [1]
 
 
 def test_a_record_that_is_not_whole_does_not_explain_a_page_with_nothing_in_it():
@@ -892,3 +895,29 @@ def test_a_record_that_is_not_whole_does_not_explain_a_page_with_nothing_in_it()
         raw[AREA + n * PAGE + 0x40:AREA + (n + 1) * PAGE] = bytes(PAGE - 0x40)
     log = logfile.read(bytes(raw))
     assert log.unjoined == [_lsn(AREA + 2 * PAGE + 0x40, 9)] and log.broken == 2 and _doubted(log, 9) == [2, 3, 4]
+
+
+def test_a_whole_record_does_not_explain_a_page_with_nothing_in_it_either():
+    import struct
+
+    raw = bytearray(_large(AREA + 5 * PAGE, {AREA + n * PAGE: 9 for n in range(6)}, AREA + 16 * PAGE).read())
+    struct.pack_into("<I", raw, AREA + 2 * PAGE + 0x40 + 24, 10000)         # it ends in page 4
+    raw[AREA + 3 * PAGE + 0x40:AREA + 4 * PAGE] = bytes(PAGE - 0x40)
+    raw[AREA + 4 * PAGE + 0x40:AREA + 5 * PAGE] = bytes(range(1, 65)) * 63
+    log = logfile.read(bytes(raw))
+    assert not log.unjoined and 10000 in [len(record.body) for record in log.records]       # it is kept
+    assert (log.broken, log.loose) == (1, 0) and _doubted(log, 9) == [3]
+
+
+def test_many_records_that_are_not_whole_are_followed_quickly():
+    """The commit security review of b4e3c375: each looked again at every byte of the pages it states it goes on over."""
+    import struct
+    import time
+
+    pages = 3000
+    raw = bytearray(_large(AREA, {AREA + n * PAGE: 9 for n in range(pages)}, AREA + pages * PAGE).read())
+    for n in range(pages):
+        struct.pack_into("<I", raw, AREA + n * PAGE + 0x40 + 24, 1 << 20)
+    began = time.monotonic()
+    log = logfile.read(bytes(raw))
+    assert len(log.unjoined) > pages - 100 and time.monotonic() - began < 5

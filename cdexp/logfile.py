@@ -367,16 +367,21 @@ def read(source) -> Log:
     def emptied(page: bytes) -> bool:
         return len(set(page[data_offset:])) < 2
 
-    explained = {off for off, _ in first_lsn} | {off for off, _ in continued}
+    with_records = {off for off, _ in first_lsn}
+    # Nothing explains a page with nothing in it: no record that goes on over pages fills one with one byte, in real logs
+    empty = {off for off, found in versions.items() if off not in with_records and all(emptied(page) for page, _ in found)}
     lengths = {header.lsn: length for header, _, length in spanning}
+    claimed = []                            # [start, end) of what the records that are not whole go on over
     for lsn in unjoined:
-        at, left = area + (offset_of(lsn) - area) // log_page * log_page, lengths[lsn]
-        left -= log_page - (offset_of(lsn) - at) - 0x30
-        while left > 0:
-            at = at + log_page if at + 2 * log_page <= size else area
-            if not all(emptied(page) for page, _ in versions.get(at, [])):
-                explained.add(at)               # (one with nothing in it was emptied, whatever the record's stated length)
-            left -= per_page
+        at = area + (offset_of(lsn) - area) // log_page * log_page
+        left = lengths[lsn] - (log_page - (offset_of(lsn) - at) - 0x30)
+        end, last = at + log_page + -(-left // per_page) * log_page, area + record_pages * log_page
+        claimed.append((at + log_page, end))
+        if end > last:
+            claimed.append((area, area + end - last))
+    claimed = Gaps(claimed)
+    explained = with_records | {off for off, _ in continued} | {off for off in versions if claimed.over(off, off + log_page)}
+    explained -= empty
     # The log is written in order: an unused page before one that was written was wiped, or the later one was put there. (Not
     # one after them all, though the records are of several turns: a log Windows began anew has those, and pages it never
     # wrote. Nor one among the copies: they are not written in order.) A copy with no contents was emptied; one with contents
@@ -392,7 +397,7 @@ def read(source) -> Log:
         before_it = off - log_page if off > area else area + (record_pages - 1) * log_page
         runs[off] = runs.get(before_it, 0) + 1
         follows = before_it in loose or before_it == newest_page or before_it in broken or before_it not in pages
-        if all(emptied(page) for page, _ in versions[off]) or not follows or runs[off] > (1 << 20) // per_page + 1:
+        if off in empty or not follows or runs[off] > (1 << 20) // per_page + 1:
             broken.add(off)
         else:
             loose.add(off)
