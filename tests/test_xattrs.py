@@ -1,4 +1,4 @@
-"""The extended attributes of ext and XFS files (xattrs.py) against Linux's own list of them, in every form the two keep
+"""The extended attributes of ext, XFS and Btrfs files (xattrs.py) against Linux's own list of them, in every form the two keep
 them in; then each place changed in a copy: what cannot be read is said, and nothing else is lost with it."""
 
 import hashlib
@@ -491,6 +491,77 @@ def test_an_attribute_name_that_is_not_utf_8_fails_no_search_and_no_download(ima
     capfdbinary.readouterr()
     cli.main(["find", "x", "-v", label, "*", "--with", "user-ea"])
     assert b"the value of user.th\\uDCFF\\uDCFEe is not where" in capfdbinary.readouterr().err
+
+
+# -- Btrfs -------------------------------------------------------------------------------------------------------------
+
+BTRFS = json.loads(lzma.open(FIXTURES / "xattrs-more.json.xz").read())["btrfs"]
+
+
+def test_every_attribute_on_btrfs_is_as_linux_gives_it(image, capfdbinary, tmp_path, monkeypatch, server):  # noqa: F811
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = image("btrfs")
+    volume, seen = _volume(path), 0
+    for entry in volume.fs.entries():
+        found, problems = xattrs.of_entry(volume, entry.ref)
+        assert {a["name"]: a["value"].hex() for a in found} == BTRFS[entry.path] and len(found) == len(BTRFS[entry.path])
+        assert problems == [] and all(a["size"] == len(a["value"]) for a in found)
+        for a in found:
+            if "acl" in a["name"]:
+                assert xattrs.meaning(a["name"], a["value"]) == _acl(a["value"])
+                assert xattrs.meaning(a["name"], a["value"][:-2]) is None
+        seen += 1
+    assert seen == len(BTRFS) and len(BTRFS["/home/etc/none.txt"]) == 2         # the two with one hash
+
+    path = str(path)
+    for name, colour in (("/home/etc/short.txt", b"red"), ("/before/etc/short.txt", b"blue")):      # now, and in the snapshot
+        cli.main(["cat", path, name, "--ea", "user.colour"])
+        assert capfdbinary.readouterr().out == colour
+    cli.main(["stat", path, "/home/bin/tool"])
+    assert b"cap_setuid,cap_net_raw=ep" in capfdbinary.readouterr().out
+    cli.main(["stat", path, "/home/etc/acl.txt"])
+    assert b"user:1000:rw-" in capfdbinary.readouterr().out
+    server.json("POST", "/api/disks", {"name": "x", "url": path}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    cli.main(["index", "x", "-v", label])
+    held = server.json("GET", vol_url("x", label, "entry", path="/home/etc/block.txt"))["xattrs"]
+    assert {a["name"]: a["value_hex"] for a in held["attributes"]} == BTRFS["/home/etc/block.txt"]
+    response, raw = server.request("GET", vol_url("x", label, "download", path="/home/etc/long.txt", variant="ea", stream="user.long"))
+    assert response.status == 200 and raw == b"0123456789" * 900
+
+
+def test_what_a_damaged_btrfs_says_of_its_attributes(image, monkeypatch):
+    path = image("btrfs")
+    raw, at, places = path.read_bytes(), -1, []
+    while (at := raw.find(b"0123456789" * 900, at + 1)) >= 0:
+        places.append(at)
+    assert len(places) >= 2                                     # the tree block has two copies
+    _patch(path, places[0], b"X")
+    volume = _volume(path)
+    ref = next(e.ref for e in volume.fs.entries() if e.path == "/home/etc/long.txt")
+    (found,), problems = xattrs.of_entry(volume, ref)
+    assert found["value"] == b"0123456789" * 900 and problems == []         # the other copy
+    for place in places:
+        _patch(path, place, b"X")
+    volume = _volume(path)
+    found, problems = xattrs.of_entry(volume, ref)
+    assert len(problems) == 1 and "of the tree blocks that lead to them are damaged in every copy" in problems[0]
+
+    def item(name, value, size=None):
+        return bytes(25) + struct.pack("<HHB", len(value) if size is None else size, len(name), 8) + name + value
+    for items, names, said in (
+            ([item(b"user.a", b"1") + item(b"user.b", b"2", 9)], ["user.a"], "an item of its attributes goes on past its end"),
+            ([item(b"user.a", b"1") + bytes(7), item(b"user.c", b"")], ["user.a", "user.c"], "goes on past its end"),
+            ([item(b"", b"1")], [], "goes on past its end"),
+            ([item(b"user.a", b"1")] * (xattrs.MAX_LISTED + 9), ["user.a"] * xattrs.MAX_LISTED, "more than any that Linux writes")):
+        monkeypatch.setattr(volume.fs, "attribute_items", lambda ref, items=items: iter(items))
+        found, problems = xattrs.of_entry(volume, 1)
+        assert [a["name"] for a in found] == names and said in problems[0]
+    monkeypatch.setattr(volume.fs, "attribute_items", lambda ref: (item(b"user.a", bytes(16000)) for _ in range(1 << 30)))
+    monkeypatch.setattr(xattrs, "MAX_READ", 100_000)
+    found, problems = xattrs.of_entry(volume, 1)
+    assert len(found) == 6 and problems == ["its attributes are more than any that Linux writes: the rest not read"]
 
 
 # -- persistence: programs with file capabilities ----------------------------------------------------------------------

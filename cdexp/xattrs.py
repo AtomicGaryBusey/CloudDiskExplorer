@@ -1,4 +1,4 @@
-"""The extended attributes of an ext or XFS file, read from its inode as it is now (`cdexp stat`, the GUI's Properties).
+"""The extended attributes of an ext, XFS or Btrfs file, read from its inode as it is now (`cdexp stat`, the GUI's Properties).
 
 What matters in them on Linux: `security.capability` lets a program do some of what root may, with no setuid bit to be
 seen; an access ACL gives a file to users its mode does not name; `security.selinux` is its label; and `user.` ones hold
@@ -9,6 +9,7 @@ Where they are:
   same attributes share, or, for a large value (the feature ea_inode), in an inode of its own.
 - XFS: in the second fork of the inode, or in blocks the fork names: a leaf, or a tree of nodes and leaves, and blocks for
   large values. The tree is walked from its root, so a value that is written to look like a leaf is not taken for one.
+- Btrfs: items of the inode in its subvolume's tree.
 
 Nothing read here is trusted: all counts, offsets and block numbers are checked, and what cannot be read is said."""
 
@@ -20,6 +21,7 @@ from . import seeking
 from .bounded import Notes, short
 from .unread import failed_because, unanswered
 
+READ_ON = ("ext", "xfs", "btrfs")
 MAX_VALUE = 64 << 10            # Linux's own limit for a value (XATTR_SIZE_MAX)
 MAX_LISTED = 1 << 12            # attributes of one file: Linux's list of names ends at 64 KiB
 MAX_READ = 32 << 20             # bytes read for one file's attributes
@@ -82,6 +84,8 @@ def of_entry(volume, ref: int, many: Pass | None = None) -> tuple[list[dict], li
     try:
         if volume.fs_type == "ext":
             _ext(volume.fs, ref, out, problems, many)
+        elif volume.fs_type == "btrfs":
+            _btrfs(volume.fs, ref, out, problems)
         else:
             _xfs(volume.fs, ref, out, problems, many)
     except Exception as exc:
@@ -243,6 +247,31 @@ def _xfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
                             "does not show: " + ", ".join(short(n) for n in unfinished[:8]))
 
 
+# -- Btrfs -------------------------------------------------------------------------------------------------------------
+
+def _btrfs(fs, ref: int, out: list, problems: list) -> None:
+    """Items of the inode in its subvolume's tree, one for each hash of a name: names with the same hash share one."""
+    left = MAX_READ
+    for item in fs.attribute_items(ref):
+        if isinstance(item, str):
+            problems.append(item)
+            return
+        left -= len(item)
+        if left < 0 or len(out) > MAX_LISTED:
+            problems.append("its attributes are more than any that Linux writes: the rest not read")
+            return
+        at = 0
+        while at < len(item):
+            size, length = struct.unpack_from("<HH", item, at + 25) if at + 30 <= len(item) else (0, 0)
+            end = at + 30 + length + size
+            if at + 30 > len(item) or end > len(item) or not length:
+                problems.append("an item of its attributes goes on past its end")
+                break
+            out.append({"name": item[at + 30:at + 30 + length].decode("utf-8", "surrogateescape"),
+                        "value": item[at + 30 + length:end], "size": size, "where": "in the subvolume's tree"})
+            at = end
+
+
 # -- what the values say -----------------------------------------------------------------------------------------------
 
 def capabilities(value: bytes) -> str | None:
@@ -269,17 +298,18 @@ def acl(name: str, value: bytes) -> str | None:
     """An access or default ACL as getfacl writes it, with numbers for users and groups. None for what is none."""
     found = []
     if name.startswith("system.posix_acl_"):            # ext: version 1, and an ID only where the tag needs one
-        if len(value) < 4 or struct.unpack_from("<I", value)[0] != 1:
+        version = struct.unpack_from("<I", value)[0] if len(value) >= 4 else 0
+        if version not in (1, 2):                       # Btrfs: 2, as Linux gives it to programs: an ID for every tag
             return None
         at = 4
         while at + 4 <= len(value):
             tag, rights = struct.unpack_from("<HH", value, at)
             at += 4
             who = None
-            if tag in (2, 8):
+            if tag in (2, 8) or version == 2:
                 if at + 4 > len(value):
                     return None
-                who, at = struct.unpack_from("<I", value, at)[0], at + 4
+                who, at = struct.unpack_from("<I", value, at)[0] if tag in (2, 8) else None, at + 4
             found.append((tag, who, rights))
         if at != len(value):
             return None
@@ -377,7 +407,7 @@ def details(volume, row) -> dict | None:
     CLI and the GUI's API give it, or None: another file system, no inode, or nothing to say."""
     from .ntfsmeta import preview
 
-    if volume.fs_type not in ("ext", "xfs") or row["ref"] is None:
+    if volume.fs_type not in READ_ON or row["ref"] is None:
         return None
     found, problems = of_entry(volume, row["ref"])
     if not found and not problems:

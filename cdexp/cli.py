@@ -3492,7 +3492,7 @@ def cmd_stat(args):
                 fields.append(("deleted at", f"{_time(owner['dtime'] * 1_000_000_000)} (i_dtime)"))
     from . import xattrs
 
-    held = xattrs.details(session.volume, row)              # ext, XFS
+    held = xattrs.details(session.volume, row)              # ext, XFS, Btrfs
     if held:
         fields.append(("extended attributes", f"{len(held['attributes'])}" + (
             "  (the inode is read as it is now: a deleted entry's may hold another file)" if row["deleted"] else "")))
@@ -5695,11 +5695,11 @@ def cmd_cat(args):
         if (args.record_slack or args.slack or args.raw or args.before_recall or ads or attr_type is not None
                 or any(getattr(args, k, None) is not None for k in ("offset", "length", "tail"))):
             raise SystemExit("--ea reads one extended attribute of a file, on its own")
-        if session.volume.fs_type not in ("ntfs", "ext", "xfs") or entry["ref"] is None:
-            raise SystemExit("--ea reads the extended attributes of NTFS, ext and XFS (macOS's are streams: cat PATH:NAME)")
-        if session.volume.fs_type != "ntfs":
-            from . import xattrs
+        from . import xattrs
 
+        if session.volume.fs_type not in ("ntfs", *xattrs.READ_ON) or entry["ref"] is None:
+            raise SystemExit("--ea reads the extended attributes of NTFS, ext, XFS and Btrfs (macOS's are streams: cat PATH:NAME)")
+        if session.volume.fs_type != "ntfs":
             try:
                 value, n = xattrs.value_of(session.volume, entry["ref"], args.ea)
             except xattrs.NoAttribute as exc:
@@ -8353,8 +8353,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")
     p.add_argument("--ea", metavar="NAME",
-                   help="NTFS, ext, XFS: the value of this one extended attribute (NTFS: names are matched ignoring "
-                        "case; ext and XFS: the whole name, as user.note); `stat` lists them")
+                   help="NTFS, ext, XFS, Btrfs: the value of this one extended attribute (NTFS: names are matched "
+                        "ignoring case; elsewhere the whole name, as user.note); `stat` lists them")
     p.add_argument("--record-slack", action="store_true",
                    help="NTFS: the bytes after the end of the file's MFT record (often earlier file names)")
     p.add_argument("--slack", action="store_true",

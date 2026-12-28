@@ -2892,7 +2892,7 @@ present:
 | `extended attributes`, `EA NAME` | `NtSetEaFile`, the EaBuffer of `NtCreateFile` | Each EA's size, `NEED_EA` flag, what it is when Windows writes it itself, and a printable preview |
 | `TxF` | Transactional NTFS (`CreateFileTransacted`) | The file took part in an NTFS transaction (`$TXF_DATA`) |
 
-On ext2, ext3, ext4 and XFS, `stat` lists the entry's **extended attributes** (`cdexp/xattrs.py`), which `ls -l` on Linux
+On ext2, ext3, ext4, XFS and Btrfs, `stat` lists the entry's **extended attributes** (`cdexp/xattrs.py`), which `ls -l` on Linux
 does not show, those that only root may list included. Each has its size, where it is kept, and what it says:
 
 | Attribute | Why it matters | Shown as |
@@ -2972,7 +2972,7 @@ recorded size.
 puts its size and SHA-256 on stderr; `cat PATH::$EA` writes the whole raw list. `stat` lists each one with a preview
 and its SHA-256, and the GUI's API gives the value whole, as hex (`value_hex`), up to 4 KiB.
 
-On ext and XFS, `--ea NAME` writes the value of one extended attribute the same way, by its whole name as `stat` gives it
+On ext, XFS and Btrfs, `--ea NAME` writes the value of one extended attribute the same way, by its whole name as `stat` gives it
 (`--ea user.note`, `--ea security.capability`; case counts there). A value that could not be read is an error that says why.
 
 `cat 'DIR::$DATA'` writes a directory's unnamed `$DATA` attribute. NTFS never gives a directory one and

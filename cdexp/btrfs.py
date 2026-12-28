@@ -836,6 +836,29 @@ class BtrfsFS:
                         f"(logical address {', '.join(hex(a) for a in sorted(led)[:MAX_BLOCKS_SHOWN])}): its size and "
                         "contents can be wrong") or ""
 
+    def attribute_items(self, ref: int):
+        """The raw items that hold an entry's extended attributes, and then, where tree blocks with no sound copy led to
+        them, what to say of it (a str)."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        self.entry(ref)
+        inode = self._inodes.get(ref)
+        if inode is None or getattr(inode, "subvolume", None) is None:
+            return
+        led: set[int] = set()
+        token = _led_through.set(led)
+        try:
+            for _, data in inode.subvolume.tree.cursor().iter(inode.inum, c_btrfs.BTRFS_XATTR_ITEM_KEY, 0,
+                                                              ignore_offset=True):
+                yield bytes(data)
+        except KeyError:
+            pass                        # no such item
+        finally:
+            _led_through.reset(token)
+        if led:
+            yield (f"{len(led)} of the tree blocks that lead to them are damaged in every copy: what is given can be wrong, "
+                   "and more can be missing")
+
     def describe(self) -> str:
         items = self.subvolume_items()
         others = [oid for oid, _, _ in items if oid != self.fs.default_subvolume.objectid]
