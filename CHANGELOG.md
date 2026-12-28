@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed:** `mail` lists the text of a message deleted from an Outlook Express folder (`.dbx`) where its index record is overwritten too, or its first
+  block is. It was passed over with no word.
 - **Fixed:** a Linux MD array whose members are LVM logical volumes is read: a RAID1 is listed as `lvm:VG/LV:md`, and `md:DISK` (or `md:DISK#NAME`)
   opens any level. The volumes were described as members before, and `md:` said that the disk had none.
 - **Changed:** `udf-history` says how many bytes of a file are read past the end of its extents, from the rest of the block they end in; they are not

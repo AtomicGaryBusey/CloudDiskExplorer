@@ -5264,7 +5264,8 @@ is listed from its index record: number, subject, sender, Message-ID, the create
 is often never downloaded, and the note says so). Outlook Express frees a record's old copy each time it rewrites
 it; a freed record whose Message-ID no live record has is a message deleted or moved from the folder, listed with
 `orphan` true, its text rebuilt from freed blocks when they are there (4 bytes are lost at the start of each 512).
-Message text that no record points to is listed too, `orphan` true. One row
+Message text that no record points to is listed too, `orphan` true, from freed blocks as well (from 2026-12-28): the note
+says which, and that such a text can be the rest of a message whose first blocks were used again. One row
 per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
 its recipients from the recipient table, the delivered, submitted, created and
 modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of

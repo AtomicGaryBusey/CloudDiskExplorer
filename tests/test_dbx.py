@@ -283,3 +283,41 @@ def test_a_long_chain_of_empty_blocks_stops_by_the_message_s_size_not_the_caller
     row = dbx.read(_file([(0x2600, _record(0x2600, 1, [(0x04, 0x3000), (0x07, b"<l@x>\0"), (0x11, 2000)])),
                           (0x3000, some), (0x8000, long)]), "Inbox")[0][0]
     assert "cut short: only 512 of its 2000 bytes are read" in row["cut_short"]
+
+
+def test_freed_text_whose_record_is_overwritten_too_is_listed():
+    """A deleted message was found only by its freed index record. With that overwritten as well, its text was passed
+    over and nothing said that it is there."""
+    live = _record(0x2600, 7, [(0x04, 0x3000), (0x07, b"<1@x>\0"), (0x08, b"plans\0"), (0x11, len(TEXT))])
+    held = _record(0x2800, 8, [(0x04, 0x4000), (0x07, b"<2@x>\0"), (0x11, len(GONE))], freed=True)
+    lost = b"To: friend@x.example\r\nSubject: burn this\r\n\r\n" + b"the third message. " * 40
+    parts = [(0x2600, live), (0x2800, held), (0x3000, _blocks(0x3000, TEXT)), (0x4000, _blocks(0x4000, GONE, freed=True)),
+             (0x5000, _blocks(0x5000, lost, freed=True))]
+    rows, notes = dbx.read(_file(parts), "Inbox", bodies=True)
+    assert [(r["subject"], r["orphan"]) for r in rows] == [("plans", False), ("old news", True), ("burn this", True)]
+    row = rows[2]
+    assert row["orphan_basis"] == "no index record points to it" and row["offset"] == 0x5000
+    assert row["note"].startswith("text in freed blocks that no index record points to") and "4 bytes" in row["cut_short"]
+    assert row["body"].startswith("the third message. ") and not row["body"].endswith("\0")
+    assert [n for n in notes if n.startswith("1 text(s) in freed blocks")]
+    # its first block used again as well: what is left is still given
+    rest = _file([*parts[:-1], (0x5000 + 528, _blocks(0x5000, lost, freed=True)[528:])])
+    rows, _ = dbx.read(rest, "Inbox", bodies=True)
+    assert len(rows) == 3 and rows[2]["subject"] is None and "third message" in rows[2]["body"]
+
+
+@pytest.mark.parametrize("freed", [False, True])
+def test_blocks_that_lead_to_each_other_do_not_hide_their_text(freed):
+    """No block of a ring is a first one, so a ring made by changing one offset hid the text in it."""
+    data = bytearray(_file([(0x5000, _blocks(0x5000, TEXT, freed=freed))]))
+    last = 0x5000 + 528 * (len(TEXT) // dbx.BLOCK)
+    assert dbx._u32(data, last) == last and dbx._u32(data, last + 12) == 0
+    data[last + 12:last + 16] = struct.pack("<I", 0x5000)
+    rows, _ = dbx.read(bytes(data), "Inbox")
+    assert [r["subject"] for r in rows] == ["plans"]
+
+
+def test_freed_blocks_count_against_the_limit_of_blocks(monkeypatch):
+    monkeypatch.setattr(dbx, "MAX_BLOCKS", 1)
+    _, notes = dbx.read(_file([(0x5000, _blocks(0x5000, GONE, freed=True))]), "Inbox")
+    assert any(n.startswith("1 message block(s) past the first 1 not looked at") for n in notes)

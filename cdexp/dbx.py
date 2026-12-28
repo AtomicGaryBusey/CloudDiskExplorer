@@ -19,7 +19,9 @@ offset.
   bytes of data) or 0x10 (an index record: its second entry). Outlook Express rewrites a record whenever its flags
   change and frees the old copy, so most freed records are older versions of live ones. A freed record whose
   Message-ID no live record has is a message deleted or moved from the folder: it is listed, marked deleted, its body
-  rebuilt from its freed blocks less the 4 bytes lost at the start of each.
+  rebuilt from its freed blocks less the 4 bytes lost at the start of each. Freed blocks that no record names any more
+  (it was overwritten, or their message's first block was) are listed as text of their own. In the CFReDS files every
+  freed object of a text block's size that no record names reads as an index record (23), so none is taken for text.
 
 Written for this project from the bytes. The forensics wiki's "Outlook Express database (dbx)" page (the file's
 signature and class IDs) was the starting point; it points to libdbx (the ol2mbox project on SourceForge) and the
@@ -28,6 +30,7 @@ FILE-FORMAT notes in its package, which were not read for this. Every field abov
 
 from __future__ import annotations
 
+import re
 import struct
 
 from . import bounded
@@ -168,7 +171,42 @@ def _chain(data: bytes, start: int, size: int | None, limit: int | None = None) 
     return (text[:size] if size else text), bool(freed), total, at != 0 and (not size or have < size)
 
 
+def _starts(blocks: dict, pointed: set) -> list[int]:
+    """Where the text that no index record points to begins, of `blocks` ({block: the next one}): the blocks no other
+    leads to, and one of each ring of blocks that lead to each other, which would hide what they hold."""
+    following, seen = set(blocks.values()), set()
+
+    def walk(at) -> None:
+        while at in blocks and at not in seen:
+            seen.add(at)
+            at = blocks[at]
+
+    starts = [at for at in sorted(blocks) if at not in following and at not in pointed]
+    for at in (*pointed, *starts):
+        walk(at)
+    for at in sorted(blocks):
+        if at not in seen:
+            starts.append(at)
+            walk(at)
+    return starts
+
+
+HEADER_LINE = re.compile(rb"[!-9;-~]+:")
+
+
+def _first_line(text: bytes) -> bytes:
+    """A freed message's text whose first line has lost its header's name ("To: " is just 4 bytes) and headers follow:
+    that line under a name of its own, as every header would be taken for the message's body otherwise."""
+    end = text.find(b"\n", 0, 4096)
+    if end < 0 or HEADER_LINE.match(text) or not HEADER_LINE.match(text, end + 1):
+        return text
+    return b"X-First-Line-Cut: " + text
+
+
 FREED = "its text is from freed blocks, which lose 4 bytes of each 512"
+FREED_TEXT = ("text in freed blocks that no index record points to: a message deleted from this folder, or the rest of one "
+              "whose first blocks were used again; 4 bytes are lost at the start of each 512, and what is after the "
+              "message's end in its last block can be older")
 END_LINES = 5       # a news article's recorded size counts the server's last line (".") and an empty one, not kept
 
 
@@ -194,7 +232,8 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     if len(data) > MAX_DBX:
         notes.append(f"{len(data)} bytes: only the first {MAX_DBX} read")
         data = data[:MAX_DBX]
-    live, freed, blocks, more_blocks = [], [], {}, 0
+    live, freed, more_blocks = [], [], 0
+    blocks, freed_blocks = bounded.Table(MAX_BLOCKS), bounded.Table(MAX_BLOCKS)        # the limit is for both together
     for at in range(HEADER, len(data) - 16, 4):
         if _u32(data, at) != at:
             continue
@@ -202,13 +241,12 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
             following_at = _u32(data, at + 12)      # a live message block, and the next one
             if not _u32(data, at + 8) and not following_at:
                 continue                            # empty, and leads nowhere: it gives no text
-            if len(blocks) >= MAX_BLOCKS:
-                more_blocks += 1
-                continue
-            blocks[at] = following_at
+            more_blocks += not blocks.put(at, following_at, others=len(freed_blocks))
             continue
         found = _record(data, at)
         if found is None:
+            if _u32(data, at + 4) == BLOCK - 4 and _u32(data, at + 8) == BLOCK - 4 + 0x14:      # freed message text
+                more_blocks += not freed_blocks.put(at, _u32(data, at + 12), others=len(blocks))
             continue
         (freed if found[1] else live).append((at, found[0]))
         if len(live) + len(freed) >= MAX_RECORDS:
@@ -239,18 +277,25 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
         except Exception as exc:
             notes.append(f"record at {at:#x}: not read ({type(exc).__name__})")
     # Message text no record points to: the first blocks of chains, not another block's next nor a record's message
-    pointed = {props.get(0x04) for _, props in live + freed}
-    following = set(blocks.values())
-    for at in sorted(set(blocks) - following - pointed):
+    pointed = {start for _, props in live + freed if isinstance(start := props.get(0x04), int)}
+    in_freed = 0
+    for at in (*_starts(blocks, pointed), *_starts(freed_blocks, pointed)):
         if work["budget"] <= 0:
             work["skipped"] += 1
             continue
-        text, _, cost, broken = _chain(data, at, None, work["budget"])
+        text, from_freed, cost, broken = _chain(data, at, None, work["budget"])
         work["budget"] -= cost
+        if from_freed:
+            text = text.rstrip(b"\0")
         if text:
-            row = mbox.message(b"From - dbx\n" + text, folder, None, at, bodies, lost=_cut(text, None, broken))
+            lost = _cut(text, None, broken)
+            row = mbox.message(b"From - dbx\n" + (_first_line(text) if from_freed else text), folder, None, at, bodies,
+                               lost="; ".join(filter(None, [lost, FREED if from_freed else None])) or None,
+                               everywhere=from_freed)
             row.update(orphan=True, orphan_basis="no index record points to it", note="; ".join(filter(None, [
+                FREED_TEXT if from_freed else
                 "message text no index record points to (its record was deleted or overwritten)", row.get("note")])))
+            in_freed += from_freed
             out.append(row)
         elif broken and cost:
             work["empty"] += 1
@@ -272,6 +317,9 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     unpointed = sum(1 for r in out if (r.get("note") or "").startswith("message text no index record"))
     if unpointed:
         notes.append(f"{unpointed} message text(s) no index record points to (marked orphan)")
+    if in_freed:
+        notes.append(f"{in_freed} text(s) in freed blocks that no index record points to: messages deleted from this "
+                     "folder, or what is left of them (marked orphan)")
     return out, notes
 
 

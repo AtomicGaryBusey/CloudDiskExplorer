@@ -443,7 +443,7 @@ text) had these already. Left:
   descriptor, the root's file entry, a write-once disc's last allocation table; and the anchor of a disc that is not closed.)
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
-- [ ] mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
+- [x] (done 2026-12-28) mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
   overwritten too is not listed, and nothing says that such text is there.
 - [x] (done 2026-12-27) logfile, check-times and its history: `$LogFile` is read in pieces, and of one larger than 256 MiB the part
   up to its newest records, which is said. A crafted size took that much memory. A bad sector costs its log page, not the log.
