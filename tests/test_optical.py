@@ -699,4 +699,5 @@ def test_a_rock_ridge_entrys_long_dates():
 
     assert times(0x87, b"2001020304050625\x00", b"2002020304050600\x04", b"20030203040506\0\0\x00") == {
         "btime": 981173106_250_000_000, "mtime": (1012709106 - 3600) * 10**9, "atime": 1044245106 * 10**9}
+    assert times(0x82, b"20010203040506  \0") == {"mtime": 981173106 * 10**9}
     assert times(0x82, b"0" * 16 + b"\0") == {}            # not recorded

@@ -779,7 +779,7 @@ class HfsFS:
                                  f"{start}{number}'s, not those"))
                 continue
             # what the entry itself holds too: two records of a crafted catalog can have one ID
-            mine = entry.ref == own and (entry.size or entry.runs or entry.embedded or any(
+            mine = entry.ref == own and (entry.kind != "file" or entry.size or entry.runs or entry.embedded or any(
                 s.name != FINDER_INFO and (start, s.name) != ("dir_", RESOURCE_FORK) for s in entry.streams))
             if mine or own in self._links.more:
                 entry.note = (f"marked as another name (a hard link) of {start}{number} in the volume's private folder, but "

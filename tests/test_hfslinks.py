@@ -181,13 +181,15 @@ def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened):
     assert any("whether hard links have attributes of their own is unknown" in p for p in volume.fs.problems)
 
 
-@pytest.mark.parametrize("holds", [{"streams": [apple.XattrStream("user.k", 4)]}, {"size": 5}, {"runs": [(4096, 5)]}])
-def test_nor_is_one_that_holds_anything(holds):
+@pytest.mark.parametrize("holds", [{"streams": [apple.XattrStream("user.k", 4)]}, {"size": 5}, {"runs": [(4096, 5)]},
+                                   {"kind": "dir"}, {"kind": "symlink"}])
+@pytest.mark.parametrize("start", ["iNode", "dir_"])
+def test_nor_is_one_that_holds_anything(holds, start):
     """The mark that it has attributes can be cleared, and a crafted catalog can give two records one ID."""
     fs = apple.HfsFS.__new__(apple.HfsFS)
     fs.problems, fs._links = [], apple.HfsLinks()
-    fs._links.names, fs._links.kept = {9: ("iNode", 5)}, {("iNode", 5): 7}
-    kept, link = apple.Entry("/k", "k", "file", 3, 7), apple.Entry("/x", "x", "file", 0, 9)
+    fs._links.names, fs._links.kept = {9: (start, 5)}, {(start, 5): 7}
+    kept, link = apple.Entry("/k", "k", "dir" if start == "dir_" else "file", 3, 7), apple.Entry("/x", "x", "file", 0, 9)
     for name, value in holds.items():
         setattr(link, name, value)
     fs._by_ref, fs._linked = {7: kept, 9: link}, [(link, 9)]
