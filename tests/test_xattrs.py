@@ -465,33 +465,39 @@ def test_what_a_search_by_attribute_did_not_read_is_said(image, capsys, tmp_path
     assert "the attributes of 1 more were not read whole, so they may have it too, the first /etc/block.txt: block " in said
 
 
-def test_an_attribute_name_that_is_not_utf_8_fails_no_search_and_no_download(image, capfdbinary, tmp_path, monkeypatch, server):  # noqa: F811
+@pytest.mark.parametrize("kind, where, was", [("ext4", "/etc/block.txt", "three"), ("xfs5", "/etc/short.txt", "colour"),
+                                               ("xfs4", "/etc/block.txt", "three")])
+def test_an_attribute_name_that_is_not_utf_8_fails_no_search_and_no_download(kind, where, was, image, capfdbinary, tmp_path, monkeypatch, server):  # noqa: F811
     """The commit security review's case: a name in the search's note, or in a download's, made the answer a 500."""
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
-    path = image("ext4")
-    at = _ext_block(path, "/etc/block.txt")
-    raw = path.read_bytes()[at:at + 1024]
-    entry = raw.index(b"three") - 16
-    _patch(path, at + entry + 16, b"th\xff\xfee")
+    path = image(kind)
+    for found in re.finditer(b"(?<!-)" + was.encode() + b"(?!-)", path.read_bytes()):   # its entry, and XFS's log; not the value
+        _patch(path, found.start() + 2, b"\xff\xfe")
     server.json("POST", "/api/disks", {"name": "x", "url": str(path)}, expect=201)
     label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
     cli.main(["index", "x", "-v", label])
-    odd = "user.th\udcff\udcfee"
-    row, = [r for r in server.json("GET", vol_url("x", label, "find", **{"with": "user-ea"})) if r["path"] == "/etc/block.txt"]
+    odd = f"user.{was[:2]}\udcff\udcfe{was[4:]}"
+    row, = [r for r in server.json("GET", vol_url("x", label, "find", **{"with": "user-ea"})) if r["path"] == where]
     assert odd in row["xattr_names"]
     ticket = server.json("POST", vol_url("x", label, "download-ticket"),
-                         {"path": "/etc/block.txt", "variant": "ea", "stream": odd}, expect=201)["ticket"]
+                         {"path": where, "variant": "ea", "stream": odd}, expect=201)["ticket"]
     response, got = server.request("GET", vol_url("x", label, "download", ticket=ticket))
-    assert response.status == 200 and got.hex() == LINUX["ext4"]["/etc/block.txt"]["user.three"]
+    assert response.status == 200 and got.hex() == LINUX[kind][where][f"user.{was}"]
     assert "%5Cudcff" in response.headers["Content-Disposition"]
+    for absent in (f"user.{was}", odd + "x", odd[:-1]):                 # one that is not there, and is said so by name
+        response, got = server.request("POST", vol_url("x", label, "download-ticket"),
+                                       {"path": where, "variant": "ea", "stream": absent})
+        if response.status == 201:
+            response, got = server.request("GET", vol_url("x", label, "download", ticket=json.loads(got)["ticket"]))
+        assert response.status == 404 and "no extended attribute" in json.loads(got)["error"], (response.status, got)
 
     monkeypatch.setattr(xattrs, "of_entry", lambda *a: ([], [f"the value of {odd} is not where its entry says"]))
     response, _ = server.request("GET", vol_url("x", label, "find", **{"with": "user-ea"}))
     assert response.status == 200 and "%5Cudcff" in response.headers["X-Cdexp-Note"]
     capfdbinary.readouterr()
     cli.main(["find", "x", "-v", label, "*", "--with", "user-ea"])
-    assert b"the value of user.th\\uDCFF\\uDCFEe is not where" in capfdbinary.readouterr().err
+    assert f"the value of user.{was[:2]}\\uDCFF\\uDCFE{was[4:]} is not where".encode() in capfdbinary.readouterr().err
 
 
 # -- Btrfs -------------------------------------------------------------------------------------------------------------

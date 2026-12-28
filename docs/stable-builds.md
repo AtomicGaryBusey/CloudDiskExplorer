@@ -168,8 +168,10 @@ builds among them. CHANGELOG.md has every change; what matters most:
 - **Can affect results:** `find --with` lists nothing, and does not say that cdexp does not look there, for a filter of another file system: `--with ea`
   on ext and XFS, whose files can have extended attributes (`stat` lists one file's)*.
 - In the GUI's API, an extended attribute of an ext or XFS file whose name is not UTF-8 cannot be downloaded; `cat --ea` on macOS and Linux gives it*.
+- An HFS+ or NTFS volume that was opened by the copy of its header or boot sector can be said to miss terabytes (`missing_bytes`): the size is the
+  damaged one's. Its files are read by the copy, and are right (Codex's finding of 2026-12-28)*.
 - WIM: those compressed with LZMS (.esd) are refused by name, the other parts of a split set are not read, and owners and access lists are not shown.
-- The extended attributes of Btrfs, F2FS and EROFS files are not shown, and XFS quota records in a metadata folder are not looked for.
+- The extended attributes of Btrfs, F2FS and EROFS files are not shown*, and XFS quota records in a metadata folder are not looked for.
 - A UFS volume's copy of the superblock is looked for in the first MiB only.
 - `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
 - Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
