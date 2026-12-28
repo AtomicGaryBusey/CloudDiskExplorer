@@ -774,6 +774,33 @@ def test_check_archive_of_a_set_on_a_volume_reads_its_parts(made, tmp_path, monk
     assert "x.7z.002 is missing" in capsys.readouterr().err
 
 
+def test_a_part_that_cannot_be_opened_is_said_in_a_folders_check(made, tmp_path, monkeypatch, capsys):
+    import json
+    import zipfile
+
+    from cdexp import files
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    with zipfile.ZipFile(tmp_path / "share.zip", "w") as z:
+        z.writestr("i/install.swm", made["split.swm"])
+        z.writestr("i/install2.swm", made["split2.swm"])
+        z.writestr("i/none.wim", made["none.wim"])
+    before = files.open_entry
+    asked = []
+
+    def refused(volume, row, *more, **kwargs):
+        asked.append(row["name"])
+        if row["name"] == "install2.swm" and asked.count(row["name"]) > 1:      # its header was read, to know it for a part
+            raise files.ContentsUnavailable("encrypted, for this test")
+        return before(volume, row, *more, **kwargs)
+    monkeypatch.setattr(files, "open_entry", refused)
+    cli.main(["check-archive", str(tmp_path / "share.zip"), "--path", "/i", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    said, = [m for m in report["members"] if m["status"] == "not read" and m["archive"] == "/i/install.swm"]
+    assert said["detail"] == "inner: /i/install2.swm, a part of the set: encrypted, for this test"
+    assert [a["path"] for a in report["archives"]] == ["/i/none.wim"] and report["counts"]["ok"]
+
+
 # -- solid blocks (.esd) -------------------------------------------------------------------------------------
 
 

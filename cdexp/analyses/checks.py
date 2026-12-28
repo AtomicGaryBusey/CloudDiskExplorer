@@ -5,7 +5,7 @@ from __future__ import annotations
 from .. import bulkhash
 from .. import cli
 from ..account import NO_ANSWER
-from ..unread import needed, unanswered
+from ..unread import failed_because, needed, unanswered
 from pathlib import Path
 import json
 import time
@@ -143,7 +143,7 @@ def _check_archive_folder(session, folder, opts, log, check) -> Result:
                 continue                                  # not an archive this reads (most files): passed over
             except SystemExit as exc:                     # a part of the set that is here cannot be opened
                 counts["not read"] = counts.get("not read", 0) + 1
-                yield {"archive": row["path"], "path": "", "status": "not read", "detail": str(exc)}
+                yield {"archive": row["path"], "path": "", "status": "not read", "detail": failed_because(exc)}
                 continue
             joined.update(parts)
             if lacking:
