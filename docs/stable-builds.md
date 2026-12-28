@@ -200,7 +200,7 @@ Commit `a60e0f94c86e253fbb6579339f941a59cc617c1b`.
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `7735bcac` (`mcp-stable-20261228c`), whose suite passed against it on macOS (12,260 passed, 88 skipped, 0 failed) and
+The MCP server's build for it is `7735bcac` (`mcp-stable-20261228c`, tag object `8609b761`), whose suite passed against it on macOS (12,260 passed, 88 skipped, 0 failed) and
 Windows x64 (12,223 passed, 125 skipped, 0 failed).
 
 ### stable-20261228b: ec4fbf1e (named 2026-12-28, tag object `5df16e0b`)
