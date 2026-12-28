@@ -90,15 +90,37 @@ def test_a_search(packed, command, tmp_path, capsys):
     assert "in the order they lie in the archive's solid blocks" in capsys.readouterr().err
 
 
-def test_a_search_by_type(packed, capsys):
+def test_a_search_by_type(packed, capsys, monkeypatch):
+    from cdexp import filetype
+
     path, opened = packed
-    names = [row["path"] for row in _find(path)]
+    names = [row["path"] for row in _find(path) if row["size"]]
+    kind = sorted(filetype.wanted_types(["gif"]))[0]
+    monkeypatch.setattr(filetype, "identify", lambda read, size: {"type": kind, "extensions": ()})
     opened.clear()
-    cli.main(["find", str(path), "*", "--type", "text,image,document,executable,zip-based"])
+    cli.main(["find", str(path), "*", "--type", "gif"])
     assert _in_order(opened)
-    printed = capsys.readouterr().out.splitlines()
-    found = [name for line in printed for name in names if line.endswith(name)]
-    assert found == sorted(found)                       # given by path all the same
+    lines = capsys.readouterr().out.splitlines()
+    given = [max((name for name in names if name in line), key=len) for line in lines if any(name in line for name in names)]
+    assert len(set(given)) >= 4 and given == sorted(given)          # by path all the same
+
+
+def test_the_guis_search_by_type(packed, monkeypatch):
+    """GET .../find takes the matches in the order files.by_type gives them in."""
+    from cdexp import filetype
+
+    path, opened = packed
+    rows = _find(path)
+    kind = sorted(filetype.wanted_types(["gif"]))[0]
+    monkeypatch.setattr(filetype, "identify", lambda read, size: {"type": kind, "extensions": ()})
+    session = cli.Session(cli.SimpleNamespace(disk=str(path), volume="0", rebuild=False))
+    try:
+        opened.clear()
+        kept, _ = files.by_type(session.volume, rows, frozenset([kind]))
+        assert _in_order(opened)
+        assert list(kept) == [at for at, row in enumerate(rows) if row["size"]] and len(kept) >= 4
+    finally:
+        session.close()
 
 
 def test_which_files_a_limited_search_by_type_reads_goes_by_path(packed):
