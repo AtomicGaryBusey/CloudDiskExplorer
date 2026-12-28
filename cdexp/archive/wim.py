@@ -6,6 +6,9 @@ descriptors and the tree of directory entries, with each file's times, attribute
 Data is stored, or compressed by chunks as in a WOF file (wof.py): XPRESS or LZX, each chunk by itself, so a read in the
 middle of a file costs its chunks only. LZMS, with which .esd files are packed, is not decompressed: refused by name.
 
+A split set (X.swm, X2.swm, ...) is read as one when its parts are given end to end (parts.py finds them): each part has
+a header and a table of the data in it, and the first has the images' lists of files.
+
 One image is the root. Of several, image N is the directory N. A named stream is listed beside its file as NAME:STREAM.
 Data that no image refers to (left behind when an image was deleted or a file changed) is listed too, under
 UNREFERENCED, by its SHA-1: nothing in the file says its name.
@@ -27,6 +30,7 @@ from ..wof import WofError, WofStream
 MAGIC = b"MSWIM\0\0\0"
 HEADER = 208
 FLAG_XPRESS, FLAG_LZX, FLAG_LZMS, FLAG_XPRESS2 = 0x20000, 0x40000, 0x80000, 0x200000
+COMPRESSIONS = FLAG_XPRESS | FLAG_LZX | FLAG_LZMS | FLAG_XPRESS2
 IS_METADATA, IS_COMPRESSED, IS_SPANNED, IS_SOLID = 2, 4, 8, 16
 ENTRY = 50                      # of the table of data
 DENTRY = 102                    # a directory entry's fixed part
@@ -56,12 +60,24 @@ class Resource:
     packed: int
     size: int
     flags: int
-    part: int = 1
+    part: int = 1               # of a set, as the table says
+    held: int = 1               # the part whose table it is
+    end: int | None = None      # where that part ends; None: where the file does
 
     @classmethod
-    def at(cls, raw: bytes, at: int, part: int = 1) -> "Resource":
+    def at(cls, raw: bytes, at: int, part: int = 1, of: "Part | None" = None) -> "Resource":
         packed, offset, size = struct.unpack_from("<QQQ", raw, at)
-        return cls(offset, packed & (1 << 56) - 1, size, packed >> 56, part)
+        base, held, end = (of.base, of.number, of.end) if of else (0, part, None)
+        return cls(base + offset, packed & (1 << 56) - 1, size, packed >> 56, part, held, end)
+
+
+@dataclass(frozen=True)
+class Part:
+    """One file of a set: its number, and where it lies in what is read."""
+    number: int
+    base: int
+    end: int
+    head: bytes
 
 
 class _TooMuch(ArchiveError):
@@ -104,42 +120,95 @@ class WimFS(ArchiveFS):
         self.part, self.parts, self.image_count = struct.unpack_from("<HHI", head, 40)
         self.method = next((name for flag, name in ((FLAG_LZX, "LZX"), (FLAG_XPRESS, "XPRESS"), (FLAG_LZMS, "LZMS"),
                                                     (FLAG_XPRESS2, "XPRESS")) if self.flags & flag), None)
-        self.table, self.xml = Resource.at(head, 48), Resource.at(head, 72)
+        self.here = self._parts_here(head)
+        first = next((p for p in self.here if p.number == 1), self.here[0])
+        self.part, self.image_count = first.number, struct.unpack_from("<I", first.head, 44)[0]
+        self.table, self.xml = Resource.at(first.head, 48, of=first), Resource.at(first.head, 72, of=first)
+        self._table_left = MAX_TABLE
         self.blobs: dict[bytes, Resource] = {}
         self.images: list[Resource] = []
         self._order: list[tuple[bytes, Resource]] = []      # every piece of this file, those of one SHA-1 too
-        self._read_table()
+        self._lists: list[tuple[bytes, Resource]] = []
+        for one in self.here:
+            if self._table_left:
+                self._read_table(one)
         self.names = self._image_names()
         if self.images and self.method == "LZMS" and self.images[0].flags & IS_COMPRESSED:
             raise ArchiveError("a WIM compressed with LZMS (an .esd file), which cdexp does not decompress: "
                                "7-Zip opens it")
 
-    def _read_table(self) -> None:
-        table = self.table
+    def _parts_here(self, head: bytes) -> list[Part]:
+        """The parts of the set that are here, by where they lie; one, for a file by itself. A part is of the set when its
+        header has the set's GUID, compression and number of parts, and no part before it has its number."""
+        from ..parts import boundaries_of
+
+        alone, bounds = [Part(self.part, 0, self.end, head)], boundaries_of(self.fh) or []
+        if self.parts < 2 or len(bounds) < 2:
+            return alone
+        out, numbers, other = alone, {self.part}, []
+        for n, (base, size) in enumerate(bounds[1:], 2):
+            self.fh.seek(base)
+            one = self.fh.read(HEADER)
+            if len(one) < HEADER or not one.startswith(MAGIC):
+                if n == 2:              # one file, cut in pieces anywhere: read as it is
+                    return alone
+                other.append(n)
+                continue
+            number, = struct.unpack_from("<H", one, 40)
+            how = struct.unpack_from("<I", one, 16)[0] ^ self.flags
+            if how & COMPRESSIONS or one[20:40] != head[20:40] or one[42:44] != head[42:44] or not 1 <= number <= self.parts or number in numbers:
+                other.append(n)
+                continue
+            if len(out) == 1:
+                out = [Part(self.part, 0, bounds[0][1], head)]
+            numbers.add(number)
+            out.append(Part(number, base, base + size, one))
+        if other:
+            self.problems.append(f"{len(other)} of the {len(bounds)} files given {'is' if len(other) == 1 else 'are'} no part of this "
+                                 f"set, or one that is there already, and not read: number {', '.join(map(str, other[:MAX_SAID]))}"
+                                 + (" and more" if other[MAX_SAID:] else ""))
+        return out if len(out) > 1 else [Part(self.part, 0, bounds[0][1], head)]
+
+    def _which(self) -> str:
+        """Which parts of a set are read."""
+        if len(self.here) == 1:
+            return f"part {self.part} of a set of {self.parts}"
+        numbers = sorted(p.number for p in self.here)
+        if len(numbers) == self.parts:
+            return f"a set of {self.parts} parts"
+        return (f"parts {', '.join(map(str, numbers[:MAX_SAID]))}{' and more' if numbers[MAX_SAID:] else ''} of a set of "
+                f"{self.parts}")
+
+    def _read_table(self, one: Part) -> None:
+        table, of = Resource.at(one.head, 48, one.number, one), f" of part {one.number}" if len(self.here) > 1 else ""
         size = table.size
-        if size > MAX_TABLE:
-            self.problems.append(f"the table of data is {size} bytes, of which {MAX_TABLE} are read")
-            size = MAX_TABLE
+        if cut := size > self._table_left:
+            self.problems.append(f"the table of data{of} is {size} bytes, of which {self._table_left} are read")
+            size = self._table_left
         try:
             raw = self._stream(table).read(size)
         except ArchiveError as exc:
+            if of:                      # the other parts are read all the same
+                self.problems.append(f"the table of data{of} cannot be read: {exc}")
+                return
             raise ArchiveError(f"the table that says where its data is cannot be read: {exc}") from None
-        if len(raw) < size or size % ENTRY and size < MAX_TABLE:
-            self.problems.append(f"the table of data ends after {len(raw)} of {size} bytes")
+        self._table_left -= len(raw)
+        if len(raw) < size or size % ENTRY and not cut:
+            self.problems.append(f"the table of data{of} ends after {len(raw)} of {size} bytes")
         lists: list[tuple[bytes, Resource]] = []
         for at in range(0, len(raw) - ENTRY + 1, ENTRY):
             part, = struct.unpack_from("<H", raw, at + 24)
-            sha1, blob = raw[at + 30:at + 50], Resource.at(raw, at, part)
+            sha1, blob = raw[at + 30:at + 50], Resource.at(raw, at, part, one)
             if blob.flags & IS_METADATA:
                 self.images.append(blob)
                 lists.append((sha1, blob))
             else:
-                if sha1 not in self.blobs or self.blobs[sha1].part != self.part == part:
+                if sha1 not in self.blobs or self.blobs[sha1].part != self.blobs[sha1].held and part == one.number:
                     self.blobs[sha1] = blob
                 self._order.append((sha1, blob))
         for sha1, blob in lists:        # a file can have the data of one that is marked as a list of files
             self.blobs.setdefault(sha1, blob)
-        self._lists = lists
+        self._lists += lists
 
     def _image_names(self) -> dict[int, str]:
         """The names of the images, from the XML at the end of the file."""
@@ -166,7 +235,7 @@ class WimFS(ArchiveFS):
         if count != self.image_count:
             text += f", whose header says {self.image_count}"
         if self.parts > 1:
-            text += f", part {self.part} of a set of {self.parts}"
+            text += f", {self._which()}"
         return text
 
     # -- the listing -------------------------------------------------------------------------------------
@@ -209,12 +278,14 @@ class WimFS(ArchiveFS):
             self.problems.append(f"image {unowned[0]}" + (f" and {len(unowned) - 1} more" if unowned[1:] else "") + ": the owners and "
                                  f"access of its files are not shown: the images' are more than {MAX_SECURITY} bytes")
         if self.parts > 1 and not self.images:
-            self.problems.append(f"part {self.part} of a set of {self.parts}: the list of files is in the first part")
+            self.problems.append(f"{self._which()}: the list of files is in the first part")
         self._characters = 0        # paths too long to be listed do not keep the data from being listed
         try:
             self._left(out, not self.problems)
         except _TooMuch as exc:
             self.problems.append(f"the data of no image: {exc}")
+        if 1 < len(self.here) < self.parts:
+            self.problems.append(f"INCOMPLETE: {self._which()} are here; files whose data is in another part are not read")
         return out
 
     def _charge(self, characters: int) -> None:
@@ -409,16 +480,16 @@ class WimFS(ArchiveFS):
         member.info["sha1"] = sha1.hex()
         blob = member.info["_blob"] = blob or self.blobs.get(sha1)
         if blob is None:
-            member.info["split"] = ("its data is not in this file" + (f", part {self.part} of a set of {self.parts}"
-                                                                      if self.parts > 1 else "") + ", and its size is not known")
+            member.info["split"] = (("its data is not in this file" if len(self.here) == 1 else "its data is not here")
+                                    + (f", {self._which()}" if self.parts > 1 else "") + ", and its size is not known")
             return
         member.size = blob.size
         member.info["packed"] = blob.packed
         member.info["method"] = self.method if blob.flags & IS_COMPRESSED else "stored"
-        if blob.part != self.part:      # a set's parts name their own data only, as DISM writes them
+        if blob.part != blob.held:      # a set's parts name their own data only, as DISM writes them
             member.info["caution"] = (f"the table says that its data is in part {blob.part} of a set, and this file is part "
-                                      f"{self.part}: what is read is what this file has at that place; compare its SHA-1")
-        if not blob.flags & IS_SOLID and blob.offset + blob.packed > self.end:
+                                      f"{blob.held}: what is read is what this file has at that place; compare its SHA-1")
+        if not blob.flags & IS_SOLID and blob.offset + blob.packed > self._end_of(blob):
             member.info["cut"] = "the file ends before the end of its data"
 
     def _target(self, sha1: bytes, tag: int) -> str | None:
@@ -462,6 +533,9 @@ class WimFS(ArchiveFS):
 
     # -- reading -----------------------------------------------------------------------------------------
 
+    def _end_of(self, blob: Resource) -> int:
+        return self.end if blob.end is None else blob.end
+
     def _stream(self, blob: Resource):
         from ..disk import SubFile
         from ..optical import RunStream
@@ -469,8 +543,8 @@ class WimFS(ArchiveFS):
         if blob.flags & (IS_SOLID | IS_SPANNED):
             raise ArchiveError("its data is in a solid block (an .esd file's), which cdexp does not decompress: 7-Zip does"
                                if blob.flags & IS_SOLID else "its data is spread over several files")
-        if blob.offset + blob.packed > self.end:
-            raise ArchiveError(f"the file ends at byte {self.end}, before the end of this data "
+        if blob.offset + blob.packed > self._end_of(blob):
+            raise ArchiveError(f"the file ends at byte {self._end_of(blob)}, before the end of this data "
                                f"({blob.offset + blob.packed})")
         if not blob.flags & IS_COMPRESSED or blob.packed == blob.size:
             if blob.packed != blob.size:

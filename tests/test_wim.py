@@ -17,6 +17,7 @@ import pytest
 from cdexp import cli
 from cdexp.archive import ArchiveError, open_archive, wim
 from cdexp.archive.check import check
+from cdexp.parts import ConcatDisk, discover
 
 FIXTURE = Path(__file__).parent / "fixtures" / "wim-dism.tar.xz"
 IMAGES = {"none.wim": ["first"], "fast.wim": ["first"], "max.wim": ["first"], "two.wim": ["first", "second"],
@@ -618,3 +619,103 @@ def test_the_command_reads_one(made, tmp_path, monkeypatch, capsysbinary):
     (tmp_path / "a.esd").write_bytes(made["solid.esd"])
     cli.main(["info", str(tmp_path / "a.esd")])
     assert b"compressed with LZMS" in capsysbinary.readouterr().out
+
+
+# -- split sets ----------------------------------------------------------------------------------------------
+
+
+def _set(*parts: bytes):
+    """The parts end to end, as `cdexp` opens a split set."""
+    disks = []
+    for data in parts:
+        disks.append(io.BytesIO(data))
+        disks[-1].size = len(data)
+    return open_archive(ConcatDisk(disks, [f"{n}.swm" for n in range(len(parts))]))
+
+
+def _of(data: bytes, number: int, count: int, guid: bytes = b"") -> bytes:
+    out = bytearray(data)
+    struct.pack_into("<HH", out, 40, number, count)
+    out[24:24 + len(guid)] = guid
+    return bytes(out)
+
+
+@pytest.mark.parametrize("order", (("split.swm", "split2.swm"), ("split2.swm", "split.swm")))
+def test_a_split_set_is_read_as_one(made, said, order):
+    """Every file as Windows had it, whichever part comes first (parts: takes them in any order)."""
+    fs = _set(*(made[name] for name in order))
+    files = {m.path: m for m in _files(fs)}
+    assert not fs.problems and fs.summary().endswith("1 image), a set of 2 parts") and fs.label == "split"
+    wanted = {w["path"]: w["sha256"] for w in said["split"] if "sha256" in w}
+    assert len(wanted) >= 9 and {p: hashlib.sha256(fs.open(files[p]).read()).hexdigest() for p in wanted} == wanted
+    assert not any(m.info.get("split") or m.info.get("caution") or m.info.get("cut") for m in fs.entries())
+    assert not any(p.startswith("/" + wim.UNREFERENCED) for p in files)     # nothing passes for data of no file
+    assert all(fs.verify(m) == (True, "SHA-1 matches") for m in fs.entries() if m.info.get("_blob"))
+
+
+def test_the_place_of_a_file_in_a_later_part_is_its_own(made):
+    fs = _set(made["split.swm"], made["split2.swm"])
+    held = [m for m in _files(fs) if m.info.get("_blob") and m.info["_blob"].held == 2]
+    assert len(held) == 4               # three files and a named stream
+    for m in held:
+        (at, size), = fs.placed(m)
+        assert at >= len(made["split.swm"]) and size == m.info["packed"]
+
+
+def test_a_set_that_lacks_a_part_says_so(made):
+    fs = _set(_of(made["split.swm"], 1, 3), _of(made["split2.swm"], 3, 3))
+    assert fs.members() and fs.problems == ["INCOMPLETE: parts 1, 3 of a set of 3 are here; files whose data is in another part are not read"]
+    assert fs.summary().endswith("parts 1, 3 of a set of 3")
+
+
+def test_a_file_of_another_set_is_not_read_as_a_part(made):
+    """Its data would pass for this set's: another GUID, a number that is there already, or no WIM at all."""
+    first, second = made["split.swm"], made["split2.swm"]
+    for stranger in (_of(second, 2, 2, b"another set's id"), _of(second, 1, 2), _of(second, 3, 2), _of(second, 2, 5)):
+        fs = _set(first, stranger)
+        assert sum("split" in m.info for m in fs.entries()) == 4 and "1 of the 2 files given is no part of this set" in fs.problems[0]
+    fs = _set(first, second, b"no WIM" * 100)
+    assert "number 3" in fs.problems[0] and not any("split" in m.info for m in fs.entries())
+
+
+def test_a_damaged_part_costs_its_own_files_only(made):
+    broken = bytearray(made["split2.swm"])
+    struct.pack_into("<Q", broken, 56, 1 << 40)     # where its table is
+    fs = _set(made["split.swm"], bytes(broken))
+    assert sum("split" in m.info for m in fs.entries()) == 4 and "the table of data of part 2 cannot be read" in fs.problems[0]
+
+
+def test_data_past_its_parts_end_is_not_the_next_parts(made):
+    fs = _set(made["split.swm"], made["split2.swm"])
+    member = next(m for m in _files(fs) if m.info.get("_blob") and m.info["_blob"].held == 1 and m.size > 1000)
+    data = bytearray(made["split.swm"])
+    at = data.index(member.info["_sha1"], member.info["_blob"].offset + member.info["packed"]) - 30
+    struct.pack_into("<Q", data, at + 8, len(data) - 100)
+    fs = _set(bytes(data), made["split2.swm"])
+    member = fs.lookup(member.path)
+    assert "ends before the end" in member.info["cut"]
+    with pytest.raises(ArchiveError, match=f"the file ends at byte {len(data)}"):
+        fs.open(member)
+
+
+def test_a_wim_cut_in_pieces_anywhere_is_one_file(made):
+    data = made["split.swm"]
+    fs = _set(data[:700_000], data[700_000:])
+    assert not fs.problems and fs.summary().endswith("part 1 of a set of 2")
+    assert fs.open(fs.lookup("/small.txt")).read() == b"changed since the first image"
+
+
+def test_the_parts_beside_the_first_are_found(made, tmp_path, monkeypatch, capsysbinary):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    first, second = tmp_path / "install.swm", tmp_path / "install2.swm"
+    first.write_bytes(made["split.swm"])
+    second.write_bytes(made["split2.swm"])
+    assert discover(str(first)) == [str(first), str(second)] and discover(str(second)) is None
+    cli.main(["check-archive", str(first)])
+    assert b"a set of 2 parts" in capsysbinary.readouterr().out
+    # one that is gone does not end the set, and another set's file with the right name is not taken
+    first.write_bytes(_of(made["split.swm"], 1, 4))
+    (tmp_path / "install3.swm").write_bytes(_of(made["split2.swm"], 3, 4))
+    (tmp_path / "install4.swm").write_bytes(_of(made["split2.swm"], 4, 4, b"another set's id"))
+    second.unlink()
+    assert discover(str(first)) == [str(first), str(tmp_path / "install3.swm")]

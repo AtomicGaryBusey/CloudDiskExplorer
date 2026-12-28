@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** a split Windows image (`X.swm`, `X2.swm`, ...) is read as one from its first part. Files whose data is in a later
+  part were listed and not read.
 - **Added:** `stat` and the GUI's properties show the owner, the group and the access list of a file in a Windows image (WIM),
   and what of it is audited.
 - **Added:** a file in an ISO image's Rock Ridge tree has the POSIX mode and the owner and group ids that its image records,

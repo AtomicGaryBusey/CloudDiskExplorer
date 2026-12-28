@@ -7,6 +7,7 @@ it (a local file, or a URL with the same query, as a differencing disk's parent 
     X.z01, X.z02, ..., X.zip                a split zip (Info-ZIP zip -s); X.zip or X.z01 may be named
     X.part1.rar, X.part2.rar, ...           RAR volumes (any digit width)
     X.rar, X.r00, X.r01, ...                RAR volumes, old naming
+    X.swm, X2.swm, X3.swm, ...              a split Windows image (DISM /Split-Image)
     A.cab, then the name each cabinet records as the next one (cabinet sets: the names are in the headers)
 
 The parts are joined end to end (`ConcatDisk`), with the place where each starts kept (`boundaries`): a byte
@@ -185,11 +186,36 @@ def cabinet_set(source: str, cache_dir: Path | None = None) -> list[str] | None:
     return found if len(found) > 1 else None
 
 
+def wim_set(source: str, cache_dir: Path | None = None) -> list[str] | None:
+    """A split Windows image from its first part, X.swm: the parts beside it, X2.swm and on, that have the set's GUID and
+    the number that their name says. One that is missing does not end the set: each part says how many there are."""
+    head = _head(source, 48, cache_dir)
+    if len(head) < 48 or not head.startswith(b"MSWIM\0\0\0"):
+        return None
+    number, count = struct.unpack_from("<HH", head, 40)
+    if number != 1 or not 2 <= count <= MAX_PARTS:
+        return None
+    stem, dot, ending = _split_name(source)[1].rpartition(".")
+    remote, found = source.startswith(("http://", "https://")), [source]
+    for n in range(2, count + 1):
+        path = sibling(source, f"{stem}{n}{dot}{ending}")
+        if not _exists(path, cache_dir):
+            if remote:                  # a request for each: the count is what the file says
+                break
+            continue
+        one = _head(path, 48, cache_dir)
+        if one[:8] == head[:8] and one[24:40] == head[24:40] and one[40:44] == struct.pack("<HH", n, count):
+            found.append(path)
+    return found if len(found) > 1 else None
+
+
 def discover(source: str, cache_dir: Path | None = None) -> list[str] | None:
     """The parts of the set `source` begins (two or more), or None when it is a single file. `cache_dir` is where
     requests to remote parts are logged, as for the source itself."""
     if source.lower().split("?", 1)[0].endswith(".cab"):
         return cabinet_set(source, cache_dir)
+    if _split_name(source)[1].lower().endswith(".swm"):
+        return wim_set(source, cache_dir)
     names = candidates(source)
     if names is None:
         return None

@@ -162,7 +162,7 @@ What stands out:
 - early reads of the first 1 MiB and of the last bytes, then small ranges spread over the file. Most requests are
   multiples of 64 KiB and at most 4 MiB, up to 16 at a time;
 - `x-ms-version: 2021-08-06`, sent even to servers that are not Azure;
-- for a name that ends in `.zip`, requests for the split parts beside it (`.z01`, `.z02`).
+- for a name that ends in `.zip`, requests for the split parts beside it (`.z01`, `.z02`), and for `X.swm`, for `X2.swm`, `X3.swm` and on.
 
 You see these only where TLS is inspected, or in the storage service's own logs. Without inspection you see host names:
 

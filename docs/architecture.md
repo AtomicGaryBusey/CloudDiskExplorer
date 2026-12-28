@@ -170,7 +170,7 @@ tunnel), and a `LocalDisk` for paths. All expose the same small interface: `read
 - `inner:SOURCE#[VOLUME:]PATH`: a file inside another source (a VHD in a zip, an ISO on an NTFS volume),
   found through that volume's index and read as a disk (`inner.py`, `_open_inner`); what it holds is then
   unwrapped like any other image.
-- `parts:A+B[+...]`, or a split set found from its first part (`X.001`, `X.z01`, `X.part1.rar`, cabinet
+- `parts:A+B[+...]`, or a split set found from its first part (`X.001`, `X.z01`, `X.part1.rar`, `X.swm`, cabinet
   sets): the parts joined end to end as one disk (`parts.py`, `_open_parts`).
 
 - `spaces:A+B[#Space[,copy=N]]`: a Storage Spaces virtual disk assembled from member disks (`spaces.py`);
