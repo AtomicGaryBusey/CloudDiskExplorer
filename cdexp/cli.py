@@ -997,7 +997,7 @@ def _inner_set(session, row, first):
                                          f"{session.volume.label}:{one['path']}", ""))
             cut = files.cut_short(one)
             lacking = lacking or (f"cut short, not the whole file: {cut}" if cut else None)
-        disk = ConcatDisk(disks, [_printable(part) for part in found])
+        disk = ConcatDisk(disks, [_printable(part) for part in found], inside=True)
         joined = disk.describe
         disk.describe = lambda: f"{joined()}, {first.describe()}"
         log(f"split set: {len(disks)} parts")
@@ -1007,7 +1007,7 @@ def _inner_set(session, row, first):
             log(f"warning: {_printable(path)}: {_printable(lacking)}")
         disk.cdexp_incomplete = lacking
     else:
-        after = next_name(path, found)
+        after = next_name(path, found, look)
         disk.cdexp_next_part = _printable(after) if after else None
     return disk
 

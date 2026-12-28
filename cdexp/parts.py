@@ -48,10 +48,10 @@ def sibling(source: str, name: str) -> str:
     return os.path.join(os.path.dirname(source), name)
 
 
-def candidates(source: str) -> list[str] | None:
+def candidates(source: str, look: "Beside | None" = None) -> list[str] | None:
     """The names a set starting at `source` would have, in order, as a generator of names to try; None when the
     name is not the first part of a set."""
-    _, name = _split_name(source)
+    name = (look or Beside()).name(source)
     m = re.fullmatch(r"(.+)\.(0*1)", name)
     if m and len(m[2]) >= 3:
         width = len(m[2])
@@ -145,6 +145,9 @@ class Beside:
     def remote(self, source: str) -> bool:
         return source.startswith(("http://", "https://"))
 
+    def name(self, source: str) -> str:
+        return _split_name(source)[1]
+
     def sibling(self, source: str, name: str) -> str:
         return sibling(source, name)
 
@@ -218,7 +221,7 @@ def wim_set(source: str, look: Beside) -> list[str] | None:
     number, count = struct.unpack_from("<HH", head, 40)
     if number != 1 or not 2 <= count <= MAX_PARTS:
         return None
-    stem, dot, ending = _split_name(source)[1].rpartition(".")
+    stem, dot, ending = look.name(source).rpartition(".")
     found = [source]
     for n in range(2, count + 1):
         path = look.sibling(source, f"{stem}{n}{dot}{ending}")
@@ -238,12 +241,11 @@ def discover(source: str, cache_dir: Path | None = None, look: Beside | None = N
     look = look or Beside(cache_dir)
     if source.lower().split("?", 1)[0].endswith(".cab"):
         return cabinet_set(source, look)
-    if _split_name(source)[1].lower().endswith(".swm"):
+    if look.name(source).lower().endswith(".swm"):
         return wim_set(source, look)
-    names = candidates(source)
+    names = candidates(source, look)
     if names is None:
         return None
-    _, name = _split_name(source)
     if names[-1].lower().endswith(".zip"):   # split zip: X.z01 ... then X.zip; nothing to do without X.z01
         found = []
         for candidate in names[:-1]:
@@ -268,7 +270,7 @@ def missing(source: str, found: list[str] | None, look: Beside | None = None) ->
     """What a local set lacks: it is read to its first missing part, and when a later one is there the rest of the disk
     is somewhere, so a short disk must not pass for the whole. Not asked of a remote set (a request for each name)."""
     look = look or Beside()
-    if look.remote(source) or (names := candidates(source)) is None:
+    if look.remote(source) or (names := candidates(source, look)) is None:
         return None
     if names[-1].lower().endswith(".zip"):      # its last part has a name of its own: not read at all without the rest
         return None
@@ -284,9 +286,9 @@ def missing(source: str, found: list[str] | None, look: Beside | None = None) ->
             f"{'s' if count > 1 else ''} before it {'are' if count > 1 else 'is'} read")
 
 
-def next_name(source: str, found: list[str] | None) -> str | None:
+def next_name(source: str, found: list[str] | None, look: Beside | None = None) -> str | None:
     """The name of the part after the last one that is here, for a numbered set (X.001, ...)."""
-    names = candidates(source)
+    names = candidates(source, look)
     count = len(found) if found else 1
     return names[count] if names and re.search(r"\.0+1$", names[0]) and count < len(names) else None
 
@@ -336,7 +338,9 @@ def _local_identity(name: str, disk) -> str:
 class ConcatDisk(io.RawIOBase):
     """Several disks read as one, end to end."""
 
-    def __init__(self, disks: list, names: list[str], cache_root: Path | None = None):
+    def __init__(self, disks: list, names: list[str], cache_root: Path | None = None, inside: bool = False):
+        """`inside`: the names are of files in another source. They are never looked up on this computer, where one can
+        be the path of another host's share."""
         self.disks = disks
         self.names = names
         self.boundaries: list[tuple[int, int]] = []
@@ -350,9 +354,10 @@ class ConcatDisk(io.RawIOBase):
         self.allocated = None
         self.cache_path = None
         roots = [getattr(d, "cache_path", None) for d in disks]
-        identity = "|".join(str(r) if r is not None else _local_identity(n, d) for r, n, d in zip(roots, names, disks))
         base = cache_root or (roots[0].parent if roots[0] is not None else None)
         if base is not None:
+            identity = "|".join(str(r) if r is not None else f"{n}:{d.size}" if inside else _local_identity(n, d)
+                                for r, n, d in zip(roots, names, disks))
             self.cache_path = Path(base) / f"parts-{hashlib.sha256(identity.encode()).hexdigest()[:24]}"
             self.cache_path.mkdir(parents=True, exist_ok=True)
 

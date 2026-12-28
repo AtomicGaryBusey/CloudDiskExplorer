@@ -848,6 +848,25 @@ def test_a_set_inside_another_source_that_lacks_a_part_says_so(tmp_path, monkeyp
     assert "INCOMPLETE: part set.7z.003" in capsys.readouterr().err
 
 
+def test_a_name_inside_another_source_is_never_looked_up_on_this_computer(monkeypatch, tmp_path):
+    """The commit security review: on Windows a member named as a share's path had this computer ask that host."""
+    from cdexp import parts
+    from cdexp.inner import Folder
+
+    monkeypatch.setattr(parts.os, "stat", lambda path, *a, **k: pytest.fail(f"asked for {path}"))
+    monkeypatch.setattr(parts.os.path, "isfile", lambda path: pytest.fail(f"asked for {path}"))
+    names = [rf"/\\host\share\x.00{n}" for n in (1, 2)]
+    held = [SimpleNamespace(size=5, cache_path=None) for _ in names]
+    parts.ConcatDisk(held, names, inside=True)
+    joined = parts.ConcatDisk(held, names, cache_root=tmp_path, inside=True)
+    assert joined.cache_path.parent == tmp_path
+    rows = [{"kind": "file", "name": n[1:], "id": i} for i, n in enumerate(names)]
+    look = Folder(SimpleNamespace(index=SimpleNamespace(children=lambda *a, **k: rows), case_insensitive=False))
+    assert parts.discover(names[0], look=look) == names and look.name(names[0]) == names[0][1:]
+    # a cabinet names the next one, which is a file name whatever it looks like
+    assert look.sibling("/a/b.cab", "c.cab") == "/a/c.cab"
+
+
 def test_what_is_beside_a_part_is_listed_once_and_without_deleted_files():
     """What a deleted part's place holds can be another file's; and a set can claim thousands of parts."""
     from cdexp.inner import Folder

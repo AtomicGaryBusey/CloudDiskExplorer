@@ -114,6 +114,9 @@ class Folder:
     def remote(self, source: str) -> bool:
         return False
 
+    def name(self, source: str) -> str:
+        return source.rpartition("/")[2]        # by "/" only: a "\\" is part of a name here, on Windows too
+
     def sibling(self, source: str, name: str) -> str:
         return f"{source.rpartition('/')[0]}/{name}"
 
