@@ -132,7 +132,7 @@ PowerShell and `cmd.exe` read the same way. On Windows:
 | [`cp`](#cp) | Extract files with MD5, SHA-1, SHA-256 and SHA-384 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
 | [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images, and DMGs: check every chunk or page and the stored hashes, or a sample of the chunk checksums | no |
-| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation | yes |
+| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation. Also FAT, exFAT, UDF, XFS version 5 and Btrfs | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
 | [`logfile`](#logfile) | NTFS: list the `$LogFile`: each logged operation, the MFT record it acts on, and the names and times it writes | yes |
@@ -507,7 +507,8 @@ place it holds.
 The contents of files are checked too, each sector as it is read, against the volume's checksum tree. Where a sector fails and
 there is another copy whose checksum is right, that copy is read. Where there is none, Linux gives an I/O error. `cat`, `hash` and
 an export give the bytes that are there and say how many sectors fail and where: they are damaged, or somebody changed them outside
-the file system. This is known only of what was read, so `stat` does not say it. A file written without checksums (`chattr +C`, as
+the file system. This is known only of what was read, so `stat` does not say it;
+[`check-volume --integrity`](#on-btrfs) reads it all. A file written without checksums (`chattr +C`, as
 is usual for databases, VM disks and systemd's journals) cannot be checked: `stat`, the GUI's details and the notes of an export say
 that Btrfs keeps no checksums of it.
 
@@ -6478,6 +6479,30 @@ A volume cut off while it was mounted has changes in its log that are not in pla
 `LABEL@replayed` is refused: its blocks are changed in memory, and Linux would write their checksums anew.
 
 Every XFS version 5 test volume that Linux wrote checks clean, those it was cut off from too.
+
+#### On Btrfs
+
+On Btrfs, `check-volume` checks what Linux's `btrfs scrub` does (`cdexp/btrfscheck.py`, which reads the volume's bytes itself): every copy of
+every block of the volume's trees, and with `--integrity` every copy of all data that has a checksum. The other commands check a block or
+sector as they read it, and use another copy where one is sound. So damage in a second copy, and in what no file is read through, is
+seen here alone. Nothing is repaired, and no other option applies.
+
+| Check | Reported when |
+|---|---|
+| `superblock` | A copy of the superblock (at 64 KiB, 64 MiB and 256 GiB) fails its checksum, is not one, says that it belongs somewhere else, or differs from the first. Not said of what names the log tree, for which Linux writes the first copy alone |
+| `tree-block` | A copy of a tree block fails its checksum, or has another address, volume ID or generation than it should. The finding says whether another copy is sound |
+| `pointer` | A block has a right checksum and holds what cannot be: another level, too many items, keys out of order, or a place where the volume has no chunk |
+| `data` (with `--integrity`) | A copy of a sector of data fails its checksum, cannot be read, or was never read by whoever made the image. The finding names the file and the byte in it: one file, where snapshots or reflinks share the data |
+| `unread`, `not checked`, `limit` | What could not be read or followed, and so was not checked |
+
+`--integrity` reads all data that has a checksum, so on a disk in the cloud it downloads it; without it the coverage says how many bytes that is.
+The coverage also counts the files written without checksums (`nodatacow`), whose data cannot be checked, and says whether there
+is a log tree, which a volume has that was not unmounted cleanly. Not checked: parity and the mirrors of the RAID0, RAID10, RAID5 and RAID6 profiles, and
+subvolumes that are partly deleted. A right checksum does not show that nothing was edited: it is no signature, and a tool that knows Btrfs writes a
+new one.
+
+Two volumes of Linux 6.8, damaged on purpose, gave what `btrfs scrub` gives: the same sectors of the same file, one block repaired from its
+second copy, and one with no sound copy. The volumes in cdexp's tests that Linux wrote check clean.
 
 #### On ReFS
 

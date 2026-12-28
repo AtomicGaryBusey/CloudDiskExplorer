@@ -213,14 +213,16 @@ def _check_fat_volume(session, opts, log) -> Result:
     backup, VolumeFlags, PercentInUse, every live entry set (SetChecksum, NameHash), each file's clusters against the
     FAT and the allocation bitmap, cross-links and lost clusters; on UDF (udfcheck.py): the anchors, the main and
     reserve volume descriptor sequences, every descriptor's CRC, and the logical volume integrity descriptor; on XFS (xfscheck.py): the checksum
-    of every block of the volume's own structures."""
-    from .. import exfatcheck, fatcheck, udfcheck, xfscheck
+    of every block of the volume's own structures; on Btrfs (btrfscheck.py): every copy of the superblock and of each tree block, and
+    with `integrity` of each sector of data."""
+    from .. import btrfscheck, exfatcheck, fatcheck, udfcheck, xfscheck
     from ..udf import UdfError
 
-    kind = {"fat": "FAT", "exfat": "exFAT", "xfs": "XFS"}.get(session.volume.fs_type, "UDF")
-    if any(getattr(opts, k, None) for k in ("extract_bad", "extract_slack", "extract_unowned", "ram_slack",
-                                             "integrity")):
-        raise SystemExit(f"check-volume on {kind} takes none of the NTFS and ReFS options")
+    kind = {"fat": "FAT", "exfat": "exFAT", "xfs": "XFS", "btrfs": "Btrfs"}.get(session.volume.fs_type, "UDF")
+    if any(getattr(opts, k, None) for k in ("extract_bad", "extract_slack", "extract_unowned", "ram_slack")) or \
+            kind != "Btrfs" and getattr(opts, "integrity", None):
+        raise SystemExit(f"check-volume on {kind} takes none of the NTFS and ReFS options" + (
+            " but --integrity" if kind == "Btrfs" else ""))
     try:
         if kind == "FAT":
             findings, coverage = fatcheck.check(session.volume.fh, log)
@@ -233,9 +235,12 @@ def _check_fat_volume(session, opts, log) -> Result:
                 return row["path"] if row else None
 
             findings, coverage = xfscheck.check(session.volume, name, log)
+        elif kind == "Btrfs":
+            findings, coverage = btrfscheck.check(session.volume, session.disk, log, bool(getattr(opts, "integrity", None)))
         else:
             findings, coverage = udfcheck.check(session.volume.fh, session.volume.size, log)
-    except (fatcheck.FatCheckError, exfatcheck.ExfatCheckError, UdfError, xfscheck.XfsCheckError) as exc:
+    except (fatcheck.FatCheckError, exfatcheck.ExfatCheckError, UdfError, xfscheck.XfsCheckError,
+            btrfscheck.BtrfsCheckError) as exc:
         raise SystemExit(f"check-volume: {exc}")
     for f in findings:
         f.setdefault("ref", None)
@@ -263,7 +268,7 @@ def run_check_volume(session, opts, log) -> Result:
 
     if session.volume.fs_type == "refs":
         return _check_refs_volume(session, opts, log)
-    if session.volume.fs_type in ("fat", "exfat", "udf", "xfs"):
+    if session.volume.fs_type in ("fat", "exfat", "udf", "xfs", "btrfs"):
         return _check_fat_volume(session, opts, log)
     _require_ntfs(session, "check-volume")
     volume = session.volume

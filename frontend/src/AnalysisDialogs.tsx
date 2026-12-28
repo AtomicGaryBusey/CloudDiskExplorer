@@ -130,7 +130,7 @@ const CLOCK_KINDS: AnalysisKind[] = ["journal", "evtx", "lnk", "jumplists", "she
 
 // Analyses limited to some file systems (the server checks too: cdexp/gui/analysis.py KINDS).
 const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
-  "check-volume": ["ntfs", "refs", "fat", "exfat", "udf", "xfs"],
+  "check-volume": ["ntfs", "refs", "fat", "exfat", "udf", "xfs", "btrfs"],
   "check-archive": ["archive"],
   "check-times": ["ntfs", "apfs", "fat", "exfat"],
   journal: ["ntfs", "refs"],
@@ -155,7 +155,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
 const NO_INDEX: AnalysisKind[] = ["nonzero-map", "mft-search"];
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
-  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums; FAT copies, cluster chains and lost chains; exFAT boot checksums, entry sets, chains against the bitmap; UDF anchors, descriptor copies and integrity descriptor; XFS version 5 checksums of its own structures" },
+  { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums; FAT copies, cluster chains and lost chains; exFAT boot checksums, entry sets, chains against the bitmap; UDF anchors, descriptor copies and integrity descriptor; XFS version 5 checksums of its own structures; Btrfs every copy of its tree blocks, and of its data" },
   { kind: "check-archive", label: "Check archive…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-archive: read every member and check it against its stored CRC-32 (zip, 7z, RAR), its blocks' checksums (cab) or the gzip/bzip2/xz stream's own checks; zip local headers against the central directory" },
   { kind: "check-times", label: "Check timestamps…", icon: <Clock16Regular />, hint: "cdexp check-times: NTFS $SI times against $I30, $UsnJrnl and $LogFile; APFS times against when each file was added to its folder" },
   { kind: "journal", label: "Change journal…", icon: <History16Regular />, hint: "cdexp journal: the $UsnJrnl with reasons and paths" },
@@ -982,7 +982,22 @@ export function AnalysisDialog({
                 </span>
               )}
 
-              {kind === "check-volume" && !["refs", "fat", "exfat", "udf", "xfs"].includes(request.fsType ?? "") && (
+              {kind === "check-volume" && request.fsType === "btrfs" && (
+                <>
+                  <span>
+                    Checks the superblock&apos;s copies, and every copy of every block of the volume&apos;s trees (folders,
+                    names, times, places of files, checksums), as Linux&apos;s <span className="mono">btrfs scrub</span>{" "}
+                    does. Nothing is repaired.
+                  </span>
+                  <Checkbox
+                    checked={integrity}
+                    onChange={(_, d) => setIntegrity(!!d.checked)}
+                    label="Also check every copy of all data that has a checksum: reads file data (--integrity)"
+                  />
+                </>
+              )}
+
+              {kind === "check-volume" && !["refs", "fat", "exfat", "udf", "xfs", "btrfs"].includes(request.fsType ?? "") && (
                 <>
                   <span>
                     Compares <span className="mono">$MFTMirr</span> with <span className="mono">$MFT</span>, the boot sector

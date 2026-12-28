@@ -142,6 +142,8 @@ class Sweep:
             shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "xfs-log-clean.img.xz") as src, open(img / "xfs-log.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
+        with lzma.open(FIXTURES / "btrfs-check.img.xz") as src, open(img / "btrfs-check.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "kernel-xfs-cut.img.xz") as src, open(img / "xfs-cut.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
         for name in ("ext4-cut", "ext4-cut-fast"):
@@ -225,7 +227,7 @@ class Sweep:
                 "fat-damaged": str(img / "fat-damaged.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "xfs-cut": str(img / "xfs-cut.img"), "replay-made": str(img / "ext4-cut.img"), "replay-none": str(img / "ext4-cut-fast.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "mac-dmg": str(FIXTURES / "dmg-hfs-zlib.dmg"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
+                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "xfs-cut": str(img / "xfs-cut.img"), "btrfs-check": str(img / "btrfs-check.img"), "replay-made": str(img / "ext4-cut.img"), "replay-none": str(img / "ext4-cut-fast.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "mac-dmg": str(FIXTURES / "dmg-hfs-zlib.dmg"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -282,7 +284,7 @@ class Sweep:
         for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"), ("linux-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
-                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("xfs-cut", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
+                             ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("xfs-cut", "0"), ("btrfs-check", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
                              *([("mac-real", MAC_MERGED)] if os.environ.get("CDEXP_SWEEP_MAC") else [])):
             self.api("POST", f"/api/disks/{disk}/volumes/{volume}/index", {})
         jobs = self.wait_jobs("index")
@@ -1436,6 +1438,22 @@ class Sweep:
         self.shot(page, "xfs-check-volume-results")
         self.record("fat-check", "an XFS volume Linux wrote checks clean",
                     page.get_by_text(re.compile(r"\b0 row\(s\)")).count() >= max(clean, 1))
+        self.open_volume(page, "btrfs-check")
+        page.get_by_role("button", name="Analyze").click()
+        page.wait_for_timeout(300)
+        page.get_by_role("menuitem", name="Check volume…").first.click()
+        page.wait_for_timeout(700)
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("checkbox", name=re.compile("every copy of all data")).check()
+        self.shot(page, "btrfs-check-volume-dialog")
+        self.record("fat-check", "Check volume on Btrfs says what it checks, with its data where asked for",
+                    dialog.get_by_text(re.compile("every copy of every block of the volume.s trees")).count() > 0
+                    and dialog.get_by_text(re.compile(r"\$MFTMirr")).count() == 0)
+        dialog.get_by_role("button", name="Run").first.click()
+        page.wait_for_timeout(5000)
+        self.shot(page, "btrfs-check-volume-results")
+        self.record("fat-check", "a Btrfs volume Linux wrote checks clean, its data too",
+                    page.get_by_text(re.compile(r"124 sector\(s\) of 4096 bytes checked")).count() > 0)
 
     def step_aff4_check(self, page):
         """Check image on an AFF4 container pyaff4 wrote: the disk's menu offers it, the dialog says what it reads,

@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `check-volume` on Btrfs, as Linux's `btrfs scrub` does it: every copy of the superblock and of each tree block, and with
+  `--integrity` every copy of all data that has a checksum, with the file a sector that fails is in. Damage in a second copy, and in what no file is
+  read through, was not seen before. In the GUI and its API too (feature `check-volume-btrfs`).
 - **Added:** `stat`, the details in the GUI and its API (`entry_note`), and the notes of an export say when Btrfs keeps no checksums of a file
   (`nodatacow`, usual for journals and virtual machines' disks). A change in such a file does not show, and nothing said so.
 - **Fixed:** `carve` of a whole local raw image from the GUI or its API gives PhotoRec the image itself, as the command line does. It was copied
