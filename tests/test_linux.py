@@ -331,6 +331,39 @@ def test_sudo_rules_with_aliases_groups_and_includes(tmp_path, monkeypatch):
     assert users["dave"]["sudo"][0]["file"] == "/etc/sudoers.d/90-dave"
 
 
+def test_sudo_rules_that_name_no_account_are_listed(tmp_path, monkeypatch):
+    """The MCP server's round r1232: they were in the count alone."""
+    sudoers = (b"User_Alias GONE = zed, yan\nroot ALL=(ALL) ALL\n%admin ALL=(ALL) ALL\nGONE ALL=(ALL) NOPASSWD: /bin/sh\n"
+               b"%sudo ALL=(ALL) ALL\nmallory, trent ALL=/bin/ls\n")
+    ix = _etc(tmp_path, monkeypatch, {"/etc/sudoers": sudoers})
+    volume = types.SimpleNamespace(fs_type="ext")
+    finding = linuxusers.find_accounts(volume, None, ix)[0]
+    assert finding["sudo_rules"] == 5
+    assert [(r["line"], r["who"], r["rule"], r["nopasswd"]) for r in finding["sudo_unmatched"]] == [
+        (3, ["%admin"], "ALL=(ALL) ALL", False), (4, ["GONE"], "ALL=(ALL) NOPASSWD: /bin/sh", True),
+        (6, ["mallory", "trent"], "ALL=/bin/ls", False)]
+    assert any(n.startswith("sudo_unmatched: ") for n in finding["notes"])
+    lines = cli.accounts_lines(finding)
+    assert "  names no account listed: GONE ALL=(ALL) NOPASSWD: /bin/sh  (/etc/sudoers:4, NOPASSWD)" in lines
+    with monkeypatch.context() as m:                    # not matched to every account: not known
+        m.setattr(linuxusers, "MAX_WORK", 1)
+        assert linuxusers.find_accounts(volume, None, ix)[0]["sudo_unmatched"] is None
+    (tmp_path / "many").mkdir()
+    many = _etc(tmp_path / "many", monkeypatch, {"/etc/sudoers": b"ALL ALL=/bin/ls\n" * 60 + b"%admin ALL=ALL\n"})
+    assert len(linuxusers.find_accounts(volume, None, many)[0]["sudo_unmatched"]) == 1
+    with monkeypatch.context() as m:                    # the pairs of accounts and rules alone past the cap
+        m.setattr(linuxusers, "MAX_WORK", 100)
+        finding = linuxusers.find_accounts(volume, None, many)[0]
+        assert finding["sudo_unmatched"] is None and not any("memberships" in n for n in finding["notes"])
+    with monkeypatch.context() as m:
+        m.setattr(linuxusers, "MAX_ACCOUNTS", 2)
+        assert linuxusers.find_accounts(volume, None, ix)[0]["sudo_unmatched"] is None
+    for missing in ("/etc/group", "/etc/passwd"):
+        ix.db.execute("UPDATE entries SET deleted = 1 WHERE path = ?", (missing,))
+        assert linuxusers.find_accounts(volume, None, ix)[0]["sudo_unmatched"] is None, missing
+        ix.db.execute("UPDATE entries SET deleted = 0 WHERE path = ?", (missing,))
+
+
 def test_hostile_etc_files_do_not_raise(tmp_path, monkeypatch):
     rng = random.Random(5)
     junk = bytes(rng.getrandbits(8) for _ in range(5000))

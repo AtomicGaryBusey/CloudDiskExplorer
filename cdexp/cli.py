@@ -4080,6 +4080,10 @@ def linux_accounts_lines(finding: dict) -> list[str]:
         return lines + [f"error:           {_printable(finding['error'])}"]
     lines.append(f"sudoers:         {_printable(', '.join(finding['sudoers'])) or '-'} ({finding['sudo_rules']} "
                  f"rule(s))")
+    for rule in finding.get("sudo_unmatched") or []:
+        lines.append(f"  names no account listed: {_printable(', '.join(rule['who']))} {_printable(rule['rule'])}  "
+                     f"({_printable(rule['file'])}:{rule['line']}" + (", NOPASSWD" if rule["nopasswd"] else "")
+                     + (", membership incomplete: an alias was cut at a cap" if rule["membership_incomplete"] else "") + ")")
     for said in finding.get("sudoers_times") or []:
         lines.append(f"  {_printable(said['path'])}: modified {said['modified'] or '-'}, changed "
                      f"{said['changed'] or '-'}")

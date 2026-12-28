@@ -558,7 +558,7 @@ def find_accounts(volume, disk, index) -> list[dict]:
             notes.append(f"/etc/group: more than {MAX_WORK} memberships; the rest not matched to accounts")
             break
     by_token = sudo_index(rules, aliases, notes)
-    links = 0
+    links, matched = 0, set()
     # whether an account's software is installed: the packages dpkg's status lists as installed whose name begins
     # with the account's (mysql: mysql-server; postgres: postgresql), and whether its home folder is on the volume
     # (the MCP server's round r1221: "no analysis says whether a service in /etc/passwd, webmin, is actually
@@ -600,7 +600,10 @@ def find_accounts(volume, disk, index) -> list[dict]:
         links += len(applying)
         if links > MAX_WORK:   # a rule for ALL over very many accounts: the output itself would be that large
             applying = []
+            matched = None
             user["notes"].append(f"sudo rules not matched: more than {MAX_WORK} account and rule pairs in all")
+        if matched is not None:
+            matched.update((r["file"], r["line"]) for r in applying)
         user["sudo"] = [{"file": r["file"], "line": r["line"], "rule": r["rule"], "nopasswd": r["nopasswd"],
                          "membership_incomplete": r.get("membership_incomplete", False),
                          "excluded": r.get("_excluded")} for r in applying]
@@ -620,9 +623,19 @@ def find_accounts(volume, disk, index) -> list[dict]:
             notes.append(f"shadow names {name}, which passwd does not")
     if passwd_row is not None and passwd is None:
         notes.append("/etc/passwd not read")
+    # the rules under no account above (the MCP server's round r1232: they were in the count alone, and the file had to be
+    # read to see them). Not known where the accounts or the groups were not all read: a rule could be one of theirs
+    whole = matched is not None and passwd is not None and group_text is not None and members <= MAX_WORK \
+        and max(len(users), len(groups)) < MAX_ACCOUNTS
+    unmatched = [{"file": r["file"], "line": r["line"], "who": r["who"], "rule": r["rule"], "nopasswd": r["nopasswd"],
+                  "membership_incomplete": r.get("membership_incomplete", False)}
+                 for r in rules if (r["file"], r["line"]) not in matched] if whole else None
+    if unmatched:
+        notes.append("sudo_unmatched: rules that name none of the accounts listed: a group with no members, an account that was "
+                     "removed, or one kept elsewhere, as in a directory service (LDAP), which such a rule would still serve")
     finding = {"system": "linux", "artifact": passwd_row["path"] if passwd_row else None, "location": None,
              "shadow": shadow_row["path"] if shadow_row else None, "sudoers": sudoers, "users": users,
-             "groups": groups, "sudo_rules": len(rules), "backup": backup,
+             "groups": groups, "sudo_rules": len(rules), "sudo_unmatched": unmatched, "backup": backup,
              # each sudoers file's own times beside its rules (the MCP server's round r1220: whether /etc/sudoers was
              # changed was checked apart, by find): a rule added leaves the file's modified time at that write
              "sudoers_times": [{"path": path, "modified": _when(_row(index, path)),

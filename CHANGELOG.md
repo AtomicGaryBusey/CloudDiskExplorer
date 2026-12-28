@@ -7,6 +7,7 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `accounts` lists the sudo rules that name none of a Linux volume's accounts (`sudo_unmatched`); they were only counted.
 - **Added:** `journal --lifecycles` has a column `overwritten_before_delete`: a file written over in place and deleted by its next record, as
   SDelete leaves one where it does not rename it. The note on `wipe_renames` says what time the records cover.
 - **Added:** `stat`, Properties and `cat --ea` give the extended attributes of files on Btrfs.
