@@ -10,6 +10,7 @@ escape for bytes that are not UTF-8 (`\\xNN`, in index.py).
 
 from __future__ import annotations
 
+import os
 import re
 import stat
 
@@ -103,3 +104,14 @@ def patch_wchar() -> None:
     Wchar._read_array = classmethod(_read_array)
     Wchar._read_0 = classmethod(_read_0)
     _wchar_patched = True
+
+
+def file_name(source: str) -> str:
+    """The last part of what a source is called, for a message: a local path is split as this computer splits paths (a Windows
+    one at "\\" too); a URL, without its query, and a file inside another source at "/" only, as a name in evidence can hold "\\"."""
+    if source.startswith("inner:"):         # inner:SOURCE#PATH; SOURCE can be a URL with a signature in its query
+        outer, _, path = source.partition("#")
+        return path.rsplit("/", 1)[-1] if "/" in path else outer.split("?", 1)[0].rsplit("/", 1)[-1]
+    if "://" in source:
+        return source.split("?", 1)[0].rsplit("/", 1)[-1]
+    return os.path.basename(source)

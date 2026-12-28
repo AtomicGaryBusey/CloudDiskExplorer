@@ -40,6 +40,7 @@ from datetime import datetime
 
 from . import bounded, neverread
 from .blob import RemoteError
+from .names import file_name
 from . import seeking
 from .unread import answered
 
@@ -677,7 +678,7 @@ class EwfDisk(io.RawIOBase):
 
 
 def _short(name: str) -> str:
-    return name.split("?", 1)[0].rsplit("/", 1)[-1]
+    return file_name(name)
 
 
 class UnreadRanges:

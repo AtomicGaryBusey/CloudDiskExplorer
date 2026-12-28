@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 
 from . import bulkhash
 from . import seeking
+from .names import file_name
 from .unread import answered
 
 SEGMENT = b"ADSEGMENTEDFILE\x00"
@@ -104,7 +105,7 @@ def segment_names(first: str, count: int) -> list[str]:
     """X.ad1 -> X.ad1 .. X.adN, the extension's case kept."""
     stem, dot, ext = first.rpartition(".")
     if not dot or ext.lower() != "ad1":
-        raise Ad1Error(f"the first segment of a set of {count} is named X.ad1, not {first.rsplit('/', 1)[-1]!r}")
+        raise Ad1Error(f"the first segment of a set of {count} is named X.ad1, not {file_name(first)!r}")
     letters = ext[:2]
     return [f"{stem}.{letters}{n}" for n in range(1, count + 1)]
 

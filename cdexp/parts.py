@@ -27,6 +27,8 @@ from bisect import bisect_right
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from .names import file_name
+
 MAX_PARTS = 9999
 
 
@@ -343,6 +345,7 @@ class ConcatDisk(io.RawIOBase):
         be the path of another host's share."""
         self.disks = disks
         self.names = names
+        self.inside = inside
         self.boundaries: list[tuple[int, int]] = []
         start = 0
         for disk in disks:
@@ -366,7 +369,8 @@ class ConcatDisk(io.RawIOBase):
         return getattr(self.disks[0], "stats", None)
 
     def describe(self) -> str:
-        return f"split into {len(self.disks)} parts ({self.names[0].rsplit('/', 1)[-1].split('?')[0]} ...)"
+        first = self.names[0].rsplit("/", 1)[-1] if self.inside else file_name(self.names[0])
+        return f"split into {len(self.disks)} parts ({first} ...)"
 
     def readable(self):
         return True

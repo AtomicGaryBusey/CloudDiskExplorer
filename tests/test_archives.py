@@ -1657,3 +1657,26 @@ def test_check_archive_says_each_phase_and_progress_by_time(monkeypatch):
     assert said[0] == "listing the archive's members" and said[1].startswith("checking ")
     progress = [s for s in said if s.startswith("  ")]
     assert rows and len(progress) >= len([r for r in rows if not r["path"].startswith("(")]) - 1, said
+
+
+def test_a_sources_name_is_the_last_part_of_its_path_on_windows_too(monkeypatch):
+    """The Windows x64 session, 2026-12-28: "split into 2 parts (C:\\...\\split.swm ...)", the whole path of the examiner's folder."""
+    import ntpath
+    import os
+
+    from cdexp import ad1, ewf, parts
+    from cdexp.names import file_name
+
+    class Held:
+        size = 3
+    monkeypatch.setattr(os.path, "basename", ntpath.basename)
+    whole = r"C:\Users\someone\case\split.swm"
+    assert parts.ConcatDisk([Held()] * 2, [whole, whole]).describe() == "split into 2 parts (split.swm ...)"
+    assert parts.ConcatDisk([Held()] * 2, ["https://host/a/set.001?sig=a/b", "x"]).describe() == "split into 2 parts (set.001 ...)"
+    assert ewf._short(whole) == "split.swm" == file_name("C:/case/split.swm")
+    with pytest.raises(ad1.Ad1Error, match="is named X.ad1, not 'split.swm'"):
+        ad1.segment_names(whole, 2)
+    # what is inside evidence is not a path of this computer: "\\" can be part of a name there
+    assert parts.ConcatDisk([Held()] * 2, [r"/share/a\b.001", "x"], inside=True).describe() == r"split into 2 parts (a\b.001 ...)"
+    assert file_name(r"inner:C:\case\e.dd#1:/share/a\b?.001") == r"a\b?.001"
+    assert file_name("inner:https://host/e.zip?sig=ab/cd#1") == "e.zip"        # no part of a signature
