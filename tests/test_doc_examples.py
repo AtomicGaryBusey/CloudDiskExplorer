@@ -72,6 +72,7 @@ ADAPT = [
     # web01 is an NTFS disk with shadow copies and a change journal (history.vhd). Where an example names Windows
     # folders and files, which that fixture lacks, a zip with those paths stands in ("tree").
     (r"^cdexp find web01 .*--with (user-ea|acl)", {"web01": "linux"}),
+    (r"^cdexp find web01 .*--with compressed-end", {"web01": "meta", "1": "0"}),
     (r"^cdexp (ls|find|tree|cat|cp) web01 (?!.*(@|:Zone))", {"web01": "tree", "1": "0"}),
     (r"^cdexp stat web01 ", {"web01": "meta", "/Users/alice/Downloads/invoice.pdf": "/invoice.pdf", "1": "0",
                              "@115912": "/invoice.pdf"}),
