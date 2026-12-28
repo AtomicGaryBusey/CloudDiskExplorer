@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `stat` and the GUI's properties show the owner, the group and the access list of a file in a Windows image (WIM),
+  and what of it is audited.
 - **Added:** a file in an ISO image's Rock Ridge tree has the POSIX mode and the owner and group ids that its image records,
   in `stat`, in the GUI's properties (feature `rock-ridge-owner`) and for `find --mode`.
 - **Fixed:** a file on a crafted Btrfs or ZFS volume whose mode has more than 16 bits stopped `stat` of it and, in the GUI,

@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import random
+import re
 import struct
 import tarfile
 import time
@@ -80,6 +81,84 @@ def test_every_file_is_as_windows_had_it(made, said, name):
             assert got.pop(top).info["note"] == f"image {number}, {image!r}"
     assert apart == (3 if name == "split.swm" else 0)
     assert all(p.startswith("/" + wim.UNREFERENCED) for p in got) and bool(got) == (name == "left.wim")
+
+
+WHO = {"BA": "S-1-5-32-544 (BUILTIN\\Administrators)", "SY": "S-1-5-18 (SYSTEM)", "BU": "S-1-5-32-545 (BUILTIN\\Users)",
+       "AU": "S-1-5-11 (Authenticated Users)", "WD": "S-1-1-0 (Everyone)"}
+WHAT = {"FA": "full control", "0x1301bf": "modify", "0x1200a9": "read and execute", "FR": "read", "DCRC": "0x20002",
+        "GXGR": "read and execute (generic)"}
+HOW = {"SA": "what is done", "FA": "what is refused", "IO": "for what is in it only", "ID": "inherited"}
+
+
+def _of_sddl(text: str) -> dict:
+    """Windows' words for a security descriptor, in cdexp's."""
+    owner, group, access, audited = re.fullmatch(r"O:(.+?)G:(.+?)D:(.*?)(?:S:(.*))?", text).groups()
+
+    def entries(acl):
+        out = []
+        for kind, flags, rights, who in re.findall(r"\((\w+);(\w*);(\w+);;;([\w-]+)\)", acl):
+            how = [HOW[f] for f in re.findall("..", flags) if f in HOW]
+            out.append(f"{dict(A='allow', D='deny', AU='audit')[kind]} {WHO.get(who, who)}: {WHAT[rights]}"
+                       + (f" ({', '.join(how)})" if how else ""))
+        return "; ".join(out)
+
+    said = {"owner": WHO.get(owner, owner), "group": WHO.get(group, group),
+            "access": "no access list: everybody may do everything" if access == "NO_ACCESS_CONTROL" else
+            entries(access) or "an empty access list: nobody has access but by owning it"}
+    return {**said, "audited": entries(audited)} if audited and audited != "NO_ACCESS_CONTROL" else said
+
+
+def _owned(fs, path: str) -> dict:
+    member = next(m for m in fs.entries() if m.path == path)
+    return {label: text for label, text in fs.details(member) if label in ("owner", "group", "access", "audited")}
+
+
+def test_owners_and_access_are_as_windows_says():
+    """tests/fixtures/make-wim-owners.ps1: denied, with no list, with an empty one, audited, inherited."""
+    said = json.loads((FIXTURE.parent / "wim-owners.json").read_text())
+    fs = _open((FIXTURE.parent / "wim-owners.wim").read_bytes())
+    assert len(said) == 8 and {path: _owned(fs, path) for path in said} == {path: _of_sddl(text) for path, text in said.items()}
+    assert fs.problems == []
+
+
+def test_a_streams_and_an_images_own_entries_have_no_owner(made):
+    fs = _open(made["two.wim"])
+    assert _owned(fs, "/1/small.txt")["owner"] == _owned(fs, "/2/small.txt")["owner"] == WHO["BA"]
+    assert _owned(fs, "/1/small.txt:Zone.Identifier") == _owned(fs, "/1") == {}
+
+
+def test_damaged_owners_cost_themselves_only(monkeypatch):
+    fs = _open((FIXTURE.parent / "wim-owners.wim").read_bytes())
+    whole, plain = _owned(fs, "/plain.txt"), next(m for m in fs.entries() if m.path == "/plain.txt")
+    at = plain.info["_descriptor"]
+    plain.info["_descriptor"] = 99
+    assert "number 99 of" in _owned(fs, "/plain.txt")["access"]
+    plain.info["_descriptor"] = at
+    fs._security[1] = fs._security[1][:40]
+    assert "damaged" in _owned(fs, "/plain.txt")["access"]
+    monkeypatch.setattr(wim, "MAX_SECURITY", 100)
+    fs = _open((FIXTURE.parent / "wim-owners.wim").read_bytes())
+    assert _owned(fs, "/plain.txt") == {} and len([m for m in fs.entries() if m.kind == "file"]) >= 7
+    assert "the owners and access of its files are not shown" in fs.problems[0] and whole["owner"] == WHO["BA"]
+
+
+def test_a_damaged_descriptor_keeps_what_can_be_read():
+    from cdexp.ntfsmeta import MAX_ACES, descriptor_fields
+
+    sid = bytes([1, 1, 0, 0, 0, 0, 0, 5]) + struct.pack("<I", 18)
+    ace = struct.pack("<BBHI", 0, 0, 20, 0x1F01FF) + sid
+
+    def made(count, aces, owner=20):
+        return struct.pack("<BBHIIII", 1, 0, 0x8004, owner, 20, 0, 32) + sid + struct.pack("<BBHHH", 2, 0, 8 + len(aces), count, 0) + aces
+
+    allow = "allow S-1-5-18 (SYSTEM): full control"
+    assert dict(descriptor_fields(made(1, ace))) == {"owner": WHO["SY"], "group": WHO["SY"], "access": allow}
+    assert dict(descriptor_fields(made(1, ace, 5000)))["owner"] == "damaged in its security descriptor"
+    assert dict(descriptor_fields(made(3, ace)))["access"] == allow + "; damaged from entry 2 of 3 on"
+    assert dict(descriptor_fields(made(1, ace[:2] + bytes(2) + ace[4:])))["access"] == "damaged from entry 1 of 1 on"
+    many = dict(descriptor_fields(made(MAX_ACES + 5, ace * (MAX_ACES + 5))))["access"]
+    assert many.count(allow) == MAX_ACES and many.endswith("; 5 more")
+    assert descriptor_fields(b"short") == [("access", "its security descriptor is damaged (5 bytes)")]
 
 
 def test_links_say_where_they_lead(made):

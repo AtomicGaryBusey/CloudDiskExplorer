@@ -9,6 +9,7 @@ every length is checked and a malformed structure stops parsing instead of raisi
 
 from __future__ import annotations
 
+import io
 import re
 import hashlib
 import struct
@@ -164,6 +165,73 @@ def sid_label(sid: str | None) -> str | None:
     if name is None and re.fullmatch(r"S-1-5-21-\d+-\d+-\d+-500", sid):
         name = "built-in Administrator account"
     return f"{sid} ({name})" if name else sid
+
+
+RIGHTS = {0x1F01FF: "full control", 0x1301BF: "modify", 0x1201BF: "read, write and execute", 0x12019F: "read and write",
+          0x1200A9: "read and execute", 0x120089: "read", 0x120116: "write", 0x10000000: "all (generic)",
+          0x80000000: "read (generic)", 0x40000000: "write (generic)", 0x20000000: "execute (generic)",
+          0xA0000000: "read and execute (generic)", 0xE0010000: "modify (generic)"}
+MAX_ACES = 100                  # entries of an access list that are shown
+
+
+def descriptor_fields(raw: bytes) -> list[tuple[str, str]]:
+    """What a security descriptor (self-relative) says, for `stat`: the owner, the group, who may do what in the order that
+    Windows goes by, and what is audited. A damaged part costs itself only."""
+    from dissect.ntfs.c_ntfs import c_ntfs
+    from dissect.util.sid import read_sid
+
+    if len(raw) < 20:
+        return [("access", f"its security descriptor is damaged ({len(raw)} bytes)")]
+    control, owner, group, audited, allowed = struct.unpack_from("<HIIII", raw, 2)
+    out = []
+    for label, at in (("owner", owner), ("group", group)):
+        if at:
+            try:
+                if at + 8 > len(raw) or at + 8 + 4 * raw[at + 1] > len(raw):
+                    raise ValueError
+                out.append((label, sid_label(read_sid(io.BytesIO(raw[at:])))))
+            except Exception:
+                out.append((label, "damaged in its security descriptor"))
+    present = c_ntfs.SECURITY_DESCRIPTOR_CONTROL
+    if not control & int(present.SE_DACL_PRESENT) or not allowed:
+        out.append(("access", "no access list: everybody may do everything"))
+    else:
+        out.append(("access", _access_list(raw, allowed) or "an empty access list: nobody has access but by owning it"))
+    if control & int(present.SE_SACL_PRESENT) and audited and (said := _access_list(raw, audited)):
+        out.append(("audited", said))
+    return out
+
+
+def _access_list(raw: bytes, at: int) -> str:
+    """An ACL's entries: "allow WHO: what"."""
+    from dissect.ntfs.secure import ACE
+
+    if at + 8 > len(raw):
+        return "damaged"
+    size, count = struct.unpack_from("<HH", raw, at + 2)
+    end, at, out = min(at + size, len(raw)), at + 8, []
+    for n in range(count):
+        if n == MAX_ACES:
+            out.append(f"{count - n} more")
+            break
+        length = struct.unpack_from("<H", raw, at + 2)[0] if at + 4 <= end else 0
+        if length < 8 or at + length > end:
+            out.append(f"damaged from entry {n + 1} of {count} on")
+            break
+        try:
+            ace = ACE(io.BytesIO(raw[at:at + length]))
+            kind = (ace.type.name or f"type {raw[at]}").removeprefix("ACCESS_").replace("_", " ").lower()
+            kind = {"allowed": "allow", "denied": "deny", "system audit": "audit"}.get(kind, kind)
+            flags = raw[at + 1]
+            how = [word for bit, word in ((0x40, "what is done"), (0x80, "what is refused"), (8, "for what is in it only"),
+                                          (0x10, "inherited")) if flags & bit]
+            out.append(f"{kind} {sid_label(ace.sid) or '?'}: "
+                       + (RIGHTS.get(ace.mask, f"{ace.mask:#x}") if ace.mask is not None else "?")
+                       + (f" ({', '.join(how)})" if how else ""))
+        except Exception:
+            out.append(f"entry {n + 1} is damaged")
+        at += length
+    return "; ".join(out)
 
 
 # EAs that Windows itself writes. Names starting with $KERNEL. can only be set from kernel mode.

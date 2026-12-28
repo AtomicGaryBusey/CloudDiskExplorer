@@ -40,6 +40,7 @@ MEMBER = 100                    # counted with each path, for what else is kept 
 MAX_SAID = 20                   # damaged places of a list of files that are each told
 MAX_XML = 16 << 20
 MAX_REPARSE = 16 << 10          # a reparse point's data, by NTFS' own limit
+MAX_SECURITY = 64 << 20         # bytes of all the images' security descriptors that are kept
 REPARSE, DIRECTORY, ENCRYPTED = 0x400, 0x10, 0x4000
 SYMLINK, JUNCTION = 0xA000000C, 0xA0000003
 NONE = bytes(20)
@@ -175,6 +176,7 @@ class WimFS(ArchiveFS):
         self._used: set[bytes] = set()
         self._characters = self._damaged = 0
         self._unpacked, self._failed, done = 0, 0, set()
+        self._security: dict[int, bytes] = {}
         for number, image in enumerate(self.images, 1):
             above = f"{number}/" if len(self.images) > 1 else ""
             name = self.names.get(number)
@@ -270,6 +272,11 @@ class WimFS(ArchiveFS):
         root = max(8, -(-total // 8) * 8)
         if root + DENTRY > len(data):
             raise ArchiveError("its list of files does not begin inside its metadata")
+        if total + sum(map(len, self._security.values())) > MAX_SECURITY:
+            self.problems.append(f"image {number}: the owners and access of its files are not shown: the images' are more than "
+                                 f"{MAX_SECURITY} bytes")
+        else:
+            self._security[number] = data[:total]
         first, = struct.unpack_from("<Q", data, root + 16)
         todo, seen = [(first, above)] if first else [], set()
         self._left_of_it = len(data)
@@ -345,6 +352,8 @@ class WimFS(ArchiveFS):
             info["caution"] = "encrypted by Windows (EFS): these are its raw encrypted bytes, not the file's contents"
         if short:
             info["short"] = short
+        if security >= 0:
+            info["_descriptor"] = security
         times = dict(mtime=filetime(written), atime=filetime(accessed), btime=filetime(created), attributes=attributes)
         base = number << 40
         member = Member(stored=stored, kind=kind, size=0, ref=base + at, link=link, info=info, **times)
@@ -365,6 +374,26 @@ class WimFS(ArchiveFS):
                 self._damage(number, stored, "is there although it is " + ("a link" if kind == "symlink" else "not marked as a folder"))
             todo.append((below, stored + "/"))
         return nxt
+
+    def details(self, member: Member) -> list[tuple[str, str]]:
+        return super().details(member) + self._owner(member)
+
+    def _owner(self, member: Member) -> list[tuple[str, str]]:
+        """Its owner and access, by its number in the image's table of security descriptors: their count, the size of each,
+        and the descriptors one after the other."""
+        from ..ntfsmeta import descriptor_fields
+
+        wanted = member.info.get("_descriptor")
+        table = None if wanted is None else self._security.get(member.ref >> 40)
+        if table is None:
+            return []
+        count = struct.unpack_from("<I", table, 4)[0] if len(table) >= 8 else 0
+        if wanted < count and 8 + 8 * count <= len(table):
+            sizes = struct.unpack_from(f"<{wanted + 1}Q", table, 8)
+            at = 8 + 8 * count + sum(sizes[:-1])
+            if at + sizes[-1] <= len(table):
+                return descriptor_fields(table[at:at + sizes[-1]])
+        return [("access", f"its security descriptor, number {wanted} of {count}, is not in the image's table: damaged")]
 
     def _holds(self, member: Member, sha1: bytes, blob: Resource | None = None) -> None:
         """What the table says of a member's data: of `blob`, or of the piece with this SHA-1."""
