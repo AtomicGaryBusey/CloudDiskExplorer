@@ -169,7 +169,7 @@ among them. CHANGELOG.md has every change; what matters most:
 - **Can affect results:** on a UDF volume written by Linux, the end of a file that grew inside its last block is given as zeros, with nothing said*.
 - UDF times with microseconds are up to 128 ns off*. Of an ISO image's Rock Ridge times only the modification time is given*.
 - A crafted entry on Btrfs or ZFS, or in some archives, whose POSIX mode has more than 16 bits stops `stat` of it and the GUI's list of its folder*.
-- WIM: those compressed with LZMS (.esd) are refused by name, the other parts of a split set are not read, and owners and access lists are not shown.
+- WIM: those compressed with LZMS (.esd) are refused by name, the other parts of a split set are not read*, and owners and access lists are not shown*.
 - XFS quota records in a metadata folder are not looked for.
 - A UFS volume's copy of the superblock is looked for in the first MiB only.
 - `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
@@ -194,13 +194,13 @@ Commit `ec4fbf1ec3214e8d8a7fcbfa905894d79ad76a08`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,564 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 962 of 962 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 59 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,600 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 962 of 962 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 139 min |
-| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 9,618 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 962 of 962 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; locked and unpinned installs passed | 60 min |
 | Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM reading was not tried on a full-size `install.wim`.
 
-The MCP server's build for it is `cc05f0f8` (`mcp-stable-20261228b`, tag object `af8894c1`), whose suite passed against it on macOS (12,191 passed, 88 skipped, 0 failed) and
-Windows x64 (12,156 passed, 123 skipped, 0 failed).
+The MCP server's build for it is `cc05f0f8` (`mcp-stable-20261228b`, tag object `af8894c1`), whose suite passed against it on macOS (12,191 passed, 88 skipped, 0 failed),
+Windows x64 (12,156 passed, 123 skipped, 0 failed) and Linux ARM64 (12,184 passed, 95 skipped, 0 failed).
 
 ### stable-20261228: 1433f7ab (named 2026-12-27 in the evening, 2026-12-28 in UTC; tag object `bab57496`)
 
