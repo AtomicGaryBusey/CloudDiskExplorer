@@ -414,8 +414,9 @@ text) had these already. Left:
 - [x] (done 2026-12-27) XFS: `check-volume` checks quota records.
 - [x] (done 2026-12-27) ext and XFS: `stat` and Properties show a file's extended attributes, capabilities and ACLs in words.
 - [x] (done 2026-12-27) `persistence` lists the programs with file capabilities on ext and XFS.
-- [ ] The extended attributes of F2FS and EROFS files are not shown at all (ext, XFS and Btrfs: done 2026-12-27; the images
-  that `make-more-xattrs.sh` makes have all three). On Btrfs, `find --with` and `persistence` do not look at them.
+- [ ] `find --with ea` and `persistence` look at the extended attributes of ext and XFS files only, not of Btrfs, F2FS and EROFS
+  ones (`stat` and `cat --ea` read them all since 2026-12-27). EROFS's table of long prefixes (`mkfs.erofs --xattr-prefix`) is not
+  read: the number stands for the prefix, with a note.
 - [ ] XFS: `check-volume` does not look for quota records in a metadata folder (Linux 6.13 on).
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)

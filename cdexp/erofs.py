@@ -207,7 +207,8 @@ class ErofsFS:
             raise ErofsError(f"inode {nid}: data layout {layout} is not one EROFS defines")
         xattr_size = 12 + 4 * (xattr_count - 1) if xattr_count else 0
         return {"nid": nid, "at": at, "mode": mode, "size": size, "layout": layout, "u": u, "uid": uid, "gid": gid,
-                "links": links, "mtime": when, "tail_at": at + isize + xattr_size}
+                "links": links, "mtime": when, "tail_at": at + isize + xattr_size,
+                "xattrs_at": at + isize, "xattrs_size": xattr_size}
 
     # -- data ------------------------------------------------------------------------------------------------------
 

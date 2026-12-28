@@ -1,9 +1,10 @@
-"""The extended attributes of ext, XFS and Btrfs files (xattrs.py) against Linux's own list of them, in every form the two keep
+"""The extended attributes of ext, XFS, Btrfs, F2FS and EROFS files (xattrs.py) against Linux's own list of them, in every form the two keep
 them in; then each place changed in a copy: what cannot be read is said, and nothing else is lost with it."""
 
 import hashlib
 import json
 import lzma
+import re
 import struct
 from pathlib import Path
 
@@ -495,7 +496,8 @@ def test_an_attribute_name_that_is_not_utf_8_fails_no_search_and_no_download(ima
 
 # -- Btrfs -------------------------------------------------------------------------------------------------------------
 
-BTRFS = json.loads(lzma.open(FIXTURES / "xattrs-more.json.xz").read())["btrfs"]
+MORE = json.loads(lzma.open(FIXTURES / "xattrs-more.json.xz").read())
+BTRFS = MORE["btrfs"]
 
 
 def test_every_attribute_on_btrfs_is_as_linux_gives_it(image, capfdbinary, tmp_path, monkeypatch, server):  # noqa: F811
@@ -562,6 +564,117 @@ def test_what_a_damaged_btrfs_says_of_its_attributes(image, monkeypatch):
     monkeypatch.setattr(xattrs, "MAX_READ", 100_000)
     found, problems = xattrs.of_entry(volume, 1)
     assert len(found) == 6 and problems == ["its attributes are more than any that Linux writes: the rest not read"]
+
+
+# -- F2FS and EROFS ----------------------------------------------------------------------------------------------------
+
+def _entry(volume, name):
+    return xattrs.of_entry(volume, next(e.ref for e in volume.fs.entries() if e.path == name))
+
+
+@pytest.mark.parametrize("kind,places", [
+    ("f2fs", ["in node N", "in the inode", "in the inode and node N"]), ("erofs", ["after the inode", "in the area that files share"])])
+def test_every_attribute_on_f2fs_and_erofs_is_as_linux_gives_it(image, capfdbinary, tmp_path, monkeypatch, kind, places):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = image(kind)
+    volume, seen, where = _volume(path), 0, set()
+    for entry in volume.fs.entries():
+        found, problems = xattrs.of_entry(volume, entry.ref)
+        want = {a: bytes.fromhex(v) for a, v in MORE[kind][entry.path].items()}
+        assert problems == [] and [a["size"] for a in found] == [len(a["value"]) for a in found] and len(found) == len(want)
+        for a in found:
+            if "acl" in a["name"]:                      # (F2FS keeps ext's form of it: getxattr gives another)
+                assert xattrs.meaning(a["name"], a["value"]) == _acl(want.pop(a["name"]))
+            else:
+                assert a["value"] == want.pop(a["name"])
+        assert not want
+        where |= {re.sub(r"node \d+", "node N", a["where"]) for a in found}
+        seen += 1
+    assert seen == len(MORE[kind]) and sorted(where) == places
+    cli.main(["cat", str(path), "/etc/long.txt", "--ea", "user.long"])
+    assert capfdbinary.readouterr().out == b"0123456789" * 300
+    cli.main(["stat", str(path), "/bin/tool"])
+    assert b"cap_setuid,cap_net_raw=ep" in capfdbinary.readouterr().out
+
+
+def test_what_a_damaged_f2fs_says_of_its_attributes(image, monkeypatch):
+    from cdexp import f2fs
+
+    volume = _volume(image("f2fs"))
+    fs = volume.fs
+    whole = {a["name"] for a in _entry(volume, "/etc/block.txt")[0]}
+    ref = next(e.ref for e in fs.entries() if e.path == "/etc/block.txt")
+    node = struct.unpack_from("<I", fs.inode(ref)["raw"], 76)[0]
+    read = fs.node
+    with monkeypatch.context() as m:                    # the node is another inode's: what the inode itself holds is given
+        m.setattr(fs, "node", lambda nid, owner=None: read(nid, 99999) if nid == node else read(nid, owner))
+        found, problems = xattrs.of_entry(volume, ref)
+    assert {a["name"] for a in found} < whole and f"those in node {node} are not read: node {node} belongs to inode" in problems[0]
+    assert "goes on past the end of their place" in problems[1]
+    real = fs.inode
+
+    def changed(raw):
+        def inode(nid):
+            out = real(nid)
+            return dict(out, raw=raw(bytearray(out["raw"]), f2fs.I_ADDR + 4 * (f2fs.DEF_ADDRS_PER_INODE - out["xattr_words"])))
+        monkeypatch.setattr(fs, "inode", inode)
+        return xattrs.of_entry(volume, ref)
+
+    def put(raw, at, value):
+        raw[at:at + len(value)] = value
+        return bytes(raw)
+    assert changed(lambda raw, at: put(raw, at, b"\1")) == ([], ["what is in their place does not begin as F2FS's attributes do"])
+    assert changed(lambda raw, at: put(raw, at + 24, bytes(4))) == ([], [])
+    monkeypatch.setattr(fs, "inode", lambda nid: dict(real(nid), xattr_words=0, raw=put(bytearray(real(nid)["raw"]), 76, bytes(4))))
+    assert xattrs.of_entry(volume, ref) == ([], [])
+    monkeypatch.undo()
+    # the node of another file, by a number changed in the inode
+    other = struct.unpack_from("<I", fs.inode(next(e.ref for e in fs.entries() if e.path == "/etc/long.txt"))["raw"], 76)[0]
+    monkeypatch.setattr(fs, "inode", lambda nid: dict(real(nid), raw=put(bytearray(real(nid)["raw"]), 76, struct.pack("<I", other))))
+    found, problems = xattrs.of_entry(volume, ref)
+    assert f"those in node {other} are not read" in problems[0] and "user.long" not in {a["name"] for a in found}
+    # a value that would reach into the node's footer
+    monkeypatch.setattr(fs, "inode", lambda nid: dict(real(nid), xattr_words=0))
+    full = struct.pack("<I", xattrs.F2FS_XATTR_MAGIC) + bytes(20) + struct.pack("<BBH", 1, 1, 4072 - 24 - 5) + b"a" + bytes(4072 - 24 - 5)
+    for block, names in ((full, ["user.a"]), (full[:26] + struct.pack("<H", 4072 - 24 - 4) + full[28:], [])):
+        monkeypatch.setattr(fs, "node", lambda nid, owner=None, block=block: block + b"f" * 24 if nid == node else read(nid, owner))
+        assert [a["name"] for a in xattrs.of_entry(volume, ref)[0]] == names
+    monkeypatch.undo()
+    # room for attributes that the inode does not say it uses (Linux keeps it in a folder with its names inside)
+    raw = bytearray(fs.inode(ref)["raw"])
+    assert fs.parse_inode(ref, bytes(raw))["xattr_words"] > 0
+    raw[3] = raw[3] & ~f2fs.INLINE_XATTR | f2fs.INLINE_DENTRY
+    assert fs.parse_inode(ref, bytes(raw))["xattr_words"] == 0
+
+    def silent(nid, owner=None):
+        if nid == node:
+            raise TimeoutError("the source does not answer")
+        return read(nid, owner)
+    monkeypatch.setattr(fs, "node", silent)
+    with pytest.raises(TimeoutError):
+        xattrs.of_entry(volume, ref)
+
+
+def test_what_a_damaged_erofs_says_of_its_attributes(image):
+    path = image("erofs")
+    volume = _volume(path)
+    ref = next(e.ref for e in volume.fs.entries() if e.path == "/etc/same-a.txt")
+    at = volume.offset + volume.fs.inode(ref)["xattrs_at"]
+    was = path.read_bytes()[at:at + 16]
+    assert was[4] == 1
+    _patch(path, at + 4, b"\xff")
+    found, problems = xattrs.of_entry(_volume(path), ref)
+    assert found == [] and problems == ["the inode names 255 shared attributes, more than its place for them holds"]
+    _patch(path, at + 4, b"\1" + bytes(7) + struct.pack("<I", 0xFFFFFFFF))
+    found, problems = xattrs.of_entry(_volume(path), ref)
+    assert found == [] and "past its end" in problems[0]
+    _patch(path, at, was)
+    shared = volume.offset + volume.fs.sb["xattr"] * volume.fs.block_size + 4 * struct.unpack_from("<I", was, 12)[0]
+    _patch(path, shared + 1, b"\x85")
+    (one,), problems = xattrs.of_entry(_volume(path), ref)
+    assert one["name"] == "namespace 133.shared" and one["value"] == b"one value " * 30
+    assert len(problems) == 1 and "table of long prefixes (its number 5)" in problems[0]
 
 
 # -- persistence: programs with file capabilities ----------------------------------------------------------------------

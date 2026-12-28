@@ -64,7 +64,7 @@ setfattr -n user.colour -v red /mnt/x/home/etc/short.txt 2>/dev/null || python3 
 sync; umount /mnt/x; mount -o loop,ro $W/btrfs.img /mnt/x; listed btrfs
 truncate -s 64M $W/f2fs.img; mkfs.f2fs -q -f -l xattrs $W/f2fs.img >/dev/null; mount -o loop $W/f2fs.img /mnt/x
 (cd /mnt/x; fill f2fs); sync; umount /mnt/x; mount -o loop,ro $W/f2fs.img /mnt/x; listed f2fs
-mkdir $W/tree; (cd $W/tree; fill erofs); mkfs.erofs -x2 -L xattrs $W/erofs.img $W/tree >/dev/null; mount -o loop,ro $W/erofs.img /mnt/x; listed erofs
+mkdir $W/tree; (cd $W/tree; fill erofs); mkfs.erofs -x1 -L xattrs $W/erofs.img $W/tree >/dev/null; mount -o loop,ro $W/erofs.img /mnt/x; listed erofs
 python3 - "$OUT" <<'PY'
 import json, sys
 json.dump({n: json.load(open(f"/tmp/{n}.json")) for n in ("btrfs", "f2fs", "erofs")}, open(sys.argv[1] + "/xattrs-more.json", "w"), indent=0)

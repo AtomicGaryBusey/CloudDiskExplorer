@@ -435,7 +435,8 @@ class F2fsFS:
                 "first": I_ADDR + 4 * extra_words, "addrs": addrs, "addrs_per_block": per_block,
                 "generation": generation, "parent": parent,
                 "name": raw[92:92 + min(name_length, 255)],
-                "inline_size": inline_size, "compression": compression}
+                "inline_size": inline_size, "compression": compression,
+                "xattr_words": xattr_words if inline & INLINE_XATTR else 0}
 
     def _inline(self, ino: dict) -> bytes:
         start = ino["first"] + 4                # the first address slot is reserved

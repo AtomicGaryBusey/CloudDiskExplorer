@@ -1,4 +1,4 @@
-"""The extended attributes of an ext, XFS or Btrfs file, read from its inode as it is now (`cdexp stat`, the GUI's Properties).
+"""The extended attributes of an ext, XFS, Btrfs, F2FS or EROFS file, read from its inode as it is now (`cdexp stat`, the GUI's Properties).
 
 What matters in them on Linux: `security.capability` lets a program do some of what root may, with no setuid bit to be
 seen; an access ACL gives a file to users its mode does not name; `security.selinux` is its label; and `user.` ones hold
@@ -10,6 +10,8 @@ Where they are:
 - XFS: in the second fork of the inode, or in blocks the fork names: a leaf, or a tree of nodes and leaves, and blocks for
   large values. The tree is walked from its root, so a value that is written to look like a leaf is not taken for one.
 - Btrfs: items of the inode in its subvolume's tree.
+- F2FS: at the end of the inode's block, going on in one node of their own.
+- EROFS: after the inode, where numbers can name others in an area that all files share.
 
 Nothing read here is trusted: all counts, offsets and block numbers are checked, and what cannot be read is said."""
 
@@ -21,14 +23,14 @@ from . import seeking
 from .bounded import Notes, short
 from .unread import failed_because, unanswered
 
-READ_ON = ("ext", "xfs", "btrfs")
+READ_ON = ("ext", "xfs", "btrfs", "f2fs", "erofs")
 MAX_VALUE = 64 << 10            # Linux's own limit for a value (XATTR_SIZE_MAX)
 MAX_LISTED = 1 << 12            # attributes of one file: Linux's list of names ends at 64 KiB
 MAX_READ = 32 << 20             # bytes read for one file's attributes
 PASS_READ = 256 << 20           # for all the files of a Pass, and for one of them
 FILE_READ = 512 << 10
 VALUE_SHOWN = 4096              # a value this long is given whole (hex); a longer one by its hash
-XATTR_MAGIC, EA_INODE = 0xEA020000, 0x200000
+XATTR_MAGIC, EA_INODE, F2FS_XATTR_MAGIC = 0xEA020000, 0x200000, 0xF2F52011
 PREFIXES = {1: "user.", 2: "system.posix_acl_access", 3: "system.posix_acl_default", 4: "trusted.", 6: "security.",
             7: "system.", 8: "system.richacl", 9: "encryption."}
 CAPABILITIES = ("chown dac_override dac_read_search fowner fsetid kill setgid setuid setpcap linux_immutable "
@@ -86,6 +88,10 @@ def of_entry(volume, ref: int, many: Pass | None = None) -> tuple[list[dict], li
             _ext(volume.fs, ref, out, problems, many)
         elif volume.fs_type == "btrfs":
             _btrfs(volume.fs, ref, out, problems)
+        elif volume.fs_type == "f2fs":
+            _f2fs(volume.fs, ref, out, problems)
+        elif volume.fs_type == "erofs":
+            _erofs(volume.fs, ref, out, problems)
         else:
             _xfs(volume.fs, ref, out, problems, many)
     except Exception as exc:
@@ -270,6 +276,66 @@ def _btrfs(fs, ref: int, out: list, problems: list) -> None:
             out.append({"name": item[at + 30:at + 30 + length].decode("utf-8", "surrogateescape"),
                         "value": item[at + 30 + length:end], "size": size, "where": "in the subvolume's tree"})
             at = end
+
+
+# -- F2FS and EROFS ----------------------------------------------------------------------------------------------------
+
+def _packed(raw: bytes, at: int, order: str, where, out: list, problems: list) -> None:
+    """Entries of a 4-byte head (`order`: the struct form of its name's length, its prefix and its value's size, named by the
+    letters n, p, v), the name and the value, each entry from a multiple of 4: up to four zero bytes, or the end. `where`: of
+    an entry's first and last byte."""
+    while at + 4 <= len(raw) and raw[at:at + 4] != bytes(4) and len(out) <= MAX_LISTED:
+        head = dict(zip(order, struct.unpack_from("<BBH", raw, at)))
+        middle, end = at + 4 + head["n"], at + 4 + head["n"] + head["v"]
+        if end > len(raw):
+            problems.append(f"an attribute {where(at, at)} goes on past the end of their place")
+            return
+        prefix = PREFIXES.get(head["p"], f"namespace {head['p']}.")
+        if order == "npv" and head["p"] & 0x80:
+            problems.append(f"the first part of a name is in EROFS's table of long prefixes (its number {head['p'] & 0x7F}), "
+                            "which cdexp does not read: `namespace` and the number stand for it")
+        out.append({"name": prefix + raw[at + 4:middle].decode("utf-8", "surrogateescape"), "value": raw[middle:end],
+                    "size": head["v"], "where": where(at, end)})
+        at = end + 3 & ~3
+
+
+def _f2fs(fs, ref: int, out: list, problems: list) -> None:
+    from .f2fs import BLOCK, DEF_ADDRS_PER_INODE, I_ADDR
+
+    inode = fs.inode(ref)
+    held = 4 * inode["xattr_words"]
+    raw = inode["raw"][I_ADDR + 4 * DEF_ADDRS_PER_INODE - held:][:held]
+    node, = struct.unpack_from("<I", inode["raw"], 76)
+    if node:
+        try:
+            raw += fs.node(node, ref)[:BLOCK - 24]          # (its footer)
+        except Exception as exc:
+            if unanswered(exc) is not None:
+                raise
+            problems.append(f"those in node {node} are not read: {failed_because(exc)}")
+    if raw[:4] != struct.pack("<I", F2FS_XATTR_MAGIC):
+        if any(raw[:24]):
+            problems.append("what is in their place does not begin as F2FS's attributes do")
+        return
+    _packed(raw, 24, "pnv", lambda at, end: "in the inode" if end <= held else
+            f"in node {node}" if at >= held else f"in the inode and node {node}", out, problems)
+
+
+def _erofs(fs, ref: int, out: list, problems: list) -> None:
+    inode, reader = fs.inode(ref), _Reader(fs.fh)
+    if not inode["xattrs_size"]:
+        return
+    raw = reader.at(inode["xattrs_at"], inode["xattrs_size"])
+    shared = raw[4]
+    if 12 + 4 * shared > len(raw):
+        problems.append(f"the inode names {shared} shared attributes, more than its place for them holds")
+        return
+    for number in struct.unpack_from(f"<{shared}I", raw, 12):
+        at = fs.sb["xattr"] * fs.block_size + 4 * number
+        head = reader.at(at, 4)
+        entry = head + reader.at(at + 4, head[0] + struct.unpack_from("<H", head, 2)[0])
+        _packed(entry, 0, "npv", lambda *_: "in the area that files share", out, problems)
+    _packed(raw, 12 + 4 * shared, "npv", lambda *_: "after the inode", out, problems)
 
 
 # -- what the values say -----------------------------------------------------------------------------------------------

@@ -3492,7 +3492,7 @@ def cmd_stat(args):
                 fields.append(("deleted at", f"{_time(owner['dtime'] * 1_000_000_000)} (i_dtime)"))
     from . import xattrs
 
-    held = xattrs.details(session.volume, row)              # ext, XFS, Btrfs
+    held = xattrs.details(session.volume, row)              # those of READ_ON
     if held:
         fields.append(("extended attributes", f"{len(held['attributes'])}" + (
             "  (the inode is read as it is now: a deleted entry's may hold another file)" if row["deleted"] else "")))
@@ -5702,7 +5702,7 @@ def cmd_cat(args):
         from . import xattrs
 
         if session.volume.fs_type not in ("ntfs", *xattrs.READ_ON) or entry["ref"] is None:
-            raise SystemExit("--ea reads the extended attributes of NTFS, ext, XFS and Btrfs (macOS's are streams: cat PATH:NAME)")
+            raise SystemExit("--ea reads the extended attributes of NTFS, ext, XFS, Btrfs, F2FS and EROFS (macOS's are streams: cat PATH:NAME)")
         if session.volume.fs_type != "ntfs":
             try:
                 value, n = xattrs.value_of(session.volume, entry["ref"], args.ea)
@@ -8357,7 +8357,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")
     p.add_argument("--ea", metavar="NAME",
-                   help="NTFS, ext, XFS, Btrfs: the value of this one extended attribute (NTFS: names are matched "
+                   help="NTFS, ext, XFS, Btrfs, F2FS, EROFS: the value of this one extended attribute (NTFS: names are matched "
                         "ignoring case; elsewhere the whole name, as user.note); `stat` lists them")
     p.add_argument("--record-slack", action="store_true",
                    help="NTFS: the bytes after the end of the file's MFT record (often earlier file names)")
