@@ -157,13 +157,18 @@ def attribute_of(data, name, own):
     data[at - 8:at - 4] = struct.pack(">I", own)
 
 
-def test_attributes_are_looked_for_where_the_mark_is_cleared(opened):
+@pytest.mark.parametrize("chain", [True, False])
+def test_attributes_are_looked_for_where_the_mark_is_cleared(opened, chain):
     """A link that macOS's mark makes libfshfs follow, with neither of the marks for attributes and compression."""
     def change(data):
         at = finder_type(data, "one.txt", b"hlnkhfs+")
         flags, = struct.unpack_from(">H", data, at + 2)
         data[at + 2:at + 4] = struct.pack(">H", flags & ~4 | 0x20)
         data[at + 44:at + 48] = struct.pack(">I", kept_id(data))
+        if not chain:                           # and no leaf that the chain leads to
+            start, = struct.unpack_from(">I", data, 1024 + 0x160 + 16)
+            block, = struct.unpack_from(">I", data, 1024 + 0x28)
+            data[start * block + 24:start * block + 28] = bytes(4)
         attribute_of(data, "user.k", struct.unpack_from(">I", data, at + 8)[0])
 
     _, _, idx = opened("hfs-links-linux.img.gz", change)
@@ -175,7 +180,7 @@ def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened):
     def change(data):
         start, = struct.unpack_from(">I", data, 1024 + 0x160 + 16)
         block, = struct.unpack_from(">I", data, 1024 + 0x28)
-        data[start * block + 24:start * block + 28] = b"\xff" * 4         # its first leaf
+        data[start * block + 32:start * block + 34] = b"\0\3"             # its nodes' size
 
     _, volume, _ = opened("hfs-links-linux.img.gz", change)
     assert any("whether hard links have attributes of their own is unknown" in p for p in volume.fs.problems)

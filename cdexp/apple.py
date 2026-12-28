@@ -197,7 +197,8 @@ class HfsLinks:
 
     def look_for_attributes(self, fh) -> None:
         """The links that the attributes file has attributes for: the mark in the catalog can be cleared, and where
-        libfshfs has followed a link it gives the other file's."""
+        libfshfs has followed a link it gives the other file's. Every node is looked at, not only those that the
+        leaves' chain leads to: it can be cut short too. An ID is not used twice, so a freed node says nothing wrong."""
         if not self.names:
             return
         fh.seek(1024)
@@ -212,11 +213,18 @@ class HfsLinks:
         if extents is None:
             raise AppleError("the attributes file's extents are not all in the extents overflow file")
         read = _hfs_read(fh, block, extents, fork[0], "attributes file")
-        for data, key, _, _ in _hfs_leaf_records(read, fork[0], "attributes file"):
-            if key + 6 <= len(data):
-                own, = struct.unpack_from(">I", data, key + 2)
-                if own in self.names:
-                    self.more.add(own)
+        size, = struct.unpack_from(">H", read(0, 512), 14 + 18)
+        if size < 512 or size & (size - 1) or fork[0] // size > MAX_CATALOG_NODES:
+            raise BTreeDamaged(f"attributes file of {fork[0]:,} bytes, node size {size}")
+        for node in range(1, fork[0] // size):
+            data = read(node * size, size)
+            kind, count = struct.unpack_from(">bxH", data, 8)
+            for i in range(min(count, size // 2) if kind == -1 else 0):
+                at, = struct.unpack_from(">H", data, size - 2 * (i + 1))
+                if at + 8 <= size:
+                    own, = struct.unpack_from(">I", data, at + 4)
+                    if own in self.names:
+                        self.more.add(own)
 
     def dated(self, own: int) -> bool:
         """Whether a link has the creation date without which macOS and Linux take it for a file of its own."""
