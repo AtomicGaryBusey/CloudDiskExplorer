@@ -176,11 +176,22 @@ def test_attributes_are_looked_for_where_the_mark_is_cleared(opened, chain):
     assert note(idx.lookup("/folder/two.txt")) is None
 
 
-def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened):
+@pytest.mark.parametrize("how", ["node size", "a leaf that is none", "a record's place", "larger than the volume"])
+def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened, how):
     def change(data):
         start, = struct.unpack_from(">I", data, 1024 + 0x160 + 16)
         block, = struct.unpack_from(">I", data, 1024 + 0x28)
-        data[start * block + 32:start * block + 34] = b"\0\3"             # its nodes' size
+        head = start * block
+        first, _, size = struct.unpack_from(">IIH", data, head + 24)
+        if how == "node size":
+            data[head + 32:head + 34] = b"\0\3"
+        elif how == "a leaf that is none":
+            data[head + first * size + 8] = 0
+        elif how == "a record's place":
+            data[head + (first + 1) * size - 2:head + (first + 1) * size] = b"\xff\xff"
+        else:
+            data[1024 + 0x160:1024 + 0x168] = struct.pack(">Q", len(data) + size)
+            data[1024 + 0x160 + 20:1024 + 0x160 + 24] = b"\0\xff\xff\xff"
 
     _, volume, _ = opened("hfs-links-linux.img.gz", change)
     assert any("whether hard links have attributes of their own is unknown" in p for p in volume.fs.problems)

@@ -213,18 +213,25 @@ class HfsLinks:
         if extents is None:
             raise AppleError("the attributes file's extents are not all in the extents overflow file")
         read = _hfs_read(fh, block, extents, fork[0], "attributes file")
-        size, = struct.unpack_from(">H", read(0, 512), 14 + 18)
-        if size < 512 or size & (size - 1) or fork[0] // size > MAX_CATALOG_NODES:
+        records, _, _, size = struct.unpack_from(">IIIH", read(0, 512), 14 + 6)
+        # no larger than the volume: extents of a crafted one can name the same blocks again and again
+        if size < 512 or size & (size - 1) or fork[0] > fh.seek(0, io.SEEK_END):
             raise BTreeDamaged(f"attributes file of {fork[0]:,} bytes, node size {size}")
+        found = damaged = 0
         for node in range(1, fork[0] // size):
             data = read(node * size, size)
             kind, count = struct.unpack_from(">bxH", data, 8)
             for i in range(min(count, size // 2) if kind == -1 else 0):
                 at, = struct.unpack_from(">H", data, size - 2 * (i + 1))
-                if at + 8 <= size:
-                    own, = struct.unpack_from(">I", data, at + 4)
-                    if own in self.names:
-                        self.more.add(own)
+                if at < 14 or at + 8 > size:
+                    damaged += 1
+                    continue
+                found += 1
+                own, = struct.unpack_from(">I", data, at + 4)
+                if own in self.names:
+                    self.more.add(own)
+        if damaged or found < records:
+            raise BTreeDamaged(f"the attributes file has {records:,} records by its header, and {found:,} are found")
 
     def dated(self, own: int) -> bool:
         """Whether a link has the creation date without which macOS and Linux take it for a file of its own."""
