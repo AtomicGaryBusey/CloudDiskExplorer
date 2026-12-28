@@ -193,13 +193,13 @@ Commit `1433f7abb2fd7e9d557b5fefbb75ed95763cad6e`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,493 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two tests that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 960 of 960 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 59 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,529 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 960 of 960 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 139 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 9,547 passed, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 960 of 960 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; locked and unpinned installs passed | 62 min |
-| Windows ARM64 (Surface laptop) | 2 | not run yet | | | | | |
+| Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,533 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 960 of 960 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | 134 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM reading was not tried on a full-size `install.wim`.
 The readers of damaged logs and images were tried on images damaged on purpose, not on a real failing disk.
 
 The MCP server's build for it is `2dd594d7` (`mcp-stable-20261228`, tag object `75f6e3c5`), whose suite passed against it on macOS (12,114 passed, 88 skipped, 0 failed) and Windows
-x64 (12,079 passed, 123 skipped, 0 failed), and on Linux ARM64 (12,107 passed, 95 skipped).
+x64 (12,079 passed, 123 skipped, 0 failed), on Linux ARM64 (12,107 passed, 95 skipped) and on Windows ARM64 (12,108 passed, 94 skipped, 0 failed).
 
 ### stable-20261227b: d0c167d3 (named 2026-12-27, tag object `5fc2d160`)
 
