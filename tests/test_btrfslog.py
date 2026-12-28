@@ -39,6 +39,7 @@ def test_it_is_what_linux_changes_at_its_next_mount(tmp_path):
     assert sorted(found.added) == sorted(p.rsplit("/")[-1].encode() for p in set(after) - set(before))
     assert sorted(found.removed) == sorted(p.rsplit("/")[-1].encode() for p in set(before) - set(after))
     assert found.inodes == 6 and found.changed == 3 and not found.damaged and not found.at_least
+    assert volume.fs.tree_damage() == []        # the log's blocks are of the generation after the superblock's
     note, problem = notreplayed.describe(volume, found)
     assert problem and note.startswith(START) and "write 6 files and folders from it" in note
     assert "Not listed here: 4 names (drafts, first.txt, new.txt, third.txt)" in note
