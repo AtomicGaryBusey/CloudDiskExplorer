@@ -45,12 +45,16 @@ class _Reader:
         self.fh, self.many = fh, many
         self.most = self.left = MAX_READ if many is None else FILE_READ
 
-    def at(self, where: int, size: int) -> bytes:
+    def charge(self, size: int) -> None:
+        """Before `size` bytes are read, or made."""
         if size > self.left:
             raise ValueError(f"its attributes are in more than {self.most >> 10} KiB: the rest not read")
         self.left -= size
         if self.many is not None:
             self.many.left -= size          # (below 0 by one file's share at most: whoever asks looks before each file)
+
+    def at(self, where: int, size: int) -> bytes:
+        self.charge(size)
         self.fh.seek(seeking.position(0, None, where))
         raw = self.fh.read(size)
         if len(raw) < size:
@@ -94,17 +98,18 @@ def _ext(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
     from .extdeleted import Layout, extents
 
     layout, reader = many.layout if many else Layout(fs), _Reader(fs.fh, many)
+    reader.charge(layout.inode_size)
     inode = layout.read_inode(ref)
-    if many:
-        many.left -= layout.inode_size
     if inode is None:
         raise ValueError(f"inode {ref} is not one of the volume's")
 
     def large(number: int, size: int) -> bytes | None:
         """A value in an inode of its own."""
+        reader.charge(layout.inode_size)
         held = layout.read_inode(number)
         if held is None or not held["flags"] & EA_INODE or held["size"] != size:
             return None
+        reader.charge(size)                     # (also where its inode names no block for it)
         value = bytearray(size)
         for first, block, count, unwritten in extents(held, lambda n: reader.at(n * layout.block_size, layout.block_size)):
             start, n = first * layout.block_size, min(count * layout.block_size, size - first * layout.block_size)

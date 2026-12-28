@@ -404,6 +404,21 @@ def test_many_files_have_one_budget_and_only_the_one_attribute_is_read(image, lo
     assert notes[-1].startswith("file capabilities: looked for in 2 executable file(s)")
 
 
+def test_values_in_inodes_of_their_own_are_charged_with_their_inodes(image, monkeypatch):
+    """The commit security review's case: thousands of entries that name such inodes, some with no block."""
+    path = image("ext4")
+    volume = _volume(path)
+    many = xattrs.Pass(volume, "user.long")
+    ref = volume.fs.get("/etc/long.txt").inum
+    (found,), problems = xattrs.of_entry(volume, ref, many)
+    assert len(found["value"]) == 9000 and problems == []
+    assert xattrs.PASS_READ - many.left == 256 + 256 + 9000 + 9000           # two inodes, the value, its bytes read
+    monkeypatch.setattr(xattrs, "FILE_READ", 256 + 255)
+    assert xattrs.of_entry(volume, ref, many) == ([], ["its attributes are in more than 0 KiB: the rest not read"])
+    monkeypatch.setattr(xattrs, "FILE_READ", 256 + 256 + 8999)
+    assert xattrs.of_entry(volume, ref, many) == ([], ["its attributes are in more than 9 KiB: the rest not read"])
+
+
 def test_persistence_says_where_capabilities_are_not_looked_for(tmp_path):
     from types import SimpleNamespace
 
