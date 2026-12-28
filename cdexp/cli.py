@@ -1853,7 +1853,7 @@ def carved_udf_entry(volume, offset: int) -> dict:
     unrecorded = found.embedded is None and any(o is None for o, _ in found.runs)
     extra = {"carved": UDF_CARVED_NOTE, "entry_offset": offset, "unique_id": found.unique_id,
              "contents": "recorded (in the file entry)" if found.embedded is not None else
-             "not recorded" if unrecorded or not found.runs and found.size else "recorded"}
+             ("not recorded" if unrecorded or not found.runs and found.size else "recorded") + found.past_said}
     return {"id": None, "path": f"/{name}", "parent_path": "/", "name": name,
             "kind": "dir" if found.is_dir else "file", "size": 0 if found.is_dir else found.size, "ref": None,
             "deleted": 1, "btime": times.get("btime"), "mtime": times.get("mtime"), "ctime": times.get("ctime"),

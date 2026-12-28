@@ -58,6 +58,12 @@ class Version:
     embedded: bytes | None
     names: list = field(default_factory=list)    # for a directory: (name, child unique ID or None, deleted)
     parent: int | None = None   # for a directory: its parent identifier's unique ID
+    past: int = 0               # bytes of `runs` that its extents do not record: the rest of the block they end in (UdfFS._runs)
+
+    @property
+    def past_said(self) -> str:
+        return (f"; {self.past:,} more, past the end of its extents, are read from the rest of the block they end in, as Linux does "
+                "(it leaves files so that grow inside their last block)") if self.past else ""
 
 
 @dataclass
@@ -104,10 +110,11 @@ def _version(fs, raw: bytes, offset: int, partref: int) -> Version:
     """The File Entry `raw`, at volume byte `offset`: its data, and a directory's names."""
     try:
         runs, embedded = fs._data(raw, partref)
+        past = fs._past if embedded is None else 0
     except UdfError:
-        runs, embedded = [], None
+        runs, embedded, past = [], None, 0
     version = Version(offset=offset, unique_id=_unique_id(raw), is_dir=raw[27] == FILE_DIR,
-                      size=struct.unpack_from("<Q", raw, 56)[0], times=_times(raw), runs=runs, embedded=embedded)
+                      size=struct.unpack_from("<Q", raw, 56)[0], times=_times(raw), runs=runs, embedded=embedded, past=past)
     if version.is_dir:
         try:
             listing = fs._read_recorded(runs, embedded, 4 << 20, "an earlier directory version")
@@ -304,11 +311,11 @@ def history(fs, log=lambda message: None) -> list[Found]:
             contents = "recorded (in the file entry)"
         elif not version.runs or any(o is None for o, _ in version.runs):
             contents = "not recorded"
-            if there := sum(n for o, n in version.runs if o is not None):
+            if there := sum(n for o, n in version.runs if o is not None) - version.past:
                 contents += (f" in part: {min(there, version.size)} of its {version.size} bytes have a recorded extent "
-                             f"(data_map gives their places)")
+                             f"(data_map gives their places){version.past_said}")
         else:
-            contents = "recorded"
+            contents = f"recorded{version.past_said}"
         overlap = any(o < lo + ln and lo < o + n for o, n in version.runs if o is not None for lo, ln in live_ranges)
         if overlap:
             contents += "; a live file's data is in the same place: it may have been overwritten"

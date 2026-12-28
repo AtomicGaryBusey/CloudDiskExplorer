@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Changed:** `udf-history` says how many bytes of a file are read past the end of its extents, from the rest of the block they end in; they are not
+  counted among those with a recorded extent.
 - **Fixed:** on Windows, the description of a split image (`split into 2 parts (…)`), and errors about a part of an E01 or AD1 set, gave the whole path
   of the part on the examiner's computer, not its name.
 - **Added:** the GUI API's `find` gives all matches, not the first 5000 only: `limit` (up to 20000), `offset`, and `index_build`, with which a list

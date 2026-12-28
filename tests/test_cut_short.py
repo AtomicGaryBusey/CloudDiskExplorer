@@ -91,6 +91,23 @@ def test_a_udf_file_with_extents_shorter_than_its_size(env, disc, capsys):  # no
     after = _diary(capsys, disc)
     assert after["runs_complete"] is False and after["contents"].startswith(
         f"not recorded in part: {row['size']} of its {row['size'] + 50000} bytes have a recorded extent")
+    past = -row["size"] % 2048          # what Linux reads of the block its extent ends in (ffabd2b4)
+    assert f"; {past:,} more, past the end of its extents, are read from the rest of the block" in after["contents"]
+    assert past and "more, past the end" not in row["contents"]
+
+
+def test_a_udf_file_that_grew_inside_its_last_block(env, disc, capsys):  # noqa: F811
+    row = _diary(capsys, disc)
+    _rewrite(disc, row["entry_offset"], lambda raw: struct.pack_into("<Q", raw, 56, row["size"] + 5))
+    after = _diary(capsys, disc)
+    assert after["runs_complete"] is True and after["size"] == row["size"] + 5
+    assert after["contents"].startswith("recorded; 5 more, past the end of its extents, are read from the rest of the block")
+    session = cli.Session(cli.SimpleNamespace(disk=str(disc), volume="auto", rebuild=False))
+    try:
+        extra = json.loads(cli.carved_udf_entry(session.volume, row["entry_offset"])["ntfs"])
+        assert extra["contents"] == after["contents"]
+    finally:
+        session.close()
 
 
 def test_an_orphans_file_the_image_ends_inside(env, windows, tmp_path, capsys):  # noqa: F811
