@@ -364,6 +364,9 @@ def read(source) -> Log:
     # A page with no record is the rest of one that began before it. One that a record is known to go on over is explained.
     # Else it was emptied; or, for as long as one record can be, it may be the rest of one whose beginning is not there: right
     # after the newest page, which can have written over it, or after one that is damaged. Those (`loose`) are said as well.
+    def emptied(page: bytes) -> bool:
+        return len(set(page[data_offset:])) < 2
+
     explained = {off for off, _ in first_lsn} | {off for off, _ in continued}
     lengths = {header.lsn: length for header, _, length in spanning}
     for lsn in unjoined:
@@ -371,15 +374,14 @@ def read(source) -> Log:
         left -= log_page - (offset_of(lsn) - at) - 0x30
         while left > 0:
             at = at + log_page if at + 2 * log_page <= size else area
-            explained.add(at)
+            if not all(emptied(page) for page, _ in versions.get(at, [])):
+                explained.add(at)               # (one with nothing in it was emptied, whatever the record's stated length)
             left -= per_page
-    def emptied(page: bytes) -> bool:
-        return len(set(page[data_offset:])) < 2
-
-    # The log is written in order: an unused page before one that was written, as its records show, was wiped. (Not one after
-    # them all, though the records are of several turns: a log Windows began anew has those, and pages it never wrote. Nor
-    # one among the copies: they are not written in order. Both are seen in real logs.) A copy with no contents was emptied
-    written_up_to = max(explained, default=0)
+    # The log is written in order: an unused page before one that was written was wiped, or the later one was put there. (Not
+    # one after them all, though the records are of several turns: a log Windows began anew has those, and pages it never
+    # wrote. Nor one among the copies: they are not written in order.) A copy with no contents was emptied; one with contents
+    # and no record is not said to be anything. All these are seen in real logs with nothing wrong
+    written_up_to = max((off for off in pages if off >= area), default=0)
     broken.update(off for off in blank if area <= off < written_up_to)
     broken.update(off for off, page in pages.items() if copies_start <= off < area and emptied(page))
     loose: set[int] = set()

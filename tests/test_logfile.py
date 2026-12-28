@@ -847,11 +847,12 @@ def test_a_run_of_pages_with_no_record_is_no_longer_than_a_record_can_be():
     assert log.loose == (1 << 20) // (PAGE - 0x40) + 1 and log.loose + log.broken == 399
 
 
-def test_a_page_with_no_record_at_the_end_does_not_show_that_what_is_before_it_was_written():
+def test_unused_pages_before_one_with_no_record_are_in_doubt():
+    """Those were wiped, or that one was put there: the log is not as it was written, and it is said."""
     junk = bytearray(_large(AREA, {AREA: 9}, AREA + PAGE).read()[AREA:])
     junk[0x40:] = bytes(range(1, 65)) * 63
     log = _log_of({n: 9 for n in range(6)}, 5, {12: bytes(junk)})
-    assert (log.broken, log.loose) == (0, 1) and _doubted(log, 9) == []
+    assert (log.broken, log.loose) == (6, 1) and _doubted(log, 9) == list(range(6, 13))
 
 
 def test_a_copy_page_with_no_contents_is_damage_and_an_unused_one_is_not(raw_log):
@@ -880,3 +881,14 @@ def test_a_record_that_is_not_whole_explains_the_pages_it_needs_and_no_more():
     log = logfile.read(bytes(raw))
     assert log.unjoined == [_lsn(AREA + 15 * PAGE + 0x40, 9)]
     assert (log.broken, log.loose) == (1, 1) and _doubted(log, 10) == [1, 2]                # page 0 is known to be its
+
+
+def test_a_record_that_is_not_whole_does_not_explain_a_page_with_nothing_in_it():
+    import struct
+
+    raw = bytearray(_large(AREA + 5 * PAGE, {AREA + n * PAGE: 9 for n in range(6)}, AREA + 16 * PAGE).read())
+    struct.pack_into("<I", raw, AREA + 2 * PAGE + 0x40 + 24, 20000)         # a length that takes in all that follows
+    for n in (3, 4):
+        raw[AREA + n * PAGE + 0x40:AREA + (n + 1) * PAGE] = bytes(PAGE - 0x40)
+    log = logfile.read(bytes(raw))
+    assert log.unjoined == [_lsn(AREA + 2 * PAGE + 0x40, 9)] and log.broken == 2 and _doubted(log, 9) == [2, 3, 4]
