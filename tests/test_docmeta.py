@@ -119,7 +119,7 @@ def test_a_document_created_after_its_last_save_is_flagged(monkeypatch):
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
     monkeypatch.setattr(docmeta, "read", lambda data, *_: {"format": "OLE", "created": times[data][0],
                                                        "last_saved": times[data][1]})
-    result = ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None), lambda m: None)
+    result = ops.run_doc_meta(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="hfs")), types.SimpleNamespace(path=None), lambda m: None)
     found = {r["file"]: r for r in result.rows}
     assert found["/a/late.doc"]["note"].startswith("created 3600 s after its last save")
     # (its only note: why it has no text preview, which a row always says)
@@ -282,7 +282,7 @@ def test_by_content_reads_renamed_documents_under_a_folder(monkeypatch):
     monkeypatch.setattr(ops, "_artifact_files", artifact_files)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: contents[row["path"]])
     monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(contents[row["path"]]), None, None))
-    session = types.SimpleNamespace(volume=None)
+    session = types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="ntfs"))
     named = ops.run_doc_meta(session, types.SimpleNamespace(path=["/$Recycle.Bin"]), lambda m: None)
     assert [r["file"] for r in named.rows] == ["/$Recycle.Bin/S-1/$R1/report.doc"]
     assert any("4 other file(s)" in n and "--by-content" in n for n in named.notes), named.notes
@@ -543,7 +543,7 @@ def test_the_command_passes_the_preview_length_on(monkeypatch):
         {("/a.doc", 0): {"path": "/a.doc"}}, []))
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: b"x")
     monkeypatch.setattr(docmeta, "read", lambda data, chars=None: seen.append(chars) or {"format": "OLE"})
-    list(ops.run_doc_meta(types.SimpleNamespace(), types.SimpleNamespace(path=None, preview=900), lambda m: None).rows)
+    list(ops.run_doc_meta(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="hfs")), types.SimpleNamespace(path=None, preview=900), lambda m: None).rows)
     assert seen == [900]
 
 

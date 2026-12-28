@@ -297,8 +297,8 @@ def test_a_find_by_type_ends_when_the_source_is_gone_and_goes_on_past_a_damaged_
 
     gif = filetype.wanted_types(["gif"])
     monkeypatch.setattr(files, "open_entry", opening(OSError("a damaged sector")))
-    kept, counts = files.by_type(None, rows, gif)
+    kept, counts = files.by_type(SimpleNamespace(fs_type="ntfs"), rows, gif)
     assert sorted(kept) == [0, 2] and counts["unread"] == 1
     monkeypatch.setattr(files, "open_entry", opening(RemoteError("no answer")))
     with pytest.raises(RemoteError):
-        files.by_type(None, rows, gif)
+        files.by_type(SimpleNamespace(fs_type="ntfs"), rows, gif)

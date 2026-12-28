@@ -13,8 +13,8 @@
   beside it: members whose data is in another part were not checked, or the set was passed over as no archive.
 - **Added:** Windows images compressed with LZMS are read: the solid `.esd` files that Windows Update and DISM's `/Compress:recovery`
   make. A file costs the decompression of what lies before it in its 64 MiB chunk: up to about 20 seconds, once for the files of a chunk that are read in
-  the order they lie in. `check-archive`, `grep`, `yara`, `hashset`, `cp -r` and the GUI's export read so, for a solid 7z too: `grep` and `yara` then
-  give their rows in that order, with a note.
+  the order they lie in. `check-archive`, `grep`, `yara`, `hashset`, `find --type`, `exif`, `doc-meta`, `cp -r` and the GUI's export read so, for a
+  solid 7z too: `grep`, `yara`, `exif` and `doc-meta` then give their rows in that order, with a note.
 - **Fixed, can affect results:** a split set inside another image (`X.001`, `X.zip` with `X.z01`, RAR volumes, cabinets, `X.swm`) is
   opened with the parts beside it there, as one on this computer is. Only its first part was read.
 - **Added:** a split Windows image (`X.swm`, `X2.swm`, ...) is read as one from its first part. Files whose data is in a later

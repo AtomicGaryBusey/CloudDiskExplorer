@@ -131,7 +131,11 @@ def run_exif(session, opts, log) -> Result:
     local, odd = set(), [0]
 
     def rows():
-        for done, (key, row) in enumerate(sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1]))):
+        by_path = sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1]))
+        ordered = files.reading_order(session.volume, by_path, lambda item: item[1])
+        if ordered != by_path:
+            result.notes.append(files.SOLID_ORDER)
+        for done, (key, row) in enumerate(ordered):
             if done and done % 25 == 0:
                 log(f"read {done} of {len(found)} images")
             try:
@@ -377,7 +381,7 @@ def run_doc_meta(session, opts, log) -> Result:
     not_given: list[str] = []       # files whose first bytes the source did not give: they may be documents
     damaged: list[str] = []         # and those whose first bytes could not be read: they may be too
     if by_content:          # files named for something else whose first bytes are an OLE file's, a zip's or a PDF's
-        others = [key for key, row in found.items() if not named(row["name"])]
+        others = files.reading_order(session.volume, [key for key, row in found.items() if not named(row["name"])], found.get)
         log(f"reading the first bytes of {len(others)} file(s) without a document's extension")
         for n, key in enumerate(others, 1):
             if n % 500 == 0:
@@ -458,7 +462,11 @@ def run_doc_meta(session, opts, log) -> Result:
 
     def rows(result):
         read = zips = doubted = 0
-        for (path, deleted), row in sorted(found.items()):
+        by_path = sorted(found.items())
+        ordered = files.reading_order(session.volume, by_path, lambda item: item[1])
+        if ordered != by_path:
+            result.notes.append(files.SOLID_ORDER)
+        for (path, deleted), row in ordered:
             try:
                 meta = docmeta.read(_ops._read_capped(session, row, docmeta.MAX_FILE), getattr(opts, "preview", None))
                 note = None

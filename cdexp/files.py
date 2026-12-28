@@ -2040,7 +2040,10 @@ def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> t
 
     counts = dict.fromkeys(("read", "matched", "unread", "empty", "unrecognized", "not_reached", "deleted"), 0)
     kept: dict = {}
-    for at, row in enumerate(rows):
+    order = list(enumerate(rows))
+    if len(order) <= MAX_TYPE_READS and (stop_after is None or len(order) <= stop_after):     # else which are read goes by path
+        order = reading_order(volume, order, lambda item: item[1])
+    for at, row in order:
         if row["kind"] != "file":
             continue
         if not row["size"]:
@@ -2071,7 +2074,7 @@ def by_type(volume, rows, wanted: frozenset, stop_after: int | None = None) -> t
             kept[at] = {"file_type": found["type"], "type_mismatch": filetype.mismatch(row["name"], found)}
             counts["matched"] += 1
             counts["deleted"] += bool(row["deleted"])
-    return kept, counts
+    return dict(sorted(kept.items())), counts
 
 
 def by_type_note(counts: dict) -> str:

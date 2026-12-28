@@ -90,6 +90,56 @@ def test_a_search(packed, command, tmp_path, capsys):
     assert "in the order they lie in the archive's solid blocks" in capsys.readouterr().err
 
 
+def test_a_search_by_type(packed, capsys):
+    path, opened = packed
+    names = [row["path"] for row in _find(path)]
+    opened.clear()
+    cli.main(["find", str(path), "*", "--type", "text,image,document,executable,zip-based"])
+    assert _in_order(opened)
+    printed = capsys.readouterr().out.splitlines()
+    found = [name for line in printed for name in names if line.endswith(name)]
+    assert found == sorted(found)                       # given by path all the same
+
+
+def test_which_files_a_limited_search_by_type_reads_goes_by_path(packed):
+    path, opened = packed
+    session = cli.Session(cli.SimpleNamespace(disk=str(path), volume="0", rebuild=False))
+    try:
+        rows = _find(path)
+        opened.clear()
+        _, counts = files.by_type(session.volume, rows, frozenset(), 2)
+        assert not _in_order(opened) and counts["not_reached"] == 0
+        opened.clear()
+        files.by_type(session.volume, rows, frozenset(), len(rows))
+        assert _in_order(opened)
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("command", ("exif", "doc-meta"))
+def test_an_analysis_of_many_files(packed, command, monkeypatch, capsys):
+    from cdexp import exif
+    from cdexp.analyses import content
+
+    path, opened = packed
+    files_there = [row for row in _find(path) if row["size"] and (command == "exif" or "." in row["name"])]
+    monkeypatch.setattr(exif, "is_image_name", lambda name: True)
+    monkeypatch.setattr(content, "DOC_EXTENSIONS", sorted({row["name"].lower().rsplit(".", 1)[-1] for row in files_there}))
+    opened.clear()
+    cli.main([command, str(path), "--format", "json"])
+    said = capsys.readouterr()
+    assert _in_order(opened) and "in the order they lie in the archive's solid blocks" in said.err + said.out
+    assert {row["path"] for row in files_there} == {json.loads(line)["file"] for line in said.out.splitlines()}
+
+
+def test_documents_looked_for_by_their_contents(packed, capsys):
+    path, opened = packed
+    _find(path)
+    opened.clear()
+    cli.main(["doc-meta", str(path), "/", "--by-content"])
+    assert _in_order(opened)
+
+
 def test_a_search_of_what_is_not_packed_says_nothing_of_it(tmp_path, env, capsys):  # noqa: F811
     path = FIXTURES / "archives" / "nonsolid.7z"
     cli.main(["grep", str(path), "--text", "e"])
