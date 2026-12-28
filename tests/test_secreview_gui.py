@@ -199,6 +199,53 @@ def test_find_stops_reading_after_the_limit(tmp_path, monkeypatch):
     assert not truncated and [row["name"] for row in rows] == [f"f{i:06}" for i in range(10)]
 
 
+def test_find_gives_every_match_in_pages(tmp_path, monkeypatch):
+    """The MCP server's request, 2026-12-28: a list of all deleted files had to be split by hand at 5000."""
+    monkeypatch.setattr(gui_server, "FIND_LIMIT", 50)
+    index = _big_index(tmp_path, 300, streams=("zz.dll", "aa.dll"))
+    index.db.execute("INSERT INTO entries (path, parent_path, name, kind, deleted, size, ref) "
+                     "SELECT path, parent_path, name, kind, 1, 7, 900000 + id FROM entries WHERE kind = 'file'")    # two at each path
+    index.db.commit()
+    app = _app_over(index)
+    key = lambda row: (row["path"], row.get("stream", ""), row["ref"])  # noqa: E731
+    whole, more = app.find("d", "0", {"pattern": "*", "limit": "20000"})
+    assert not more and len(whole) > 600 and len({key(row) for row in whole}) == len(whole)
+    for size in (None, "1", "7", "333"):
+        seen, offset = [], 0
+        while more or not seen:
+            rows, more = app.find("d", "0", {"pattern": "*", "offset": str(offset), **({"limit": size} if size else {})})
+            assert len(rows) == int(size or 50) or not more
+            seen += rows
+            offset += len(rows)
+            if size == "1" and offset == 40:
+                break
+        assert [key(row) for row in seen] == [key(row) for row in whole][:len(seen)] and (size == "1" or len(seen) == len(whole))
+    assert app.find("d", "0", {"pattern": "*", "offset": str(len(whole))}) == ([], False)
+    assert not index.db.in_transaction
+    for bad in ({"limit": "0"}, {"limit": "20001"}, {"offset": "-1"}, {"offset": "x"}, {"offset": str(1 << 80)},
+                {"offset": "1", "type": "image"}, {"limit": "9", "type_mismatch": "1"}):
+        with pytest.raises(gui_server.ApiError) as said:
+            app.find("d", "0", {"pattern": "*", **bad})
+        assert said.value.status == 400
+    monkeypatch.setattr(gui_server.cli, "with_filters", lambda filters, kind: ([], ["ea"]))
+    with pytest.raises(gui_server.ApiError, match="reads the files' inodes"):
+        app.find("d", "0", {"with": "ea", "offset": "1"})
+
+
+def test_pages_of_two_builds_of_an_index_are_not_mixed(tmp_path):
+    index = _big_index(tmp_path, 5)
+    app, told = _app_over(index), {}
+    app.find("d", "0", {"pattern": "*"}, told)
+    build = told["index_build"]
+    assert build and build == index.build_id()
+    assert app.find("d", "0", {"pattern": "*", "index_build": build, "offset": "2"})[0]
+    index.db.execute("UPDATE meta SET value = 'another' WHERE key = 'build_id'")
+    index.db.commit()
+    with pytest.raises(gui_server.ApiError) as said:
+        app.find("d", "0", {"pattern": "*", "index_build": build, "offset": "2"})
+    assert (said.value.status, said.value.code) == (409, "index_changed") and not index.db.in_transaction
+
+
 def test_index_file_names_never_collide(tmp_path):
     disk = SimpleNamespace(cache_path=tmp_path)
     labels = ["lvm:a_b/c", "lvm:a/b_c", "lvm:a_b_c", "lvm_a_b_c", "0:udf", "0_udf", "x" * 300 + ":1",

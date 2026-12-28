@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** the GUI API's `find` gives all matches, not the first 5000 only: `limit` (up to 20000), `offset`, and `index_build`, with which a list
+  taken in pages is of one build of the index or refused (feature `find-pages`).
 - **Fixed, can affect results:** `check-archive --path` of the first part of a split set on a volume (or of its folder) reads the parts
   beside it: members whose data is in another part were not checked, or the set was passed over as no archive.
 - **Added:** Windows images compressed with LZMS are read: the solid `.esd` files that Windows Update and DISM's `/Compress:recovery`

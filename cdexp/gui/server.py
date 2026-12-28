@@ -60,7 +60,8 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
-FEATURES = ["rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
+FEATURES = ["find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -1601,7 +1602,8 @@ class App:
         return result
 
     def find(self, name, label, query, told: dict | None = None):
-        """find, as the CLI's: (entries, truncated). `told`, where given, gets "note": what a search by type read."""
+        """find, as the CLI's: (entries, truncated). `told`, where given, gets "note": what a search by type read, and
+        "index_build": the build of the index that was read."""
         state = self.volume(name, label)
         filters = [f for f in query.get("with", "").split(",") if f]
         if set(filters) - set(cli.WITH_NAMES):
@@ -1639,12 +1641,20 @@ class App:
         except SystemExit as exc:
             raise ApiError(400, str(exc), "bad_request") from None
         clock = _zone_of(state)   # the zone of record, for `times` (before index_lock: resolving takes it too)
+        limit, offset = _count(query, "limit", FIND_LIMIT, 1, MAX_FIND_LIMIT), _count(query, "offset", 0, 0, 10**12)
+        paged = [key for key in ("limit", "offset") if query.get(key, "") != ""]
+        if paged and (wanted_type is not None or query.get("type_mismatch", "0") not in ("", "0")):
+            raise ApiError(400, f"{paged[0]} is not for a search that reads files' contents (type, type_mismatch)", "bad_request")
         mode = None
         if query.get("mode", "").strip():               # find --mode (feature find-mode)
             if len(query["mode"]) > 32:
                 raise ApiError(400, "mode: setuid, setgid, sticky, world-writable, or octal bits", "bad_request")
-        with state.index_lock:
-            index = state.require_index()
+        with state.index_lock, _one_build(state.require_index()) as (index, build):
+            if query.get("index_build", "") not in ("", build):
+                raise ApiError(409, "the volume's index was built again since: its entries can be others, so begin at the first "
+                                    "page", "index_changed")
+            if told is not None:
+                told["index_build"] = build
             if query.get("mode", "").strip():
                 # the file system as the index records it: state.volume is None until the volume is opened, and
                 # find needs only the index (the engineering review's D-805: an AttributeError, a 500)
@@ -1656,10 +1666,12 @@ class App:
                 having, in_inodes = cli.with_filters(filters, index.meta().get("fs_type"))
             except SystemExit as exc:
                 raise ApiError(400, str(exc), "bad_request") from None
+            if paged and in_inodes:
+                raise ApiError(400, f"{paged[0]} is not for a `with` that reads the files' inodes ({', '.join(in_inodes)})", "bad_request")
             keep = cli.find_filter(query.get("under"), kinds, excludes,
                                    index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"), times)
             # Both queries come in path order, so merging them keeps the results in order, and reading
-            # stops after FIND_LIMIT + 1 entries that pass every filter ('*' matches them all).
+            # stops after `limit` + 1 entries (after `offset`) that pass every filter ('*' matches them all).
             names = ((row["path"], "", row) for row in index.find(pattern, **deleted)
                      if keep(row) and all(has(row) for has in having) and (zone is None or zone(row))
                      and (mode is None or mode(row)))
@@ -1677,7 +1689,7 @@ class App:
                 found = [item for item in candidates[:MAX_TYPE_CANDIDATES]
                          if not item[1] and (item[2]["kind"] == "file" or not by_read)]
             else:
-                found = list(itertools.islice(merged, FIND_LIMIT + 1))
+                found = list(itertools.islice(merged, offset, offset + limit + 1))
             fs_type = index.meta().get("fs_type")
             mac = fs_type == "exfat" and zoneofrecord.mac_traces(index)
         attributes: dict = {}
@@ -1730,12 +1742,12 @@ class App:
             named([item[2] for item in found], results)
             return results, len(found) > FIND_LIMIT or cut
         results = _with_zone([{**entry_json(row, fs_type, clock, mac), "stream": stream} if stream
-                              else entry_json(row, fs_type, clock, mac) for _, stream, row in found[:FIND_LIMIT]], clock)
+                              else entry_json(row, fs_type, clock, mac) for _, stream, row in found[:limit]], clock)
         if query.get("types", "0") not in ("", "0"):
-            self._add_types(state, [row for _, _, row in found[:FIND_LIMIT]], results)
-        named([row for _, _, row in found[:FIND_LIMIT]], results)
-        self._add_extras(state, query, [row for _, _, row in found[:FIND_LIMIT]], results)
-        return results, len(found) > FIND_LIMIT or cut
+            self._add_types(state, [row for _, _, row in found[:limit]], results)
+        named([row for _, _, row in found[:limit]], results)
+        self._add_extras(state, query, [row for _, _, row in found[:limit]], results)
+        return results, len(found) > limit or cut
 
     def _add_extras(self, state, query, rows, results) -> None:
         """find's owner, allocated and shared columns, where asked for."""
@@ -2616,6 +2628,16 @@ def _note_header(note) -> dict:
     return {"X-Cdexp-Note": _quoted(note, safe=" :;,()/$")}
 
 
+@contextlib.contextmanager
+def _one_build(index):
+    """(index, which build of it): that one is read until the end, though another program puts a new one in its place."""
+    build = index.hold()
+    try:
+        yield index, build
+    finally:
+        index.db.rollback()
+
+
 def _count(query, key, default, low, high):
     """A whole-number query parameter from low to high (high None: no upper bound)."""
     try:
@@ -3089,6 +3111,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.mark_known_bad(name, label, rows), {"X-Cdexp-Truncated": "1" if truncated else "0",
                                               "X-Cdexp-Unread": "1" if app.unread_under(name, label,
                                                                                          query.get("under")) else "0",
+                                              **({"X-Cdexp-Index-Build": told["index_build"]} if told.get("index_build") else {}),
                                               **_note_header(note)})
             case ("POST", "disks", name, "volumes", label, "download-ticket"):
                 return self._json(201, app.issue_ticket(name, label, self._body()))

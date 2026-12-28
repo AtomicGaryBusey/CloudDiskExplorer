@@ -561,7 +561,9 @@ class Index:
         elif not include_deleted:
             query += " AND deleted = 0"
         like = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
-        return self.db.execute(query + " ORDER BY path", (like,))  # a cursor: callers may stop early
+        # a cursor: callers may stop early. By id where two entries share a path, so that every search of one build gives
+        # them in one order, and a next page goes on where the last one ended
+        return self.db.execute(query + " ORDER BY path, id", (like,))
 
     def find_streams(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
         """(entry, stream name) for NTFS alternate data streams whose name matches a * and ? pattern."""
@@ -571,7 +573,7 @@ class Index:
             query += " AND deleted = 1"
         elif not include_deleted:
             query += " AND deleted = 0"
-        for row in self.db.execute(query + " ORDER BY path"):
+        for row in self.db.execute(query + " ORDER BY path, id"):
             for name in sorted(json.loads(row["streams"])):  # in (path, name) order, like find
                 if regex.fullmatch(name):
                     yield row, name

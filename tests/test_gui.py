@@ -1491,3 +1491,18 @@ def test_an_inner_disks_job_is_titled_by_its_file_and_where_it_was():
         shown = inner_title("inner-5e", f"inner:{composite}#1:/x.zip")
         assert shown == "x.zip (inside a URL)" and "SECRET" not in shown, shown       # URLs inside a composite too
     assert inner_title("meta", "/cases/meta.img") == "meta"                    # any other disk: its saved name
+
+
+def test_finds_answer_says_which_build_of_the_index_it_is_of(server, env, fat_image):
+    server.json("POST", "/api/disks", {"name": "t", "url": str(fat_image[0] if isinstance(fat_image, tuple) else fat_image)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    if job:
+        server.wait_job(job["id"])
+    response, raw = server.request("GET", vol_url("t", label, "find", pattern="*", limit=1))
+    build = response.headers["X-Cdexp-Index-Build"]
+    volume = next(v for v in server.json("GET", "/api/disks/t")["volumes"] if v["label"] == label)
+    assert response.status == 200 and len(json.loads(raw)) == 1 and build == volume["index_build"]
+    assert response.headers["X-Cdexp-Truncated"] == "1"
+    server.json("GET", vol_url("t", label, "find", pattern="*", offset=1, index_build="0" * 32), expect=409)
+    assert server.json("GET", vol_url("t", label, "find", pattern="*", offset=1, index_build=build))

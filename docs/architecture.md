@@ -614,7 +614,7 @@ flowchart LR
   volume's label (`state.index_is_complete`).
 - `ls` returns one page of a folder (`LS_LIMIT`, 10,000 entries, with `offset`), and says in
   `X-Cdexp-Truncated` whether more follow; `find` merges the name and stream queries in path order and stops
-  reading after `FIND_LIMIT` + 1 results. The Explorer tree (`ExplorerTree.tsx`) reads every page of a folder
+  reading after `limit` + 1 results (`FIND_LIMIT` unless asked for). The Explorer tree (`ExplorerTree.tsx`) reads every page of a folder
   until a page holds a file (folders are listed first), so it shows up to 50,000 subfolders
   (`TREE_MAX_FOLDERS`), then a line that opens the folder view.
 - `DiskState.layout` includes `evidence` (`cli.evidence_lines`: an EnCase image's case details, stored
