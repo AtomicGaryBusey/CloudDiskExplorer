@@ -9,6 +9,8 @@
 
 - **Added:** a file in an ISO image's Rock Ridge tree has the POSIX mode and the owner and group ids that its image records,
   in `stat`, in the GUI's properties (feature `rock-ridge-owner`) and for `find --mode`.
+- **Fixed:** a file on a crafted Btrfs or ZFS volume whose mode has more than 16 bits stopped `stat` of it and, in the GUI,
+  the list of its folder.
 - **Fixed, can affect results:** on a damaged disc, Rock Ridge's times were not used: only the time in the ISO 9660 record
   was given.
 - **Added:** a file in an ISO image's Rock Ridge tree has the access, change and creation times that its image records, and

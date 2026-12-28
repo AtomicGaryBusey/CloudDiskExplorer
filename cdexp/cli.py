@@ -2459,9 +2459,9 @@ _UDF_FLAGS = [(0x01, "hidden"), (0x02, "directory"), (0x04, "deleted"), (0x08, "
 def attribute_names(value: int, fs_type: str | None) -> list[str]:
     """The `attributes` column as words, read as the file system that wrote it means it."""
     if fs_type in POSIX_MODE_FS:
-        import stat
+        from .names import mode_text
 
-        return [f"mode {stat.filemode(value)} ({value & 0o7777:04o})"]
+        return [f"mode {mode_text(value)} ({value & 0o7777:04o}{f'; {value:#x} as stored, and a mode has 16 bits' if value >> 16 else ''})"]
     if fs_type in ("iso9660", "udf"):
         return [name for bit, name in (_ISO_FLAGS if fs_type == "iso9660" else _UDF_FLAGS) if value & bit]
     return _attribute_names(value)

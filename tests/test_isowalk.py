@@ -41,6 +41,15 @@ def test_times_and_owner_are_kept_on_a_damaged_disc():
         assert (e.unix, e.mtime, e.atime, e.ctime) == (sound[path].unix, sound[path].mtime, sound[path].atime, sound[path].ctime)
 
 
+def test_of_two_owners_the_last_is_taken():
+    """As Linux does, which goes through a record's fields in turn (the commit security review)."""
+    px = [b"".join(map(_both, (mode, 1, uid, 7))) for mode, uid in ((0o100644, 501), (0o104755, 0))]
+    record = isowalk.Record((0, 0), (0, 0), None, 0, b"A", _fields(*((b"PX", data) for data in px)))
+    walk = IsoWalk(io.BytesIO(_disc()), "rockridge")
+    walk._posix(record)
+    assert record.facts == {"unix": (0o104755, 0, 7)}
+
+
 def _records(disc) -> list[int]:
     """Where the root folder's records are."""
     at, out = _root(disc), []

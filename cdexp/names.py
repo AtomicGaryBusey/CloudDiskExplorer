@@ -11,8 +11,15 @@ escape for bytes that are not UTF-8 (`\\xNN`, in index.py).
 from __future__ import annotations
 
 import re
+import stat
 
 _LONE = re.compile("[\ud800-\udfff]")
+
+
+def mode_text(mode: int) -> str:
+    """ls -l's ten characters for an st_mode (file type, then rwx with setuid, setgid and sticky). A mode has 16 bits;
+    several file systems and formats keep it in 32 or 64, and stat.filemode raises where one is set past the 16."""
+    return stat.filemode(mode & 0xFFFF)
 
 
 def decode_utf16(raw: bytes) -> str:

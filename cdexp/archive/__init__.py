@@ -22,13 +22,13 @@ from __future__ import annotations
 
 import io
 import os
-import stat
 import struct
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from ..account import NOT_READ
+from ..names import mode_text
 from ..unread import unanswered
 from .stream import ArchiveError, Decompressed
 
@@ -108,10 +108,6 @@ def dos_time(date: int, time: int) -> int | None:
 
 def filetime(value: int) -> int | None:
     return (value - 116444736000000000) * 100 if value else None
-
-
-def mode_text(mode: int) -> str:
-    return stat.filemode(mode)
 
 
 def _visible(name: str) -> str:

@@ -21,6 +21,7 @@ from datetime import date, timedelta
 from . import accountlog
 from . import bounded
 from . import files
+from .names import mode_text
 
 MAX_ETC_FILE = 4 << 20       # /etc/passwd, shadow, group, a sudoers file: larger is not read
 MAX_ACCOUNTS = 100_000
@@ -650,10 +651,6 @@ def find_accounts(volume, disk, index) -> list[dict]:
 
 
 # -- ext inode owner and mode ---------------------------------------------------------------------------------------
-
-def mode_text(mode: int) -> str:
-    """ls -l's ten characters for an st_mode (file type, then rwx with setuid, setgid and sticky)."""
-    return statmod.filemode(mode)
 
 
 FILE_TYPES = {statmod.S_IFREG: "file", statmod.S_IFDIR: "directory", statmod.S_IFLNK: "symlink",

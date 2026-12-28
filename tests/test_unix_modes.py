@@ -147,3 +147,13 @@ def test_unusual_setuid_files_come_first_and_usr_local_is_not_the_distributions(
     listed = [r["program"] for r in reader.rows if r]
     assert listed[0] == "/usr/libexeC/zz" and len(listed) == 3    # first, though after /usr/bin by path
     assert any("those outside the system program folders first (1 of them)" in n for n in reader.notes)
+
+
+@pytest.mark.parametrize("fs_type", ["btrfs", "zfs"])
+def test_a_mode_of_more_than_16_bits_is_shown(fs_type):
+    """These keep it in 32 and 64 bits, and stat.filemode raises for more than 16: one crafted entry, and its folder
+    was not listed (the commit security review)."""
+    assert cli.attribute_names(0o100644, fs_type) == ["mode -rw-r--r-- (0644)"]
+    for wide in (1 << 16, 1 << 31, (1 << 63) - 1 - 0xFFFF):
+        assert cli.attribute_names(wide | 0o104755, fs_type) == [
+            f"mode -rwsr-xr-x (4755; {wide | 0o104755:#x} as stored, and a mode has 16 bits)"]

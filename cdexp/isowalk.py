@@ -302,7 +302,7 @@ class IsoWalk:
             elif kind == b"RE":
                 moved = True
             elif kind == b"PX" and len(data) >= 32:         # each number in both byte orders; the second is the links'
-                record.facts.setdefault("unix", tuple(struct.unpack_from("<I", data, at)[0] for at in (0, 16, 24)))
+                record.facts["unix"] = tuple(struct.unpack_from("<I", data, at)[0] for at in (0, 16, 24))    # of two, the last, as Linux
             elif kind == b"TF" and data:
                 record.facts.update(_times(data))
         return name, (b"/".join(parts) or b"/") if linked else b"", child, moved

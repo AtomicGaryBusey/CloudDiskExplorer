@@ -36,10 +36,10 @@ import hashlib
 import json
 import posixpath
 import re
-import stat
 
 from . import bounded
 from . import files
+from .names import mode_text
 from .unread import Notes
 
 MAX_FILE = 1 << 20
@@ -1019,7 +1019,7 @@ def _setuid(reader: Reader) -> None:
         owner = (names.get(uid) or str(uid)) if isinstance(uid, int) else None
         bits = " and ".join(b for b, on in (("setuid", mode & 0o4000), ("setgid", mode & 0o2000)) if on)
         unusual = not _system_program(row["path"])
-        note = f"mode {stat.filemode(mode)} ({mode & 0o7777:04o})" + (
+        note = f"mode {mode_text(mode)} ({mode & 0o7777:04o})" + (
             f"; runs as its owner{f' ({owner})' if owner else ''}" if mode & 0o4000 else "") + (
             "; outside the folders a distribution keeps its own in: seldom, and a known way to keep root"
             if unusual else "")

@@ -15,6 +15,7 @@ import json
 import lzma
 import random
 import struct
+import time
 from pathlib import Path
 from urllib.parse import quote
 
@@ -707,5 +708,16 @@ def test_the_mode_and_owner_of_a_rock_ridge_entry(images, env, server, tmp_path,
     cli.main(["find", str(image), "*", "--mode", "setuid"])
     shown = capsys.readouterr().out
     assert len(shown.splitlines()) == len(files) and all(path in shown for path in files)
+    cli.main(["add", "owned", str(image)])
+    server.json("POST", vol_url("owned", "0", "index"), {}, expect=202)
+    for _ in range(100):
+        answer, raw = server.request("GET", vol_url("owned", "0", "find", mode="setuid"))
+        if answer.status == 200:
+            break
+        time.sleep(0.05)
+    rows = json.loads(raw)
+    rows = rows if isinstance(rows, list) else rows["entries"]
+    assert sorted(r["path"] for r in rows) == files
+    assert all(r["unix_owner"] == {"uid": 501, "gid": 20} and r["attributes"][-1] == "mode -rwsr-xr-x (4755)" for r in rows)
     with pytest.raises(SystemExit, match="keep no POSIX mode"):         # refused, not empty: this tree has none
         cli.main(["find", str(image), "*", "--mode", "setuid", "-v", "0:joliet"])
