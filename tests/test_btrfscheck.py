@@ -183,9 +183,23 @@ def test_what_is_past_a_limit_is_said(monkeypatch):
 
 def test_checksums_of_more_data_than_there_is_room_for():
     check = _checker(_image())
-    check.data_read = 4 * check.size + 1
+    check.data_read = 2 * check.size + 1
     check.data(check.logical.chunks[0].offset, bytes(4), False)
     assert check.data_stopped and check.findings[0]["check"] == "limit"
+
+
+def test_a_chunk_that_names_more_copies_than_there_can_be():
+    """A crafted chunk can name thousands: each block and sector was read in all of them, and counted as read once."""
+    data = _image()
+    check = _checker(data)
+    chunks = check.logical.chunks
+    for k, chunk in enumerate(chunks):
+        chunks[k] = chunk._replace(stripes=chunk.stripes * 50, num_stripes=50 * len(chunk.stripes))
+    findings, _ = check.run_all()
+    assert check.copies == 2 * 97 and check.data_read == 124 * 4096
+    crowded = [f["detail"] for f in findings if "copies, where its profile has" in f["detail"]]
+    assert len(crowded) == len({c.offset for c in chunks} & check.crowded) >= 2
+    assert all(len(btrfs._other_places(chunk, chunk.offset)) <= 1 for chunk in chunks)     # a read's too
 
 
 def test_a_volume_whose_checksums_are_not_known():

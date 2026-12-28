@@ -62,6 +62,7 @@ class _Check:
         self.blocks = btrfs._Blocks(self.sb)        # of its own: what is found here is not said to be of a file that is read
         self.budget, self.findings, self.listed = Budget(MAX_FAILED), [], {}
         self.seen: set[int] = set()
+        self.crowded: set[int] = set()              # chunks that name more copies than there can be
         self.roots: list[tuple] = []                # (order, tree, address, generation, level, of the log)
         self.stopped = self.data_stopped = False
         self.copies = self.below = self.partial = self.unchecked = self.items = 0
@@ -130,11 +131,14 @@ class _Check:
 
         if chunk.type & BTRFS_BLOCK_GROUP_STRIPE_MASK:      # spread over devices: as it is read
             return [(self.logical, address, f"logical address {address:#x}", None)]
-        out = []
-        for stripe in chunk.stripes:
-            if stripe.fh is not None:
-                at = stripe.offset + address - chunk.offset
-                out.append((stripe.fh, at, f"byte {at} of the volume", at))
+        out, most = [], btrfs._allowed_copies(chunk)
+        if len(chunk.stripes) > most and chunk.offset not in self.crowded:
+            self.crowded.add(chunk.offset)
+            self.finding("pointer", f"the chunk at logical address {chunk.offset:#x} names {len(chunk.stripes)} copies, where its "
+                                    f"profile has {most}: the others were not checked")
+        for stripe in [stripe for stripe in chunk.stripes if stripe.fh is not None][:most]:
+            at = stripe.offset + address - chunk.offset
+            out.append((stripe.fh, at, f"byte {at} of the volume", at))
         return out
 
     # -- the trees --
@@ -252,19 +256,20 @@ class _Check:
             step -= step % self.sector
             if step <= 0:
                 return
-            if self.data_read > 4 * self.size:      # each sector is named once, so this is crafted
+            if self.data_read > 2 * self.size:      # every copy counted: each place is named once, so this is crafted
                 self.data_stopped = True
                 self.finding("limit", "the checksum tree names more data than the volume can hold: the rest not checked", "note")
                 return
             first = (at - address) // self.sector * self.sum_size
-            self.run(chunk, at, step, sums[first:first + step // self.sector * self.sum_size], in_log)
+            copies = self.run(chunk, at, step, sums[first:first + step // self.sector * self.sum_size], in_log)
             before = self.data_read // (PROGRESS << 20)
-            self.data_read += step
+            self.data_read += step * copies
             if self.data_read // (PROGRESS << 20) != before:
                 self.log(f"check-volume: {self.data_read >> 20} MiB of files' data checked")
             at += step
 
-    def run(self, chunk, address: int, length: int, sums: bytes, in_log: bool) -> None:
+    def run(self, chunk, address: int, length: int, sums: bytes, in_log: bool) -> int:
+        """Check some sectors in every copy, of which it gives the number."""
         places, wrong = self.places(chunk, address), {}         # {sector: [what is wrong with each copy]}
         for fh, at, words, on_volume in places:
             raw, bad = around(fh, at, length, self.budget)
@@ -294,6 +299,7 @@ class _Check:
                 last = [n, whys, run]
                 continue
             last[0] = n
+        return len(places)
 
     def extent(self, tree: int, inode: int, offset: int, data: bytes) -> None:
         """Whose data a run of wrong sectors is: the first file met that has it."""

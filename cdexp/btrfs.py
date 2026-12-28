@@ -419,6 +419,14 @@ class _CheckedData:
             _damage(exc)                        # what is under it stays unchecked, and is said
 
 
+def _allowed_copies(chunk) -> int:
+    """How many copies a chunk's profile has. One that names more is crafted (Linux refuses it), and a read of each for
+    every block and sector would be work without end."""
+    from dissect.btrfs.c_btrfs import BTRFS_BLOCK_GROUP_PROFILE_MASK, BTRFS_RAID_ATTRIBUTES
+
+    return BTRFS_RAID_ATTRIBUTES[chunk.type & BTRFS_BLOCK_GROUP_PROFILE_MASK][0]
+
+
 def _other_places(chunk, address: int) -> list:
     """(device, place) of each copy of what is at a logical address but the one dissect.btrfs reads."""
     from dissect.btrfs.c_btrfs import BTRFS_BLOCK_GROUP_RAID1_MASK, c_btrfs
@@ -426,7 +434,7 @@ def _other_places(chunk, address: int) -> list:
     if not chunk.type & (c_btrfs.BTRFS_BLOCK_GROUP.DUP | BTRFS_BLOCK_GROUP_RAID1_MASK):
         return []
     here = [s for s in chunk.stripes if s.fh is not None]
-    return [(s.fh, s.offset + address - chunk.offset) for s in here[1:]]
+    return [(s.fh, s.offset + address - chunk.offset) for s in here[1:_allowed_copies(chunk)]]
 
 
 def _blocks(btrfs) -> _Blocks | None:
