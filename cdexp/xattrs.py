@@ -42,6 +42,10 @@ ACL_TAGS = {1: "user", 2: "user", 4: "group", 8: "group", 16: "mask", 32: "other
 NODES = {0xFEBE: (16, 12), 0x3EBE: (64, 56)}        # XFS: a node block's magic -> its header's length, where its count is
 
 
+class TooMuch(Exception):
+    """More than one file, or a Pass, may read. (No ValueError: a reader of a tree takes that for damage to it.)"""
+
+
 class _Reader:
     """The volume's bytes, no more than MAX_READ of them, or FILE_READ and what a Pass has left."""
 
@@ -52,7 +56,7 @@ class _Reader:
     def charge(self, size: int) -> None:
         """Before `size` bytes are read, or made."""
         if size > self.left:
-            raise ValueError(f"its attributes are in more than {self.most >> 10} KiB: the rest not read")
+            raise TooMuch(f"its attributes are in more than {self.most >> 10} KiB: the rest not read")
         self.left -= size
         if self.many is not None:
             self.many.left -= size          # (below 0 by one file's share at most: whoever asks looks before each file)
@@ -77,6 +81,13 @@ class Pass:
         self.layout = Layout(volume.fs) if volume.fs_type == "ext" else None
 
 
+def inode_of(volume, row) -> int | None:
+    """The inode of an index entry. The index has none for the root folder of Btrfs, F2FS and EROFS: its reader has."""
+    if row["ref"] is None and row["path"] == "/" and volume.fs_type in READ_ON:
+        return getattr(getattr(volume.fs, "root_entry", None), "ref", None)
+    return row["ref"]
+
+
 def of_entry(volume, ref: int, many: Pass | None = None) -> tuple[list[dict], list[str]]:
     """(attributes, problems) of an inode: {name, value (None where it was not read), size, where}. An error of a source
     that did not answer is raised, any other is among the problems. `many`: for a caller that asks this of
@@ -87,11 +98,11 @@ def of_entry(volume, ref: int, many: Pass | None = None) -> tuple[list[dict], li
         if volume.fs_type == "ext":
             _ext(volume.fs, ref, out, problems, many)
         elif volume.fs_type == "btrfs":
-            _btrfs(volume.fs, ref, out, problems)
+            _btrfs(volume.fs, ref, out, problems, many)
         elif volume.fs_type == "f2fs":
-            _f2fs(volume.fs, ref, out, problems)
+            _f2fs(volume.fs, ref, out, problems, many)
         elif volume.fs_type == "erofs":
-            _erofs(volume.fs, ref, out, problems)
+            _erofs(volume.fs, ref, out, problems, many)
         else:
             _xfs(volume.fs, ref, out, problems, many)
     except Exception as exc:
@@ -100,7 +111,10 @@ def of_entry(volume, ref: int, many: Pass | None = None) -> tuple[list[dict], li
         problems.append(failed_because(exc))
     if len(out) > MAX_LISTED:
         problems.append(f"more than {MAX_LISTED} attributes: the rest not listed")
-    return out[:MAX_LISTED], list(problems)
+    del out[MAX_LISTED:]
+    if many:                    # (ext and XFS leave out the others before their values are read)
+        out = [a if many.values else {**a, "value": None} for a in out if many.wanted(a["name"])]
+    return out, list(problems)
 
 
 # -- ext ---------------------------------------------------------------------------------------------------------------
@@ -255,14 +269,17 @@ def _xfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
 
 # -- Btrfs -------------------------------------------------------------------------------------------------------------
 
-def _btrfs(fs, ref: int, out: list, problems: list) -> None:
-    """Items of the inode in its subvolume's tree, one for each hash of a name: names with the same hash share one."""
-    left = MAX_READ
-    for item in fs.attribute_items(ref):
+def _btrfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
+    """Items of the inode in its subvolume's tree, one for each hash of a name: names with the same hash share one. The
+    tree blocks are kept by the tree's reader, so only those read for this file are charged, and each item."""
+    left, reader = MAX_READ, _Reader(None, many)
+    for item in fs.attribute_items(ref, reader.charge if many else None):
         if isinstance(item, str):
             problems.append(item)
             return
         left -= len(item)
+        if many:
+            reader.charge(len(item))
         if left < 0 or len(out) > MAX_LISTED:
             problems.append("its attributes are more than any that Linux writes: the rest not read")
             return
@@ -299,14 +316,17 @@ def _packed(raw: bytes, at: int, order: str, where, out: list, problems: list) -
         at = end + 3 & ~3
 
 
-def _f2fs(fs, ref: int, out: list, problems: list) -> None:
+def _f2fs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
     from .f2fs import BLOCK, DEF_ADDRS_PER_INODE, I_ADDR
 
+    reader = _Reader(None, many)
+    reader.charge(2 * BLOCK)                    # a node, and the block of the table that says where it is
     inode = fs.inode(ref)
     held = 4 * inode["xattr_words"]
     raw = inode["raw"][I_ADDR + 4 * DEF_ADDRS_PER_INODE - held:][:held]
     node, = struct.unpack_from("<I", inode["raw"], 76)
     if node:
+        reader.charge(2 * BLOCK)
         try:
             raw += fs.node(node, ref)[:BLOCK - 24]          # (its footer)
         except Exception as exc:
@@ -321,8 +341,10 @@ def _f2fs(fs, ref: int, out: list, problems: list) -> None:
             f"in node {node}" if at >= held else f"in the inode and node {node}", out, problems)
 
 
-def _erofs(fs, ref: int, out: list, problems: list) -> None:
-    inode, reader = fs.inode(ref), _Reader(fs.fh)
+def _erofs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
+    reader = _Reader(fs.fh, many)
+    reader.charge(64)
+    inode = fs.inode(ref)
     if not inode["xattrs_size"]:
         return
     raw = reader.at(inode["xattrs_at"], inode["xattrs_size"])
@@ -430,14 +452,14 @@ SEARCHED = {        # `find --with`: the attributes that each word takes. (syste
 
 
 def having(volume, rows, words, stop_after: int | None = None) -> tuple[dict, str, bool]:
-    """Of `rows` (index entries of an ext or XFS volume), those with an attribute for each of `words` (SEARCHED):
+    """Of `rows` (index entries of a volume of READ_ON), those with an attribute for each of `words` (SEARCHED):
     ({position in rows: (the attributes' names, sorted, NAMES_KEPT at most; how many)}, what was read and what was not, in words, whether all were looked at). Each inode is read once,
     as it is now, and no value; PASS_READ bytes in all, and no more rows once more than `stop_after` have them."""
     many = Pass(volume, lambda name: any(SEARCHED[word](name) for word in words), values=False)
     seen: dict[int, tuple] = {}
     kept, looked, deleted, first, broken = {}, 0, 0, None, 0
     for at, row in enumerate(rows):
-        ref = row["ref"]
+        ref = inode_of(volume, row)
         if ref not in seen:
             if many.left <= 0 or stop_after is not None and len(kept) > stop_after:
                 break
@@ -473,9 +495,10 @@ def details(volume, row) -> dict | None:
     CLI and the GUI's API give it, or None: another file system, no inode, or nothing to say."""
     from .ntfsmeta import preview
 
-    if volume.fs_type not in READ_ON or row["ref"] is None:
+    ref = inode_of(volume, row)
+    if volume.fs_type not in READ_ON or ref is None:
         return None
-    found, problems = of_entry(volume, row["ref"])
+    found, problems = of_entry(volume, ref)
     if not found and not problems:
         return None
     said = []

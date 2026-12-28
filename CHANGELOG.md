@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `find --with ea`, `--with user-ea` and `--with acl`, and the programs with file capabilities of `persistence`, on Btrfs, F2FS
+  and EROFS too.
 - **Fixed:** an HFS+ or NTFS volume opened by the copy of its header or boot sector could be said to miss terabytes: the size was
   taken from the damaged one. It is now the copy's (Codex's review of stable-20261228).
 - **Changed:** `fat-orphans` says in a directory's own rows that the earlier boot sectors were tried on it and none fits, and gives this

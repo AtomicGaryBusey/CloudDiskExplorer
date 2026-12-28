@@ -19,6 +19,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 LINUX = json.loads(lzma.open(FIXTURES / "xattrs-linux.json.xz").read())
 ACLS = {"system.posix_acl_access": "trusted.SGI_ACL_FILE", "system.posix_acl_default": "trusted.SGI_ACL_DEFAULT"}
 KINDS = sorted(LINUX)
+MORE = json.loads(lzma.open(FIXTURES / "xattrs-more.json.xz").read())
+EVERY = {**LINUX, **MORE}
 
 
 @pytest.fixture
@@ -363,22 +365,23 @@ def _found(capsys, path, *words):
     return {line.split()[2]: line.partition("  [attributes: ")[2].rstrip("]") for line in out.out.splitlines()}, out.err
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", sorted(EVERY))
 def test_find_with_attributes_lists_the_files_linux_lists_them_for(image, kind, capsys, tmp_path, monkeypatch, server):  # noqa: F811
     """`find --with ea` listed nothing on a volume where files have attributes."""
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
-    path, fs, linux = str(image(kind)), kind.rstrip("2345"), LINUX[kind]
+    path, fs, linux = str(image(kind)), {"f2fs": "f2fs"}.get(kind, kind.rstrip("2345")), EVERY[kind]
     takes = {"ea": lambda n: True, "user-ea": lambda n: n.startswith("user."), "acl": lambda n: "acl" in n.lower()}
+    tops = ("/home", "/before") if kind == "btrfs" else ("",)               # (Btrfs: a subvolume and its snapshot)
     want = {word: {p for p, held in linux.items() if any(map(take, held))} for word, take in takes.items()}
-    assert want["acl"] == {"/etc", "/etc/acl.txt"} and want["user-ea"] < want["ea"] and "/etc/none.txt" not in want["ea"]
+    assert want["acl"] == {top + "/etc" for top in tops} | {top + "/etc/acl.txt" for top in tops} and want["user-ea"] < want["ea"] < set(linux)
     cli.main(["index", path])
     for word, files_ in want.items():
         found, said = _found(capsys, path, "--with", word)
         assert set(found) == files_, word
         assert f"entries looked at, {len(files_)} with what was asked for\n" in said and "NOT looked at" not in said
     found, _ = _found(capsys, path, "--with", "acl", "--with", "user-ea")        # both: the folder alone
-    assert set(found) == {"/etc"} and "user.folder" in found["/etc"] and "acl" in found["/etc"].lower()
+    assert set(found) == {top + "/etc" for top in tops} and all("user.folder" in n and "acl" in n.lower() for n in found.values())
     assert _found(capsys, path, "--with", "user-ea", "--type", "executable")[0] == {}
 
     for name, only in cli.WITH_ONLY.items():
@@ -404,10 +407,10 @@ def test_find_with_attributes_lists_the_files_linux_lists_them_for(image, kind, 
 
 
 def test_with_filters_by_file_system():
-    assert set(cli.WITH_ONLY) | {"truncated-times"} == set(cli.WITH_NAMES)
+    assert set(cli.WITH_ONLY) | {"truncated-times"} == set(cli.WITH_NAMES) and cli.IN_INODES == xattrs.READ_ON
     assert cli.with_filters(["ea"], "ntfs") == ([cli.WITH_FILTERS["ea"]], [])
     assert cli.with_filters(["acl", "ea", "acl"], "xfs") == ([], ["acl", "ea"])
-    for name, fs, said in (("ea", "fat", "on NTFS, ext and XFS only".replace(",", " and", 1)), ("acl", "ntfs", "on ext and XFS only"),
+    for name, fs, said in (("ea", "fat", "on NTFS, ext, XFS, Btrfs, F2FS and EROFS only"), ("acl", "ntfs", "on ext, XFS, Btrfs, F2FS and EROFS only"),
                            ("mixed-utc-offsets", "ntfs", "on exFAT only")):
         with pytest.raises(SystemExit) as refused:
             cli.with_filters([name], fs)
@@ -502,7 +505,6 @@ def test_an_attribute_name_that_is_not_utf_8_fails_no_search_and_no_download(kin
 
 # -- Btrfs -------------------------------------------------------------------------------------------------------------
 
-MORE = json.loads(lzma.open(FIXTURES / "xattrs-more.json.xz").read())
 BTRFS = MORE["btrfs"]
 
 
@@ -563,10 +565,10 @@ def test_what_a_damaged_btrfs_says_of_its_attributes(image, monkeypatch):
             ([item(b"user.a", b"1") + bytes(7), item(b"user.c", b"")], ["user.a", "user.c"], "goes on past its end"),
             ([item(b"", b"1")], [], "goes on past its end"),
             ([item(b"user.a", b"1")] * (xattrs.MAX_LISTED + 9), ["user.a"] * xattrs.MAX_LISTED, "more than any that Linux writes")):
-        monkeypatch.setattr(volume.fs, "attribute_items", lambda ref, items=items: iter(items))
+        monkeypatch.setattr(volume.fs, "attribute_items", lambda ref, before=None, items=items: iter(items))
         found, problems = xattrs.of_entry(volume, 1)
         assert [a["name"] for a in found] == names and said in problems[0]
-    monkeypatch.setattr(volume.fs, "attribute_items", lambda ref: (item(b"user.a", bytes(16000)) for _ in range(1 << 30)))
+    monkeypatch.setattr(volume.fs, "attribute_items", lambda ref, before=None: (item(b"user.a", bytes(16000)) for _ in range(1 << 30)))
     monkeypatch.setattr(xattrs, "MAX_READ", 100_000)
     found, problems = xattrs.of_entry(volume, 1)
     assert len(found) == 6 and problems == ["its attributes are more than any that Linux writes: the rest not read"]
@@ -838,11 +840,106 @@ def test_values_in_inodes_of_their_own_are_charged_with_their_inodes(image, monk
     assert xattrs.of_entry(volume, ref, many) == ([], ["its attributes are in more than 9 KiB: the rest not read"])
 
 
+@pytest.mark.parametrize("kind", sorted(MORE))
+def test_the_programs_with_capabilities_on_btrfs_f2fs_and_erofs(kind, image, looked):
+    def executable(db):                 # (as made, they have no execute bit)
+        db.execute("UPDATE entries SET attributes = attributes | 73 WHERE kind = 'file'")
+    rows, notes = looked(image(kind), executable)
+    programs = sorted(p for p, held in MORE[kind].items() if "security.capability" in held)
+    files = sum(1 for p in MORE[kind] if "." in p or p.endswith("/tool"))
+    assert sorted(r["program"] for r in rows) == programs and len(programs) == (2 if kind == "btrfs" else 1)
+    assert all(r["note"].startswith("cap_setuid,cap_net_raw=ep: part of root's rights") for r in rows)
+    assert notes == [f"file capabilities: looked for in {files} executable file(s), found in {len(programs)}"]
+
+
+@pytest.mark.parametrize("kind", sorted(MORE))
+def test_a_pass_over_btrfs_f2fs_and_erofs_reads_no_more_than_it_may(kind, image, monkeypatch):
+    volume = _volume(image(kind))
+    refs = {e.path: e.ref for e in volume.fs.entries()}
+    names = xattrs.Pass(volume, lambda name: name.startswith("user."), values=False)
+    values = xattrs.Pass(volume, "user.long")
+    for path, held in MORE[kind].items():
+        found, problems = xattrs.of_entry(volume, refs[path], names)
+        assert {a["name"]: (a["value"], a["size"]) for a in found} == {
+            n: (None, len(v) // 2) for n, v in held.items() if n.startswith("user.")} and problems == []
+        found, _ = xattrs.of_entry(volume, refs[path], values)
+        assert {a["name"]: a["value"].hex() for a in found} == {n: v for n, v in held.items() if n == "user.long"}
+    assert names.left < xattrs.PASS_READ
+
+    long = next(p for p in refs if p.endswith("/long.txt"))
+    size = len(MORE[kind][long]["user.long"]) // 2
+    volume = _volume(image(kind))                               # nothing of it kept yet
+    volume.fs.entries()
+    real, read = volume.fh.read, []
+    monkeypatch.setattr(volume.fh, "read", lambda n=-1: read.append(n) or real(n))
+    many = xattrs.Pass(volume, "user.long")
+    assert xattrs.of_entry(volume, refs[long], many)[0]
+    charged = xattrs.PASS_READ - many.left
+    assert charged >= max(sum(read), size) and charged < size + 64 * 1024, (charged, read)
+    monkeypatch.setattr(xattrs, "FILE_READ", size - 1 if kind != "f2fs" else 3 * 4096)
+    found, problems = xattrs.of_entry(volume, refs[long], many)
+    assert found == [] and problems[0].startswith("its attributes are in more than ") and "damaged" not in problems[0]
+
+
+def test_the_attributes_of_a_root_folder_the_index_has_no_inode_for(image, capfdbinary, tmp_path, monkeypatch, server):  # noqa: F811
+    """An EROFS image whose superblock names /etc as its root: nothing was said of the root's attributes."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = image("erofs")
+    etc = next(e.ref for e in _volume(path).fs.entries() if e.path == "/etc")
+    _patch(path, 1024 + 14, struct.pack("<H", etc))
+    cli.main(["index", str(path)])
+    cli.main(["stat", str(path), "/"])
+    assert b"user.folder" in capfdbinary.readouterr().out
+    cli.main(["cat", str(path), "/", "--ea", "user.folder"])
+    value = bytes.fromhex(MORE["erofs"]["/etc"]["user.folder"])
+    assert capfdbinary.readouterr().out == value
+    cli.main(["find", str(path), "*", "--with", "acl"])
+    out = capfdbinary.readouterr()
+    assert b"  /  [attributes: system.posix_acl_default]" in out.out and b"not read whole" not in out.err
+    server.json("POST", "/api/disks", {"name": "x", "url": str(path)}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    cli.main(["index", "x", "-v", label])
+    assert "/" in {row["path"] for row in server.json("GET", vol_url("x", label, "find", **{"with": "acl"}))}
+    assert {a["name"] for a in server.json("GET", vol_url("x", label, "entry", path="/"))["xattrs"]["attributes"]} == set(
+        MORE["erofs"]["/etc"])
+    response, raw = server.request("GET", vol_url("x", label, "download", path="/", variant="ea", stream="user.folder"))
+    assert response.status == 200 and raw == value
+
+
+def test_btrfs_tree_blocks_are_charged_when_they_are_read(image):
+    volume = _volume(image("btrfs"))
+    fs = volume.fs
+    ref = next(e.ref for e in fs.entries() if e.path == "/home/etc/long.txt")
+    kept, fresh = [], []
+    list(fs.attribute_items(ref, kept.append))
+    tree = fs._inodes[ref].subvolume.tree
+    tree._read_node.cache_clear()
+    list(fs.attribute_items(ref, fresh.append))
+    assert kept == [] and fresh and set(fresh) == {fs.fs.sb.nodesize}
+
+    def refuse(size):
+        raise xattrs.TooMuch("enough")
+    tree._read_node.cache_clear()
+    with pytest.raises(xattrs.TooMuch, match="^enough$"):
+        list(fs.attribute_items(ref, refuse))
+    tree._read_node.cache_clear()
+    assert xattrs.of_entry(volume, ref)[0]                      # nobody counts now
+
+
+def test_what_a_filter_leaves_out_is_still_counted_as_too_many(image, monkeypatch):
+    volume = _volume(image("f2fs"))
+    ref = volume.fs.get("/etc/block.txt").ref if hasattr(volume.fs, "get") else next(
+        e.ref for e in volume.fs.entries() if e.path == "/etc/block.txt")
+    monkeypatch.setattr(xattrs, "MAX_LISTED", 2)
+    assert xattrs.of_entry(volume, ref, xattrs.Pass(volume, "security.capability")) == ([], ["more than 2 attributes: the rest not listed"])
+
+
 def test_persistence_says_where_capabilities_are_not_looked_for(tmp_path):
     from types import SimpleNamespace
 
     from cdexp import linuxpersist
 
-    reader = linuxpersist.Reader(SimpleNamespace(fs_type="btrfs"), None, None)
+    reader = linuxpersist.Reader(SimpleNamespace(fs_type="hfs"), None, None)
     linuxpersist._capabilities(reader)
-    assert list(reader.notes) == ["programs with file capabilities not looked for: cdexp reads those of ext and XFS, not of btrfs"]
+    assert list(reader.notes) == ["programs with file capabilities not looked for: cdexp reads those of ext, XFS, Btrfs, F2FS and EROFS, not of hfs"]

@@ -123,7 +123,7 @@ export interface Entry {
     links: number;
     dtime: string | null;
   } | null;
-  /** ext and XFS, single entry: its extended attributes (feature linux-xattrs). Absent where it has none. */
+  /** ext, XFS, Btrfs, F2FS and EROFS, single entry: its extended attributes (feature linux-xattrs). Absent where it has none. */
   xattrs?: {
     attributes: {
       name: string;

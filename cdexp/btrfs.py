@@ -164,6 +164,8 @@ METADATA_UUID = 1 << 10             # BTRFS_FEATURE_INCOMPAT_METADATA_UUID: btrf
 _XXH = (0x9E3779B185EBCA87, 0xC2B2AE3D27D4EB4F, 0x165667B19E3779F9, 0x85EBCA77C2B2AE63, 0x27D4EB2F165667C5)
 # the tree blocks with no sound copy a piece of work was led through: a set, where someone wants to know
 _led_through: contextvars.ContextVar = contextvars.ContextVar("cdexp_btrfs_led_through", default=None)
+# called with the size of each tree block before it is read from the disk (not for one the tree still keeps)
+_before_read: contextvars.ContextVar = contextvars.ContextVar("cdexp_btrfs_before_read", default=None)
 
 
 def _xxhash64(data: bytes) -> int:
@@ -558,6 +560,9 @@ def _tree_classes():
             blocks = _blocks(self.btrfs)
             if blocks is None:
                 return super()._read_node(address)
+            before = _before_read.get()
+            if before is not None:
+                before(blocks.size)
             first = failed = None
             try:
                 first = bytes(self.btrfs._read_node(address))
@@ -836,9 +841,9 @@ class BtrfsFS:
                         f"(logical address {', '.join(hex(a) for a in sorted(led)[:MAX_BLOCKS_SHOWN])}): its size and "
                         "contents can be wrong") or ""
 
-    def attribute_items(self, ref: int):
+    def attribute_items(self, ref: int, before_read=None):
         """The raw items that hold an entry's extended attributes, and then, where tree blocks with no sound copy led to
-        them, what to say of it (a str)."""
+        them, what to say of it (a str). `before_read(size)` is called before each tree block that is read for them."""
         from dissect.btrfs.c_btrfs import c_btrfs
 
         self.entry(ref)
@@ -846,7 +851,7 @@ class BtrfsFS:
         if inode is None or getattr(inode, "subvolume", None) is None:
             return
         led: set[int] = set()
-        token = _led_through.set(led)
+        token, counted = _led_through.set(led), _before_read.set(before_read)
         try:
             for _, data in inode.subvolume.tree.cursor().iter(inode.inum, c_btrfs.BTRFS_XATTR_ITEM_KEY, 0,
                                                               ignore_offset=True):
@@ -855,6 +860,7 @@ class BtrfsFS:
             pass                        # no such item
         finally:
             _led_through.reset(token)
+            _before_read.reset(counted)
         if led:
             yield (f"{len(led)} of the tree blocks that lead to them are damaged in every copy: what is given can be wrong, "
                    "and more can be missing")

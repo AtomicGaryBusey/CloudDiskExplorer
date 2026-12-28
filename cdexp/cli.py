@@ -3590,7 +3590,8 @@ WITH_FILTERS = {
     "truncated-times": lambda row: _truncated(row),
     "mixed-utc-offsets": lambda row: _mixed_offsets(row),
 }
-WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "ea": ("ntfs", "ext", "xfs"), "user-ea": ("ext", "xfs"), "acl": ("ext", "xfs"),
+IN_INODES = ("ext", "xfs", "btrfs", "f2fs", "erofs")     # xattrs.READ_ON: the index does not keep their attributes
+WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES,
              **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name"),
                              ("ntfs",))}
 WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})
@@ -3598,15 +3599,17 @@ WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})
 
 def with_filters(names, fs_type: str | None) -> tuple[list, list]:
     """find --with: (the tests of these filters on an index row, those of them that read the inodes of what is left:
-    xattrs.having, on ext and XFS). One whose data the index of such a volume never holds is refused: it
+    xattrs.having, on IN_INODES). One whose data the index of such a volume never holds is refused: it
     found nothing, which read as "no file here has one" (an ext file's extended attributes)."""
     for name in names:
         only = WITH_ONLY.get(name)
         if only and fs_type not in only:
-            where = " and ".join({"ntfs": "NTFS", "exfat": "exFAT", "xfs": "XFS"}.get(fs, fs) for fs in only)
+            *first, last = ({"ntfs": "NTFS", "exfat": "exFAT", "xfs": "XFS", "btrfs": "Btrfs", "f2fs": "F2FS",
+                             "erofs": "EROFS"}.get(fs, fs) for fs in only)
+            where = f"{', '.join(first)} and {last}" if first else last
             raise SystemExit(f"--with {name}: cdexp looks for this on {where} only, and this volume is "
                              f"{fs_type or 'of another kind'}")
-    read = [name for name in dict.fromkeys(names) if fs_type in ("ext", "xfs") and "ext" in WITH_ONLY.get(name, ())]
+    read = [name for name in dict.fromkeys(names) if fs_type in IN_INODES and "ext" in WITH_ONLY.get(name, ())]
     return [WITH_FILTERS[name] for name in names if name not in read], read
 
 
@@ -5701,11 +5704,12 @@ def cmd_cat(args):
             raise SystemExit("--ea reads one extended attribute of a file, on its own")
         from . import xattrs
 
-        if session.volume.fs_type not in ("ntfs", *xattrs.READ_ON) or entry["ref"] is None:
+        ref = xattrs.inode_of(session.volume, entry)
+        if session.volume.fs_type not in ("ntfs", *xattrs.READ_ON) or ref is None:
             raise SystemExit("--ea reads the extended attributes of NTFS, ext, XFS, Btrfs, F2FS and EROFS (macOS's are streams: cat PATH:NAME)")
         if session.volume.fs_type != "ntfs":
             try:
-                value, n = xattrs.value_of(session.volume, entry["ref"], args.ea)
+                value, n = xattrs.value_of(session.volume, ref, args.ea)
             except xattrs.NoAttribute as exc:
                 raise SystemExit(f"{_printable(args.path)} has no extended attribute {_printable(args.ea)!r} (it has: "
                                  f"{_printable(str(exc))})")
@@ -8326,7 +8330,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "truncated-times: created, modified and accessed at whole seconds or milliseconds, but "
                         "changed not (what SetFileTime-based forgery tools leave, and package extractors too); "
                         "exFAT: mixed-utc-offsets, times recorded at different UTC offsets (or some without one); "
-                        "ext and XFS: ea, user-ea (a user. attribute) and acl, read from the inodes of what the other "
+                        "ext, XFS, Btrfs, F2FS and EROFS: ea, user-ea (a user. attribute) and acl, read from the inodes of what the other "
                         "filters leave")
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "

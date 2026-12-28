@@ -1040,8 +1040,8 @@ def _capabilities(reader: Reader) -> None:
     from . import xattrs
 
     fs_type = getattr(reader.volume, "fs_type", None)
-    if fs_type not in ("ext", "xfs"):
-        reader.notes.remark(f"programs with file capabilities not looked for: cdexp reads those of ext and XFS, not of "
+    if fs_type not in xattrs.READ_ON:
+        reader.notes.remark(f"programs with file capabilities not looked for: cdexp reads those of ext, XFS, Btrfs, F2FS and EROFS, not of "
                             f"{fs_type or 'this file system'}")
         return
     many = xattrs.Pass(reader.volume, "security.capability")

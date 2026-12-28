@@ -2781,13 +2781,13 @@ stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory st
 `/Windows/Tracing:test.dll`.
 
 `--with WHAT` keeps only entries that have the given metadata; repeat it to require several. `truncated-times`
-works on any file system; `mixed-utc-offsets` on exFAT; `ea` on NTFS, ext and XFS; `user-ea` and `acl` on ext and XFS;
+works on any file system; `mixed-utc-offsets` on exFAT; `ea` on NTFS, ext, XFS, Btrfs, F2FS and EROFS; `user-ea` and `acl` on the same but NTFS;
 the others on NTFS. Elsewhere they are refused, as an empty list would read as "no file here has one".
 Use the pattern `'*'` to search the whole volume.
 
 | `WHAT` | Entries with | On clean Windows Server 2016, 2019 and 2022 volumes |
 |---|---|---|
-| `ea` | Extended attributes. On ext and XFS see [below](#find-by-extended-attribute) | Thousands (Windows' own code integrity and kernel caches) |
+| `ea` | Extended attributes. On ext, XFS, Btrfs, F2FS and EROFS see [below](#find-by-extended-attribute) | Thousands (Windows' own code integrity and kernel caches) |
 | `unusual-ea` | An EA that Windows doesn't write itself (`$KERNEL.*` names count as Windows': only kernel mode can set them) | 0 |
 | `txf` | A `$TXF_DATA` marker (Transactional NTFS) | 10 to 18 (the Credential Vault uses TxF) |
 | `object-id` | An object ID | 6 to 17 |
@@ -2796,14 +2796,15 @@ Use the pattern `'*'` to search the whole volume.
 | `short-name` | An 8.3 short name | Most entries with long names |
 | `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
 | `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
-| `user-ea` | ext and XFS: an extended attribute whose name begins with `user.` | (not NTFS) |
-| `acl` | ext and XFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
+| `user-ea` | ext, XFS, Btrfs, F2FS and EROFS: an extended attribute whose name begins with `user.` | (not NTFS) |
+| `acl` | ext, XFS, Btrfs, F2FS and EROFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
 | `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
 
 #### Find by extended attribute
 
-On ext and XFS, `--with ea`, `--with user-ea` and `--with acl` read the inode of each entry that the other filters leave,
-as it is now, and the block where its attributes are; no value is read. Each line ends with `[attributes: NAMES]`. On a
+On ext, XFS, Btrfs, F2FS and EROFS, `--with ea`, `--with user-ea` and `--with acl` read the inode of each entry that the other filters leave,
+as it is now, and the block where its attributes are; no value is given. (On Btrfs the volume's folders are
+read first, once.) Each line ends with `[attributes: NAMES]`. On a
 system with SELinux nearly every file has the attribute `security.selinux`, so `ea` lists them all: `user-ea` is what
 programs and people add. At most 256 MiB are read in one search. A note on stderr says how many entries were looked at,
 how many have attributes that **could not be read whole** (they are not shown, and may have what was asked for), and how
@@ -3531,7 +3532,7 @@ may log in without a password, in the same columns:
   `/usr/libexec`, `/lib*` or `/snap`) is flagged in `note`, a known way to keep root; `/usr/local` is the
   administrator's, so flagged too. A name or folder alone is no proof either way. Flagged files are listed first, so
   the cap (5,000) never leaves one out for files in the system folders, and a note counts them.
-- **file capabilities**: on ext and XFS, every live executable file with a `security.capability` attribute, which lets it do
+- **file capabilities**: on ext, XFS, Btrfs, F2FS and EROFS, every live executable file with a `security.capability` attribute, which lets it do
   part of what root may for whoever runs it. It has no setuid bit, so `ls -l` and `find --mode setuid` show nothing. `note`
   gives the capabilities as `getcap` does, names those that can be made into all of root's rights (`cap_setuid`,
   `cap_dac_override`, `cap_sys_admin` and others), and flags a file outside the folders above. Distributions give some of their
