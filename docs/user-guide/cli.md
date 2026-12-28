@@ -751,7 +751,9 @@ Windows writes for alternate data streams) are listed and read as on NTFS (`cat 
 `cp`), on files, directories and the root directory; a stream removed in Windows leaves a deleted identifier,
 which is not listed. A Macintosh resource fork that macOS wrote to UDF (as an extended attribute) is listed as a
 stream named `rsrc` (`cat FILE:rsrc`, `FILE[rsrc]` in `cp`). A UDF volume in a hard disk partition (Windows'
-`format /FS:UDF`, 512-byte blocks) is found like any other. A damaged identifier or file entry costs only itself: the
+`format /FS:UDF`, 512-byte blocks) is found like any other. Linux leaves the recorded lengths of a file
+that grew inside its last block short of its size: the rest is read from that block, as Linux reads it, and `stat`
+notes it. A damaged identifier or file entry costs only itself: the
 names after it are listed, a file whose file entry cannot be read is listed by its name alone (`cat` and `cp` say why they
 cannot read it, and never give an empty file), and the notes, `stat`'s `note` and `check-volume` say what was damaged.
 

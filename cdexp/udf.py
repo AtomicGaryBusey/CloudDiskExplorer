@@ -108,7 +108,9 @@ class Entry:
 
 
 def _ns(dt):
-    return None if dt is None else int(dt.timestamp() * 1_000_000_000)
+    """Exact, as optical.py's: through a float, a time with microseconds was up to 128 ns off."""
+    since = dt - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (since.days * 86400 + since.seconds) * 1_000_000_000 + since.microseconds * 1000
 
 
 def _timestamp(raw: bytes) -> int | None:
@@ -817,7 +819,9 @@ class UdfFS:
     # -- file entries -----------------------------------------------------------------------------
 
     def _runs(self, fe: bytes, partref: int | None, physical_partition: int | None = None):
-        """(byte offset or None, length) runs of a (Extended) File Entry's data."""
+        """(byte offset or None, length) runs of a (Extended) File Entry's data. Linux writes what a file gains in its
+        last block without making its last extent longer, and reads the whole block: what the extents lack of the size
+        is read from there too, not given as zeros."""
         efe = _tag(fe) == TAG_EFE
         info_len, = struct.unpack_from("<Q", fe, 56)
         ea_len, ad_len = struct.unpack_from("<II", fe, 208 if efe else 168)
@@ -871,6 +875,12 @@ class UdfFS:
                 raise UdfError("broken allocation extent chain")
             length, = struct.unpack_from("<I", aed, 20)
             ads = aed[24:24 + length]
+        self._past = 0                      # how much of it lies past its extents, in the block that the last ends in
+        if remaining > 0 and runs and runs[-1][0] is not None:
+            at, length = runs[-1]
+            self._past = min(remaining, -length % self.block)
+            runs[-1] = at, length + self._past
+            remaining -= self._past
         if remaining > 0:
             runs.append((None, remaining))  # beyond the recorded extents: zeros
         return runs
@@ -1137,6 +1147,9 @@ class UdfFS:
             entry.structures = self._structures(child_fe)
             try:
                 entry.runs, entry.embedded = self._data(child_fe, child_ref)
+                if entry.embedded is None and self._past:
+                    doubts.append(f"the lengths of its extents add up to {self._past:,} bytes less than its size, as Linux "
+                                  f"leaves them when a file grows inside its last block: read from there, as Linux does")
                 if file_type == FILE_SYMLINK:
                     entry.link = self._symlink(self._read_recorded(entry.runs, entry.embedded, None, "link"))
             except UdfError as exc:

@@ -7,6 +7,10 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** on UDF volumes written by Linux, the end of a file that had grown inside its last block
+  (a line added to a log, for example) was given as zeros, with nothing said: its contents, hashes and searches were wrong.
+  Linux leaves the recorded lengths short, and reads the rest from that block. So does cdexp now, and `stat` says which
+  files are so. UDF times are exact too: they were up to 128 ns off.
 - **Fixed, can affect results:** on HFS+ volumes, a hard link made by Linux, or by macOS before 10.5, was listed as an
   empty file with nothing said. Every name is now the file it is a name of: its size, contents, times and attributes. The
   other names of a folder (Time Machine makes them on HFS+) were listed as empty files too, and are now links to where the

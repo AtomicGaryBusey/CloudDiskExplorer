@@ -382,8 +382,8 @@ def test_a_folder_says_when_it_left_the_tree(env, disc, capsys):
     folders were renamed (still named) and then deleted in one later root version."""
     rows = {r["path"]: r for r in _rows(capsys, str(disc), "--no-hash")}
     folders = [rows[p] for p in ("/de", "/pd", "/prog", "/prop", "/tr")]
-    assert {f["removed"] for f in folders} == {"2015-03-24T20:58:06.162908928Z (@107495424)"}
-    assert {f["last_named"] for f in folders} == {"2015-03-24T20:57:03.029597952Z (@107450368)"}
+    assert {f["removed"] for f in folders} == {"2015-03-24T20:58:06.1629090Z (@107495424)"}
+    assert {f["last_named"] for f in folders} == {"2015-03-24T20:57:03.0295980Z (@107450368)"}
     assert all(f["last_named"] < f["removed"] for f in folders)
     assert all(r["removed"] for r in rows.values() if r["kind"] == "file")
     # the rename is not a removal: the last version naming /de names it "de", its old name already deleted; the next
@@ -445,10 +445,10 @@ def test_a_file_that_went_with_its_folder_says_so(env, disc, capsys):
     assert len(files) == 17
     for r in files:
         folder = "/" + r["path"].split("/")[1]
-        assert r["removed"] == f"with its folder {folder}: 2015-03-24T20:58:06.162908928Z (@107495424)"
+        assert r["removed"] == f"with its folder {folder}: 2015-03-24T20:58:06.1629090Z (@107495424)"
         assert r["removal"].startswith(f"went with its folder {folder}, removed when the folder above that was written "
-                                       f"at 2015-03-24T20:58:06.162908928Z (inferred: ")
-        assert r["last_named"].split()[0] <= "2015-03-24T20:58:06.162908928Z"     # /tr's: the same moment
+                                       f"at 2015-03-24T20:58:06.1629090Z (inferred: ")
+        assert r["last_named"].split()[0] <= "2015-03-24T20:58:06.1629090Z"     # /tr's: the same moment
 
 
 def test_only_a_removed_folder_takes_its_files_with_it():

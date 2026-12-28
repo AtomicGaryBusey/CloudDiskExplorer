@@ -11,12 +11,16 @@ import json
 import os
 import random
 import subprocess
+import unicodedata
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-KINDS = ("fat12", "fat16", "fat32", "exfat", "ntfs", "ntfs-3g")
+KINDS = ("fat12", "fat16", "fat32", "exfat", "ntfs", "ntfs-3g", "hfsplus", "udf", "iso", "iso-udf")
+LINKS = ("ntfs", "ntfs-3g", "hfsplus", "udf", "iso", "iso-udf")
 S = 1_000_000_000
+HFS_1970 = 2_082_844_800                  # seconds from 1904, where HFS+ begins, to 1970
+HFS_PRIVATE = "\u2400" * 4 + "HFS+ Private Data"      # where the files with several names are kept; Linux hides it
 NAMES = ["README.TXT", "readme.md", "Lower.txt", "MIXED.Txt", "a", "A.B.C", "no extension", ".hidden", "x" * 120 + ".dat", "caf\u00e9.txt",
          "\u65e5\u672c\u8a9e.doc", "\U0001f600.png", "plus+comma,;=[].txt", "tilde~1.txt", "LONGFI~1.TXT", "e\u0301.txt", " lead.txt", "#1", "%s%n",
          "12345678.123", "123456789.1234", "\u00df", "\u0130i", "\u202egnp.exe", "x" * 255, "\u65e5" * 85, "\u00e5.TXT", "KANJI\u30bd.TXT"]
@@ -29,7 +33,9 @@ def make_one(kind, seed, folder):
     path, mnt = f"{folder}/{seed}-{kind}.img", "/mnt/windowsfs"
     os.makedirs(mnt, exist_ok=True)
     mb = {"fat12": rng.choice([1, 3, 8]), "fat16": rng.choice([17, 40]), "fat32": rng.choice([36, 70]), "exfat": rng.choice([8, 33]),
-          "ntfs": rng.choice([12, 40]), "ntfs-3g": rng.choice([12, 40])}[kind]
+          "ntfs": rng.choice([12, 40]), "ntfs-3g": rng.choice([12, 40]), "hfsplus": rng.choice([10, 40]), "udf": rng.choice([8, 40])}.get(kind)
+    if mb is None:
+        return make_disc(rng, kind, seed, folder, path, mnt)
     with open(path, "wb") as fh:
         fh.truncate(mb << 20)
     options = "utf8"
@@ -40,6 +46,13 @@ def make_one(kind, seed, folder):
         if kind != "fat32":
             command += ["-r", rng.choice(["512", "224"])] if command[4] == "512" else []
         command += ["-f", rng.choice(["1", "2"])]
+    elif kind == "hfsplus":
+        options = "nls=utf8" + rng.choice(["", ",nodecompose"])
+        command = ["mkfs.hfsplus", "-v", "vol\u00e9", "-b", rng.choice(["512", "4096", "8192"])] + rng.choice([[], ["-s"]])
+    elif kind == "udf":
+        size = rng.choice(["512", "1024", "2048", "4096"])
+        options = "iocharset=utf8,bs=" + size + rng.choice(["", ",noadinicb", ",shortad"])
+        command = ["mkudffs", "--media-type=hd", "-b", size, "--udfrev=" + rng.choice(["1.02", "1.50", "2.01"])]
     elif kind == "exfat":
         options = "iocharset=utf8,time_offset=" + rng.choice(["0", "0", "-300", "330", "765"])
         command = ["mkfs.exfat", "-c", rng.choice(["512", "4K", "32K"])]
@@ -53,6 +66,34 @@ def make_one(kind, seed, folder):
     guest.umount(mnt.encode())
     # "lower" and "win95" show short names in another case than the disk has
     guest.mount(path, mnt.encode(), driver, "loop,ro," + options.split(",shortname=")[0] + (",shortname=winnt" if driver == "vfat" else ""))
+    listed = guest.view(mnt.encode())
+    guest.umount(mnt.encode())
+    with open(f"{folder}/{seed}-{kind}.json", "w") as fh:
+        json.dump({"kind": kind, "seed": seed, "mkfs": command, "mount": options, "view": listed}, fh)
+
+
+def make_disc(rng, kind, seed, folder, path, mnt):
+    """An ISO 9660 image of a folder that `work` filled, by the program that Linux distributions make them with."""
+    import shutil
+
+    import guest
+
+    source = "/tmp/windowsfs-source"
+    shutil.rmtree(source, ignore_errors=True)
+    os.makedirs(source)
+    work(rng, source, kind)
+    for folder_path, folders, files in os.walk(source, topdown=False):      # Linux cuts names longer than its buffers short,
+        for name in folders + files:                                        # and genisoimage has no names past U+FFFF
+            if len(name.encode()) > 80 or kind == "iso-udf" and max(name) > "\uffff":
+                one = os.path.join(folder_path, name)
+                shutil.rmtree(one) if os.path.isdir(one) and not os.path.islink(one) else os.remove(one)
+    names = rng.choice([["-R"], ["-r", "-J", "-joliet-long"], ["-J", "-joliet-long"], ["-R", "-iso-level", "3"], ["-l", "-allow-lowercase"]])
+    if kind == "iso-udf":
+        command, driver, options = ["genisoimage", "-quiet", "-input-charset", "utf-8", "-udf", *names], "udf", "iocharset=utf8"
+    else:
+        command, driver, options = ["xorriso", "-as", "mkisofs", "-quiet", *names], "iso9660", "iocharset=utf8"
+    guest.run(*command, "-o", path, source)
+    guest.mount(path, mnt.encode(), driver, "loop,ro," + options)
     listed = guest.view(mnt.encode())
     guest.umount(mnt.encode())
     with open(f"{folder}/{seed}-{kind}.json", "w") as fh:
@@ -97,7 +138,7 @@ def work(rng, top, kind):
                 elif what < .91:
                     os.unlink(old)
                     files.remove(old)
-                elif what < .95 and kind.startswith("ntfs"):
+                elif what < .95 and kind in LINKS:
                     if rng.random() < .4:
                         os.link(old, path)
                         files.append(path)
@@ -121,15 +162,27 @@ def compare_all(folder):
     for made in sorted(Path(folder).glob("*.json")):
         result = json.loads(made.read_text())
         report = compare.Report()
-        ntfs = result["kind"].startswith("ntfs")
+        kind = result["kind"]
+        fat = kind.startswith(("fat", "exfat"))
+        ntfs, hfs = kind.startswith("ntfs"), kind == "hfsplus"
         for entry in result["view"]:                    # what these file systems do not keep, or name otherwise
             named = {bytes.fromhex(n).decode(): v for n, v in entry.pop("xattrs", {}).items()}
             entry["xattrs"] = {n[5:].encode().hex(): v for n, v in named.items() if n.startswith("user.")}
-            if ntfs and "link" in entry:                # a link's size is its own data's in cdexp, its target's length in Linux
+            if not kind.startswith(("fat", "exfat")) and "link" in entry:                # a link's size is its own data's in cdexp, its target's length in Linux
                 entry["size"] = None
         session, _ = compare.open_session(made.with_suffix(".img"))
         db = session.index.db
-        db.execute("UPDATE entries SET attributes = NULL")          # DOS attributes, no POSIX mode
+        if hfs:         # HFS+'s dates end in 2040 (macOS); Linux takes those before 1970 for ones after it. Names are
+            for entry in result["view"]:            # stored decomposed, and Linux composes them unless told not to
+                if "nodecompose" not in result["mount"]:
+                    entry["path"] = unicodedata.normalize("NFD", bytes.fromhex(entry["path"]).decode()).encode().hex()
+                for one in ("mtime", "atime", "ctime"):
+                    if entry[one] >= (2**32 - HFS_1970) * S:
+                        entry[one] -= 2**32 * S
+            db.execute("DELETE FROM entries WHERE path LIKE '/' || ? || '%'", (HFS_PRIVATE,))
+            db.execute("UPDATE entries SET streams = json_remove(streams, '$.\"com.apple.FinderInfo\"') WHERE streams IS NOT NULL")
+        if not hfs:
+            db.execute("UPDATE entries SET attributes = NULL")          # DOS attributes, no POSIX mode
         db.execute("UPDATE entries SET size = NULL WHERE kind = 'symlink'")
         db.execute(r"UPDATE entries SET link = replace(link, '\', '/') WHERE kind = 'symlink'")       # ntfs3 writes it as Windows would
         if ntfs:                                        # its own files, which Linux does not list
@@ -141,7 +194,7 @@ def compare_all(folder):
             session.disk.close()
         seen[result["kind"]] += report.live["entries"]
         for what, path, detail in report.differences:
-            if what == "NOTE no ctime" and not ntfs or what == "NOTE btime only in cdexp" and ntfs:     # not given by Linux
+            if what == "NOTE no ctime" and not ntfs or what == "NOTE btime only in cdexp" and not fat:  # not given by Linux
                 continue
             total[result["kind"], what] += 1
             if total[result["kind"], what] <= 4:
@@ -157,7 +210,7 @@ def compare_all(folder):
 if __name__ == "__main__":
     if sys.argv[1] == "make":
         for number in range(int(sys.argv[3]), int(sys.argv[4]) + 1):
-            for one in KINDS:
+            for one in sys.argv[5:] or KINDS:
                 try:
                     make_one(one, number, sys.argv[2])
                 except (RuntimeError, subprocess.SubprocessError) as exc:

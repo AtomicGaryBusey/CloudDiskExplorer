@@ -51,7 +51,7 @@ comparison sees each: run it after changing `compare.py` (`--only TYPE ...` for 
 
 ## FAT, exFAT and NTFS
 
-`windowsfs.py` does the same for the file systems of Windows, as Linux writes them (`vfat`, `exfat`, `ntfs3`, and `ntfs-3g`
+`windowsfs.py` does the same for HFS+, UDF, ISO 9660 and the file systems of Windows, as Linux writes them (`vfat`, `exfat`, `ntfs3`, and `ntfs-3g`
 through FUSE): random mkfs options and operations, with holes, compression, links and named streams. It runs by itself, in any
 Linux virtual machine with `dosfstools`, `exfatprogs` and `ntfs-3g`, as root; copy `guest.py` beside it:
 
