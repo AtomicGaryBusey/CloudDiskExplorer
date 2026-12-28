@@ -492,6 +492,11 @@ class DiskView(io.RawIOBase):
         # cache_path, allocated, stats, prefetch_ranges, ... come from the shared disk.
         return getattr(self.__dict__["disk"], name)
 
+    @property
+    def same_bytes_as(self):
+        """The disk that this is a view of, whose bytes are these: `carve` gives PhotoRec a local raw image itself."""
+        return self.disk
+
     def readable(self):
         return True
 

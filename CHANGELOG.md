@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed:** `carve` of a whole local raw image from the GUI or its API gives PhotoRec the image itself, as the command line does. It was copied
+  into the cache first, which took time and as much room as the image.
 - **Fixed:** the GUI API's list of the largest files under a diff's root gave a rounded `ref` for a file whose number is past 2^63 (a crafted ReFS
   volume has them), by which it could not be opened.
 - **Added:** `evtx` says beside a Security log what Windows was set to audit, by the registry, and when that was last set. An empty

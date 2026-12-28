@@ -401,6 +401,52 @@ def test_photorec_works_in_a_private_staging_folder_and_its_files_are_copied_out
     assert list((staging / "carve-staging").iterdir()) == []                  # the staging folder removed
 
 
+class _Decoded(io.RawIOBase):
+    """A reader over a file, or over a view of one, with other bytes than the file's: it passes on what it does not know."""
+
+    def __init__(self, below):
+        self.below, self.size = below, 4096
+
+    def __getattr__(self, name):
+        return getattr(self.__dict__["below"], name)
+
+    def seek(self, *_):
+        return 0
+
+    def read(self, n=-1):
+        return b"d" * max(0, n)
+
+
+@pytest.mark.parametrize("kind, copied", [("file", False), ("view", False), ("decoded", True), ("decoded view", True),
+                                          ("view of decoded", True)])
+def test_a_local_raw_image_is_not_copied_first_through_the_gui_either(env, monkeypatch, kind, copied):
+    """The MCP server's session, 2026-12-28: over the API a whole raw image was copied into the cache, and needed the room,
+    as the disk was a view of it there."""
+    from cdexp.blob import LocalDisk
+    from cdexp.gui.state import DiskView
+
+    path = env / "raw.img"
+    path.write_bytes(b"r" * 4096)
+    given = []
+
+    def photorec(argv, *_):
+        # what it is given: the image itself, or a copy (read now, as the copy goes with the staging folder)
+        given.append(next(Path(a) for a in argv if a.endswith((".img", ".raw"))))
+        given.append(given[0].read_bytes())
+        return 0, ""
+
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    monkeypatch.setattr(carve, "run_photorec", photorec)
+    with LocalDisk(str(path)) as local:
+        disk = {"file": local, "view": DiskView(local), "decoded": _Decoded(local),
+                "decoded view": _Decoded(DiskView(local)), "view of decoded": DiskView(_Decoded(local))}[kind]
+        session = types.SimpleNamespace(disk=disk, volume=None, source=str(path))
+        opts = types.SimpleNamespace(types=None, volume=None, free_only=False, staging=str(env / "st"))
+        carve.run(session, opts, lambda m: None, env / "out")
+    assert (given[0] != path) == copied and given[1] == (b"d" if copied else b"r") * 4096
+
+
 def test_a_carve_is_refused_where_free_space_is_unknown_or_short_and_photorec_stopped_when_it_runs_low(
         env, monkeypatch):
     """Codex's carve review (C4): the reserve was checked during the copy only, and PhotoRec's own output had no

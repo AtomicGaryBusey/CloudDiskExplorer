@@ -316,7 +316,10 @@ def run(session, opts, log, out_dir: Path):
     # file is then hashed there and copied into the output folder, through the held folder where there is one, and
     # the copy checked against that hash; the staging folder, cdexp's own, is removed at the end (Codex's carve
     # review, C1: the owner chose this custody, 2026-12-15)
-    direct = volume is None and isinstance(session.disk, blob.LocalDisk)
+    # A plain local raw image is given to PhotoRec itself. The GUI's reads go through a view of the disk, which says so:
+    # asked of its class, as a reader of a VHD, say, passes on what it does not know to its file, whose bytes are others
+    disk = session.disk.same_bytes_as if hasattr(type(session.disk), "same_bytes_as") else session.disk
+    direct = volume is None and isinstance(disk, blob.LocalDisk)
     root = Path(getattr(opts, "staging", None) or Path(cli.CACHE) / "carve-staging")
     private.make_dirs(root)
     # The folder and this job's own, each verified private before anything is put in them, else no carve: an existing
@@ -364,7 +367,7 @@ def run(session, opts, log, out_dir: Path):
         if free < needed:
             raise CarveError(f"{free} bytes free where the carve is staged ({root}), {needed} needed: the copy of "
                              f"{where} and 1 GiB to spare (set the staging folder elsewhere with CDEXP_CACHE)")
-        image = Path(session.disk.name) if direct else staging / "input.raw"
+        image = Path(disk.name) if direct else staging / "input.raw"
         if not direct:
             log(f"copying {where} ({size} bytes) to a private staging copy for PhotoRec")
             write_raw(fh, size, image, log, keep)
