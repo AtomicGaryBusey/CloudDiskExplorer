@@ -139,6 +139,10 @@ def run_fat_orphans(session, opts, log) -> Result:
         if stats.get("unplaced"):
             earlier["found"], earlier["why_not"] = _earlier_fats(
                 session, [(fatdeleted.cluster_offset(fs, c), named) for c, named, _ in stats["unplaced"]], log)
+        boots = earlier.get("found")
+        tried = len(boots["fitting"]) + len(boots["others"]) + boots["others"].dropped if boots else 0
+        none_fits = (f"; {tried} boot sector(s) of earlier file systems, outside the partitions, were tried, and none has that "
+                     "cluster here") if tried else ""
         fitting: dict = {}          # cluster size -> {the disk byte where the data area starts: the boot sector}
         for f in earlier["found"]["fitting"] if earlier.get("found") else ():
             fitting.setdefault(f["layout"]["cluster_size"], {})[f["offset"] + f["layout"]["data"]] = f
@@ -161,14 +165,14 @@ def run_fat_orphans(session, opts, log) -> Result:
             there = "; ".join(f"it is cluster {named} of the {f['fs']} file system whose boot sector is at byte {f['offset']} of the "
                               f"disk: open volume {f['volume']} for its files" for f in fit) + others
             why_not = (f"not read by this volume's geometry: it fits the earlier file system at volume "
-                       f"{' or '.join(f['volume'] for f in fit)}{others}, where it can be read") if fit else no_read
+                       f"{' or '.join(f['volume'] for f in fit)}{others}, where it can be read") if fit else no_read + none_fits
             yield {**dict.fromkeys(ORPHAN_COLUMNS), "directory": f"unplaced@{start}",
                    "parent": f"cluster {parent} of its own geometry", "name": "", "path": here, "kind": "dir",
                    "first_cluster": named, "data_offset": start,
                    "contents": f"does not fit this volume's geometry: its \".\" entry names cluster {named}, and it lies at "
                                f"this volume's cluster {cluster}; {len(entries)} entr"
                                f"{'y' if len(entries) == 1 else 'ies'} listed from it, none of whose contents "
-                               + (f"are read here; {there}" if fit else "can be placed"),
+                               + (f"are read here; {there}" if fit else "can be placed" + none_fits),
                    "name_from": "unrecoverable: no parent of it can be told; times from its own \".\" entry",
                    "created": cli._time_local(_time(dot, "ctime")), "modified": cli._time_local(_time(dot, "mtime")),
                    "accessed": cli._time_local(_time(dot, "atime")), "entry_offset": start}
@@ -340,6 +344,12 @@ def run_fat_orphans(session, opts, log) -> Result:
                   "they record. A format with another cluster size or data start leaves such directories, and so does "
                   "a directory's cluster copied elsewhere. Only each cluster's start was looked at, so one that begins inside "
                   "a cluster of this volume is not found")
+            # beside the other geometries' data_start: which of them is this volume's (the MCP server's round r1232)
+            own = {"cluster_size": fs.cluster_size, "data_start": fs.first_data_sector * fs.sector_size}
+            result.summary["volume_geometry"] = own
+            result.notes.append(
+                f"this volume's own data area starts at byte {own['data_start']} of it, with clusters of {own['cluster_size']} bytes; "
+                "data_start in unplaced_boot_sectors and unplaced_geometries is where another file system's starts, from the same byte")
             tried, why_not = earlier.get("found"), earlier.get("why_not")
             boots = [*tried["fitting"][:MAX_BOOTS_LISTED], *tried["others"]] if tried else []
             uncounted = (max(0, len(tried["fitting"]) - MAX_BOOTS_LISTED), tried["others"].dropped) if tried else (0, 0)

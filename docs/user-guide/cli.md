@@ -6862,7 +6862,8 @@ of each free cluster is looked at, so a directory that begins inside a cluster o
 Where there are such directories, the boot sectors of earlier FAT file systems outside the partitions, those that
 [`check-disk`](#check-disk) names, are tried on them. A directory fits one if it lies exactly where that file system has the cluster
 its `.` entry names. Its rows then name the volume (`at:OFFSET:SIZE`) that opens the earlier file system, with the
-folder's files; `fat-orphans` itself still reads nothing by it. `summary.unplaced_boot_sectors` lists each boot sector tried
+folder's files; `fat-orphans` itself still reads nothing by it. The rows of one that none fits say how many were tried.
+`summary.volume_geometry` is this volume's own `cluster_size` and `data_start`, to tell it from theirs. `summary.unplaced_boot_sectors` lists each boot sector tried
 (`offset`, `fs`, `volume`, `cluster_size`, `data_start` as a byte of this volume, and `directories`, how many fit it, `alike` and `alike_more`: volumes of other boot sectors that place the same ones), those that fit first, and a note says it, also where none was found, none fits, or some of that space could not be read. The 64 that fit the most and 32
 that do not are listed, while the rows name one for every directory that any of them places; `summary.unplaced_boot_sectors_more` counts the rest (`fitting`, `others`), each of them tried too. Where more than
 2 GiB are written outside the partitions, only the first 256 MiB of them are looked at: `unplaced_boot_sectors_more.bytes_not_looked_at` and the

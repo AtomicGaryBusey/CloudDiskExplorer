@@ -863,6 +863,11 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
     assert all("cannot be told" in r["contents"] or "can be placed" in r["contents"] for r in rows
                if r["directory"] == f"unplaced@{odd - base}")
     assert f"places 2 of the 3 listed: volume {label} opens it" in notes
+    said = "1 boot sector(s) of earlier file systems, outside the partitions, were tried, and none has that cluster here"
+    assert {r["directory"] for r in rows if said in r["contents"]} == {f"unplaced@{odd - base}"}
+    assert sum(said in r["contents"] for r in rows) == 2                   # the folder and its file
+    own = fs.first_data_sector * fs.sector_size
+    assert own != data - base and f"this volume's own data area starts at byte {own} of it, with clusters of {fs.cluster_size}" in notes
     # crafted boot sectors before it, of FAT and of other kinds and more than are named, do not hide it (the commit security
     # review of 42e72ada); each FAT one is said to have been tried
     other = bytearray(512)
@@ -880,6 +885,7 @@ def test_an_earlier_boot_sector_outside_the_partitions_is_tried_on_unplaced_dire
     monkeypatch.setattr(diskcheck, "MAX_TRIED", 2)
     rows, tried, notes = run()
     assert [(t["offset"], t["directories"]) for t in tried] == [(boot_at, 2), (2 * 512, 0), (3 * 512, 0)]
+    assert sum(r["contents"].count("6 boot sector(s) of earlier file systems") for r in rows) == 2
     assert "3 more boot sector(s) that place none (each tried) are counted, not named" in notes
     assert "the FAT16 one at byte 1024 of the disk places none of the 3 listed (tried, and does not fit)" in notes
     # a copy with one field changed does not stand for the whole one, whichever comes first, and none that places a directory

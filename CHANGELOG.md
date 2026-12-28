@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Changed:** `fat-orphans` says in a directory's own rows that the earlier boot sectors were tried on it and none fits, and gives this
+  volume's own data start beside theirs (`volume_geometry`).
 - **Added:** `accounts` lists the sudo rules that name none of a Linux volume's accounts (`sudo_unmatched`); they were only counted.
 - **Added:** `journal --lifecycles` has a column `overwritten_before_delete`: a file written over in place and deleted by its next record, as
   SDelete leaves one where it does not rename it. The note on `wipe_renames` says what time the records cover.
