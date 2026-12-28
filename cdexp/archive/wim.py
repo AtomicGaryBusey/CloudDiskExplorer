@@ -52,6 +52,7 @@ MAX_XML = 16 << 20
 SOLID = 1 << 32                 # the "size" of a table entry that is a solid block itself
 MAX_CHUNKS = 1 << 20            # of all the solid blocks
 MAX_BLOCKS = 1 << 16
+SET_UP = 1 << 14                # what beginning a chunk costs, as bytes decompressed
 MAX_LINKS = 64 << 20            # bytes of solid blocks decompressed, at most, to see where links lead
 KEPT_CHUNKS = 3                 # of solid blocks, decompressed: up to 64 MiB each, twice that while one is read
 CHUNKS = {"LZX": 32768, "XPRESS": 65536, "LZMS": lzms.MAX_CHUNK}    # the largest that are decompressed
@@ -125,10 +126,14 @@ class _Block:
             raise ArchiveError(f"a solid block that says it holds {self.size} bytes, in {at.packed}")
         if count > left:                # `left`: what the others leave of MAX_CHUNKS
             raise ArchiveError(f"its solid blocks have more than {MAX_CHUNKS} chunks")
-        raw = fs.fh.read(4 * count)
-        if len(raw) < 4 * count:
+        self.count, self.places = count, []
+
+    def load(self) -> None:
+        self.fs.fh.seek(self.at.offset + 16)
+        raw = self.fs.fh.read(4 * self.count)
+        if len(raw) < 4 * self.count:
             raise ArchiveError("a solid block whose table of chunks cannot be read")
-        self.places = [0, *accumulate(struct.unpack(f"<{count}I", raw))]
+        self.places = [0, *accumulate(struct.unpack(f"<{self.count}I", raw))]
 
     def read(self, offset: int, size: int, spend=None) -> bytes:
         """Some bytes from `offset` on: as far as its chunk goes, at most. `spend` is told, before the work, how many bytes
@@ -149,18 +154,26 @@ class _Block:
                 return self._bytes(first + start + inside, end - inside, index)
             if self.method is None:
                 raise ArchiveError(f"chunk {index} of a solid block is damaged: stored, and its size is not that of what it holds")
-            spend(stop - start + (0 if self.method == "LZMS" else whole))
+            spend(SET_UP + stop - start + (0 if self.method == "LZMS" else whole))
             decoder = self._decoder(self._bytes(first + start, stop - start, index), whole, index)
         while len(kept) >= KEPT_CHUNKS:
             del kept[next(iter(kept))]
         kept[key] = decoder
         if isinstance(decoder, bytes):
+            spend(end - inside)
             return decoder[inside:end]
-        spend(max(0, end - len(decoder.out)))
+        known, made = max(end - inside, end - len(decoder.out)), decoder.made
+        spend(known)
         try:
-            return bytes(decoder.upto(end)[inside:end])
+            data = bytes(decoder.upto(end)[inside:end])
         except ValueError as exc:
-            raise ArchiveError(f"chunk {index} of a solid block is damaged: {exc}") from None
+            data, damage = b"", exc
+        else:
+            damage = None
+        spend(max(0, decoder.made - made - known))      # a step goes on past what was asked for
+        if damage is not None:
+            raise ArchiveError(f"chunk {index} of a solid block is damaged: {damage}")
+        return data
 
     def _bytes(self, at: int, size: int, index: int) -> bytes:
         self.fs.fh.seek(at)
@@ -283,15 +296,17 @@ class WimFS(ArchiveFS):
             try:
                 if len(self._runs[run]) > MAX_BLOCKS:
                     raise ArchiveError(f"{len(self._runs[run])} solid blocks")
-                for at in self._runs[run]:
+                for at in self._runs[run]:          # all their heads first: a row that cannot be costs no more than those
                     blocks.append(_Block(self, at, left))
-                    left -= len(blocks[-1].places) - 1
+                    left -= blocks[-1].count
+                self._chunks_left = left
+                for block in blocks:
+                    block.load()
             except ArchiveError as exc:
                 if unanswered(exc) is not None:
                     raise
                 self._opened[run] = str(exc)        # said again, not tried again; it takes nothing from the others
             else:
-                self._chunks_left = left
                 starts = [0, *accumulate(block.size for block in blocks)]
                 self._opened[run] = blocks, starts[:-1], starts[-1]
         if isinstance(self._opened[run], str):

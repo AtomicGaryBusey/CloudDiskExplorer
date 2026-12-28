@@ -36,12 +36,14 @@ def _do(data: bytes) -> bytes:
 
 def _undone(data: bytes, step: int) -> bytes:
     """The filter on `data`, given `step` bytes at a time as the decoder gives them."""
-    decoder = lzms.Decoder(bytes(4), len(data))
+    decoder, given = lzms.Decoder(bytes(4), len(data)), []
     for at in range(0, len(data), step):
         decoder.raw += data[at:at + step]
         decoder._filter()
-        assert len(decoder.out) <= len(decoder.raw)
-    return bytes(decoder.out)
+        given.append(bytes(decoder.out))
+    whole = bytes(decoder.out)
+    assert all(whole.startswith(part) for part in given)        # what was given is not changed afterwards
+    return whole
 
 
 @pytest.mark.parametrize("step", (1, 7, 1000, 1 << 20))
@@ -117,3 +119,23 @@ def test_what_comes_before_the_damage_is_given():
             assert bytes(decoder.upto(len(held))) == held and f"after {len(decoder.raw)} of 5000" in str(exc)
             seen += bool(held)
     assert seen > 5
+
+
+def test_one_long_match_is_not_one_step(monkeypatch):
+    """A match can be as long as the chunk: a read of little would have to wait for all of it, and be charged for little."""
+    import tarfile
+    from pathlib import Path
+
+    with tarfile.open(Path(__file__).parent / "fixtures" / "wim-dism.tar.xz") as t:
+        solid = t.extractfile("solid.esd").read()
+    size, chunk, kind, packed = struct.unpack_from("<QIII", solid, 208)
+    assert (size, kind) == (553930, 3)
+    data = solid[208 + 20:208 + 20 + packed]
+    whole = lzms.decompress(data, size)
+    monkeypatch.setattr(lzms, "STEP", 1000)
+    decoder, most = lzms.Decoder(data, size), 0
+    while len(decoder.out) < size:
+        made = decoder.made
+        decoder.upto(len(decoder.out) + 1)
+        most = max(most, decoder.made - made)
+    assert decoder.out == whole and most <= 2000 and decoder.made == size

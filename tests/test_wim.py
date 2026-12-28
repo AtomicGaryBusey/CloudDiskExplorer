@@ -868,6 +868,10 @@ def test_a_block_that_cannot_be_takes_nothing_from_the_others(monkeypatch):
     with pytest.raises(ArchiveError, match="says it holds"):
         fs._blocks(0)
     assert fs._chunks_left == 5
+    monkeypatch.setattr(wim._Block, "load", lambda self: pytest.fail("a table was read"))
+    fs._opened.clear()
+    with pytest.raises(ArchiveError, match="says it holds"):
+        fs._blocks(0)
 
 
 def test_a_list_of_files_far_into_a_solid_block_costs_what_lies_before_it(made, monkeypatch):
@@ -877,7 +881,8 @@ def test_a_list_of_files_far_into_a_solid_block_costs_what_lies_before_it(made, 
     fs._kept.clear()
     before = fs._unpacked
     assert fs._pieces(far) == b"hello from a small file"
-    assert fs._unpacked - before == 47_452 + far.offset + far.size
+    assert fs._unpacked - before == wim.SET_UP + 47_452 + 553_930        # its last step ends where the chunk does
+    assert fs._pieces(far) and fs._unpacked - before == wim.SET_UP + 47_452 + 553_930 + far.size     # at hand, and counted
     fs._kept.clear()
     monkeypatch.setattr(wim, "MAX_METADATA_ALL", fs._unpacked + 100_000)
     with pytest.raises(ArchiveError, match="more than the"):
@@ -899,7 +904,7 @@ def test_links_in_solid_blocks_have_a_budget(made, monkeypatch):
     fs = _open(made["solid.esd"])
     assert fs.lookup("/link.txt").link == "folder\\random.bin" and fs.lookup("/junction").link.endswith("\\folder\\deeper")
     monkeypatch.setattr(lzms, "STEP", 10)
-    cost = 47_452 + 553_671 + 80                        # of the link: the chunk as it is packed, and up to the link's end
+    cost = wim.SET_UP + 47_452 + 553_671 + 80           # of the link: the chunk as it is packed, and up to the link's end
     monkeypatch.setattr(wim, "MAX_LINKS", cost - 1)
     fs = _open(made["solid.esd"])
     assert fs.lookup("/link.txt").link is None and "was not read" in fs.lookup("/link.txt").info["note"]

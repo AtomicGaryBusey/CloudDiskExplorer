@@ -108,6 +108,7 @@ class Decoder:
         self.raw = bytearray()          # before the filter: what matches copy from
         self.out = bytearray()          # after it
         self.damage = ""
+        self.made = 0                   # bytes decompressed: what it cost so far
         self._items = self._decode(data)
         self._at, self._code_at, self._targets = 1, -REACH - 1, [-WINDOW - 1] * 65536
 
@@ -121,6 +122,7 @@ class Decoder:
                 next(self._items)
             except (ValueError, IndexError) as exc:     # what comes before the damage is given all the same
                 self.damage = f"{exc} (after {len(self.raw)} of {self.size} bytes)"
+            self.made = len(self.raw)
             self._filter()
         if len(self.out) == self.size:
             self.raw, self._targets = bytearray(), []           # done: not needed any more
@@ -250,6 +252,15 @@ class Decoder:
         near, pairs = [1, 2, 3, 4], [(0, 1), (0, 2), (0, 3), (0, 4)]
         before, goal = 0, min(STEP, size)       # `before`: the last item was a match (1), one of differences (2)
 
+        def pieces(length: int):
+            """A match in parts of STEP bytes, a step ending after each: one match can be as long as the chunk."""
+            nonlocal goal
+            while length > STEP:
+                yield STEP
+                length -= STEP
+                goal = min(len(out) + STEP, size)
+            yield length
+
         def repeated(queue: list, chances: list, late: int):
             """One of the last three, brought to the front. One used just before (`late`) does not count yet."""
             place = 0 if not bit(chances[0]) else 1 if not bit(chances[1]) else 2
@@ -277,11 +288,15 @@ class Decoder:
                     at = len(out)
                     if offset > at or length > size - at:
                         raise ValueError("a match from outside of the data")
-                    if offset >= length:
-                        out += out[at - offset:at - offset + length]
-                    else:
-                        piece = out[at - offset:]
-                        out += (piece * (length // offset + 1))[:length]
+                    for part in pieces(length):
+                        at = len(out)
+                        if offset >= part:
+                            out += out[at - offset:at - offset + part]
+                        else:
+                            piece = out[at - offset:]
+                            out += (piece * (part // offset + 1))[:part]
+                        if part < length and len(out) >= goal:
+                            yield
                     continue
                 if not bit(delta):
                     power = symbol(powers)
@@ -298,8 +313,12 @@ class Decoder:
                 offset, at = pair[1] << pair[0], len(out)
                 if offset + span > at or length > size - at:
                     raise ValueError("a match from outside of the data")
-                for at in range(at, at + length):
-                    out.append(out[at - offset] + out[at - span] - out[at - offset - span] & 0xFF)
+                for part in pieces(length):
+                    at = len(out)
+                    for at in range(at, at + part):
+                        out.append(out[at - offset] + out[at - span] - out[at - offset - span] & 0xFF)
+                    if part < length and len(out) >= goal:
+                        yield
             goal = min(len(out) + STEP, size)
             yield
 
