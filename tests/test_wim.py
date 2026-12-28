@@ -750,7 +750,8 @@ def test_check_archive_of_a_set_on_a_volume_reads_its_parts(made, tmp_path, monk
         z.writestr("images/none.wim", made["none.wim"])
         z.writestr("gap/x.7z.001", b"a" * 9)
         z.writestr("gap/x.7z.003", b"a" * 9)
-        z.writestr("half/one.swm", made["split.swm"])
+        z.writestr("two/a.swm", made["split.swm"])
+        z.writestr("two/b.swm", made["split.swm"])
     share = str(tmp_path / "share.zip")
 
     def ask(path):
@@ -766,7 +767,7 @@ def test_check_archive_of_a_set_on_a_volume_reads_its_parts(made, tmp_path, monk
     listed = []                                         # a folder's list is read once, not for each part in it
     children = Index.children
     monkeypatch.setattr(Index, "children", lambda self, *a, **k: listed.append(k) or children(self, *a, **k))
-    ask("/images")
+    ask("/two")
     assert listed.count({"include_deleted": False}) == 1        # (the walk of the folder lists it too, deleted files with it)
     with pytest.raises(SystemExit, match="not an archive"):
         ask("/gap/x.7z.001")
