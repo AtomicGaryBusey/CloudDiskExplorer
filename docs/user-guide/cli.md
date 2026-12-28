@@ -1245,7 +1245,9 @@ Things to know about paths:
   and `\UNNNNNNNN` escapes in it are decoded and it is looked up again. Escapes in a stream name
   are always decoded. `@N` also works for any entry with a number.
 - **Hard links** (NTFS names in several directories, ext hard links) appear once per name. On NTFS
-  they all have the same `@N`.
+  they all have the same `@N`. HFS+ keeps the file itself in a hidden folder of the root, so it is listed there once
+  more. A folder with several names (Time Machine makes them on HFS+) is listed in `/.HFS+ Private Directory Data\x0d`,
+  and each name is a link to it, with a note: what the folder holds is not listed again under every name.
 - **NTFS DOS (8.3) names** are not indexed separately. Only the Win32 or POSIX names appear.
 
 ### The index

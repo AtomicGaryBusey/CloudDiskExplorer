@@ -111,8 +111,9 @@ QNX_READER = "5"
 UFS_READER = "2"
 # HFS+ and APFS volumes indexed by this version of apple.py. 1: HFS+'s Finder information (com.apple.FinderInfo) and
 # when each name was put in its folder; 2: APFS times before 1970; 3: damage in HFS+'s
-# catalog is said.
-APPLE_READER = "3"
+# catalog is said; 4: HFS+'s hard links that macOS before 10.5 and Linux made (they were listed as empty files), and
+# those of folders, as links to where the volume keeps the folder.
+APPLE_READER = "4"
 # ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
 # short keep their size; 2: volume 0 is the Joliet tree where the Rock Ridge tree has no names of its own;
 # 3: what is behind damage is found, and said (isowalk.py).
@@ -162,7 +163,7 @@ MOST_DECODED = 4                     # times that many are looked at: with the s
 MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
-RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", "ufs", *FOLDER_READ, *UNIX_WALKED)
+RECOVERY_NOTE_FS = ("ntfs", "refs", "jffs2", "qnx", "udf", "ufs", "hfs", *FOLDER_READ, *UNIX_WALKED)
 LINK_UNREAD = "its link target could not be read"
 MAX_PATH = 32767     # characters: the Windows limit; longer paths are listed under ORPHAN_DIR (_Names.place)
 BATCH = 5000

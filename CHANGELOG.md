@@ -7,6 +7,10 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** on HFS+ volumes, a hard link made by Linux, or by macOS before 10.5, was listed as an
+  empty file with nothing said. Every name is now the file it is a name of: its size, contents, times and attributes. The
+  other names of a folder (Time Machine makes them on HFS+) were listed as empty files too, and are now links to where the
+  volume keeps the folder, and say so. A link whose file is not found says that what it holds is not known.
 - **Fixed, can affect results:** the last part of some NTFS-compressed files was given as it lies on the disk, still compressed, with nothing
   said: files whose last 64 KiB part takes as many bytes on the disk as the file has left in it (a compressed file of exactly 4,096 bytes is
   the usual one). Their contents, hashes and searches were wrong. `find --with compressed-end` lists the files this was true of: hash them again. A damaged

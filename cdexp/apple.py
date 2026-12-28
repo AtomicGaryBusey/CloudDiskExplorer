@@ -135,16 +135,51 @@ def hfs_compressed_ids(fh) -> set[int]:
     return _hfs_catalog(fh)[0]
 
 
-def hfs_catalog_facts(fh, damaged: list | None = None) -> tuple[set[int], set[int], dict[int, tuple[bytes, int | None]]]:
+def hfs_catalog_facts(fh, damaged: list | None = None, links: HfsLinks | None = None
+                      ) -> tuple[set[int], set[int], dict[int, tuple[bytes, int | None]]]:
     """(IDs marked compressed, IDs whose resource fork continues in the extents overflow file, {ID: (Finder information,
     when its name was put in its folder)} where there is either), in one catalog walk.
     libfshfs (20260922) reads such a resource fork past its eighth extent from the data fork's overflow records: those
     forks are read here instead (hfs_data_forks)."""
     finder: dict = {}
-    found, _, overflowing = _hfs_catalog(fh, facts=True, finder=finder, damaged=damaged)
+    found, _, overflowing = _hfs_catalog(fh, facts=True, finder=finder, damaged=damaged, links=links)
     return found, overflowing, finder
 
 
+class HfsLinks:
+    """A volume's hard links, from its catalog. A second name of a file is a file record of its own with the type "hlnk",
+    and a number: the file itself is `iNode` and that number, in a private folder of the root. macOS from 10.5 on takes
+    the file's own catalog ID for the number and marks the record so; earlier ones and Linux take any number, and
+    libfshfs takes those records for empty files. A second name of a folder (Time Machine makes them) is an alias's
+    record, and the folder is `dir_` and the number, in a private folder of its own."""
+
+    FOLDERS = {"\0\0\0\0HFS+ Private Data": "iNode", ".HFS+ Private Directory Data\r": "dir_"}
+    TYPES = {b"hlnkhfs+": "iNode", b"fdrpMACS": "dir_"}
+    HAS_CHAIN = 0x20            # a catalog record's flag (kHFSHasLinkChainMask)
+
+    def __init__(self):
+        self.names: dict[int, tuple[str, int]] = {}         # the record's own ID -> what it is a name of
+        self.kept: dict[tuple[str, int], int] = {}          # that -> its catalog ID
+        self._folders: dict[int, str] = {}                  # the private folders' IDs
+
+    def look(self, data: bytes, key: int, record: int) -> None:
+        kind, flags = struct.unpack_from(">HH", data, record)
+        own, = struct.unpack_from(">I", data, record + 8)
+        parent, length = struct.unpack_from(">IH", data, key)
+        if parent == 2 or parent in self._folders:
+            name = data[key + 6:key + 6 + 2 * length].decode("utf-16-be", "replace")
+            if parent == 2 and kind == 1 and name in self.FOLDERS:
+                self._folders[own] = self.FOLDERS[name]
+            start = self._folders.get(parent)
+            number = name[len(start):] if start and name.startswith(start) else ""
+            if number.isascii() and number.isdigit() and number == str(int(number[:10])):
+                self.kept.setdefault((start, int(number)), own)
+        start = self.TYPES.get(data[record + 48:record + 56]) if kind == 2 else None
+        if start == "iNode" or start and flags & self.HAS_CHAIN:
+            self.names[own] = start, struct.unpack_from(">I", data, record + 44)[0]
+
+
+MAX_LINK_STREAMS = 1 << 20      # attributes listed again under the other names of files, in all
 FINDER_INFO = "com.apple.FinderInfo"
 HAS_DATE_ADDED = 0x0080       # a catalog record's flag (kHFSHasDateAddedMask)
 
@@ -306,11 +341,11 @@ def _hfs_complete(fork, overflow_records, block: int) -> list[tuple[int, int]] |
 
 
 def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False,
-                 finder: dict | None = None, damaged: list | None = None):
+                 finder: dict | None = None, damaged: list | None = None, links: HfsLinks | None = None):
     """(IDs marked UF_COMPRESSED, {ID: (data fork, resource fork)} for `forks_of`, each (size, [(byte offset, byte
     length)]) or None when its extents cannot all be found), from the catalog's leaf records; the catalog's own extents,
     and the forks', continued from the extents overflow file where they do not fit their eight. `finder` is filled with
-    each record's _finder_facts, by ID."""
+    each record's _finder_facts, by ID, and `links` with the hard links."""
     fh.seek(1024)
     header = fh.read(512)
     if len(header) < 512 or header[:2] not in (b"H+", b"HX"):
@@ -326,7 +361,9 @@ def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False,
             raise AppleError("the catalog's extents are not all in the extents overflow file")
     read = _hfs_read(fh, block, extents, catalog[0], "catalog")
     found, raw, overflowing = set(), {}, set()
-    for data, _, _, record in _hfs_leaf_records(read, catalog[0], "catalog", damaged):
+    for data, key, _, record in _hfs_leaf_records(read, catalog[0], "catalog", damaged):
+        if links is not None and record + 80 <= len(data) and data[record:record + 2] in (b"\0\1", b"\0\2"):
+            links.look(data, key, record)
         if finder is not None and record + 80 <= len(data) and data[record:record + 2] in (b"\0\1", b"\0\2"):
             told = _finder_facts(data[record:record + 80])
             if told:
@@ -377,6 +414,7 @@ class Entry:
     link: str | None = None
     attributes: int | None = None   # POSIX mode
     deleted: bool = False
+    note: str | None = None         # what is odd in it: HFS+'s other names of folders, or of files not found
     embedded: bytes | None = None
     streams: list = field(default_factory=list)   # XattrStream: extended attributes and the resource fork
 
@@ -564,9 +602,10 @@ class HfsFS:
         self._slots: dict[int, tuple[int, int]] = {}    # catalog ID -> (its folder's, its position there) (_file_entry)
         self._overflowing: set[int] = set()   # resource forks past their eighth extent: read here, not by libfshfs
         self._finder: dict[int, tuple[bytes, int | None]] = {}      # catalog ID -> its Finder information, date added
+        self._links, self._linked = HfsLinks(), []
         damaged = [0]
         try:
-            self.compressed, self._overflowing, self._finder = hfs_catalog_facts(fh, damaged)
+            self.compressed, self._overflowing, self._finder = hfs_catalog_facts(fh, damaged, self._links)
         except (AppleError, OSError, struct.error) as exc:
             if isinstance(exc, BTreeDamaged):
                 self._names_missing(f"the catalog, which lists the volume's files, is damaged ({exc})")
@@ -662,6 +701,9 @@ class HfsFS:
                     if refused:
                         self._forks[entry.ref] = None   # filled in from the catalog after the walk
                     out.append(entry)
+                    link = self._links.names.get(fe.get_link_identifier() or entry.ref)
+                    if link is not None:
+                        self._linked.append((entry, *link))
                     if self._by_ref.setdefault(entry.ref, entry) is entry:
                         self._slots[entry.ref] = (directory.identifier, i)
                     if entry.kind == "dir" and entry.ref not in seen:
@@ -669,8 +711,39 @@ class HfsFS:
                         stack.append((entry.path, fe))
             if self._forks or self._overflowing:
                 self._read_forks(out)
+            self._read_links()
             self._entries = out
         return self._entries
+
+    def _read_links(self) -> None:
+        """What each name of a file or folder with several is a name of, where libfshfs did not find it."""
+        left = MAX_LINK_STREAMS
+        for entry, start, number in self._linked:
+            ref = self._links.kept.get((start, number))
+            if ref == entry.ref:        # as macOS marks them: libfshfs went by the number
+                continue
+            target = self._by_ref.get(ref)
+            if target is not None and target.kind == "dir" and start == "dir_":
+                entry.kind, entry.link = "symlink", target.path         # not walked again: Time Machine's are many
+                entry.note = (f"another name (a hard link, as Time Machine makes) of the folder that the volume keeps at "
+                              f"{target.path}: what it holds is listed there")
+                continue
+            if target is None or target.kind == "dir" or start == "dir_":
+                if ref is None and entry.ref == number:
+                    continue            # libfshfs found a file of that ID, which is not in the private folder
+                what = "folder" if start == "dir_" else "file"
+                entry.note = (f"another name (a hard link) of the {what} that the volume keeps as {start}{number} in its "
+                              f"private folder, which is not found there: what it holds is not known")
+                continue
+            for name in ("kind", "size", "ref", "runs", "btime", "mtime", "ctime", "atime", "link", "attributes",
+                         "embedded", "streams", "added"):
+                setattr(entry, name, getattr(target, name))
+            left -= len(entry.streams)
+            if left < 0:
+                entry.streams = []
+                _note(self.problems, f"over {MAX_LINK_STREAMS:,} attributes of files with several names: those of "
+                                     f"{entry.path} are listed under their name in the private folder only")
+        self._linked = []
 
     def _entry_at(self, directory, i: int, path: str):
         """(entry, libfshfs's file entry, whether libfshfs refuses its data) of the `i`th in a directory."""
