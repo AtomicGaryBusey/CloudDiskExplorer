@@ -331,7 +331,7 @@ AREA = 34 * PAGE                    # where the circular area starts, after two 
 
 
 class Sparse(io.RawIOBase):
-    """A log of `size` bytes that holds `pages` {offset: bytes} and zeros; `read_bytes` counts what was asked for."""
+    """A log of `size` bytes that holds `pages` {offset: bytes} and, as Windows fills a new log, 0xFF; `read_bytes` counts what was asked for."""
 
     def __init__(self, pages, size):
         self.pages, self.size, self.at, self.read_bytes, self.largest = pages, size, 0, 0, 0
@@ -344,7 +344,7 @@ class Sparse(io.RawIOBase):
         n = max(0, min(n if n >= 0 else self.size, self.size - self.at))
         self.read_bytes += n
         self.largest = max(self.largest, n)
-        out = bytearray(n)
+        out = bytearray(b"\xff") * n
         for off, data in self.pages.items():
             if self.at <= off < self.at + n:
                 out[off - self.at:off - self.at + len(data)] = data[:n - (off - self.at)]
@@ -662,3 +662,78 @@ def test_a_newest_record_that_runs_on_over_more_pages():
     assert len(log.records[-1].body) == 6000 and numbers == [4]         # the next one can have been there
     log, numbers = turn(3)                                              # what it goes on over is lost: it is the newest still
     assert log.unjoined[-1] == _lsn(AREA + 2 * PAGE + 0x40, 9) and numbers == [2, 3]
+
+
+def test_a_page_of_zeros_is_damage_and_not_the_end_of_the_log(raw_log):
+    """The commit security review of 04608635: a page wiped with zeros was taken for one that was never written, so what
+    lay after it was thought not to be missing. Windows fills a new log with 0xFF, and only that shows a page unused."""
+    whole = logfile.read(raw_log)
+    assert (whole.broken, whole.missing, whole.partly()) == (0, [], "")     # most of its pages were never written
+    pages = {AREA + n * PAGE: 9 for n in range(6)}
+    raw = bytearray(_large(AREA + 5 * PAGE, pages, AREA + 16 * PAGE).read())
+    clean = logfile.read(bytes(raw))
+    assert clean.records[-1].lsn == _lsn(AREA + 5 * PAGE + 0x40, 9) and clean.missing == [] and not clean.partly()
+
+    def later(*zeros, end=AREA + 5 * PAGE):
+        data = bytearray(raw)
+        for n in zeros:
+            data[AREA + n * PAGE:AREA + (n + 1) * PAGE] = bytes(PAGE)
+        log = logfile.read(bytes(data))
+        assert log.broken == len(zeros) and f"{len(zeros)} log page(s)" in log.partly()
+        return [n for n in range(16) if any(a <= _lsn(AREA + n * PAGE + 0x40, 9) < b for a, b in log.missing)]
+    assert later(4, 5) == [4, 5]                            # the newest records, wiped
+    assert later(6, 7) == [6, 7]                            # and what can have come after them
+    assert later(8) == []                                   # after a page that was never written there is nothing
+    assert later(15) == []                                  # nor at the end of the log
+
+
+def test_a_large_logs_skipped_part_is_followed_past_a_page_of_zeros(monkeypatch):
+    monkeypatch.setattr(logfile, "MAX_LOG", 1 << 20)
+    now = AREA + (100 << 30)
+    fh = _large(now, {now: 9, now - PAGE: 9})
+    end = logfile._places(AREA, AREA + ((1 << 40) - AREA) // PAGE * PAGE, now + PAGE)[1][-1][1]
+    fh.pages |= {off: bytes(PAGE) for off in range(now + PAGE, end, PAGE)}  # wiped, to the end of what is read
+    log = logfile.read(fh)
+    assert log.records[-1].lsn == _lsn(now + 0x40, 9)
+    for at in (now + PAGE, end - PAGE, end, end + (1 << 30)):               # the last two in what was not read
+        assert any(a <= _lsn(at + 0x40, 9) < b for a, b in log.missing)
+
+
+@pytest.mark.parametrize("damage", ["cannot be read", "zeros"])
+def test_pages_that_do_not_begin_at_a_multiple_of_their_size(damage):
+    """Of 16 KiB after two system pages of 4 KiB: what is damaged was placed in the wrong page, and the last one ended it all."""
+    import struct
+
+    from test_ntfs_damage import BadDisk
+
+    page, area = 4 * PAGE, 2 * PAGE + 32 * 4 * PAGE
+    size = area + 8 * page
+    raw = bytearray(b"\xff" * size)
+    raw[:PAGE] = _large(area, {area: 9}, area + page).read()[:PAGE]
+    struct.pack_into("<I", raw, 0x14, page)
+    for n in range(8):
+        at = area + n * page
+        raw[at:at + page] = bytes(page)
+        raw[at:at + 4] = b"RCRD"
+        struct.pack_into("<HH", raw, at + 4, 0x28, 1)
+        struct.pack_into("<QQQIHHIIH", raw, at + 0x40, _lsn(at + 0x40, 9), 0, 0, 64, 0, 0, 1, 0, 0)
+    assert len(logfile.read(bytes(raw)).records) == 8
+    for n in (7, 3, 0):
+        at = area + n * page
+        if damage == "zeros":
+            data = bytearray(raw)
+            data[at:at + page] = bytes(page)
+            log = logfile.read(bytes(data))
+        else:
+            log = logfile.read(BadDisk(bytes(raw), range(at, at + 512)))
+        assert len(log.records) == 7 and any(a <= _lsn(at + 0x40, 9) < b for a, b in log.missing)
+        assert not any(a <= record.lsn < b for a, b in log.missing for record in log.records)
+
+
+def test_what_lies_after_the_last_whole_page_is_no_part_of_the_log():
+    from test_ntfs_damage import BadDisk
+
+    size = AREA + 16 * PAGE
+    raw = _large(AREA + PAGE, {AREA: 9, AREA + PAGE: 9}, size).read() + b"\xff" * 512
+    log = logfile.read(BadDisk(raw, range(size, size + 512)))
+    assert len(log.records) == 2 and log.unread == 512 and log.missing == []

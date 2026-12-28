@@ -106,7 +106,7 @@ class Log:
     unjoined: list[int] = field(default_factory=list)
     skipped: int = 0           # bytes of the file that were not read, as it is larger than MAX_LOG
     unread: int = 0            # bytes of what was read of it that cannot be read
-    broken: int = 0            # log pages whose sectors do not belong together
+    broken: int = 0            # log pages whose sectors do not belong together, or that hold something else
     # [first, end) of the LSNs that can have been in what was not read: broken and unreadable pages, and what comes after the
     # newest record in the part of a large log that was skipped. In order, and apart from each other
     missing: list[tuple[int, int]] = field(default_factory=list)
@@ -120,8 +120,8 @@ class Log:
         if self.unread:
             said.append(f"{self.unread} bytes of the $LogFile cannot be read: the records of the log pages there are missing")
         if self.broken:
-            said.append(f"{self.broken} log page(s) of the $LogFile are damaged (their sectors do not belong together: a "
-                        f"write that was cut off, damage, or a change made by hand): their records are missing")
+            said.append(f"{self.broken} log page(s) of the $LogFile are damaged (their sectors do not belong together, or "
+                        f"they hold something else: a write that was cut off, damage, or a change made by hand): their records are missing")
         return "; ".join(said)
 
 
@@ -211,7 +211,7 @@ def read(source) -> Log:
             return None
         return lsn, previous, undo_next, length, kind, tid, flags
 
-    pages, broken = {}, set()
+    pages, broken, unused = {}, set(), b"\xff" * log_page
 
     def take(start: int, end: int) -> None:
         """Keep the log pages of [start, end), which begins at one."""
@@ -219,12 +219,14 @@ def read(source) -> Log:
         while start + log_page <= end:
             piece = part(start, min(PIECE, (end - start) // log_page * log_page))
             for within in range(0, len(piece) - log_page + 1, log_page):
-                if piece[within : within + 4] == b"RCRD" and start + within not in pages:
-                    page = fixup(piece[within : within + log_page])
-                    if page is not None:
-                        pages[start + within] = page
-                    else:
-                        broken.add(start + within)
+                if start + within in pages:
+                    continue
+                raw = piece[within : within + log_page]
+                page = fixup(raw) if raw[:4] == b"RCRD" else None
+                if page is not None:
+                    pages[start + within] = page
+                elif raw != unused:                         # Windows fills a new log with 0xFF: zeros are damage
+                    broken.add(start + within)
             start += PIECE
 
     copies_start = 2 * system_page
@@ -352,7 +354,8 @@ def read(source) -> Log:
         round and round: what is later than the newest record can only be in the pages right after it (that of ecfc319c)."""
         gone = set(broken)
         for start, end in gaps.parts:
-            gone.update(range(max(start, copies_start) // log_page * log_page, end, log_page))
+            start = max(start, copies_start)                # where the page begins that this is in: not at a multiple of its size
+            gone.update(range(start - (start - copies_start) % log_page, end, log_page))
         if not gone and not skipped:
             return []
         newest = max([*records, *unjoined], default=current_lsn)
@@ -389,11 +392,11 @@ def read(source) -> Log:
             known = current_lsn if in_area(current_lsn) else 0
             out += [(max(known, first), newest + 1), *span(turn, offset_of(newest) + 8, length)]
         for off in sorted(off for off in gone if off >= area):
-            if off > page and not turn:
+            if off > page and not turn or off >= last:
                 continue
-            (first, end), = span(turn if off <= page else turn - 1, off, log_page)
-            copied = have[bisect_left(have, first):bisect_left(have, end)]          # by a copy of the page, of that turn
-            out.append((copied[-1] + 1 if copied else first, end))
+            for first, end in span(turn if off <= page else turn - 1, off, log_page):
+                copied = have[bisect_left(have, first):bisect_left(have, end)]      # by a copy of the page, of that turn
+                out.append((copied[-1] + 1 if copied else first, end))
         return Gaps(out).parts
 
     def in_area(lsn: int) -> bool:
