@@ -683,6 +683,32 @@ def test_the_times_of_a_rock_ridge_entry(images, tmp_path):
         disk.close()
 
 
+def test_a_mode_of_more_than_16_bits_stops_neither_the_list_nor_stat(images, env, server, tmp_path, capsys):  # noqa: F811
+    """One such entry, and the GUI's API did not list its folder, the sound files beside it with it."""
+    whole, at = bytearray(images["xorriso"].read_bytes()), 0
+    at = whole.find(b"PX\x24\x01" + struct.pack("<I", 0o100644))
+    at = at if at >= 0 else whole.find(b"PX\x2c\x01" + struct.pack("<I", 0o100644))
+    assert at > 0
+    struct.pack_into("<I", whole, at + 4, 0xABCD0000 | 0o100644)
+    struct.pack_into(">I", whole, at + 8, 0xABCD0000 | 0o100644)
+    image = tmp_path / "wide.iso"
+    image.write_bytes(whole)
+    cli.main(["add", "wide", str(image)])
+    job = server.json("POST", vol_url("wide", "0", "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    folders, rows = ["/"], []
+    while folders:
+        here = server.json("GET", vol_url("wide", "0", "ls", path=folders.pop()))
+        rows += here
+        folders += [r["path"] for r in here if r["kind"] == "dir"]
+    said = {r["path"]: r["attributes"][-1] for r in rows}
+    odd = [path for path, text in said.items() if "0xabcd81a4 as stored" in text]
+    assert len(odd) == 1 and len(said) > 3 and all(text.startswith("mode ") for text in said.values())
+    capsys.readouterr()
+    cli.main(["stat", "wide", odd[0]])
+    assert "-rw-r--r-- (0644; 0xabcd81a4 as stored" in capsys.readouterr().out
+
+
 def test_the_mode_and_owner_of_a_rock_ridge_entry(images, env, server, tmp_path, capsys):  # noqa: F811
     whole, at, found = bytearray(images["xorriso"].read_bytes()), 0, 0
     while (at := whole.find(b"PX", at)) >= 0:

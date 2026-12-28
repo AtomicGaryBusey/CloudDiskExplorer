@@ -106,6 +106,14 @@ def finder_type(data, name, kind):
     return at
 
 
+def test_an_empty_file_is_an_empty_file(opened):
+    """The same record without a link's type: nothing is said of it, and the other name is the file's still."""
+    _, _, idx = opened("hfs-links-linux.img.gz", lambda data: finder_type(data, "one.txt", bytes(8)))
+    row, other = idx.lookup("/one.txt"), idx.lookup("/folder/two.txt")
+    assert (row["kind"], row["size"], note(row)) == ("file", 0, None)
+    assert other["size"] == 22 and other["ref"] != row["ref"]
+
+
 def test_a_file_with_data_is_no_link_whatever_its_type(opened):
     """The commit security review: contents could be hidden behind another file's by setting a type."""
     def change(data):
