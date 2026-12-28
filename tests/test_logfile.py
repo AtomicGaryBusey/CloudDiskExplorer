@@ -610,9 +610,9 @@ def test_the_restart_pages_lsn_widens_nothing(raw_log, forged):
 def test_what_a_large_log_skipped_can_have_held_later_records(monkeypatch):
     monkeypatch.setattr(logfile, "MAX_LOG", 1 << 20)
     now = AREA + (100 << 30)
-    log = logfile.read(_large(now, {now: 9, now - PAGE: 9}))
+    log = logfile.read(_large(now, {now - n * PAGE: 9 for n in range(257)}))
     assert log.skipped and log.missing == []                # the page after the newest one was never written
-    pages = {now + n * PAGE: 9 for n in range(33)}          # all that is read after it is of this turn, up to what is not
+    pages = {now + n * PAGE: 9 for n in range(-256, 33)}          # all that is read after it is of this turn, up to what is not
     log = logfile.read(_large(now, pages))
     last = max(off for off in pages if _lsn(off + 0x40, 9) == log.records[-1].lsn)
     assert log.missing[0][0] == _lsn(last + PAGE, 9)
@@ -737,3 +737,96 @@ def test_what_lies_after_the_last_whole_page_is_no_part_of_the_log():
     raw = _large(AREA + PAGE, {AREA: 9, AREA + PAGE: 9}, size).read() + b"\xff" * 512
     log = logfile.read(BadDisk(raw, range(size, size + 512)))
     assert len(log.records) == 2 and log.unread == 512 and log.missing == []
+
+
+def _log_of(turns, newest, changes=()):
+    """A log of 16 pages, each with one record, of the turn that `turns` {page: turn} gives; `changes` {page: bytes or None (0xFF)}."""
+    raw = bytearray(_large(AREA + newest * PAGE, {AREA + n * PAGE: turn for n, turn in turns.items()}, AREA + 16 * PAGE).read())
+    for n, new in dict(changes).items():
+        new = b"\xff" * PAGE if new is None else new
+        raw[AREA + (n + 1) * PAGE - len(new):AREA + (n + 1) * PAGE] = new
+    return logfile.read(bytes(raw))
+
+
+def _doubted(log, turn):
+    return [n for n in range(16) if any(a <= _lsn(AREA + n * PAGE + 0x40, turn) < b for a, b in log.missing)]
+
+
+def test_a_page_wiped_with_the_fill_of_a_new_log_is_damage_where_a_later_page_was_written():
+    """Two commit security reviews of 3e19abaa: 0xFF was taken for a page never written, wherever it lay."""
+    first = {n: 9 for n in range(6)}
+    log = _log_of(first, 5, {2: None})
+    assert log.broken == 1 and _doubted(log, 9) == [2]
+    round_ = {n: 8 for n in range(16)} | {0: 9, 1: 9, 2: 9}
+    log = _log_of(round_, 2, {0: None, 1: None, 2: None})
+    assert log.broken == 3 and _doubted(log, 9) == [0, 1, 2]            # the newest: older ones lie after them
+    # Records of two turns and pages that were never written: Windows leaves such logs, and nothing is said of them
+    log = _log_of({0: 9, 1: 9, 2: 8, 3: 8}, 1)
+    assert (log.broken, log.missing, log.partly()) == (0, [], "")
+
+
+def test_newest_pages_wiped_at_the_end_of_what_was_written_are_said_by_the_restart_page():
+    first = {n: 9 for n in range(6)}
+    log = _log_of(first, 5, {4: None, 5: None})
+    newest = _lsn(AREA + 3 * PAGE + 0x40, 9)
+    assert log.beyond == newest and f"later than any found ({newest})" in log.partly()
+    assert log.missing == []                                            # the restart page is one anyone can write
+    log = _log_of(first, 5, {4: bytes(PAGE), 5: bytes(PAGE)})           # where damage shows it, it is said once
+    assert log.beyond == 0 and log.broken == 2 and _doubted(log, 9) == [4, 5]
+
+
+@pytest.mark.parametrize("fill", [0, 0xFF, 0x41])
+def test_a_page_with_its_header_and_no_contents_is_damage(fill):
+    first = {n: 9 for n in range(6)}
+    emptied = bytes([fill]) * (PAGE - 0x40)
+    log = _log_of(first, 5, {2: emptied})
+    assert log.broken == 1 and _doubted(log, 9) == [2]
+    log = _log_of(first, 4, {5: emptied})                               # right after the newest record that is left
+    assert log.broken == 1 and _doubted(log, 9) == [5]
+
+
+def test_a_page_with_no_record_is_the_rest_of_one_that_began_before_it():
+    first, rest = {n: 9 for n in range(8)}, bytes(range(1, 65)) * 63
+    log = _log_of(first, 7, {3: rest})                                  # nothing is known to go on there
+    assert log.broken == 1 and _doubted(log, 9) == [3]
+    log = _log_of({n: 8 for n in range(16)} | {0: 9, 1: 9}, 1, {2: rest, 3: rest})
+    assert log.broken == 0 and log.partly() == ""                       # its beginning was written over by the newest ones
+    log = _log_of(first, 7, {2: bytes(PAGE), 3: rest})                  # its beginning is damaged
+    assert log.broken == 1 and _doubted(log, 9) == [2]
+    log = _log_of(first, 7, {2: bytes(PAGE - 0x40), 3: rest})           # or emptied
+    assert log.broken == 1 and _doubted(log, 9) == [2]
+    # over the end of the log: page 0 is the rest of what began on the last page, which is damaged
+    log = _log_of({n: 8 for n in range(4, 16)} | {n: 9 for n in range(4)}, 3, {15: bytes(PAGE), 0: rest})
+    assert log.broken == 1
+    log = _log_of({n: 8 for n in range(4, 16)} | {n: 9 for n in range(4)}, 3, {0: rest})
+    assert log.broken == 1 and _doubted(log, 9) == [0]
+
+
+def test_pages_that_go_on_from_what_is_not_there_are_not_called_damaged():
+    import struct
+
+    from test_ntfs_damage import BadDisk
+
+    rest = bytes(range(1, 65)) * 63
+    raw = bytearray(_large(AREA + 7 * PAGE, {AREA + n * PAGE: 9 for n in range(8)}, AREA + 16 * PAGE).read())
+    raw[AREA + 3 * PAGE + 0x40:AREA + 4 * PAGE] = rest
+    at = AREA + 2 * PAGE
+    log = logfile.read(BadDisk(bytes(raw), range(at, at + 512)))
+    assert log.unread == 512 and log.broken == 0
+    struct.pack_into("<I", raw, at + 0x40 + 24, 6000)               # page 2's record goes on over 3, and is whole
+    assert logfile.read(bytes(raw)).partly() == ""
+    struct.pack_into("<I", raw, at + 0x40 + 24, 14000)              # over 3, 4 (nothing there but its rest) and 5, which was wiped
+    raw[AREA + 4 * PAGE + 0x40:AREA + 5 * PAGE] = rest
+    raw[AREA + 5 * PAGE:AREA + 6 * PAGE] = bytes(PAGE)
+    log = logfile.read(bytes(raw))
+    assert log.unjoined == [_lsn(at + 0x40, 9)] and log.broken == 1
+
+
+def test_what_is_read_of_a_large_log_can_begin_in_the_middle_of_a_record(monkeypatch):
+    monkeypatch.setattr(logfile, "MAX_LOG", 1 << 20)
+    now = AREA + (100 << 30)
+    fh = _large(now, {now - n * PAGE: 9 for n in range(224)})
+    first = logfile._places(AREA, 1 << 40, now + PAGE)[0][0][0]
+    fh.pages[first] = fh.pages[first][:0x40] + bytes(range(1, 65)) * 63
+    log = logfile.read(fh)
+    assert first in range(now - 223 * PAGE, now, PAGE) and log.broken == 0

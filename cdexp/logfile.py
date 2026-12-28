@@ -106,10 +106,13 @@ class Log:
     unjoined: list[int] = field(default_factory=list)
     skipped: int = 0           # bytes of the file that were not read, as it is larger than MAX_LOG
     unread: int = 0            # bytes of what was read of it that cannot be read
-    broken: int = 0            # log pages whose sectors do not belong together, or that hold something else
+    broken: int = 0            # log pages whose sectors do not belong together, or that do not hold what was there
     # [first, end) of the LSNs that can have been in what was not read: broken and unreadable pages, and what comes after the
     # newest record in the part of a large log that was skipped. In order, and apart from each other
     missing: list[tuple[int, int]] = field(default_factory=list)
+    # The newest LSN found, where the restart page names a later one that is not in `missing` either: else 0. It is said, and
+    # changes no verdict: whoever can write the restart page would have the say
+    beyond: int = 0
 
     def partly(self) -> str:
         """What is said of a log that was not read whole, else ""."""
@@ -121,7 +124,11 @@ class Log:
             said.append(f"{self.unread} bytes of the $LogFile cannot be read: the records of the log pages there are missing")
         if self.broken:
             said.append(f"{self.broken} log page(s) of the $LogFile are damaged (their sectors do not belong together, or "
-                        f"they hold something else: a write that was cut off, damage, or a change made by hand): their records are missing")
+                        "they do not hold what the log had there: a write that was cut off, damage, or a change made by hand): "
+                        "their records are missing")
+        if self.beyond:
+            said.append(f"the $LogFile's restart page names a record (LSN {self.current_lsn}) later than any found "
+                        f"({self.beyond}): its newest records were wiped, or the restart page was changed")
         return "; ".join(said)
 
 
@@ -211,7 +218,7 @@ def read(source) -> Log:
             return None
         return lsn, previous, undo_next, length, kind, tid, flags
 
-    pages, broken, unused = {}, set(), b"\xff" * log_page
+    pages, broken, unused, blank = {}, set(), b"\xff" * log_page, set()
 
     def take(start: int, end: int) -> None:
         """Keep the log pages of [start, end), which begins at one."""
@@ -225,8 +232,8 @@ def read(source) -> Log:
                 page = fixup(raw) if raw[:4] == b"RCRD" else None
                 if page is not None:
                     pages[start + within] = page
-                elif raw != unused:                         # Windows fills a new log with 0xFF: zeros are damage
-                    broken.add(start + within)
+                else:                                       # Windows fills a new log with 0xFF: zeros are damage
+                    (blank if raw == unused else broken).add(start + within)
             start += PIECE
 
     copies_start = 2 * system_page
@@ -346,6 +353,28 @@ def read(source) -> Log:
             unjoined.append(header.lsn)
     unjoined = sorted(set(unjoined) - set(records))
     gaps = Gaps(bad)
+    newest = max([*records, *unjoined], default=current_lsn)
+    newest_page = area + max(0, offset_of(newest) - area) // log_page * log_page
+
+    # The log is written in order: an unused page before one that was written was wiped. (Not one after them all, though the
+    # records are of two turns: a log Windows began anew has those, and pages it never wrote. Seen in real ones.)
+    written_up_to = max((off for off in pages if off >= area), default=0)
+    broken.update(off for off in blank if area <= off < written_up_to)
+    # A page with no record is the rest of one that began before it. If none is known to go on there, it was emptied, unless
+    # the page before it is the newest one, which can have written over that beginning, or one that is not there either.
+    with_records = {off for off, _ in first_lsn} | {off for off, _ in continued}
+    unknown = {newest_page}
+    for lsn in unjoined:
+        unknown.add(area + (offset_of(lsn) - area) // log_page * log_page)
+    for off in sorted(versions):
+        if off in with_records:
+            continue
+        before_it = off - log_page if off > area else area + (record_pages - 1) * log_page
+        emptied = all(len(set(page[data_offset:])) < 2 for page, _ in versions[off])
+        if not emptied and (before_it in unknown or before_it in broken or before_it not in pages):
+            unknown.add(off)
+        else:
+            broken.add(off)
 
     def missing() -> list[tuple[int, int]]:
         """The LSNs that what is damaged can have held, by where it lies: one bad page must not cast doubt on all the log
@@ -358,10 +387,9 @@ def read(source) -> Log:
             gone.update(range(start - (start - copies_start) % log_page, end, log_page))
         if not gone and not skipped:
             return []
-        newest = max([*records, *unjoined], default=current_lsn)
         shift, have = 64 - seq_bits, sorted(records)
         turn, last = newest >> shift, area + record_pages * log_page        # which time round the log it was
-        page = area + max(0, offset_of(newest) - area) // log_page * log_page
+        page = newest_page
         out = [(lsn, lsn + 1) for lsn in unjoined]          # it began on a page that is there, and ran onto others
 
         def span(turn: int, off: int, length: int) -> list[tuple[int, int]]:
@@ -401,8 +429,10 @@ def read(source) -> Log:
 
     def in_area(lsn: int) -> bool:
         return lsn in records and not records[lsn].in_copy
+    lacking = missing()
     return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined, skipped,
-               gaps.size, sum(not gaps.over(off, off + log_page) for off in broken), missing())
+               gaps.size, sum(not gaps.over(off, off + log_page) for off in broken), lacking,
+               newest if current_lsn > newest and not Gaps(lacking).over(current_lsn, current_lsn + 1) else 0)
 
 
 def prefetch(volume, disk, record, log=lambda message: None) -> None:
