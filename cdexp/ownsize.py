@@ -2,12 +2,14 @@
 bare file system looked whole, as no partition table tells where it ends.
 
 The numbers are read from the superblock or boot sector that the reader has just used, so nothing more is asked of the
-source than a page that is there. QNX4 and JFFS2 record no size, and a write-once UDF disc's partition is as long as the disc, written or not. Anybody can write such a
+source than a page that is there. Where a copy opened the volume, they are the copy's: those of the damaged one were refused.
+QNX4 and JFFS2 record no size, and a write-once UDF disc's partition is as long as the disc, written or not. Anybody can write such a
 number, so what is said is what it says and what is here, not why.
 """
 
 import struct
 
+from .mftmirror import Patched
 from .unread import Lost, Soft, answered
 
 BTRFS_DEVICE = 0xC9      # in the superblock: this device's own item (its size is the second number)
@@ -98,8 +100,12 @@ def missing(vol) -> int | None:
     size_of = SIZES.get(vol.fs_type)
     if size_of is None or not vol.size:
         return None
+    fh = Soft(vol.fh, Lost())
+    copy = getattr(vol.fh, "cdexp_boot", None)          # (where it is, the copy, where the damaged one is: a boot sector's at 0)
+    if copy is not None:
+        fh = Patched(fh, [(copy[2] if len(copy) > 2 else 0, copy[1])])
     with answered():
-        said = size_of(Soft(vol.fh, Lost()), vol.fs)
+        said = size_of(fh, vol.fs)
     return said - vol.size if said is not None and said > vol.size else None
 
 

@@ -87,6 +87,50 @@ def test_a_start_that_is_not_there_gives_no_size(kind):
         assert ownsize.SIZES[kind](io.BytesIO(data), None) is None
 
 
+def _wrong_size(kind: str) -> bytes:
+    """A whole volume whose first header has its signature and a size far too large, and a sound copy."""
+    from test_ntfs_boot_copy import _with_copy
+
+    if kind == "hfs":
+        data = bytearray(_image("hfs-finder.img.gz"))
+        struct.pack_into(">I", data, 1024 + 40, 0xFFFFFFFF)         # the block size
+    elif kind == "ntfs":
+        data = _with_copy()
+        struct.pack_into("<QQ", data, 0x28, 1 << 40, 1 << 39)       # the sectors, and where $MFT is
+    else:
+        data = bytearray(_image(IMAGES[kind]))
+        data[:512] = _with_copy()[:512]                             # another file system's, of more than is here
+        struct.pack_into("<QQ", data, 0x28, 1 << 40, 1 << 39)
+    return bytes(data)
+
+
+@pytest.mark.parametrize("kind", ["hfs", "ntfs"])
+def test_a_volume_opened_by_a_copy_has_the_copys_size(kind):
+    """Codex's finding of 2026-12-28 (HFS+): the size was read from the header that had been refused."""
+    vol = disk.volumes(Image(_wrong_size(kind)))[0]
+    assert vol.fs_type == kind and "opened by the copy" in vol.trouble
+    assert vol.missing_bytes is None and SAID not in vol.description
+
+
+@pytest.mark.parametrize("kind, place", [("hfs", 1024), ("ntfs", 0), ("fat", 0), ("exfat", 0)])
+def test_the_copys_size_is_what_is_compared(kind, place):
+    """Each kind that a copy opens: one that says more than is here is still said."""
+    from types import SimpleNamespace as Made
+
+    data = _wrong_size(kind)
+    sound = _with_copy_of(kind)
+    fh = Image(data)
+    fh.cdexp_boot = (len(data), sound, 1024) if kind == "hfs" else (len(data), sound)
+    said = ownsize.SIZES[kind](io.BytesIO(bytes(place) + sound), None)
+    assert ownsize.missing(Made(fs_type=kind, fs=None, fh=fh, size=said)) is None
+    assert ownsize.missing(Made(fs_type=kind, fs=None, fh=fh, size=said - 4096)) == 4096
+
+
+def _with_copy_of(kind: str) -> bytes:
+    data = _image(IMAGES[kind])
+    return data[1024:1536] if kind == "hfs" else data[:512]
+
+
 def test_info_and_a_split_set_say_it(tmp_path, env, capsys):  # noqa: F811
     data = _image("ext2-full-directory.img.gz")
     third = len(data) // 3 // 4096 * 4096

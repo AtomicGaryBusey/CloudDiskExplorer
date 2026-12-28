@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed:** an HFS+ or NTFS volume opened by the copy of its header or boot sector could be said to miss terabytes: the size was
+  taken from the damaged one. It is now the copy's (Codex's review of stable-20261228).
 - **Changed:** `fat-orphans` says in a directory's own rows that the earlier boot sectors were tried on it and none fits, and gives this
   volume's own data start beside theirs (`volume_geometry`).
 - **Added:** `accounts` lists the sudo rules that name none of a Linux volume's accounts (`sudo_unmatched`); they were only counted.
