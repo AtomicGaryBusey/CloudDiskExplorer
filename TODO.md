@@ -473,8 +473,8 @@ text) had these already. Left:
   how far the change moved the clock.) Left: a session with no correction gets the bound `most_fast_seconds` only where the other
   sessions agree on an offset; and the output is very long.
 - [x] (done 2026-12-24) From the same: the change journal's `wipe_renames` is null with no word on whether the renames were looked for.
-- [ ] From the same: (done 2026-12-24: what MFT segments 12 to 23 are for)
-  an event log of 0 records does not say what the audit policy in the registry was.
+- [x] From the same: (done 2026-12-24: what MFT segments 12 to 23 are for)
+  (done 2026-12-28: `evtx` says it beside each Security log) an event log of 0 records does not say what the audit policy in the registry was.
 - [x] From the same: `fat-orphans` counts 23 entries in a directory with no place and gives 22 rows: a miscount in the report, the
   kept output has 23 (the MCP server, 2026-12-25). Which geometries were tried: said. That stick has one such directory, so
   `unplaced_geometries` is empty there; by arithmetic it does not fit the earlier FAT32 that `check-disk` names either.

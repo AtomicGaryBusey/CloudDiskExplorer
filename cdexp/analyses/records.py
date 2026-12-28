@@ -77,6 +77,26 @@ def _carved_evtx(session, told: list, log):
     yield from evtx.carve(read_at, offsets, told)
 
 
+def _audit_policies(session, result, records: dict) -> None:
+    """Into the summary and the notes: what each installation whose own Security log was read was set to audit.
+    `records`: {log's path: its records}."""
+    from .. import auditpolicy, timezone
+
+    policies = []
+    logs = [path for path in records if auditpolicy.config_folder(path)]
+    # The volume's own installation first: copies of its log, however many, must not take its place
+    logs.sort(key=lambda path: (timezone.location(auditpolicy.config_folder(path) + "/SECURITY") != "system", path))
+    for path in logs[:timezone.MAX_HIVES]:
+        policy = auditpolicy.of_log(session.volume, session.disk, session.index, path)
+        policies.append({key: cli._time(value) if key == "written" and value is not None else value
+                         for key, value in policy.items()})
+        result.notes.append(auditpolicy.said(policy, records[path]))
+    if len(logs) > len(policies):
+        result.notes.append(f"{len(logs) - len(policies)} more Security log(s): what Windows was set to audit there was "
+                            f"not looked up (only for {timezone.MAX_HIVES} logs)")
+    result.summary["audit_policy"] = policies
+
+
 def _evtx_ranges(session, found: dict, missing: list, places: list, default: bool, log) -> Result:
     """`evtx --ranges`: one row per log, its oldest and newest record's number and written time, and no record
     decoded (the MCP server, 2026-11-12: whether a live log still holds a shadow copy's oldest record could not be
@@ -156,6 +176,7 @@ def _evtx_ranges(session, found: dict, missing: list, places: list, default: boo
     backwards = sum(1 for r in rows if r["oldest_written"] and r["newest_written"]
                     and r["oldest_written"] > r["newest_written"])
     result.summary["written_out_of_order"] = backwards
+    _audit_policies(session, result, {r["file"]: r["oldest_record"] is not None for r in rows if r["read"] != "not read"})
     if default and found:
         missing = []
     result.notes.extend(_ops.not_read_paths(session, missing))
@@ -351,6 +372,7 @@ def run_evtx(session, opts, log) -> Result:
         result.notes.append(f"{counts['files']} event log file(s), {counts['records']} record(s) read, {counts['shown']} "
                             f"shown; times are UTC, to the 100 ns an .evtx holds (an .evt holds whole seconds); level 1 "
                             f"Critical, 2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any (audits)")
+        _audit_policies(session, result, {own["file"]: own["records"] for own in per_file})
         if default and found:      # one of the two places is expected to be missing: XP has no winevt, 10 no .evt
             missing.clear()
         result.notes.extend(_ops.not_read_paths(session, missing))

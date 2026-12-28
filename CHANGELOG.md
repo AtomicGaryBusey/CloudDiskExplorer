@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `evtx` says beside a Security log what Windows was set to audit, by the registry, and when that was last set. An empty
+  log looked the same whether auditing was off or somebody cleared it. `summary.audit_policy` has the settings.
 - **Fixed:** `mail` lists the text of a message deleted from an Outlook Express folder (`.dbx`) where its index record is overwritten too, or its first
   block is. It was passed over with no word.
 - **Fixed:** a Linux MD array whose members are LVM logical volumes is read: a RAID1 is listed as `lvm:VG/LV:md`, and `md:DISK` (or `md:DISK#NAME`)

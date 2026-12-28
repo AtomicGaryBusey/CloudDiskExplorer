@@ -119,7 +119,8 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
     assert {k: v for k, v in result.summary.items() if k not in ("events", "clearings_checked", "per_file")} == {
-        "files": 2, "records": 10, "shown": 10, "recovered": 0, "linked_logons": 0, "linked_logons_unmatched": 0, "problems": 0, "dirty": 0}
+        "files": 2, "records": 10, "shown": 10, "recovered": 0, "linked_logons": 0, "linked_logons_unmatched": 0, "problems": 0, "dirty": 0,
+        "audit_policy": []}
     # each file's own count (the MCP server's round r1224): which log held how many
     assert sorted((f["file"], f["records"], f["shown"]) for f in result.summary["per_file"]) == [
         (f"{LOGS}/Sub/Other.EVTX", 5, 5), (f"{LOGS}/TestLogX.evtx", 5, 5)]

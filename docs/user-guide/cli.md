@@ -4873,6 +4873,16 @@ PC, the one 104 is Microsoft-Windows-Diagnosis-Scripted's. The clearing check se
 `--id`, `--provider`, `--after` and `--before`: with any of them, its note says so (and says when there is none), and
 `summary.clearings_checked` is the number of records it saw.
 
+**What Windows was set to audit.** For an installation's own Security log (`SecEvent.Evt`, or `Security.evtx` in
+`winevt/Logs`), a note says what Windows was set to write to it, from the `SECURITY` hive's key `Policy\PolAdtEv`, and
+when that key was last written; `--ranges` says it too. A log with no records can be one that was cleared, or one that
+nothing was written to: on the CFReDS Hacking Case (Windows XP) auditing was off, as Windows XP is installed. The key holds
+only the setting as last saved, so it does not show what was audited before. `summary.audit_policy` gives, for each such
+log, `log`, `artifact` (the hive), `key`, `written`, `enabled`, `settings` (each with `category`, `subcategory`, which
+is null before Windows Vista, and `setting`) and `error`, why it could not be read. It is looked up for up to 16 logs,
+the volume's own installation first; a note counts the rest. The layout is not documented by Microsoft: it was checked on Windows XP,
+7 and 10 images, and the names' order is dissect.target's.
+
 **Chunks in free space (`--free`).** A deleted log's chunks stay in the clusters it used until they are written
 over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's block bitmaps; other file systems are
 said to be not searched) for chunk headers on a 4 KiB boundary, where a chunk of a log file always starts, and reads
