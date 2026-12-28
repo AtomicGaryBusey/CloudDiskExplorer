@@ -970,15 +970,16 @@ def _open_inner(source: str, whole_set: bool = False):
     return disk
 
 
-def _inner_set(session, row, first):
+def _inner_set(session, row, first, look=None):
     """The split set that `first`, the file of `row` inside another source, begins there, joined with the parts beside it
-    as one on this computer is; `first` itself when it begins none. The parts share its volume, which it closes."""
+    as one on this computer is; `first` itself when it begins none. The parts share its volume, which it closes. `look`: the
+    inner.Folder of an earlier call, which keeps a folder's list."""
     from . import inner
     from .parts import ConcatDisk, discover, missing, next_name
 
     if row["deleted"]:
         return first
-    path, look = row["path"], inner.Folder(session)
+    path, look = row["path"], look or inner.Folder(session)
     found = discover(path, look=look)
     lacking = missing(path, found, look)
     disk = first
@@ -998,6 +999,7 @@ def _inner_set(session, row, first):
             cut = files.cut_short(one)
             lacking = lacking or (f"cut short, not the whole file: {cut}" if cut else None)
         disk = ConcatDisk(disks, [_printable(part) for part in found], inside=True)
+        disk.cdexp_parts = found
         joined = disk.describe
         disk.describe = lambda: f"{joined()}, {first.describe()}"
         log(f"split set: {len(disks)} parts")

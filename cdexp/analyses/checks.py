@@ -27,7 +27,7 @@ def run_check_archive(session, opts, log) -> Result:
         # An archive stored as a file inside the volume (a zip in a user's Downloads): opened through the index and
         # read where it lies, its members checked as an archive opened as a disk is (the cdexp MCP server's round 19)
         from .. import files
-        from ..archive import ArchiveError, open_archive
+        from ..archive import ArchiveError
 
         found = [r for r in session.index.lookup_all(path, case_insensitive=session.case_insensitive)
                  if not r["deleted"]] or session.index.lookup_all(path, case_insensitive=session.case_insensitive)
@@ -38,18 +38,17 @@ def run_check_archive(session, opts, log) -> Result:
             raise SystemExit(f"{cli._printable(path)} is a {row['kind']}, not an archive file")
         log(f"opening {cli._printable(path)} where it lies, as an archive")
         try:
-            fh, _, _ = files.open_entry(session.volume, row)
-            fs = open_archive(fh, name_hint=row["name"])
+            fs, parts, lacking = _open_beside(session, row)
         except ArchiveError as exc:
             raise SystemExit(f"{cli._printable(path)}: not an archive this reads ({exc})")
         except (files.ContentsUnavailable, OSError, ValueError) as exc:
             raise SystemExit(f"{cli._printable(path)}: not read ({exc})")
-        where = f"{cli._printable(path)} in volume {session.volume.label}: "
+        where = f"{cli._printable(path)} in volume {session.volume.label}" + (f", a set of {len(parts)} parts" if parts else "") + ": "
     elif session.volume.fs_type != "archive":
         raise SystemExit("check-archive works on archives only (a zip, tar, 7z, cab, RAR, .gz, ... opened as a disk), "
                          "or on an archive file inside a volume named with --path")
     else:
-        fs, where = session.volume.fs, ""
+        fs, where, lacking = session.volume.fs, "", ""
     summary = {"archive": where + fs.describe(), "counts": {}, **_archive_folders(fs)}
     show_all = bool(getattr(opts, "all", False))
 
@@ -76,7 +75,21 @@ def run_check_archive(session, opts, log) -> Result:
                          indent=2) + "\n"
 
     return Result("check-archive", ARCHIVE_COLUMNS, rows(), {"txt": as_text, "json": as_json, "csv": _archive_csv},
-                  summary)
+                  summary, [f"{cli._printable(path)}: {cli._printable(lacking)}"] if lacking else [])
+
+
+def _open_beside(session, row, look=None) -> tuple:
+    """(the archive that begins in this file of a volume, the paths of its parts, what the set lacks or ""): with the parts
+    beside it there, when it is the first of a split set, as `inner:` opens it."""
+    from .. import files, inner
+    from ..archive import open_archive
+
+    fh, runs, unit = files.open_entry(session.volume, row)
+    first = inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
+                            f"{session.volume.label}:{row['path']}", cli._printable(row["path"]))
+    disk = cli._inner_set(session, row, first, look)
+    parts = getattr(disk, "cdexp_parts", [])
+    return open_archive(disk if parts else fh, name_hint=row["name"]), parts, getattr(disk, "cdexp_incomplete", None) or ""
 
 
 def _statuses(counts) -> tuple:
@@ -100,8 +113,8 @@ def _check_archive_folder(session, folder, opts, log, check) -> Result:
     """check-archive on a folder: every file under it that opens as an archive (tried by its first bytes, up to
     MAX_FOLDER_FILES files and MAX_FOLDER_ARCHIVES archives), each member checked, its row naming its archive (the cdexp
     MCP server's eval runs of 2026-11-04)."""
-    from .. import files
-    from ..archive import ArchiveError, open_archive
+    from .. import files, inner
+    from ..archive import ArchiveError
 
     show_all = bool(getattr(opts, "all", False))
     summary = {"archive": f"folder {cli._printable(folder['path'])} in volume {session.volume.label}", "counts": {},
@@ -109,9 +122,9 @@ def _check_archive_folder(session, folder, opts, log, check) -> Result:
     notes: list = []
 
     def rows():
-        counts, tried = summary["counts"], 0
+        counts, tried, look, joined = summary["counts"], 0, inner.Folder(session), set()
         for row in session.index.walk(folder["path"]):
-            if row["kind"] != "file" or row["deleted"] or not row["size"]:
+            if row["kind"] != "file" or row["deleted"] or not row["size"] or row["path"] in joined:
                 continue
             if tried >= MAX_FOLDER_FILES or len(summary["archives"]) >= MAX_FOLDER_ARCHIVES:
                 notes.append(f"more than {MAX_FOLDER_FILES} files or {MAX_FOLDER_ARCHIVES} archives under the "
@@ -121,20 +134,26 @@ def _check_archive_folder(session, folder, opts, log, check) -> Result:
             if tried % 200 == 0:
                 log(f"checked {tried} of up to {MAX_FOLDER_FILES} files for archives")
             try:
-                fh, _, _ = files.open_entry(session.volume, row)
-                fs = open_archive(fh, name_hint=row["name"])
+                fs, parts, lacking = _open_beside(session, row, look)
                 fs.members()
             except (ArchiveError, files.ContentsUnavailable, OSError, ValueError) as exc:
                 if unanswered(exc) is not None:           # not known to be none
                     counts["not read"] = counts.get("not read", 0) + 1
                     yield {"archive": row["path"], "path": "", "status": "not read", "detail": NO_ANSWER}
                 continue                                  # not an archive this reads (most files): passed over
+            except SystemExit as exc:                     # a part of the set that is here cannot be opened
+                counts["not read"] = counts.get("not read", 0) + 1
+                yield {"archive": row["path"], "path": "", "status": "not read", "detail": str(exc)}
+                continue
+            joined.update(parts)
+            if lacking:
+                notes.append(f"{cli._printable(row['path'])}: {cli._printable(lacking)}")
             own: dict = {}
             for found in check(fs, log=log):
                 counts[found["status"]] = counts.get(found["status"], 0) + 1
                 own[found["status"]] = own.get(found["status"], 0) + 1
                 yield {"archive": row["path"], **found}
-            summary["archives"].append({"path": row["path"], "archive": fs.describe(), "counts": own,
+            summary["archives"].append({"path": row["path"], "archive": fs.describe(), "counts": own, **({"parts": parts} if parts else {}),
                                         **_archive_folders(fs)})
         summary["files_tried"] = tried
 

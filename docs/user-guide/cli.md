@@ -6257,12 +6257,13 @@ cdexp check-archive [-v LABEL] [--json | --csv] [--all] [--path PATH] DISK
 
 The archive is the disk itself (a zip, 7z, ... opened as a source), or, with `--path`, an archive file inside the
 volume (`-v`): a zip in a user's Downloads, read where it lies through the index, without copying it out. The
-report names it (`/Users/x/Downloads/a.zip in volume 2: zip archive, ...`).
+report names it (`/Users/x/Downloads/a.zip in volume 2: zip archive, ...`). The first part of a split set (`X.swm`, `X.zip`
+with `X.z01`, `X.part1.rar`, ...) is read with the parts beside it (`..., a set of 2 parts: ...`), and a part that is missing in the middle is said.
 
 `--path` can also name a folder: every file under it that opens as an archive (each file is tried by its first
 bytes, so a renamed archive is found too; files that are not archives are passed over) is checked, up to 10,000 files
 tried and 200 archives, with a note when either is reached. Each row's `archive` names the archive its member is in,
-text output shows `[bad] /docs/bad.zip :: /b.bin`, and the JSON's `archives` gives each archive's own counts, and `folders`: how many of its members are folders,
+text output shows `[bad] /docs/bad.zip :: /b.bin`, and the JSON's `archives` gives each archive's own counts, `parts` (the files of a split set), and `folders`: how many of its members are folders,
 which have no row (an archive's description counts every member).
 
 | Format | Checked against | When it cannot be checked |

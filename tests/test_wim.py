@@ -17,6 +17,7 @@ import pytest
 from cdexp import cli, lzms
 from cdexp.archive import ArchiveError, open_archive, wim
 from cdexp.archive.check import check
+from cdexp.index import Index
 from cdexp.parts import ConcatDisk, discover
 
 FIXTURE = Path(__file__).parent / "fixtures" / "wim-dism.tar.xz"
@@ -735,6 +736,41 @@ def test_a_set_inside_another_source_is_read_as_one(made, said, tmp_path, monkey
     assert hashlib.sha256(capsysbinary.readouterr().out).hexdigest() == want
     cli.main(["check-archive", source])
     assert b"a set of 2 parts" in capsysbinary.readouterr().out
+
+
+def test_check_archive_of_a_set_on_a_volume_reads_its_parts(made, tmp_path, monkeypatch, capsys):
+    """By its path, or its folder's: the first part by itself left files "unchecked" whose data is in the file beside it."""
+    import json
+    import zipfile
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    with zipfile.ZipFile(tmp_path / "share.zip", "w") as z:
+        z.writestr("images/install.swm", made["split.swm"])
+        z.writestr("images/install2.swm", made["split2.swm"])
+        z.writestr("images/none.wim", made["none.wim"])
+        z.writestr("gap/x.7z.001", b"a" * 9)
+        z.writestr("gap/x.7z.003", b"a" * 9)
+        z.writestr("half/one.swm", made["split.swm"])
+    share = str(tmp_path / "share.zip")
+
+    def ask(path):
+        cli.main(["check-archive", share, "--path", path, "--json"])
+        return json.loads(capsys.readouterr().out)
+    report = ask("/images/install.swm")
+    assert set(report["counts"]) == {"ok"} and "a set of 2 parts: " in report["archive"]
+    alone = report["counts"]["ok"]
+    report = ask("/images")
+    assert [a["path"] for a in report["archives"]] == ["/images/install.swm", "/images/none.wim"]
+    assert set(report["counts"]) == {"ok"} and report["archives"][0]["counts"]["ok"] == alone
+    assert report["archives"][0]["parts"] == ["/images/install.swm", "/images/install2.swm"]
+    listed = []                                         # a folder's list is read once, not for each part in it
+    children = Index.children
+    monkeypatch.setattr(Index, "children", lambda self, *a, **k: listed.append(k) or children(self, *a, **k))
+    ask("/images")
+    assert listed.count({"include_deleted": False}) == 1        # (the walk of the folder lists it too, deleted files with it)
+    with pytest.raises(SystemExit, match="not an archive"):
+        ask("/gap/x.7z.001")
+    assert "x.7z.002 is missing" in capsys.readouterr().err
 
 
 # -- solid blocks (.esd) -------------------------------------------------------------------------------------
