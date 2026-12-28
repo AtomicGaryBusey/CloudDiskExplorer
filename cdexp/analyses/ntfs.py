@@ -557,6 +557,20 @@ def _note_rename(life, row) -> None:
         life["_wiped"] = run
 
 
+def _note_overwrite(life: dict, when: float, reasons: set) -> None:
+    """A change that only wrote over what the file held (DATA_OVERWRITE, no growth, no cut), and the file's delete as its
+    very next record, within WIPE_SECONDS: what SDelete leaves where it does not rename. On the DFIR CTF 2021 Windows 10
+    image that is 31 files of 65,023, the one SDelete wiped among them; on the CFReDS Data Leakage PC 24 of 62,624. The
+    others are databases and logs that Windows, Defender, Office and Google Drive close and delete, and installers'
+    files: a mark to look at, no verdict. How long the overwrite took is not asked: a large file's takes minutes."""
+    if "FILE_DELETE" in reasons:
+        if reasons <= {"FILE_DELETE", "CLOSE"} and life["_over"] is not None and 0 <= when - life["_over"] <= WIPE_SECONDS:
+            life["overwritten_before_delete"] = (
+                f"its contents were written over in place, and its next record is its delete, {when - life['_over']} s later: "
+                "as SDelete does where it does not rename; Windows and other programs do it to some of their own files too")
+    life["_over"] = when if reasons == {"DATA_OVERWRITE", "CLOSE"} else None
+
+
 def _wipe_renames(run) -> str | None:
     if not run:
         return None
@@ -580,10 +594,12 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     # (Windows 10's POSIX deletes free the name at once, and write FILE_DELETE when the last handle closes), at the
     # same instant or just after (the cdexp MCP server's eval round r1104, its W10 run 3)
     taken: dict = {}
-    over = renames = 0
+    over = renames = overwrites = 0
+    span = None                       # the times of the first and the last record listed
     unseen = False                    # whether a file past the most gathered was renamed: whether it was wiped is not known
     for row in records:
         key, when, reasons = row["file"], row["_seconds"], set(row["reasons"])
+        span = (span[0] if span else row["time"], row["time"])
         life = files.get(key)
         if life is None:
             if len(files) >= MAX_LIFECYCLES:
@@ -594,9 +610,12 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
                                  "last": row["time"],
                                  "created": None, "deleted": None, "records": 0, "closes": 0, "reasons": set(),
                                  "took_name_of": None, "name_taken_by": None, "file_now": None, "hard_links": [],
-                                 "path_before_delete": None, "path_now": None, "_run": None, "_wiped": None, "_bin": None}
+                                 "path_before_delete": None, "path_now": None, "_run": None, "_wiped": None, "_bin": None,
+                                 "overwritten_before_delete": None, "_over": None}
             order.append(key)
         life["records"] += 1
+        overwrites += reasons == {"DATA_OVERWRITE", "CLOSE"}
+        _note_overwrite(life, when, reasons)
         parents[key] = row.get("_parent")
         life["closes"] += "CLOSE" in reasons
         life["last"] = row["time"]
@@ -660,10 +679,12 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
                     files[before[0]]["name_taken_by"] = f"{key}, {when - before[1]} s after this was {before[2]}"
     kinds: Counter = Counter()
     recycled = recycled or {}       # filled while the records were read: complete by now
-    wiped = 0
+    wiped = written_over = 0
     for key in order:
         life = files[key]
         life.pop("_run")
+        life.pop("_over")
+        written_over += life["overwritten_before_delete"] is not None
         life["wipe_renames"] = _wipe_renames(life.pop("_wiped"))
         wiped += life["wipe_renames"] is not None
         held = recycled.get(key)
@@ -697,10 +718,18 @@ def _lifecycles(records, result, recycled=None, directory=None, origins=None):
     elif not wiped:
         result.notes.append(
             f"no file was renamed as a wiping tool does before it deletes one (wipe_renames: {WIPE_RENAMES} times or more in "
-            f"quick succession, each time to a new name of the same length), among the {renames} new-name records listed. A tool "
-            "that wipes without renaming leaves no such mark, so this does not say that no file was wiped" if renames else
+            f"quick succession, each time to a new name of the same length), among the {renames} new-name records listed; "
+            f"the records listed go from {span[0]} to {span[1]}. A tool that wipes without renaming leaves no such mark (SDelete itself, at "
+            "times: see overwritten_before_delete), so this does not say that no file was wiped" if renames else
             "no new-name record (RENAME_NEW_NAME) is among those listed, so whether a wiping tool renamed files was not looked "
             "for: wipe_renames is empty for all")
+    # none seen says something only where such records are listed, and every file's were gathered
+    result.summary["overwritten_before_delete"] = written_over if written_over or overwrites and not over else None
+    if written_over:
+        result.notes.append(
+            f"{written_over} file(s) were written over in place and deleted by their next record, within {WIPE_SECONDS} s "
+            "(overwritten_before_delete): what SDelete leaves where it does not rename. Windows, installers and other programs do "
+            "it to files of their own too (databases, logs, the search index), so look at which files they are")
     if wiped:
         result.notes.append(f"{wiped} file(s) were renamed {WIPE_RENAMES} times or more in quick succession, each time "
                             f"to a new name of the same length (wipe_renames): the mark of a tool that wipes a file's "

@@ -550,6 +550,50 @@ def test_lifecycles_mark_the_renames_of_a_wiping_tool():
     assert any("was not looked for" in n for n in unlooked.notes) and not any("no file was renamed" in n for n in unlooked.notes)
 
 
+def test_lifecycles_mark_a_file_written_over_and_deleted_next():
+    """SDelete wiped a file on a public image without renaming it: two records of an overwrite, then the delete."""
+    import types
+
+    from cdexp import ops
+
+    def told(files, **more):
+        rows = [{"file": file, "time": f"t{when}", "_seconds": when, "reasons": reasons.split("|"), "path": f"/d/{file}",
+                 "name": file, "parent": "5-5", "file_now": None} for file, records in files.items() for when, reasons in records]
+        result = types.SimpleNamespace(summary={}, notes=[])
+        lives = list(ops._lifecycles(iter(rows), result))
+        assert all(set(life) == set(ops.LIFECYCLE_COLUMNS) for life in lives)
+        return {life["file"] for life in lives if life["overwritten_before_delete"]}, result
+    over, gone = "DATA_OVERWRITE|CLOSE", "FILE_DELETE|CLOSE"
+    marked, result = told({
+        "sdelete": [(1, "FILE_CREATE|CLOSE"), (9, "DATA_OVERWRITE"), (9, over), (9.5, gone)],
+        "closes": [(9, over), (11, gone)], "open": [(9, over), (9, "FILE_DELETE"), (10, gone)],
+        "late": [(9, over), (11.5, gone)], "back": [(9, over), (8, gone)],
+        "grown": [(9, "DATA_OVERWRITE|DATA_EXTEND|CLOSE"), (9, gone)], "kept": [(9, over)],
+        "between": [(9, over), (9, "BASIC_INFO_CHANGE|CLOSE"), (9, gone)],
+        "one change": [(9, over), (9, "DATA_TRUNCATION|FILE_DELETE|CLOSE")]})
+    assert marked == {"sdelete", "closes", "open"} and result.summary["overwritten_before_delete"] == 3
+    assert any(n.startswith("3 file(s) were written over in place") and "installers" in n for n in result.notes)
+    marked, result = told({"kept": [(9, over)]})
+    assert not marked and result.summary["overwritten_before_delete"] == 0
+    assert not any("written over in place" in n for n in result.notes)
+    marked, result = told({"a": [(3, "RENAME_NEW_NAME|CLOSE")], "b": [(7, gone)]})
+    assert result.summary["overwritten_before_delete"] is None              # none was listed: not looked for
+    assert any("the records listed go from t3 to t7" in n for n in result.notes)
+
+
+def test_no_overwritten_file_is_not_said_where_not_every_file_was_gathered(monkeypatch):
+    import types
+
+    from cdexp.analyses import ntfs
+
+    monkeypatch.setattr(ntfs, "MAX_LIFECYCLES", 1)
+    rows = [{"file": file, "time": "t", "_seconds": 1, "reasons": reasons, "path": "/d/a", "name": "a", "parent": "5-5",
+             "file_now": None} for file, reasons in (("1-1", ["DATA_OVERWRITE", "CLOSE"]), ("2-1", ["DATA_OVERWRITE", "CLOSE"]),
+                                                     ("2-1", ["FILE_DELETE", "CLOSE"]))]
+    result = types.SimpleNamespace(summary={}, notes=[])
+    assert len(list(ntfs._lifecycles(iter(rows), result))) == 1 and result.summary["overwritten_before_delete"] is None
+
+
 def test_no_wiped_file_is_not_said_of_files_that_were_not_gathered(monkeypatch):
     """Past the most files gathered a wiping tool's renames were dropped, and the summary said 0 (the Daybreak review,
     2026-12-25)."""
