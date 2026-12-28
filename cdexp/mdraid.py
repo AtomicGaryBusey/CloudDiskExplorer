@@ -6,7 +6,8 @@ mirror is imaged); RAID0/4/5/6/10 need enough members to reconstruct.
 Member disks are also recognised in a volume listing and described (set name, level, member count). A RAID1
 member's array is listed beside it, read from that member alone ("LABEL:md", from 2026-12-03), and what is inside
 it: its partitions ("LABEL:md:0") and LVM volumes ("LABEL:md:lvm:VG/LV"); for the other levels
-the examiner is told how to assemble the array from its members.
+the examiner is told how to assemble the array from its members. A member can be an LVM logical volume (from
+2026-12-28): its array is listed as "lvm:VG/LV:md", and ``md:DISK`` finds the members among a disk's logical volumes.
 """
 
 from __future__ import annotations
@@ -1040,6 +1041,12 @@ def open_array(spec: str, resolve, open_disk, cache_dir=None) -> MdDisk:
         raise
 
 
+def _named(fh, want: str) -> bool:
+    """Whether `fh` is a member of the MD array NAME of md:...#NAME, with or without its computer's name."""
+    info = member_info(fh) if is_md(fh) else None
+    return info is not None and want in (info[0], info[0].rsplit(":", 1)[-1])
+
+
 def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
     from .disk import SubFile, volumes
     from .unread import damage, lost_of
@@ -1047,7 +1054,8 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
     needs.check("dissect.volume", MdError)
     body = spec[len("md:"):]
     body, _, want = body.partition("#")
-    member_fhs = []
+    member_fhs: list = []   # of each disk: its members, and what of it could not be read
+    on_lvm = []
     said: list[str] = []
     first_disk = None
     for name in [n for n in body.split("+") if n]:
@@ -1057,20 +1065,40 @@ def _open_array(spec: str, resolve, open_disk, cache_dir, kept: list) -> MdDisk:
         # every member on the disk: one with a partition of each of two arrays (/boot and the rest) is usual. A disk
         # that is a member as a whole can begin with a partition table, the array's own (metadata 0.90 and 1.0)
         found, unread = [], []
-        for vol in (*volumes(disk, detect=False), None):
-            fh = vol.fh if vol is not None else SubFile(disk, 0, disk.size) if not found else None
-            if fh is not None and (vol is None or ":" not in vol.label):
-                kind = "md" if is_md(fh) else "ddf" if is_ddf(fh) else None
-                if kind:
-                    found.append((kind, fh, len(kept)))
-                lost = lost_of(fh)
-                if lost and (why := f"{lost.said()} could not be read") not in unread:
-                    unread.append(why)
+
+        def look(fh, found=found, unread=unread, given=len(kept)) -> None:
+            kind = "md" if is_md(fh) else "ddf" if is_ddf(fh) else None
+            if kind:
+                found.append((kind, fh, given))
+            lost = lost_of(fh)
+            if lost and (why := f"{lost.said()} could not be read") not in unread:
+                unread.append(why)
+
+        listed = volumes(disk, detect=False)
+        for vol in listed:
+            if ":" not in vol.label:
+                look(vol.fh)
+        if not found:
+            look(SubFile(disk, 0, disk.size))
+        # mdadm takes logical volumes as members too. They are looked at only where the disk itself has no member, or
+        # none of the array asked for: a volume can be a virtual machine's disk, whose arrays are not this computer's
+        logical = [vol for vol in listed if vol.logical and vol.size]
+        if not found:
+            for vol in logical:
+                look(vol.fh)
+        elif logical:
+            on_lvm.append((logical, look))
         if not found and not unread:
             raise MdError(f"{name} has no MD RAID or DDF member")
-        said += [f"disk {len(kept)}: {why}" + ("" if found else "; no member found in what could: not read")
-                 for why in unread]
-        member_fhs += found
+        member_fhs.append((found, unread))
+    if want and on_lvm and not any(_named(fh, want) for found, _ in member_fhs for kind, fh, _ in found if kind == "md"):
+        for logical, look in on_lvm:
+            for vol in logical:
+                if _named(vol.fh, want):
+                    look(vol.fh)
+    said += [f"disk {given}: {why}" + ("" if found else "; no member found in what could: not read")
+             for given, (found, unread) in enumerate(member_fhs, 1) for why in unread]
+    member_fhs = [one for found, _ in member_fhs for one in found]
     if not member_fhs:
         raise MdError("; ".join(["no MD RAID or DDF member found", *said]) if said else "no member disks given")
     kinds = {kind for kind, _, _ in member_fhs}

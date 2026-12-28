@@ -4,7 +4,9 @@ QEMU (make-mdraid.sh), each holding an ext4 file system whose every file Linux r
 docs/forensics/volume-layer-coverage.md."""
 
 import gzip
+import io
 import shutil
+import struct
 from pathlib import Path
 
 import pytest
@@ -375,3 +377,108 @@ def test_a_member_that_is_a_differencing_disk_is_no_window_of_its_parent():
     class Disk(io.BytesIO):
         parent = io.BytesIO(bytes(9000))        # as qcow.QcowDisk has one, with no offset in it
     assert mdraid.end_of(Disk(bytes(5000))) == 5000
+
+
+def _on_lvm(folder, direct: bool = False) -> Path:
+    """The disk make-md-on-lvm.sh made under Linux: two arrays, their members logical volumes. `direct`: after it, a
+    second partition that is itself a member of a third array."""
+    path = folder / "lvm.img"
+    data = bytearray(gzip.open(FIXTURES / "md-on-lvm.img.gz").read())
+    if direct:
+        member = gzip.open(FIXTURES / "md-raid1-1.bin.gz").read()
+        data[446 + 16:446 + 32] = struct.pack("<B3sB3sII", 0, bytes(3), 0xFD, bytes(3), len(data) // 512, len(member) // 512)
+        data += member
+    path.write_bytes(data)
+    return path
+
+
+NUMBERS = "".join(f"{n}\n" for n in range(1, 60001)).encode()       # what the script wrote into each array
+
+
+def test_the_array_of_logical_volumes_is_listed_and_read(env, capsysbinary):
+    """mdadm takes logical volumes as members. The RAID1's array was not listed (the volumes were only described as its
+    members), and md: said that the disk has no member, of the RAID5 too."""
+    from cdexp.disk import volumes
+
+    path = _on_lvm(env)
+    disk = cli.open_any(str(path))
+    try:
+        found = {v.label: v for v in volumes(disk)}
+        assert [label for label in found if label.endswith(":md")] == ["lvm:vg0/a:md", "lvm:vg0/b:md"]
+        assert found["lvm:vg0/a:md"].fs_type == "ext" and found["lvm:vg0/a:md"].offset is None
+        for name, vol in found.items():             # the array's reads never move the volume's
+            if name.endswith("/a"):
+                vol.fh.seek(4096)
+                found[f"{name}:md"].fh.seek(3 << 20)        # far from what listing it read, so not from a buffer
+                assert found[f"{name}:md"].fh.read(1 << 20)
+                assert vol.fh.tell() == 4096 and vol.fh.read(4) == b"\xfc\x4e\x2b\xa9"
+    finally:
+        disk.close()
+    for source, volume, name in ((f"{path}", "lvm:vg0/b:md", "mirror"), (f"md:{path}#mirror", "0", "mirror"),
+                                 (f"md:{path}#five", "0", "five")):
+        for file, wanted in (("/hello.txt", f"hello from {name}\n".encode()), ("/numbers.txt", NUMBERS)):
+            cli.main(["cat", source, file, "-v", volume])
+            assert capsysbinary.readouterr().out == wanted
+    with pytest.raises(SystemExit, match=r"2 arrays \(any:five, any:mirror\)"):
+        cli.open_any(f"md:{path}")
+
+
+def test_a_disks_own_member_comes_before_those_on_its_logical_volumes(env):
+    """A logical volume can be a virtual machine's disk, whose array is not this computer's: md:DISK opens the array of
+    the disk's own partition, as before, and one on its volumes by name."""
+    path = _on_lvm(env, direct=True)
+    for source, name in ((f"md:{path}", "raid1"), (f"md:{path}#five", "five"), (f"md:{path}#any:mirror", "mirror")):
+        array = cli.open_any(source)
+        try:
+            assert array.name.rsplit(":", 1)[-1] == name
+        finally:
+            array.close()
+    with pytest.raises(SystemExit, match="no MD array named 'other'"):
+        cli.open_any(f"md:{path}#other")
+
+
+def test_arrays_on_logical_volumes_are_counted_and_not_looked_for_inside_an_array(env, monkeypatch):
+    """Forged metadata can name one member as many volumes, and arrays inside each other without end."""
+    from cdexp import disk as disk_module
+
+    disk = cli.open_any(str(_on_lvm(env)))
+    try:
+        monkeypatch.setattr(disk_module.ArraysOnLvm, "MAX_ARRAYS", 1)
+        found = {v.label: v for v in disk_module.volumes(disk)}
+        assert "lvm:vg0/a:md" in found and "lvm:vg0/b:md" not in found
+        assert "its array is not listed: 1 arrays" in found["lvm:vg0/b"].description
+        window = disk_module.SubFile(disk, 0, disk.size)
+        window.cdexp_in_array = True
+        assert not [v for v in disk_module.volumes(window) if v.label.endswith(":md")]
+        # a physical volume with no partition table around it
+        bare = disk_module.SubFile(disk, 1 << 20, disk.size - (1 << 20))
+        monkeypatch.setattr(disk_module.ArraysOnLvm, "MAX_ARRAYS", 9)
+        assert [v.label for v in disk_module.volumes(bare) if v.label.endswith(":md")] == ["lvm:vg0/a:md", "lvm:vg0/b:md"]
+    finally:
+        disk.close()
+
+
+@pytest.mark.parametrize("limit", ["MAX_INSIDE", "MAX_LOOKED"])
+def test_what_is_inside_arrays_on_logical_volumes_is_counted_too(env, monkeypatch, limit):
+    """The commit security review's case (2026-12-28): one member named as many volumes brought all that is inside its
+    array each time. The arrays are still listed, the first one's inside too, and what was not looked at is said."""
+    from cdexp import disk as disk_module
+
+    path = _on_lvm(env)
+    data = bytearray(path.read_bytes())
+    table = struct.pack("<B3sB3sII", 0, bytes(3), 0x83, bytes(3), 2048, 2048) + bytes(48) + b"\x55\xaa"
+    for member in (2 << 20, 8 << 20):           # vg0/a and vg0/b; their arrays begin 1 MiB on, by the superblock
+        start = member + mdraid.Member(io.BytesIO(data[member:member + (6 << 20)])).offset
+        data[start + 446:start + 512] = table
+        data[start + 1024:start + 2048] = bytes(1024)       # no ext4 at the array's start
+    path.write_bytes(data)
+    disk = cli.open_any(str(path))
+    try:
+        labels = [v.label for v in disk_module.volumes(disk)]
+        assert "lvm:vg0/a:md:0" in labels and "lvm:vg0/b:md:0" in labels
+        monkeypatch.setattr(disk_module.ArraysOnLvm, limit, 1)
+        found = {v.label: v for v in disk_module.volumes(disk)}
+        assert "lvm:vg0/a:md:0" in found and "lvm:vg0/b:md" in found and "lvm:vg0/b:md:0" not in found
+        assert "what is inside it is not looked at: 1 " in found["lvm:vg0/b:md"].description
+    finally:
+        disk.close()

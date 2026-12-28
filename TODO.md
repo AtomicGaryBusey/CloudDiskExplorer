@@ -49,7 +49,7 @@ Linux, each with a warning, and one volume is not listed:
   current array has newer data. To say more, the other members are needed.
 - [ ] Warned (2): the same for an LVM raid1 volume, listed from the disk of its stale image (`lvm-raid1-stale-leg`,
   `lvm-small-raid1-stale`). `vg:` with both disks reads it right.
-- [ ] Not listed (1): an md array whose members are logical volumes (`stack-md-on-lvm`).
+- [x] (done 2026-12-28) Not listed (1): an md array whose members are logical volumes (`stack-md-on-lvm`).
 
 ## The engineering review's lows (Antigravity review of 2026-12-15; filed 2026-12-16)
 

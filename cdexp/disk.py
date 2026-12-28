@@ -43,6 +43,7 @@ class Volume:
     replay: object = field(default=None, repr=False)        # LABEL@replayed: what the view was made of (replayed.py)
     header_note: str | None = None   # which of a LUKS2 volume's two headers it was unlocked by, where one is damaged
     aside: bool = False              # listed, but no partition in use has its bytes: check-disk still looks there
+    logical: bool = False            # an LVM logical volume itself, not what is found inside one
     missing_bytes: int | None = None # how much larger than the volume its file system is, by its own record (ownsize.py)
 
     @property
@@ -1322,6 +1323,7 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
         for vol in result[1:]:      # a disc's other trees, and what is listed beside volume 0: the same bytes
             if vol.offset == 0 and (vol.beside or vol.size == usable and vol.tree in TREE_NAMES):
                 vol.aside = whole.aside
+    on_lvm = ArraysOnLvm()
     for i, part in enumerate(rest.parts, first):
         name = f" {part.name}" if part.name else ""
         desc = f"type={_type_text(part.type)}{name}"
@@ -1347,8 +1349,9 @@ def volumes(disk, detect: bool = True) -> list[Volume]:
                     label = f"{label}@p{i}"
                     description += f" (the same name as one on partition {first.lvm_partition})"
                 lvm = Volume(label, offset, size, description, fh)
-                lvm.lvm_partition = i
+                lvm.lvm_partition, lvm.logical = i, True
                 result.append(lvm)
+                result.extend(_md_on_lvm(lvm, disk, on_lvm))
         except Exception as exc:
             _lvm_not_listed(vol, exc)
         vol.fh.seek(0)  # the LVM probe moved it; some parsers read from the current position
@@ -1466,13 +1469,14 @@ def _ldm_volumes(part: "Volume", type_text: str | None, whole) -> list:
 @answered()
 def _whole_disk_lvm(whole: "Volume") -> list:
     """The LVM volumes of a physical volume with no partition table: a whole disk, an opened array or volume."""
-    out = []
+    out, on_lvm = [], ArraysOnLvm()
     try:
         for label, offset, size, fh, note in _lvm_volumes(whole.fh, 0):
             if fh is None and "/" not in label:         # the physical volume's own line
                 whole.trouble = note
-            out.append(Volume(label, offset, size, "LVM logical volume" + (f" ({note})" if note else ""),
-                              fh or SubFile(whole.fh, 0, 0)))
+            out.append(lvm := Volume(label, offset, size, "LVM logical volume" + (f" ({note})" if note else ""),
+                                     fh or SubFile(whole.fh, 0, 0), logical=True))
+            out.extend(_md_on_lvm(lvm, getattr(whole.fh, "parent", None), on_lvm))
     except Exception as exc:
         _lvm_not_listed(whole, exc)
     finally:
@@ -1491,13 +1495,61 @@ def _lvm_not_listed(vol: "Volume", exc: Exception) -> None:
     vol.description += f" ({vol.trouble})"
 
 
+@dataclass
+class ArraysOnLvm:
+    """What was listed from the arrays on one disk's logical volumes. Forged metadata can name one member as many
+    volumes, each time with all that lies inside its array, so both are counted, and an array's inside is looked at only
+    while there is room: at most one array's own volumes are listed past MAX_INSIDE."""
+
+    MAX_ARRAYS = 256
+    MAX_LOOKED = 64
+    MAX_INSIDE = 2048
+
+    arrays: int = 0
+    inside: int = 0
+
+    def full(self) -> str | None:
+        """Why the inside of the next array is not looked at, or None."""
+        if self.arrays >= self.MAX_LOOKED:
+            return f"{self.MAX_LOOKED} arrays on logical volumes were looked into already"
+        if self.inside >= self.MAX_INSIDE:
+            return f"{self.inside} volumes inside arrays on logical volumes are listed already"
+        return None
+
+
+def _md_on_lvm(lvm: "Volume", disk, on_lvm: ArraysOnLvm) -> list:
+    """The RAID1 array a logical volume is a member of, listed as a partition's is (`_md_volumes`): mdadm takes logical
+    volumes as members too. The volume and the array each read through a window of their own, so neither moves the
+    other. Nothing in an array opened by the listing itself is looked at for arrays again (see there)."""
+    from .mdraid import is_md
+
+    if not lvm.size or getattr(disk, "cdexp_in_array", False):
+        return []
+    stream = lvm.fh
+    try:
+        member = is_md(stream)
+    finally:
+        stream.seek(0)
+    if not member:
+        return []
+    if on_lvm.arrays >= on_lvm.MAX_ARRAYS:
+        lvm.description += (f" (a Linux MD RAID member; its array is not listed: {on_lvm.arrays} arrays on logical "
+                            "volumes are listed already. md:DISK#NAME opens it)")
+        return []
+    lvm.fh = SubFile(stream, 0, lvm.size)
+    found = _md_volumes(lvm, SubFile(stream, 0, lvm.size), on_lvm.full())
+    on_lvm.arrays += bool(found)
+    on_lvm.inside += len(found[1:])
+    return found
+
+
 @answered()
-def _md_volumes(member: "Volume", fresh) -> list:
+def _md_volumes(member: "Volume", fresh, full: str | None = None) -> list:
     """The RAID1 array a volume is a member of, read from it alone ("LABEL:md"), through a handle of its own
     (`fresh`), so reading the array never moves the member's, and what lies inside the array: its partitions
     ("LABEL:md:0") and LVM volumes ("LABEL:md:lvm:VG/LV"). Other RAID levels need their other members: the member
     is described with how to name them (md:DISK1+DISK2...). An array inside an array is not looked for: forged
-    superblocks could name each other without end."""
+    superblocks could name each other without end. `full`: why what lies inside is not looked at, which is said."""
     from .mdraid import is_md, raid1_view
 
     try:
@@ -1516,6 +1568,9 @@ def _md_volumes(member: "Volume", fresh) -> list:
     label = f"{member.label}:md"
     out = [Volume(label, None, size, f"Linux MD RAID1 array {name!r}, read from this member alone (as md:DISK reads "
                                      f"it){''.join(f'; {what}' for what in said)}", stream)]
+    if full:
+        out[0].description += f" (what is inside it is not looked at: {full}. md:DISK#NAME opens it)"
+        return out
     whole = SubFile(stream, 0, size)
     whole.cdexp_in_array = True
     try:

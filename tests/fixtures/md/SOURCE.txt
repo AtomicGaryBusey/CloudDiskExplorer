@@ -28,3 +28,10 @@ A SNIA DDF array (ddf-raid5-{0,1,2}.img.gz, ddf-fs-files.txt), 2026-12-03
 
 Made the same way by make-ddf.sh: mdadm --metadata=ddf (with mdmon) under Linux 6.1 in QEMU, a container over 3
 members of 64 MiB holding one RAID5 virtual disk, which holds the same ext4. ddf-fs-files.txt is what Linux read.
+
+Arrays whose members are LVM logical volumes (md-on-lvm.img.gz), 2026-12-28
+----------------------------------------------------------------------------
+
+One disk with one LVM partition, made by ../make-md-on-lvm.sh on Ubuntu 24.04 (Linux 6.8, mdadm, lvm2) in the
+project's own virtual machine: a RAID1 of two logical volumes and a RAID5 of three, each holding ext4 with
+/hello.txt and /numbers.txt (what `seq 1 60000` prints). First-party, under the project's licence.
