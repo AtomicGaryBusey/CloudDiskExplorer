@@ -25,6 +25,7 @@ each by the hole. Clusters of that length that hold no compressed data at all ar
 from __future__ import annotations
 
 import io
+import json
 import struct
 from bisect import bisect_right
 
@@ -94,9 +95,12 @@ def unit(raw: bytes, size: int) -> bytes:
 
 def _set_runs(self, runs) -> None:
     """CompressedRunlistStream.runlist: the runs and the cluster of the file each begins at. dissect makes a list of every
-    unit, so a size that a crafted record claims filled the memory."""
+    unit, so a size that a crafted record claims filled the memory. A run of a negative length is damage: the file is read as
+    far as that, and ends in an error."""
     self._runlist, self._begins, at = runs, [], 0
     for _, count in runs:
+        if count < 0:
+            break
         self._begins.append(at)
         at += count
 
@@ -137,7 +141,8 @@ def _compressed_class():
 
 def compressed_ends(volume, rows, stop_after: int | None = None) -> tuple[dict, str, bool]:
     """`find --with compressed-end`, as xattrs.having gives its rows: the files that hold a stream of which
-    `given_raw_before` is true. Only the MFT is read, and only the records of entries marked as compressed or with streams."""
+    `given_raw_before` is true. Only the MFT is read, and only the records of entries with a stream that ends where a cluster
+    does. (Not by their mark as compressed, which somebody can clear without changing how the file is read.)"""
     from dissect.ntfs.c_ntfs import ATTRIBUTE_TYPE_CODE
 
     from .bounded import short
@@ -148,7 +153,12 @@ def compressed_ends(volume, rows, stop_after: int | None = None) -> tuple[dict, 
         if stop_after is not None and len(kept) > stop_after:
             break
         looked += 1
-        if row["ref"] is None or not ((row["attributes"] or 0) & 0x800 or row["streams"]):
+        sizes = list(json.loads(row["streams"] or "{}").values())
+        if row["kind"] == "dir":
+            sizes.append(json.loads(row["ntfs"] or "{}").get("dir_data", 0))
+        else:
+            sizes.append(row["size"])
+        if row["ref"] is None or all(size is not None and (not size or size % volume.fs.cluster_size) for size in sizes):
             continue
         try:
             attributes = ntfs_record(volume.fs, row["ref"]).attributes

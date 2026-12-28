@@ -153,6 +153,16 @@ def test_a_size_that_a_record_claims_makes_no_list():
     assert stream.read(100) == bytes(5) + b"A" * 10
 
 
+def test_a_run_of_a_negative_length_ends_what_is_read():
+    """dissect gives a run's length as a signed number: the units' beginnings were no longer in order, and one of them could
+    be of any length."""
+    raw = bytes([7]) * (4 * UNIT)
+    stream = _stream(raw, [(0, 16), (None, -16), (16, 32)], 2 * UNIT)
+    assert stream.read(UNIT) == bytes([7]) * UNIT
+    with pytest.raises(OSError, match="runs end before its size"):
+        stream.read()
+
+
 def test_a_unit_of_several_runs_is_read_in_order():
     raw = b"".join(bytes([n]) * CLUSTER for n in range(60))
     stream = _stream(raw, [(4, 3), (None, 0), (0, 2), (15, 40), (7, 3)], 47 * CLUSTER)
@@ -217,14 +227,19 @@ def test_what_the_list_did_not_look_at_is_said(monkeypatch):
             raise TimeoutError("no answer")
         held = {1: [attribute("", 5)], 2: [attribute("", 5, True), attribute("s", CLUSTER)], 3: [attribute("", CLUSTER)]}
         return SimpleNamespace(attributes=Attributes({ATTRIBUTE_TYPE_CODE.DATA: held[ref]}))
-    monkeypatch.setattr(files, "ntfs_record", record)
 
-    def row(ref, attributes=0x800, streams=None):
-        return {"ref": ref, "attributes": attributes, "streams": streams, "path": f"/{ref}"}
-    volume = SimpleNamespace(fs=None)
-    kept, said, whole = ntfsfix.compressed_ends(volume, [row(1), row(2, 0, '{"s": 1}'), row(3), row(3, 0), row(None), row(9)])
-    assert set(kept) == {1, 2}, said
-    assert whole and "6 entries looked at, 2 whose" in said
+    asked = []
+    monkeypatch.setattr(files, "ntfs_record", lambda fs, ref: asked.append(ref) or record(fs, ref))
+
+    def row(ref, size=CLUSTER, streams=None, kind="file", ntfs=None):
+        return {"ref": ref, "size": size, "streams": streams, "path": f"/{ref}", "kind": kind, "ntfs": ntfs, "attributes": 0}
+    volume = SimpleNamespace(fs=SimpleNamespace(cluster_size=CLUSTER))
+    kept, said, whole = ntfsfix.compressed_ends(volume, [
+        row(1), row(2, 5, '{"s": 512}'), row(3), row(3, None), row(None), row(9), row(3, None, None, "dir", '{"dir_data": 512}'),
+        row(3, 511), row(3, 0), row(3, 5, '{"s": 7}'), row(3, None, None, "dir")])
+    assert set(kept) == {1, 2, 3, 6}, said
+    assert asked == [1, 2, 3, 3, 9, 3]                          # not where every stream ends inside a cluster
+    assert whole and "11 entries looked at, 4 whose" in said
     assert said.endswith("; 1 more could not be looked at, the first /9: no such record")
     kept, said, whole = ntfsfix.compressed_ends(volume, [row(3)] * 5, stop_after=1)
     assert len(kept) == 2 and not whole and "3 more NOT looked at" in said
