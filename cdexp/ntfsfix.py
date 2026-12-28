@@ -154,10 +154,8 @@ def compressed_ends(volume, rows, stop_after: int | None = None) -> tuple[dict, 
             break
         looked += 1
         sizes = list(json.loads(row["streams"] or "{}").values())
-        if row["kind"] == "dir":
-            sizes.append(json.loads(row["ntfs"] or "{}").get("dir_data", 0))
-        else:
-            sizes.append(row["size"])
+        # a folder's own data, which a junction can have too; a folder's size is none or 0
+        sizes += [json.loads(row["ntfs"] or "{}").get("dir_data", 0), row["size"] or 0 if row["kind"] == "dir" else row["size"]]
         if row["ref"] is None or all(size is not None and (not size or size % volume.fs.cluster_size) for size in sizes):
             continue
         try:

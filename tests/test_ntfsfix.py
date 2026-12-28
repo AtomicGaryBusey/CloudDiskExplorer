@@ -236,10 +236,11 @@ def test_what_the_list_did_not_look_at_is_said(monkeypatch):
     volume = SimpleNamespace(fs=SimpleNamespace(cluster_size=CLUSTER))
     kept, said, whole = ntfsfix.compressed_ends(volume, [
         row(1), row(2, 5, '{"s": 512}'), row(3), row(3, None), row(None), row(9), row(3, None, None, "dir", '{"dir_data": 512}'),
+        row(3, 0, None, "junction", '{"dir_data": 512}'), row(3, 0, None, "symlink", '{"dir_data": 512}'), row(3, 512, None, "dir"),
         row(3, 511), row(3, 0), row(3, 5, '{"s": 7}'), row(3, None, None, "dir")])
-    assert set(kept) == {1, 2, 3, 6}, said
-    assert asked == [1, 2, 3, 3, 9, 3]                          # not where every stream ends inside a cluster
-    assert whole and "11 entries looked at, 4 whose" in said
+    assert set(kept) == {1, 2, 3, 6, 7, 8, 9}, said
+    assert asked == [1, 2, 3, 3, 9, 3, 3, 3, 3]                          # not where every stream ends inside a cluster
+    assert whole and "14 entries looked at, 7 whose" in said
     assert said.endswith("; 1 more could not be looked at, the first /9: no such record")
     kept, said, whole = ntfsfix.compressed_ends(volume, [row(3)] * 5, stop_after=1)
     assert len(kept) == 2 and not whole and "3 more NOT looked at" in said
