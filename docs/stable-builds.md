@@ -199,7 +199,7 @@ Commit `ec4fbf1ec3214e8d8a7fcbfa905894d79ad76a08`.
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM reading was not tried on a full-size `install.wim`.
 
-The MCP server's build for it is `cc05f0f8` (`mcp-stable-20261228b`), whose suite passed against it on macOS (12,191 passed, 88 skipped, 0 failed) and
+The MCP server's build for it is `cc05f0f8` (`mcp-stable-20261228b`, tag object `af8894c1`), whose suite passed against it on macOS (12,191 passed, 88 skipped, 0 failed) and
 Windows x64 (12,156 passed, 123 skipped, 0 failed).
 
 ### stable-20261228: 1433f7ab (named 2026-12-27 in the evening, 2026-12-28 in UTC; tag object `bab57496`)
