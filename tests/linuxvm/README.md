@@ -49,6 +49,18 @@ cdexp said it could not, where Linux could. `NOTE`: a gap or a fact, not an erro
 `python tests/linuxvm/mutants.py BUILD WORK` breaks the readers on purpose, one line at a time, and checks that the
 comparison sees each: run it after changing `compare.py` (`--only TYPE ...` for some).
 
+## FAT, exFAT and NTFS
+
+`windowsfs.py` does the same for the file systems of Windows, as Linux writes them (`vfat`, `exfat`, `ntfs3`, and `ntfs-3g`
+through FUSE): random mkfs options and operations, with holes, compression, links and named streams. It runs by itself, in any
+Linux virtual machine with `dosfstools`, `exfatprogs` and `ntfs-3g`, as root; copy `guest.py` beside it:
+
+    python3 windowsfs.py make FOLDER FIRST LAST         # in the VM: SEED-KIND.img and .json
+    python tests/linuxvm/windowsfs.py compare FOLDER    # on the host
+
+Deleted files are not compared. Left out, as the two sides count or write them differently: DOS attributes, the size of a
+symbolic link, `\\` or `/` in its target, and times that Linux does not give.
+
 ## How a case goes
 
 1. `guest.py` (in the VM) makes the file system on its own disk, mounts it, and runs 15 to 300 random operations: odd

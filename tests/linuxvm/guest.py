@@ -963,4 +963,5 @@ def main(job_path, output):
         sink.write(struct.pack("<8sQ", b"CDEXPEND", 0))
 
 
-main(sys.argv[1], sys.argv[2])
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])

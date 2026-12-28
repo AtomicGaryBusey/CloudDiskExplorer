@@ -7,6 +7,11 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** the last part of some NTFS-compressed files was given as it lies on the disk, still compressed, with nothing
+  said: files whose last 64 KiB part takes as many bytes on the disk as the file has left in it (a compressed file of exactly 4,096 bytes is
+  the usual one). Their contents, hashes and searches were wrong. Hash compressed files again if the difference matters. A damaged
+  compressed part is now an error, not made-up bytes. Found by comparing with Linux; checked against Windows 11
+  ([finding](docs/findings/dissect-ntfs-compressed-end.md)).
 - **Fixed, can affect results:** extended attributes on an EROFS volume made with `--xattr-prefix` have their whole names. A number stood for the
   first part, so `find --with user-ea` missed them.
 - **Fixed, can affect results:** `check-times` with a damaged or unreadable `$LogFile`, or an unreadable change journal, said so in its coverage

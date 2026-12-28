@@ -278,7 +278,7 @@ def _detect(fh, seen: Soft, tree: str | None):
             return _not_read(fh, "", exc)       # shown with the volume, so the reason is not lost
     from . import extfix, fatfix, ntfsfix, xfsfix
 
-    ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records
+    ntfsfix.patch()  # dissect.ntfs drops attributes at the end of full MFT records, and gives some compressed ends raw
     xfsfix.patch()  # dissect.xfs reads unwritten (preallocated) extents as data; B+tree loop checks
     extfix.patch()  # dissect.extfs extent trees and block maps: depth, fan-out and loop checks
     fatfix.patch()  # dissect.fat follows a looping cluster chain forever

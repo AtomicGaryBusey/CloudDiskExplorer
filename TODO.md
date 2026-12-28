@@ -418,7 +418,8 @@ text) had these already. Left:
 - [x] (done 2026-12-28) EROFS's table of long prefixes of attribute names (`mkfs.erofs --xattr-prefix`) is read. One in a
   metabox (a newer form) is not: no image of that form was seen.
 - [ ] XFS: `check-volume` does not look for quota records in a metadata folder (Linux 6.13 on).
-- [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
+- [x] (done 2026-12-28) FAT, exFAT and NTFS volumes written by Linux compared with Linux's own listing (`tests/linuxvm/windowsfs.py`).
+- [ ] File systems written by Linux compared with Linux's own listing: ISO, UDF, HFS+.
 - [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)
 - [x] Btrfs: check the checksums of the files' contents (the checksum tree), and read their second copy where there is one. (Done 2026-12-25.)
 - [ ] Btrfs: `check-volume` that checks every tree block and every sector of the files, as `btrfs scrub` does; a faster XXH64; and a sector
