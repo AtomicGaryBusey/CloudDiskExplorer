@@ -4,7 +4,8 @@ images that DISM or ImageX captured.
 A WIM is a header, a table of its data (each piece once, by its SHA-1) and per image a "metadata resource": the security
 descriptors and the tree of directory entries, with each file's times, attributes and the SHA-1 of each of its streams.
 Data is stored, or compressed by chunks as in a WOF file (wof.py): XPRESS or LZX, each chunk by itself, so a read in the
-middle of a file costs its chunks only. LZMS, with which .esd files are packed, is not decompressed: refused by name.
+middle of a file costs its chunks only. In a solid one (an .esd file), files lie one after the other in a block that is
+compressed with LZMS (lzms.py) in chunks of up to 64 MiB: a read costs what lies before it in its chunk.
 
 A split set (X.swm, X2.swm, ...) is read as one when its parts are given end to end (parts.py finds them): each part has
 a header and a table of the data in it, and the first has the images' lists of files.
@@ -22,10 +23,14 @@ import hashlib
 import io
 import re
 import struct
-from dataclasses import dataclass
+import threading
+from bisect import bisect_right
+from dataclasses import dataclass, replace
+from itertools import accumulate
 
 from . import ArchiveError, ArchiveFS, Member, filetime
-from ..wof import WofError, WofStream
+from .. import lzms, seeking
+from ..wof import WofError, WofStream, _decompressor
 
 MAGIC = b"MSWIM\0\0\0"
 HEADER = 208
@@ -43,6 +48,12 @@ MAX_PATHS = 256 << 20           # characters in all the paths listed: folders in
 MEMBER = 100                    # counted with each path, for what else is kept of it
 MAX_SAID = 20                   # damaged places of a list of files that are each told
 MAX_XML = 16 << 20
+SOLID = 1 << 32                 # the "size" of a table entry that is a solid block itself
+MAX_CHUNKS = 1 << 20            # of all the solid blocks
+MAX_BLOCKS = 1 << 16
+MAX_LINKS = 64 << 20            # bytes of solid blocks decompressed, at most, to see where links lead
+KEPT_CHUNKS = 3                 # of solid blocks, decompressed: up to 64 MiB each, twice that while one is read
+CHUNKS = {"LZX": 32768, "XPRESS": 65536, "LZMS": lzms.MAX_CHUNK}    # the largest that are decompressed
 MAX_REPARSE = 16 << 10          # a reparse point's data, by NTFS' own limit
 MAX_SECURITY = 64 << 20         # bytes of all the images' security descriptors that are kept
 REPARSE, DIRECTORY, ENCRYPTED = 0x400, 0x10, 0x4000
@@ -63,6 +74,7 @@ class Resource:
     part: int = 1               # of a set, as the table says
     held: int = 1               # the part whose table it is
     end: int | None = None      # where that part ends; None: where the file does
+    run: int | None = None      # of data in solid blocks: which of the table's rows of them, and `offset` is in what they hold
 
     @classmethod
     def at(cls, raw: bytes, at: int, part: int = 1, of: "Part | None" = None) -> "Resource":
@@ -86,6 +98,117 @@ class _TooMuch(ArchiveError):
 
 class _Over(ArchiveError):
     """An image's lists of files take more bytes than there are."""
+
+
+class _Block:
+    """A solid block: its chunks' places, and how to read them."""
+
+    def __init__(self, fs: "WimFS", at: Resource):
+        self.fs, self.at = fs, at
+        if at.packed < 16 or at.offset + at.packed > fs._end_of(at):
+            raise ArchiveError("a solid block goes on past the end of the file")
+        fs.fh.seek(at.offset)
+        head = fs.fh.read(16)
+        if len(head) < 16:
+            raise ArchiveError("a solid block that cannot be read")
+        self.size, self.chunk, kind = struct.unpack("<QII", head)
+        self.method = {0: None, 1: "XPRESS", 2: "LZX", 3: "LZMS"}.get(kind, f"unknown ({kind})")
+        if self.method is not None and not (4096 <= self.chunk <= CHUNKS.get(self.method, 0)) or self.chunk & self.chunk - 1 or not self.chunk:
+            raise ArchiveError(f"a solid block with {self.method or 'no'} compression in chunks of {self.chunk} bytes is not decompressed")
+        count = -(-self.size // self.chunk)
+        fs._chunks_left -= count
+        if fs._chunks_left < 0:
+            raise ArchiveError(f"its solid blocks have more than {MAX_CHUNKS} chunks")
+        if 16 + 4 * count > at.packed:
+            raise ArchiveError(f"a solid block that says it holds {self.size} bytes, in {at.packed}")
+        raw = fs.fh.read(4 * count)
+        if len(raw) < 4 * count:
+            raise ArchiveError("a solid block whose table of chunks cannot be read")
+        self.places = [0, *accumulate(struct.unpack(f"<{count}I", raw))]
+
+    def read(self, offset: int, size: int) -> bytes:
+        """Some bytes from `offset` on: as far as its chunk goes, at most."""
+        index, inside = divmod(offset, self.chunk)
+        whole = min(self.chunk, self.size - index * self.chunk)
+        end = min(inside + size, whole)
+        kept, key = self.fs._kept, (self.at.offset, index)
+        decoder = kept.pop(key, None)
+        if decoder is None:
+            start, stop = self.places[index], self.places[index + 1]
+            first = 16 + 4 * (len(self.places) - 1)
+            if first + stop > self.at.packed or not 0 < stop - start <= whole:
+                raise ArchiveError(f"chunk {index} of a solid block has a size that cannot be ({stop - start} bytes)")
+            self.fs.fh.seek(self.at.offset + first + start)
+            data = self.fs.fh.read(stop - start)
+            if len(data) < stop - start:
+                raise ArchiveError(f"chunk {index} of a solid block cannot be read whole")
+            decoder = data if len(data) == whole else self._decoder(data, whole, index)
+        while len(kept) >= KEPT_CHUNKS:
+            del kept[next(iter(kept))]
+        kept[key] = decoder
+        if isinstance(decoder, bytes):
+            return decoder[inside:end]
+        try:
+            return bytes(decoder.upto(end)[inside:end])
+        except ValueError as exc:
+            raise ArchiveError(f"chunk {index} of a solid block is damaged: {exc}") from None
+
+    def _decoder(self, data: bytes, whole: int, index: int):
+        try:
+            if self.method == "LZMS":
+                return lzms.Decoder(data, whole)
+            if self.method is None:
+                raise ValueError("stored, and its size is not that of what it holds")
+            made = _decompressor(self.method.lower())(data, whole)
+        except (ValueError, IndexError, struct.error) as exc:
+            raise ArchiveError(f"chunk {index} of a solid block is damaged: {exc}") from None
+        if len(made) != whole:
+            raise ArchiveError(f"chunk {index} of a solid block is damaged: it gives {len(made)} of {whole} bytes")
+        return bytes(made)
+
+
+class _InBlocks(io.RawIOBase):
+    """Data in a row of solid blocks, which count as one."""
+
+    def __init__(self, fs: "WimFS", blob: Resource):
+        self.fs, self.at, self.size, self.pos = fs, blob.offset, blob.size, 0
+        with fs._reading:
+            self.blocks, self.starts, total = fs._blocks(blob.run)
+        if blob.offset + blob.size > total:
+            raise ArchiveError(f"its data is said to lie past the end of the solid block ({total} bytes)")
+
+    def readable(self):
+        return True
+
+    def seekable(self):
+        return True
+
+    def tell(self):
+        return self.pos
+
+    def seek(self, offset, whence=io.SEEK_SET):
+        self.pos = seeking.position(self.pos, self.size, offset, whence)
+        return self.pos
+
+    def readinto(self, buffer):
+        want = min(len(buffer), max(0, self.size - self.pos))
+        if not want:
+            return 0
+        at = self.at + self.pos
+        n = bisect_right(self.starts, at) - 1
+        block = self.blocks[n]
+        with self.fs._reading:          # a chunk's decoder goes on from where the last read left it
+            data = block.read(at - self.starts[n], want)
+        buffer[:len(data)] = data
+        self.pos += len(data)
+        return len(data)
+
+    def read(self, n=-1):
+        n = max(0, self.size - self.pos) if n is None or n < 0 else n
+        out = bytearray()
+        while len(out) < n and (piece := super().read(n - len(out))):
+            out += piece
+        return bytes(out)
 
 
 class _Chunks(WofStream):
@@ -129,13 +252,25 @@ class WimFS(ArchiveFS):
         self.images: list[Resource] = []
         self._order: list[tuple[bytes, Resource]] = []      # every piece of this file, those of one SHA-1 too
         self._lists: list[tuple[bytes, Resource]] = []
+        self._runs: list[list[Resource]] = []           # of solid blocks, each a row in one part's table
+        self._opened: dict[int, tuple] = {}
+        self._kept: dict[tuple[int, int], object] = {}
+        self._chunks_left = MAX_CHUNKS
+        self._reading = threading.Lock()
         for one in self.here:
             if self._table_left:
                 self._read_table(one)
         self.names = self._image_names()
-        if self.images and self.method == "LZMS" and self.images[0].flags & IS_COMPRESSED:
-            raise ArchiveError("a WIM compressed with LZMS (an .esd file), which cdexp does not decompress: "
-                               "7-Zip opens it")
+
+    def _blocks(self, run: int) -> tuple[list[_Block], list[int], int]:
+        """The blocks of a row, where each starts in what they hold together, and how much that is."""
+        if run not in self._opened:
+            if len(self._runs[run]) > MAX_BLOCKS:
+                raise ArchiveError(f"{len(self._runs[run])} solid blocks")
+            blocks = [_Block(self, at) for at in self._runs[run]]
+            starts = [0, *accumulate(block.size for block in blocks)]
+            self._opened[run] = blocks, starts[:-1], starts[-1]
+        return self._opened[run]
 
     def _parts_here(self, head: bytes) -> list[Part]:
         """The parts of the set that are here, by where they lie; one, for a file by itself. A part is of the set when its
@@ -196,9 +331,20 @@ class WimFS(ArchiveFS):
         if len(raw) < size or size % ENTRY and not cut:
             self.problems.append(f"the table of data{of} ends after {len(raw)} of {size} bytes")
         lists: list[tuple[bytes, Resource]] = []
+        run = None
         for at in range(0, len(raw) - ENTRY + 1, ENTRY):
             part, = struct.unpack_from("<H", raw, at + 24)
             sha1, blob = raw[at + 30:at + 50], Resource.at(raw, at, part, one)
+            if not blob.flags & IS_SOLID:
+                run = None
+            else:
+                if run is None:
+                    run = len(self._runs)
+                    self._runs.append([])
+                if blob.size == SOLID:
+                    self._runs[run].append(blob)
+                    continue
+                blob = replace(blob, offset=blob.offset - one.base, size=blob.packed, run=run)
             if blob.flags & IS_METADATA:
                 self.images.append(blob)
                 lists.append((sha1, blob))
@@ -246,6 +392,7 @@ class WimFS(ArchiveFS):
         self._characters = self._damaged = 0
         self._unpacked, self._failed, done = 0, 0, set()
         self._security: dict[int, bytes] = {}
+        self._links: list[tuple[Resource, int, Member]] = []
         self._secured = 0
         unowned = self._unowned = []
         for number, image in enumerate(self.images, 1):
@@ -274,6 +421,7 @@ class WimFS(ArchiveFS):
                     self.problems.append(f"image {number}: {exc}")
         if self._damaged > MAX_SAID:
             self.problems.append(f"{self._damaged - MAX_SAID} more damaged places in the lists of files")
+        self._lead()
         if unowned:
             self.problems.append(f"image {unowned[0]}" + (f" and {len(unowned) - 1} more" if unowned[1:] else "") + ": the owners and "
                                  f"access of its files are not shown: the images' are more than {MAX_SECURITY} bytes")
@@ -433,6 +581,8 @@ class WimFS(ArchiveFS):
         times = dict(mtime=filetime(written), atime=filetime(accessed), btime=filetime(created), attributes=attributes)
         base = number << 40
         member = Member(stored=stored, kind=kind, size=0, ref=base + at, link=link, info=info, **times)
+        if kind == "symlink" and (held := self.blobs.get(point)) and held.run is not None:
+            self._links.append((held, tag, member))
         if kind != "dir":
             self._holds(member, unnamed[0] if unnamed else NONE)
         out.append(member)
@@ -484,8 +634,13 @@ class WimFS(ArchiveFS):
                                     + (f", {self._which()}" if self.parts > 1 else "") + ", and its size is not known")
             return
         member.size = blob.size
-        member.info["packed"] = blob.packed
-        member.info["method"] = self.method if blob.flags & IS_COMPRESSED else "stored"
+        if blob.run is not None:
+            member.info["solid"] = f"in a solid block with other files, at byte {blob.offset} of what it holds"
+        else:
+            member.info["packed"] = blob.packed
+            member.info["method"] = self.method if blob.flags & IS_COMPRESSED else "stored"
+        if blob.run is not None:
+            member.info["method"] = self.method or "stored"
         if blob.part != blob.held:      # a set's parts name their own data only, as DISM writes them
             member.info["caution"] = (f"the table says that its data is in part {blob.part} of a set, and this file is part "
                                       f"{blob.held}: what is read is what this file has at that place; compare its SHA-1")
@@ -495,8 +650,38 @@ class WimFS(ArchiveFS):
     def _target(self, sha1: bytes, tag: int) -> str | None:
         """Where a symbolic link or a junction leads, from its reparse data."""
         blob = self.blobs.get(sha1)
-        if blob is None or blob.size > MAX_REPARSE:
+        if blob is None or blob.size > MAX_REPARSE or blob.run is not None:     # those in solid blocks: _lead
             return None
+        return self._leads(blob, tag)
+
+    def _lead(self) -> None:
+        """Where the links whose data is in solid blocks lead: in the order of the blocks, as far as MAX_LINKS goes."""
+        spent, chunk, reached, known = 0, None, 0, {}
+        for blob, tag, member in sorted(self._links, key=lambda one: (one[0].run, one[0].offset)):
+            if (blob, tag) not in known:
+                target = None
+                try:
+                    with self._reading:
+                        blocks, starts, _ = self._blocks(blob.run)
+                    n = max(0, bisect_right(starts, blob.offset) - 1)
+                    index, inside = divmod(blob.offset - starts[n], blocks[n].chunk) if blocks else (0, 0)
+                    if (blob.run, n, index) != chunk:
+                        chunk, reached = (blob.run, n, index), 0
+                    cost = max(0, inside + blob.size - reached)
+                    if blob.size > MAX_REPARSE:
+                        pass
+                    elif spent + cost > MAX_LINKS:
+                        member.info["note"] = "where it leads was not read: that is far into a solid block; `cat` gives its data"
+                        continue
+                    else:
+                        spent, reached = spent + cost, max(reached, inside + blob.size)
+                        target = self._leads(blob, tag)
+                except ArchiveError:
+                    pass
+                known[blob, tag] = target
+            member.link = known[blob, tag]
+
+    def _leads(self, blob: Resource, tag: int) -> str | None:
         try:
             raw = self._stream(blob).read(blob.size)
             place, size, shown, shown_size = struct.unpack_from("<HHHH", raw)
@@ -540,9 +725,10 @@ class WimFS(ArchiveFS):
         from ..disk import SubFile
         from ..optical import RunStream
 
-        if blob.flags & (IS_SOLID | IS_SPANNED):
-            raise ArchiveError("its data is in a solid block (an .esd file's), which cdexp does not decompress: 7-Zip does"
-                               if blob.flags & IS_SOLID else "its data is spread over several files")
+        if blob.run is not None:
+            return _InBlocks(self, blob)
+        if blob.flags & IS_SPANNED:
+            raise ArchiveError("its data is spread over several files")
         if blob.offset + blob.packed > self._end_of(blob):
             raise ArchiveError(f"the file ends at byte {self._end_of(blob)}, before the end of this data "
                                f"({blob.offset + blob.packed})")
@@ -550,7 +736,7 @@ class WimFS(ArchiveFS):
             if blob.packed != blob.size:
                 raise ArchiveError(f"stored data whose size is given as {blob.packed} and as {blob.size} bytes")
             return RunStream(self.fh, [(blob.offset, blob.size)], blob.size)
-        most = {"LZX": 32768, "XPRESS": 65536}.get(self.method)
+        most = CHUNKS.get(self.method)
         if most is None or not 4096 <= self.chunk <= most or self.chunk & self.chunk - 1:
             raise ArchiveError(f"{self.method or 'unnamed'} compression in chunks of {self.chunk} bytes is not decompressed")
         return _Chunks(SubFile(self.fh, blob.offset, blob.packed), blob.size, self.method.lower(), self.chunk)
@@ -562,7 +748,7 @@ class WimFS(ArchiveFS):
         if blob is None:
             return io.BytesIO(b"")
         stream = self._stream(blob)
-        member.runs = [(blob.offset, blob.packed)]
+        member.runs = [] if blob.run is not None else [(blob.offset, blob.packed)]
         return stream
 
     def placed(self, member: Member) -> list[tuple[int, int]]:
@@ -570,6 +756,13 @@ class WimFS(ArchiveFS):
         if blob is None or member.info.get("split") or blob.flags & (IS_SOLID | IS_SPANNED):
             return []
         return [(blob.offset, blob.packed)]
+
+    def reading_order(self, members: list[Member]) -> list[Member]:
+        """The files of solid blocks one after the other as they lie, so that no chunk is decompressed twice."""
+        def place(member):
+            blob = member.info.get("_blob")
+            return (-1, 0) if blob is None or blob.run is None else (blob.run, blob.offset)
+        return sorted(members, key=place) if self._runs else members
 
     def verify(self, member: Member):
         """(good, text) for the SHA-1 that the WIM records of the member's data; None if none."""

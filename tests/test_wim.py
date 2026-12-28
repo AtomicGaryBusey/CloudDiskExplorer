@@ -14,14 +14,14 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli
+from cdexp import cli, lzms
 from cdexp.archive import ArchiveError, open_archive, wim
 from cdexp.archive.check import check
 from cdexp.parts import ConcatDisk, discover
 
 FIXTURE = Path(__file__).parent / "fixtures" / "wim-dism.tar.xz"
 IMAGES = {"none.wim": ["first"], "fast.wim": ["first"], "max.wim": ["first"], "two.wim": ["first", "second"],
-          "left.wim": ["second"], "split.swm": ["split"]}
+          "left.wim": ["second"], "split.swm": ["split"], "solid.esd": ["first"]}
 
 
 @pytest.fixture(scope="module")
@@ -200,8 +200,6 @@ def test_the_recorded_sha1s_are_checked(made):
 
 
 def test_what_is_not_read_is_refused_by_name(made):
-    with pytest.raises(ArchiveError, match="compressed with LZMS"):
-        _open(made["solid.esd"])
     second = _open(made["split2.swm"])          # its data is listed, by its SHA-1
     assert len(second.members()) == 3 and "the list of files is in the first part" in second.problems[0]
     assert all(second.verify(m) == (True, "SHA-1 matches") and "were not all read" in m.info["note"] for m in second.members())
@@ -588,10 +586,10 @@ def test_data_whose_place_or_size_cannot_be_is_an_error():
 def test_damage_is_an_archive_error(made):
     """Bytes changed anywhere: listed and read with a reason, or not at all, and never another error."""
     chance = random.Random(1227)
-    for name in ("none.wim", "max.wim"):
+    for name in ("none.wim", "max.wim", "solid.esd"):
         source = _open(made[name])
         places = [(0, wim.HEADER), (source.table.offset, source.table.packed), (source.images[0].offset, source.images[0].packed)]
-        for n in range(120):
+        for n in range(120 if name != "solid.esd" else 45):     # its machine code is decompressed whole each time
             data = bytearray(made[name])
             start, size = places[n % 3]
             for _ in range(chance.randint(1, 4)):
@@ -618,7 +616,9 @@ def test_the_command_reads_one(made, tmp_path, monkeypatch, capsysbinary):
     assert b"deeper" in capsysbinary.readouterr().out
     (tmp_path / "a.esd").write_bytes(made["solid.esd"])
     cli.main(["info", str(tmp_path / "a.esd")])
-    assert b"compressed with LZMS" in capsysbinary.readouterr().out
+    assert b"Windows image (WIM) archive" in capsysbinary.readouterr().out
+    cli.main(["cat", str(tmp_path / "a.esd"), "/small.txt"])
+    assert capsysbinary.readouterr().out == b"hello from a small file"
 
 
 # -- split sets ----------------------------------------------------------------------------------------------
@@ -735,3 +735,124 @@ def test_a_set_inside_another_source_is_read_as_one(made, said, tmp_path, monkey
     assert hashlib.sha256(capsysbinary.readouterr().out).hexdigest() == want
     cli.main(["check-archive", source])
     assert b"a set of 2 parts" in capsysbinary.readouterr().out
+
+
+# -- solid blocks (.esd) -------------------------------------------------------------------------------------
+
+
+def _solid(*blocks: bytes, files=(), chunk: int = 1 << 16, kind: int = 0, sizes=None) -> bytes:
+    """A WIM of one image with an empty list of files, and a row of solid blocks (stored) with `files` of (offset, size)."""
+    data = bytearray(_wim(_tree()))
+    table_at = len(data) - wim.ENTRY
+    table, data = bytes(data[table_at:]), data[:table_at]
+    for block in blocks:
+        parts = [block[at:at + chunk] for at in range(0, len(block), chunk)]
+        raw = struct.pack("<QII", len(block), chunk, kind) + b"".join(struct.pack("<I", len(p)) for p in parts) + block
+        table += struct.pack("<QQQHI20s", len(raw) | wim.IS_SOLID << 56, len(data), wim.SOLID, 1, 1, bytes(20))
+        data += raw
+    held = b"".join(blocks)
+    for at, size in files:
+        table += struct.pack("<QQQHI20s", size | wim.IS_SOLID << 56, at, 0, 1, 1, hashlib.sha1(held[at:at + size]).digest())
+    struct.pack_into("<QQQ", data, 48, len(table), len(data), len(table))
+    return bytes(data) + table
+
+
+def _held(fs) -> list:
+    return [m for m in _files(fs) if m.info.get("_blob")]
+
+
+def test_solid_blocks_in_a_row_count_as_one():
+    chance = random.Random(3)
+    one, two = chance.randbytes(150_000), chance.randbytes(70_000)
+    places = [(0, 10), (65_530, 20), (149_990, 100), (150_000, 70_000), (219_999, 1)]
+    fs = _open(_solid(one, two, files=places))
+    got = {m.info["_blob"].offset: m for m in _held(fs)}
+    assert sorted(got) == [at for at, _ in places] and not fs.problems
+    for at, size in places:
+        assert fs.open(got[at]).read() == (one + two)[at:at + size] and fs.verify(got[at])[0]
+        assert fs.placed(got[at]) == [] and got[at].runs == []
+
+
+def test_a_solid_block_that_cannot_be_is_an_error(monkeypatch):
+    data = _solid(bytes(100_000), files=[(0, 50), (99_999, 2)])
+    fs = _open(data)
+    first, past = sorted(_held(fs), key=lambda m: m.size, reverse=True)
+    with pytest.raises(ArchiveError, match="past the end of the solid block"):
+        fs.open(past)
+    at = data.index(struct.pack("<QII", 100_000, 1 << 16, 0))
+
+    def why(offset, form, *values):
+        broken = bytearray(data)
+        struct.pack_into(form, broken, at + offset, *values)
+        fs = _open(bytes(broken))
+        with pytest.raises(ArchiveError) as said:
+            fs.open(next(m for m in _held(fs) if m.size == 50)).read()
+        return str(said.value)
+    assert "with LZMS compression in chunks of 134217728 bytes is not decompressed" in why(8, "<II", 1 << 27, 3)
+    assert "unknown (9)" in why(12, "<I", 9) and "chunks of 0 bytes" in why(8, "<I", 0)
+    assert "says it holds" in why(0, "<Q", 1 << 32) and "more than 1048576 chunks" in why(0, "<Q", 1 << 60)
+    assert "a size that cannot be" in why(16, "<I", 1 << 30) and "a size that cannot be" in why(16, "<I", 0)
+    assert "is damaged" in why(16, "<I", 100)
+    monkeypatch.setattr(wim, "MAX_BLOCKS", 1)
+    fs = _open(_solid(b"a" * 5, b"b" * 5, files=[(0, 5)]))
+    with pytest.raises(ArchiveError, match="2 solid blocks"):
+        fs.open(_held(fs)[0])
+
+
+def test_the_chunks_of_all_solid_blocks_count_together(monkeypatch):
+    """Blocks that lie over each other: a table of a million would else be kept for each."""
+    monkeypatch.setattr(wim, "MAX_CHUNKS", 5)
+    fs = _open(_solid(bytes(4096 * 3), bytes(4096 * 3), files=[(0, 5)], chunk=4096))
+    with pytest.raises(ArchiveError, match="more than 5 chunks"):
+        fs.open(_held(fs)[0])
+
+
+def test_a_file_in_a_solid_block_costs_what_lies_before_it_only(made, monkeypatch):
+    monkeypatch.setattr(lzms, "STEP", 1000)
+    fs = _open(made["solid.esd"])
+    fs._links = []
+    monkeypatch.setattr(fs, "_lead", lambda: None)
+    first = fs.lookup("/folder/random.bin")         # at 100000 to 132768
+    with fs.open(first) as fh:
+        assert len(fh.read()) == first.size
+    (decoder,) = fs._kept.values()
+    assert 132768 <= len(decoder.out) < 140000
+    assert fs.open(fs.lookup("/small.txt")).read() == b"hello from a small file" and list(fs._kept.values()) == [decoder]
+    assert len(decoder.raw) == 0 or len(decoder.out) < decoder.size
+
+
+def test_only_a_few_chunks_are_kept():
+    data = random.Random(4).randbytes(4096 * 8)
+    fs = _open(_solid(data, files=[(n * 4096, 100) for n in range(8)], chunk=4096))
+    for m in fs.reading_order(_held(fs)):
+        assert fs.verify(m)[0]
+    assert [index for _, index in fs._kept] == [5, 6, 7]
+
+
+def test_several_readers_of_one_chunk(made):
+    """The GUI reads on several threads: a decoder is one at a time."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    fs = _open(made["solid.esd"])
+    members = [m for m in _held(fs) if m.info.get("_blob")] * 4
+    with ThreadPoolExecutor(6) as pool:
+        assert all(good for good, _ in pool.map(fs.verify, members))
+
+
+def test_links_in_solid_blocks_have_a_budget(made, monkeypatch):
+    fs = _open(made["solid.esd"])
+    assert fs.lookup("/link.txt").link == "folder\\random.bin" and fs.lookup("/junction").link.endswith("\\folder\\deeper")
+    monkeypatch.setattr(wim, "MAX_LINKS", 553_700)      # the junction's data ends after that
+    fs = _open(made["solid.esd"])
+    assert fs.lookup("/link.txt").link is None and "was not read" in fs.lookup("/link.txt").info["note"]
+    monkeypatch.setattr(wim, "MAX_LINKS", 553_760)
+    fs = _open(made["solid.esd"])
+    assert fs.lookup("/link.txt").link == "folder\\random.bin" and fs.lookup("/junction").link is None
+
+
+def test_a_solid_image_is_checked_in_the_order_of_its_blocks(made):
+    fs = _open(made["solid.esd"])
+    rows = [r["path"] for r in check(fs)]
+    assert all(r["status"] == "ok" for r in check(fs)) and len(rows) >= 9
+    order = [fs.lookup(p).info["_blob"].offset for p in rows if fs.lookup(p).info.get("_blob") and "[lists" not in p]
+    assert order == sorted(order)

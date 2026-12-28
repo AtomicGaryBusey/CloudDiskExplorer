@@ -55,6 +55,10 @@ def _decompressor(name: str):
         from . import lzx
 
         return lzx.decompress
+    if name == "lzms":                  # of a WIM only (archive/wim.py)
+        from . import lzms
+
+        return lzms.decompress
     raise WofError(f"no decompressor for {name}")
 
 

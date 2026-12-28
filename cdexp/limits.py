@@ -81,9 +81,9 @@ KNOWN: list[Limit] = [
     Limit("rpm-berkeleydb", "packages", "rpm's Berkeley DB package database is not read (rpmdb.sqlite is)",
           "a problem: \"rpm's Berkeley DB package database is not read\"",
           "tests/test_limits_reported.py::test_rpm_berkeley_db_is_a_problem_not_silence"),
-    Limit("wim-lzms", "WIM images", "a WIM compressed with LZMS (an .esd file) is not decompressed",
-          "the volume's description: \"a WIM compressed with LZMS (an .esd file), which cdexp does not decompress\"",
-          "tests/test_wim.py::test_what_is_not_read_is_refused_by_name"),
+    Limit("wim-large-chunks", "WIM images", "data in LZMS chunks of more than 64 MiB (wimlib can make them, DISM does not) is not decompressed",
+          "an error for each file: \"a solid block with LZMS compression in chunks of N bytes is not decompressed\"",
+          "tests/test_wim.py::test_a_solid_block_that_cannot_be_is_an_error"),
     # Where reading rests on something it cannot check
     Limit("systemd-journal-unchecked", "systemd-journal", "the hashes of a journal's values and the seals of a sealed "
           "journal are not checked", "a note on every run: \"The entries' hashes and a sealed journal's seals are not "

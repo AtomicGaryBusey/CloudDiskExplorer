@@ -1633,7 +1633,7 @@ def test_an_empty_password_is_tried_and_a_read_past_the_end_sets_no_size(tmp_pat
 
     data = b"secret"
     member = Member("a.txt", "file", len(data), 1, info={"encrypted": "ZipCrypto", "crc32": zlib.crc32(data)})
-    fs = types.SimpleNamespace(entries=lambda: [member], problems=[], kind="zip", password="", decrypts=True,
+    fs = types.SimpleNamespace(reading_order=list, entries=lambda: [member], problems=[], kind="zip", password="", decrypts=True,
                                open=lambda m: io.BytesIO(data))
     row, = [r for r in check(fs) if r["path"] != "(archive)"]
     assert row["status"] == "ok", row

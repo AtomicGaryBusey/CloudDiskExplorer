@@ -952,7 +952,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   (`cdexp/exfat.py`), the [WOF API](https://learn.microsoft.com/windows/win32/api/wofapi/), and
   [well-known security identifiers](https://learn.microsoft.com/windows-server/identity/ad-ds/manage/understand-security-identifiers).
 - **[wimlib](https://wimlib.net)** by Eric Biggers: its LZX decompressor (`lzx_decompress.c`) and its
-  description of the WOF chunk layout are what `cdexp/lzx.py` and `cdexp/wof.py` follow, together with
+  description of the WOF chunk layout are what `cdexp/lzx.py` and `cdexp/wof.py` follow (and its description of
+  LZMS what `cdexp/lzms.py` follows), together with
   the system-compression documentation of **[ntfs-3g](https://github.com/tuxera/ntfs-3g)**.
 - **[The Sleuth Kit](https://www.sleuthkit.org)**: the [body file](https://wiki.sleuthkit.org/Body-file/)
   format written by `timeline`, for `mactime`.

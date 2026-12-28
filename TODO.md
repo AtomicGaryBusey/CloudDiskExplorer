@@ -21,8 +21,9 @@ and an order.
 - [x] (done 2026-12-23) Explorer tree: a volume's "Open in new tab" opens two tabs.
 - [ ] Jump lists: the property stores of `DestList` version 6 and its `DestListPropertyStore` stream are counted, not
   decoded. Shortcuts: the property store, Darwin and Vista ID list blocks are not decoded.
-- [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; (done 2026-12-27) a VMDK's second grain directory; (done 2026-12-27) a WIM is read; left of WIM: LZMS
-  (`.esd`). (done 2026-12-28) A split set (`.swm`) read as one. (done 2026-12-28) The owner and access of each file.
+- [ ] From the image comparison (2026-12-23): (done 2026-12-27) `check-image` for a DMG; (done 2026-12-27) a VMDK's second grain directory; (done 2026-12-27) a WIM is read. (done 2026-12-28) LZMS
+  (`.esd`): left, reading many files of one (`hash`, a search of contents, a folder's copy) in the order of its solid blocks, as `check-archive`
+  does (`ArchiveFS.reading_order`), and a full-size `install.esd`, untried. (done 2026-12-28) A split set (`.swm`) read as one. (done 2026-12-28) The owner and access of each file.
   (done 2026-12-27) A split set whose last parts are gone says so where a partition goes on past them.
 - [ ] From the same comparison: (done 2026-12-23: said, with the places to try) a disk of 4096-byte sectors with only an MBR; (done 2026-12-27) a qcow version 1
   image over a raw backing file; (done 2026-12-27) qcow2

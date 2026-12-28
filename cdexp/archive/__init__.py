@@ -350,6 +350,10 @@ class ArchiveFS:
         where only that tells (files.fetch_ranges)."""
         return []
 
+    def reading_order(self, members: list[Member]) -> list[Member]:
+        """`members` in the order in which reading them all costs least."""
+        return members
+
     def details(self, member: Member) -> list[tuple[str, str]]:
         """Archive facts about one member, for `stat` and the GUI."""
         out = []

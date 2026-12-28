@@ -122,6 +122,7 @@ def check(fs: ArchiveFS, log=None) -> Iterator[dict]:
     # what it read from a pipe with the pipe's mode (checked on a 4.4 GB member, 2026-11-09)
     files = [m for m in members if (m.kind in ("file", "symlink") or (m.kind == "other" and m.size))
              and m.ref is not None and not m.hardlink]
+    files = fs.reading_order(files)
     # progress by count and by time: a few large members (or an archive read through nested images) are as slow as
     # many small ones (the MCP server's round r1221: a 6-member zip ran 85 s, 60 of them with nothing said)
     log(f"checking {len(files)} member(s)")
