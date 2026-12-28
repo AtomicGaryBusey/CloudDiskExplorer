@@ -507,6 +507,8 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
                      for report in reports.values() for f in report.findings}.values())
     summary = {"volume": session.volume.label, "path": root, "copies": history_lines,
                "coverage": {name: report.coverage for name, report in reports.items()}}
+    if "logfile" in reports:
+        summary["log_damage"] = reports["logfile"].log_damage
 
     def as_text(rows, summary):
         rows = list(rows)
@@ -527,6 +529,8 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
                     {"txt": as_text, "json": as_json}, summary)
     if found:
         result.notes.append(found)
+    for report in {id(r): r for r in (*reports.values(), *([journal] if "logfile" in checks else []))}.values():
+        result.notes += report.notes
     if ("usn" in reports or "logfile" in reports) and not timecheck.independent(reports):
         result.notes.append(
             "nothing independent to compare the times with: no change journal records and no $LogFile record of "

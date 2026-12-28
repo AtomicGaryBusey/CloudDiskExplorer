@@ -7866,7 +7866,8 @@ cdexp check-times [-v LABEL] [--only mftmirr|i30|records|usn|logfile|history ...
 
 The check is optional because it reads every directory's `$I30` index buffers, the 64 MiB `$LogFile`
 and the allocated part of the journal: 110-185 MiB on a Windows Server system volume, about a minute
-from outside Azure (20 s once cached). Each check prints its coverage. The journal and the log only
+from outside Azure (20 s once cached). Each check prints its coverage. Where the change journal or the `$LogFile` was not read, or the log not whole, a note
+says so: no finding is then no proof. The journal and the log only
 reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
 changed earlier is checked by `i30` alone. MFT records that are damaged in an older copy are counted, not compared. A file whose times were also changed through the API is
 excused by `usn` and `logfile`, since that change explains a difference; `i30` still checks it.

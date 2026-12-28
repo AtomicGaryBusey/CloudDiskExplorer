@@ -60,6 +60,7 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
         found = history.Records(logs[data])
         found.partly, missing = getattr(logs[data], "partly", ""), getattr(logs[data], "missing", ())
         found.missing = history.Gaps(getattr(missing, "parts", missing))
+        found.damage = dict(history.NOT_READ, not_read=False) if found.partly else None
         return found
 
     monkeypatch.setattr(history.timecheck, "read_logfile", fake_read)

@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** `check-times` with a damaged or unreadable `$LogFile`, or an unreadable change journal, said so in its coverage
+  only; now a note says it too. The summaries of `check-times`, `logfile` and `recycle-bin` give the log's damage as numbers (`log_damage`).
 - **Added:** `find --with ea`, `--with user-ea` and `--with acl`, and the programs with file capabilities of `persistence`, on Btrfs, F2FS
   and EROFS too.
 - **Fixed:** an HFS+ or NTFS volume opened by the copy of its header or boot sector could be said to miss terabytes: the size was

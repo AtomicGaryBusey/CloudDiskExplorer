@@ -31,8 +31,9 @@ import struct
 from dataclasses import dataclass, field
 
 from . import journal
-from .logfile import NTFS_LOG_HEADER, prefetch, read_logfile
+from .logfile import NOT_READ, NTFS_LOG_HEADER, prefetch, read_logfile
 from .mftfast import filetime_ns
+from .unread import failed_because
 
 SECOND_NS = 1_000_000_000
 # The FILE_CREATE journal record can be written a moment after the file was created (1.5 s seen on a
@@ -68,6 +69,8 @@ class Report:
     findings: list[Finding] = field(default_factory=list)
     coverage: dict = field(default_factory=dict)
     api_changed: set = field(default_factory=set)  # (segment, sequence) with BASIC_INFO_CHANGE journal records
+    notes: list = field(default_factory=list)       # what was not read, for the command's notes
+    log_damage: dict | None = None                  # logfile.Log.damage
     tunneled: set = field(default_factory=set)     # (segment, sequence) that took a name freed within 15 s
 
 
@@ -252,6 +255,9 @@ def check_usn(volume, disk, wanted: set[int] | None, paths: dict[int, str], log,
             records = list(read_usn(volume, disk, log))
         except Exception as exc:
             report.coverage = {"journal": f"not readable ({type(exc).__name__})"}
+            report.notes.append("no change journal was found, so nothing was compared with one"
+                                if isinstance(exc, FileNotFoundError) else
+                                f"the change journal was not read, so nothing was compared with it: {failed_because(exc)}")
             return report
     for fref, pref, ts, reason, name, _usn in records:
         if ts is None:
@@ -366,6 +372,8 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
             records = read_logfile(logfile.open())
         except Exception as exc:
             report.coverage = {"log": f"not readable ({type(exc).__name__}: {exc})"}
+            report.notes.append(f"the $LogFile was not read, so no creation time was compared with it: {failed_because(exc)}")
+            report.log_damage = dict(NOT_READ)
             return report
     # Logged operations that change an MFT record, by segment, in LSN order.
     events: dict[int, list[tuple[int, int, int, int, bytes]]] = {}
@@ -443,4 +451,6 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
     report.coverage = {"log records": len(records), "files whose creation the log still holds": verifiable}
     if partly:
         report.coverage["log"] = partly
+        report.notes.append(f"the $LogFile was not read whole, so a changed creation time can be missing here: {partly}")
+    report.log_damage = getattr(records, "damage", None)
     return report

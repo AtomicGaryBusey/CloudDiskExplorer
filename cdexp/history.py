@@ -23,9 +23,10 @@ from dataclasses import dataclass, field
 
 from . import timecheck
 from .damaged import Gaps
-from .logfile import Records
+from .logfile import NOT_READ, Records
 from .mftfast import Corrupt, parse_mft
 from .mftmirror import boot_sector
+from .unread import failed_because
 
 USN_PAGE = 4096
 
@@ -172,6 +173,7 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
     logs = []
     merged = Records()
     missing: list[tuple[int, int]] = []
+    damage: list[tuple[bool, dict]] = []
     for copy in copies:
         try:
             fs = copy.volume.fs
@@ -180,15 +182,22 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
             records = timecheck.read_logfile(logfile.open())
         except Exception as exc:
             log(f"{copy.label}: $LogFile not readable ({type(exc).__name__})")
+            merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: not read ({failed_because(exc)})"]))
+            damage.append((copy.live, NOT_READ))
             continue
         if records.partly:
             merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: {records.partly}"]))
+            damage.append((copy.live, records.damage))
         missing += records.missing.parts
         if records:
             logs.append((copy, records, min(records), max(records)))
         else:
             log(f"{copy.label}: $LogFile has no record that can be read")
     merged.missing = Gaps(missing)
+    if damage:              # of all the copies together; the newest records and the reading itself: of the volume as it is now
+        now = next((d for live, d in damage if live), None)
+        merged.damage = {name: sum(d[name] or 0 for _, d in damage) for name in NOT_READ} | {
+            name: bool(now and now[name]) for name in ("newest_missing", "not_read")}
     for copy, records, low, high in logs:
         merged.missing = merged.missing.without(Gaps([(low, high + 1)]).without(records.missing))    # what this copy has
         for lsn, body in records.items():

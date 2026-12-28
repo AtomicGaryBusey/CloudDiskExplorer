@@ -640,6 +640,7 @@ def run_recycle_bin(session, opts, log) -> Result:
     logged: dict | None = None      # what $LogFile shows taken out of folders (binfolders.taken_out)
     log_unread = [""]               # why it was not read
     log_partly = [""]               # what is missing from it
+    log_damage: list = []           # and that as numbers (logfile.Log.damage), once it was read
     log_missing: list = []          # and the LSNs that can have had (logfile.Log.missing)
     held_once: dict = {}            # once_held's answers
     slack_left = [MAX_SLACK_READ]   # bytes of index it may still read
@@ -717,11 +718,13 @@ def run_recycle_bin(session, opts, log) -> Result:
                 if fh.seek(0, 2) > MAX_LOGFILE:         # a log cut short has no newest records
                     raise ValueError(f"it is larger than {MAX_LOGFILE >> 20} MiB")
                 lfs = logfile.read(fh)
+                log_damage[:] = [lfs.damage()]
                 logged = binfolders.taken_out(logfile.operations(lfs, fs.cluster_size, fs._record_size))
                 if lfs.partly():
                     log_partly[0], log_missing[:] = lfs.partly(), lfs.missing
                     journal_notes.append(f"of what recycled folders held, not all can be told by $LogFile: {log_partly[0]}")
             except Exception as exc:
+                log_damage[:] = [dict(logfile.NOT_READ)]
                 log_unread[0] = cli._printable(failed_because(exc))
                 journal_notes.append(f"$LogFile was not read for what recycled folders held: {log_unread[0]}")
         return logged.get((segment, name), [])
@@ -1090,6 +1093,8 @@ def run_recycle_bin(session, opts, log) -> Result:
     def all_rows():
         yield from rows()
         result.summary.update(record_files=len(candidates), unreadable=len(problems))
+        if log_damage:
+            result.summary["log_damage"] = log_damage[0]
         result.notes.append(f"{len(candidates)} Recycle Bin record file(s) (INFO2, $I); deleted times are UTC; "
                             f"user is the folder's SID (none on removable drives, where Windows makes no SID folder: each such row's "
                             f"note says where the account may be found instead); an item not on the volume is "

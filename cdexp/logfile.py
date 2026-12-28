@@ -136,6 +136,19 @@ class Log:
                            if self.beyond else "and none is found: its records were wiped, or the restart page was changed"))
         return "; ".join(said)
 
+    def damage(self) -> dict | None:
+        """What `partly` says, as numbers; None where it says nothing."""
+        if not self.partly():
+            return None
+        newest = max([*(r.lsn for r in self.records), *self.unjoined], default=0)
+        return {"unread_bytes": self.unread, "broken_pages": self.broken, "loose_pages": self.loose,
+                "skipped_bytes": self.skipped, "newest_missing": self.beyond is not None or any(
+                    end > newest + 1 for _, end in self.missing), "not_read": False}
+
+
+NOT_READ = {"unread_bytes": None, "broken_pages": None, "loose_pages": None, "skipped_bytes": None, "newest_missing": True,
+            "not_read": True}           # Log.damage of a log that no part of was read
+
 
 def missing_restart(head: bytes, tail: bytes) -> str:
     """Why neither restart page is there, in plain words, from what the file holds instead (its first and last HEAD bytes)."""
@@ -476,9 +489,10 @@ def prefetch(volume, disk, record, log=lambda message: None) -> None:
 
 
 class Records(dict):
-    """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole; `missing`: Log.missing."""
+    """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole; `missing`: Log.missing;
+    `damage`: Log.damage."""
 
-    partly, missing = "", Gaps([])
+    partly, missing, damage = "", Gaps([]), None
 
     def later(self, after: int, until: int, newest: int) -> bool:
         """Whether a record later than LSN `after` can be missing, of a file whose last one is `until`, by its own word: one
@@ -491,7 +505,7 @@ def read_logfile(source) -> Records:
     log = read(source)
     out = Records((r.lsn, r.body) for r in log.records
             if r.kind == CLIENT_RECORD and len(r.body) >= NTFS_LOG_HEADER.size)
-    out.partly, out.missing = log.partly(), Gaps(log.missing)
+    out.partly, out.missing, out.damage = log.partly(), Gaps(log.missing), log.damage()
     return out
 
 

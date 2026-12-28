@@ -985,6 +985,7 @@ def run_logfile(session, opts, log) -> Result:
                             f"LSN {first} to {last}; current LSN {lfs.current_lsn})")
         result.notes.append("the log is circular: it holds the most recent changes only; the times are the ones "
                             "the logged bytes write, not when the records were written")
+        result.summary["log_damage"] = lfs.damage()
         if lfs.partly():
             result.notes.append(lfs.partly())
         copied = sum(r.in_copy for r in lfs.records)

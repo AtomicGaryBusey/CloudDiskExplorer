@@ -17,6 +17,7 @@ from cdexp import cli, logfile
 from cdexp.disk import volumes
 
 from test_floppy import FIXTURES
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 from test_vhdx import windows  # noqa: F401 (fixture)
 import fixturecopy
 
@@ -496,7 +497,9 @@ def test_both_commands_say_that_a_log_is_damaged(tmp_path, monkeypatch, capsys, 
     cli.main(["logfile", str(path)])
     assert "1 log page(s) of the $LogFile are damaged" in capsys.readouterr().err
     cli.main(["check-times", str(path), "--only", "logfile", "--json"])
-    assert "1 log page(s)" in json.loads(capsys.readouterr().out)["coverage"]["logfile"]["log"]
+    out = capsys.readouterr()
+    assert "1 log page(s)" in json.loads(out.out)["coverage"]["logfile"]["log"]
+    assert "the $LogFile was not read whole, so a changed creation time can be missing here: 1 log page(s)" in out.err
     disk = cli.open_any(str(path))
     try:
         fs = next(v for v in volumes(disk) if v.fs_type == "ntfs").fs
@@ -921,3 +924,129 @@ def test_many_records_that_are_not_whole_are_followed_quickly():
     began = time.monotonic()
     log = logfile.read(bytes(raw))
     assert len(log.unjoined) > pages - 100 and time.monotonic() - began < 5
+
+
+def test_what_a_log_lacks_as_numbers(raw_log):
+    """The cdexp MCP server's ask of 2026-12-28: it had only the words to go by."""
+    whole = logfile.read(raw_log)
+    assert whole.damage() is None and whole.partly() == ""
+    pages = _pages_of(raw_log)
+    old = bytearray(raw_log)
+    old[pages[20] + 1022] ^= 1
+    assert logfile.read(bytes(old)).damage() == {"unread_bytes": 0, "broken_pages": 1, "loose_pages": 0, "skipped_bytes": 0,
+                                                 "newest_missing": False, "not_read": False}
+    later = []                                                  # each page in turn: whether later records than any found can be missing
+    for at in pages:
+        cut = bytearray(raw_log)
+        cut[at + 1022] ^= 1
+        log = logfile.read(bytes(cut))
+        if (log.damage() or {}).get("newest_missing"):
+            assert log.missing[-1][1] > log.records[-1].lsn + 1
+            later.append(at)
+    assert 0 < len(later) < 4 < len(pages)
+    log = logfile.read(raw_log)
+    last = max([*(r.lsn for r in log.records), *log.unjoined])
+    log.broken, log.missing = 1, [(1, last + 1)]                # up to and with the newest one found: none after it
+    assert log.damage()["newest_missing"] is False
+    log.missing = [(1, last + 2)]
+    assert log.damage()["newest_missing"] is True
+    log = logfile.read(raw_log)
+    log.beyond = 5                                              # the restart page names a later one than any found
+    assert log.damage()["newest_missing"]
+
+
+def _analysis(server, disk, label, kind, body):
+    job = server.json("POST", vol_url(disk, label, f"analysis/{kind}"), body, expect=202)["job"]
+    return server.wait_job(job["id"], timeout=120), server.json("GET", f"/api/jobs/{job['id']}/result")["summary"]
+
+
+def _damaged(tmp_path, raw_log, *pages):
+    """The fixture's volume with a byte changed in the log's pages of these numbers."""
+    path = tmp_path / "ntfs-logfile.vhd"
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
+    data = path.read_bytes()
+    with open(path, "r+b") as f:
+        for n in pages:
+            at = _pages_of(raw_log)[n]
+            f.seek(data.index(raw_log[at:at + PAGE]) + 1022)
+            f.write(bytes([raw_log[at + 1022] ^ 1]))
+    return path
+
+
+def test_an_analysis_gives_the_logs_damage_in_its_summary_and_message(env, raw_log, server):  # noqa: F811
+    for name, pages in (("whole", ()), ("cut", (20, 21))):
+        path = _damaged(env, raw_log, *pages)
+        path = path.rename(env / f"{name}.vhd")
+        server.json("POST", "/api/disks", {"name": name, "url": str(path)}, expect=201)
+        label = next(v["label"] for v in server.json("GET", f"/api/disks/{name}")["volumes"] if v["fs_type"] == "ntfs")
+        cli.main(["index", name, "-v", label])
+        for kind, body in (("logfile", {}), ("logfile", {"record": 77777}), ("check-times", {"only": ["logfile"]})):
+            job, summary = _analysis(server, name, label, kind, body)
+            if not pages:
+                assert summary["log_damage"] is None and "$LogFile are damaged" not in json.dumps(job), kind
+                continue
+            assert summary["log_damage"]["broken_pages"] == 2 and not summary["log_damage"]["not_read"]
+            assert any("2 log page(s) of the $LogFile are damaged" in note for note in summary["notes"]), kind
+            assert "2 log page(s) of the $LogFile are damaged" in job["message"], (kind, job)
+        assert "log_damage" not in _analysis(server, name, label, "check-times", {"only": ["records"]})[1]
+
+
+def test_a_log_that_is_not_read_at_all_is_said_to_be_so(env, monkeypatch, raw_log, capsys):
+    from cdexp import timecheck
+
+    path = _damaged(env, raw_log)
+
+    def fails(source):
+        raise ValueError("no LFS restart page: damaged")
+    monkeypatch.setattr(timecheck, "read_logfile", fails)
+    cli.main(["index", str(path)])
+    capsys.readouterr()
+    cli.main(["check-times", str(path), "--only", "logfile"])
+    assert "the $LogFile was not read, so no creation time was compared with it: no LFS restart page: damaged" in capsys.readouterr().err
+    volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
+    report = timecheck.check_logfile(volume, volume.fh.parent, None, {}, lambda message: None)
+    assert report.log_damage == logfile.NOT_READ and report.log_damage["not_read"]
+
+    def fails_too(*args, **kwargs):
+        raise ValueError("a record of it is damaged")
+    monkeypatch.setattr(timecheck, "read_usn", fails_too)
+    cli.main(["check-times", str(path), "--only", "logfile"])                # the journal is read for that check too
+    assert "the change journal was not read, so nothing was compared with it: a record of it is damaged" in capsys.readouterr().err
+
+    def absent(*args, **kwargs):
+        raise FileNotFoundError("File not found: $UsnJrnl")
+    monkeypatch.setattr(timecheck, "read_usn", absent)
+    cli.main(["check-times", str(path), "--only", "usn"])
+    assert "no change journal was found, so nothing was compared with one" in capsys.readouterr().err
+
+
+def test_the_damage_of_the_logs_of_several_copies(monkeypatch):
+    from types import SimpleNamespace as Made
+
+    from cdexp import history
+
+    def lost(broken, newest):
+        return {"unread_bytes": 0, "broken_pages": broken, "loose_pages": 0, "skipped_bytes": 0, "newest_missing": newest, "not_read": False}
+    given = {"now": lost(1, False), "before": lost(2, True), "whole": None, "bad": ValueError("damaged")}
+
+    def read_logfile(label):
+        if isinstance(given[label], Exception):
+            raise given[label]
+        out = logfile.Records({5: b""})
+        out.damage, out.partly = given[label], "words" if given[label] else ""
+        return out
+    monkeypatch.setattr(history.timecheck, "read_logfile", read_logfile)
+    monkeypatch.setattr(history.timecheck, "prefetch", lambda *args: None)
+
+    def copy(label, live):
+        mft = Made(get=lambda name: Made(open=lambda: label))
+        return history.Copy(**{**dict.fromkeys(history.Copy.__dataclass_fields__), "label": label, "live": live,
+                               "volume": Made(fs=Made(mft=mft))})
+
+    def damage(live, *others):
+        return history.stitch_logs([copy(live, True), *(copy(o, False) for o in others)], lambda message: None)[0]
+    assert damage("whole", "whole").damage is None
+    assert damage("now", "before").damage == lost(3, False)                 # the newest records: of the volume as it is now
+    assert damage("whole", "before", "bad").damage == lost(2, False)
+    merged = damage("bad", "now")
+    assert merged.damage == {**lost(1, True), "not_read": True} and merged.partly == "bad: not read (damaged); now: words"
