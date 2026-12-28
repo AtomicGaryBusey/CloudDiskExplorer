@@ -5667,8 +5667,25 @@ def cmd_cat(args):
         if (args.record_slack or args.slack or args.raw or args.before_recall or ads or attr_type is not None
                 or any(getattr(args, k, None) is not None for k in ("offset", "length", "tail"))):
             raise SystemExit("--ea reads one extended attribute of a file, on its own")
-        if session.volume.fs_type != "ntfs" or entry["ref"] is None:
-            raise SystemExit("--ea reads NTFS extended attributes only (macOS's are streams: cat PATH:NAME)")
+        if session.volume.fs_type not in ("ntfs", "ext", "xfs") or entry["ref"] is None:
+            raise SystemExit("--ea reads the extended attributes of NTFS, ext and XFS (macOS's are streams: cat PATH:NAME)")
+        if session.volume.fs_type != "ntfs":
+            from . import xattrs
+
+            try:
+                value, n = xattrs.value_of(session.volume, entry["ref"], args.ea)
+            except xattrs.NoAttribute as exc:
+                raise SystemExit(f"{_printable(args.path)} has no extended attribute {_printable(args.ea)!r} (it has: "
+                                 f"{_printable(str(exc))})")
+            except ValueError as exc:
+                raise SystemExit(f"{_printable(args.path)}: {_printable(args.ea)}: {_printable(str(exc))}")
+            sys.stdout.buffer.write(value)
+            sys.stdout.buffer.flush()
+            log(f"extended attribute {_printable(args.ea)}: {len(value)} bytes, SHA-256 {hashlib.sha256(value).hexdigest()}"
+                + (f"; the file has {n} of this name, which Linux never writes: this is the first" if n > 1 else "")
+                + ("; the inode is read as it is now: a deleted entry's may hold another file" if entry["deleted"] else ""))
+            session.close()
+            return
         from .ntfsmeta import read_eas
 
         eas, problem, _ = read_eas(session.volume.fs, entry["ref"]) if '"ea"' in (entry["ntfs"] or "") else ([], None, b"")
@@ -8306,8 +8323,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("cat", cmd_cat, "write a file (or NTFS PATH:STREAM) to stdout")
     p.add_argument("path")
     p.add_argument("--ea", metavar="NAME",
-                   help="NTFS: the value of this one extended attribute (names are matched as NTFS does, ignoring "
-                        "case); `stat` lists them")
+                   help="NTFS, ext, XFS: the value of this one extended attribute (NTFS: names are matched ignoring "
+                        "case; ext and XFS: the whole name, as user.note); `stat` lists them")
     p.add_argument("--record-slack", action="store_true",
                    help="NTFS: the bytes after the end of the file's MFT record (often earlier file names)")
     p.add_argument("--slack", action="store_true",

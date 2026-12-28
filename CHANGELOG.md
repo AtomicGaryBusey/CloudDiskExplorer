@@ -7,6 +7,7 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `cat --ea NAME`, and the API's download with `variant` `ea`, give the whole value of an extended attribute on ext and XFS.
 - **Added:** `persistence` lists programs with file capabilities on ext and XFS: part of root's rights with no setuid bit, a known way to
   keep root that cdexp did not show.
 - **Added:** `stat`, Properties and the API's `entry` show the extended attributes of files on ext2, ext3, ext4 and XFS, with a program's

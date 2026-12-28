@@ -2955,6 +2955,9 @@ recorded size.
 puts its size and SHA-256 on stderr; `cat PATH::$EA` writes the whole raw list. `stat` lists each one with a preview
 and its SHA-256, and the GUI's API gives the value whole, as hex (`value_hex`), up to 4 KiB.
 
+On ext and XFS, `--ea NAME` writes the value of one extended attribute the same way, by its whole name as `stat` gives it
+(`--ea user.note`, `--ea security.capability`; case counts there). A value that could not be read is an error that says why.
+
 `cat 'DIR::$DATA'` writes a directory's unnamed `$DATA` attribute. NTFS never gives a directory one and
 Windows never shows it, so anything there was most likely written by editing the MFT directly; `stat`, `find --with dir-data`
 and `check-volume` point it out, and `cp`, `collect` and GUI exports copy it as `DIR[$DATA]`.

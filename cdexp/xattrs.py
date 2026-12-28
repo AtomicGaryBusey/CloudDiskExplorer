@@ -299,6 +299,23 @@ def meaning(name: str, value: bytes | None) -> str | None:
     return acl(name, value)
 
 
+class NoAttribute(LookupError):
+    """A file has no attribute of that name."""
+
+
+def value_of(volume, ref: int, name: str) -> tuple[bytes, int]:
+    """(the whole value of the attribute `name`, written as `stat` lists it, how many of that name there are: one, on a
+    volume that Linux wrote). NoAttribute where there is none, ValueError where it could not be read: both say why."""
+    found, problems = of_entry(volume, ref)
+    held = [a for a in found if a["name"] == name]
+    said = f"; {problems[0]}" + (f", and {len(problems) - 1} more" if len(problems) > 1 else "") if problems else ""
+    if not held:
+        raise NoAttribute((short(", ".join(a["name"] for a in found)) or "none") + said)
+    if held[0]["value"] is None:
+        raise ValueError(f"its value, {held[0]['size']} bytes, could not be read{said}")
+    return held[0]["value"], len(held)
+
+
 def details(volume, row) -> dict | None:
     """{"attributes": [{name, size, where, preview, meaning, sha256, value_hex}], "problems": [...]} of an entry as the
     CLI and the GUI's API give it, or None: another file system, no inode, or nothing to say."""

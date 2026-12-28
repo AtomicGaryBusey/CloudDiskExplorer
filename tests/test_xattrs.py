@@ -1,6 +1,7 @@
 """The extended attributes of ext and XFS files (xattrs.py) against Linux's own list of them, in every form the two keep
 them in; then each place changed in a copy: what cannot be read is said, and nothing else is lost with it."""
 
+import hashlib
 import json
 import lzma
 import struct
@@ -262,6 +263,96 @@ def test_a_source_that_does_not_answer_is_no_file_without_attributes(image):
     volume.fs.fh = Gone(volume.fs.fh)
     with pytest.raises(TimeoutError):
         xattrs.of_entry(volume, ref)
+
+
+# -- one value whole ---------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_cat_gives_one_value_whole(image, kind, capfdbinary, tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = str(image(kind))
+    for name in ("/etc/short.txt", "/etc/block.txt", "/etc/labelled.txt", "/bin/tool", "/etc"):
+        for attribute, value in LINUX[kind][name].items():
+            if "acl" in attribute.lower():
+                continue
+            cli.main(["cat", path, name, "--ea", attribute])
+            out, value = capfdbinary.readouterr(), bytes.fromhex(value)
+            assert out.out == value
+            assert f"extended attribute {attribute}: {len(value)} bytes, SHA-256 {hashlib.sha256(value).hexdigest()}\n" in out.err.decode()
+    if kind != "ext2":
+        cli.main(["cat", path, "/etc/long.txt", "--ea", "user.long"])
+        assert capfdbinary.readouterr().out == b"0123456789" * 900
+    for name, has in (("USER.COLOUR", "trusted.tag, user.colour, user.empty"), ("nope", "trusted.tag, user.colour, user.empty")):
+        with pytest.raises(SystemExit) as said:
+            cli.main(["cat", path, "/etc/short.txt", "--ea", name])
+        text = str(said.value)
+        assert text.startswith(f"/etc/short.txt has no extended attribute '{name}' (it has: ")
+        assert sorted(text.partition("it has: ")[2].rstrip(")").split(", ")) == has.split(", ")
+    with pytest.raises(SystemExit, match=r"\(it has: none\)"):
+        cli.main(["cat", path, "/etc/none.txt", "--ea", "user.x"])
+
+
+def test_a_value_that_cannot_be_read_is_an_error_and_a_second_of_its_name_is_said(image, capfdbinary, tmp_path, monkeypatch, server):  # noqa: F811
+    path = image("ext4")
+    whole = path.read_bytes()
+    at = _ext_block(path, "/etc/block.txt")
+    name = next(a["name"] for a in _read(path, "/etc/block.txt")[0])
+    size = len(LINUX["ext4"]["/etc/block.txt"][name]) // 2
+    _patch(path, at + 32 + 2, struct.pack("<H", 1020))
+    with pytest.raises(SystemExit) as said:
+        cli.main(["cat", str(path), "/etc/block.txt", "--ea", name])
+    why = f"its value, {size} bytes, could not be read; the value of {name} is not where its entry says"
+    assert str(said.value) == f"/etc/block.txt: {name}: {why}" and capfdbinary.readouterr().out == b""
+
+    server.json("POST", "/api/disks", {"name": "x", "url": str(path)}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    cli.main(["index", "x", "-v", label])
+    capfdbinary.readouterr()
+    answer = server.json("GET", vol_url("x", label, "download", path="/etc/block.txt", variant="ea", stream=name), expect=422)
+    assert why in json.dumps(answer) and "unreadable" in json.dumps(answer)
+    answer = server.json("GET", vol_url("x", label, "download", path="/etc/block.txt", variant="ea", stream="user.none"), expect=404)
+    assert "has no extended attribute" in json.dumps(answer)
+    response, raw = server.request("GET", vol_url("x", label, "download", path="/etc/long.txt", variant="ea", stream="user.long"))
+    assert response.status == 200 and raw == b"0123456789" * 900
+
+    _patch(path, 0, whole)
+    twice = tmp_path / "twice.img"
+    fixturecopy.copy(path, twice)
+    raw = whole[at:at + 1024]
+    names, entry = [], 32
+    while raw[entry:entry + 4] != bytes(4):
+        names.append((entry, raw[entry]))
+        entry += 16 + raw[entry] + 3 & ~3
+    same = [e for e in names if e[1] == 3]                                  # user.one and user.two
+    assert len(same) == 2
+    _patch(twice, at + same[1][0] + 16, raw[same[0][0] + 16:same[0][0] + 19])
+    first = raw[same[0][0] + 16:same[0][0] + 19].decode()
+    cli.main(["cat", str(twice), "/etc/block.txt", "--ea", f"user.{first}"])
+    out = capfdbinary.readouterr()
+    assert out.out.hex() == LINUX["ext4"]["/etc/block.txt"][f"user.{first}"]
+    assert "the file has 2 of this name, which Linux never writes: this is the first" in out.err.decode()
+
+
+def test_a_deleted_files_inode_is_said_to_be_as_it_is_now(image, capfdbinary, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = str(image("ext2"))
+    cli.main(["index", path])
+    session = cli.Session(SimpleNamespace(disk=path, volume="0"))
+    session.index.db.execute("UPDATE entries SET deleted = 1 WHERE path = '/bin/tool'")
+    session.index.db.commit()
+    session.close()
+    capfdbinary.readouterr()
+    said = b"the inode is read as it is now: a deleted entry's may hold another file"
+    cli.main(["cat", path, "/bin/tool", "--ea", "security.capability"])
+    assert said in capfdbinary.readouterr().err
+    cli.main(["stat", path, "/bin/tool"])
+    assert b"1  (" + said + b")" in capfdbinary.readouterr().out
+    cli.main(["cat", path, "/etc/short.txt", "--ea", "user.colour"])
+    assert said not in capfdbinary.readouterr().err
 
 
 # -- persistence: programs with file capabilities ----------------------------------------------------------------------
