@@ -877,12 +877,8 @@ def run_logfile(session, opts, log) -> Result:
     fs = session.volume.fs
     try:
         record = fs.mft.get("$LogFile")
-        if session.volume.is_contiguous:
-            ranges = [(session.volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
-                      for lcn, count in record.dataruns() if lcn is not None]
-            log(f"prefetching $LogFile ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
-            session.disk.prefetch_ranges(ranges)
-        lfs = logfile.read(record.open().read())
+        logfile.prefetch(session.volume, session.disk, record, log)
+        lfs = logfile.read(record.open())
         ops = logfile.operations(lfs, fs.cluster_size, fs._record_size)
     except Exception as exc:
         raise SystemExit(f"the $LogFile is not readable: {type(exc).__name__}: {exc}")
@@ -960,6 +956,8 @@ def run_logfile(session, opts, log) -> Result:
                             f"LSN {first} to {last}; current LSN {lfs.current_lsn})")
         result.notes.append("the log is circular: it holds the most recent changes only; the times are the ones "
                             "the logged bytes write, not when the records were written")
+        if lfs.skipped:
+            result.notes.append(lfs.partly())
         copied = sum(r.in_copy for r in lfs.records)
         if copied:
             result.notes.append(f"{copied} records are only in copies of their log pages (in_copy = yes): the "

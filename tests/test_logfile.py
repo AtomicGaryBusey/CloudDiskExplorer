@@ -324,3 +324,114 @@ def test_a_record_used_again_is_not_given_its_present_folder_before_that(tmp_pat
     paths = {r["lsn"]: r["path"] for r in map(json.loads, capsys.readouterr().out.splitlines())}
     assert paths == {1: "@900/old.txt", 2: "", 3: "/newdir/early.txt", 4: "", 5: "/newdir/new.txt",
                      6: "@910/a.txt", 7: "", 8: "/other/b.txt"}
+
+
+PAGE = 4096
+AREA = 34 * PAGE                    # where the circular area starts, after two restart pages and 32 fast pages
+
+
+class Sparse(io.RawIOBase):
+    """A log of `size` bytes that holds `pages` {offset: bytes} and zeros; `read_bytes` counts what was asked for."""
+
+    def __init__(self, pages, size):
+        self.pages, self.size, self.at, self.read_bytes, self.largest = pages, size, 0, 0, 0
+
+    def seek(self, offset, whence=0):
+        self.at = offset if whence == 0 else self.size + offset
+        return self.at
+
+    def read(self, n=-1):
+        n = max(0, min(n if n >= 0 else self.size, self.size - self.at))
+        self.read_bytes += n
+        self.largest = max(self.largest, n)
+        out = bytearray(n)
+        for off, data in self.pages.items():
+            if self.at <= off < self.at + n:
+                out[off - self.at:off - self.at + len(data)] = data[:n - (off - self.at)]
+        self.at += n
+        return bytes(out)
+
+
+SEQUENCE = 64 - 40                  # the sequence number's bits: offsets up to 2^43
+
+
+def _lsn(off, pass_):
+    return pass_ << 40 | off >> 3
+
+
+def _large(newest, places, size=1 << 40):
+    """A log of `size` bytes: one record in the page at each of `places` {page offset: pass}; the restart page names `newest`'s."""
+    import struct
+
+    restart = bytearray(PAGE)
+    restart[:4] = b"RSTR"
+    struct.pack_into("<HH", restart, 4, 0x28, 1)
+    struct.pack_into("<IIHhh", restart, 0x10, PAGE, PAGE, 0x30, 1, 1)
+    struct.pack_into("<Q", restart, 0x30, _lsn(newest + 0x40, places[newest]))
+    struct.pack_into("<I", restart, 0x30 + 0x10, SEQUENCE)
+    struct.pack_into("<H", restart, 0x30 + 0x26, 0x40)
+    pages = {0: bytes(restart)}
+    for off, pass_ in places.items():
+        page = bytearray(PAGE)
+        page[:4] = b"RCRD"
+        struct.pack_into("<HH", page, 4, 0x28, 1)
+        struct.pack_into("<QQQIHHIIH", page, 0x40, _lsn(off + 0x40, pass_), 0, 0, 64, 0, 0, 1, 0, 0)
+        pages[off] = bytes(page)
+    return Sparse(pages, size)
+
+
+def test_a_log_of_an_absurd_size_is_read_around_its_newest_records():
+    """It was read whole into memory, whatever size the volume stated."""
+    gib = 1 << 30
+    now = AREA + 100 * gib
+    places = {AREA: 9, now - gib: 9, now - (100 << 20): 9, now: 9, now + (1 << 20): 9, now + (2 << 20): 8}
+    fh = _large(now, places)
+    log = logfile.read(fh)
+    assert [r.lsn for r in log.records] == [_lsn(off + 0x40, 9) for off in (now - (100 << 20), now, now + (1 << 20))]
+    assert fh.read_bytes < logfile.MAX_LOG + (4 << 20) and fh.largest <= logfile.PIECE
+    assert log.skipped == (1 << 40) - AREA - logfile.MAX_LOG and "256 MiB" in log.partly()
+
+
+def test_a_large_log_whose_newest_records_are_past_its_start_is_read_across_its_end():
+    size = AREA + (1 << 30)
+    now, before = AREA + (1 << 20), size - (8 << 20)
+    log = logfile.read(_large(now, {now: 9, before: 8, now + (4 << 20): 8}, size))
+    assert [r.lsn for r in log.records] == [_lsn(before + 0x40, 8), _lsn(now + 0x40, 9)]    # not the oldest, after a gap
+
+
+def test_a_log_of_the_most_that_is_read_is_read_whole(monkeypatch, raw_log):
+    whole = logfile.read(raw_log)
+    monkeypatch.setattr(logfile, "PIECE", 1 << 16)
+    monkeypatch.setattr(logfile, "MAX_LOG", len(raw_log) - 2 * PAGE)
+    again = logfile.read(io.BytesIO(raw_log))
+    assert again == whole and not again.skipped and not again.partly()
+    monkeypatch.setattr(logfile, "MAX_LOG", 1 << 20)
+    part = logfile.read(raw_log)
+    lsns = [r.lsn for r in whole.records]
+    assert part.skipped and part.records[-1].lsn == lsns[-1] and {r.lsn for r in part.records} <= set(lsns)
+
+
+def test_a_log_read_in_part_is_said_by_both_commands(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "ntfs-logfile.vhd"
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(logfile, "MAX_LOG", 1 << 20)
+    cli.main(["index", str(path)])
+    capsys.readouterr()
+    cli.main(["logfile", str(path)])
+    assert "older ones were not" in capsys.readouterr().err
+    cli.main(["check-times", str(path), "--only", "logfile"])
+    out = capsys.readouterr()
+    assert "older ones were not" in out.out + out.err
+
+
+def test_a_log_of_an_absurd_size_is_not_fetched_ahead():
+    from types import SimpleNamespace
+
+    asked = []
+    disk = SimpleNamespace(prefetch_ranges=asked.append)
+    volume = SimpleNamespace(is_contiguous=True, offset=1 << 20, fs=SimpleNamespace(cluster_size=4096))
+    for clusters in (100, (logfile.MAX_LOG >> 12) + 1):
+        logfile.prefetch(volume, disk, SimpleNamespace(dataruns=lambda n=clusters: [(5, n), (None, 7)]))
+    assert asked == [[((1 << 20) + 5 * 4096, 100 * 4096)]]

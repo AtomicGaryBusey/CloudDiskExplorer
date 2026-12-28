@@ -6585,7 +6585,9 @@ writes to `$STANDARD_INFORMATION` (the times and file attributes they set). The 
 the most recent changes only. Its records carry no time of their own: the times listed are the ones the
 logged bytes write. A record that runs onto the next pages is joined from them; where an older record runs
 onto pages that a newer one now continues on, the newer one has them, and `logfile` says how many older
-records it could not list whole (with their LSNs).
+records it could not list whole (with their LSNs). Of a log larger than 256 MiB (Windows makes it 64 MiB at most, unless
+someone sets a larger one), the part up to its newest records is read, and `logfile` and `check-times` say that older ones
+were not.
 
 | Column | Meaning |
 |---|---|

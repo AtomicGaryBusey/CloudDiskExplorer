@@ -20,6 +20,9 @@ come from earlier passes. A record that does not fit on its page continues on th
 of that page from the same pass (the one whose first record is the next after it). Where two records claim
 the same page, the newer one has it, and the other is reported in `Log.unjoined`.
 
+The size is the volume's own statement, so the file is read in pieces, of which only the log pages are kept, and of a file
+larger than MAX_LOG only the part around its newest records is read (`Log.skipped`, `Log.partly`).
+
 Layouts and operation names: ntfs-3g's logfile.h and ntfsrecover.h (GPLv2+, Anton Altaparmakov and
 Jean-Pierre André), used as a reference only; the 2.0 layout is not in them, and comes from the volumes
 below (it matches the fast-page description in logfileparser.com's $LogFile guide). Checked against two
@@ -30,6 +33,7 @@ Every length and offset comes from the evidence: each is bounds-checked, and mal
 
 from __future__ import annotations
 
+import io
 import struct
 from dataclasses import dataclass, field
 
@@ -54,6 +58,9 @@ INDEX_ENTRY_OPS = {12, 13, 14, 15}  # Add/DeleteIndexEntryRoot, Add/DeleteIndexE
 ACTS_ON_MFT, ACTS_ON_INDX = 2, 8    # NTFS_LOG_RECORD_HEADER attribute flags
 
 CLIENT_RECORD, RESTART_RECORD = 1, 2
+MAX_LOG = 256 << 20                 # read of one log's circular area: Windows makes it 64 MiB at most unless told otherwise
+PIECE = 4 << 20
+HEAD = 1 << 20                      # looked at for the restart pages, and for what is there instead of them
 FAST_PAGES = 32                     # LFS 2.0: the copies of log pages between the restart pages and the log
 _LFS_CLIENT = struct.Struct("<QQQIHHIIH")      # LFS_RECORD_HEADER (0x30 bytes, flags at 0x28)
 NTFS_LOG_HEADER = struct.Struct("<HHHHHHHHHHHHQ")  # NTFS_LOG_RECORD_HEADER (0x20 bytes, then the LCN list)
@@ -94,31 +101,58 @@ class Log:
     # Records that run onto pages a newer record continues on, or onto missing pages: their header is in the
     # log, their body is not (whole). By LSN.
     unjoined: list[int] = field(default_factory=list)
+    skipped: int = 0           # bytes of the file that were not read, as it is larger than MAX_LOG
+
+    def partly(self) -> str:
+        """What is said of a log that was not read whole, else ""."""
+        return (f"the $LogFile is larger than cdexp reads of one ({MAX_LOG >> 20} MiB): the part up to its newest records was "
+                f"read, and {self.skipped} bytes with older ones were not") if self.skipped else ""
 
 
-def missing_restart(data: bytes) -> str:
-    """Why neither restart page is there, in plain words, from what the file holds instead."""
-    if not data:
+def missing_restart(head: bytes, tail: bytes) -> str:
+    """Why neither restart page is there, in plain words, from what the file holds instead (its first and last HEAD bytes)."""
+    if not head:
         return "no LFS restart page: the $LogFile is empty"
-    head = data[:1 << 20]
-    if not any(head) and not any(data[-(1 << 20):]):
+    if not any(head) and not any(tail):
         return ("no LFS restart page: the $LogFile is all zeros where it was read (its start and end): wiped, or "
                 "never initialised; Windows writes restart pages when it formats or mounts the volume")
     if head.count(0xFF) == len(head):
         return ("no LFS restart page: the $LogFile is all 0xFF where it was read, the empty log a format or a reset "
                 "writes, without its restart pages")
-    if data[:4] == b"BAAD" or data[4096:4100] == b"BAAD":
+    if head[:4] == b"BAAD" or head[4096:4100] == b"BAAD":
         return "no LFS restart page: the restart page is marked BAAD (a write that did not complete)"
     if b"RCRD" in head:
         return ("no LFS restart page: damaged; log record pages (RCRD) are there, but neither restart page (at 0 "
                 "and 4 KiB) is")
     return (f"no LFS restart page: neither restart page (at 0 and 4 KiB) holds one (the file starts "
-            f"{bytes(data[:8]).hex()}): not a $LogFile's contents, or written over")
+            f"{bytes(head[:8]).hex()}): not a $LogFile's contents, or written over")
 
 
-def read(data: bytes) -> Log:
-    """Every log record in the contents of a $LogFile, by LSN. NTFS keeps two restart pages, at 0 and 4 KiB: the
+def _places(area: int, size: int, newest: int) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """What is read of a circular area [area, size) larger than MAX_LOG, as (start, end): what leads up to byte `newest`, and
+    a part after it, as the restart page can be older than the newest records."""
+    def around(start: int, end: int) -> list[tuple[int, int]]:
+        if start < area:
+            return [(size - (area - start), size), (area, end)]
+        return [(start, end)] if end <= size else [(start, size), (area, area + end - size)]
+
+    if not area < newest <= size:
+        newest = size
+    ahead = MAX_LOG // 8
+    return around(newest - (MAX_LOG - ahead), newest), around(newest, newest + ahead)
+
+
+def read(source) -> Log:
+    """Every log record of a $LogFile (its bytes, or an open file), by LSN. NTFS keeps two restart pages, at 0 and 4 KiB: the
     second is read when the first is gone."""
+    fh = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
+    size = fh.seek(0, io.SEEK_END)
+
+    def part(start: int, length: int) -> bytes:
+        fh.seek(start)
+        return fh.read(length)
+
+    data = part(0, min(size, HEAD))
     at = 0
     restart = fixup(data[:4096]) if data[:4] == b"RSTR" else None
     for second in (4096, 8192, 16384, 65536):   # the second copy is one system page in: its size not known yet
@@ -128,7 +162,7 @@ def read(data: bytes) -> Log:
             restart = fixup(data[second:second + 4096])
             at = second if restart is not None else 0
     if restart is None:
-        raise ValueError(missing_restart(data))
+        raise ValueError(missing_restart(data, part(max(0, size - HEAD), min(size, HEAD))))
     system_page, log_page, ra_offset, minor, major = struct.unpack_from("<IIHhh", restart, 0x10)
     if log_page not in (4096, 8192, 16384, 65536) or system_page not in (4096, 8192, 16384, 65536):
         raise ValueError("unexpected LFS page sizes")
@@ -156,21 +190,44 @@ def read(data: bytes) -> Log:
         return lsn, previous, undo_next, length, kind, tid, flags
 
     pages = {}
-    for off in range(2 * system_page, len(data) - log_page + 1, log_page):
-        if data[off : off + 4] == b"RCRD":
-            page = fixup(data[off : off + log_page])
-            if page is not None:
-                pages[off] = page
+
+    def take(start: int, end: int) -> None:
+        """Keep the log pages of [start, end), which begins at one."""
+        end = min(end, size)
+        while start + log_page <= end:
+            piece = part(start, min(PIECE, (end - start) // log_page * log_page))
+            for within in range(0, len(piece) - log_page + 1, log_page):
+                if piece[within : within + 4] == b"RCRD" and start + within not in pages:
+                    page = fixup(piece[within : within + log_page])
+                    if page is not None:
+                        pages[start + within] = page
+            start += PIECE
+
+    copies_start = 2 * system_page
+    area = copies_start + FAST_PAGES * log_page
+    skipped, ahead = 0, set()       # the pages after the newest record the restart page knows, where not all are read
+    if size - copies_start <= MAX_LOG:
+        take(copies_start, size)
+    else:
+        take(copies_start, area)
+        last = area + (size - area) // log_page * log_page
+        newest = offset_of(current_lsn) // log_page * log_page + log_page
+        before, after = _places(area, last, newest)
+        for start, end in before:
+            take(start, end)
+        known = set(pages)
+        for start, end in after:
+            take(start, end)
+        ahead = set(pages) - known
+        skipped = max(0, last - area - MAX_LOG)
 
     def own_records(off: int) -> bool:
         return any((h := header_at(pages[off], pos)) and offset_of(h[0]) == off + pos
                    for pos in range(data_offset, log_page - _LFS_CLIENT.size + 1, 8))
 
-    copies_start = 2 * system_page
-    area = copies_start + FAST_PAGES * log_page
     if major < 2:
         tail_end = copies_start + 2 * log_page
-        if any(own_records(off) for off in pages if tail_end <= off < area) or area >= len(data):
+        if any(own_records(off) for off in pages if tail_end <= off < area) or area >= size:
             area = tail_end
     # Every version of each page of the circular area: the page itself, then the copies of it.
     versions: dict[int, list[tuple[bytes, bool]]] = {}
@@ -182,7 +239,7 @@ def read(data: bytes) -> Log:
             for pos in range(data_offset, log_page - _LFS_CLIENT.size + 1, 8):
                 h = header_at(page, pos)
                 target = offset_of(h[0]) - pos if h else -1
-                if h and target % log_page == 0 and area <= target <= len(data) - log_page:
+                if h and target % log_page == 0 and area <= target <= size - log_page:
                     versions.setdefault(target, []).append((page, True))
                     break
 
@@ -209,6 +266,14 @@ def read(data: bytes) -> Log:
                     spanning.append((header, off, length))
                 pos += (0x30 + length + 7) & ~7
 
+    if skipped:
+        # After the newest record lie the oldest ones, and what joins the two was not read: a gap in the LSNs that whoever
+        # takes a log for continuous (history.stitch_logs) would not know of
+        read_up_to = [lsn for (off, _), lsn in first_lsn.items() if off not in ahead]
+        oldest = min(read_up_to, default=0)
+        records = {lsn: record for lsn, record in records.items() if lsn >= oldest}
+        spanning = [one for one in spanning if one[0].lsn >= oldest]
+
     def continuation(at: int, lsn: int) -> int | None:
         """The version of the page at `at` that continues the record `lsn`: the one from the same pass, whose
         first record comes next after it, or else one with no record of its own (all continuation)."""
@@ -225,7 +290,7 @@ def read(data: bytes) -> Log:
 
     # In a real log each version of a page continues one record; where two claim one (an earlier pass's record
     # whose pages the current pass has since written over), the newer record has it.
-    record_pages = (len(data) - area) // log_page
+    record_pages = (size - area) // log_page
     per_page = log_page - data_offset
     continued: set[tuple[int, int]] = set()
     unjoined = []
@@ -238,7 +303,7 @@ def read(data: bytes) -> Log:
         if needed < record_pages:
             for _ in range(needed):
                 current += log_page
-                if current + log_page > len(data):
+                if current + log_page > size:
                     current = area
                 index = continuation(current, header.lsn)
                 if index is None:
@@ -253,13 +318,34 @@ def read(data: bytes) -> Log:
         else:
             unjoined.append(header.lsn)
     unjoined = sorted(set(unjoined) - set(records))
-    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined)
+    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined, skipped)
 
 
-def read_logfile(data: bytes) -> dict[int, bytes]:
-    """The client records of a $LogFile by LSN: {lsn: NTFS log record (header and data)}."""
-    return {r.lsn: r.body for r in read(data).records
-            if r.kind == CLIENT_RECORD and len(r.body) >= NTFS_LOG_HEADER.size}
+def prefetch(volume, disk, record, log=lambda message: None) -> None:
+    """Fetch the clusters of the $LogFile whose MFT record is `record` at once, where that is no more than is read of it."""
+    if not volume.is_contiguous:
+        return
+    size = volume.fs.cluster_size
+    ranges = [(volume.offset + lcn * size, count * size) for lcn, count in record.dataruns() if lcn is not None]
+    total = sum(length for _, length in ranges)
+    if total <= MAX_LOG:
+        log(f"prefetching $LogFile ({total / 2**20:.0f} MiB)")
+        disk.prefetch_ranges(ranges)
+
+
+class Records(dict):
+    """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole."""
+
+    partly = ""
+
+
+def read_logfile(source) -> Records:
+    """The client records of a $LogFile by LSN."""
+    log = read(source)
+    out = Records((r.lsn, r.body) for r in log.records
+            if r.kind == CLIENT_RECORD and len(r.body) >= NTFS_LOG_HEADER.size)
+    out.partly = log.partly()
+    return out
 
 
 # -- decoding -------------------------------------------------------------------------------------------

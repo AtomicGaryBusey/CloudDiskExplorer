@@ -62,7 +62,7 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
     monkeypatch.setattr(history.timecheck, "read_logfile", fake_read)
     copies = []
     for name in logs:
-        logfile = SimpleNamespace(dataruns=lambda: [], open=lambda name=name: SimpleNamespace(read=lambda: name))
+        logfile = SimpleNamespace(dataruns=lambda: [], open=lambda name=name: name)
         fs = SimpleNamespace(mft=SimpleNamespace(get=lambda _, logfile=logfile: logfile), cluster_size=4096)
         volume = SimpleNamespace(fs=fs, is_contiguous=False, offset=0)
         copies.append(history.Copy(name, volume, None, None, 1, live=name == "live"))
@@ -71,6 +71,10 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
     logs["mid"] = {41: b"x", 42: b"y"}  # now inside the live log's range, and "old" reaches no copy
     merged, start, _ = history.stitch_logs(copies, lambda *_: None)
     assert start == 35  # continuous only from the live log's own oldest record
+    assert not merged.partly
+    logs["old"] = history.Records(logs["old"])
+    logs["old"].partly = "read in part"
+    assert history.stitch_logs(copies, lambda *_: None)[0].partly == "old: read in part"
 
 
 # -- end to end on a Windows-made volume with two shadow copies ---------------------------------------

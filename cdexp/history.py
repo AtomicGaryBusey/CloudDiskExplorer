@@ -22,6 +22,7 @@ import struct
 from dataclasses import dataclass, field
 
 from . import timecheck
+from .logfile import Records
 from .mftfast import Corrupt, parse_mft
 from .mftmirror import boot_sector
 
@@ -172,17 +173,17 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
         try:
             fs = copy.volume.fs
             logfile = fs.mft.get("$LogFile")
-            if copy.volume.is_contiguous:
-                copy.disk.prefetch_ranges([(copy.volume.offset + lcn * fs.cluster_size, count * fs.cluster_size)
-                                           for lcn, count in logfile.dataruns() if lcn is not None])
-            records = timecheck.read_logfile(logfile.open().read())
+            timecheck.prefetch(copy.volume, copy.disk, logfile)
+            records = timecheck.read_logfile(logfile.open())
         except Exception as exc:
             log(f"{copy.label}: $LogFile not readable ({type(exc).__name__})")
             continue
         if records:
             logs.append((copy, records, min(records), max(records)))
-    merged: dict[int, bytes] = {}
-    for _, records, _, _ in logs:
+    merged = Records()
+    for copy, records, _, _ in logs:
+        if getattr(records, "partly", ""):
+            merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: {records.partly}"]))
         for lsn, body in records.items():
             merged.setdefault(lsn, body)
     lines = [f"{copy.label}: LSN {low}-{high} ({len(records)} records)" for copy, records, low, high in logs]

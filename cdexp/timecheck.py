@@ -31,7 +31,7 @@ import struct
 from dataclasses import dataclass, field
 
 from . import journal
-from .logfile import NTFS_LOG_HEADER, read_logfile
+from .logfile import NTFS_LOG_HEADER, prefetch, read_logfile
 from .mftfast import filetime_ns
 
 SECOND_NS = 1_000_000_000
@@ -360,15 +360,10 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
     fs = volume.fs
     report = Report()
     logfile = fs.mft.get("$LogFile")
-    if volume.is_contiguous:
-        runs = logfile.dataruns()
-        ranges = [(volume.offset + lcn * fs.cluster_size, count * fs.cluster_size) for lcn, count in runs
-                  if lcn is not None]
-        log(f"prefetching $LogFile ({sum(length for _, length in ranges) / 2**20:.0f} MiB)")
-        disk.prefetch_ranges(ranges)
+    prefetch(volume, disk, logfile, log)
     if records is None:
         try:
-            records = read_logfile(logfile.open().read())
+            records = read_logfile(logfile.open())
         except Exception as exc:
             report.coverage = {"log": f"not readable ({type(exc).__name__}: {exc})"}
             return report
@@ -385,6 +380,8 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
         events.setdefault(segment, []).append((lsn, redo, rec_off, rec_off + attr_off,
                                                body[redo_off : redo_off + redo_len]))
     verifiable = 0
+    partly = getattr(records, "partly", "")
+    newest = max(records, default=0)
     for segment, ops in sorted(events.items()):
         if segment < METAFILES or (wanted is not None and segment not in wanted):
             continue
@@ -394,8 +391,8 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
             continue
         record_lsn, sequence = struct.unpack_from("<QH", raw, 8)
         current = _resident_si(raw)
-        if current is None:
-            continue
+        if current is None or partly and record_lsn > newest:
+            continue                    # changed after all that was read of the log: a later creation time can be in the rest
         si_offset, value = current
         ops = sorted(op for op in ops if op[0] <= record_lsn)
         # The logged creation of this record's current instance (InitializeFileRecordSegment), with its
@@ -438,4 +435,6 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
                 f"$SI created {_fmt(actual)}, but NTFS last logged it as {_fmt(expected)} (LSN {source}) and "
                 f"logged no later change to it: the MFT record was written outside NTFS"))
     report.coverage = {"log records": len(records), "files whose creation the log still holds": verifiable}
+    if partly:
+        report.coverage["log"] = partly
     return report

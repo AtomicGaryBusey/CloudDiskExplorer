@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Changed:** `logfile` and `check-times` read `$LogFile` in pieces, so a volume that states an absurd size for it no longer takes that much memory.
+  Of a log larger than 256 MiB, they read the part up to its newest records and say that older ones were not read.
 - **Fixed:** `check-volume` on FAT and exFAT ended a folder at a sector of zeros that has entries after it, where `ls` goes on: the files after it were
   said to be lost clusters. It goes on too, and says it (`folder`). When clusters are lost, it also names the folders that can have named them: those whose
   entries end where a whole sector of zeros begins.

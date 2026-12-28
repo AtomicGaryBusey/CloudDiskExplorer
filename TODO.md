@@ -437,8 +437,8 @@ text) had these already. Left:
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [ ] mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
   overwritten too is not listed, and nothing says that such text is there.
-- [ ] logfile: read `$LogFile` in pieces. It is read whole, so a crafted size takes that much memory; a plain limit would refuse
-  large logs that are real.
+- [x] (done 2026-12-27) logfile, check-times and its history: `$LogFile` is read in pieces, and of one larger than 256 MiB the part
+  up to its newest records, which is said. A crafted size took that much memory.
 - [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither
   for damage nor for a lost source).
 - [ ] evtx: compare with wevtutil on logs of Windows 7, 10 and Server, and on a live log not closed cleanly.

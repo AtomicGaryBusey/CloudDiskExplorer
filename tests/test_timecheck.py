@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import cli, timecheck
+from cdexp.disk import volumes
 import fixturecopy
 
 FIX = Path(__file__).parent / "fixtures"
@@ -222,3 +223,27 @@ def test_times_past_64_bits_are_compared_as_recorded(tmp_path):
     assert report.coverage == {"files checked": 1, "all eight times at whole seconds": 1}
     assert "9999-12-31T23:59:59" in report.findings[0].detail
     index.db.close()
+
+
+def test_a_record_changed_after_what_was_read_of_a_large_log_is_not_judged(env, clean, tmp_path, monkeypatch, capsys):
+    """"NTFS logged no later change to it" is not known where the log was read in part and the record's own LSN is later."""
+    forged = tmp_path / "forged.vhd"
+    fixturecopy.copy(clean, forged)
+    segment = setmace(forged, ["normal.txt"], FORGED)["normal.txt"]
+    disk = cli.open_any(str(forged))
+    try:
+        raw = bytes(next(v for v in volumes(disk) if v.fs_type == "ntfs").fs.mft.get(segment).data)
+    finally:
+        disk.close()
+    changed, real = struct.unpack_from("<Q", raw, 8)[0], timecheck.read_logfile
+    for partly, last, found in (("", changed - 1, 1), ("in part", changed - 1, 0), ("in part", changed, 1)):
+        def read(source, partly=partly, last=last):
+            records = real(source)
+            for lsn in [lsn for lsn in records if lsn > last]:
+                del records[lsn]
+            records.partly = partly
+            return records
+        monkeypatch.setattr(timecheck, "read_logfile", read)
+        report = run(forged, capsys, "--only", "logfile")
+        assert sum(f["path"] == "/normal.txt" for f in report["findings"]) == found
+        assert report["coverage"]["logfile"].get("log", "") == partly
