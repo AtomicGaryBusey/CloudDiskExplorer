@@ -602,7 +602,8 @@ def run_yara(session, opts, log) -> Result:
         raise SystemExit(f"yara: {exc}")
     max_size = getattr(opts, "max_size", None) or YARA_MAX_SIZE
     max_bytes = getattr(opts, "max_bytes", None)
-    selected = _selected_files(session.index, opts)
+    by_path = _selected_files(session.index, opts)
+    selected = files.reading_order(session.volume, by_path)
     log(f"scanning {len(selected)} file(s), {sum(r['size'] or 0 for r in selected) >> 20} MiB, with {sources} rule "
         "source(s)")
     scanner = yarascan.Scanner(rules, getattr(opts, "timeout", None) or yarascan.TIMEOUT)
@@ -668,6 +669,8 @@ def run_yara(session, opts, log) -> Result:
             result.notes.append(f"{counts['too_big']} file(s) larger than {max_size} bytes not scanned (--max-size)")
         if counts["over_max_bytes"]:
             result.notes.append(f"{counts['over_max_bytes']} file(s) not scanned: past --max-bytes")
+        if selected != by_path:
+            result.notes.append(files.SOLID_ORDER)
         result.notes.extend(f"rules: {cli._printable(w[:300])}" for w in warnings[:20])
         _said_unread(result, problems, unexpected)
         if not counts["matches"]:
@@ -726,7 +729,8 @@ def run_grep(session, opts, log) -> Result:
     max_bytes = getattr(opts, "max_bytes", None)
     max_file_hits = getattr(opts, "max_file_hits", None) or grep.MAX_FILE_HITS
     max_hits = getattr(opts, "max_hits", None) or grep.MAX_HITS
-    selected = _selected_files(index, opts)
+    by_path = _selected_files(index, opts)
+    selected = files.reading_order(session.volume, by_path)
     log(f"searching {len(selected)} file(s), {sum(r['size'] or 0 for r in selected) >> 20} MiB")
 
     total = len(selected)
@@ -793,6 +797,8 @@ def run_grep(session, opts, log) -> Result:
             result.notes.append(f"{counts['too_big']} file(s) larger than {max_size} bytes not searched (--max-size)")
         if counts["over_max_bytes"]:
             result.notes.append(f"{counts['over_max_bytes']} file(s) not searched: past --max-bytes")
+        if selected != by_path:
+            result.notes.append(files.SOLID_ORDER)
         _said_unread(result, unreadable, unexpected)
         if not hits:
             _no_match(session, opts, result, counts["searched"] - counts["unreadable"], counts["unreadable"], unreadable)

@@ -799,12 +799,9 @@ class WimFS(ArchiveFS):
             return []
         return [(blob.offset, blob.packed)]
 
-    def reading_order(self, members: list[Member]) -> list[Member]:
-        """The files of solid blocks one after the other as they lie, so that no chunk is decompressed twice."""
-        def place(member):
-            blob = member.info.get("_blob")
-            return (-1, 0) if blob is None or blob.run is None else (blob.run, blob.offset)
-        return sorted(members, key=place) if self._runs else members
+    def packed_at(self, member: Member) -> tuple | None:
+        blob = member.info.get("_blob")
+        return None if blob is None or blob.run is None else (blob.run, blob.offset)
 
     def verify(self, member: Member):
         """(good, text) for the SHA-1 that the WIM records of the member's data; None if none."""

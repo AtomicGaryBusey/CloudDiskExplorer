@@ -350,9 +350,19 @@ class ArchiveFS:
         where only that tells (files.fetch_ranges)."""
         return []
 
-    def reading_order(self, members: list[Member]) -> list[Member]:
-        """`members` in the order in which reading them all costs least."""
-        return members
+    def packed_at(self, member: Member) -> tuple | None:
+        """Where it lies in data that is decompressed from a start before it, with other files: (which, at what byte). None
+        for a member that is read by itself."""
+        return None
+
+    def reading_order(self, items: list, member=lambda item: item) -> list:
+        """`items` in the order in which reading them all costs least: the files of a solid block one after the other as they
+        lie in it, or each one before the last read has it decompressed again from its start; else as they are. `member`
+        gives an item's Member."""
+        places = [self.packed_at(member(item)) for item in items]
+        if not any(places):
+            return items
+        return [items[n] for n in sorted(range(len(items)), key=lambda n: places[n] or (-1, 0))]
 
     def details(self, member: Member) -> list[tuple[str, str]]:
         """Archive facts about one member, for `stat` and the GUI."""

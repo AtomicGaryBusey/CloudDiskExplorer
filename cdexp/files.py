@@ -1227,6 +1227,26 @@ def placed(volume: Volume, entry, stream: str = "", size: int | None = None,
     return list(_placed_ranges(volume.offset, runs, unit, 0, end)), logical, size
 
 
+def reading_order(volume, items: list, entry=lambda item: item) -> list:
+    """`items` in the order in which reading the contents of them all costs least: as they are, but for an archive whose files
+    are packed together (ArchiveFS.reading_order). `entry` gives an item's index row."""
+    from .archive import ArchiveError, ArchiveFS, Member
+
+    if volume.fs_type != "archive" or len(items) < 2 or type(volume.fs).packed_at is ArchiveFS.packed_at:
+        return items
+
+    def member(item):
+        try:
+            return volume.fs.entry(entry(item)["ref"])
+        except ArchiveError:                # said when it is read
+            return Member("", "file", 0, None)
+    return volume.fs.reading_order(items, member)
+
+
+SOLID_ORDER = ("the files were read, and are given, in the order they lie in the archive's solid blocks, not by path: by path, a block "
+               "would be decompressed again and again")
+
+
 def prefetch_entries(volume: Volume, disk, entries, batch: int = 256 << 20, progress=None) -> None:
     """Prefetch the contents of many files in parallel batches before copying them one by one.
 

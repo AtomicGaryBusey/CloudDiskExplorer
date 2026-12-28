@@ -571,6 +571,9 @@ class SevenZipFS(ArchiveFS):
             return Decompressed(source, start, packed, inner, size=size)
         return Decompressed(source, start, packed, lambda: Filtered(inner(), filters, size), size=size)
 
+    def packed_at(self, member: Member) -> tuple | None:
+        return (member.info["_folder"], member.info["_offset"]) if "solid" in member.info else None
+
     def _open(self, member: Member, external: bool = True):
         """`external`: False refuses coders only bsdtar or 7-Zip read (listing does not run them)."""
         from ..optical import RunStream

@@ -6053,6 +6053,7 @@ def cmd_cp(args):
         # explicitly (a path or @N) is always copied. (Looked up again here, each named path's notes were logged
         # twice: the engineering review's D-709.)
         targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
+    targets = files.reading_order(session.volume, targets, lambda target: target[0])
     status = _export(session, targets, Path(args.output), note="cp")
     session.close()
     _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")   # a manifest that lists failures is sealed too

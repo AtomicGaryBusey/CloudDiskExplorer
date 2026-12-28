@@ -1265,13 +1265,15 @@ def run_hashset(session, opts, log) -> Result:
     entries = [row for (_, gone), row in found.items() if deleted or not gone]
     total = sum(row["size"] or 0 for row in entries if max_size is None or (row["size"] or 0) <= max_size)
     log(f"hashing {len(entries)} file(s), {total} bytes, against {len(sets)} hash set(s)")
-    hashed: list[dict] = []
+    hashed: list = [None] * len(entries)
     unproven: set[int] = set()           # rows (by place in `hashed`) whose hash is of zeros read for a deleted file
     cut: list[str] = []             # files not hashed because their archive is cut short inside them
     failed: list[str] = []          # files not hashed because they could not be read
     never_read: list[str] = []      # and because they are partly on sectors the acquisition could not read
     done = 0
-    for n, row in enumerate(entries, 1):
+    # read in the order that costs least, given by path
+    order = files.reading_order(session.volume, list(enumerate(entries)), lambda numbered: numbered[1])
+    for n, (place, row) in enumerate(order, 1):
         item = {"path": row["path"], "deleted": bool(row["deleted"]), "size": row["size"], "md5": None,
                 "sha1": None, "sha256": None, "sha384": None, "note": None, "clusters": None,
                 "clusters_in_use": None}
@@ -1296,7 +1298,7 @@ def run_hashset(session, opts, log) -> Result:
                         item["clusters"], item["clusters_in_use"] = recovery
                     item["note"] = _hashset_deleted_note(recovery, zeros)
                     if onlyzeros.all_zeros(zeros, recovery):
-                        unproven.add(n - 1)
+                        unproven.add(place)
                 else:
                     item["note"] = files.damage_passed_said(session.volume, row) or None
             except files.CutShort as exc:       # its archive ends inside it: a hash of what is there is not the file's
@@ -1308,7 +1310,7 @@ def run_hashset(session, opts, log) -> Result:
             except Exception as exc:
                 item["note"] = _cli._printable(unread_because(exc))
                 failed.append(row["path"])
-        hashed.append(item)
+        hashed[place] = item
         if n % HASHSET_LOG_EVERY == 0:
             log(f"hashed {n} of {len(entries)} file(s), {done} of {total} bytes")
     wanted = {a: {h[a] for h in hashed if h[a]} for a in ("md5", "sha1", "sha256", "sha384")}

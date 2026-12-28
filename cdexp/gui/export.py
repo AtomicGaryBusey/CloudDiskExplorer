@@ -145,6 +145,9 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
 
     wanted = [entry for entry in targets
               if not entry["deleted"] or deleted or (isinstance(entry, dict) and entry.get("_explicit"))]
+    with state.fs_lock:
+        wanted = files.reading_order(state.open_volume(), wanted)
+
     def size_of(entry) -> int:
         stream = entry.get("_stream") if isinstance(entry, dict) else None
         if stream == files.EA_TARGET:
