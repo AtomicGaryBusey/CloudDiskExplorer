@@ -373,6 +373,37 @@ def test_capabilities_that_give_nothing_by_themselves(image, looked, monkeypatch
     assert row["note"] == "a security.capability value that is not in a form Linux takes (stat shows it)"
 
 
+def test_many_files_have_one_budget_and_only_the_one_attribute_is_read(image, looked, monkeypatch):
+    """The commit security review's case: 32 MiB for each of 200,000 files."""
+    path = image("ext4")
+    volume = _volume(path)
+    many = xattrs.Pass(volume, "security.capability")
+    ref = volume.fs.get("/etc/long.txt").inum
+    assert xattrs.of_entry(volume, ref, many) == ([], []) and many.left == xattrs.PASS_READ - 256   # its value: not read
+    for kind in KINDS:
+        volume = _volume(image(kind))
+        many = xattrs.Pass(volume, "security.capability")
+        found = {p: xattrs.of_entry(volume, volume.fs.get(p).inum, many)[0] for p in LINUX[kind]}
+        assert [p for p, held in found.items() if held] == ["/bin/tool"]
+    volume = _volume(image("xfs5"))
+    many = xattrs.Pass(volume, "user.n007")
+    (found,), problems = xattrs.of_entry(volume, volume.fs.get("/etc/long.txt").inum, many)
+    assert found["value"] == b"007-" * 12 and problems == [] and 0 < xattrs.PASS_READ - many.left < 20 * 4096
+    monkeypatch.setattr(xattrs, "FILE_READ", 3 * 4096)
+    assert xattrs.of_entry(volume, volume.fs.get("/etc/long.txt").inum, many)[1] == [
+        "its attributes are in more than 12 KiB: the rest not read"]
+
+    path = image("ext2")
+    monkeypatch.setattr(xattrs, "PASS_READ", 1500)                          # two files' blocks
+
+    def all_executable(db):
+        db.execute("UPDATE entries SET attributes = 33261 WHERE kind = 'file'")
+    _, notes = looked(path, all_executable)
+    files = sum(1 for p in LINUX["ext2"] if p.count("/") == 2)
+    assert notes[0].startswith("file capabilities: 0 MiB read") and f"{files - 2} of {files} executable files" in notes[0]
+    assert notes[-1].startswith("file capabilities: looked for in 2 executable file(s)")
+
+
 def test_persistence_says_where_capabilities_are_not_looked_for(tmp_path):
     from types import SimpleNamespace
 

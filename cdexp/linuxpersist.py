@@ -1044,11 +1044,7 @@ def _capabilities(reader: Reader) -> None:
         reader.notes.remark(f"programs with file capabilities not looked for: cdexp reads those of ext and XFS, not of "
                             f"{fs_type or 'this file system'}")
         return
-    layout = None
-    if fs_type == "ext":
-        from .extdeleted import Layout
-
-        layout = Layout(reader.volume.fs)
+    many = xattrs.Pass(reader.volume, "security.capability")
     system = " OR ".join(["parent_path = ?"] * len(SYSTEM_PROGRAM_DIRS)
                          + ["substr(path, 1, ?) = ?"] * len(SYSTEM_LIBRARY_DIRS))
     args = [*SYSTEM_PROGRAM_DIRS, *(x for d in SYSTEM_LIBRARY_DIRS for x in (len(d), d))]
@@ -1062,9 +1058,14 @@ def _capabilities(reader: Reader) -> None:
                             f"{MAX_CAPABLE_READ}, those outside the system program folders first")
         found = found[:MAX_CAPABLE_READ]
     unread, first, listed, more = 0, None, 0, 0
-    for ref, _ in found:
-        held, problems = xattrs.of_entry(reader.volume, ref, layout)
-        value = [a for a in held if a["name"] == "security.capability"]
+    for looked, (ref, _) in enumerate(found):
+        if many.left <= 0:
+            reader.notes.append(f"file capabilities: {xattrs.PASS_READ >> 20} MiB read, the most for all files "
+                                f"together: {len(found) - looked} of {len(found)} executable files were not looked at (those "
+                                "outside the system program folders were taken first)")
+            found = found[:looked]
+            break
+        value, problems = xattrs.of_entry(reader.volume, ref, many)
         if not value and not problems:
             continue
         rows = list(reader.index.db.execute(f"SELECT * FROM entries WHERE {where} AND ref = ? ORDER BY path", (ref,)))

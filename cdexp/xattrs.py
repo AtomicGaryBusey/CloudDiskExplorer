@@ -23,6 +23,8 @@ from .unread import failed_because, unanswered
 MAX_VALUE = 64 << 10            # Linux's own limit for a value (XATTR_SIZE_MAX)
 MAX_LISTED = 1 << 12            # attributes of one file: Linux's list of names ends at 64 KiB
 MAX_READ = 32 << 20             # bytes read for one file's attributes
+PASS_READ = 256 << 20           # for all the files of a Pass, and for one of them
+FILE_READ = 512 << 10
 VALUE_SHOWN = 4096              # a value this long is given whole (hex); a longer one by its hash
 XATTR_MAGIC, EA_INODE = 0xEA020000, 0x200000
 PREFIXES = {1: "user.", 2: "system.posix_acl_access", 3: "system.posix_acl_default", 4: "trusted.", 6: "security.",
@@ -37,15 +39,18 @@ NODES = {0xFEBE: (16, 12), 0x3EBE: (64, 56)}        # XFS: a node block's magic 
 
 
 class _Reader:
-    """The volume's bytes, no more than MAX_READ of them."""
+    """The volume's bytes, no more than MAX_READ of them, or FILE_READ and what a Pass has left."""
 
-    def __init__(self, fh):
-        self.fh, self.left = fh, MAX_READ
+    def __init__(self, fh, many=None):
+        self.fh, self.many = fh, many
+        self.most = self.left = MAX_READ if many is None else FILE_READ
 
     def at(self, where: int, size: int) -> bytes:
         if size > self.left:
-            raise ValueError(f"its attributes are in more than {MAX_READ >> 20} MiB: the rest not read")
+            raise ValueError(f"its attributes are in more than {self.most >> 10} KiB: the rest not read")
         self.left -= size
+        if self.many is not None:
+            self.many.left -= size          # (below 0 by one file's share at most: whoever asks looks before each file)
         self.fh.seek(seeking.position(0, None, where))
         raw = self.fh.read(size)
         if len(raw) < size:
@@ -53,17 +58,27 @@ class _Reader:
         return raw
 
 
-def of_entry(volume, ref: int, layout=None) -> tuple[list[dict], list[str]]:
+class Pass:
+    """Asks many files for one attribute: PASS_READ bytes for them all, and none of any other attribute's value."""
+
+    def __init__(self, volume, only: str):
+        from .extdeleted import Layout
+
+        self.only, self.left = only, PASS_READ
+        self.layout = Layout(volume.fs) if volume.fs_type == "ext" else None
+
+
+def of_entry(volume, ref: int, many: Pass | None = None) -> tuple[list[dict], list[str]]:
     """(attributes, problems) of an inode: {name, value (None where it was not read), size, where}. An error of a source
-    that did not answer is raised, any other is among the problems. `layout`: an ext volume's extdeleted.Layout, for a
-    caller that asks of many files."""
+    that did not answer is raised, any other is among the problems. `many`: for a caller that asks this of
+    many files; what is given is then of its one attribute."""
     out: list[dict] = []
     problems = Notes()
     try:
         if volume.fs_type == "ext":
-            _ext(volume.fs, ref, out, problems, layout)
+            _ext(volume.fs, ref, out, problems, many)
         else:
-            _xfs(volume.fs, ref, out, problems)
+            _xfs(volume.fs, ref, out, problems, many)
     except Exception as exc:
         if unanswered(exc) is not None:
             raise
@@ -75,11 +90,13 @@ def of_entry(volume, ref: int, layout=None) -> tuple[list[dict], list[str]]:
 
 # -- ext ---------------------------------------------------------------------------------------------------------------
 
-def _ext(fs, ref: int, out: list, problems: list, layout=None) -> None:
+def _ext(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
     from .extdeleted import Layout, extents
 
-    layout, reader = layout or Layout(fs), _Reader(fs.fh)
+    layout, reader = many.layout if many else Layout(fs), _Reader(fs.fh, many)
     inode = layout.read_inode(ref)
+    if many:
+        many.left -= layout.inode_size
     if inode is None:
         raise ValueError(f"inode {ref} is not one of the volume's")
 
@@ -102,6 +119,9 @@ def _ext(fs, ref: int, out: list, problems: list, layout=None) -> None:
                 return
             length, index, offset, number, size = struct.unpack_from("<BBHII", raw, at)
             name = PREFIXES.get(index, f"namespace {index}.") + raw[at + 16:at + 16 + length].decode("utf-8", "surrogateescape")
+            if many and name != many.only:
+                at += 16 + length + 3 & ~3
+                continue
             value, place = None, where
             if number:
                 place = f"in an inode of its own, {number}"
@@ -128,11 +148,11 @@ def _ext(fs, ref: int, out: list, problems: list, layout=None) -> None:
 
 # -- XFS ---------------------------------------------------------------------------------------------------------------
 
-def _xfs(fs, ref: int, out: list, problems: list) -> None:
+def _xfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
     from . import xfslog
     from .xfsdeleted import Geometry, bmbt_record
 
-    geo, reader = Geometry(fs.sb), _Reader(fs.fh)
+    geo, reader = Geometry(fs.sb), _Reader(fs.fh, many)
     if not geo.inode_valid(ref):
         raise ValueError(f"inode {ref} is not one of the volume's")
     bits = geo.agblklog + geo.inopblog
@@ -144,9 +164,10 @@ def _xfs(fs, ref: int, out: list, problems: list) -> None:
         return
     fork, form = raw[start:], raw[83]
     if form == 1:
-        out += [{**a, "size": len(a["value"]), "where": "in the inode"} for a in xfslog.shortform_attributes(fork)]
-        if len(out) != fork[2]:
-            problems.append(f"the inode counts {fork[2]} attributes, and {len(out)} are there")
+        there = xfslog.shortform_attributes(fork)
+        out += [{**a, "size": len(a["value"]), "where": "in the inode"} for a in there if not many or a["name"] == many.only]
+        if len(there) != fork[2]:
+            problems.append(f"the inode counts {fork[2]} attributes, and {len(there)} are there")
         return
     if form == 2:
         wide = raw[4] >= 3 and struct.unpack_from(">Q", raw, 120)[0] & 0x10
@@ -193,6 +214,8 @@ def _xfs(fs, ref: int, out: list, problems: list) -> None:
             problems.append(f"attribute block {number} holds no attributes of this inode")
             continue
         for a in found:
+            if many and a["name"] != many.only:
+                continue
             place = f"in attribute block {number}"
             if "remote" in a:
                 first, size = a.pop("remote")
