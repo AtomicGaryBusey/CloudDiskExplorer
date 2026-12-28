@@ -6392,15 +6392,16 @@ Nothing is repaired, and none of the NTFS and ReFS options apply.
 
 | Check | Reported when |
 |---|---|
-| `checksum` | A block's checksum is wrong: it was damaged after Linux wrote it, or changed by something else than Linux. Checked are each allocation group's superblock copy and headers, the B+trees (free space, inodes, free inodes, owners, shared blocks), every inode in use or free, lists of extents, folders' blocks, extended attributes and symbolic links' targets |
-| `misplaced` | The checksum is right, and the block says that it belongs somewhere else, or it has another volume's UUID |
+| `checksum` | A block's checksum is wrong: it was damaged after Linux wrote it, or changed by something else than Linux. Checked are each allocation group's superblock copy and headers, the B+trees (free space, inodes, free inodes, owners, shared blocks), every inode in use or free, lists of extents, folders' blocks, extended attributes, symbolic links' targets, and each quota record of a user, group or project |
+| `misplaced` | The checksum is right, and the block says that it belongs somewhere else, or it has another volume's UUID. For a quota record: it is another owner's, or of another kind of quota |
 | `magic` | What lies where a structure should be is not one, by its first bytes |
 | `pointer`, `twice` | A structure names a place that is not in the volume or is of the wrong level, or two structures have the same block |
 | `unread`, `not checked`, `limit` | What could not be read or followed, and so was not checked |
 
 A right checksum does not show that a block was never edited: it is no signature, and a tool that knows XFS writes a
-new one. Not checked: files' contents (XFS keeps no checksum of them), the log's records (`xfs-log` checks those), quota
-records and the realtime device. XFS version 4 has no checksums, and is refused.
+new one. Not checked: files' contents (XFS keeps no checksum of them), the log's records (`xfs-log` checks those), the
+realtime device, and quota records of a volume that keeps them in a metadata folder (a newer form, which the coverage names).
+XFS version 4 has no checksums, and is refused.
 
 A volume cut off while it was mounted has changes in its log that are not in place. There the `magic`, `misplaced`,
 `pointer` and `twice` findings are notes, as an interrupted write can account for them, and the coverage says so.

@@ -7,6 +7,7 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `check-volume` on XFS checks the quota records of users, groups and projects: each one's checksum, volume, owner and kind of quota.
 - **Fixed:** one sector of `$LogFile` that cannot be read cost `logfile` and `check-times` the whole log. It costs the records of its log page now, and
   both say so, also of a log page that was written in part, wiped or emptied, and of a restart page that names a later record than any found. Where a
   later change to a file can have been in the damaged part, `check-times` gives a note, not `inconsistent`. `recycle-bin` reads a damaged log too.

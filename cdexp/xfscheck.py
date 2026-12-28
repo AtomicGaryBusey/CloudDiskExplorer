@@ -7,13 +7,14 @@ volume's UUID. All are checked here, from the volume's bytes and not through the
 - the B+trees: free space by block and by size, inodes, free inodes, owners (rmap) and shared blocks (refcount);
 - every inode of the inode B+trees, in use or free;
 - for each inode in use: its lists of extents, its extended attributes (the values kept in their own blocks too), and
-  a folder's or symbolic link's blocks.
+  a folder's or symbolic link's blocks;
+- every quota record, for users, groups and projects: each has a checksum of its own, its owner's number and kind.
 
 A block that is wrong was damaged after Linux wrote it, or changed by something else than Linux. What it holds is still
 read by the other commands, which say so of the inode, list of extents and folder blocks they went through (`Own`), but
 not of its extended attributes. A tree is not followed below a block that is wrong,
 and what is there is said not to be checked. Not checked: files' contents (XFS keeps no checksum of them), the log's
-records (`xfs-log` checks those), quota records, and the realtime device. Version 4 has no checksums.
+records (`xfs-log` checks those), and the realtime device. Version 4 has no checksums.
 
 Nothing is written.
 """
@@ -42,6 +43,11 @@ TREES = {"free space by block": (b"AB3B", 8), "free space by size": (b"AB3C", 8)
 # where a block says its own place, in 512-byte units
 _AT_SHORT, _AT_LONG, _AT_DIR, _AT_DA, _AT_REMOTE = 16, 24, 8, 16, 40
 _REMOTE = (48, 16, 12)      # LSN, UUID and CRC of an attribute's value or a link's target
+# a quota record: magic (2), version, type, ID (4) ..., CRC at 108, LSN, UUID at 120; its type is one of the QUOTAS, and
+# 0x80 where its times are of the wider form. A block holds as many whole ones as it has room for, in the order of the IDs
+QUOTA, QUOTA_FIELDS, BIG_TIMES = 136, (112, 120, 108), 0x80
+QUOTAS = {"user": ("sb_uquotino", 1), "group": ("sb_gquotino", 4), "project": ("sb_pquotino", 2)}
+METADIR = 0x100             # an incompatible feature: the quotas' inodes are in a folder of metadata, not the superblock
 _DIR = (b"XDB3", b"XDD3", b"XDF3")
 
 
@@ -66,7 +72,10 @@ class _Check:
         self.slots = self.blocks = 0
         self.stopped = False
         self.count = dict.fromkeys(("group headers", "B+tree blocks", "inodes", "extent list blocks", "folder blocks",
-                                    "attribute blocks", "link blocks"), 0)
+                                    "attribute blocks", "link blocks", "quota records"), 0)
+        self.quotas = {} if self.incompat & METADIR else {
+            ino: (kind, flag) for kind, (field, flag) in QUOTAS.items() if 0 < (ino := int(getattr(sb, field))) < (1 << 64) - 1}
+        self.quotas_seen: set[int] = set()
         self.below = 0          # tree blocks whose children were not followed
 
     def finding(self, check: str, severity: str, detail: str, ino: int | None = None) -> None:
@@ -279,7 +288,9 @@ class _Check:
         in_attr = struct.unpack_from(">I", raw, 76)[0] if many else struct.unpack_from(">H", raw, 80)[0]
         split = fork + raw[82] * 8 if raw[82] else end
         runs = self.extents(raw[fork:split], raw[5], extents, ino)
-        if stat.S_ISDIR(mode):
+        if ino in self.quotas:
+            self.quota(runs, ino)
+        elif stat.S_ISDIR(mode):
             self.folder(runs, ino)
         elif stat.S_ISLNK(mode):
             for _, fsb, count, _ in runs:           # each extent of a link is one block, with one checksum
@@ -356,6 +367,42 @@ class _Check:
             self.finding("pointer", self.severity(), f"inode {ino}: its folder block {number} has only "
                                                      f"{len(waiting[number])} of its {per} parts{self.maybe()}", ino)
 
+    def quota(self, runs: Capped, ino: int) -> None:
+        """The records of one kind of quota. Linux fills each block it takes for them, with records of IDs not in use too."""
+        self.quotas_seen.add(ino)
+        (kind, flag), size = self.quotas[ino], self.geo.block_size
+        per = size // QUOTA
+        for first, fsb, count, _ in runs:       # (also one marked as not written yet, which Linux makes none of for these)
+            for i in range(count):
+                if self.stopped:
+                    return
+                place, what = self.geo.fsb_to_byte(fsb + i), f"a block of {kind} quota records"
+                if not self.take(place // size, what, ino):
+                    continue
+                raw = self.read([place], size, what, ino)
+                if raw is None:
+                    continue
+                wrong: dict[str, list[int]] = {}        # what is wrong -> the records of this block that have it
+                for n in range(per):
+                    record, owner = raw[n * QUOTA:(n + 1) * QUOTA], (first + i) * per + n
+                    self.count["quota records"] += 1
+                    magic, version, its_kind, its_owner = struct.unpack_from(">HBBI", record)
+                    if magic != 0x4451 or version != 1:
+                        wrong.setdefault("magic", []).append(owner)
+                    elif not _good(record, QUOTA_FIELDS[2]):
+                        wrong.setdefault("checksum", []).append(owner)
+                    elif record[QUOTA_FIELDS[1]:][:16] not in self.geo.uuids or (its_kind & ~BIG_TIMES, its_owner) != (flag, owner):
+                        wrong.setdefault("misplaced", []).append(owner)
+                for check, owners in wrong.items():
+                    at = place + (owners[0] - (first + i) * per) * QUOTA
+                    self.finding(check, "inconsistent" if check == "checksum" else self.severity(),
+                                 f"the quota record of {kind} {owners[0]} at byte {at} of the volume"
+                                 + (f", and {len(owners) - 1} more of its block" if len(owners) > 1 else "") + ": "
+                                 + {"magic": "what is there is not one, by its first bytes",
+                                    "checksum": "its checksum is wrong, so it was damaged or changed after Linux wrote it",
+                                    "misplaced": "its checksum is right and it is of another owner, kind of quota or volume"}[check]
+                                 + self.maybe(), ino)
+
     def one(self, fsb: int, count: int, magics, kind: str, what: str, ino: int) -> bytes | None:
         return self.block([fsb], count, magics, kind, what, ino)
 
@@ -401,6 +448,9 @@ class _Check:
         if self.below:
             self.finding("not checked", "note", f"{self.below} block(s) of B+trees could not be used: what lies below "
                                                 "them is not checked")
+        for ino in sorted(set(self.quotas) - self.quotas_seen):
+            self.finding("not checked", "note", f"the superblock names inode {ino} for the {self.quotas[ino][0]} quotas: no such "
+                                                "inode in use was reached, so its records are not checked")
         if self.budget.spent:
             self.finding("unread", "note", self.budget.note())
         for kind, n in self.listed.items():
@@ -408,6 +458,8 @@ class _Check:
                 self.findings.append({"check": kind, "severity": "note",
                                       "detail": f"{n - MAX_LISTED} more finding(s) of this kind, not listed"})
         coverage = {"allocation groups": self.geo.agcount, **{f"{k} checked": n for k, n in self.count.items()}}
+        if self.incompat & METADIR:
+            coverage["quota records checked"] = "none: cdexp does not look for them in a metadata folder"
         if self.dirty is not False:
             coverage["log"] = "holds changes that are not in place, or could not be read"
         return self.findings, coverage

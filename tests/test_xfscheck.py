@@ -280,3 +280,100 @@ def test_the_gui_says_what_the_command_says(env, server, tmp_path):  # noqa: F81
     assert job["status"] == "done", job["message"]
     saved = _saved(server, job, "json")
     assert b"its checksum is wrong" in saved and saved == _cli(["check-volume", str(path), "--json"])
+
+
+# -- quota records ---------------------------------------------------------------------------------------------------
+
+LINUX = json.loads((FIXTURES / "xfs-quota.json").read_text())
+
+
+def _records(path):
+    """{(kind, owner): where its record is, in the file}, by the records' own words."""
+    raw, kinds = path.read_bytes(), {1: "user", 2: "project", 4: "group"}
+    return {(kinds[raw[at + 3] & 0x7F], struct.unpack_from(">I", raw, at + 4)[0]): at
+            for block in _blocks(path, b"DQ\x01\x01", b"DQ\x01\x02", b"DQ\x01\x04", b"DQ\x01\x81", b"DQ\x01\x82", b"DQ\x01\x84")
+            for at in range(block, block + 30 * 136, 136)}
+
+
+def _signed(raw):
+    from cdexp.xfsreplay import _crc32c
+
+    raw = bytearray(raw)
+    raw[108:112] = bytes(4)
+    raw[108:112] = struct.pack("<I", _crc32c(bytes(raw), 0xFFFFFFFF) ^ 0xFFFFFFFF)
+    return bytes(raw)
+
+
+def test_quota_records_as_linux_wrote_them(tmp_path, capsys):
+    path = _unpack(tmp_path, "xfs-quota.img.xz")
+    findings, coverage = _check(path, capsys)
+    assert findings == [] and coverage["attribute blocks checked"] > 1
+    records = _records(path)                                # as many as Linux has, those it reports among them
+    assert coverage["quota records checked"] == len(records) == 7 * 30
+    for kind, letter in (("user", "u"), ("group", "g"), ("project", "p")):
+        for owner, (_used, soft, hard) in LINUX["report"][letter].items():
+            raw = _read(path, records[kind, int(owner)], 136)
+            assert [n * 4 for n in struct.unpack_from(">QQ", raw, 8)] == [hard, soft]
+
+
+@pytest.mark.parametrize("kind, owner", [("user", 1000), ("user", 70000), ("group", 2000), ("project", 42)])
+def test_a_quota_record_that_was_changed(tmp_path, capsys, kind, owner):
+    path = _unpack(tmp_path, "xfs-quota.img.xz")
+    records = _records(path)
+    at, ino = records[kind, owner], LINUX["inodes"][kind[0]]
+    whole = _read(path, at, 136)
+
+    def found(raw):
+        _patch(path, at, raw)
+        (finding,), coverage = _check(path, capsys)
+        assert coverage["quota records checked"] == 210 and finding["ref"] == ino
+        assert finding["detail"].startswith(f"the quota record of {kind} {owner} at byte {at} of the volume: ")
+        return finding["check"], finding["severity"], finding["detail"].split(": ", 1)[1]
+    assert found(whole[:15] + bytes([whole[15] ^ 1]) + whole[16:]) == (  # its hard limit
+        "checksum", "inconsistent", "its checksum is wrong, so it was damaged or changed after Linux wrote it")
+    assert found(bytes(136))[:2] == ("magic", "inconsistent")
+    assert found(whole[:2] + b"\2" + whole[3:])[0] == "magic"
+    other = "its checksum is right and it is of another owner, kind of quota or volume"
+    for wrong in (whole[:3] + bytes([whole[3] ^ 7]) + whole[4:], whole[:4] + struct.pack(">I", owner + 1) + whole[8:],
+                  whole[:120] + bytes(16)):
+        assert found(_signed(wrong)) == ("misplaced", "inconsistent", other)
+    _patch(path, at, _signed(whole[:3] + bytes([whole[3] | 0x80]) + whole[4:]))     # its times in the wider form
+    assert _check(path, capsys)[0] == []
+
+
+def test_quota_records_of_one_block_are_one_finding_and_an_unreadable_block_is_said(tmp_path, capsys, monkeypatch):
+    path = _unpack(tmp_path, "xfs-quota.img.xz")
+    at = _records(path)["user", 0]
+    for n in (3, 4, 9):
+        _patch(path, at + n * 136 + 8, b"\1")
+    _patch(path, at + 7 * 136, bytes(2))
+    findings, _ = _check(path, capsys)
+    assert sorted(f["check"] for f in findings) == ["checksum", "magic"]
+    detail, = [f["detail"] for f in findings if f["check"] == "checksum"]
+    assert detail.startswith(f"the quota record of user 3 at byte {at + 3 * 136} of the volume, and 2 more of its block: its checksum")
+    with open(path, "r+b") as fh:
+        fh.truncate(_records(path)["user", 70000])
+    findings, coverage = _check(path, capsys)
+    assert any("a block of user quota records at byte" in f["detail"] and f["check"] == "unread" for f in findings)
+
+
+def test_quotas_whose_inode_is_not_there_or_is_kept_elsewhere_are_said(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(xfscheck, "MAX_BLOCKS", 12)
+    path = _unpack(tmp_path, "xfs-quota.img.xz")
+    findings, coverage = _check(path, capsys)
+    assert coverage["quota records checked"] < 210 and [f["check"] for f in findings if f["check"] == "limit"] == ["limit"]
+    monkeypatch.undo()
+    ino = LINUX["inodes"]["g"]
+    at, = [i for i in range(0, 1 << 20, 512) if _read(path, i, 2) == b"IN" and _read(path, i + 152, 8) == struct.pack(">Q", ino)]
+    _all_right(monkeypatch)
+    mark = _read(path, at + 176, 1)[0]                      # its first extent, marked as not written yet: checked all the same
+    _patch(path, at + 176, bytes([mark | 0x80]))
+    findings, coverage = _check(path, capsys)
+    assert findings == [] and coverage["quota records checked"] == 210
+    _patch(path, at + 2, bytes(2))                          # it is not in use, by its mode
+    (found,), coverage = _check(path, capsys)
+    assert (found["check"], found["severity"]) == ("not checked", "note") and coverage["quota records checked"] == 150
+    assert f"names inode {ino} for the group quotas: no such inode in use was reached" in found["detail"]
+    monkeypatch.setattr(xfscheck, "METADIR", 0x1)           # a feature this volume has, in place of the newer one
+    findings, coverage = _check(path, capsys)
+    assert findings == [] and coverage["quota records checked"].startswith("none: ")
