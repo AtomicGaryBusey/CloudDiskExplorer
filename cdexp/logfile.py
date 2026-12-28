@@ -110,9 +110,10 @@ class Log:
     # [first, end) of the LSNs that can have been in what was not read: broken and unreadable pages, and what comes after the
     # newest record in the part of a large log that was skipped. In order, and apart from each other
     missing: list[tuple[int, int]] = field(default_factory=list)
-    # The newest LSN found, where the restart page names a later one that is not in `missing` either: else 0. It is said, and
-    # changes no verdict: whoever can write the restart page would have the say
-    beyond: int = 0
+    # The newest LSN found (0: none), where the restart page names a later one that is not in `missing` either: else None. It is
+    # said, and changes no verdict: whoever can write the restart page would have the say
+    beyond: int | None = None
+    loose: int = 0             # log pages that hold no record, and can be the rest of one whose beginning is not there
 
     def partly(self) -> str:
         """What is said of a log that was not read whole, else ""."""
@@ -126,9 +127,13 @@ class Log:
             said.append(f"{self.broken} log page(s) of the $LogFile are damaged (their sectors do not belong together, or "
                         "they do not hold what the log had there: a write that was cut off, damage, or a change made by hand): "
                         "their records are missing")
-        if self.beyond:
-            said.append(f"the $LogFile's restart page names a record (LSN {self.current_lsn}) later than any found "
-                        f"({self.beyond}): its newest records were wiped, or the restart page was changed")
+        if self.loose:
+            said.append(f"{self.loose} log page(s) of the $LogFile hold no record, and nothing shows what they belong to: the rest "
+                        "of a record whose beginning was written over or is damaged, or records that were wiped")
+        if self.beyond is not None:
+            said.append(f"the $LogFile's restart page names a record (LSN {self.current_lsn}) "
+                        + (f"later than any found ({self.beyond}): its newest records were wiped, or the restart page was changed"
+                           if self.beyond else "and none is found: its records were wiped, or the restart page was changed"))
         return "; ".join(said)
 
 
@@ -356,32 +361,46 @@ def read(source) -> Log:
     newest = max([*records, *unjoined], default=current_lsn)
     newest_page = area + max(0, offset_of(newest) - area) // log_page * log_page
 
-    # The log is written in order: an unused page before one that was written was wiped. (Not one after them all, though the
-    # records are of two turns: a log Windows began anew has those, and pages it never wrote. Seen in real ones.)
-    written_up_to = max((off for off in pages if off >= area), default=0)
-    broken.update(off for off in blank if area <= off < written_up_to)
-    # A page with no record is the rest of one that began before it. If none is known to go on there, it was emptied, unless
-    # the page before it is the newest one, which can have written over that beginning, or one that is not there either.
-    with_records = {off for off, _ in first_lsn} | {off for off, _ in continued}
-    unknown = {newest_page}
+    # A page with no record is the rest of one that began before it. One that a record is known to go on over is explained.
+    # Else it was emptied; or, for as long as one record can be, it may be the rest of one whose beginning is not there: right
+    # after the newest page, which can have written over it, or after one that is damaged. Those (`loose`) are said as well.
+    explained = {off for off, _ in first_lsn} | {off for off, _ in continued}
+    lengths = {header.lsn: length for header, _, length in spanning}
     for lsn in unjoined:
-        unknown.add(area + (offset_of(lsn) - area) // log_page * log_page)
-    for off in sorted(versions):
-        if off in with_records:
+        at, left = area + (offset_of(lsn) - area) // log_page * log_page, lengths[lsn]
+        left -= log_page - (offset_of(lsn) - at) - 0x30
+        while left > 0:
+            at = at + log_page if at + 2 * log_page <= size else area
+            explained.add(at)
+            left -= per_page
+    def emptied(page: bytes) -> bool:
+        return len(set(page[data_offset:])) < 2
+
+    # The log is written in order: an unused page before one that was written, as its records show, was wiped. (Not one after
+    # them all, though the records are of several turns: a log Windows began anew has those, and pages it never wrote. Nor
+    # one among the copies: they are not written in order. Both are seen in real logs.) A copy with no contents was emptied
+    written_up_to = max(explained, default=0)
+    broken.update(off for off in blank if area <= off < written_up_to)
+    broken.update(off for off, page in pages.items() if copies_start <= off < area and emptied(page))
+    loose: set[int] = set()
+    runs: dict[int, int] = {}               # a page with no record -> how many there are up to it, one after the other
+    for off in sorted(versions, key=lambda off: (off <= newest_page, off)):     # as they were written: after the newest page first
+        if off in explained:
             continue
         before_it = off - log_page if off > area else area + (record_pages - 1) * log_page
-        emptied = all(len(set(page[data_offset:])) < 2 for page, _ in versions[off])
-        if not emptied and (before_it in unknown or before_it in broken or before_it not in pages):
-            unknown.add(off)
-        else:
+        runs[off] = runs.get(before_it, 0) + 1
+        follows = before_it in loose or before_it == newest_page or before_it in broken or before_it not in pages
+        if all(emptied(page) for page, _ in versions[off]) or not follows or runs[off] > (1 << 20) // per_page + 1:
             broken.add(off)
+        else:
+            loose.add(off)
 
     def missing() -> list[tuple[int, int]]:
         """The LSNs that what is damaged can have held, by where it lies: one bad page must not cast doubt on all the log
         shows (the commit security review of 991cd989: one changed bit made a note of every finding of check-times). The
         restart page's own LSN, which anyone can write, widens none (the review of 49e410fd). The log is written in order,
         round and round: what is later than the newest record can only be in the pages right after it (that of ecfc319c)."""
-        gone = set(broken)
+        gone = broken | loose
         for start, end in gaps.parts:
             start = max(start, copies_start)                # where the page begins that this is in: not at a multiple of its size
             gone.update(range(start - (start - copies_start) % log_page, end, log_page))
@@ -432,7 +451,9 @@ def read(source) -> Log:
     lacking = missing()
     return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined, skipped,
                gaps.size, sum(not gaps.over(off, off + log_page) for off in broken), lacking,
-               newest if current_lsn > newest and not Gaps(lacking).over(current_lsn, current_lsn + 1) else 0)
+               max([*records, *unjoined], default=0)
+               if current_lsn > max([*records, *unjoined], default=0) and not Gaps(lacking).over(current_lsn, current_lsn + 1)
+               else None, len(loose))
 
 
 def prefetch(volume, disk, record, log=lambda message: None) -> None:

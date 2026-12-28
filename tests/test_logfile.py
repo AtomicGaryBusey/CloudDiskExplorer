@@ -772,7 +772,7 @@ def test_newest_pages_wiped_at_the_end_of_what_was_written_are_said_by_the_resta
     assert log.beyond == newest and f"later than any found ({newest})" in log.partly()
     assert log.missing == []                                            # the restart page is one anyone can write
     log = _log_of(first, 5, {4: bytes(PAGE), 5: bytes(PAGE)})           # where damage shows it, it is said once
-    assert log.beyond == 0 and log.broken == 2 and _doubted(log, 9) == [4, 5]
+    assert log.beyond is None and log.broken == 2 and _doubted(log, 9) == [4, 5]
 
 
 @pytest.mark.parametrize("fill", [0, 0xFF, 0x41])
@@ -790,14 +790,19 @@ def test_a_page_with_no_record_is_the_rest_of_one_that_began_before_it():
     log = _log_of(first, 7, {3: rest})                                  # nothing is known to go on there
     assert log.broken == 1 and _doubted(log, 9) == [3]
     log = _log_of({n: 8 for n in range(16)} | {0: 9, 1: 9}, 1, {2: rest, 3: rest})
-    assert log.broken == 0 and log.partly() == ""                       # its beginning was written over by the newest ones
+    # its beginning can have been written over by the newest ones, and so can records have been wiped: that is said
+    assert (log.broken, log.loose) == (0, 2) and "2 log page(s) of the $LogFile hold no record" in log.partly()
+    assert _doubted(log, 9) == [2, 3]
     log = _log_of(first, 7, {2: bytes(PAGE), 3: rest})                  # its beginning is damaged
-    assert log.broken == 1 and _doubted(log, 9) == [2]
+    assert (log.broken, log.loose) == (1, 1) and _doubted(log, 9) == [2, 3]
     log = _log_of(first, 7, {2: bytes(PAGE - 0x40), 3: rest})           # or emptied
-    assert log.broken == 1 and _doubted(log, 9) == [2]
+    assert (log.broken, log.loose) == (1, 1) and _doubted(log, 9) == [2, 3]
+    # after the newest page, which is near the end of the log: they go on at its start
+    log = _log_of({n: 8 for n in range(16)} | {14: 9}, 14, {15: rest, 0: rest})
+    assert (log.broken, log.loose) == (0, 2)
     # over the end of the log: page 0 is the rest of what began on the last page, which is damaged
     log = _log_of({n: 8 for n in range(4, 16)} | {n: 9 for n in range(4)}, 3, {15: bytes(PAGE), 0: rest})
-    assert log.broken == 1
+    assert (log.broken, log.loose) == (1, 1)
     log = _log_of({n: 8 for n in range(4, 16)} | {n: 9 for n in range(4)}, 3, {0: rest})
     assert log.broken == 1 and _doubted(log, 9) == [0]
 
@@ -812,14 +817,14 @@ def test_pages_that_go_on_from_what_is_not_there_are_not_called_damaged():
     raw[AREA + 3 * PAGE + 0x40:AREA + 4 * PAGE] = rest
     at = AREA + 2 * PAGE
     log = logfile.read(BadDisk(bytes(raw), range(at, at + 512)))
-    assert log.unread == 512 and log.broken == 0
+    assert (log.unread, log.broken, log.loose) == (512, 0, 1)
     struct.pack_into("<I", raw, at + 0x40 + 24, 6000)               # page 2's record goes on over 3, and is whole
     assert logfile.read(bytes(raw)).partly() == ""
     struct.pack_into("<I", raw, at + 0x40 + 24, 14000)              # over 3, 4 (nothing there but its rest) and 5, which was wiped
     raw[AREA + 4 * PAGE + 0x40:AREA + 5 * PAGE] = rest
     raw[AREA + 5 * PAGE:AREA + 6 * PAGE] = bytes(PAGE)
     log = logfile.read(bytes(raw))
-    assert log.unjoined == [_lsn(at + 0x40, 9)] and log.broken == 1
+    assert log.unjoined == [_lsn(at + 0x40, 9)] and (log.broken, log.loose) == (1, 0)
 
 
 def test_what_is_read_of_a_large_log_can_begin_in_the_middle_of_a_record(monkeypatch):
@@ -829,4 +834,49 @@ def test_what_is_read_of_a_large_log_can_begin_in_the_middle_of_a_record(monkeyp
     first = logfile._places(AREA, 1 << 40, now + PAGE)[0][0][0]
     fh.pages[first] = fh.pages[first][:0x40] + bytes(range(1, 65)) * 63
     log = logfile.read(fh)
-    assert first in range(now - 223 * PAGE, now, PAGE) and log.broken == 0
+    assert first in range(now - 223 * PAGE, now, PAGE) and (log.broken, log.loose) == (0, 1)
+
+
+def test_a_run_of_pages_with_no_record_is_no_longer_than_a_record_can_be():
+    rest = bytes(range(1, 65)) * 63
+    size = AREA + 600 * PAGE
+    raw = bytearray(_large(AREA, {AREA + n * PAGE: 8 if n else 9 for n in range(600)}, size).read())
+    for n in range(1, 400):
+        raw[AREA + n * PAGE + 0x40:AREA + (n + 1) * PAGE] = rest
+    log = logfile.read(bytes(raw))
+    assert log.loose == (1 << 20) // (PAGE - 0x40) + 1 and log.loose + log.broken == 399
+
+
+def test_a_page_with_no_record_at_the_end_does_not_show_that_what_is_before_it_was_written():
+    junk = bytearray(_large(AREA, {AREA: 9}, AREA + PAGE).read()[AREA:])
+    junk[0x40:] = bytes(range(1, 65)) * 63
+    log = _log_of({n: 9 for n in range(6)}, 5, {12: bytes(junk)})
+    assert (log.broken, log.loose) == (0, 1) and _doubted(log, 9) == []
+
+
+def test_a_copy_page_with_no_contents_is_damage_and_an_unused_one_is_not(raw_log):
+    whole, data = logfile.read(raw_log), bytearray(raw_log)
+    copies = [at for at in range(2 * PAGE, AREA, PAGE) if raw_log[at:at + 4] == b"RCRD"]
+    assert whole.broken == 0 and len(copies) < 32                       # some of them were never written
+    page = _large(AREA, {AREA: 9}, AREA + PAGE).read()[AREA:]
+    data[copies[3]:copies[3] + PAGE] = page[:0x40] + bytes(PAGE - 0x40)
+    assert logfile.read(bytes(data)).broken == 1
+
+
+def test_a_log_whose_every_record_was_wiped_is_said_to_be():
+    log = _log_of({n: 9 for n in range(6)}, 5, dict.fromkeys(range(6)))
+    assert log.records == [] and log.beyond == 0 and "and none is found" in log.partly()
+
+
+def test_a_record_that_is_not_whole_explains_the_pages_it_needs_and_no_more():
+    import struct
+
+    raw = bytearray(_large(AREA + 15 * PAGE, {AREA + n * PAGE: 9 if n == 15 else 8 for n in range(16)}, AREA + 16 * PAGE).read())
+    room = PAGE - 0x40
+    struct.pack_into("<I", raw, AREA + 15 * PAGE + 0x40 + 24, room - 0x30 + 2 * room)       # over pages 0 and 1, to their end
+    for n in (0, 2):
+        raw[AREA + n * PAGE + 0x40:AREA + (n + 1) * PAGE] = bytes(range(1, 65)) * 63
+    raw[AREA + PAGE:AREA + 2 * PAGE] = bytes(PAGE)
+    log = logfile.read(bytes(raw))
+    assert log.unjoined == [_lsn(AREA + 15 * PAGE + 0x40, 9)]
+    assert (log.broken, log.loose) == (1, 1) and _doubted(log, 10) == [1, 2]                # page 0 is known to be its
