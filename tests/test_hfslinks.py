@@ -203,7 +203,10 @@ def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened, how):
             data[1024 + 0x160 + 20:1024 + 0x160 + 24] = b"\0\xff\xff\xff"
 
     _, volume, _ = opened("hfs-links-linux.img.gz", change)
-    assert any("whether hard links have attributes of their own is unknown" in p for p in volume.fs.problems)
+    said = [p for p in volume.fs.problems if "whether hard links have attributes of their own is unknown" in p]
+    assert len(said) == 1
+    if how in ("node size", "larger than the volume"):              # refused before any of it is read
+        assert ", node size " in said[0]
 
 
 @pytest.mark.parametrize("holds", [{"streams": [apple.XattrStream("user.k", 4)]}, {"size": 5}, {"runs": [(4096, 5)]},
