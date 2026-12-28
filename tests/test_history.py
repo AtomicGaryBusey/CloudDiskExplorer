@@ -57,7 +57,9 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
     logs = {"old": {10: b"a", 20: b"b", 30: b"c"}, "mid": {25: b"c", 40: b"d"}, "live": {35: b"d", 50: b"e"}}
 
     def fake_read(data):
-        return logs[data]
+        found = history.Records(logs[data])
+        found.partly, found.missing = getattr(logs[data], "partly", ""), getattr(logs[data], "missing", ())
+        return found
 
     monkeypatch.setattr(history.timecheck, "read_logfile", fake_read)
     copies = []
@@ -75,9 +77,19 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
     logs["old"] = history.Records(logs["old"])
     logs["old"].partly = "read in part"
     merged = history.stitch_logs(copies, lambda *_: None)[0]
-    assert merged.partly == "old: read in part" and not merged.lost
-    logs["old"].lost = True
-    assert history.stitch_logs(copies, lambda *_: None)[0].lost
+    assert merged.partly == "old: read in part" and merged.missing == []
+    logs["old"].missing = [(12, 13), (25, 27)]
+    assert history.stitch_logs(copies, lambda *_: None)[0].missing == [(12, 13), (25, 27)]
+    logs["mid"] = {25: b"c", 40: b"d"}                      # it has the second one's LSNs
+    assert history.stitch_logs(copies, lambda *_: None)[0].missing == [(12, 13)]
+    logs["mid"] = history.Records(logs["mid"])
+    logs["mid"].missing = [(26, 30)]                        # but not if it is damaged there too
+    assert history.stitch_logs(copies, lambda *_: None)[0].missing == [(12, 13), (25, 27), (26, 30)]
+    logs["live"], said = history.Records(), []              # the live log has nothing left: all of it was lost
+    logs["live"].partly, logs["live"].missing = "damaged", [(35, 60)]
+    merged, start, _ = history.stitch_logs(copies, said.append)
+    assert merged.partly.endswith("live: damaged") and (35, 60) in merged.missing and start == 41
+    assert "live: $LogFile has no record that can be read" in said
 
 
 # -- end to end on a Windows-made volume with two shadow copies ---------------------------------------

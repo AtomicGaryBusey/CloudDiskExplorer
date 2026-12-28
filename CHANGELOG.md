@@ -8,7 +8,8 @@
 ### Why a search of files found nothing (2026-12-26)
 
 - **Fixed:** one sector of `$LogFile` that cannot be read cost `logfile` and `check-times` the whole log. It costs the records of its log page now, and
-  both say so, also of a log page that was written in part. By a damaged log, `check-times` gives a note, not `inconsistent`.
+  both say so, also of a log page that was written in part. Where a
+  later change to a file can have been in the damaged part, `check-times` gives a note, not `inconsistent`. `recycle-bin` reads a damaged log too.
 - **Changed:** `logfile` and `check-times` read `$LogFile` in pieces, so a volume that states an absurd size for it no longer takes that much memory.
   Of a log larger than 256 MiB, they read the part up to its newest records and say that older ones were not read.
 - **Fixed:** `check-volume` on FAT and exFAT ended a folder at a sector of zeros that has entries after it, where `ls` goes on: the files after it were

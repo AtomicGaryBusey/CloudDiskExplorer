@@ -169,6 +169,8 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
     """All logged records of all copies by LSN, the LSN from which they are continuous up to the live log,
     and a line per copy. Two copies of a log are continuous where their LSN ranges overlap."""
     logs = []
+    merged = Records()
+    merged.missing = []
     for copy in copies:
         try:
             fs = copy.volume.fs
@@ -178,19 +180,23 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
         except Exception as exc:
             log(f"{copy.label}: $LogFile not readable ({type(exc).__name__})")
             continue
+        if records.partly:
+            merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: {records.partly}"]))
         if records:
             logs.append((copy, records, min(records), max(records)))
-    merged = Records()
+        else:
+            log(f"{copy.label}: $LogFile has no record that can be read")
+            merged.missing += records.missing
     for copy, records, _, _ in logs:
-        merged.lost |= getattr(records, "lost", False)
-        if getattr(records, "partly", ""):
-            merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: {records.partly}"]))
+        merged.missing += [
+            (first, end) for first, end in records.missing                # unless another copy has them
+            if not any(low <= first and end - 1 <= high and not other.lacks(first - 1, end - 1) for _, other, low, high in logs)]
         for lsn, body in records.items():
             merged.setdefault(lsn, body)
     lines = [f"{copy.label}: LSN {low}-{high} ({len(records)} records)" for copy, records, low, high in logs]
     live = next((entry for entry in logs if entry[0].live), None)
-    if live is None:
-        return merged, None, lines
+    if live is None:            # what happened since the newest copy is not known
+        return merged, max(merged) + 1 if merged else None, lines
     start = live[2]
     changed = True
     while changed:  # extend back through every copy whose range reaches the current start

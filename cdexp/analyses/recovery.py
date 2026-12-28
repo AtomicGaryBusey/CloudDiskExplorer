@@ -629,6 +629,7 @@ def run_recycle_bin(session, opts, log) -> Result:
     unfollowed: set = set()         # those past binfolders.MAX_FOLDERS
     logged: dict | None = None      # what $LogFile shows taken out of folders (binfolders.taken_out)
     log_unread = [""]               # why it was not read
+    log_partly = [""]               # what is missing from it
     held_once: dict = {}            # once_held's answers
     slack_left = [MAX_SLACK_READ]   # bytes of index it may still read
 
@@ -701,11 +702,14 @@ def run_recycle_bin(session, opts, log) -> Result:
             try:
                 fs = session.volume.fs
                 log("reading $LogFile for what recycled folders held")
-                # read to a limit, not to the size the disk states; a log cut short has no newest records
-                data = fs.mft.get("$LogFile").open().read(MAX_LOGFILE + 1)
-                if len(data) > MAX_LOGFILE:
+                fh = fs.mft.get("$LogFile").open()
+                if fh.seek(0, 2) > MAX_LOGFILE:         # a log cut short has no newest records
                     raise ValueError(f"it is larger than {MAX_LOGFILE >> 20} MiB")
-                logged = binfolders.taken_out(logfile.operations(logfile.read(data), fs.cluster_size, fs._record_size))
+                lfs = logfile.read(fh)
+                logged = binfolders.taken_out(logfile.operations(lfs, fs.cluster_size, fs._record_size))
+                if lfs.partly():
+                    log_partly[0] = lfs.partly()
+                    journal_notes.append(f"of what recycled folders held, not all can be told by $LogFile: {log_partly[0]}")
             except Exception as exc:
                 log_unread[0] = cli._printable(failed_because(exc))
                 journal_notes.append(f"$LogFile was not read for what recycled folders held: {log_unread[0]}")
@@ -779,10 +783,14 @@ def run_recycle_bin(session, opts, log) -> Result:
             segment = bin_folders[key][0] if key in bin_folders else row["ref"] if row is not None else None
             names = in_logfile(segment, key[1]) if key and segment is not None else []
             if names:
-                return ("no: $LogFile has " + binfolders.said_names(names) + " taken out of it after it was given its "
-                        "name in the bin, and not added after")
-            why.append(f"$LogFile was not read: {log_unread[0]}" if log_unread[0] else
-                       "$LogFile shows nothing taken out of it after")
+                has = f"$LogFile has {binfolders.said_names(names)} taken out of it after it was given its name in the bin, and"
+                if not log_partly[0]:
+                    return f"no: {has} not added after"
+                why.append(f"{has} an add after that can be among what is missing from the log ({log_partly[0]})")
+            else:
+                why.append(f"$LogFile was not read: {log_unread[0]}" if log_unread[0] else
+                           "$LogFile shows nothing taken out of it after"
+                           + (f", though not all of the log can be read ({log_partly[0]})" if log_partly[0] else ""))
         names, more = once_held(row) if row is not None else ([], False)
         if names:
             why.append(f"it held {binfolders.said_names(names)} at some time (deleted files' records that name it as their "

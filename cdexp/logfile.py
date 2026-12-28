@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import io
 import struct
+from bisect import bisect_left
 from dataclasses import dataclass, field
 
 from .damaged import MAX_FAILED, Budget, Gaps, around
@@ -106,11 +107,8 @@ class Log:
     skipped: int = 0           # bytes of the file that were not read, as it is larger than MAX_LOG
     unread: int = 0            # bytes of what was read of it that cannot be read
     broken: int = 0            # log pages whose sectors do not belong together
-
-    @property
-    def lost(self) -> bool:
-        """Whether records are missing from among those read: a later change can be one of them."""
-        return bool(self.unread or self.broken)
+    # [first, end) of the LSNs that the pages which cannot be read, or are broken, can have held
+    missing: list[tuple[int, int]] = field(default_factory=list)
 
     def partly(self) -> str:
         """What is said of a log that was not read whole, else ""."""
@@ -121,8 +119,8 @@ class Log:
         if self.unread:
             said.append(f"{self.unread} bytes of the $LogFile cannot be read: the records of the log pages there are missing")
         if self.broken:
-            said.append(f"{self.broken} log page(s) of the $LogFile are damaged (their sectors do not belong together): their "
-                        f"records are missing")
+            said.append(f"{self.broken} log page(s) of the $LogFile are damaged (their sectors do not belong together: a "
+                        f"write that was cut off, damage, or a change made by hand): their records are missing")
         return "; ".join(said)
 
 
@@ -344,8 +342,32 @@ def read(source) -> Log:
             unjoined.append(header.lsn)
     unjoined = sorted(set(unjoined) - set(records))
     gaps = Gaps(bad)
+
+    def missing() -> list[tuple[int, int]]:
+        """The LSNs that what is damaged can have held, by where it lies: one bad page must not cast doubt on all the log
+        shows (the commit security review of 991cd989: one changed bit made a note of every finding of check-times)."""
+        gone = set(broken)
+        for start, end in gaps.parts:
+            gone.update(range(max(start, copies_start) // log_page * log_page, end, log_page))
+        if not gone:
+            return []
+        newest = max([current_lsn, *records])
+        shift, have = 64 - seq_bits, sorted(records)
+        out = [(lsn, lsn + 1) for lsn in unjoined]          # it began on a page that is there, and ran onto others
+        for off in sorted(gone):
+            if off < area:                                  # a copy: of one of the newest pages, if of any use
+                out.append((current_lsn if in_area(current_lsn) else max(0, newest - FAST_PAGES * log_page // 8), 1 << 64))
+                continue
+            for n in [newest >> shift] + [(newest >> shift) - 1] * (off > offset_of(newest) and newest >> shift > 0):
+                first, end = n << shift | off >> 3, n << shift | (off + log_page) >> 3
+                copied = have[bisect_left(have, first):bisect_left(have, end)]      # by a copy of the page, of that pass
+                out.append((copied[-1] + 1 if copied else first, end))
+        return sorted(set(out))
+
+    def in_area(lsn: int) -> bool:
+        return lsn in records and not records[lsn].in_copy
     return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined, skipped,
-               gaps.size, sum(not gaps.over(off, off + log_page) for off in broken))
+               gaps.size, sum(not gaps.over(off, off + log_page) for off in broken), missing())
 
 
 def prefetch(volume, disk, record, log=lambda message: None) -> None:
@@ -361,9 +383,13 @@ def prefetch(volume, disk, record, log=lambda message: None) -> None:
 
 
 class Records(dict):
-    """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole; `lost`: Log.lost."""
+    """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole; `missing`: Log.missing."""
 
-    partly, lost = "", False
+    partly, missing = "", ()
+
+    def lacks(self, after: int, until: int) -> bool:
+        """Whether a record later than LSN `after`, up to `until`, can be among what is damaged."""
+        return any(first <= until and end - 1 > after for first, end in self.missing)
 
 
 def read_logfile(source) -> Records:
@@ -371,7 +397,7 @@ def read_logfile(source) -> Records:
     log = read(source)
     out = Records((r.lsn, r.body) for r in log.records
             if r.kind == CLIENT_RECORD and len(r.body) >= NTFS_LOG_HEADER.size)
-    out.partly, out.lost = log.partly(), log.lost
+    out.partly, out.missing = log.partly(), log.missing
     return out
 
 

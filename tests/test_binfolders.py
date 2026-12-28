@@ -2,6 +2,7 @@
 deleted. Real check, 2026-12-23: the four recycled folders of the CFReDS Data Leakage PC's volume, with their $I sizes
 taken as 0 and no shadow copies, were each found not empty by the journal alone (2, 4, 6 and 3 files), as the sizes say."""
 
+import io
 import struct
 import types
 
@@ -168,7 +169,7 @@ def i_file(path, size):
     return struct.pack("<QQQI", 2, size, (T + 10 + 11644473600) * 10_000_000, len(path) + 1) + (path + "\0").encode("utf-16-le")
 
 
-def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), fs_type="ntfs", slack=(), notes=None, log_bytes=b""):
+def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), fs_type="ntfs", slack=(), notes=None, log_bytes=b"", broken=0):
     """The one row for a folder recycled as $RAAAAAA, from an index with `extra` rows beside its $I file."""
     data = i_file("C:\\work", size)
     rows = [("/", None, "", "dir", 0, 5, 0), ("/$Recycle.Bin", "/", "$Recycle.Bin", "dir", 0, 70, 0),
@@ -179,7 +180,7 @@ def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), f
     index._insert(rows)
     index._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([data]))
-    monkeypatch.setattr(logfile, "read", lambda data: None)
+    monkeypatch.setattr(logfile, "read", lambda fh: logfile.Log((2, 0), 0, 4096, [], broken=broken))
     monkeypatch.setattr(logfile, "operations", lambda *a: list(operations))
     monkeypatch.setattr(indexslack, "scan_directory", slack if callable(slack) else lambda fs, ref, limit: list(slack))
     reads = []
@@ -190,13 +191,9 @@ def listed(tmp_path, monkeypatch, records=(), size=0, extra=(), operations=(), f
             raise OSError("no journal")
         return iter(records)
     monkeypatch.setattr(journal, "read", read)
-    def read_some(n=-1):
-        assert n >= 0, "$LogFile read whole, at the size the disk states"
-        return log_bytes[:n]
-
     def get(at):
         return types.SimpleNamespace(header=types.SimpleNamespace(SequenceNumber=3 if at == 50 else 1, Flags=1),
-                                     open=lambda: types.SimpleNamespace(read=read_some))
+                                     open=lambda: io.BytesIO(log_bytes))
     fs = types.SimpleNamespace(cluster_size=4096, _record_size=1024, mft=types.SimpleNamespace(get=get))
     session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None, volume=types.SimpleNamespace(
         fs_type=fs_type, label="0", fs=fs))
@@ -272,6 +269,15 @@ def test_logfile_past_its_limit_is_not_read_and_the_row_says_so(tmp_path, monkey
                   notes=notes)[0]["folder_was_empty"]
     assert said.startswith("cannot be told") and "$LogFile was not read: it is larger than 1 MiB" in said
     assert "shows nothing" not in said and any(n.startswith("$LogFile was not read") for n in notes)
+
+
+def test_a_damaged_logfile_does_not_say_that_nothing_was_added_after(tmp_path, monkeypatch):
+    notes = []
+    said = listed(tmp_path, monkeypatch, PURGE, operations=[INTO, OUT], broken=1, notes=notes)[0]["folder_was_empty"]
+    assert said.startswith("cannot be told") and "$LogFile has a.txt taken out" in said and "an add after that can be" in said
+    assert any("1 log page(s) of the $LogFile are damaged" in n for n in notes)
+    said = listed(tmp_path, monkeypatch, PURGE, broken=1)[0]["folder_was_empty"]
+    assert "shows nothing taken out of it after, though not all of the log can be read" in said
 
 
 def test_folders_past_the_limit_are_not_followed_and_the_row_says_so(tmp_path, monkeypatch):

@@ -439,8 +439,6 @@ text) had these already. Left:
   overwritten too is not listed, and nothing says that such text is there.
 - [x] (done 2026-12-27) logfile, check-times and its history: `$LogFile` is read in pieces, and of one larger than 256 MiB the part
   up to its newest records, which is said. A crafted size took that much memory. A bad sector costs its log page, not the log.
-- [ ] recycle: what `$LogFile` shows of recycled folders still needs the whole log (128 MiB at most, no bad sector); else the row says that
-  it was not read.
 - [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither
   for damage nor for a lost source).
 - [ ] evtx: compare with wevtutil on logs of Windows 7, 10 and Server, and on a live log not closed cleanly.

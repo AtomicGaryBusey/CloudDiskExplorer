@@ -236,13 +236,16 @@ def test_a_record_changed_after_what_was_read_of_the_log_is_a_note(env, clean, t
     finally:
         disk.close()
     changed, real = struct.unpack_from("<Q", raw, 8)[0], timecheck.read_logfile
-    for partly, lost, last, severity in (("", False, changed - 1, "inconsistent"), ("in part", False, changed - 1, "note"),
-                                         ("in part", False, changed, "inconsistent"), ("damaged", True, changed, "note")):
-        def read(source, partly=partly, lost=lost, last=last):
+    # what is missing counts only between the logged creation and the record's own last change
+    for partly, missing, last, severity in (
+            ("", (), changed - 1, "inconsistent"), ("in part", (), changed - 1, "note"), ("in part", (), changed, "inconsistent"),
+            ("damaged", [(changed, changed + 9)], changed, "note"), ("damaged", [(changed - 9, changed)], changed, "note"),
+            ("damaged", [(changed + 1, 1 << 64)], changed, "inconsistent"), ("damaged", [(0, 9)], changed, "inconsistent")):
+        def read(source, partly=partly, missing=missing, last=last):
             records = real(source)
             for lsn in [lsn for lsn in records if lsn > last]:
                 del records[lsn]
-            records.partly, records.lost = partly, lost
+            records.partly, records.missing = partly, missing
             return records
         monkeypatch.setattr(timecheck, "read_logfile", read)
         report = run(forged, capsys, "--only", "logfile")
@@ -250,3 +253,30 @@ def test_a_record_changed_after_what_was_read_of_the_log_is_a_note(env, clean, t
         assert finding["path"] == "/normal.txt" and finding["severity"] == severity
         assert ("one can be in the rest" in finding["detail"]) == (severity == "note")
         assert report["coverage"]["logfile"].get("log", "") == partly
+
+
+def test_one_changed_bit_in_another_log_page_does_not_excuse_a_forged_time(env, clean, tmp_path, capsys):
+    """The commit security review of 991cd989: it made a note of every finding by the log."""
+    from cdexp import logfile
+
+    forged = tmp_path / "forged.vhd"
+    fixturecopy.copy(clean, forged)
+    setmace(forged, ["normal.txt"], FORGED)
+    disk = cli.open_any(str(forged))
+    try:
+        raw = next(v for v in volumes(disk) if v.fs_type == "ntfs").fs.mft.get("$LogFile").open().read()
+    finally:
+        disk.close()
+    # the page with the oldest record: older than any file still there
+    oldest = logfile.read(raw).records[0].lsn
+    at = next(at for at in range(4 * 4096, len(raw), 4096) if raw[at:at + 4] == b"RCRD"
+              and struct.pack("<Q", oldest) in raw[at:at + 4096])
+    data = forged.read_bytes()
+    assert data.count(raw[at:at + 4096]) == 1
+    place = data.index(raw[at:at + 4096]) + 510
+    with open(forged, "r+b") as f:
+        f.seek(place)
+        f.write(bytes([data[place] ^ 1]))
+    report = run(forged, capsys, "--only", "logfile")
+    assert "are damaged" in report["coverage"]["logfile"]["log"]
+    assert [(f["path"], f["severity"]) for f in report["findings"]] == [("/normal.txt", "inconsistent")]

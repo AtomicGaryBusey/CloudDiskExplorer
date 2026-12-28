@@ -451,7 +451,8 @@ def test_a_bad_sector_costs_the_records_of_its_page(raw_log, within):
     log = logfile.read(BadDisk(raw_log, range(at, at + 512)))
     left = {r.lsn for r in log.records}
     assert left < whole and len(left) > 0.9 * len(whole)
-    assert (log.unread, log.broken, log.lost, log.skipped) == (512, 0, True, 0)
+    assert (log.unread, log.broken, log.skipped) == (512, 0, 0)
+    assert all(any(first <= lsn < end for first, end in log.missing) for lsn in whole - left)
     assert log.partly().startswith("512 bytes of the $LogFile cannot be read")
 
 
@@ -460,9 +461,9 @@ def test_a_page_written_in_part_is_said_and_costs_its_own_records(raw_log):
     at = _pages_of(raw_log)[20]
     data[at + 1024 - 2] ^= 1                                # the second sector's check value
     log = logfile.read(bytes(data))
-    assert (log.unread, log.broken, log.lost) == (0, 1, True) and "1 log page(s)" in log.partly()
+    assert (log.unread, log.broken) == (0, 1) and "1 log page(s)" in log.partly()
     whole = logfile.read(raw_log)
-    assert len(log.records) < len(whole.records) and not whole.lost and not whole.partly()
+    assert len(log.records) < len(whole.records) and not whole.missing and not whole.partly()
 
 
 def test_restart_pages_that_cannot_be_read(raw_log):
@@ -499,6 +500,49 @@ def test_both_commands_say_that_a_log_is_damaged(tmp_path, monkeypatch, capsys, 
     disk = cli.open_any(str(path))
     try:
         fs = next(v for v in volumes(disk) if v.fs_type == "ntfs").fs
-        assert logfile.read_logfile(fs.mft.get("$LogFile").open()).lost
+        assert logfile.read_logfile(fs.mft.get("$LogFile").open()).missing
     finally:
         disk.close()
+
+
+def test_what_is_missing_is_placed_by_the_page_it_was_in(raw_log):
+    """Each log page broken in turn: the LSNs it held are named as missing, and few others."""
+    whole = logfile.read(raw_log)
+    held = {r.lsn for r in whole.records}
+    area = [at for at in range(2 * PAGE, len(raw_log), PAGE) if raw_log[at:at + 4] == b"RCRD"]
+    for at in area:
+        data = bytearray(raw_log)
+        data[at + 510] ^= 1
+        log = logfile.read(bytes(data))
+        # 1066012: left of an earlier pass, in a copy only; its place in the area was written over long since
+        lost = held - {r.lsn for r in log.records} - {1066012}
+        assert all(any(first <= lsn < end for first, end in log.missing) for lsn in lost), at
+        if at >= AREA:
+            assert sum(end - first for first, end in log.missing) <= 2 * PAGE // 8 + 2, at
+            if at <= (whole.current_lsn << 3) % (1 << 21):  # written in this pass: what was there before is gone anyway
+                assert all(first > whole.current_lsn - PAGE // 8 for first, _ in log.missing), at
+        else:                                               # a copy: nothing older than the last checkpoint is in doubt
+            assert not lost and all(first >= log.current_lsn or end == first + 1 for first, end in log.missing), at
+    assert len(area) == 47
+
+
+def test_a_broken_page_that_a_copy_replaces_is_not_missing(windows):
+    d, _ = windows
+    disk = cli.open_any(str(d / "live.vhdx"))
+    try:
+        fs = next(v for v in volumes(disk) if v.fs_type == "ntfs").fs
+        raw = fs.mft.get("$LogFile").open().read()
+    finally:
+        disk.close()
+    whole = logfile.read(raw)
+    copied = next(r for r in whole.records if r.in_copy and r.lsn > whole.current_lsn)
+    for at in range(AREA, len(raw), PAGE):                  # the older version of that copy's page, in the circular area
+        page = logfile.fixup(raw[at:at + PAGE]) if raw[at:at + 4] == b"RCRD" else None
+        if page and at <= (copied.lsn << 3) % (1 << 22) < at + PAGE:
+            data = bytearray(raw)
+            data[at + 510] ^= 1
+            log = logfile.read(bytes(data))
+            assert log.broken == 1 and copied.lsn in {r.lsn for r in log.records}
+            assert not any(first <= copied.lsn < end for first, end in log.missing)
+            return
+    pytest.skip("that page has no older version in this log")
