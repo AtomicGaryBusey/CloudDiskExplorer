@@ -132,6 +132,35 @@ def test_nor_when_it_is_marked_as_macos_marks_one(opened):
     assert row["size"] == 22 and "not those" in note(row)
 
 
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_compressed_file_is_no_link_either(opened, marked):
+    """Its data is in an attribute, and both its forks are empty (the commit security review)."""
+    def change(data):
+        at = finder_type(data, "one.txt", b"hlnkhfs+")              # a link already: its record alone changes
+        flags, = struct.unpack_from(">H", data, at + 2)
+        if marked:
+            data[at + 2:at + 4] = struct.pack(">H", flags | 0x20)
+            data[at + 44:at + 48] = struct.pack(">I", kept_id(data))
+        data[at + 41] |= 0x20
+
+    _, _, idx = opened("hfs-links-linux.img.gz", change)
+    row = idx.lookup("/one.txt")
+    assert "or is marked compressed, as no link is" in note(row)
+    assert (row["size"], "is its own" in note(row)) == ((22, False) if marked else (0, True))
+    assert note(idx.lookup("/folder/two.txt")) is None
+
+
+def test_nor_is_one_with_attributes(opened):
+    """The mark that it has some can be cleared: those it has count too."""
+    fs = apple.HfsFS.__new__(apple.HfsFS)
+    fs.problems, fs._links = [], apple.HfsLinks()
+    fs._links.names, fs._links.kept = {9: ("iNode", 5)}, {("iNode", 5): 7}
+    kept, link = apple.Entry("/k", "k", "file", 3, 7), apple.Entry("/x", "x", "file", 0, 9)
+    link.streams, fs._by_ref, fs._linked = [apple.XattrStream("user.k", 4)], {7: kept, 9: link}, [(link, 9)]
+    fs._read_links()
+    assert (link.ref, len(link.streams)) == (9, 1) and "what is given here is its own" in link.note
+
+
 def kept_id(data):
     """The catalog ID of the file that the private folder keeps for /one.txt."""
     at = -1

@@ -152,15 +152,18 @@ class HfsLinks:
     the file's own catalog ID for the number and marks the record so; earlier ones and Linux take any number, and
     libfshfs takes those records for empty files. A second name of a folder (Time Machine makes them) is an alias's
     record, and the folder is `dir_` and the number, in a private folder of its own. The type is only Finder information,
-    which any program can set: a record with data of its own is no link, whatever its type (`own`)."""
+    which any program can set: a record with data of its own is no link, whatever its type (`own`), nor one with
+    attributes (`more`), where a compressed file has its data: a link's are the file's."""
 
     FOLDERS = {"\0\0\0\0HFS+ Private Data": "iNode", ".HFS+ Private Directory Data\r": "dir_"}
     TYPES = {b"hlnkhfs+": "iNode", b"fdrpMACS": "dir_"}
-    HAS_CHAIN = 0x20            # a catalog record's flag (kHFSHasLinkChainMask)
+    HAS_CHAIN = 0x20            # a catalog record's flags (kHFSHasLinkChainMask)
+    HAS_ATTRIBUTES = 0x04       # (kHFSHasAttributesMask)
 
     def __init__(self):
         self.names: dict[int, tuple[str, int]] = {}         # the record's own ID -> what it is a name of
         self.own: dict[int, tuple[int, int]] = {}           # of those with data: its size, and the first block of it
+        self.more: set[int] = set()                         # of those marked as having attributes, or as compressed
         self._created: dict[int, bytes] = {}
         self._dates: set[bytes] = set()                     # the root's and the private folders' creation dates
         self.kept: dict[tuple[str, int], int] = {}          # that -> its catalog ID
@@ -185,6 +188,8 @@ class HfsLinks:
         if start == "iNode" or start and flags & self.HAS_CHAIN:
             self.names[own] = start, struct.unpack_from(">I", data, record + 44)[0]
             self._created[own] = data[record + 12:record + 16]
+            if flags & self.HAS_ATTRIBUTES or data[record + 41] & UF_COMPRESSED:
+                self.more.add(own)
             for at in (88, 168) if start == "iNode" else (88,):         # an alias has a resource fork
                 size, extents = _hfs_fork(data, record + at) if record + at + 80 <= len(data) else (0, [])
                 if size or extents:
@@ -743,6 +748,14 @@ class HfsFS:
                               f"its own record holds {size:,} bytes, from the volume's block {block}: "
                               + ("those are what is given here" if entry.ref == own else "what is given here is "
                                  f"{start}{number}'s, not those"))
+                continue
+            mine = entry.ref == own and any(s.name != FINDER_INFO and (start, s.name) != ("dir_", RESOURCE_FORK)
+                                            for s in entry.streams)
+            if mine or own in self._links.more:
+                entry.note = (f"marked as another name (a hard link) of {start}{number} in the volume's private folder, but "
+                              f"its own record has attributes, or is marked compressed, as no link is: "
+                              + ("what is given here is its own" if entry.ref == own else f"what is given here is "
+                                 f"{start}{number}'s, not what they hold"))
                 continue
             if not self._links.dated(own):
                 entry.note = ("a hard link, but not dated as macOS and Linux date one: they show an empty file of its own "
