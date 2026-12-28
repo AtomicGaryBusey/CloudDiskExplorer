@@ -790,7 +790,7 @@ def test_a_solid_block_that_cannot_be_is_an_error(monkeypatch):
         return str(said.value)
     assert "with LZMS compression in chunks of 134217728 bytes is not decompressed" in why(8, "<II", 1 << 27, 3)
     assert "unknown (9)" in why(12, "<I", 9) and "chunks of 0 bytes" in why(8, "<I", 0)
-    assert "says it holds" in why(0, "<Q", 1 << 32) and "more than 1048576 chunks" in why(0, "<Q", 1 << 60)
+    assert "says it holds" in why(0, "<Q", 1 << 32) and "says it holds" in why(0, "<Q", 1 << 60)
     assert "a size that cannot be" in why(16, "<I", 1 << 30) and "a size that cannot be" in why(16, "<I", 0)
     assert "is damaged" in why(16, "<I", 100)
     monkeypatch.setattr(wim, "MAX_BLOCKS", 1)
@@ -821,12 +821,68 @@ def test_a_file_in_a_solid_block_costs_what_lies_before_it_only(made, monkeypatc
     assert len(decoder.raw) == 0 or len(decoder.out) < decoder.size
 
 
-def test_only_a_few_chunks_are_kept():
+def test_only_a_few_chunks_are_kept(monkeypatch):
+    monkeypatch.setattr(wim._Block, "_decoder", lambda self, data, whole, index: data.ljust(whole, b"\0"))
     data = random.Random(4).randbytes(4096 * 8)
-    fs = _open(_solid(data, files=[(n * 4096, 100) for n in range(8)], chunk=4096))
+    raw = bytearray(_solid(data, files=[(n * 4096, 100) for n in range(8)], chunk=4096, kind=2))
+    at = raw.index(struct.pack("<QII", len(data), 4096, 2)) + 16
+    struct.pack_into("<8I", raw, at, *[4000] * 8)               # no longer stored
+    fs = _open(bytes(raw))
     for m in fs.reading_order(_held(fs)):
-        assert fs.verify(m)[0]
+        fs.open(m).read()
     assert [index for _, index in fs._kept] == [5, 6, 7]
+
+
+def test_a_stored_chunk_is_read_only_where_it_is_asked_for():
+    """A stored block can say any size of chunk: a read of 10 bytes must not take all of it, nor keep it."""
+    class Counted(io.BytesIO):
+        most = 0
+
+        def read(self, n=-1):
+            got = super().read(n)
+            self.most = max(self.most, len(got))
+            return got
+
+    fh = Counted(_solid(random.Random(5).randbytes(1 << 21), files=[((1 << 20) + 5, 10)], chunk=1 << 22))
+    fs = wim.WimFS(fh)
+    (m,) = _held(fs)
+    fh.most = 0
+    assert fs.verify(m)[0] and fh.most == 16 and not fs._kept
+
+
+def test_a_block_that_cannot_be_takes_nothing_from_the_others(monkeypatch):
+    """The chunks that blocks may have together: one that says it has more than it can hold used them up for all."""
+    monkeypatch.setattr(wim, "MAX_CHUNKS", 5)
+    data = bytearray(_solid(b"a" * 100, b"b" * 100, files=[(0, 5)]))
+    good = _solid(b"c" * 100, files=[(0, 7)])
+    fs = _open(good)
+    (m,) = _held(fs)
+    fs._runs.append([wim.replace(fs._runs[0][0], packed=17)])
+    for _ in range(9):
+        with pytest.raises(ArchiveError, match="says it holds"):
+            fs._blocks(1)
+    assert fs.verify(m)[0] and fs._chunks_left == 4
+    fs = _open(bytes(data))                     # and one whose second block is damaged
+    second = fs._runs[0][1]
+    fs._runs[0][1] = wim.replace(second, packed=17)
+    with pytest.raises(ArchiveError, match="says it holds"):
+        fs._blocks(0)
+    assert fs._chunks_left == 5
+
+
+def test_a_list_of_files_far_into_a_solid_block_costs_what_lies_before_it(made, monkeypatch):
+    """Against the bytes that all images' lists may take, or a small list costs a chunk for each image."""
+    fs = _open(made["solid.esd"])
+    far = fs.lookup("/small.txt").info["_blob"]
+    fs._kept.clear()
+    before = fs._unpacked
+    assert fs._pieces(far) == b"hello from a small file"
+    assert fs._unpacked - before == 47_452 + far.offset + far.size
+    fs._kept.clear()
+    monkeypatch.setattr(wim, "MAX_METADATA_ALL", fs._unpacked + 100_000)
+    with pytest.raises(ArchiveError, match="more than the"):
+        fs._pieces(far)
+    assert not any(len(d.out) for d in fs._kept.values())
 
 
 def test_several_readers_of_one_chunk(made):
@@ -842,10 +898,12 @@ def test_several_readers_of_one_chunk(made):
 def test_links_in_solid_blocks_have_a_budget(made, monkeypatch):
     fs = _open(made["solid.esd"])
     assert fs.lookup("/link.txt").link == "folder\\random.bin" and fs.lookup("/junction").link.endswith("\\folder\\deeper")
-    monkeypatch.setattr(wim, "MAX_LINKS", 553_700)      # the junction's data ends after that
+    monkeypatch.setattr(lzms, "STEP", 10)
+    cost = 47_452 + 553_671 + 80                        # of the link: the chunk as it is packed, and up to the link's end
+    monkeypatch.setattr(wim, "MAX_LINKS", cost - 1)
     fs = _open(made["solid.esd"])
     assert fs.lookup("/link.txt").link is None and "was not read" in fs.lookup("/link.txt").info["note"]
-    monkeypatch.setattr(wim, "MAX_LINKS", 553_760)
+    monkeypatch.setattr(wim, "MAX_LINKS", cost + 50)   # the junction's data is 95 bytes after it
     fs = _open(made["solid.esd"])
     assert fs.lookup("/link.txt").link == "folder\\random.bin" and fs.lookup("/junction").link is None
 

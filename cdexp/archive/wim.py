@@ -30,6 +30,7 @@ from itertools import accumulate
 
 from . import ArchiveError, ArchiveFS, Member, filetime
 from .. import lzms, seeking
+from ..unread import unanswered
 from ..wof import WofError, WofStream, _decompressor
 
 MAGIC = b"MSWIM\0\0\0"
@@ -92,6 +93,10 @@ class Part:
     head: bytes
 
 
+class _Far(ArchiveError):
+    """What says where a link leads costs too much to read."""
+
+
 class _TooMuch(ArchiveError):
     """More than is listed: the rest of it is not."""
 
@@ -103,7 +108,7 @@ class _Over(ArchiveError):
 class _Block:
     """A solid block: its chunks' places, and how to read them."""
 
-    def __init__(self, fs: "WimFS", at: Resource):
+    def __init__(self, fs: "WimFS", at: Resource, left: int):
         self.fs, self.at = fs, at
         if at.packed < 16 or at.offset + at.packed > fs._end_of(at):
             raise ArchiveError("a solid block goes on past the end of the file")
@@ -116,49 +121,58 @@ class _Block:
         if self.method is not None and not (4096 <= self.chunk <= CHUNKS.get(self.method, 0)) or self.chunk & self.chunk - 1 or not self.chunk:
             raise ArchiveError(f"a solid block with {self.method or 'no'} compression in chunks of {self.chunk} bytes is not decompressed")
         count = -(-self.size // self.chunk)
-        fs._chunks_left -= count
-        if fs._chunks_left < 0:
-            raise ArchiveError(f"its solid blocks have more than {MAX_CHUNKS} chunks")
         if 16 + 4 * count > at.packed:
             raise ArchiveError(f"a solid block that says it holds {self.size} bytes, in {at.packed}")
+        if count > left:                # `left`: what the others leave of MAX_CHUNKS
+            raise ArchiveError(f"its solid blocks have more than {MAX_CHUNKS} chunks")
         raw = fs.fh.read(4 * count)
         if len(raw) < 4 * count:
             raise ArchiveError("a solid block whose table of chunks cannot be read")
         self.places = [0, *accumulate(struct.unpack(f"<{count}I", raw))]
 
-    def read(self, offset: int, size: int) -> bytes:
-        """Some bytes from `offset` on: as far as its chunk goes, at most."""
+    def read(self, offset: int, size: int, spend=None) -> bytes:
+        """Some bytes from `offset` on: as far as its chunk goes, at most. `spend` is told, before the work, how many bytes
+        are read and decompressed for it, and raises when that is too many."""
+        spend = spend or (lambda n: None)
         index, inside = divmod(offset, self.chunk)
         whole = min(self.chunk, self.size - index * self.chunk)
         end = min(inside + size, whole)
         kept, key = self.fs._kept, (self.at.offset, index)
+        start, stop = self.places[index], self.places[index + 1]
+        first = self.at.offset + 16 + 4 * (len(self.places) - 1)
         decoder = kept.pop(key, None)
         if decoder is None:
-            start, stop = self.places[index], self.places[index + 1]
-            first = 16 + 4 * (len(self.places) - 1)
-            if first + stop > self.at.packed or not 0 < stop - start <= whole:
+            if first + stop > self.at.offset + self.at.packed or not 0 < stop - start <= whole:
                 raise ArchiveError(f"chunk {index} of a solid block has a size that cannot be ({stop - start} bytes)")
-            self.fs.fh.seek(self.at.offset + first + start)
-            data = self.fs.fh.read(stop - start)
-            if len(data) < stop - start:
-                raise ArchiveError(f"chunk {index} of a solid block cannot be read whole")
-            decoder = data if len(data) == whole else self._decoder(data, whole, index)
+            if stop - start == whole:           # stored: only what is asked for is read, and nothing is kept
+                spend(end - inside)
+                return self._bytes(first + start + inside, end - inside, index)
+            if self.method is None:
+                raise ArchiveError(f"chunk {index} of a solid block is damaged: stored, and its size is not that of what it holds")
+            spend(stop - start + (0 if self.method == "LZMS" else whole))
+            decoder = self._decoder(self._bytes(first + start, stop - start, index), whole, index)
         while len(kept) >= KEPT_CHUNKS:
             del kept[next(iter(kept))]
         kept[key] = decoder
         if isinstance(decoder, bytes):
             return decoder[inside:end]
+        spend(max(0, end - len(decoder.out)))
         try:
             return bytes(decoder.upto(end)[inside:end])
         except ValueError as exc:
             raise ArchiveError(f"chunk {index} of a solid block is damaged: {exc}") from None
 
+    def _bytes(self, at: int, size: int, index: int) -> bytes:
+        self.fs.fh.seek(at)
+        data = self.fs.fh.read(size)
+        if len(data) < size:
+            raise ArchiveError(f"chunk {index} of a solid block cannot be read whole")
+        return data
+
     def _decoder(self, data: bytes, whole: int, index: int):
         try:
             if self.method == "LZMS":
                 return lzms.Decoder(data, whole)
-            if self.method is None:
-                raise ValueError("stored, and its size is not that of what it holds")
             made = _decompressor(self.method.lower())(data, whole)
         except (ValueError, IndexError, struct.error) as exc:
             raise ArchiveError(f"chunk {index} of a solid block is damaged: {exc}") from None
@@ -171,7 +185,7 @@ class _InBlocks(io.RawIOBase):
     """Data in a row of solid blocks, which count as one."""
 
     def __init__(self, fs: "WimFS", blob: Resource):
-        self.fs, self.at, self.size, self.pos = fs, blob.offset, blob.size, 0
+        self.fs, self.at, self.size, self.pos, self.spend = fs, blob.offset, blob.size, 0, None
         with fs._reading:
             self.blocks, self.starts, total = fs._blocks(blob.run)
         if blob.offset + blob.size > total:
@@ -198,7 +212,7 @@ class _InBlocks(io.RawIOBase):
         n = bisect_right(self.starts, at) - 1
         block = self.blocks[n]
         with self.fs._reading:          # a chunk's decoder goes on from where the last read left it
-            data = block.read(at - self.starts[n], want)
+            data = block.read(at - self.starts[n], want, self.spend)
         buffer[:len(data)] = data
         self.pos += len(data)
         return len(data)
@@ -253,7 +267,7 @@ class WimFS(ArchiveFS):
         self._order: list[tuple[bytes, Resource]] = []      # every piece of this file, those of one SHA-1 too
         self._lists: list[tuple[bytes, Resource]] = []
         self._runs: list[list[Resource]] = []           # of solid blocks, each a row in one part's table
-        self._opened: dict[int, tuple] = {}
+        self._opened: dict[int, tuple | str] = {}
         self._kept: dict[tuple[int, int], object] = {}
         self._chunks_left = MAX_CHUNKS
         self._reading = threading.Lock()
@@ -265,11 +279,23 @@ class WimFS(ArchiveFS):
     def _blocks(self, run: int) -> tuple[list[_Block], list[int], int]:
         """The blocks of a row, where each starts in what they hold together, and how much that is."""
         if run not in self._opened:
-            if len(self._runs[run]) > MAX_BLOCKS:
-                raise ArchiveError(f"{len(self._runs[run])} solid blocks")
-            blocks = [_Block(self, at) for at in self._runs[run]]
-            starts = [0, *accumulate(block.size for block in blocks)]
-            self._opened[run] = blocks, starts[:-1], starts[-1]
+            blocks, left = [], self._chunks_left
+            try:
+                if len(self._runs[run]) > MAX_BLOCKS:
+                    raise ArchiveError(f"{len(self._runs[run])} solid blocks")
+                for at in self._runs[run]:
+                    blocks.append(_Block(self, at, left))
+                    left -= len(blocks[-1].places) - 1
+            except ArchiveError as exc:
+                if unanswered(exc) is not None:
+                    raise
+                self._opened[run] = str(exc)        # said again, not tried again; it takes nothing from the others
+            else:
+                self._chunks_left = left
+                starts = [0, *accumulate(block.size for block in blocks)]
+                self._opened[run] = blocks, starts[:-1], starts[-1]
+        if isinstance(self._opened[run], str):
+            raise ArchiveError(self._opened[run])
         return self._opened[run]
 
     def _parts_here(self, head: bytes) -> list[Part]:
@@ -464,8 +490,12 @@ class WimFS(ArchiveFS):
         if isinstance(stream, _Chunks):
             step = self.chunk
             self._spend(min(stream.base, stream.TABLE_WINDOW * stream.entry))   # what the first piece reads of its table
+        solid = isinstance(stream, _InBlocks)
+        if solid:                       # it costs what lies before it too, which `read` counts
+            stream.spend = self._spend
         while len(data) < image.size:
-            self._spend(min(step, image.size - len(data)))
+            if not solid:
+                self._spend(min(step, image.size - len(data)))
             piece = stream.read(min(step, image.size - len(data)))
             if not piece:
                 raise ArchiveError(f"its list of files ends after {len(data)} of {image.size} bytes")
@@ -656,35 +686,32 @@ class WimFS(ArchiveFS):
 
     def _lead(self) -> None:
         """Where the links whose data is in solid blocks lead: in the order of the blocks, as far as MAX_LINKS goes."""
-        spent, chunk, reached, known = 0, None, 0, {}
+        left, known = MAX_LINKS, {}
+
+        def spend(size: int) -> None:
+            nonlocal left
+            if size > left:
+                raise _Far("it is far into a solid block")
+            left -= size
+
         for blob, tag, member in sorted(self._links, key=lambda one: (one[0].run, one[0].offset)):
             if (blob, tag) not in known:
-                target = None
                 try:
-                    with self._reading:
-                        blocks, starts, _ = self._blocks(blob.run)
-                    n = max(0, bisect_right(starts, blob.offset) - 1)
-                    index, inside = divmod(blob.offset - starts[n], blocks[n].chunk) if blocks else (0, 0)
-                    if (blob.run, n, index) != chunk:
-                        chunk, reached = (blob.run, n, index), 0
-                    cost = max(0, inside + blob.size - reached)
-                    if blob.size > MAX_REPARSE:
-                        pass
-                    elif spent + cost > MAX_LINKS:
-                        member.info["note"] = "where it leads was not read: that is far into a solid block; `cat` gives its data"
-                        continue
-                    else:
-                        spent, reached = spent + cost, max(reached, inside + blob.size)
-                        target = self._leads(blob, tag)
-                except ArchiveError:
-                    pass
-                known[blob, tag] = target
+                    known[blob, tag] = self._leads(blob, tag, spend) if blob.size <= MAX_REPARSE else None
+                except _Far:
+                    member.info["note"] = "where it leads was not read: that is far into a solid block; `cat` gives its data"
+                    continue
             member.link = known[blob, tag]
 
-    def _leads(self, blob: Resource, tag: int) -> str | None:
+    def _leads(self, blob: Resource, tag: int, spend=None) -> str | None:
         try:
-            raw = self._stream(blob).read(blob.size)
+            stream = self._stream(blob)
+            if spend is not None:
+                stream.spend = spend
+            raw = stream.read(blob.size)
             place, size, shown, shown_size = struct.unpack_from("<HHHH", raw)
+        except _Far:
+            raise
         except (ArchiveError, struct.error):
             return None
         names = 12 if tag == SYMLINK else 8
