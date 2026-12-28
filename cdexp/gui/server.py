@@ -1792,7 +1792,7 @@ class App:
             # round r1204: a hashed diff refused at 115 minutes, most of it one 8 GB VM.vmdk, which find, capped and
             # in no size order, could not name)
             largest = [{"path": row[0], "size": row[1], "ref": row[2]} for row in side.index.db.execute(
-                "SELECT path, size, ref FROM entries WHERE kind = 'file' AND deleted = 0" + where
+                "SELECT path, size, ref, exact FROM entries WHERE kind = 'file' AND deleted = 0" + where
                 + " ORDER BY size DESC, path LIMIT ?", (*args, DIFF_ROOT_LARGEST))]
             # folders under the root the index build could not read: the totals leave out what they hold (the
             # adversarial review of 2026-11-12: a side sized short, and nothing said)

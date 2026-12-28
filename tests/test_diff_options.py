@@ -852,6 +852,10 @@ def test_the_summary_says_where_each_side_was_compared_from(tmp_path):
     ask(sized)
     assert [f["path"] for f in largest["last"]] == ["/d2/c", "/d/a", "/d/sub/b", "/d.txt"]
     assert "diff-root-largest" in gui_server.FEATURES
+    # a crafted ReFS folder's ID makes refs past 2^63: given exactly, as the file is opened by it, not rounded
+    crafted = (1 << 80) | 7
+    ask(_index(tmp_path / "crafted", [("/f", "file", 9, crafted, SEC, SEC, 0)]), root="/")
+    assert largest["last"] == [{"path": "/f", "size": 9, "ref": crafted}]
     with pytest.raises(ApiError, match="not a folder on 0"):
         ask(a, root="/2026-01-01-000000.backup/x.txt")
     two = _index(tmp_path / "two", [("/2026-01-01-000000.backup", "dir", 0, 5, None, None, 0),

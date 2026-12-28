@@ -278,7 +278,8 @@ Done the same day, before the rest of r1218 (the owner's order): **View** (text,
 command line (`inner:`), the API (`open-inner`) and the MCP server (`cdexp_open_inner`, and `cdexp_read_file` for
 text) had these already. Left:
 - [x] (done 2026-12-23: the `exact` column) A time before 1677-09-21 or after 2262-04-11 loses digits in the index.
-- [ ] (found 2026-12-23) Queries that name time or ref columns still get the rounded value: `refs-mlog`'s folder map stops
+- [x] (done by 2026-12-28: each asks for the exact value; the last was the `ref` of `diff-root`'s largest files. APFS times cannot
+  pass 64 bits) (found 2026-12-23) Queries that name time or ref columns still get the rounded value: `refs-mlog`'s folder map stops
   at a crafted folder ID past 2^63, `journal` on ReFS misses such a folder's paths, and `check-times` misses a difference
   under about 16 microseconds between two times out of range.
 - [x] (done 2026-12-23: at:OFFSET:apfsN and at:OFFSET:zfsID) An encrypted APFS or ZFS volume found at an offset
