@@ -145,6 +145,60 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261228: 1433f7ab (named 2026-12-27 in the evening, 2026-12-28 in UTC; tag object `bab57496`)
+
+The thirty-ninth named build, named on my own judgment under the owner's standing word of 2026-12-19. 46 commits after `stable-20261227b`, records of
+builds among them. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** a damaged `$LogFile` no longer loses the whole log for `logfile` and `check-times`. What could not be read, or was wiped,
+  is said, and a verdict that depends on it is held back only where the damage can reach it.
+- **Fixed, can affect results:** an image that lacks its end is said to be cut short: a split image, a DMG, and a file system with no partition table.
+- **Fixed, can affect results:** a VMDK whose grain table is damaged is read from its second copy. Before, the damaged part read as zeros, unsaid.
+- **Fixed, can affect results:** on FAT and exFAT, `check-volume` no longer calls the files after a sector of zeros in a folder lost.
+- **Fixed, can affect results:** the index of a disk made of several files, one of them at a URL, is no longer reused after a later file changed. Such disks
+  are indexed again.
+- **Fixed:** an index that is finished while the earlier one is being read is kept, and takes its place later.
+- **Fixed, security:** no part of a URL of a disk opened for the session, when the disk is made of several, is in an error or a job's message.
+- **New:** Windows images (WIM) are read; qcow2 images at an internal snapshot, with extended L2 entries, or with their data in another file; `check-image`
+  checks a DMG against its own CRC-32s; `check-volume` checks XFS quota records.
+- **New:** the extended attributes of files on ext and XFS in `stat`, Properties, `cat --ea` and the API; `persistence` lists programs with file capabilities.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- **Can affect results:** `find --with` lists nothing, and does not say that cdexp does not look there, for a filter of another file system: `--with ea`
+  on ext and XFS, whose files can have extended attributes (`stat` lists one file's)*.
+- In the GUI's API, an extended attribute of an ext or XFS file whose name is not UTF-8 cannot be downloaded; `cat --ea` on macOS and Linux gives it*.
+- WIM: those compressed with LZMS (.esd) are refused by name, the other parts of a split set are not read, and owners and access lists are not shown.
+- The extended attributes of Btrfs, F2FS and EROFS files are not shown, and XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+Commit `1433f7abb2fd7e9d557b5fefbb75ed95763cad6e`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,493 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two tests that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 960 of 960 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 59 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,529 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 960 of 960 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 139 min |
+| Linux ARM64 (the ZGX) | 2 | not run yet | | | | | |
+| Windows ARM64 (Surface laptop) | 2 | not run yet | | | | | |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM reading was not tried on a full-size `install.wim`.
+The readers of damaged logs and images were tried on images damaged on purpose, not on a real failing disk.
+
+The MCP server's build for it is `2dd594d7` (`mcp-stable-20261228`, tag object `75f6e3c5`), whose suite passed against it on macOS (12,114 passed, 88 skipped, 0 failed) and Windows
+x64 (12,079 passed, 123 skipped, 0 failed).
+
 ### stable-20261227b: d0c167d3 (named 2026-12-27, tag object `5fc2d160`)
 
 The thirty-eighth named build, named on my own judgment under the owner's standing word of 2026-12-19. 26 commits after `stable-20261227`. CHANGELOG.md
