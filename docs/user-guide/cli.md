@@ -2778,8 +2778,9 @@ the API's `allocated=1` and `shared=1`. A matching stream is printed as `PATH:ST
 stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory stream such as
 `/Windows/Tracing:test.dll`.
 
-`--with WHAT` keeps only entries that have the given metadata (NTFS, except `mixed-utc-offsets`); repeat it to
-require several.
+`--with WHAT` keeps only entries that have the given metadata; repeat it to require several. All but `truncated-times`
+are looked for on one file system only: NTFS, or exFAT for `mixed-utc-offsets`. On another they are refused, as an empty
+list would read as "no file here has one".
 Use the pattern `'*'` to search the whole volume.
 
 | `WHAT` | Entries with | On clean Windows Server 2016, 2019 and 2022 volumes |

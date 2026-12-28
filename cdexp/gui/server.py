@@ -1652,12 +1652,16 @@ class App:
                     mode = cli.mode_filter(query["mode"], index.meta().get("fs_type"))
                 except SystemExit as exc:
                     raise ApiError(400, str(exc), "bad_request") from None
+            try:
+                having = cli.with_filters(filters, index.meta().get("fs_type"))
+            except SystemExit as exc:
+                raise ApiError(400, str(exc), "bad_request") from None
             keep = cli.find_filter(query.get("under"), kinds, excludes,
                                    index.meta().get("fs_type") in ("ntfs", "fat", "exfat", "refs"), times)
             # Both queries come in path order, so merging them keeps the results in order, and reading
             # stops after FIND_LIMIT + 1 entries that pass every filter ('*' matches them all).
             names = ((row["path"], "", row) for row in index.find(pattern, **deleted)
-                     if keep(row) and all(cli.WITH_FILTERS[f](row) for f in filters) and (zone is None or zone(row))
+                     if keep(row) and all(has(row) for has in having) and (zone is None or zone(row))
                      and (mode is None or mode(row)))
             # Alternate data stream names match too (*.dll finds C:\Windows\Tracing:x.dll); such a
             # result is the owning entry plus "stream". `find --with` lists entries, not streams.

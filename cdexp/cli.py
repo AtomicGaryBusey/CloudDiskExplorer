@@ -3590,6 +3590,20 @@ WITH_FILTERS = {
     "truncated-times": lambda row: _truncated(row),
     "mixed-utc-offsets": lambda row: _mixed_offsets(row),
 }
+WITH_ONLY = {"mixed-utc-offsets": "exfat", **dict.fromkeys(
+    ("ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name"), "ntfs")}
+
+
+def with_filters(names, fs_type: str | None) -> list:
+    """find --with: the tests of these filters. One whose data the index of such a volume never holds is refused: it
+    found nothing, which read as "no file here has one" (an ext file's extended attributes)."""
+    for name in names:
+        only = WITH_ONLY.get(name)
+        if only and fs_type != only:
+            more = "; `stat` lists the extended attributes of one file" if name == "ea" and fs_type in ("ext", "xfs") else ""
+            raise SystemExit(f"--with {name}: cdexp looks for this on {'NTFS' if only == 'ntfs' else 'exFAT'} only, and this volume is "
+                             f"{fs_type or 'of another kind'}{more}")
+    return [WITH_FILTERS[name] for name in names]
 
 
 def _dedup_fields(session, row) -> list:
@@ -3762,11 +3776,12 @@ def cmd_find(args):
     _short_index(session, args.under)
     keep = find_filter(args.under, args.kind, args.exclude, session.case_insensitive, times)
     deleted = {"include_deleted": not args.no_deleted, "only_deleted": args.deleted_only}
+    having = with_filters(args.with_ or [], session.volume.fs_type)
     found = [(row["path"], row, None) for row in session.index.find(args.pattern, **deleted) if keep(row)]
     # Alternate data stream names match too: *.dll finds C:\Windows\Tracing:x.dll.
     found += [(row["path"], row, name) for row, name in session.index.find_streams(args.pattern, **deleted) if keep(row)]
-    for name in args.with_ or []:
-        found = [item for item in found if item[2] is None and WITH_FILTERS[name](item[1])]
+    if having:
+        found = [item for item in found if item[2] is None and all(has(item[1]) for has in having)]
     wanted_type = None
     if getattr(args, "type", None):
         from . import filetype
@@ -8289,7 +8304,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--exclude", action="append", metavar="PATTERN",
                    help="leave out entries whose whole path matches (* and ?; repeatable), e.g. '/.Spotlight-V100*'")
     p.add_argument("--with", dest="with_", action="append", choices=sorted(WITH_FILTERS),
-                   help="only entries that have this (repeatable; all must match). NTFS: extended attributes, "
+                   help="only entries that have this (repeatable; all must match; refused where cdexp does not look for it). NTFS: extended attributes, "
                         "a TxF marker, an object ID, an 8.3 short name, or one not derived from the long name; "
                         "truncated-times: created, modified and accessed at whole seconds or milliseconds, but "
                         "changed not (what SetFileTime-based forgery tools leave, and package extractors too); "

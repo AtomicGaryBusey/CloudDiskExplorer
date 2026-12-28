@@ -355,6 +355,32 @@ def test_a_deleted_files_inode_is_said_to_be_as_it_is_now(image, capfdbinary, tm
     assert said not in capfdbinary.readouterr().err
 
 
+@pytest.mark.parametrize("kind", ["ext4", "xfs5"])
+def test_a_search_for_what_is_not_looked_for_here_is_refused(image, kind, capsys, tmp_path, monkeypatch, server):  # noqa: F811
+    """`find --with ea` listed nothing on a volume where files have attributes."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path, fs = str(image(kind)), kind.rstrip("45")
+    assert set(cli.WITH_ONLY) == set(cli.WITH_FILTERS) - {"truncated-times"}
+    for name, only in cli.WITH_ONLY.items():
+        with pytest.raises(SystemExit) as said:
+            cli.main(["find", path, "*", "--with", name])
+        assert str(said.value) == (f"--with {name}: cdexp looks for this on {'NTFS' if only == 'ntfs' else 'exFAT'} only, and "
+                                   f"this volume is {fs}"
+                                   + ("; `stat` lists the extended attributes of one file" if name == "ea" else ""))
+        assert len(cli.with_filters([name], only)) == 1
+        with pytest.raises(SystemExit):
+            cli.with_filters([name], {"ntfs": "exfat", "exfat": "ntfs"}[only])
+    cli.main(["find", path, "*", "--with", "truncated-times"])              # any file system's times
+    server.json("POST", "/api/disks", {"name": "x", "url": path}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    cli.main(["index", "x", "-v", label])
+    capsys.readouterr()
+    answer = server.json("GET", vol_url("x", label, "find", **{"with": "ea"}), expect=400)
+    assert f"--with ea: cdexp looks for this on NTFS only, and this volume is {fs}" in json.dumps(answer)
+    server.json("GET", vol_url("x", label, "find", **{"with": "truncated-times"}))
+
+
 # -- persistence: programs with file capabilities ----------------------------------------------------------------------
 
 def _executable(path, kind):
