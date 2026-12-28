@@ -176,7 +176,8 @@ def test_attributes_are_looked_for_where_the_mark_is_cleared(opened, chain):
     assert note(idx.lookup("/folder/two.txt")) is None
 
 
-@pytest.mark.parametrize("how", ["node size", "a leaf that is none", "a record's place", "larger than the volume"])
+@pytest.mark.parametrize("how", ["node size", "a leaf that is none", "a record's place", "a record twice",
+                                 "no first leaf", "larger than the volume"])
 def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened, how):
     def change(data):
         start, = struct.unpack_from(">I", data, 1024 + 0x160 + 16)
@@ -189,6 +190,14 @@ def test_an_attributes_file_that_cannot_be_gone_through_is_said(opened, how):
             data[head + first * size + 8] = 0
         elif how == "a record's place":
             data[head + (first + 1) * size - 2:head + (first + 1) * size] = b"\xff\xff"
+        elif how == "a record twice":
+            end = head + (first + 1) * size
+            assert struct.unpack_from(">H", data, head + first * size + 10)[0] == 1
+            data[end - 4:end - 2] = data[end - 2:end]
+            data[head + first * size + 10:head + first * size + 12] = b"\0\2"
+            data[head + 20:head + 24] = struct.pack(">I", 2)
+        elif how == "no first leaf":
+            data[head + 24:head + 28] = bytes(4)
         else:
             data[1024 + 0x160:1024 + 0x168] = struct.pack(">Q", len(data) + size)
             data[1024 + 0x160 + 20:1024 + 0x160 + 24] = b"\0\xff\xff\xff"
