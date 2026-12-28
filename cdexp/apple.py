@@ -749,11 +749,12 @@ class HfsFS:
                               + ("those are what is given here" if entry.ref == own else "what is given here is "
                                  f"{start}{number}'s, not those"))
                 continue
-            mine = entry.ref == own and any(s.name != FINDER_INFO and (start, s.name) != ("dir_", RESOURCE_FORK)
-                                            for s in entry.streams)
+            # what the entry itself holds too: two records of a crafted catalog can have one ID
+            mine = entry.ref == own and (entry.size or entry.runs or entry.embedded or any(
+                s.name != FINDER_INFO and (start, s.name) != ("dir_", RESOURCE_FORK) for s in entry.streams))
             if mine or own in self._links.more:
                 entry.note = (f"marked as another name (a hard link) of {start}{number} in the volume's private folder, but "
-                              f"its own record has attributes, or is marked compressed, as no link is: "
+                              f"it has data or attributes of its own, or is marked compressed, as no link is: "
                               + ("what is given here is its own" if entry.ref == own else f"what is given here is "
                                  f"{start}{number}'s, not what they hold"))
                 continue

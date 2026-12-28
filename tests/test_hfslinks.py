@@ -150,15 +150,18 @@ def test_a_compressed_file_is_no_link_either(opened, marked):
     assert note(idx.lookup("/folder/two.txt")) is None
 
 
-def test_nor_is_one_with_attributes(opened):
-    """The mark that it has some can be cleared: those it has count too."""
+@pytest.mark.parametrize("holds", [{"streams": [apple.XattrStream("user.k", 4)]}, {"size": 5}, {"runs": [(4096, 5)]}])
+def test_nor_is_one_that_holds_anything(holds):
+    """The mark that it has attributes can be cleared, and a crafted catalog can give two records one ID."""
     fs = apple.HfsFS.__new__(apple.HfsFS)
     fs.problems, fs._links = [], apple.HfsLinks()
     fs._links.names, fs._links.kept = {9: ("iNode", 5)}, {("iNode", 5): 7}
     kept, link = apple.Entry("/k", "k", "file", 3, 7), apple.Entry("/x", "x", "file", 0, 9)
-    link.streams, fs._by_ref, fs._linked = [apple.XattrStream("user.k", 4)], {7: kept, 9: link}, [(link, 9)]
+    for name, value in holds.items():
+        setattr(link, name, value)
+    fs._by_ref, fs._linked = {7: kept, 9: link}, [(link, 9)]
     fs._read_links()
-    assert (link.ref, len(link.streams)) == (9, 1) and "what is given here is its own" in link.note
+    assert link.ref == 9 and all(getattr(link, n) == v for n, v in holds.items()) and "what is given here is its own" in link.note
 
 
 def kept_id(data):
