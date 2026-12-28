@@ -11,7 +11,8 @@ Where they are:
   large values. The tree is walked from its root, so a value that is written to look like a leaf is not taken for one.
 - Btrfs: items of the inode in its subvolume's tree.
 - F2FS: at the end of the inode's block, going on in one node of their own.
-- EROFS: after the inode, where numbers can name others in an area that all files share.
+- EROFS: after the inode, where numbers can name others in an area that all files share. The first part of a name can be a number in
+  a table that the superblock names (`mkfs.erofs --xattr-prefix`).
 
 Nothing read here is trusted: all counts, offsets and block numbers are checked, and what cannot be read is said."""
 
@@ -297,20 +298,32 @@ def _btrfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
 
 # -- F2FS and EROFS ----------------------------------------------------------------------------------------------------
 
-def _packed(raw: bytes, at: int, order: str, where, out: list, problems: list) -> None:
+def _long_prefix(fs, number: int, problems: list) -> str:
+    """What the entry `number` of EROFS's table of long prefixes stands for."""
+    table, why = fs.long_prefixes()
+    if number < len(table):
+        space, rest = table[number]
+        return PREFIXES.get(space, f"namespace {space}.") + rest.decode("utf-8", "surrogateescape")
+    problems.append(f"the first part of a name is in EROFS's table of long prefixes (its number {number}), "
+                    + (f"which is not read whole: {why}" if why else f"which has {len(table)}")
+                    + ": `namespace` and the number stand for it")
+    return f"namespace {number | 0x80}."
+
+
+def _packed(raw: bytes, at: int, order: str, where, out: list, problems: list, fs=None) -> None:
     """Entries of a 4-byte head (`order`: the struct form of its name's length, its prefix and its value's size, named by the
     letters n, p, v), the name and the value, each entry from a multiple of 4: up to four zero bytes, or the end. `where`: of
-    an entry's first and last byte."""
+    an entry's first and last byte. `fs`: EROFS's, which can have a table of longer prefixes."""
     while at + 4 <= len(raw) and raw[at:at + 4] != bytes(4) and len(out) <= MAX_LISTED:
         head = dict(zip(order, struct.unpack_from("<BBH", raw, at)))
         middle, end = at + 4 + head["n"], at + 4 + head["n"] + head["v"]
         if end > len(raw):
             problems.append(f"an attribute {where(at, at)} goes on past the end of their place")
             return
-        prefix = PREFIXES.get(head["p"], f"namespace {head['p']}.")
-        if order == "npv" and head["p"] & 0x80:
-            problems.append(f"the first part of a name is in EROFS's table of long prefixes (its number {head['p'] & 0x7F}), "
-                            "which cdexp does not read: `namespace` and the number stand for it")
+        if fs is not None and head["p"] & 0x80:
+            prefix = _long_prefix(fs, head["p"] & 0x7F, problems)
+        else:
+            prefix = PREFIXES.get(head["p"], f"namespace {head['p']}.")
         out.append({"name": prefix + raw[at + 4:middle].decode("utf-8", "surrogateescape"), "value": raw[middle:end],
                     "size": head["v"], "where": where(at, end)})
         at = end + 3 & ~3
@@ -356,8 +369,8 @@ def _erofs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
         at = fs.sb["xattr"] * fs.block_size + 4 * number
         head = reader.at(at, 4)
         entry = head + reader.at(at + 4, head[0] + struct.unpack_from("<H", head, 2)[0])
-        _packed(entry, 0, "npv", lambda *_: "in the area that files share", out, problems)
-    _packed(raw, 12 + 4 * shared, "npv", lambda *_: "after the inode", out, problems)
+        _packed(entry, 0, "npv", lambda *_: "in the area that files share", out, problems, fs)
+    _packed(raw, 12 + 4 * shared, "npv", lambda *_: "after the inode", out, problems, fs)
 
 
 # -- what the values say -----------------------------------------------------------------------------------------------

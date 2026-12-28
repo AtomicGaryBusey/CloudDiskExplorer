@@ -1,0 +1,15 @@
+{
+"/etc": {},
+"/etc/a.txt": {
+"trusted.overlay.origin": "6f726967696e",
+"user.company.": "6e6f7468696e67206166746572206974",
+"user.company.a": "616161616161616161",
+"user.company.shared": "626f7468"
+},
+"/etc/b.txt": {
+"user.colour": "626c7565",
+"user.company.b": "626262626262626262",
+"user.company.shared": "626f7468"
+},
+"/etc/plain.txt": {}
+}

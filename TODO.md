@@ -415,8 +415,8 @@ text) had these already. Left:
 - [x] (done 2026-12-27) ext and XFS: `stat` and Properties show a file's extended attributes, capabilities and ACLs in words.
 - [x] (done 2026-12-27) `persistence` lists the programs with file capabilities on ext and XFS.
 - [x] (done 2026-12-28) `find --with ea` and `persistence` look at the extended attributes of Btrfs, F2FS and EROFS files too.
-- [ ] EROFS's table of long prefixes of attribute names (`mkfs.erofs --xattr-prefix`) is not read: the number stands for the prefix, with
-  a note.
+- [x] (done 2026-12-28) EROFS's table of long prefixes of attribute names (`mkfs.erofs --xattr-prefix`) is read. One in a
+  metabox (a newer form) is not: no image of that form was seen.
 - [ ] XFS: `check-volume` does not look for quota records in a metadata folder (Linux 6.13 on).
 - [ ] File systems written by Linux compared with Linux's own listing: FAT, exFAT, NTFS; then ISO, UDF, HFS+.
 - [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)

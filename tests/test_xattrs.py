@@ -682,7 +682,65 @@ def test_what_a_damaged_erofs_says_of_its_attributes(image):
     _patch(path, shared + 1, b"\x85")
     (one,), problems = xattrs.of_entry(_volume(path), ref)
     assert one["name"] == "namespace 133.shared" and one["value"] == b"one value " * 30
-    assert len(problems) == 1 and "table of long prefixes (its number 5)" in problems[0]
+    assert len(problems) == 1 and "table of long prefixes (its number 5), which has 0:" in problems[0]
+
+
+def test_an_erofs_names_long_prefixes_are_looked_up_in_its_table(image, monkeypatch):
+    """mkfs.erofs --xattr-prefix: a number stood for the first part of the name, so a search for `user.` missed them."""
+    path = image("prefixes")
+    want = json.loads((FIXTURES / "xattrs-prefixes.json").read_text())
+    volume, where = _volume(path), set()
+    assert volume.fs.long_prefixes() == ([(4, b"overlay."), (1, b"company.")], "")
+    for entry in volume.fs.entries():
+        found, problems = xattrs.of_entry(volume, entry.ref)
+        assert problems == [] and {a["name"]: a["value"].hex() for a in found} == want[entry.path]
+        where |= {a["where"] for a in found}
+    assert where == {"after the inode", "in the area that files share"}
+    fs = volume.fs
+    table = next(p[3] for p in fs._pieces(fs.inode(fs.sb["packed_nid"])))
+    at = path.read_bytes().index(table) + fs.sb["prefixes_at"]
+    start = volume.offset + 1024
+
+    def said(*patches):
+        was = path.read_bytes()
+        for place, raw in patches:
+            _patch(path, place, raw)
+        volume = _volume(path)
+        found, problems = xattrs.of_entry(volume, next(e.ref for e in volume.fs.entries() if e.path == "/etc/a.txt"))
+        path.write_bytes(was)
+        assert len(found) == 4
+        return {a["name"] for a in found}, problems, volume.fs.long_prefixes()
+    names, problems, table = said((at + 12, b"\0\0"))              # the second entry: no length
+    assert names == {"trusted.overlay.origin", "namespace 129.a", "namespace 129.shared", "namespace 129."}
+    assert len(problems) == 3 and "(its number 1), which is not read whole: its entry 1 is damaged:" in problems[0]
+    assert table == ([(4, b"overlay.")], "its entry 1 is damaged")
+    assert said((at + 12, b"\x40\0"))[2][1] == "its entry 1 is damaged"          # past the end of the packed inode
+    assert said((start + 91, b"\1"))[1][0].count("(its number 1), which has 1:") == 1
+    assert said((start + 91, b"\xff"))[2] == ([(4, b"overlay."), (1, b"company.")], "its entry 2 is damaged")
+    assert said((start + 92, b"\xff\xff\xff\xff"))[2][0] == []                  # it starts past the end
+    names, _, table = said((at + 2, b"\x63"))                      # a namespace that is none
+    assert "namespace 99.overlay.origin" in names and table[1] == ""
+    incompat, = struct.unpack_from("<I", path.read_bytes(), start + 80)
+    metabox = (start + 80, struct.pack("<I", incompat | 0x100))
+    assert said(metabox)[2] == ([], "it is in the volume's metabox, which cdexp does not read")
+    # a newer mkfs.erofs can put the table on the volume itself, and says so; or there is no packed inode
+    compat, = struct.unpack_from("<I", path.read_bytes(), start + 8)
+    plain, there = (start + 8, struct.pack("<I", compat | 0x10)), (start + 92, struct.pack("<I", (at - volume.offset) // 4))
+    whole = ([(4, b"overlay."), (1, b"company.")], "")
+    assert said(plain, there)[2] == said(plain, there, metabox)[2] == whole
+    assert said((start + 80, struct.pack("<I", incompat & ~0x20)), there)[2] == whole
+    # read once for all files; a source that does not answer is an error, and is asked again
+    volume = _volume(path)
+    refs = [e.ref for e in volume.fs.entries() if e.path.endswith(".txt")]
+    real, reads = volume.fs._fragment, []
+
+    def silent(*args):
+        raise TimeoutError("the source does not answer")
+    monkeypatch.setattr(volume.fs, "_fragment", silent)
+    with pytest.raises(TimeoutError):
+        xattrs.of_entry(volume, refs[0])
+    monkeypatch.setattr(volume.fs, "_fragment", lambda *args: reads.append(args) or real(*args))
+    assert [xattrs.of_entry(volume, ref)[1] for ref in refs] == [[], [], []] and len(reads) == 1
 
 
 # -- persistence: programs with file capabilities ----------------------------------------------------------------------

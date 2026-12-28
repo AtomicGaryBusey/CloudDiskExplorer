@@ -18,8 +18,8 @@ count in the first non-head lcluster after it, flagged CBLKCNT); a compressed ta
 (ztailpacking: after the index pack of the lcluster holding the file's last byte); fragments (a file's tail, or all of
 it, in the packed inode the superblock names); and interlaced uncompressed clusters (their first bytes at their
 block's end). Zstandard frames are read (zstdframe.py). Not read: deduplicated extents' sharing (each is
-read as its own), extra devices, and extended attributes: a file using one is listed with a note and its contents are
-not given.
+read as its own), and extra devices: a file using one is listed with a note and its contents are not given.
+The extended attributes are read in xattrs.py.
 """
 
 from __future__ import annotations
@@ -39,7 +39,8 @@ SLOT = 32
 FLAT_PLAIN, COMPRESSED_FULL, FLAT_INLINE, COMPRESSED_COMPACT, CHUNK_BASED = range(5)
 NULL_ADDR = 0xFFFFFFFF
 INCOMPAT_ZERO_PADDING, INCOMPAT_COMPR_CFGS, INCOMPAT_CHUNKED, INCOMPAT_DEVICES = 0x1, 0x2, 0x4, 0x8
-INCOMPAT_ZTAILPACKING, INCOMPAT_FRAGMENTS = 0x10, 0x20
+INCOMPAT_ZTAILPACKING, INCOMPAT_FRAGMENTS, INCOMPAT_METABOX = 0x10, 0x20, 0x100
+COMPAT_PLAIN_PREFIXES = 0x10        # the table of long prefixes is on the volume itself, not in the packed inode
 ADVISE_COMPACTED_2B, ADVISE_BIG_PCLUSTER_1, ADVISE_BIG_PCLUSTER_2 = 0x1, 0x2, 0x4
 ADVISE_INLINE_PCLUSTER, ADVISE_INTERLACED, ADVISE_FRAGMENT = 0x8, 0x10, 0x20
 PLAIN, HEAD1, NONHEAD, HEAD2 = range(4)
@@ -54,6 +55,8 @@ MAX_FOLDERS = 1 << 30               # bytes of folders gone through on a volume,
 MAX_LINK = 4096                     # bytes of a symbolic link's target (Linux's PATH_MAX)
 MAX_CHUNKS = 8_000_000              # chunks of chunk-based files mapped for a listing, and of folders gone through: 32 GB
                                     # in chunks of one 4 KiB block (mkfs.erofs makes them larger, or joins them)
+MAX_PREFIXES, MAX_PREFIX = 128, 256 # long prefixes that an attribute can name (7 bits), and bytes of one: its namespace and
+                                    # up to 255 more, as in Linux
 MAX_RATIO = 256                     # logical clusters per compressed block: LZ4's own limit is near 255 to 1
 
 
@@ -92,11 +95,12 @@ def superblock(fh) -> dict | None:
     compat, bits, _ext, root = struct.unpack_from("<IBBH", raw, 8)
     inos, build, build_ns, blocks, meta, xattr = struct.unpack_from("<QqIIII", raw, 16)
     incompat, u1 = struct.unpack_from("<IH", raw, 80)
+    prefixes, prefixes_at = struct.unpack_from("<BI", raw, 91)
     packed_nid, = struct.unpack_from("<Q", raw, 96)
     return {"block_bits": bits, "root": root, "inodes": inos, "build_ns": build * 1_000_000_000 + build_ns,
             "blocks": blocks, "meta": meta, "xattr": xattr, "uuid": raw[48:64].hex(),
             "label": raw[64:80].split(b"\0", 1)[0].decode("utf-8", "replace"), "incompat": incompat,
-            "compat": compat, "algorithms": u1, "packed_nid": packed_nid}
+            "compat": compat, "algorithms": u1, "packed_nid": packed_nid, "prefixes": prefixes, "prefixes_at": 4 * prefixes_at}
 
 
 def is_erofs(fh) -> bool:
@@ -476,6 +480,30 @@ class ErofsFS:
             else:
                 out += bytes(hi - lo)
         return bytes(out)
+
+    def long_prefixes(self) -> tuple[list[tuple[int, bytes]], str]:
+        """The table of long prefixes of attribute names (`mkfs.erofs --xattr-prefix`): (the namespace's number, what follows
+        its name), and why the rest is not there ("" when it is whole). Read once; an error of the source is raised."""
+        if getattr(self, "_prefixes", None) is None:
+            found, why, sb = [], "", self.sb
+            try:
+                if not sb["compat"] & COMPAT_PLAIN_PREFIXES and sb["incompat"] & INCOMPAT_METABOX:
+                    raise ErofsError("it is in the volume's metabox, which cdexp does not read")
+                packed = not sb["compat"] & COMPAT_PLAIN_PREFIXES and sb["incompat"] & INCOMPAT_FRAGMENTS and sb["packed_nid"]
+                size, count = self._packed()["size"] if packed else self.volume_size, min(sb["prefixes"], MAX_PREFIXES)
+                length = max(0, min(size - sb["prefixes_at"], count * (MAX_PREFIX + 4)))
+                raw = self._fragment(sb["prefixes_at"], length, sb["packed_nid"]) if packed else self._read(sb["prefixes_at"], length)
+                at = 0
+                while len(found) < count:
+                    held = int.from_bytes(raw[at:at + 2], "little")
+                    if not 1 <= held <= MAX_PREFIX or at + 2 + held > len(raw):
+                        raise ErofsError(f"its entry {len(found)} is damaged")
+                    found.append((raw[at + 2], raw[at + 3:at + 2 + held]))
+                    at = at + 2 + held + 3 & ~3
+            except (ErofsError, struct.error) as exc:
+                why = str(exc)
+            self._prefixes = found, why
+        return self._prefixes
 
     def read_compressed(self, ino: dict, extents, offset: int, length: int, cache: dict | None = None) -> bytes:
         import bisect

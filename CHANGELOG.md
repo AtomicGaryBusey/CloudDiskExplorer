@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** extended attributes on an EROFS volume made with `--xattr-prefix` have their whole names. A number stood for the
+  first part, so `find --with user-ea` missed them.
 - **Fixed, can affect results:** `check-times` with a damaged or unreadable `$LogFile`, or an unreadable change journal, said so in its coverage
   only; now a note says it too. The summaries of `check-times`, `logfile` and `recycle-bin` give the log's damage as numbers (`log_damage`).
 - **Added:** `find --with ea`, `--with user-ea` and `--with acl`, and the programs with file capabilities of `persistence`, on Btrfs, F2FS
