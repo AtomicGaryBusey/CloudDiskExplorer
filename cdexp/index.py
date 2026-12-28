@@ -117,8 +117,9 @@ UFS_READER = "2"
 APPLE_READER = "4"
 # ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
 # short keep their size; 2: volume 0 is the Joliet tree where the Rock Ridge tree has no names of its own;
-# 3: what is behind damage is found, and said (isowalk.py); 4: Rock Ridge's access, change and creation times.
-OPTICAL_READER = "4"
+# 3: what is behind damage is found, and said (isowalk.py); 4: Rock Ridge's access, change and creation times;
+# 5: its POSIX mode and owner, and both of these on a damaged disc too.
+OPTICAL_READER = "5"
 # ext and XFS: the POSIX mode in `attributes` (as the other Unix readers keep it) and the owner and group in the extra
 # column as {"uid", "gid"} (the owner's decision of 2026-12-06: setuid files and find --mode); 1 was without them. 3: read as
 # Linux 6.8 reads the same volumes (tests/linuxvm): times before 1970 and ext4's past 2038, and what followed it
@@ -2501,6 +2502,8 @@ def _noted(e, volume: Volume) -> str | None:
     damaged or odd in it) as `recovery_note`, that it is cut short, and its earlier attributes."""
     note = getattr(e, "note", None) if volume.fs_type in RECOVERY_NOTE_FS else None
     extra = {"recovery_note": note} if note else {}
+    if getattr(e, "unix", None):        # Rock Ridge (`attributes` has the ISO 9660 flags)
+        extra["posix_mode"], extra["uid"], extra["gid"] = e.unix
     cut = (getattr(e, "info", None) or {}).get("cut") if volume.fs_type == "archive" else None
     if cut:                             # a member the archive ends inside (files.cut_short)
         extra["cut_short"] = cut
@@ -2554,7 +2557,8 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
         log(f"warning: {too_deep} entries are nested so deep that their path is over {MAX_PATH} characters; "
             f"they are not listed")
     info = {"names": len(entries), "tree": getattr(fs, "tree", volume.fs_type),
-            "trees": ",".join(getattr(fs, "trees", [volume.fs_type])), "escaped_names": escaped, "too_deep": too_deep}
+            "trees": ",".join(getattr(fs, "trees", [volume.fs_type])), "escaped_names": escaped, "too_deep": too_deep,
+            "posix_modes": sum(1 for e in entries if getattr(e, "unix", None))}
     for problem in getattr(fs, "problems", []):   # archives: a listing that stopped early, and similar
         log(f"note: {problem}")
     if getattr(fs, "problems", None):

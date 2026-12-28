@@ -24,7 +24,40 @@ def _disc(name="optical-xorriso.iso.gz") -> bytearray:
 
 
 def _facts(entries) -> list:
-    return sorted((e.path, e.kind, e.size, tuple(e.runs), e.mtime, e.link, e.attributes) for e in entries)
+    return sorted((e.path, e.kind, e.size, tuple(e.runs), e.mtime, e.link, e.attributes, e.btime or 0, e.atime or 0, e.ctime or 0,
+                   e.unix or ()) for e in entries)
+
+
+def test_times_and_owner_are_kept_on_a_damaged_disc():
+    """Where a record is damaged, the list is this reader's own, which gave neither."""
+    sound = _open(_disc())[1]
+    assert all(e.unix and e.atime and e.ctime for e in sound.values())
+    disc = _disc()
+    lost = next(e for e in sound.values() if e.kind == "file" and e.path.count("/") == 1)
+    disc[next(at for at in _records(disc) if struct.unpack_from("<I", disc, at + 2)[0] * 2048 == lost.runs[0][0])] = 1
+    fs, found = _open(disc)
+    assert fs.unreadable and set(found) == set(sound) - {lost.path}
+    for path, e in found.items():
+        assert (e.unix, e.mtime, e.atime, e.ctime) == (sound[path].unix, sound[path].mtime, sound[path].atime, sound[path].ctime)
+
+
+def _records(disc) -> list[int]:
+    """Where the root folder's records are."""
+    at, out = _root(disc), []
+    while disc[at]:
+        out.append(at)
+        at += disc[at]
+    return out
+
+
+@pytest.mark.parametrize("flags,dates,want", [
+    (0x87, [b"2001020304050625\0", b"2002020304050600\4", b"20030203040506\0\0\0"],
+     {"btime": 981173106_250_000_000, "mtime": (1012709106 - 3600) * 10**9, "atime": 1044245106 * 10**9}),
+    (0x0a, [bytes([101, 2, 3, 4, 5, 6, 0]), bytes([102, 2, 3, 4, 5, 6, 252])],
+     {"mtime": 981173106 * 10**9, "ctime": (1012709106 + 3600) * 10**9}),
+    (0x82, [b"0" * 16 + b"\0"], {}), (0x06, [bytes([101, 2, 3, 4, 5, 6, 0]), b"\0"], {"mtime": 981173106 * 10**9})])
+def test_the_dates_of_a_time_field(flags, dates, want):
+    assert isowalk._times(bytes([flags]) + b"".join(dates)) == want
 
 
 def _root(disc, sector=16) -> int:

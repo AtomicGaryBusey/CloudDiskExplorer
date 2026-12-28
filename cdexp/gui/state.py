@@ -412,7 +412,7 @@ def _entry_json(row, fs_type: str | None = None) -> dict:
         cut = cut_short(row)
         if cut:
             out["cut_short"] = cut
-    if fs_type in ("ext", "xfs") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
+    if fs_type in ("ext", "xfs", "iso9660") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
         from ..cli import _ntfs_extra
 
         ids = _ntfs_extra(row)
@@ -430,11 +430,14 @@ def _column(row, name):
 
 def _attributes(row, fs_type: str | None = None) -> list[str] | None:
     """The attributes column as words (Windows file attributes; the POSIX mode on HFS+, APFS and the other Unix file
-    systems in cli.POSIX_MODE_FS; ISO 9660 and UDF flags), or None if the filesystem has none."""
-    from ..cli import attribute_names
+    systems in cli.POSIX_MODE_FS; ISO 9660 and UDF flags, with Rock Ridge's mode), or None if the filesystem has none."""
+    from ..cli import _ntfs_extra, attribute_names
 
     value = _column(row, "attributes")
-    return attribute_names(value, fs_type) if value is not None else None
+    if value is None:
+        return None
+    mode = _ntfs_extra(row).get("posix_mode") if fs_type == "iso9660" else None        # Rock Ridge
+    return attribute_names(value, fs_type) + (attribute_names(mode, "hfs") if mode is not None else [])
 
 
 def _reparse(row) -> str | None:

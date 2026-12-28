@@ -7,6 +7,10 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** a file in an ISO image's Rock Ridge tree has the POSIX mode and the owner and group ids that its image records,
+  in `stat`, in the GUI's properties (feature `rock-ridge-owner`) and for `find --mode`.
+- **Fixed, can affect results:** on a damaged disc, Rock Ridge's times were not used: only the time in the ISO 9660 record
+  was given.
 - **Added:** a file in an ISO image's Rock Ridge tree has the access, change and creation times that its image records, and
   not only the time it was modified.
 - **Fixed, can affect results:** on UDF volumes written by Linux, the end of a file that had grown inside its last block

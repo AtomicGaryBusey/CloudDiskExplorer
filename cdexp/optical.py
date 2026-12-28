@@ -149,6 +149,7 @@ class Entry:
     attributes: int | None = None  # ISO 9660 file flags, or UDF file characteristics
     ref: int = 0                   # position in the walk (a stable key while the image is unchanged)
     embedded: bytes | None = None  # UDF data held in the file entry
+    unix: tuple | None = None      # Rock Ridge's POSIX (mode, owner's ID, group's ID)
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -161,22 +162,6 @@ def _ns(dt: datetime | None) -> int | None:
         return None
     delta = dt - _EPOCH
     return (delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000
-
-
-def _rock_ridge_times(record) -> dict:
-    """What a record's Rock Ridge TF entry holds of a file's times (the record itself has one, its modification time). pycdlib 1.x
-    takes the bits for access and modification for each other (RRIP 4.1.6 and Linux: bit 1 is modification), so its two
-    names are swapped here."""
-    out = {}
-    for held in (record.rock_ridge.dr_entries, record.rock_ridge.ce_entries):
-        tf = getattr(held, "tf_record", None)
-        for name, date in (("btime", "creation_time"), ("mtime", "access_time"), ("ctime", "attribute_change_time"),
-                           ("atime", "modification_time")):
-            date = getattr(tf, date, None)
-            when = None if date is None else _long_time(date) if hasattr(date, "year") else _dr_time(date)
-            if when is not None:
-                out[name] = when
-    return out
 
 
 def _long_time(date) -> int | None:
@@ -396,7 +381,9 @@ class OpticalFS:
 
     def _looked_again(self, out: list) -> list:
         """What pycdlib lists, with what it passes over in silence: it takes a record whose length is damaged for the end of the
-        folder's names, and those after it are not listed; and it joins files of one name into one. Neither is said by it."""
+        folder's names, and those after it are not listed; and it joins files of one name into one. Neither is said by it.
+        Rock Ridge's times, mode and owner are taken from here alone: pycdlib passes over those of discs made by macOS, and
+        takes the times of access and modification for each other."""
         from .isowalk import IsoWalk
 
         try:
@@ -409,9 +396,14 @@ class OpticalFS:
             return e.path, e.kind == "dir", e.size, tuple(e.runs)
 
         found, left, missed = walk.entries(), collections.Counter(map(key, out)), []
+        listed = collections.defaultdict(collections.deque)
+        for e in out:
+            listed[key(e)].append(e)
         for e in found:
             if left[key(e)] > 0:
                 left[key(e)] -= 1
+                same = listed[key(e)].popleft()
+                same.btime, same.mtime, same.ctime, same.atime, same.unix = e.btime, e.mtime, e.ctime, e.atime, e.unix
             else:
                 missed.append(e)
         self.unreadable = walk.unreadable
@@ -456,13 +448,11 @@ class OpticalFS:
             link = None
             moved = None            # a deep directory Rock Ridge relocated: where it is (its CL entry's target)
             relocated = False
-            times = {}
             if self.tree == "rockridge" and record.rock_ridge is not None:
                 try:
                     relocated = record.is_dir() and record.rock_ridge.relocated_record()
                     name = _bytes_name(record.rock_ridge.name())
                     self.rr_names += bool(name)
-                    times = _rock_ridge_times(record)
                     if record.rock_ridge.is_symlink():
                         link = _bytes_name(record.rock_ridge.symlink_path())
                     if record.rock_ridge.child_link_record_exists() and not record.is_dir():
@@ -475,7 +465,7 @@ class OpticalFS:
             child_path = f"{path}{name}" if path == "/" else f"{path}/{name}"
             if odd:
                 self.problems.append(f"{child_path}: {odd}")
-            times = {"mtime": _dr_time(record.date), **times}
+            times = {"mtime": _dr_time(record.date)}
             if relocated:           # RE: listed at its real place, where a CL entry leads (or, if none does, here)
                 self._relocated.append((record, child_path, name, times))
                 continue
@@ -488,7 +478,7 @@ class OpticalFS:
                 if target_ok and moved.extent_location() not in self._followed:
                     self._followed.add(moved.extent_location())
                     out.append(Entry(child_path, name, "dir", 0, attributes=moved.file_flags,
-                                     **{"mtime": _dr_time(moved.date), **_rock_ridge_times(moved)}))
+                                     mtime=_dr_time(moved.date)))
                     self._walk_iso(moved, child_path, out, seen)
                     continue
                 self.problems.append(f"{child_path}: a Rock Ridge CL entry whose target is not a relocated directory, "

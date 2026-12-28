@@ -3442,6 +3442,9 @@ def cmd_stat(args):
     elif attributes:
         fields.append(("attributes", f"{attributes:#x} "
                                      f"({', '.join(attribute_names(attributes, session.volume.fs_type)) or 'none'})"))
+    if (held := _ntfs_extra(row)).get("posix_mode") is not None:        # Rock Ridge
+        fields.append(("mode", attribute_names(held["posix_mode"], "hfs")[0][len("mode "):]))
+        fields.append(("owner", f"uid {held['uid']}, gid {held['gid']}"))
     if session.volume.fs_type == "refs" and row["kind"] == "file" and not row["deleted"]:
         from .refs.fs import RefsFS
 
@@ -3761,11 +3764,12 @@ def find_times(after_before: dict) -> dict:
 MODE_WORDS = {"setuid": 0o4000, "setgid": 0o2000, "sticky": 0o1000, "world-writable": 0o0002}
 
 
-def mode_filter(text: str, fs_type: str | None):
+def mode_filter(text: str, fs_type: str | None, meta: dict | None = None):
     """find --mode: entries whose POSIX mode has every bit asked for, by a word (setuid, setgid, sticky,
     world-writable) or octal digits (4000; 0002). The Unix file systems only (POSIX_MODE_FS: ext and XFS from the
-    owner's decision of 2026-12-06)."""
-    if fs_type not in POSIX_MODE_FS:
+    owner's decision of 2026-12-06), and a Rock Ridge tree, whose index (`meta`) counts the modes it holds."""
+    rock_ridge = fs_type == "iso9660" and str((meta or {}).get("posix_modes") or "0") != "0"
+    if fs_type not in POSIX_MODE_FS and not rock_ridge:
         raise SystemExit(f"--mode: {fs_type or 'this'} volumes keep no POSIX mode (it is kept on "
                          f"{', '.join(sorted(POSIX_MODE_FS))})")
     word = text.strip().lower()
@@ -3779,7 +3783,7 @@ def mode_filter(text: str, fs_type: str | None):
         raise SystemExit("--mode: name at least one bit")
 
     def keep(row) -> bool:
-        mode = row["attributes"] if "attributes" in row.keys() else None
+        mode = _ntfs_extra(row).get("posix_mode") if rock_ridge else row["attributes"] if "attributes" in row.keys() else None
         return isinstance(mode, int) and mode & bits == bits
     return keep
 
@@ -3815,7 +3819,7 @@ def cmd_find(args):
             raise SystemExit(str(exc))
         found = [item for item in found if item[2] is None and wanted(item[1])]
     if getattr(args, "mode", None):
-        wanted_mode = mode_filter(args.mode, session.volume.fs_type)
+        wanted_mode = mode_filter(args.mode, session.volume.fs_type, session.index.meta())
         found = [item for item in found if item[2] is None and wanted_mode(item[1])]
     kinds, named = {}, {}
     if in_inodes:

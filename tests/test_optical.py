@@ -682,22 +682,30 @@ def test_the_times_of_a_rock_ridge_entry(images, tmp_path):
         disk.close()
 
 
-def test_a_rock_ridge_entrys_long_dates():
-    """Dates as text, to the hundredth of a second, and where a program left the hundredths as zeros."""
-    import types
-
-    from pycdlib import rockridge
-
-    from cdexp.optical import _rock_ridge_times
-
-    def times(flags, *dates):
-        tf = rockridge.RRTFRecord()
-        body = b"".join(dates)
-        tf.parse(b"TF" + bytes([5 + len(body), 1, flags]) + body)
-        held = types.SimpleNamespace(dr_entries=types.SimpleNamespace(tf_record=None), ce_entries=types.SimpleNamespace(tf_record=tf))
-        return _rock_ridge_times(types.SimpleNamespace(rock_ridge=held))
-
-    assert times(0x87, b"2001020304050625\x00", b"2002020304050600\x04", b"20030203040506\0\0\x00") == {
-        "btime": 981173106_250_000_000, "mtime": (1012709106 - 3600) * 10**9, "atime": 1044245106 * 10**9}
-    assert times(0x82, b"20010203040506  \0") == {"mtime": 981173106 * 10**9}
-    assert times(0x82, b"0" * 16 + b"\0") == {}            # not recorded
+def test_the_mode_and_owner_of_a_rock_ridge_entry(images, env, server, tmp_path, capsys):  # noqa: F811
+    whole, at, found = bytearray(images["xorriso"].read_bytes()), 0, 0
+    while (at := whole.find(b"PX", at)) >= 0:
+        if whole[at + 3] == 1 and whole[at + 2] in (36, 44):
+            mode, = struct.unpack_from("<I", whole, at + 4)
+            if mode & 0o170000 == 0o100000:
+                for place, value in ((4, 0o104755), (20, 501), (28, 20)):
+                    struct.pack_into("<I", whole, at + place, value)
+                    struct.pack_into(">I", whole, at + place + 4, value)
+                found += 1
+        at += 1
+    assert found
+    image = tmp_path / "owner.iso"
+    image.write_bytes(whole)
+    disk, volume, idx = _open(image, "0", tmp_path)
+    files = [r["path"] for r in idx.db.execute("SELECT * FROM entries WHERE kind = 'file' ORDER BY path")]
+    idx.db.close()
+    disk.close()
+    capsys.readouterr()
+    cli.main(["stat", str(image), files[0]])
+    said = capsys.readouterr().out
+    assert "-rwsr-xr-x (4755)" in said and "uid 501, gid 20" in said
+    cli.main(["find", str(image), "*", "--mode", "setuid"])
+    shown = capsys.readouterr().out
+    assert len(shown.splitlines()) == len(files) and all(path in shown for path in files)
+    with pytest.raises(SystemExit, match="keep no POSIX mode"):         # refused, not empty: this tree has none
+        cli.main(["find", str(image), "*", "--mode", "setuid", "-v", "0:joliet"])

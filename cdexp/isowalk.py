@@ -18,7 +18,7 @@ import io
 import re
 import struct
 import types
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import bounded
 from .names import entry_name
@@ -43,6 +43,7 @@ class Record:
     flags: int
     name: bytes
     use: bytes                  # the system use area: Rock Ridge's fields
+    facts: dict = field(default_factory=dict)       # the times, and the mode and owner, that those hold (`_posix`)
 
     @property
     def is_dir(self) -> bool:
@@ -65,9 +66,38 @@ def parse(data: bytes, at: int, strict: bool = False) -> tuple[Record, int] | No
     agree = (extent[0] == extent[1]) + (held[0] == held[1]) + volume
     if agree < (3 if strict else 2):
         return None
-    date = types.SimpleNamespace(years_since_1900=raw[18], month=raw[19], day_of_month=raw[20], hour=raw[21], minute=raw[22],
-                                 second=raw[23], gmtoffset=raw[24])
-    return Record(extent, held, date, raw[25], raw[33:33 + size], raw[33 + size + (size % 2 == 0):]), length
+    return Record(extent, held, _short_date(raw[18:25]), raw[25], raw[33:33 + size], raw[33 + size + (size % 2 == 0):]), length
+
+
+def _times(data: bytes) -> dict:
+    """The times of a Rock Ridge TF field: its flags name them, in this order, and say whether they are text."""
+    from .optical import _dr_time, _long_time
+
+    out, at, size = {}, 1, 17 if data[0] & 0x80 else 7
+    for bit, name in enumerate(("btime", "mtime", "atime", "ctime")):
+        if data[0] & 1 << bit:
+            raw = data[at:at + size]
+            at += size
+            if len(raw) < size:
+                break
+            when = _dr_time(_short_date(raw)) if size == 7 else _long_time(_long_date(raw))
+            if when is not None:
+                out[name] = when
+    return out
+
+
+def _short_date(raw: bytes) -> types.SimpleNamespace:
+    return types.SimpleNamespace(years_since_1900=raw[0], month=raw[1], day_of_month=raw[2], hour=raw[3], minute=raw[4],
+                                 second=raw[5], gmtoffset=raw[6])
+
+
+def _long_date(raw: bytes) -> types.SimpleNamespace:
+    def number(start: int, end: int) -> int:
+        return int(raw[start:end]) if raw[start:end].isdigit() else 0
+
+    return types.SimpleNamespace(year=number(0, 4), month=number(4, 6), dayofmonth=number(6, 8), hour=number(8, 10),
+                                 minute=number(10, 12), second=number(12, 14), hundredthsofsecond=number(14, 16),
+                                 gmtoffset=raw[16] - 256 if raw[16] > 127 else raw[16])
 
 
 class IsoWalk:
@@ -271,6 +301,10 @@ class IsoWalk:
                 child, = struct.unpack_from("<I", data)
             elif kind == b"RE":
                 moved = True
+            elif kind == b"PX" and len(data) >= 32:         # each number in both byte orders; the second is the links'
+                record.facts.setdefault("unix", tuple(struct.unpack_from("<I", data, at)[0] for at in (0, 16, 24)))
+            elif kind == b"TF" and data:
+                record.facts.update(_times(data))
         return name, (b"/".join(parts) or b"/") if linked else b"", child, moved
 
     def _is_folder(self, record: Record) -> bool:
@@ -331,6 +365,8 @@ class IsoWalk:
             if self._paths.take(path):
                 if odd:
                     self.problems.append(f"{path}: {odd}")
+                if self.tree == "rockridge":
+                    self._posix(itself)         # a folder's own record (".") has its times and owner too
                 self.problems.append(f"{path}: only the disc's path table names this folder: its record in the folder above is damaged")
                 out.append(self._entry(itself, path, shown, "dir"))
                 self._walk(itself, path, over, out, moved, stands)
@@ -339,8 +375,8 @@ class IsoWalk:
     def _entry(record: Record, path: str, name: str, kind: str, runs=(), link=None):
         from .optical import Entry, _dr_time
 
-        return Entry(path, name, kind, sum(n for _, n in runs), list(runs), mtime=_dr_time(record.date), link=link,
-                     attributes=record.flags)
+        return Entry(path, name, kind, sum(n for _, n in runs), list(runs), link=link, attributes=record.flags,
+                     **{"mtime": _dr_time(record.date), **record.facts})
 
     def _walk(self, folder: Record, path: str, above, out: list, moved: dict, stands: collections.deque) -> None:
         from .optical import _bytes_name, _iso_name
