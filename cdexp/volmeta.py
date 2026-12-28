@@ -463,7 +463,7 @@ def _ext(volume, fields: dict, notes: list) -> None:
 
 
 def _not_replayed(volume, fields: dict, notes: list) -> None:
-    """What the journal holds that is not in place (notreplayed.py), in figures and a note; fields for ext and XFS
+    """What the journal holds that is not in place (notreplayed.py), in figures and a note; fields for ext, XFS and Btrfs
     alike, None where not known, and none at all on a volume without a journal."""
     from . import notreplayed, replayed
 
@@ -480,9 +480,10 @@ def _not_replayed(volume, fields: dict, notes: list) -> None:
     known = found.state != "unknown"
     fields["journal_clean"] = found.state == "clean" if known else None
     if found.state != "clean":
-        fields["journal_transactions_to_replay"] = found.transactions if known else None
-        fields["journal_blocks_not_in_place"] = found.blocks if known else None
-        if volume.fs_type == "xfs":
+        if volume.fs_type != "btrfs":
+            fields["journal_transactions_to_replay"] = found.transactions if known else None
+            fields["journal_blocks_not_in_place"] = found.blocks if known else None
+        if volume.fs_type in ("xfs", "btrfs"):
             fields["journal_inodes_not_in_place"] = found.inodes if known else None
     note, problem = notreplayed.describe(volume, found)
     if note:
@@ -843,6 +844,7 @@ def _btrfs(volume, fields: dict, notes: list) -> None:
                   devices=sb.num_devices, sector_size=sb.sectorsize, node_size=sb.nodesize,
                   checksum=BTRFS_CSUM.get(sb.csum_type, f"type {sb.csum_type}"),
                   default_subvolume=fs.default_subvolume.objectid)
+    _not_replayed(volume, fields, notes)
     items = reader.subvolume_items()
     for oid, readonly, deleted in items[:MAX_SUBVOLUMES_SHOWN]:
         # the path (names from the image, escaped as the listing escapes them) and the flags (from the structure)

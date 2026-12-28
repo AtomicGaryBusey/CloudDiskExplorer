@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Added:** `volinfo`, `info` and the GUI say when a Btrfs volume has a log tree that was not replayed, as they do for ext4's and XFS's journals:
+  how many files it holds, the first names that are not listed, and those Linux would remove. These are the files programs synced last before the
+  power went, and nothing said that they are missing. Btrfs volumes are indexed again.
 - **Added:** `check-volume` on Btrfs, as Linux's `btrfs scrub` does it: every copy of the superblock and of each tree block, and with
   `--integrity` every copy of all data that has a checksum, with the file a sector that fails is in. Damage in a second copy, and in what no file is
   read through, was not seen before. In the GUI and its API too (feature `check-volume-btrfs`).

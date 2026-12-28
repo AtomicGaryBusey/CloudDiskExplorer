@@ -1812,7 +1812,7 @@ Serial numbers are shown as Windows shows them: on NTFS, FAT32 and exFAT volumes
 | ISO 9660 | System, volume, volume set, publisher, data preparer and application identifiers (also Joliet's), and the creation, modification, expiration and effective dates with their recorded UTC offsets |
 | HFS+ | Label, the Volume UUID macOS shows (derived from the volume ID as macOS does), who last mounted it (Mac OS X, fsck, Linux), attributes, the creation date (which HFS+ keeps in local time, without an offset) and the modification, backup and check dates, counts |
 | APFS | Name, UUID, role, volume group, case sensitivity, encryption, counts, last modification and unmount, and `formatted_by` and `modified_by`: the software (`newfs_apfs`, `apfs_kext` with versions) and the times it formatted and last modified the volume |
-| Btrfs | Label, UUID, generation, total and used bytes, devices, sector and node size, checksum type, the default subvolume, and each subvolume: `subvolume_ID`, its path from the top level (its names escaped as the listing escapes them), and `subvolume_ID_state`: top level, default, read-only (as snapshots are), deleted and not yet cleaned up, or read-write. A back-reference that loops or is damaged leaves that path null, with a note. Notes also say when the superblock's checksum is wrong, and which tree blocks read so far were damaged. When the default is not the top level, a note says where the listing puts the others (`/(subvolume ID)`) |
+| Btrfs | Label, UUID, generation, `journal_clean` (false when there is a log tree that Linux would replay at its next mount) and then `journal_inodes_not_in_place` (the files and folders in it; see the notes below), total and used bytes, devices, sector and node size, checksum type, the default subvolume, and each subvolume: `subvolume_ID`, its path from the top level (its names escaped as the listing escapes them), and `subvolume_ID_state`: top level, default, read-only (as snapshots are), deleted and not yet cleaned up, or read-write. A back-reference that loops or is damaged leaves that path null, with a note. Notes also say when the superblock's checksum is wrong, and which tree blocks read so far were damaged. When the default is not the top level, a note says where the listing puts the others (`/(subvolume ID)`) |
 
 Times are UTC (`...Z`) unless the volume records a local time without its offset, which is shown as recorded; a
 `..._utc_offset` field gives the offset where one was recorded. UDF and ISO 9660 record the writer's offset, which
@@ -1828,7 +1828,7 @@ Below the fields, notes say what disagrees or needs care:
   the boot sector was edited after formatting;
 - a FAT root directory label that differs from the boot sector's, deleted label entries, and a type string that
   disagrees with the cluster count;
-- dirty flags (NTFS, exFAT), a journal or log not replayed (ext, XFS; [below](#a-journal-that-was-not-replayed)), an open UDF integrity descriptor, an HFS+ volume not
+- dirty flags (NTFS, exFAT), a journal or log not replayed (ext, XFS, Btrfs; [below](#a-journal-that-was-not-replayed)), an open UDF integrity descriptor, an HFS+ volume not
   unmounted cleanly: the volume was in use, or not shut down, when it was imaged;
 - for a volume read at an offset (`-v at:OFFSET`), the partitions the table lists over it
   (`listed_partitions_over_it`, `bytes_under_listed_partitions`): where they may have written over it, as on rm#2,
@@ -1850,6 +1850,12 @@ plug or an image taken while the volume was in use, Linux replays the journal at
 volume as it lies and never writes to it, so what is only in the journal is not in the listing: a file can be missing,
 still be listed though it was deleted or renamed, or have an older size, times or contents than Linux would show. On
 XFS this can be most of the files: it keeps much more in its log.
+
+Btrfs has no journal, but a log tree: `fsync` puts the items of the synced files there, and Linux writes them in place at
+the next mount. It is there only when the volume was not unmounted cleanly, and holds what programs made sure of last,
+since the last commit (every 30 seconds by default). The note gives how many files and folders it has, the first names
+that are not listed here, and those that Linux would remove. There is no `@replayed` view of Btrfs: to see it as Linux
+would show it, mount a second copy of the image in Linux.
 
 `volinfo` says so in a note, with the number of transactions Linux would replay and of blocks (on XFS inodes too) whose
 newest copy in the journal differs from the volume. The index keeps the same note among its problems, which `info`

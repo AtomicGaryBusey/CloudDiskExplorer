@@ -425,6 +425,8 @@ text) had these already. Left:
 - [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)
 - [x] Btrfs: check the checksums of the files' contents (the checksum tree), and read their second copy where there is one. (Done 2026-12-25.)
 - [x] (done 2026-12-28) Btrfs: `check-volume` checks every copy of each tree block, and of every sector of the files, as `btrfs scrub` does.
+- [x] (done 2026-12-28) Btrfs: say when there is a log tree that was not replayed, and what it holds. Left: a view of the volume with it replayed
+  (`LABEL@replayed`), and a list of all it holds.
 - [ ] Btrfs: a faster XXH64 (about 10 MB/s now); and a sector
   the acquisition could not read, where the second copy is sound, is still said to be "never read" (cdexp/neverread.py).
 - [x] (Done 2026-12-26) Raw CD sectors where the first is damaged; a ZFS pool by its last two labels, and a dynamic disk by the copies of its

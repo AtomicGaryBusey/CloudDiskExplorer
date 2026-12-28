@@ -134,7 +134,8 @@ XFS_REPLAY_READER = "1"
 XFS_READER = "1"
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it. 2: tree blocks checked, and read from their second copy where the first is damaged
-BTRFS_READER = "2"
+# 3: what the log tree holds that is not in place, among the index's problems (btrfslog.py)
+BTRFS_READER = "3"
 # F2FS volumes indexed by this version of f2fs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
 # 1970, link targets that are not UTF-8, the runs of compressed files, and a note on files synced after the last checkpoint. 2: a
 # damaged folder is not taken for an empty one. 3: names of another folder's block are said to be so
@@ -368,7 +369,7 @@ class Index:
         if meta.get("fs_type") == "iso9660" and meta.get("optical_reader") != OPTICAL_READER:
             return False   # a cut image's files listed at the size left of them: built again (these discs only)
         if meta.get("fs_type") == "btrfs" and meta.get("btrfs_reader") != BTRFS_READER:
-            return False   # tree blocks not checked: built again (Btrfs volumes only)
+            return False   # tree blocks not checked, or no word of the log tree: built again (Btrfs volumes only)
         if meta.get("fs_type") == "f2fs" and meta.get("f2fs_reader") != F2FS_READER:
             return False   # times before 1970 read 2^64 s late, and others: built again (F2FS volumes only)
         if meta.get("fs_type") == "reiserfs" and meta.get("reiserfs_reader") != REISERFS_READER:
@@ -1076,7 +1077,7 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
 
         info = builder(volume, disk, index, log)
         account.still_there()       # an index made of reads that a cancel ended is not put in the place of a whole one
-        if volume.fs_type in UNIX_WALKED:
+        if volume.fs_type in (*UNIX_WALKED, "btrfs"):
             from . import notreplayed
 
             try:

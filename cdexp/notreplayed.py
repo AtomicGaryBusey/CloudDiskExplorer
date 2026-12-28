@@ -1,4 +1,5 @@
-"""What a journal holds that is not in place on the volume: XFS and ext3/ext4 (volinfo, and the index's problems).
+"""What a journal holds that is not in place on the volume: XFS and ext3/ext4, and Btrfs by btrfslog.py (volinfo, and the
+index's problems).
 
 A volume cut off while mounted (its plug pulled, or imaged while running) has changes in its journal that were not
 written in place. Linux writes them when it next mounts the volume; cdexp writes nothing and reads the volume as it
@@ -28,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import struct
 
+from . import btrfslog
 from .bounded import Table
 from .unread import answered, unanswered
 
@@ -59,6 +61,8 @@ class Pending:
         self.contents = 0               # ext: blocks not in place that are not known metadata: files' contents
         self.fast_commits = 0
         self.fast_inodes = 0
+        self.changed = 0                # Btrfs: of `inodes`, those the volume has too
+        self.added, self.removed = [], []       # Btrfs: names
         self.at_least = False
         self.damaged: list[str] = []
         self.places: list = []          # (byte, length) of each block and inode not in place
@@ -70,12 +74,13 @@ class Pending:
 
 def read(volume) -> Pending | None:
     """None for a file system without a journal read here, or a volume made without one."""
-    reader = {"xfs": _xfs, "ext": _ext}.get(getattr(volume, "fs_type", None))
-    if reader is None:
+    kind = getattr(volume, "fs_type", None)
+    reader = {"xfs": _xfs, "ext": _ext}.get(kind)
+    if reader is None and kind != "btrfs":
         return None
     try:
         with answered():                # also where a reader inside took the failed read for damage
-            return reader(volume.fs)
+            return btrfslog.pending(volume) if kind == "btrfs" else reader(volume.fs)
     except Exception as exc:            # a damaged journal: that is the answer, never the end of the caller's work
         if unanswered(exc) is not None:     # the source is gone: nothing is known of the journal, and an index must
             raise                           # not keep that as what the volume holds
@@ -86,8 +91,11 @@ def describe(volume, found: Pending | None) -> tuple[str | None, bool]:
     """(a note, whether it is a problem of the listing): None where there is nothing to say."""
     if found is None or found.state == "clean":
         return None, False
-    journal = "log" if volume.fs_type == "xfs" else "journal"
-    start = {"xfs": "the log was not replayed: ", "ext": "the journal needs recovery: "}[volume.fs_type]
+    if volume.fs_type == "btrfs" and found.state != "unknown":
+        return btrfslog.describe(found), True
+    journal = {"xfs": "log", "ext": "journal", "btrfs": "log tree"}[volume.fs_type]
+    start = {"xfs": "the log was not replayed: ", "ext": "the journal needs recovery: ",
+             "btrfs": "the log tree was not replayed: "}[volume.fs_type]
     if found.state == "unknown":
         if found.why == EXTERNAL:
             start = f"the {journal} is on another device: "
@@ -144,8 +152,8 @@ def for_index(volume) -> tuple[str | None, bool | None]:
 EXTERNAL = "external"
 
 
-def _count(n: int, noun: str) -> str:
-    return f"{n} {noun}{'' if n == 1 else 's'}"
+def _count(n: int, noun: str, several: str | None = None) -> str:
+    return f"{n} {noun if n == 1 else several or noun + 's'}"
 
 
 # -- XFS -------------------------------------------------------------------------------------------------------------

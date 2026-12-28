@@ -389,6 +389,7 @@ ground truth:
 | `hfs-links-mac.img.gz` | `make-hfs-links-mac.sh` (macOS, hdiutil) | A 5 MB HFS+ volume with a file and a folder of two names each, the folder's as Time Machine makes them |
 | `dmg-hfs-zlib/adc/bzip2.dmg`, `dmg-apfs-lzfse/lzma.dmg`, `dmg-encrypted.dmg` | `make-dmg.sh` (macOS, `hdiutil create`) | HFS+ and APFS images in five chunk formats, and an AES-encrypted image (password `test`) | `test_dmg.py` |
 | `btrfs-check.img.xz` | `make-btrfs-check.sh` (Ubuntu 24.04 VM, Linux 6.8) | Btrfs with trees of two levels, a snapshot and a log tree still to be replayed (`tests/test_btrfscheck.py`) |
+| `btrfs-log.img.xz`, `btrfs-log.json` | `make-btrfs-log.sh` (Ubuntu 24.04 VM, Linux 6.8) | Btrfs with a log tree that adds, renames, changes and removes files, and what Linux lists before and after its replay (`tests/test_btrfslog.py`) |
 | `btrfs-nodatacow.img.gz` | `make-btrfs-nodatacow.sh` (Ubuntu 24.04 VM, Linux 6.8) | Btrfs with files written without checksums (`chattr +C`): one of many blocks, a small one, an empty one and a hole; and one with them (`tests/test_btrfs_contents.py`) |
 | `kernel-*.img.xz`, `kernel-*.json.xz` | Small ext4, XFS and Btrfs volumes made by a real Linux 6.8 (`tests/linuxvm/recipes.py` says step by step, `tests/linuxvm/fixtures.py` makes them), and what Linux itself saw in each: names, times, link targets, sizes and SHA-256. Read by `test_linux_kernel.py` |
 

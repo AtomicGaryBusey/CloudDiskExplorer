@@ -765,7 +765,7 @@ class VolumeState:
 
     def index_said(self, indexed: bool | None = None) -> dict:
         """`indexed`, which build of the index it is (`index_build`), and of a volume whose index has problems how many (`problem_count`) and the first of them
-        (`problems`), for the volume list; on ext and XFS also `journal_not_replayed`."""
+        (`problems`), for the volume list; on ext, XFS and Btrfs also `journal_not_replayed`."""
         indexed = self.is_indexed() if indexed is None else indexed
         found, journal = index_problems(self.index_path) if indexed else ([], {})
         return {"indexed": indexed} | journal | ({"problem_count": len(found), "problems": [
