@@ -74,7 +74,10 @@ def test_logs_are_continuous_where_their_lsn_ranges_overlap(monkeypatch):
     assert not merged.partly
     logs["old"] = history.Records(logs["old"])
     logs["old"].partly = "read in part"
-    assert history.stitch_logs(copies, lambda *_: None)[0].partly == "old: read in part"
+    merged = history.stitch_logs(copies, lambda *_: None)[0]
+    assert merged.partly == "old: read in part" and not merged.lost
+    logs["old"].lost = True
+    assert history.stitch_logs(copies, lambda *_: None)[0].lost
 
 
 # -- end to end on a Windows-made volume with two shadow copies ---------------------------------------

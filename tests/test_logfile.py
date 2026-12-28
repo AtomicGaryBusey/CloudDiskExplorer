@@ -435,3 +435,70 @@ def test_a_log_of_an_absurd_size_is_not_fetched_ahead():
     for clusters in (100, (logfile.MAX_LOG >> 12) + 1):
         logfile.prefetch(volume, disk, SimpleNamespace(dataruns=lambda n=clusters: [(5, n), (None, 7)]))
     assert asked == [[((1 << 20) + 5 * 4096, 100 * 4096)]]
+
+
+def _pages_of(raw) -> list[int]:
+    return [at for at in range(AREA, len(raw), PAGE) if raw[at:at + 4] == b"RCRD"]
+
+
+@pytest.mark.parametrize("within", [0, 1536])
+def test_a_bad_sector_costs_the_records_of_its_page(raw_log, within):
+    """It cost the whole log: 546 records of this one."""
+    from test_ntfs_damage import BadDisk
+
+    whole = {r.lsn for r in logfile.read(raw_log).records}
+    at = _pages_of(raw_log)[20] + within
+    log = logfile.read(BadDisk(raw_log, range(at, at + 512)))
+    left = {r.lsn for r in log.records}
+    assert left < whole and len(left) > 0.9 * len(whole)
+    assert (log.unread, log.broken, log.lost, log.skipped) == (512, 0, True, 0)
+    assert log.partly().startswith("512 bytes of the $LogFile cannot be read")
+
+
+def test_a_page_written_in_part_is_said_and_costs_its_own_records(raw_log):
+    data = bytearray(raw_log)
+    at = _pages_of(raw_log)[20]
+    data[at + 1024 - 2] ^= 1                                # the second sector's check value
+    log = logfile.read(bytes(data))
+    assert (log.unread, log.broken, log.lost) == (0, 1, True) and "1 log page(s)" in log.partly()
+    whole = logfile.read(raw_log)
+    assert len(log.records) < len(whole.records) and not whole.lost and not whole.partly()
+
+
+def test_restart_pages_that_cannot_be_read(raw_log):
+    from cdexp.blob import RemoteError
+    from test_ntfs_damage import BadDisk
+
+    whole = [r.lsn for r in logfile.read(raw_log).records]
+    log = logfile.read(BadDisk(raw_log, range(0, 512)))     # the second one stands in
+    assert [r.lsn for r in log.records] == whole and log.unread == 512
+    with pytest.raises(ValueError, match="1024 bytes where one can be cannot be read"):
+        logfile.read(BadDisk(raw_log[:PAGE] + bytes(PAGE) + raw_log[2 * PAGE:], range(0, 1024)))
+    with pytest.raises(RemoteError):                        # no damage: the source did not answer
+        logfile.read(BadDisk(raw_log, range(AREA, AREA + 512), lambda at: RemoteError("no answer")))
+
+
+def test_both_commands_say_that_a_log_is_damaged(tmp_path, monkeypatch, capsys, raw_log):
+    path = tmp_path / "ntfs-logfile.vhd"
+    fixturecopy.unpack(FIXTURES / "ntfs-logfile.vhd.xz", path)
+    at = _pages_of(raw_log)[20]
+    data = path.read_bytes()
+    assert data.count(raw_log[at:at + PAGE]) == 1
+    place = data.index(raw_log[at:at + PAGE]) + 1024 - 2
+    with open(path, "r+b") as f:
+        f.seek(place)
+        f.write(bytes([data[place] ^ 1]))
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["index", str(path)])
+    capsys.readouterr()
+    cli.main(["logfile", str(path)])
+    assert "1 log page(s) of the $LogFile are damaged" in capsys.readouterr().err
+    cli.main(["check-times", str(path), "--only", "logfile", "--json"])
+    assert "1 log page(s)" in json.loads(capsys.readouterr().out)["coverage"]["logfile"]["log"]
+    disk = cli.open_any(str(path))
+    try:
+        fs = next(v for v in volumes(disk) if v.fs_type == "ntfs").fs
+        assert logfile.read_logfile(fs.mft.get("$LogFile").open()).lost
+    finally:
+        disk.close()

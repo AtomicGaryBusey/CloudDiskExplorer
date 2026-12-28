@@ -381,6 +381,7 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
                                                body[redo_off : redo_off + redo_len]))
     verifiable = 0
     partly = getattr(records, "partly", "")
+    lost = getattr(records, "lost", False)
     newest = max(records, default=0)
     for segment, ops in sorted(events.items()):
         if segment < METAFILES or (wanted is not None and segment not in wanted):
@@ -391,8 +392,8 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
             continue
         record_lsn, sequence = struct.unpack_from("<QH", raw, 8)
         current = _resident_si(raw)
-        if current is None or partly and record_lsn > newest:
-            continue                    # changed after all that was read of the log: a later creation time can be in the rest
+        if current is None:
+            continue
         si_offset, value = current
         ops = sorted(op for op in ops if op[0] <= record_lsn)
         # The logged creation of this record's current instance (InitializeFileRecordSegment), with its
@@ -430,10 +431,15 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
         if raw[value : value + 8] != bytes(created):
             expected = filetime_ns(struct.unpack("<Q", bytes(created))[0])
             actual = filetime_ns(struct.unpack_from("<Q", raw, value)[0])
+            # changed after all that was read of the log, or by what is missing from it: a later creation time can be there
+            unsure = lost or partly and record_lsn > newest
             report.findings.append(Finding(
                 "logfile", segment, paths.get(segment, f"@{segment}"),
                 f"$SI created {_fmt(actual)}, but NTFS last logged it as {_fmt(expected)} (LSN {source}) and "
-                f"logged no later change to it: the MFT record was written outside NTFS"))
+                + ("no later change to it is in what was read of the log: one can be in the rest, or the MFT record was written "
+                   "outside NTFS" if unsure else
+                   "logged no later change to it: the MFT record was written outside NTFS"),
+                "note" if unsure else "inconsistent"))
     report.coverage = {"log records": len(records), "files whose creation the log still holds": verifiable}
     if partly:
         report.coverage["log"] = partly

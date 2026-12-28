@@ -6587,7 +6587,9 @@ logged bytes write. A record that runs onto the next pages is joined from them; 
 onto pages that a newer one now continues on, the newer one has them, and `logfile` says how many older
 records it could not list whole (with their LSNs). Of a log larger than 256 MiB (Windows makes it 64 MiB at most, unless
 someone sets a larger one), the part up to its newest records is read, and `logfile` and `check-times` say that older ones
-were not.
+were not. A damaged part of the log costs the records of the log pages it lies in, and both commands say how much that
+was. What `check-times` then finds by the log is a `note`, as a later change can have been in the damaged part. So is, by a
+log read in part, what it finds of a file whose MFT record was changed after the newest record read.
 
 | Column | Meaning |
 |---|---|

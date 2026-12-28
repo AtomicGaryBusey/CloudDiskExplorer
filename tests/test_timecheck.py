@@ -225,7 +225,7 @@ def test_times_past_64_bits_are_compared_as_recorded(tmp_path):
     index.db.close()
 
 
-def test_a_record_changed_after_what_was_read_of_a_large_log_is_not_judged(env, clean, tmp_path, monkeypatch, capsys):
+def test_a_record_changed_after_what_was_read_of_the_log_is_a_note(env, clean, tmp_path, monkeypatch, capsys):
     """"NTFS logged no later change to it" is not known where the log was read in part and the record's own LSN is later."""
     forged = tmp_path / "forged.vhd"
     fixturecopy.copy(clean, forged)
@@ -236,14 +236,17 @@ def test_a_record_changed_after_what_was_read_of_a_large_log_is_not_judged(env, 
     finally:
         disk.close()
     changed, real = struct.unpack_from("<Q", raw, 8)[0], timecheck.read_logfile
-    for partly, last, found in (("", changed - 1, 1), ("in part", changed - 1, 0), ("in part", changed, 1)):
-        def read(source, partly=partly, last=last):
+    for partly, lost, last, severity in (("", False, changed - 1, "inconsistent"), ("in part", False, changed - 1, "note"),
+                                         ("in part", False, changed, "inconsistent"), ("damaged", True, changed, "note")):
+        def read(source, partly=partly, lost=lost, last=last):
             records = real(source)
             for lsn in [lsn for lsn in records if lsn > last]:
                 del records[lsn]
-            records.partly = partly
+            records.partly, records.lost = partly, lost
             return records
         monkeypatch.setattr(timecheck, "read_logfile", read)
         report = run(forged, capsys, "--only", "logfile")
-        assert sum(f["path"] == "/normal.txt" for f in report["findings"]) == found
+        (finding,) = report["findings"]
+        assert finding["path"] == "/normal.txt" and finding["severity"] == severity
+        assert ("one can be in the rest" in finding["detail"]) == (severity == "note")
         assert report["coverage"]["logfile"].get("log", "") == partly

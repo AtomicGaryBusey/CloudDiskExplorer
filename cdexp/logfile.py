@@ -21,7 +21,8 @@ of that page from the same pass (the one whose first record is the next after it
 the same page, the newer one has it, and the other is reported in `Log.unjoined`.
 
 The size is the volume's own statement, so the file is read in pieces, of which only the log pages are kept, and of a file
-larger than MAX_LOG only the part around its newest records is read (`Log.skipped`, `Log.partly`).
+larger than MAX_LOG only the part around its newest records is read (`Log.skipped`, `Log.partly`). A page that cannot be
+read, or whose sectors do not belong together, costs the records in it (`Log.unread`, `Log.broken`).
 
 Layouts and operation names: ntfs-3g's logfile.h and ntfsrecover.h (GPLv2+, Anton Altaparmakov and
 Jean-Pierre André), used as a reference only; the 2.0 layout is not in them, and comes from the volumes
@@ -37,6 +38,7 @@ import io
 import struct
 from dataclasses import dataclass, field
 
+from .damaged import MAX_FAILED, Budget, Gaps, around
 from .journal import ATTRIBUTES, flag_names
 from .mftfast import apply_fixups, filetime_ns, split_ref
 
@@ -102,11 +104,26 @@ class Log:
     # log, their body is not (whole). By LSN.
     unjoined: list[int] = field(default_factory=list)
     skipped: int = 0           # bytes of the file that were not read, as it is larger than MAX_LOG
+    unread: int = 0            # bytes of what was read of it that cannot be read
+    broken: int = 0            # log pages whose sectors do not belong together
+
+    @property
+    def lost(self) -> bool:
+        """Whether records are missing from among those read: a later change can be one of them."""
+        return bool(self.unread or self.broken)
 
     def partly(self) -> str:
         """What is said of a log that was not read whole, else ""."""
-        return (f"the $LogFile is larger than cdexp reads of one ({MAX_LOG >> 20} MiB): the part up to its newest records was "
-                f"read, and {self.skipped} bytes with older ones were not") if self.skipped else ""
+        said = []
+        if self.skipped:
+            said.append(f"the $LogFile is larger than cdexp reads of one ({MAX_LOG >> 20} MiB): the part up to its newest records "
+                        f"was read, and {self.skipped} bytes with older ones were not")
+        if self.unread:
+            said.append(f"{self.unread} bytes of the $LogFile cannot be read: the records of the log pages there are missing")
+        if self.broken:
+            said.append(f"{self.broken} log page(s) of the $LogFile are damaged (their sectors do not belong together): their "
+                        f"records are missing")
+        return "; ".join(said)
 
 
 def missing_restart(head: bytes, tail: bytes) -> str:
@@ -148,9 +165,13 @@ def read(source) -> Log:
     fh = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
     size = fh.seek(0, io.SEEK_END)
 
+    failing, bad = Budget(MAX_FAILED), []
+
     def part(start: int, length: int) -> bytes:
-        fh.seek(start)
-        return fh.read(length)
+        """These bytes, what cannot be read of them as zeros."""
+        found, gone = around(fh, start, length, failing)
+        bad.extend(gone)
+        return found
 
     data = part(0, min(size, HEAD))
     at = 0
@@ -162,7 +183,9 @@ def read(source) -> Log:
             restart = fixup(data[second:second + 4096])
             at = second if restart is not None else 0
     if restart is None:
-        raise ValueError(missing_restart(data, part(max(0, size - HEAD), min(size, HEAD))))
+        why = missing_restart(data, part(max(0, size - HEAD), min(size, HEAD)))
+        raise ValueError(f"no LFS restart page: {Gaps(bad).size} bytes where one can be cannot be read, and the rest holds none"
+                         if Gaps(bad).over(0, 2 * 65536) else why)
     system_page, log_page, ra_offset, minor, major = struct.unpack_from("<IIHhh", restart, 0x10)
     if log_page not in (4096, 8192, 16384, 65536) or system_page not in (4096, 8192, 16384, 65536):
         raise ValueError("unexpected LFS page sizes")
@@ -189,7 +212,7 @@ def read(source) -> Log:
             return None
         return lsn, previous, undo_next, length, kind, tid, flags
 
-    pages = {}
+    pages, broken = {}, set()
 
     def take(start: int, end: int) -> None:
         """Keep the log pages of [start, end), which begins at one."""
@@ -201,6 +224,8 @@ def read(source) -> Log:
                     page = fixup(piece[within : within + log_page])
                     if page is not None:
                         pages[start + within] = page
+                    else:
+                        broken.add(start + within)
             start += PIECE
 
     copies_start = 2 * system_page
@@ -318,7 +343,9 @@ def read(source) -> Log:
         else:
             unjoined.append(header.lsn)
     unjoined = sorted(set(unjoined) - set(records))
-    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined, skipped)
+    gaps = Gaps(bad)
+    return Log((major, minor), current_lsn, log_page, [records[lsn] for lsn in sorted(records)], unjoined, skipped,
+               gaps.size, sum(not gaps.over(off, off + log_page) for off in broken))
 
 
 def prefetch(volume, disk, record, log=lambda message: None) -> None:
@@ -334,9 +361,9 @@ def prefetch(volume, disk, record, log=lambda message: None) -> None:
 
 
 class Records(dict):
-    """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole."""
+    """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole; `lost`: Log.lost."""
 
-    partly = ""
+    partly, lost = "", False
 
 
 def read_logfile(source) -> Records:
@@ -344,7 +371,7 @@ def read_logfile(source) -> Records:
     log = read(source)
     out = Records((r.lsn, r.body) for r in log.records
             if r.kind == CLIENT_RECORD and len(r.body) >= NTFS_LOG_HEADER.size)
-    out.partly = log.partly()
+    out.partly, out.lost = log.partly(), log.lost
     return out
 
 

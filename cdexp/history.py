@@ -182,6 +182,7 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
             logs.append((copy, records, min(records), max(records)))
     merged = Records()
     for copy, records, _, _ in logs:
+        merged.lost |= getattr(records, "lost", False)
         if getattr(records, "partly", ""):
             merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: {records.partly}"]))
         for lsn, body in records.items():
