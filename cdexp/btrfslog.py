@@ -12,10 +12,14 @@ Nothing is written.
 
 from __future__ import annotations
 
+import hashlib
 import struct
 
+from .bounded import Capped
 
-MAX_ITEMS = 1 << 18         # items of the log, and of the subvolumes held against them, that are looked at
+MAX_ITEMS = 1 << 18         # items of the log, of the subvolumes held against them, and names in them, that are looked at
+MAX_KEPT = 1 << 10          # names kept of each kind; the others are counted
+NAME_LEN = 255              # BTRFS_NAME_LEN: a longer one is damage, or crafted
 MAX_SHOWN = 5               # names given of each kind
 MAX_NAME = 60               # characters of one of them
 INODE_ITEM, INODE_REF, INODE_EXTREF, DIR_LOG_INDEX, DIR_INDEX, ROOT_ITEM = 1, 12, 13, 72, 96, 132
@@ -26,12 +30,25 @@ class _Enough(Exception):
     pass
 
 
+class _Names:
+    """Names met, each counted once for its folder, and the first of them kept."""
+
+    def __init__(self):
+        self.kept = Capped(MAX_KEPT)
+        self.seen: set[bytes] = set()
+
+    def add(self, oid: int, folder: int, name: bytes) -> None:
+        mark = hashlib.blake2b(struct.pack("<QQ", oid, folder) + name, digest_size=16).digest()
+        if mark not in self.seen:
+            self.seen.add(mark)
+            self.kept.add(name)
+
+
 class _Reader:
     def __init__(self, reader):
         self.fs = reader.fs
         self.left = MAX_ITEMS
-        self.added: dict[tuple, bytes] = {}         # (subvolume, folder, name): name
-        self.removed: dict[tuple, bytes] = {}
+        self.added, self.removed = _Names(), _Names()
         self.inodes = self.changed = 0
         self.damaged: list[str] = []
 
@@ -78,11 +95,10 @@ class _Reader:
                 self.inodes += 1
                 self.changed += any(True for _ in self.items(tree, inode, INODE_ITEM, 0))
             elif kind in (INODE_REF, INODE_EXTREF):
-                now = set(_names(kind, offset, data))
-                was = {name for _, old in self.items(tree, inode, kind, offset) for name in _names(kind, offset, old)}
+                now = self.names(kind, offset, data)
+                was = {name for _, old in self.items(tree, inode, kind, offset) for name in self.names(kind, offset, old)}
                 for (folder, name), into in [(n, self.added) for n in now - was] + [(n, self.removed) for n in was - now]:
-                    self.spend()
-                    into[(oid, folder, name)] = name
+                    into.add(oid, folder, name)
             elif kind == DIR_INDEX:
                 folders.setdefault(inode, set()).add(offset)
             elif kind == DIR_LOG_INDEX:
@@ -93,8 +109,21 @@ class _Reader:
                     break
                 if index not in folders.get(folder, ()):
                     length, = struct.unpack_from("<H", data, 27)
-                    name = data[30:30 + length]
-                    self.removed[(oid, folder, name)] = name
+                    self.removed.add(oid, folder, _name(data, 30, length))
+
+
+    def names(self, kind: int, offset: int, data: bytes) -> set:
+        out = set()
+        for name in _names(kind, offset, data):
+            self.spend()
+            out.add(name)
+        return out
+
+
+def _name(data: bytes, at: int, length: int) -> bytes:
+    if not 0 < length <= NAME_LEN or at + length > len(data):
+        raise ValueError(f"a name of {length} bytes, where Btrfs has 1 to {NAME_LEN} and {len(data) - at} are left of its item")
+    return data[at:at + length]
 
 
 def _names(kind: int, offset: int, data: bytes):
@@ -104,7 +133,7 @@ def _names(kind: int, offset: int, data: bytes):
     while at + head <= len(data):
         folder = offset if kind == INODE_REF else struct.unpack_from("<Q", data, at)[0]
         length, = struct.unpack_from("<H", data, at + head - 2)
-        yield folder, data[at + head:at + head + length]
+        yield folder, _name(data, at + head, length)
         at += head + length
 
 
@@ -120,19 +149,20 @@ def pending(volume):
     except _Enough:
         found.at_least = True
     found.inodes, found.changed = reader.inodes, reader.changed
-    found.added, found.removed = list(reader.added.values()), list(reader.removed.values())
+    found.added, found.removed = reader.added.kept.items, reader.removed.kept.items
+    found.names_added, found.names_removed = len(reader.added.seen), len(reader.removed.seen)
     found.damaged = reader.damaged
     return found
 
 
-def _some(names: list[bytes]) -> str:
+def _some(names: list[bytes], count: int) -> str:
     from .cli import _printable
 
     shown = []
     for name in sorted(names)[:MAX_SHOWN]:
         text = _printable(name.decode("utf-8", errors="surrogateescape"))
         shown.append(text if len(text) <= MAX_NAME else text[:MAX_NAME] + "...")
-    return ", ".join(shown) + (f", and {len(names) - len(shown)} more" if len(names) > len(shown) else "")
+    return ", ".join(shown) + (f", and {count - len(shown)} more" if count > len(shown) else "")
 
 
 def describe(found) -> str:
@@ -144,10 +174,10 @@ def describe(found) -> str:
             f"write {least}{_count(found.inodes, 'file or folder', 'files and folders')} from it at its next mount: what "
             "programs made sure of (fsync) last. cdexp reads the volume as it lies")
     if found.added:
-        text += f". Not listed here: {least}{_count(len(found.added), 'name')} ({_some(found.added)})"
+        text += f". Not listed here: {least}{_count(found.names_added, 'name')} ({_some(found.added, found.names_added)})"
     if found.removed:
-        text += (f". Still listed, though deleted, renamed or moved since: {least}{_count(len(found.removed), 'name')} "
-                 f"({_some(found.removed)})")
+        text += (f". Still listed, though deleted, renamed or moved since: {least}{_count(found.names_removed, 'name')} "
+                 f"({_some(found.removed, found.names_removed)})")
     if found.changed:
         text += (f". {least.capitalize()}{_count(found.changed, 'file or folder', 'files and folders')} listed here can have "
                  "an older size, times or contents than Linux would show")

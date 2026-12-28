@@ -124,10 +124,41 @@ def test_every_name_of_an_item_is_read():
 
 
 def test_names_are_shown_safely_and_not_without_end():
-    said = btrfslog._some([b"n%d" % n for n in range(8)])
-    assert said == "n0, n1, n2, n3, n4, and 3 more"
-    assert "\n" not in btrfslog._some([b"a\nb"]) and "\u202e" not in btrfslog._some(["\u202ex".encode()])
-    assert len(btrfslog._some([b"x" * 255])) == btrfslog.MAX_NAME + 3
+    said = btrfslog._some([b"n%d" % n for n in range(8)], 20)
+    assert said == "n0, n1, n2, n3, n4, and 15 more"
+    assert "\n" not in btrfslog._some([b"a\nb"], 1) and "\u202e" not in btrfslog._some(["\u202ex".encode()], 1)
+    assert len(btrfslog._some([b"x" * 255], 1)) == btrfslog.MAX_NAME + 3
+
+
+def test_names_of_a_crafted_log_take_no_memory_and_time_without_end(tmp_path, monkeypatch):
+    """Items can share their bytes, so a small volume could give a quarter million names of 64 KiB, and items full of
+    names that the volume has too were not counted. Found by the commit security review."""
+    long = struct.pack("<QH", 5, 300) + b"x" * 300
+    empty, cut = struct.pack("<QH", 5, 0), struct.pack("<QH", 5, 9) + b"x" * 8
+    for item, length in ((long, 300), (empty, 0), (cut, 9)):
+        with pytest.raises(ValueError, match=f"a name of {length} bytes"):
+            list(btrfslog._names(btrfslog.INODE_REF, 257, item))
+    monkeypatch.setattr(btrfslog, "MAX_KEPT", 3)
+    names = btrfslog._Names()
+    for n in range(10):
+        names.add(5, 256, b"n%d" % (n % 8))
+    names.add(5, 257, b"n0")                        # of another folder: another name
+    assert names.kept.items == [b"n0", b"n1", b"n2"] and len(names.seen) == 9
+    opened, volume = _open(tmp_path, _image())
+    reader = btrfslog._Reader(volume.fs)
+    reader.left = 50
+    with pytest.raises(btrfslog._Enough):
+        reader.names(btrfslog.INODE_REF, 257, (struct.pack("<QH", 5, 1) + b"a") * 100)
+    opened.close()
+
+
+def test_a_longer_name_in_a_folders_index_is_damage(tmp_path, monkeypatch):
+    monkeypatch.setattr(btrfslog, "NAME_LEN", 6)            # "two.txt" has 7 bytes
+    monkeypatch.setattr(btrfslog, "INODE_REF", -1)
+    opened, volume = _open(tmp_path, _image())
+    found = notreplayed.read(volume)
+    assert found.removed == [] and "a name of 7 bytes" in found.damaged[0]
+    opened.close()
 
 
 def test_a_source_that_does_not_answer_is_no_damaged_log(tmp_path, monkeypatch):

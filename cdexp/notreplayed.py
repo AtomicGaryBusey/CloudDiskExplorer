@@ -62,7 +62,8 @@ class Pending:
         self.fast_commits = 0
         self.fast_inodes = 0
         self.changed = 0                # Btrfs: of `inodes`, those the volume has too
-        self.added, self.removed = [], []       # Btrfs: names
+        self.added, self.removed = [], []       # Btrfs: names, the first of them, and how many there are
+        self.names_added = self.names_removed = 0
         self.at_least = False
         self.damaged: list[str] = []
         self.places: list = []          # (byte, length) of each block and inode not in place
