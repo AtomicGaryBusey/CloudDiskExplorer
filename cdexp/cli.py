@@ -406,7 +406,7 @@ def _open_any(source: str, keys: dict | None = None, settled: bool = False):
     from .archive.start import head_over_volume
 
     if source.startswith("inner:"):
-        disk = _open_inner(source)
+        disk = _open_inner(source, whole_set=True)
         beneath = None if settled else head_over_volume(disk)
         if beneath:
             return _container_or_volume(disk, source, keys, beneath)
@@ -927,8 +927,9 @@ def _open_parts(sources: list[str]):
                       cache_root=CACHE)
 
 
-def _open_inner(source: str):
-    """inner:SOURCE#[VOLUME:]PATH: the file at PATH in SOURCE's volume, as a disk (see inner.py)."""
+def _open_inner(source: str, whole_set: bool = False):
+    """inner:SOURCE#[VOLUME:]PATH: the file at PATH in SOURCE's volume, as a disk (see inner.py). `whole_set`: with the
+    other parts beside it there, when it begins a split set (parts.py)."""
     from . import inner
 
     try:
@@ -951,15 +952,63 @@ def _open_inner(source: str):
         what += f" ({fs.summary()}"
         method = fs.entry(row["ref"]).info.get("method") if row["ref"] is not None else None
         what += f", {method})" if method else ")"
-    if session._index is not None:   # only needed to find the file; the volume and disk stay open
-        session._index.db.close()
-        session._index = None
     disk = inner.InnerDisk(fh, row["size"] or 0, session.disk, session.volume, runs, unit,
                            f"{session.volume.label}:{row['path']}", what, close=session.disk.close)
     cut = files.cut_short(row)
     if cut:         # the archive around it ends inside the file: said as a split set's missing part is
         disk.cdexp_incomplete = f"cut short, not the whole file: {cut}"
         log(f"warning: {_printable(path)} is {disk.cdexp_incomplete}")
+    if whole_set:
+        try:
+            disk = _inner_set(session, row, disk)
+        except BaseException:
+            disk.close()
+            raise
+    if session._index is not None:   # only needed to find the files; the volume and disk stay open
+        session._index.db.close()
+        session._index = None
+    return disk
+
+
+def _inner_set(session, row, first):
+    """The split set that `first`, the file of `row` inside another source, begins there, joined with the parts beside it
+    as one on this computer is; `first` itself when it begins none. The parts share its volume, which it closes."""
+    from . import inner
+    from .parts import ConcatDisk, discover, missing, next_name
+
+    if row["deleted"]:
+        return first
+    path, look = row["path"], inner.Folder(session)
+    found = discover(path, look=look)
+    lacking = missing(path, found, look)
+    disk = first
+    if found and any(look.row(part)["id"] == row["id"] for part in found):
+        disks = []
+        for part in found:
+            one = look.row(part)
+            if one["id"] == row["id"]:
+                disks.append(first)
+                continue
+            try:
+                fh, runs, unit = files.open_entry(session.volume, one)
+            except files.ContentsUnavailable as exc:
+                raise SystemExit(f"inner: {_printable(part)}, a part of the set: {exc}")
+            disks.append(inner.InnerDisk(fh, one["size"] or 0, session.disk, session.volume, runs, unit,
+                                         f"{session.volume.label}:{one['path']}", ""))
+            cut = files.cut_short(one)
+            lacking = lacking or (f"cut short, not the whole file: {cut}" if cut else None)
+        disk = ConcatDisk(disks, [_printable(part) for part in found])
+        joined = disk.describe
+        disk.describe = lambda: f"{joined()}, {first.describe()}"
+        log(f"split set: {len(disks)} parts")
+        lacking = lacking or getattr(first, "cdexp_incomplete", None)
+    if lacking:
+        if disk is not first or not getattr(first, "cdexp_incomplete", None):
+            log(f"warning: {_printable(path)}: {_printable(lacking)}")
+        disk.cdexp_incomplete = lacking
+    else:
+        after = next_name(path, found)
+        disk.cdexp_next_part = _printable(after) if after else None
     return disk
 
 

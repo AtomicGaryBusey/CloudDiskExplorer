@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** a split set inside another image (`X.001`, `X.zip` with `X.z01`, RAR volumes, cabinets, `X.swm`) is
+  opened with the parts beside it there, as one on this computer is. Only its first part was read.
 - **Added:** a split Windows image (`X.swm`, `X2.swm`, ...) is read as one from its first part. Files whose data is in a later
   part were listed and not read.
 - **Added:** `stat` and the GUI's properties show the owner, the group and the access list of a file in a Windows image (WIM),

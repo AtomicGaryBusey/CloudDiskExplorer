@@ -5,6 +5,7 @@ Fixtures: tests/fixtures/archives/ from make-archives.py (archives.json says wha
 tests/fixtures/archives/libarchive/ (libarchive's own test archives; libarchive.json, see its README).
 """
 
+import contextlib
 import gzip
 import os
 import hashlib
@@ -20,6 +21,7 @@ import subprocess
 import zipfile
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -802,6 +804,65 @@ def test_cabinet_sets(tmp_path, monkeypatch):
     # the first cabinet alone: listed, the reason given
     fs = open_archive(_open(lib / "cab_multi.p1.cab", "rb"))
     assert fs.entries()[0].info["split"] == "continues into a cabinet that is not here"
+
+
+def _inside(tmp_path, files: dict[str, bytes]) -> str:
+    """A zip of these files in a folder, stored: the source around them."""
+    import zipfile
+
+    path = tmp_path / "case.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files.items():
+            z.writestr(f"share/{name}", data)
+    return str(path)
+
+
+@pytest.mark.parametrize("first", ("set.7z.001", "set.zip", "set.z01"))
+def test_a_split_set_inside_another_source_is_read_as_one(tmp_path, monkeypatch, first):
+    """The MCP server's session, 2026-12-28: only the first part was opened, with the others beside it."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    folder = HERE / "split"
+    parts = sorted(p for p in folder.iterdir() if (".7z." in p.name) == (".7z." in first))
+    disk = cli.open_any(f"inner:{_inside(tmp_path, {p.name: p.read_bytes() for p in parts})}#/share/{first}")
+    fs, alone = get_volume(disk, "0").fs, get_volume(cli.open_any(str(folder / first)), "0").fs
+    got = {m.path: _read(fs, m) for m in fs.entries() if m.kind == "file"}
+    assert got and got == {m.path: _read(alone, m) for m in alone.entries() if m.kind == "file"}
+    assert disk.describe().startswith("split into 4 parts (set.") and "/share/set." in disk.describe() and "case.zip" in disk.describe()
+    assert not getattr(disk, "cdexp_incomplete", None)
+    disk.close()
+
+
+def test_a_cabinet_set_inside_another_source(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    held = {f"test_read_format_cab_multi.{p}.cab": (HERE / "libarchive" / f"cab_multi.{p}.cab").read_bytes() for p in ("p1", "p2")}
+    with contextlib.closing(cli.open_any(f"inner:{_inside(tmp_path, held)}#/share/test_read_format_cab_multi.p1.cab")) as disk:
+        fs = get_volume(disk, "0").fs
+        assert fs.summary().endswith("a set of 2 cabinets") and _read(fs, fs.entries()[0]) == b"\x01" * 512
+
+
+def test_a_set_inside_another_source_that_lacks_a_part_says_so(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    held = {p.name: p.read_bytes() for p in (HERE / "split").glob("set.7z.*") if not p.name.endswith("3")}
+    with contextlib.closing(cli.open_any(f"inner:{_inside(tmp_path, held)}#/share/set.7z.001")) as disk:
+        assert disk.cdexp_incomplete.startswith("INCOMPLETE: part set.7z.003 is missing and set.7z.004 is here")
+    assert "INCOMPLETE: part set.7z.003" in capsys.readouterr().err
+
+
+def test_what_is_beside_a_part_is_listed_once_and_without_deleted_files():
+    """What a deleted part's place holds can be another file's; and a set can claim thousands of parts."""
+    from cdexp.inner import Folder
+
+    asked = []
+
+    class Index:
+        def children(self, path, include_deleted=True):
+            asked.append((path, include_deleted))
+            return [{"kind": "file", "name": "X2.SWM", "id": 2}, {"kind": "dir", "name": "x3.swm", "id": 3}]
+    look = Folder(SimpleNamespace(index=Index(), case_insensitive=True))
+    assert look.exists("/a/x2.swm") and not look.exists("/a/x3.swm") and not any(look.exists(f"/a/x{n}.swm") for n in range(4, 2000))
+    assert asked == [("/a", False)]
+    look.session.case_insensitive, look.folder = False, None
+    assert not look.exists("/a/x2.swm") and look.exists("/a/X2.SWM")
 
 
 def test_lzx_frames_continue_the_bitstream():

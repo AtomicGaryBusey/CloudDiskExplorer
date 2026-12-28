@@ -1319,3 +1319,20 @@ def test_a_moved_files_unread_old_entry_and_an_accessed_file_do_not_end_the_diff
             _, _, result = _diff(*sides, deleted=True, hash=True, under=root)
             assert not any("nothing at or inside" in n for n in result.notes), root
     assert any("nothing at or inside" in n for n in _diff(*sides, under="/nowhere")[2].notes)
+
+
+def test_the_acquisition_is_found_around_a_split_set_too():
+    """A set inside an E01, and a container in such a set, are of the time the E01 was made."""
+    from types import SimpleNamespace
+
+    from cdexp.inner import InnerDisk
+    from cdexp.ops import _acquired
+    from cdexp.parts import ConcatDisk
+
+    part = object.__new__(InnerDisk)
+    part._close, part.fh = None, None
+    part.parent = SimpleNamespace(evidence=SimpleNamespace(details={"acquired": "2026-12-01 10:00:00 UTC"}))
+    joined = object.__new__(ConcatDisk)
+    joined.disks = [part]
+    for disk in (joined, SimpleNamespace(fh=joined)):
+        assert _acquired(SimpleNamespace(disk=disk), outer=True) == ("2026-12-01 10:00:00 UTC", 1)

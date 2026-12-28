@@ -135,6 +135,29 @@ def _head(source: str, n: int, cache_dir: Path | None = None) -> bytes:
         return b""
 
 
+class Beside:
+    """How the files beside a set's first part are looked for: on this computer, or at the same URL. For a set inside
+    another source, inner.Folder has the same methods."""
+
+    def __init__(self, cache_dir: Path | None = None):
+        self.cache_dir = cache_dir
+
+    def remote(self, source: str) -> bool:
+        return source.startswith(("http://", "https://"))
+
+    def sibling(self, source: str, name: str) -> str:
+        return sibling(source, name)
+
+    def exists(self, source: str) -> bool:
+        return _exists(source, self.cache_dir)
+
+    def head(self, source: str, n: int) -> bytes:
+        return _head(source, n, self.cache_dir)
+
+    def names(self, source: str) -> set[str]:
+        return set(os.listdir(os.path.dirname(source) or "."))
+
+
 def _cab_set(head: bytes) -> tuple[int, int]:
     """(set ID, number in the set) from a cabinet header."""
     return struct.unpack_from("<HH", head, 32)
@@ -163,21 +186,21 @@ def _cab_next(head: bytes) -> tuple[bool, str | None]:
     return bool(flags & 1), None
 
 
-def cabinet_set(source: str, cache_dir: Path | None = None) -> list[str] | None:
+def cabinet_set(source: str, look: Beside) -> list[str] | None:
     """A cabinet set from its first cabinet: each header names the next cabinet, found beside it. The names come from
     the evidence, so the set stops at a name already in it (a loop) and at a cabinet that is not the next one of the
     same set (its set ID differs, or its number is not one more)."""
-    head = _head(source, 4096, cache_dir)
+    head = look.head(source, 4096)
     has_previous, nxt = _cab_next(head)
     if has_previous or not nxt:
         return None
     found = [source]
     set_id, number = _cab_set(head)
     while nxt and len(found) < MAX_PARTS:
-        path = sibling(source, nxt.replace("\\", "/").rsplit("/", 1)[-1])
+        path = look.sibling(source, nxt.replace("\\", "/").rsplit("/", 1)[-1])
         if path in found:
             break
-        head = _head(path, 4096, cache_dir)
+        head = look.head(path, 4096)
         if not head.startswith(b"MSCF") or len(head) < 36 or _cab_set(head) != (set_id, number + 1):
             break
         found.append(path)
@@ -186,36 +209,37 @@ def cabinet_set(source: str, cache_dir: Path | None = None) -> list[str] | None:
     return found if len(found) > 1 else None
 
 
-def wim_set(source: str, cache_dir: Path | None = None) -> list[str] | None:
+def wim_set(source: str, look: Beside) -> list[str] | None:
     """A split Windows image from its first part, X.swm: the parts beside it, X2.swm and on, that have the set's GUID and
     the number that their name says. One that is missing does not end the set: each part says how many there are."""
-    head = _head(source, 48, cache_dir)
+    head = look.head(source, 48)
     if len(head) < 48 or not head.startswith(b"MSWIM\0\0\0"):
         return None
     number, count = struct.unpack_from("<HH", head, 40)
     if number != 1 or not 2 <= count <= MAX_PARTS:
         return None
     stem, dot, ending = _split_name(source)[1].rpartition(".")
-    remote, found = source.startswith(("http://", "https://")), [source]
+    found = [source]
     for n in range(2, count + 1):
-        path = sibling(source, f"{stem}{n}{dot}{ending}")
-        if not _exists(path, cache_dir):
-            if remote:                  # a request for each: the count is what the file says
+        path = look.sibling(source, f"{stem}{n}{dot}{ending}")
+        if not look.exists(path):
+            if look.remote(source):                  # a request for each: the count is what the file says
                 break
             continue
-        one = _head(path, 48, cache_dir)
+        one = look.head(path, 48)
         if one[:8] == head[:8] and one[24:40] == head[24:40] and one[40:44] == struct.pack("<HH", n, count):
             found.append(path)
     return found if len(found) > 1 else None
 
 
-def discover(source: str, cache_dir: Path | None = None) -> list[str] | None:
+def discover(source: str, cache_dir: Path | None = None, look: Beside | None = None) -> list[str] | None:
     """The parts of the set `source` begins (two or more), or None when it is a single file. `cache_dir` is where
-    requests to remote parts are logged, as for the source itself."""
+    requests to remote parts are logged, as for the source itself. `look`: how the other parts are looked for."""
+    look = look or Beside(cache_dir)
     if source.lower().split("?", 1)[0].endswith(".cab"):
-        return cabinet_set(source, cache_dir)
+        return cabinet_set(source, look)
     if _split_name(source)[1].lower().endswith(".swm"):
-        return wim_set(source, cache_dir)
+        return wim_set(source, look)
     names = candidates(source)
     if names is None:
         return None
@@ -223,33 +247,34 @@ def discover(source: str, cache_dir: Path | None = None) -> list[str] | None:
     if names[-1].lower().endswith(".zip"):   # split zip: X.z01 ... then X.zip; nothing to do without X.z01
         found = []
         for candidate in names[:-1]:
-            path = sibling(source, candidate)
-            if not _exists(path, cache_dir):
+            path = look.sibling(source, candidate)
+            if not look.exists(path):
                 break
             found.append(path)
         if not found:
             return None
-        last = sibling(source, names[-1])
-        return found + [last] if _exists(last, cache_dir) else None
+        last = look.sibling(source, names[-1])
+        return found + [last] if look.exists(last) else None
     found = [source]
     for candidate in names[1:]:
-        path = sibling(source, candidate)
-        if not _exists(path, cache_dir):
+        path = look.sibling(source, candidate)
+        if not look.exists(path):
             break
         found.append(path)
     return found if len(found) > 1 else None
 
 
-def missing(source: str, found: list[str] | None) -> str | None:
+def missing(source: str, found: list[str] | None, look: Beside | None = None) -> str | None:
     """What a local set lacks: it is read to its first missing part, and when a later one is there the rest of the disk
     is somewhere, so a short disk must not pass for the whole. Not asked of a remote set (a request for each name)."""
-    if source.startswith(("http://", "https://")) or (names := candidates(source)) is None:
+    look = look or Beside()
+    if look.remote(source) or (names := candidates(source)) is None:
         return None
     if names[-1].lower().endswith(".zip"):      # its last part has a name of its own: not read at all without the rest
         return None
     count = len(found) if found else 1
     try:
-        beside = set(os.listdir(os.path.dirname(source) or "."))
+        beside = look.names(source)
     except OSError:
         return None
     later = [n for n in names[count + 1:] if n in beside]

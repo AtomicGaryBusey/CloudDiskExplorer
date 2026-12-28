@@ -18,6 +18,7 @@ import hashlib
 import io
 
 from . import seeking
+from .unread import unanswered
 
 # Disk images and containers by their own signatures, for a file whose name does not say what it is (a renamed archive
 # or image: the GUI offers Open inside by name, and by these from the viewer's first bytes). (offset, bytes, what).
@@ -87,6 +88,55 @@ def split(source: str) -> tuple[str, str, str]:
             raise ValueError(f"inner: the path {selector!r} must start with / (or VOLUME:/)")
         label, path = selector[:at], selector[at + 1:]
     return outer, label, path
+
+
+class Folder:
+    """The files beside one inside a source, for parts.discover: those of its folder in the volume's index that are not
+    deleted (what a deleted one's place holds can be another file's by now)."""
+
+    def __init__(self, session):
+        self.session = session
+        self.folder, self.rows = None, {}
+
+    def _key(self, name: str) -> str:
+        return name.casefold() if self.session.case_insensitive else name
+
+    def row(self, path: str):
+        """The entry at `path`, whose folder is listed once: a set can claim thousands of parts."""
+        folder, _, name = path.rpartition("/")
+        if folder != self.folder:
+            self.folder, self.rows = folder, {}
+            for row in self.session.index.children(folder, include_deleted=False):
+                if row["kind"] == "file":
+                    self.rows.setdefault(self._key(row["name"]), row)
+        return self.rows.get(self._key(name))
+
+    def remote(self, source: str) -> bool:
+        return False
+
+    def sibling(self, source: str, name: str) -> str:
+        return f"{source.rpartition('/')[0]}/{name}"
+
+    def exists(self, source: str) -> bool:
+        return self.row(source) is not None
+
+    def head(self, source: str, n: int) -> bytes:
+        from . import files
+
+        row = self.row(source)
+        if row is None:
+            return b""
+        try:
+            fh, _, _ = files.open_entry(self.session.volume, row)
+            return fh.read(min(n, row["size"] or 0))
+        except (files.ContentsUnavailable, OSError, EOFError, ValueError) as exc:
+            if unanswered(exc) is not None:
+                raise
+            return b""
+
+    def names(self, source: str) -> set[str]:
+        self.row(source)
+        return {row["name"] for row in self.rows.values()}
 
 
 class InnerDisk(io.RawIOBase):

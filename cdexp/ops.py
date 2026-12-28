@@ -1237,6 +1237,7 @@ def _acquired(session, outer: bool = False):
     image holding an inner disk, ...), so an inner disk (a VMDK in an E01) takes the acquisition of the image it was
     in (the MCP server's round r1110b, item 2: two VMDKs in E01s with acquisition dates had sides_order "not known")."""
     from .inner import InnerDisk
+    from .parts import ConcatDisk
 
     disk, depth = getattr(session, "disk", None), 0
     for _ in range(32):
@@ -1247,7 +1248,11 @@ def _acquired(session, outer: bool = False):
             return (value, depth) if outer else value
         if not outer:
             return None
-        if isinstance(here, InnerDisk):             # a file of an opened volume: out to the image holding it
+        if isinstance(here, ConcatDisk) and isinstance(here.disks[0], InnerDisk):   # a split set inside another image
+            here = here.disks[0]
+        if isinstance(getattr(here, "fh", None), ConcatDisk) and isinstance(here.fh.disks[0], InnerDisk):
+            disk = here.fh.disks[0]                 # a container in such a set
+        elif isinstance(here, InnerDisk):           # a file of an opened volume: out to the image holding it
             disk, depth = here.parent, depth + 1
         elif isinstance(getattr(here, "fh", None), InnerDisk):
             # a container (VMDK, VHD, VHDX, QCOW, VDI) opened from such a file: the file is its fh. Its `parent` is

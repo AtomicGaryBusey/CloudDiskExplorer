@@ -719,3 +719,19 @@ def test_the_parts_beside_the_first_are_found(made, tmp_path, monkeypatch, capsy
     (tmp_path / "install4.swm").write_bytes(_of(made["split2.swm"], 4, 4, b"another set's id"))
     second.unlink()
     assert discover(str(first)) == [str(first), str(tmp_path / "install3.swm")]
+
+
+def test_a_set_inside_another_source_is_read_as_one(made, said, tmp_path, monkeypatch, capsysbinary):
+    """A split image on a deployment share or in a recovery folder (the MCP server's session, 2026-12-28)."""
+    import zipfile
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    with zipfile.ZipFile(tmp_path / "share.zip", "w") as z:
+        z.writestr("images/install.swm", made["split.swm"])
+        z.writestr("images/install2.swm", made["split2.swm"])
+    source = f"inner:{tmp_path / 'share.zip'}#/images/install.swm"
+    cli.main(["cat", source, "/big2.bin"])
+    want = next(w["sha256"] for w in said["split"] if w["path"] == "/big2.bin")
+    assert hashlib.sha256(capsysbinary.readouterr().out).hexdigest() == want
+    cli.main(["check-archive", source])
+    assert b"a set of 2 parts" in capsysbinary.readouterr().out
