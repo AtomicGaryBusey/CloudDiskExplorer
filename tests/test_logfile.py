@@ -600,13 +600,65 @@ def test_the_restart_pages_lsn_widens_nothing(raw_log, forged):
     log = logfile.read(bytes(data))
     newest = whole.records[-1].lsn
     assert log.current_lsn == named and log.broken == 1
-    span = 32 * PAGE // 8
-    assert log.missing == [(newest - span, newest + 1 + span)]
+    span = 32 * PAGE // 8                                   # the 32 newest pages: the log has just begun again at its start
+    turn = 1 << 19                                          # LSNs in one: more than the file has places for
+    (first, middle), = [log.missing[0]]
+    assert newest % turn < AREA // 8 + PAGE // 8 and first // turn == newest // turn - 1 and first % turn >= len(raw_log) // 8 - span
+    assert middle > newest and log.missing[-1][1] == newest + 1 + span
 
 
-def test_what_a_large_log_skipped_can_have_held_later_records():
-    gib = 1 << 30
-    now = AREA + 100 * gib
-    log = logfile.read(_large(now, {now: 9, now - (1 << 20): 9}))
-    newest = log.records[-1].lsn
-    assert log.missing == [(newest + 1, newest + 1 + log.skipped // 8)]
+def test_what_a_large_log_skipped_can_have_held_later_records(monkeypatch):
+    monkeypatch.setattr(logfile, "MAX_LOG", 1 << 20)
+    now = AREA + (100 << 30)
+    log = logfile.read(_large(now, {now: 9, now - PAGE: 9}))
+    assert log.skipped and log.missing == []                # the page after the newest one was never written
+    pages = {now + n * PAGE: 9 for n in range(33)}          # all that is read after it is of this turn, up to what is not
+    log = logfile.read(_large(now, pages))
+    last = max(off for off in pages if _lsn(off + 0x40, 9) == log.records[-1].lsn)
+    assert log.missing[0][0] == _lsn(last + PAGE, 9)
+    assert log.missing[-1] == (_lsn(AREA, 10), log.missing[-1][1])      # and round to the start, in the next turn
+
+
+def _turned(raw_log, *gone):
+    data = bytearray(raw_log)
+    for at in gone:
+        data[at + 6], data[at + 0x28] = 9, 1                # check values for eight sectors, which none of them has
+    return logfile.read(bytes(data))
+
+
+def test_the_newest_pages_lost_just_after_the_log_began_again_at_its_start():
+    """The commit security review of ecfc319c: only the turn of the newest record that is left was looked at."""
+    size = AREA + 16 * PAGE
+    pages = {AREA + n * PAGE: 8 for n in range(16)} | {AREA + n * PAGE: 9 for n in range(3)}
+    held = {off: _lsn(off + 0x40, turn) for off, turn in pages.items()}
+    fh = _large(AREA, pages, size)
+    raw = fh.read()
+    assert logfile.read(raw).records[-1].lsn == held[AREA + 2 * PAGE]
+
+    def lost(*numbers):
+        log = _turned(raw, *(AREA + n * PAGE for n in numbers))
+        return log, [n for n in range(-1, 8) if any(a <= _lsn(AREA + n * PAGE + 0x40, 9) < b for a, b in log.missing)]
+    log, turn = lost(0, 1, 2)                               # all that was written after the log began again
+    assert log.records[-1].lsn == held[AREA + 15 * PAGE] and turn == [0, 1, 2]
+    assert lost(0, 1)[1] == [0, 1] and lost(2)[1] == [2]    # the newest of all, and older ones of its turn
+    log, turn = lost(5)                                     # one of the turn before: nothing of this one can be there
+    assert turn == [] and any(a <= held[AREA + 5 * PAGE] < b for a, b in log.missing)
+    log, turn = lost(0, 1, 2, 15)                           # with the last page of the turn before
+    assert turn == [0, 1, 2] and any(a <= held[AREA + 15 * PAGE] < b for a, b in log.missing)
+
+
+def test_a_newest_record_that_runs_on_over_more_pages():
+    import struct
+
+    pages = {AREA + n * PAGE: 8 for n in range(16)} | {AREA + n * PAGE: 9 for n in range(3)}
+    raw = bytearray(_large(AREA, pages, AREA + 16 * PAGE).read())
+    struct.pack_into("<I", raw, AREA + 2 * PAGE + 0x40 + 24, 6000)      # page 2's goes on over page 3, which has none of its own
+    raw[AREA + 3 * PAGE + 0x40:AREA + 4 * PAGE] = bytes(PAGE - 0x40)
+
+    def turn(*gone):
+        log = _turned(raw, *(AREA + n * PAGE for n in gone))
+        return log, [n for n in range(8) if any(a <= _lsn(AREA + n * PAGE + 0x40, 9) < b for a, b in log.missing)]
+    log, numbers = turn(4)
+    assert len(log.records[-1].body) == 6000 and numbers == [4]         # the next one can have been there
+    log, numbers = turn(3)                                              # what it goes on over is lost: it is the newest still
+    assert log.unjoined[-1] == _lsn(AREA + 2 * PAGE + 0x40, 9) and numbers == [2, 3]

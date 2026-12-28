@@ -229,6 +229,7 @@ def read(source) -> Log:
 
     copies_start = 2 * system_page
     area = copies_start + FAST_PAGES * log_page
+    before, after = [], []
     skipped, ahead = 0, set()       # the pages after the newest record the restart page knows, where not all are read
     if size - copies_start <= MAX_LOG:
         take(copies_start, size)
@@ -346,26 +347,53 @@ def read(source) -> Log:
 
     def missing() -> list[tuple[int, int]]:
         """The LSNs that what is damaged can have held, by where it lies: one bad page must not cast doubt on all the log
-        shows (the commit security review of 991cd989: one changed bit made a note of every finding of check-times). Each
-        range has an end, and the restart page's own LSN, which anyone can write, widens none (the review of 49e410fd)."""
+        shows (the commit security review of 991cd989: one changed bit made a note of every finding of check-times). The
+        restart page's own LSN, which anyone can write, widens none (the review of 49e410fd). The log is written in order,
+        round and round: what is later than the newest record can only be in the pages right after it (that of ecfc319c)."""
         gone = set(broken)
         for start, end in gaps.parts:
             gone.update(range(max(start, copies_start) // log_page * log_page, end, log_page))
         if not gone and not skipped:
             return []
-        newest = max(records, default=current_lsn)
-        copies = FAST_PAGES * log_page // 8
+        newest = max([*records, *unjoined], default=current_lsn)
         shift, have = 64 - seq_bits, sorted(records)
+        turn, last = newest >> shift, area + record_pages * log_page        # which time round the log it was
+        page = area + max(0, offset_of(newest) - area) // log_page * log_page
         out = [(lsn, lsn + 1) for lsn in unjoined]          # it began on a page that is there, and ran onto others
-        if skipped:
-            out.append((newest + 1, newest + 1 + skipped // 8))
+
+        def span(turn: int, off: int, length: int) -> list[tuple[int, int]]:
+            """The LSNs of `length` bytes of the area from `off` on, which go on at its start in the next turn."""
+            end = min(off + length, last)
+            here = [(turn << shift | off >> 3, turn << shift | end >> 3)] if off < end else []
+            return here + ([(turn + 1 << shift | area >> 3, turn + 1 << shift | min(area + off + length - end, last) >> 3)]
+                           if off + length > last else [])
+
+        written = {off for off, _ in first_lsn}
+        at, now = page, turn
+        for _ in range(record_pages - 1):
+            at += log_page
+            if at >= last:
+                at, now = area, now + 1
+            if skipped and not any(start <= at < end for start, end in before + after):
+                out += span(now, at, skipped)
+                break
+            if at in gone:
+                out += span(now, at, log_page)
+            elif at not in versions or at in written:       # never written, or holding older records: the log ends before it
+                break
         if any(off < area for off in gone):                 # copies: of the newest pages, if of any use
-            out.append((max(current_lsn if in_area(current_lsn) else 0, newest - copies), newest + 1 + copies))
+            length = FAST_PAGES * log_page
+            back = offset_of(newest) - length
+            first = turn << shift | back >> 3 if back >= area else \
+                turn - 1 << shift | max(area, last - (area - back)) >> 3 if turn else 0
+            known = current_lsn if in_area(current_lsn) else 0
+            out += [(max(known, first), newest + 1), *span(turn, offset_of(newest) + 8, length)]
         for off in sorted(off for off in gone if off >= area):
-            for n in [newest >> shift] + [(newest >> shift) - 1] * (off > offset_of(newest) and newest >> shift > 0):
-                first, end = n << shift | off >> 3, n << shift | (off + log_page) >> 3
-                copied = have[bisect_left(have, first):bisect_left(have, end)]      # by a copy of the page, of that pass
-                out.append((copied[-1] + 1 if copied else first, end))
+            if off > page and not turn:
+                continue
+            (first, end), = span(turn if off <= page else turn - 1, off, log_page)
+            copied = have[bisect_left(have, first):bisect_left(have, end)]          # by a copy of the page, of that turn
+            out.append((copied[-1] + 1 if copied else first, end))
         return Gaps(out).parts
 
     def in_area(lsn: int) -> bool:
