@@ -177,6 +177,8 @@ class WimFS(ArchiveFS):
         self._characters = self._damaged = 0
         self._unpacked, self._failed, done = 0, 0, set()
         self._security: dict[int, bytes] = {}
+        self._secured = 0
+        unowned = self._unowned = []
         for number, image in enumerate(self.images, 1):
             above = f"{number}/" if len(self.images) > 1 else ""
             name = self.names.get(number)
@@ -203,6 +205,9 @@ class WimFS(ArchiveFS):
                     self.problems.append(f"image {number}: {exc}")
         if self._damaged > MAX_SAID:
             self.problems.append(f"{self._damaged - MAX_SAID} more damaged places in the lists of files")
+        if unowned:
+            self.problems.append(f"image {unowned[0]}" + (f" and {len(unowned) - 1} more" if unowned[1:] else "") + ": the owners and "
+                                 f"access of its files are not shown: the images' are more than {MAX_SECURITY} bytes")
         if self.parts > 1 and not self.images:
             self.problems.append(f"part {self.part} of a set of {self.parts}: the list of files is in the first part")
         self._characters = 0        # paths too long to be listed do not keep the data from being listed
@@ -272,10 +277,10 @@ class WimFS(ArchiveFS):
         root = max(8, -(-total // 8) * 8)
         if root + DENTRY > len(data):
             raise ArchiveError("its list of files does not begin inside its metadata")
-        if total + sum(map(len, self._security.values())) > MAX_SECURITY:
-            self.problems.append(f"image {number}: the owners and access of its files are not shown: the images' are more than "
-                                 f"{MAX_SECURITY} bytes")
-        else:
+        if self._secured + total > MAX_SECURITY:
+            self._unowned.append(number)
+        elif total > 8:                 # else a table of none
+            self._secured += total
             self._security[number] = data[:total]
         first, = struct.unpack_from("<Q", data, root + 16)
         todo, seen = [(first, above)] if first else [], set()

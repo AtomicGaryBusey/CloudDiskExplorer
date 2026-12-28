@@ -493,6 +493,22 @@ def _images(*entries) -> bytes:
     return bytes(data)
 
 
+def test_the_owners_of_many_images_are_bounded_in_all_and_said_once(monkeypatch):
+    """The commit security review: images of a few bytes, thousands of them, each with a table of owners."""
+    owners = struct.pack("<IIQ", 16, 0, 0)
+    root = _dentry("", below=16 + 104 + 8, attributes=0x10)
+    good, count = _wim(owners + root + bytes(8) + _dentry("f") + bytes(8 + 3000)), 3000
+    table = b"".join(struct.pack("<QQQHI20s", size | wim.IS_METADATA << 56, wim.HEADER, size, 1, 1, b"m" * 20)
+                     for size in range(256, 256 + count))
+    data = bytearray(good[:-wim.ENTRY] + table)
+    struct.pack_into("<QQQ", data, 48, len(table), len(good) - wim.ENTRY, len(table))
+    monkeypatch.setattr(wim, "MAX_SECURITY", 1000)
+    fs = _open(bytes(data))
+    assert len([m for m in fs.entries() if m.path.endswith("/f")]) == count
+    assert len(fs._security) == 62 and fs._secured == 992
+    assert fs.problems == ["image 63 and 2937 more: the owners and access of its files are not shown: the images' are more than 1000 bytes"]
+
+
 def test_entries_that_fail_do_not_hide_an_image_after_them():
     packed = len(_tree(_dentry("f")))
     most = wim.MAX_METADATA
