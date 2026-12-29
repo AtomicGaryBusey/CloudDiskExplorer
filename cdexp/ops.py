@@ -1077,6 +1077,19 @@ def unread_in_runs(session, runs) -> int | None:
         return None
 
 
+def journal_file_lost(session, what: str, where: str, value, stream: str = "") -> list[str]:
+    """[a note] where an NTFS journal, the file of the index entry `where` = `value`, lies on sectors nobody read."""
+    row = session.index.db.execute(f"SELECT * FROM entries WHERE {where} = ? AND deleted = 0 AND kind = 'file'",
+                                   (value,)).fetchone()
+    if row is None:
+        return []
+    look = neverread.Look(session.volume, session.disk, row, stream)
+    if look.pending:
+        return [f"{what}: {neverread.NOT_KNOWN}"]
+    said = neverread.journal_said(look.gap, what)
+    return [said] if said else []
+
+
 MAX_UDF_VERSIONS_SAID = 32
 
 

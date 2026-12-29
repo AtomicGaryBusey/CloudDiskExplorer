@@ -6,6 +6,7 @@ from .. import bulkhash
 from .. import ops as _ops
 from .. import bounded
 from .. import cli
+from .. import neverread
 from .. import private
 from ..account import MAX_NAMED, NO_ANSWER
 from .. import unread
@@ -108,6 +109,8 @@ def run_journal(session, opts, log) -> Result:
     result = Result("journal", [], [], {})
     if found:
         result.notes.append(found)
+    if not refs and neverread.keeps(session.disk):
+        result.notes += _ops.journal_file_lost(session, "the change journal", "ref", journal.record(session.volume.fs).segment, "$J")
     under = (getattr(opts, "under", None) or "").strip("/")
     inside = ("/" + under + "/").casefold() if under else None   # NTFS and ReFS names ignore case
     keep_unresolved = bool(getattr(opts, "keep_unresolved", False))
@@ -946,6 +949,7 @@ def run_logfile(session, opts, log) -> Result:
         return None if path is None else ("" if path == "/" else path)
 
     result = Result("logfile", [(c, c.replace("_", " ")) for c in LOGFILE_COLUMNS], [], {})
+    result.notes += _ops.journal_file_lost(session, "$LogFile", "ref", 2)
 
     def rows():
         counts: Counter = Counter()

@@ -6187,6 +6187,10 @@ zeros can look like an empty one. The index says so among its problems, which [i
 files is made from, up to 512 of the bytes read for it lie on sectors ...`. Files can then be missing from the list, or
 listed with wrong facts. An index made before 2026-12-28 cannot say it, and `info` then says so: run [index](#index) again.
 
+A journal can be on such sectors too. [`journal`](#journal) (NTFS), [`logfile`](#logfile), [`ext-journal`](#ext-journal),
+[`ext-deleted`](#ext-deleted) and [`xfs-log`](#xfs-log) then say `the journal was not read whole: of it, ...`, with the disk bytes:
+what it recorded there is missing from the list. `check-times`, `recycle-bin` and the change journal of ReFS do not say it.
+
 Not said of the file itself: that its own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. Where
 the file's place is not known, two readers go on from what they have in memory: that of an archive whose files are
 packed together (a solid 7z, a cab), when files are read one after another, and APFS's, for the nodes of its trees. There,

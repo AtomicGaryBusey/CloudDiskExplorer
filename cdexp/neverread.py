@@ -264,9 +264,16 @@ class Aside(Look):
 
     def __init__(self, volume):
         self.gap = None
-        disk = getattr(volume.fh, "parent", None) or volume.fh
+        fh = getattr(volume, "fh", None) or volume.fs.fh
+        disk = getattr(fh, "parent", None) or fh
         self._own = _own(disk)
         self._watch(volume, _beneath(disk))
+
+
+def journal_said(gap: Gap | None, what: str) -> str:
+    """For who lists what a journal holds, or "": lost sectors of it read as zeros, mostly, which are no record."""
+    return "" if gap is None else (f"{what} was not read whole: of it, {gap.said()}. What it recorded there is missing here, "
+                                   "and nothing else says so")
 
 
 KEPT = 4096                 # places kept of one file before they are joined

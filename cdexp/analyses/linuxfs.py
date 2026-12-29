@@ -288,7 +288,7 @@ def run_xfs_log(session, opts, log) -> Result:
     its data's SHA-256 (the size is in the copy). Every record of the ring is read, those before the tail too."""
     import hashlib
 
-    from .. import xfsdeleted as X, xfslog as L
+    from .. import neverread, xfsdeleted as X, xfslog as L
 
     volume = session.volume
     if volume.fs_type != "xfs":
@@ -299,7 +299,7 @@ def run_xfs_log(session, opts, log) -> Result:
     geo = X.Geometry(sb)
     hashing = not getattr(opts, "no_hash", False)
     notes: list = []
-    log_fh, log_at, label = fs.fh, None, getattr(opts, "log_volume", None)
+    log_fh, log_at, log_on, label = fs.fh, None, volume, getattr(opts, "log_volume", None)
     if sb.sb_logstart:
         if label:
             raise SystemExit("--log-volume: this XFS volume's log is inside it, not on another device")
@@ -323,7 +323,7 @@ def run_xfs_log(session, opts, log) -> Result:
         if other.size < sb.sb_logblocks * sb.sb_blocksize:
             raise SystemExit(f"--log-volume {label}: {other.size} bytes, smaller than the log this file system has "
                              f"({sb.sb_logblocks * sb.sb_blocksize} bytes)")
-        log_fh, log_at = other.fh, 0
+        log_fh, log_at, log_on = other.fh, 0, other
 
     def read(offset, length):
         log_fh.seek(log_at + offset)
@@ -331,7 +331,10 @@ def run_xfs_log(session, opts, log) -> Result:
 
     xlog = L.Log(read, sb.sb_logblocks * sb.sb_blocksize, bytes(sb.sb_uuid), notes)
     log("finding the log's records")
-    recs = list(xlog.records())
+    look = neverread.Aside(log_on)
+    recs = look.during(lambda: list(xlog.records()))        # (every block of the log is read for them)
+    if look.gap:
+        notes.insert(0, neverread.journal_said(look.gap, "the log"))
     if label:
         if not recs:
             raise SystemExit(f"--log-volume {label}: no log record of this file system there (its UUID "
@@ -1560,10 +1563,21 @@ def _external_journal(session, opts, fs, notes):
     start = (1024 // block + 1) * block
     notes.append(f"the journal read from volume {cli._printable(label)}, an external journal device (UUID "
                  f"{_uuid.UUID(bytes=wanted)})")
-    return SubFile(other.fh, 0, other.size), start
+    return SubFile(other.fh, 0, other.size), start, other
 
 
-def _ext_journal(fs, notes, log, external=None):
+def _ext_journal(volume, notes, log, external=None):
+    """_ext_journal_read, with a note first where the journal lies on sectors nobody read: its walk reads every block."""
+    from .. import neverread
+
+    look = neverread.Aside(external[2] if external else volume)
+    found = look.during(lambda: _ext_journal_read(volume.fs, notes, log, external))
+    if look.gap:
+        notes.insert(0, neverread.journal_said(look.gap, "the journal"))
+    return found
+
+
+def _ext_journal_read(fs, notes, log, external=None):
     """(journal, its transactions oldest first), or (None, []) with a note. `external`: the journal's bytes on another
     device (_external_journal)."""
     from .. import jbd2
@@ -1840,7 +1854,7 @@ def run_ext_deleted(session, opts, log) -> Result:
         return next((item for item in reversed(history or ()) if item[0] <= order), None)
     txs = []
     if found:
-        journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
+        journal, txs = _ext_journal(session.volume, notes, log, _external_journal(session, opts, fs, notes))
         if journal is not None:
             in_journal = _journal_places(fs, journal)
             for tx, tag, kind, _, decoded in jbd2.logged_blocks(journal, layout, txs, log):
@@ -2916,7 +2930,7 @@ def run_ext_journal(session, opts, log) -> Result:
     from .. import extdeleted, jbd2
 
     fs, layout, notes = _ext_layout(session, "ext-journal")
-    journal, txs = _ext_journal(fs, notes, log, _external_journal(session, opts, fs, notes))
+    journal, txs = _ext_journal(session.volume, notes, log, _external_journal(session, opts, fs, notes))
     result = Result("ext-journal", [(c, c.replace("_", " ")) for c in EXT_JOURNAL_COLUMNS], [], {})
     counts: Counter = Counter()
 
