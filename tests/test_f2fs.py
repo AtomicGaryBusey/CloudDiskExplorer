@@ -443,7 +443,9 @@ def test_f2fs_dot_and_repeated_names(env, capsys):
     fs = F2fsFS(io.BytesIO(bytes(data)))
     entries = fs.entries()
     odd = [e for e in entries if e.note]
-    assert len(entries) == len(before) and [e.name for e in odd][0] == "\\x2E\\x2E" and len(odd) == 2 == len(fs.problems)
+    assert len(entries) == len(before) and [e.name for e in odd][0] == "\\x2E\\x2E" and len(odd) == 2
+    said = [p for p in fs.problems if not p.startswith(f"{folder.path}: ")]          # (the rest of a shorter name's places)
+    assert len(said) == 2 and "in use and hold none" in fs.unreadable[folder.path]
     assert "another entry of this folder has the same name" in odd[1].note
     image, out = env / "dots.img", env / "a" / "out"
     image.write_bytes(data)

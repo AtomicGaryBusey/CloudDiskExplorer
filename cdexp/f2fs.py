@@ -213,7 +213,7 @@ class F2fsFS:
                                  "was changed, or was not written yet. Read by the first, as Linux does")
         self._blocks = bounded.Blocks()              # the folders' blocks: many inodes can name one
         self.unreadable: dict[str, str] = {}
-        self._blank: dict[int, int] = {}      # folders: how many of their blocks hold nothing
+        self._blank: dict[int, int] = {}      # folders: how many of their blocks have no name in use
         # Of the folder that children gave last: its inode, and which of its blocks each entry is in
         self._folder: dict = {}
         self._block_of: list[int] = []
@@ -615,9 +615,10 @@ class F2fsFS:
     # -- folders -----------------------------------------------------------------------------------------------
 
     @staticmethod
-    def _dentries(area: bytes, slots: int, bitmap_at: int, entries_at: int, names_at: int):
+    def _dentries(area: bytes, slots: int, bitmap_at: int, entries_at: int, names_at: int, empty: list | None = None):
+        """(name, inode, type, dentry hash) of each entry in use. `empty` gets each place that is in use and has none."""
         i = 0
-        broken = False
+        broken = False                  # the last place was of a damaged name: its other places follow
         while i < slots:
             if not area[bitmap_at + (i >> 3)] & (1 << (i & 7)):     # the dentry bitmap is little-endian bits
                 i, broken = i + 1, False
@@ -626,6 +627,11 @@ class F2fsFS:
             if length == 0 or i + -(-length // SLOT_LEN) > slots:
                 # in use, and its name's length is not one a name there can have: listed without its name. The slots
                 # after it that say so too are the rest of its name
+                if not broken and not ino and not length:
+                    if empty is not None:
+                        empty.append(i)
+                    i += 1
+                    continue
                 if not broken and ino:
                     yield b"", ino, kind, hash_
                 i, broken = i + 1, True
@@ -639,13 +645,14 @@ class F2fsFS:
         other folders name over and over is read only so many times (bounded.Blocks)."""
         ino = self.inode(nid)
         out, self._folder, self._block_of = [], ino, []
+        self._empty: list[int] = []
         if ino["inline"] & INLINE_DENTRY:
             area = self._inline(ino)
             slots = len(area) * 8 // ((DENTRY_SIZE + SLOT_LEN) * 8 + 1)
             bitmap = -(-slots // 8)
             reserved = len(area) - (bitmap + slots * (DENTRY_SIZE + SLOT_LEN))
             entries_at = bitmap + reserved
-            out.extend(self._dentries(area, slots, 0, entries_at, entries_at + DENTRY_SIZE * slots))
+            out.extend(self._dentries(area, slots, 0, entries_at, entries_at + DENTRY_SIZE * slots, self._empty))
             return out
         for start, length, at, _ in self._pieces(nid, ino["size"]):
             for block_at in range(at, at + length, BLOCK) if at is not None else ():
@@ -655,10 +662,10 @@ class F2fsFS:
                     continue
                 self.fh.seek(block_at)
                 area = self.fh.read(BLOCK)
-                if not any(area):              # Linux frees a block when its last name goes, and then names are left in it
+                if not any(area[:-(-DENTRY_SLOTS // 8)]):       # none in use, by its bitmap: Linux frees a block when its last name goes, and then names are left in it
                     self._blank[nid] = self._blank.get(nid, 0) + 1
                 if len(area) == BLOCK:
-                    out.extend(self._dentries(area, DENTRY_SLOTS, 0, 30, 30 + DENTRY_SIZE * DENTRY_SLOTS))
+                    out.extend(self._dentries(area, DENTRY_SLOTS, 0, 30, 30 + DENTRY_SIZE * DENTRY_SLOTS, self._empty))
                     self._block_of += [(start + block_at - at) // BLOCK] * (len(out) - len(self._block_of))
         return out
 
@@ -711,7 +718,10 @@ class F2fsFS:
             sealed, level = self._folder["encrypted"], self._folder["raw"][I_DIR_LEVEL]     # sealed: its names are encrypted
             broken = [] if any(name == b"." and child == nid for name, child, _, _ in found) else [NO_DOT]
             if nid in self._blank:
-                broken.append(f"{self._blank[nid]} of its blocks hold nothing, which no folder's do: names are missing")
+                broken.append(f"{self._blank[nid]} of its blocks hold nothing, or say that they do, which no folder's do: names are missing")
+            if self._empty:
+                broken.append(f"{len(self._empty)} of its places for names are in use and hold none, as where they were "
+                              "overwritten: names are missing")
             if broken:
                 self.unreadable[path] = IN_PART + "; ".join(broken)
                 self.problems.append(f"{path}: {'; '.join(broken)}")
@@ -729,6 +739,8 @@ class F2fsFS:
                     stack.clear()
                     break
                 text, odd = entry_name(name.decode("utf-8", "backslashreplace"))
+                if b"\0" in name and not sealed:
+                    odd = "its name has zeros in it, which no name does: it was damaged or changed"
                 notes = [odd] if name else ["its name's length is damaged: the name is not known"]
                 if text in named and name:
                     notes.append("another entry of this folder has the same name")
@@ -753,6 +765,8 @@ class F2fsFS:
                     strange[block][0] += 1
                     strange[block][1] += away is not None
                 note = "; ".join(filter(None, notes)) or None
+                if info and b"\0" in name and not sealed and info["name"].strip(b"\0"):
+                    note += f"; its inode has the name {escape_component(info['name'].decode('utf-8', 'backslashreplace'))!r}"
                 if note:
                     self.problems.append(f"{child_path}: {note}")
                 mode = info["mode"] if info else None

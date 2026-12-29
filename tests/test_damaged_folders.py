@@ -15,7 +15,7 @@ from dissect.ffs import ffs
 from workcount import at_most
 
 from cdexp import cli, disk, files, jffs2, linuxusers, qnxfs, ufs
-from cdexp.f2fs import BLOCK, F2fsFS
+from cdexp.f2fs import BLOCK, INLINE_DENTRY, F2fsFS
 from cdexp.qnxfs import QnxFS
 from cdexp.ufs import DIRBLK, GONE, UfsFS
 from cdexp.unread import EMPTY_INODE, IN_PART, NO_DOT, NO_INODE_TABLE, NO_MODE
@@ -217,6 +217,48 @@ def test_f2fs_folder_blocks_of_zeros_are_said():
         assert lost and all(p.startswith("/many/") for p in lost)
         assert fs.unreadable["/many"].startswith(IN_PART) and said in fs.unreadable["/many"]
         assert any(p.startswith("/many: ") for p in fs.problems)
+
+
+def test_f2fs_names_lost_with_a_sector_of_their_folder_are_said():
+    """Each sector of a folder's block in turn, as zeros: the names in it were missing, and nothing said so (2026-12-29)."""
+    data = _image("f2fs-default.img.gz")
+    whole = F2fsFS(io.BytesIO(data))
+    before = {e.path for e in whole.entries()}
+    many = whole.inode(next(e.ref for e in whole.entries() if e.path == "/many"))
+    said = []
+    for address, _ in list(whole._addresses(many, 3))[:3:2]:                # one with the folder's own ".", and one without
+        for at in range(address * BLOCK, (address + 1) * BLOCK, 512):
+            hurt = bytearray(data)
+            hurt[at:at + 512] = bytes(512)
+            fs = F2fsFS(io.BytesIO(bytes(hurt)))
+            entries = fs.entries()
+            named = [e.note for e in entries if "\\x00" in e.name]             # the sector of the names themselves
+            if named:
+                assert all("its name has zeros in it" in n for n in named)
+                assert any("; its inode has the name 'a-rather-long-file-name-" in n for n in named)
+                said.append("names")
+            if len(entries) < len(before):
+                said.append(fs.unreadable["/many"])
+                assert said[-1].startswith(IN_PART) and "names are missing" in said[-1], at
+                assert any(p.startswith("/many: ") for p in fs.problems)
+    assert any("1 of its blocks hold nothing, or say" in s for s in said)
+    assert any("of its places for names are in use and hold none" in s for s in said) and "names" in said, said
+
+
+def test_f2fs_places_in_use_with_no_name_are_counted_in_a_folder_kept_in_its_inode():
+    data = _image("f2fs-default.img.gz")
+    whole = F2fsFS(io.BytesIO(data))
+    root = whole.inode(next(e.ref for e in whole.entries() if e.path == "/docs/deep"))
+    assert root["inline"] & INLINE_DENTRY
+    area = whole._inline(root)
+    slots = len(area) * 8 // (19 * 8 + 1)
+    at = whole.node_address(root["nid"]) * BLOCK + root["raw"].index(area) + len(area) - 19 * slots
+    entry = next(n for n in range(slots) if area[len(area) - 8 * slots + 8 * n:][:2] == b"er")
+    data[at + 11 * entry:at + 11 * entry + 11] = bytes(11)
+    fs = F2fsFS(io.BytesIO(bytes(data)))
+    assert {e.path for e in whole.entries()} - {e.path for e in fs.entries()} == {"/docs/deep/er", "/docs/deep/er/file.txt"}
+    assert fs.unreadable == {"/docs/deep": IN_PART + "1 of its places for names are in use and hold none, as where they were overwritten: "
+                                  "names are missing"}
 
 
 def _f2fs_with_block(data: bytearray, folder: str, index: int, other: str, from_: int) -> F2fsFS:

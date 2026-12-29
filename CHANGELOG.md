@@ -15,6 +15,8 @@
   stored, and nothing said so. The second superblock is read then, where the two are the same in all else. The volume says so of any two that are not the same.
 - **Fixed, can affect results:** on F2FS, a file or folder whose inode was overwritten with zeros was listed as an entry of 0 bytes, of an unknown type,
   and nothing said so. It has a note now, and its contents are refused, as on ext, UFS, QNX and EROFS. F2FS volumes are indexed again.
+- **Fixed, can affect results:** on F2FS, names lost with a sector of their folder were missing from it, and nothing said so. The folder now says that it was read in
+  part, and why. A name overwritten with zeros has a note, with the name that its inode has.
 - **Fixed:** `cp` and the GUI's export said "0 of 0 files" and no more where a path given is a symlink, a device or another entry with no contents to
   copy. Such a path is an error now, with its row in the manifest, and `cp` ends with status 1. Those below a folder are counted. In the GUI's
   API: `left_out` (feature `export-left-out`).
