@@ -451,16 +451,20 @@ def test_damage_in_an_hfs_catalog_is_said(how):
     assert any("names can be missing from any folder" in p for p in fs.problems)
 
 
-@pytest.mark.parametrize("path, kind", [("/bytes-1", "file"), ("/several", "dir")])
-def test_an_ext_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, monkeypatch, capsys, path, kind):
+@pytest.mark.parametrize("name, path, kind", [("ext4-inline.img.gz", "/bytes-1", "file"), ("ext4-inline.img.gz", "/several", "dir"),
+                                              ("xattrs-ext2.img.xz", "/etc/acl.txt", "file")])      # (inodes of 128 bytes)
+def test_an_ext_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, monkeypatch, capsys, name, path, kind):
     """A bad sector copied as zeros left the file listed as something other than a file, of 0 bytes and with no word, and
     a copy or hash of it was that of an empty file (2026-12-28)."""
-    data, image = _ext(tmp_path, monkeypatch, "ext4-inline")
+    data, image = _ext(tmp_path, monkeypatch, name)
     volume = disk.volumes(cli.open_any(str(image)))[0]
     node = volume.fs.get(path)
-    raw, others = node.inode.dumps()[:volume.fs.sb.s_inode_size], len(list(volume.fs.get("/").iterdir())) - 2
-    assert data.count(raw) == 1 and node.cdexp_lost() == ""     # (the bytes after it are the next inode's: not zeros)
-    at = data.find(raw)
+    raw, parent = node.inode.dumps(), path.rpartition("/")[0] or "/"
+    others, size = len(list(volume.fs.get(parent).iterdir())) - 2, volume.fs.sb.s_inode_size
+    at = data.find(raw[:size])
+    assert data.count(raw[:size]) == 1 and node.cdexp_lost() == ""
+    assert size > 128 or any(raw[size:])        # past its own bytes dissect gives the next inode's
+    raw = raw[:size]
     data[at:at + len(raw)] = bytes(len(raw))
     image.write_bytes(data)
     session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
@@ -470,7 +474,7 @@ def test_an_ext_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, 
         assert json.loads(row["ntfs"])["recovery_note"] == EMPTY_INODE
         assert f"{path}: {EMPTY_INODE}" in json.loads(session.index.meta()["problems"])
         assert (path in session.index.unreadable()) is (kind == "dir")      # what was in it is not listed
-        assert len(session.index.db.execute("SELECT * FROM entries WHERE parent_path = '/'").fetchall()) == others
+        assert len(session.index.db.execute("SELECT * FROM entries WHERE parent_path = ?", (parent,)).fetchall()) == others
         if kind == "file":
             with pytest.raises(files.ContentsUnavailable, match="its inode holds nothing"):
                 files.open_entry(session.volume, row)
@@ -484,12 +488,12 @@ def test_an_ext_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, 
         with pytest.raises(SystemExit):
             cli.main(["cp", str(image), path, "-o", str(tmp_path / "out")])
         assert EMPTY_INODE in _ending(capsys)
-        assert not [p for p in (tmp_path / "out").rglob("*") if p.name == path[1:]]
+        assert not [p for p in (tmp_path / "out").rglob("*") if p.name == path.rpartition("/")[2]]
 
 
 def test_an_ext_group_whose_descriptor_holds_nothing_gives_no_file_another_files_bytes(tmp_path, monkeypatch):
     """Its inodes were read from the volume's first bytes, the superblock among them, and /f700.txt had 31 other ones."""
-    data, image = _ext(tmp_path, monkeypatch, "ext4-metabg")
+    data, image = _ext(tmp_path, monkeypatch, "ext4-metabg.img.gz")
     at = 262146 * 512                       # of a later meta group: opening the volume does not need it
     assert any(data[at:at + 512])
     data[at:at + 512] = bytes(512)
@@ -540,7 +544,7 @@ def _ext(tmp_path, monkeypatch, name):
     monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
     monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
     image = tmp_path / "disk.img"
-    data = _image(f"{name}.img.gz")
+    data = _image(name) if name.endswith(".gz") else bytearray(lzma.decompress((FIXTURES / name).read_bytes()))
     image.write_bytes(data)
     return data, image
 
