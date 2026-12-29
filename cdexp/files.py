@@ -641,6 +641,8 @@ def place_damage_said(volume, entry) -> str:
             return volume.fs.damage_said(entry["ref"]) if entry["kind"] in ("file", "symlink") else ""
         except Exception:       # noqa: BLE001 - as above
             return ""
+    if volume.fs_type == "jffs2":       # (a deleted file's lost nodes are said as of a deleted file)
+        return "" if entry["deleted"] else _lost_nodes(volume, entry)
     try:
         found = second_fat(volume, entry)
     except (ContentsUnavailable, OSError, ValueError, Error):       # its contents were read: what is not known here is not said
@@ -1653,7 +1655,8 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
         missing.append(gap.said())
     lost = _lost_nodes(volume, entry) if not ads else ""
     if lost:
-        notes.append(lost)
+        if entry["deleted"]:            # (damage_passed_said says it of others, below)
+            notes.append(lost)
         missing += [note for note in lost.split("; ") if LOST_BYTES.fullmatch(note) or DAMAGED_NODES.fullmatch(note)]
     tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
     if tag == 0x80000017 and not ads:

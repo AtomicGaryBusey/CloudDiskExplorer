@@ -1480,7 +1480,8 @@ class App:
                 result["folder_classes"] = desktopini.of_entry(state.open_volume(), row)
                 if second := "; ".join(filter(None, (files.damage_passed_said(state.open_volume(), row),
                                                      files.not_checked_said(state.open_volume(), row)))):
-                    result["entry_note"] = second
+                    if second not in (result.get("entry_note") or ""):      # (JFFS2: said there already)
+                        result["entry_note"] = second
                 origin = getattr(state.open_volume().fs, "origin", None)
                 found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
             if found:
@@ -3426,7 +3427,7 @@ class Handler(BaseHTTPRequestHandler):
                 second = None
             if second:              # a FAT file whose cluster chain rests on the second FAT
                 told["X-Cdexp-Second-Fat"] = "{} {}".format(*second)
-            elif passed := files.place_damage_said(volume, entry):      # a damaged MFT record or XFS inode, Btrfs tree blocks
+            elif passed := files.place_damage_said(volume, entry):      # a damaged MFT record, XFS inode, Btrfs tree block or JFFS2 node
                 told["X-Cdexp-Damage-Passed"] = _quoted(passed, safe=" (),:'")
             if wrong := files.data_errors_said(volume, entry):      # a floppy's sectors whose checksum was wrong
                 told["X-Cdexp-Data-Errors"] = _quoted(wrong, safe=" (),:'")

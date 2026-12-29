@@ -3,6 +3,7 @@ zeroing, one at a time, each sector read for a file)."""
 
 import csv
 import io
+from urllib.parse import unquote
 
 import pytest
 
@@ -10,6 +11,7 @@ import fixturecopy
 from cdexp import cli, files
 from cdexp import jffs2 as J
 from test_flashfs import FIX, _dirent, _fs, _inode, _node
+from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
 O = "<"
 PLACES = "neither a whole node nor erased flash"
@@ -75,10 +77,8 @@ def test_padding_and_erased_flash_are_no_damage_and_a_lost_name_is_not_called_de
     assert not fs.problems
 
 
-def test_a_lost_sector_is_in_the_manifest_and_the_index(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
-    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
-    image = tmp_path / "v.img"
+def _damaged(image) -> str:
+    """The path of the file of most nodes in a volume mkfs.jffs2 made, one of its nodes damaged."""
     fixturecopy.unpack(FIX / "jffs2.img.xz", image)
     data = bytearray(image.read_bytes())
     fs = J.JFFS2(io.BytesIO(bytes(data)))
@@ -86,11 +86,52 @@ def test_a_lost_sector_is_in_the_manifest_and_the_index(tmp_path, monkeypatch, c
     node = fs.data[entry.ino][len(fs.data[entry.ino]) // 2]
     data[node.at + 4:node.at + 12] = bytes(8)
     image.write_bytes(data)
-    cli.main(["cp", str(image), entry.path, "-o", str(tmp_path / "out")])
+    return entry.path
+
+
+def test_a_lost_sector_is_in_the_manifest_and_the_index(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "v.img"
+    path = _damaged(image)
+    cli.main(["cp", str(image), path, "-o", str(tmp_path / "out")])
     said = capsys.readouterr().err
     with open(tmp_path / "out" / "cdexp-manifest.csv", newline="", encoding="utf-8-sig") as fh:
         row, = csv.DictReader(fh)
     assert "are in no node left (a node of it is damaged or lost)" in row["not_whole"]
     assert "1 of its nodes are damaged (a wrong checksum)" in row["not_whole"] and "not the whole file(s)" in said
-    cli.main(["stat", str(image), entry.path])
-    assert "a node of it is damaged or lost" in "".join(capsys.readouterr())
+    own = row["notes"].partition(" problems noted when")[0]         # (then what the index says of the volume)
+    assert own.count("in no node left") == own.count("nodes are damaged") == 1
+    cli.main(["stat", str(image), path])
+    assert "".join(capsys.readouterr()).count("a node of it is damaged or lost") == 1
+    cli.main(["cat", str(image), path])
+    assert "a node of it is damaged or lost" in capsys.readouterr().err
+
+
+def test_a_file_of_an_odd_name_too_has_both_said_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    fs = _fs(O, _dirent(O, 1, 1, 2, b".."), _inode(O, 2, 1, 4, 0, b"head"), _inode(O, 2, 3, 12, 8, b"tail"))
+    entry, = fs.entries()
+    odd, _, lost = entry.note.partition("; ")
+    assert odd and lost.startswith("4 of its 12 bytes")
+    (tmp_path / "v.img").write_bytes(fs.image + b"\xff" * (65536 - len(fs.image)))
+    cli.main(["stat", str(tmp_path / "v.img"), "@2"])
+    said = capsys.readouterr().out
+    assert said.count(lost) == 1 and said.count(odd) == 1
+
+
+def test_a_download_of_a_damaged_file_says_so(server, env):  # noqa: F811
+    path = _damaged(env / "v.img")
+    server.json("POST", "/api/disks", {"name": "web01", "url": str(env / "v.img")}, expect=201)
+    label = server.json("GET", "/api/disks/web01")["volumes"][0]["label"]
+    server.wait_job(server.json("POST", vol_url("web01", label, "index"), {}, expect=202)["job"]["id"])
+    said = server.json("GET", vol_url("web01", label, "entry", path=path))["entry_note"]
+    assert "a node of it is damaged or lost" in said
+    for route in ("download", "view"):
+        answer, body = server.request("GET", vol_url("web01", label, route, path=path))
+        assert answer.status == 200 and body and unquote(answer.getheader("X-Cdexp-Damage-Passed")) == said
+    rows = server.json("GET", vol_url("web01", label, "find", pattern="*"))
+    whole = next(e["path"] for e in rows if e["path"] != path and e["size"] and not e.get("entry_note"))
+    answer, _ = server.request("GET", vol_url("web01", label, "download", path=whole))
+    assert answer.status == 200 and answer.getheader("X-Cdexp-Damage-Passed") is None
