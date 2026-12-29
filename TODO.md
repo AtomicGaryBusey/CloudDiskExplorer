@@ -409,6 +409,8 @@ text) had these already. Left:
   that was off by 419,874 s (ext2:124) was the comparison's own fault.
 - [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
   may have been overwritten: those looked at were overwritten by files the journal never showed.
+- [ ] ext: a volume opened by a copy of its superblock whose journal holds no transaction is said to have no replayed view; nothing is to
+  be replayed there (from the MCP session, 2026-12-29).
 - [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
   them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
 - [x] (done 2026-12-25) `check-volume` on XFS version 5: the checksum of every block of the volume's own structures.
@@ -425,8 +427,9 @@ text) had these already. Left:
 - [x] Btrfs: check node checksums, and read the second copy where the first is damaged. (Done 2026-12-25.)
 - [x] Btrfs: check the checksums of the files' contents (the checksum tree), and read their second copy where there is one. (Done 2026-12-25.)
 - [x] (done 2026-12-28) Btrfs: `check-volume` checks every copy of each tree block, and of every sector of the files, as `btrfs scrub` does.
-- [x] (done 2026-12-28) Btrfs: say when there is a log tree that was not replayed, and what it holds. Left: a view of the volume with it replayed
-  (`LABEL@replayed`), and a list of all it holds.
+- [x] (done 2026-12-28) Btrfs: say when there is a log tree that was not replayed, and what it holds.
+- [x] (done 2026-12-29) Btrfs: a view of the volume with its log tree replayed (`LABEL@replayed`).
+- [ ] `diff` on Btrfs gives an unchanged file as modified ("record 6 -> 8"), as the reader's entry numbers go by the order of the listing.
 - [ ] Btrfs: a faster XXH64 (about 10 MB/s now).
 - [x] (done 2026-12-28) Btrfs: a sector the acquisition could not read, where the second copy is sound, is no longer said to be "never read".
 - [x] (Done 2026-12-26) Raw CD sectors where the first is damaged; a ZFS pool by its last two labels, and a dynamic disk by the copies of its

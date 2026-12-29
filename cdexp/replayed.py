@@ -51,7 +51,7 @@ KNOWN_INCOMPAT = 0x3F
 COMPAT_CHECKSUM = 0x1
 CRC32C = 4                        # s_checksum_type
 COMMIT_HEADER = 64                # struct commit_header
-MADE_OF = ("ext", "xfs")
+MADE_OF = ("ext", "xfs", "btrfs")
 MAX_SAID = 4                      # of a file's blocks read from the journal, how many places are given
 MIN_JOURNAL = 1024                # blocks the ring keeps beside the fast commits' (JBD2_MIN_JOURNAL_BLOCKS)
 DEFAULT_FAST_BLOCKS = 256
@@ -538,9 +538,11 @@ def view_of(base):
     from .disk import Volume, detect_into
 
     if base.fs_type not in MADE_OF:
-        raise NoReplay("a replayed view is made of ext3, ext4 and XFS volumes only")
+        raise NoReplay("a replayed view is made of ext3, ext4, XFS and Btrfs volumes only")
     look = neverread.Aside(base)
     try:
+        if base.fs_type == "btrfs":
+            return _btrfs(base, look)
         overlay, replay = look.during(lambda: (_ext if base.fs_type == "ext" else xfsreplay.replay)(base))
         replay.unread = look.gap.said() if look.gap else ""
         view = Volume(base.label + SUFFIX, None, base.size, "", overlay)
@@ -560,6 +562,26 @@ def view_of(base):
             raise
         raise NoReplay(f"its journal could not be read ({type(exc).__name__}: {str(exc)[:200]})"
                        + (f". Of it, {look.gap.said()}" if look.gap else "")) from None
+    replay.at = base.offset
+    view.replay = replay
+    view.description = f"volume {base.label}, {replay.note}"
+    return view
+
+
+def _btrfs(base, look):
+    """The view of a Btrfs volume: its blocks are those of the volume, and its trees have the log's items (btrfsreplay.py)."""
+    from . import btrfsreplay
+    from .disk import Volume, detect_into
+
+    view, replay = Volume(base.label + SUFFIX, None, base.size, "", base.fh), btrfsreplay.BtrfsReplay()
+
+    def made():
+        detect_into(view)
+        if view.fs_type != "btrfs" or view.fs is None:
+            raise NoReplay("the volume does not read as Btrfs")
+        btrfsreplay.replay(view.fs, replay)
+    look.during(made)
+    replay.unread = look.gap.said() if look.gap else ""
     replay.at = base.offset
     view.replay = replay
     view.description = f"volume {base.label}, {replay.note}"
@@ -605,6 +627,8 @@ def rests_on(volume, entry) -> str:
     from .files import node_runs
 
     said = volume.replay.short
+    if volume.fs_type == "btrfs":
+        return said
     number = entry["ref"]
     try:
         fs, size = volume.fs, entry["size"] or 0

@@ -356,7 +356,7 @@ one.
 | `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
-| `LABEL@replayed` | The ext3, ext4 or XFS (version 5) volume `LABEL` with its journal replayed in memory: what Linux would show after its next mount. Listed by `info` only where that differs. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed). |
+| `LABEL@replayed` | The ext3, ext4, XFS (version 5) or Btrfs volume `LABEL` with its journal (Btrfs: log tree) replayed in memory: what Linux would show after its next mount. Listed by `info` only where that differs. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed). |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. Joliet comes before a Rock Ridge tree that has the Rock Ridge mark but no names, as macOS's `hdiutil` writes it: that one has only the short upper-case names of ISO 9660. |
 | `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |
 | `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
@@ -1861,8 +1861,7 @@ XFS this can be most of the files: it keeps much more in its log.
 Btrfs has no journal, but a log tree: `fsync` puts the items of the synced files there, and Linux writes them in place at
 the next mount. It is there only when the volume was not unmounted cleanly, and holds what programs made sure of last,
 since the last commit (every 30 seconds by default). The note gives how many files and folders it has, the first names
-that are not listed here, and those that Linux would remove. There is no `@replayed` view of Btrfs: to see it as Linux
-would show it, mount a second copy of the image in Linux.
+that are not listed here, and those that Linux would remove. `LABEL@replayed` has them in place.
 
 `volinfo` says so in a note, with the number of transactions Linux would replay and of blocks (on XFS inodes too) whose
 newest copy in the journal differs from the volume. The index keeps the same note among its problems, which `info`
@@ -1893,7 +1892,7 @@ the replayed view, or the reason why there is none, says it too. An index made b
 
 #### A volume with its journal replayed
 
-Where the journal of an ext3, ext4 or XFS version 5 volume holds changes that are not in place, `info` lists a second volume beside it,
+Where the journal of an ext3, ext4 or XFS version 5 volume, or the log tree of a Btrfs volume, holds changes that are not in place, `info` lists a second volume beside it,
 `LABEL@replayed`:
 
 ```
@@ -1918,6 +1917,12 @@ read from. The view has its own index.
   free, and updates of the reverse map or of reference counts, change no file: the note counts them. Block map and attribute
   updates can change a file: where there are any, the note begins with how many were left out. Quota records are left out
   too, and counted.
+- **Btrfs.** The log's items are laid over the trees of each subvolume in memory: names, inodes, extents, attributes and checksums.
+  The files' contents are checked against the checksums that the log has for them. Linux also gives each file and folder whose names
+  the replay changes the time of that replay. The view keeps the times that the disk has. There is no view where the log takes away
+  a subvolume's name (Linux 6.8 does not mount such a volume), where a tree block it needs is damaged in every copy, or where more
+  than 2,097,152 items would be held. Compared with Linux 6.8 on 200 random volumes copied while mounted: 195 were the same in
+  every name, size, mode, owner, link count, attribute and byte of contents, and the other five Linux refused too.
 - **No view of a volume opened by a copy of its superblock,** where its journal is not empty.
 - **No view where Linux would not mount.** cdexp checks the checksums of the journal, and on XFS those of the superblock and
   of blocks written in place after the log's copies, as Linux 6.8 does. At a wrong one Linux

@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **New:** for Btrfs, `LABEL@replayed` is the volume as Linux would show it after it replayed the log tree, computed in memory. A disk imaged or
+  snapshotted while in use has there the files that programs made sure of last (`fsync`). Until now their names were given and their contents could not be
+  read. Compared with Linux 6.8 on 200 random volumes copied while mounted.
 - **Fixed, can affect results:** on JFFS2, a file with a damaged or lost node was given with its own older bytes, or zeros, and nothing said so. The file's
   note, the manifest's `not_whole` and a download's `X-Cdexp-Damage-Passed` say it now, with the bytes. Where a node is lost whole, nothing tells whose it was: the volume then says how
   many places hold neither a node nor erased flash, and that names can be missing. A file with no node left is refused, and not given as empty.

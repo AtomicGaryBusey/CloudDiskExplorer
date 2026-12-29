@@ -385,7 +385,12 @@ class _CheckedData:
                 yield raw
 
     def _wanted(self, start: int, length: int):
-        """(address, its checksum or None) of each sector of a range."""
+        """(address, its checksum or None) of each sector of a range; from the log where that was replayed."""
+        logged = getattr(self.btrfs, "cdexp_log_sums", None)
+        for at, checksum in self._in_tree(start, length):
+            yield at, logged.get(at, checksum) if logged else checksum
+
+    def _in_tree(self, start: int, length: int):
         at, end = start, start + length
         items = None
         while at < end:
@@ -793,19 +798,22 @@ class BtrfsFS:
             self._fh = fh
             self.fs = Btrfs(fh)
             self.run_unit = self.fs.sector_size     # files.open_entry: runs in sectors from the volume's start
-            root = self.fs.root
-            self.root_entry = Entry("/", "", "dir", 0, 0, btime=_time(root, "otime"), mtime=_time(root, "mtime"),
-                                    ctime=_time(root, "ctime"), atime=_time(root, "atime"), attributes=root.mode,
-                                    uid=root.uid, gid=root.gid)
+            self.root_again()
         except _READ_ERRORS as exc:
             raise BtrfsError(_damage(exc)) from exc
         self._check_superblock()
-        self._root_inode = root
-        self._by_ref: dict[int, Entry] = {0: self.root_entry}
-        self._inodes: dict[int, INode] = {0: root}
         self._entries: list[Entry] | None = None
         self._sectors: dict[int, _Sectors] = {}     # of the files read last, for what is said beside them
         self._said = Table(FILES_SAID)              # of earlier ones, what there was to say
+
+    def root_again(self) -> None:
+        """Take the root folder from the trees (again, once a log was laid over them: btrfsreplay.py)."""
+        root = self._root_inode = self.fs.root
+        self.root_entry = Entry("/", "", "dir", 0, 0, btime=_time(root, "otime"), mtime=_time(root, "mtime"),
+                                ctime=_time(root, "ctime"), atime=_time(root, "atime"), attributes=root.mode,
+                                uid=root.uid, gid=root.gid)
+        self._by_ref: dict[int, Entry] = {0: self.root_entry}
+        self._inodes: dict[int, INode] = {0: root}
 
     def _check_superblock(self):
         kind = self.fs.sb.csum_type
