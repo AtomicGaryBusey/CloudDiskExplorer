@@ -1511,13 +1511,15 @@ def _free_space(out) -> int | None:
 
 
 def _lost_nodes(volume, entry) -> str:
-    """What is lost of a deleted JFFS2 file's nodes: which bytes of a deleted JFFS2 file are in no node the flash still holds, so are zeros in a copy; "" for none
+    """What is lost of a JFFS2 file's nodes: which bytes of it are in no node the flash still holds, so are zeros in a copy; "" for none
     and for any other file (a hole of the file's own has a node, so it is not one of these). Versions that are lost are
     said too, which Linux's cleaning up leaves of whole files as well: those alone do not make a copy a part of one."""
-    if getattr(volume, "fs_type", None) != "jffs2" or not entry["deleted"] or entry["kind"] != "file":
+    if getattr(volume, "fs_type", None) != "jffs2" or entry["kind"] != "file":
         return ""
     try:
         found = volume.fs.entry(entry["ref"])
+        if not entry["deleted"]:
+            return volume.fs.lost_of(found)
         return volume.fs._missing(found, found.ino).strip("; ") if found.ino else ""
     except Exception:           # its contents were read: what is known of them stays, and `clusters` says "unknown"
         return ""
@@ -1652,7 +1654,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
     lost = _lost_nodes(volume, entry) if not ads else ""
     if lost:
         notes.append(lost)
-        missing += [note for note in lost.split("; ") if LOST_BYTES.fullmatch(note)]
+        missing += [note for note in lost.split("; ") if LOST_BYTES.fullmatch(note) or DAMAGED_NODES.fullmatch(note)]
     tag = entry["reparse_tag"] if "reparse_tag" in entry.keys() else None
     if tag == 0x80000017 and not ads:
         notes.append("WOF-compressed: decompressed")
@@ -1906,14 +1908,15 @@ MANIFEST_COLUMNS = ["source", "volume", "path", "size", "md5", "sha1", "sha256",
 MAX_PROBLEM_NOTES = 20                  # an index's problems given in a manifest's notes, at most
 ROW_COLUMNS = MANIFEST_COLUMNS[:MANIFEST_COLUMNS.index("tool_version")]
 
-LOST_BYTES = re.compile(r"\d+ of its \d+ bytes are in no node left \(.*", re.DOTALL)      # jffs2.py's, of a deleted file
+LOST_BYTES = re.compile(r"\d+ of its \d+ bytes are in no node left \(.*", re.DOTALL)      # jffs2.py's
+DAMAGED_NODES = re.compile(r"\d+ of its nodes are damaged \(a wrong checksum\), .*", re.DOTALL)                 # jffs2.py's too
 # What the notes of a manifest without the not_whole column say of a copy that is not the whole file: how each such
 # note begins, or the whole of it. The one list of them, for not_whole(). A new kind of note needs a line here
 # too: a manifest an older build began has no such column, whichever build adds the row.
 NOT_WHOLE_NOTES = (re.compile(r"CUT SHORT, not the whole file\b.*", re.DOTALL),
                    re.compile(r"deleted: \d+ of its \d+ cluster\(s\) are in use again, so the copy most likely holds a "
                               r"later file's bytes"),
-                   LOST_BYTES,
+                   LOST_BYTES, DAMAGED_NODES,
                    re.compile(r"(up to )?\d+ of (its \d+ bytes|the bytes it is stored in|the bytes read for it) lie on "
                               r"sectors the acquisition could not read, .*", re.DOTALL))
 # recovery_said of RECOVERY_UNKNOWN: as it begins now, and in the rows of builds before 2026-12-23's evening

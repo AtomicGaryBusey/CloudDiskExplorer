@@ -469,9 +469,10 @@ text) had these already. Left:
 - [x] (done 2026-12-24) Never read: the sectors that a floppy image (ImageDisk, Teledisk, MSA) does not hold.
 - [x] (done 2026-12-25) A floppy image's sectors recorded with a data error (their data is there, its checksum was wrong) are said of a
   file on them, in words of their own, as the bytes may be right.
-- [ ] A file whose own record was lost, copied as zeros (measured 2026-12-28 by zeroing, one at a time, each sector read for a file; ext done):
-  HFS+ done too: there a lost node of the attributes file made every file with an attribute an empty one. JFFS2 gives a file with
-  a lost node other bytes with no word (its own older ones, or zeros).
+- [x] (done 2026-12-29) A file whose own record was lost, copied as zeros (measured 2026-12-28 by zeroing, one at a time, each sector read for a file; ext done):
+  HFS+ done too: there a lost node of the attributes file made every file with an attribute an empty one. JFFS2 gave a file with
+  a lost node other bytes with no word (its own older ones, or zeros): the file says it now, or the volume where it cannot be told whose
+  the node was (1,755 sectors of five volumes zeroed one at a time: no file changed with nothing said).
 - [ ] Never read: a file's own record (inode, FAT chain), a small file kept in an inode, and a volume's map that is read once are not
   told of the file (since 2026-12-28 the index says it of the whole list). Nor for sure is a file that an archive's decoder reads on from where it is (a solid 7z, a cab), or one found through nodes that
   APFS's reader has kept.

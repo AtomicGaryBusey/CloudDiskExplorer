@@ -7,6 +7,10 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** on JFFS2, a file with a damaged or lost node was given with its own older bytes, or zeros, and nothing said so. The file's
+  note and the manifest's `not_whole` say it now, with the bytes. Where a node is lost whole, nothing tells whose it was: the volume then says how
+  many places hold neither a node nor erased flash, and that names can be missing. A file with no node left is refused, and not given as empty.
+  JFFS2 volumes are indexed again.
 - **Fixed:** `cp` and the GUI's export said "0 of 0 files" and no more where a path given is a symlink, a device or another entry with no contents to
   copy. Such a path is an error now, with its row in the manifest, and `cp` ends with status 1. Those below a folder are counted. In the GUI's
   API: `left_out` (feature `export-left-out`).

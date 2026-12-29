@@ -22,7 +22,10 @@ mtd-utils' ``mkfs.jffs2`` made, in both byte orders (tests/fixtures/make-flashfs
   share the folder's version numbers. Where its newest entry is newer than its newest inode node, that entry's time
   is the folder's modification and change time, as Linux gives it.
 - CRCs (CRC-32 from 0, without the final inversion) are checked: a node whose header, node or data CRC is wrong
-  is not used, and is counted.
+  is not used, and is counted. Linux passes it by too, and gives the file as it was before. `lost_of` says so of a file
+  where it can be told: bytes that no node covers (Linux writes a node for a hole too), and a node whose head holds and whose
+  data does not. A node lost whole does not say whose it was: the places that hold neither a node nor erased flash are
+  counted for the volume. None of the volumes in tests/fixtures has any of the three.
 - Deleted files: unlinking writes a directory entry with inode 0 (the deletion), or on NOR flash marks the name's entry
   as no longer used, which leaves no time of the deletion; the inode's nodes are obsolete (marked too on NOR) and stay on the flash
   until garbage collection erases their block. Each name keeps the inodes its
@@ -64,6 +67,7 @@ from dataclasses import dataclass, field
 
 from . import bounded, lzodata
 from .names import entry_name
+from .unread import IN_PART
 
 MAGIC, MAGIC_OLD = 0x1985, 0x1984
 ACCURATE = 0x2000
@@ -87,6 +91,9 @@ MAX_ENTRIES = 1_000_000
 MAX_DEPTH = 256
 DT_TYPES = {4: "dir", 8: "file", 10: "symlink"}
 DELETED_REF = 1 << 40               # deleted names' refs start here: an inode number is 32 bits
+
+
+NO_NODE = "no node of its inode is left on the flash, or none that is whole: its size, times and contents are not known"
 
 
 class Jffs2Error(Exception):
@@ -495,6 +502,9 @@ class JFFS2:
         self._unused_xdatums: dict[int, tuple[int, str, bytes]] = {}
         self._unused_xrefs: dict[int, dict[int, int]] = {}
         self.renumbered: set[int] = set()        # inodes whose name may be another file's (_number_again)
+        self._damaged: dict[int, list[tuple[int, int, int]]] = {}   # inode -> (version, offset, size) of its damaged nodes
+        self._lost = [0, 0]                      # places and bytes where neither a whole node nor erased flash is
+        self._live_lost: dict[int, str] = {}
         self.mixed: set[int] = set()             # inodes with two such nodes of one version: of more than one file
         self._crc_left: int | None = None        # how much more of damaged inodes' data is put through a CRC (_inside)
         self._scan()
@@ -533,13 +543,26 @@ class JFFS2:
             whole = self._inside(rests)
         if not whole:
             self.problems.always(f"more than {MAX_NODES} nodes: the rest not read")
+        if self._lost[0]:
+            said = (f"{self._lost[1]} bytes in {self._lost[0]} places hold neither a whole node nor erased flash (damage, or a write "
+                    "that was cut off): names can be missing from any folder, and any file can be given as it was before")
+            self.problems.always(said)
+            self.unreadable["/"] = IN_PART + said
+
+    def _place(self, start: int, end: int) -> None:
+        """Count what lies between two nodes where it is neither erased flash nor the few zeros that Linux pads with. None of
+        the volumes Linux and mkfs.jffs2 wrote (tests/fixtures) has such a place."""
+        left = self.image[start:end].strip(b"\xff")
+        if left and (len(left) >= 12 or left.strip(b"\0")):
+            self._lost[0] += 1
+            self._lost[1] += end - start
 
     def _walk(self, at: int, end: int, rests: list | None = None) -> bool:
         """Read the nodes from `at` to `end`; False past MAX_NODES. With `rests`, by the sizes that they give, and what
         their CRCs do not cover of those, where there can be nodes in it, is put there; else by what the CRCs cover."""
         image, order = self.image, self.order
         magic = struct.pack(order + "H", MAGIC)
-        at = image.find(magic, at, end)
+        done, at = at, image.find(magic, at, end)
         while 0 <= at <= end - 12:
             if at % 4:
                 at = image.find(magic, at + 1, end)
@@ -562,7 +585,13 @@ class JFFS2:
                 if image.find(magic, at + read, at + total) >= 0:
                     rests.append((at + read, at + total))
                 read = (total + 3) & ~3
+                self._place(done, at)
+                if not covered and nodetype | ACCURATE in (DIRENT, INODE, XATTR, XREF):
+                    self._place(at, at + total)
+                done = at + read
             at = image.find(magic, at + read, end)
+        if rests is not None:
+            self._place(done, end)
         return True
 
     def _node(self, at: int, total: int, nodetype: int) -> int:
@@ -679,7 +708,10 @@ class JFFS2:
             return 0
         if csize and crc(image[at + INODE_HEAD:at + INODE_HEAD + csize]) != data_crc:
             self.counts["bad_crc"] += 1
-            self._crc_left = None if self._crc_left is None else self._crc_left - csize
+            if self._crc_left is not None:
+                self._crc_left -= csize
+            elif accurate:                       # its head holds: whose it is, and what it changed, is known
+                self._damaged.setdefault(ino, []).append((version, offset, dsize))
             return 0
         metas, datas = (self.meta, self.data) if accurate else (self._unused_meta, self._unused_data)
         have = metas.get(ino)
@@ -836,6 +868,10 @@ class JFFS2:
                     self.problems.append(f"{path}: {odd}")
                 if self._fill(entry, ino):
                     self.problems.append(f"{path}: no inode node for inode {ino} (its metadata and data are gone)")
+                    entry.note = "; ".join(filter(None, [entry.note, NO_NODE]))
+                elif lost := self.lost_of(entry):
+                    entry.note = "; ".join(filter(None, [entry.note, lost]))
+                    self.problems.append(f"{path}: {lost}")
                 out.append(entry)
                 self._by_ref.setdefault(ino, entry)
                 if len(out) > MAX_ENTRIES:
@@ -977,6 +1013,8 @@ class JFFS2:
                           f"deleted: inode {ino}'s {len(self.data.get(ino, ()))} node(s) are still on the flash, but "
                           "no directory entry left names it (its name and folder are unknown; listed at the root). It is "
                           "as the newest node left has it, which need not be its last state"
+                          + ("; part of the flash is damaged: the entry that names it can be there, and the file not deleted"
+                             if self._lost[0] else "")
                           ) + self._missing(entry, ino)
             entry.deleted = not known
             if not self._add(out, entry):
@@ -1116,8 +1154,31 @@ class JFFS2:
                  "may be given as it was before") if lost else ""
         return older + self._holes(entry, nodes)
 
+    def lost_of(self, entry: Entry) -> str:
+        """What is known to be lost of a file or link that is not deleted. Linux writes a node for a hole too, so bytes in no node
+        are lost ones; a node whose head holds and whose data does not says what it changed. One lost whole says nothing."""
+        ino = entry.ino
+        if entry.kind not in ("file", "symlink") or not self.data.get(ino):
+            return ""
+        if ino not in self._live_lost:
+            nodes = self.data[ino]
+            newest = max(n.version for n in nodes)
+            later: dict[tuple[int, int], int] = {}          # (offset, size) -> the last version that wrote just that
+            for n in nodes:
+                later[n.offset, n.dsize] = max(later.get((n.offset, n.dsize), -1), n.version)
+            size = self.meta[ino][4]
+            damaged = sorted({(offset, offset + dsize) for version, offset, dsize in self._damaged.get(ino, ())
+                              if later.get((offset, dsize), -1) < version and (version > newest or offset < size)})
+            said = [self._holes(entry, nodes, "a node of it is damaged or lost").strip("; ")]
+            if damaged:
+                shown = ", ".join(f"{a}-{b - 1}" for a, b in damaged[:8] if b > a) + (", ..." if len(damaged) > 8 else "")
+                said.append(f"{len(damaged)} of its nodes are damaged (a wrong checksum), so what they wrote is given as it was before, or "
+                            f"as zeros" + (f": bytes {shown}" if shown else ""))
+            self._live_lost[ino] = "; ".join(filter(None, said))
+        return self._live_lost[ino]
+
     @staticmethod
-    def _holes(entry: Entry, nodes) -> str:
+    def _holes(entry: Entry, nodes, why: str = "garbage collection erased them") -> str:
         if not entry.size:
             return ""
         covered = sorted((n.offset, n.offset + n.dsize) for n in nodes if n.dsize)
@@ -1135,7 +1196,7 @@ class JFFS2:
             return ""
         missing = sum(b - a for a, b in gaps)
         shown = ", ".join(f"{a}-{b - 1}" for a, b in gaps[:8]) + (", ..." if len(gaps) > 8 else "")
-        return (f"; {missing} of its {entry.size} bytes are in no node left (garbage collection erased them) and "
+        return (f"; {missing} of its {entry.size} bytes are in no node left ({why}) and "
                 f"read as zeros: bytes {shown}")
 
     def _add(self, out: list[Entry], entry: Entry) -> bool:
@@ -1166,7 +1227,7 @@ class JFFS2:
             raise Jffs2Error(f"inode {ino}: its nodes are of more than one deleted file, which cannot be told apart")
         nodes = sorted(self.data.get(ino, ()), key=lambda n: n.version)
         if not nodes:
-            return b""
+            raise Jffs2Error(f"inode {ino}: {NO_NODE}")
         size = nodes[-1].isize
         if size > MAX_FILE:
             raise Jffs2Error(f"a node reaches past {MAX_FILE} bytes")

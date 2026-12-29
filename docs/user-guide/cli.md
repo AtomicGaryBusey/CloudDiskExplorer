@@ -497,6 +497,11 @@ deletion; a subvolume a folder of it leads to keeps its own state); when a real 
 subvolume is listed beside it as `/(subvolume ID) #2` and a note says so; `info` counts them, read-only ones too), VMFS 5 and 6, and
 UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
 
+On a JFFS2 volume that is damaged, a file that lost part of its data says so: `4 of its 12 bytes are in no node left (a node of it is
+damaged or lost) and read as zeros: bytes 4-7`, or `1 of its nodes are damaged (a wrong checksum), so what they wrote is given as it was
+before, or as zeros`. The manifest's `not_whole` has it too. Where a node is lost whole, only the volume can say it: `N bytes in M places hold
+neither a whole node nor erased flash`. Any file on it can then be an older state of itself. A file with no node left is refused.
+
 Each of Btrfs' tree blocks, which hold its folders, names, times and the places of its files, is checked as Linux checks it:
 its checksum (CRC32C, XXH64, SHA-256 or BLAKE2b), its address, the file system's ID and its generation. Where the first copy is
 wrong or cannot be read and there is another (the `DUP` and `RAID1` profiles), that one is read, and the index and `volinfo` say
