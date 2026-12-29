@@ -145,6 +145,69 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261229b: a4fe3732 (named 2026-12-29, tag object `bdf448d4`)
+
+The forty-fourth named build, named on my own judgment under the owner's standing word of 2026-12-19. 28 commits after `stable-20261229`, records of
+builds and tests among them. It is a second one of the same day for its repairs: the build before it gives wrong or missing contents on damaged JFFS2,
+F2FS, FAT, exFAT, XFS and ext volumes. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** on JFFS2 a file with a lost or damaged node says so, with the bytes, in its note, the manifest and a download; one with no
+  node left is refused (tests/test_jffs2_lost_nodes.py, tests/test_flashfs.py).
+- **Fixed, can affect results:** on F2FS a lost inode, feature bits lost from the first superblock, and names lost with a sector of their folder are said
+  (tests/test_f2fs.py, tests/test_damaged_folders.py).
+- **Fixed, can affect results:** on FAT a long name whose 8.3 entry was lost is no empty file of 1980. On FAT and exFAT the index says where the end of a
+  folder can be lost (tests/test_fat_damage.py, tests/test_lost_beside_whole.py).
+- **Fixed, can affect results:** on XFS one lost sector at the start of an allocation group no longer keeps that group's files from being read. An XFS, ext2,
+  ext3 or ext4 volume whose superblock is lost opens by a copy, and lost ext group descriptors are read from theirs, all with a note.
+- **Fixed, can affect results:** `diff` gives no file as `modified` for its place in the list alone, on Btrfs, UDF, ISO 9660, SquashFS, cramfs, EROFS and in
+  archives.
+- **New:** `LABEL@replayed` of a Btrfs volume: its log tree replayed in memory, compared with Linux 6.8 on 200 random volumes.
+
+JFFS2, F2FS, FAT and exFAT volumes are indexed again. Results of earlier builds from damaged volumes of these kinds should be made again.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- \* For XFS version 4 there is no view with the log replayed. For ext4 with fast commits the view is without them, and says so; where nothing else is
+  pending there is none.
+- \* On XFS version 5, a view with the log replayed is made of a volume that Linux refuses to mount, where the log's copy of an inode does not go together.
+- What the log of an XFS volume had begun and not finished is not in its view, and the view says how much that is.
+- **Can affect results:** \* on ext2, ext3 and ext4 what an entry is comes from the folder that names it. Where its inode is of another kind (a volume not
+  unmounted, an inode used again), a symbolic link is listed without its target, or a folder without its files. Earlier builds have the fault too.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's. The rows have only the standing words that free blocks may have been
+  overwritten, as the journal does not show it.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- \* Nothing says that a local image file changed while it was read, as the disk of a running virtual machine does.
+
+The automatic security review of each commit is a program's, not an independent review. What it found in these commits was fixed before this build.
+
+Commit `a4fe3732319ca49c0d3c46b1301d02fb25a88949`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,953 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 69 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,989 passed, 0 failed, 0 errors, 0 ResourceWarnings, 149 skipped, the same as at `900dd255` | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed, 0 failed each; locked and unpinned installs passed | 147 min |
+| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `d05eafe2` (`mcp-stable-20261229b`), whose suite passed against it on macOS (12,508 passed, 88 skipped, 0 failed),
+Windows x64 (12,471 passed, 125 skipped, 0 failed) and Windows ARM64 (12,500 passed, 96 skipped, 0 failed).
+
 ### stable-20261229: 900dd255 (named 2026-12-29, tag object `aaa937f6`)
 
 The forty-third named build, named on my own judgment under the owner's standing word of 2026-12-19. 13 commits after `stable-20261228d`, records of
