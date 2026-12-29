@@ -30,7 +30,7 @@ from ..ewf import EwfDisk
 from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, detect_filesystem, encryption_of, holds_note,
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
-from ..index import SCHEMA, Index, build_of, meta_problems, other_kind, other_source, row_factory
+from ..index import SCHEMA, Index, build_of, meta_problems, never_read_said, other_kind, other_source, row_factory
 from .. import seeking
 from ..unread import met
 from ..winpath import sqlite_path, sqlite_uri
@@ -603,18 +603,19 @@ def index_is_complete(path: Path, label: str, offset: int | None = None, listed:
         return False
 
 
-def index_problems(path: Path) -> tuple[list[str], dict]:
+def index_problems(path: Path, disk=None) -> tuple[list[str], dict]:
     """The problems recorded in a finished index (Index.problems), and {"index_build": index.build_of, and
-    "journal_not_replayed": true, false or null of a volume that has that recorded}, read from its file."""
+    "journal_not_replayed": true, false or null of a volume that has that recorded} and index.never_read_said, read from its
+    file."""
     try:
         db = sqlite3.connect(sqlite_uri(path, "mode=ro"), uri=True)
         try:
             meta = dict(db.execute("SELECT key, value FROM meta WHERE key IN ('problems', 'journal_not_replayed', "
-                                   "'build_id', 'built_at')"))
+                                   "'build_id', 'built_at', 'never_read_bytes')"))
             journal = {"true": True, "false": False, "null": None}
             said = meta.get("journal_not_replayed")
             return meta_problems(meta), {"index_build": build_of(meta)} | (
-                {"journal_not_replayed": journal[said]} if said in journal else {})
+                {"journal_not_replayed": journal[said]} if said in journal else {}) | never_read_said(meta, disk)
         finally:
             db.close()
     except sqlite3.Error:
@@ -765,9 +766,10 @@ class VolumeState:
 
     def index_said(self, indexed: bool | None = None) -> dict:
         """`indexed`, which build of the index it is (`index_build`), and of a volume whose index has problems how many (`problem_count`) and the first of them
-        (`problems`), for the volume list; on ext, XFS and Btrfs also `journal_not_replayed`."""
+        (`problems`), for the volume list; on ext, XFS and Btrfs also `journal_not_replayed`, and of an
+        image that records sectors not read `never_read_bytes`."""
         indexed = self.is_indexed() if indexed is None else indexed
-        found, journal = index_problems(self.index_path) if indexed else ([], {})
+        found, journal = index_problems(self.index_path, getattr(self.disk_state, "disk", None)) if indexed else ([], {})
         return {"indexed": indexed} | journal | ({"problem_count": len(found), "problems": [
             scrub(problem) for problem in found[:cli.MAX_PROBLEMS_SHOWN]]} if found else {})
 

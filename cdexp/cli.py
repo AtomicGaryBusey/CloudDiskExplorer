@@ -2949,7 +2949,7 @@ def cmd_info(args):
             kind = f"refs {vol.fs.version}"
             where += f"  ({vol.fs.describe()})"
         _out(f"  [{_printable(vol.label)}] {_size(vol.size):>8} {kind:6} {_printable(vol.description)} {where}")
-        for line in problem_lines(recorded_problems(_index_path(session.source, disk, vol.label), vol)):
+        for line in problem_lines(recorded_problems(_index_path(session.source, disk, vol.label), vol, disk)):
             _out(f"      {line}")
     # Volume Shadow Copies on volumes cdexp can read (encrypted ones need a saved key).
     for vol in all_vols:

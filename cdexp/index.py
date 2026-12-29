@@ -736,9 +736,22 @@ def meta_problems(meta: dict) -> list[str]:
     return [str(problem).replace(TRY_AGAIN, meta_try_again(meta)) for problem in found] if isinstance(found, list) else []
 
 
-def recorded_problems(path: Path, volume) -> list[str]:
-    """The problems a finished index of `volume` recorded, read from its file; [] where there is no such index.
-    Nothing is built or written."""
+NOT_LOOKED = ("the image has sectors its acquisition could not read, and this index was made before cdexp noted whether the "
+              "list of files is made from any: index the volume again to know")
+
+
+def never_read_said(meta: dict, disk) -> dict:
+    """{"never_read_bytes": of what the list was made from, 0 for none, None where the build did not look}; {} for a disk
+    whose image records no such sectors."""
+    if disk is None or not neverread.keeps(disk):
+        return {}
+    said = str(meta.get("never_read_bytes"))
+    return {"never_read_bytes": int(said) if said.isdecimal() else None}
+
+
+def recorded_problems(path: Path, volume, disk=None) -> list[str]:
+    """The problems a finished index of `volume` recorded, read from its file, after NOT_LOOKED where that holds for
+    `disk`; [] where there is no such index. Nothing is built or written."""
     from types import SimpleNamespace
 
     if not path.exists():
@@ -755,7 +768,10 @@ def recorded_problems(path: Path, volume) -> list[str]:
         return []
     place = getattr(volume, "place", getattr(volume, "offset", None))
     moved = isinstance(place, int) and meta.get("volume_offset") not in (None, str(place))
-    return [] if meta.get("volume") != volume.label or moved or other_kind(meta, volume) else meta_problems(meta)
+    if meta.get("volume") != volume.label or moved or other_kind(meta, volume):
+        return []
+    unknown = never_read_said(meta, disk).get("never_read_bytes", 0) is None
+    return [NOT_LOOKED] * unknown + meta_problems(meta)
 
 
 def other_kind(meta: dict, volume) -> bool:
@@ -1077,9 +1093,10 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
 
         look = neverread.Listing(volume, disk)
         info = look.during(lambda: builder(volume, disk, index, log))
+        if neverread.keeps(disk):       # (0: looked, and found none)
+            info["never_read_bytes"] = look.gap.bytes if look.gap else 0
         if look.gap:
             log(f"warning: {look.said()}")
-            info["never_read_bytes"] = look.gap.bytes
         account.still_there()       # an index made of reads that a cancel ended is not put in the place of a whole one
         if volume.fs_type in (*UNIX_WALKED, "btrfs"):
             from . import notreplayed

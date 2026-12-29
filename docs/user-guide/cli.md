@@ -1948,7 +1948,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
 | `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
 | `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of the unreadable directories (and entries) the disk's source did not answer for (the rest are damaged on the disk): how many, and the first 1000. `/` among them: the file system's reader does not say what is missing, or deleted entries were not looked for, so anything can be missing. Absent where the two could not be told apart |
-| `never_read_bytes` | all, only where there are any | How many of the bytes that the list of files was made from lie on sectors the image's acquisition could not read ([more](#cp)); also among the `problems` |
+| `never_read_bytes` | all, of an image that records such sectors | How many of the bytes that the list of files was made from lie on sectors the image's acquisition could not read ([more](#cp)); also among the `problems` |
 | `source_version` | all | A digest of the version of the disk's source the index was made of (of every file the disk is made of, as it was when it was opened: a strong version marker, or a local file's size and time), or `not known` when one of them has none |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops`, `folders_twice` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories inside themselves, not entered again; directories with a second name, whose files are listed under the first |
 | `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
@@ -6180,7 +6180,7 @@ This is not a failed read. A disk's source that did not answer (`not read: the d
 What the list of files is made from (folders, inodes, maps, the MFT) can be on such sectors too, and a folder that reads as
 zeros can look like an empty one. The index says so among its problems, which [info](#info) shows: `of what the list of
 files is made from, up to 512 of the bytes read for it lie on sectors ...`. Files can then be missing from the list, or
-listed with wrong facts. An index made before 2026-12-28 does not say it: run [index](#index) again.
+listed with wrong facts. An index made before 2026-12-28 cannot say it, and `info` then says so: run [index](#index) again.
 
 Not said of the file itself: that its own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. Where
 the file's place is not known, two readers go on from what they have in memory: that of an archive whose files are

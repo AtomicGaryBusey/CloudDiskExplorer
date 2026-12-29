@@ -238,6 +238,11 @@ class Look:
                 self._room[key] = max(KEPT, 2 * len(seen))
 
 
+def keeps(disk) -> bool:
+    """Whether an image the disk is read from records sectors that were not read."""
+    return bool(_beneath(disk))
+
+
 class Listing(Look):
     """What nobody read of all that the list of a volume's files is made from: its folders, inodes, maps, and the MFT. An
     image gives zeros there, mostly, and a folder of zeros can look like an empty one."""

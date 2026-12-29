@@ -8,8 +8,8 @@
 ### Why a search of files found nothing (2026-12-26)
 
 - **Added:** an index says when folders, inodes, maps or the MFT, from which the list of files is made, lie on sectors that the image's acquisition
-  could not read (`problems`, `never_read_bytes`). Such a folder reads as zeros and could look like an empty one. Index an image with such sectors
-  again to have it said.
+  could not read (`problems`, `never_read_bytes`). Such a folder reads as zeros and could look like an empty one. `info`
+  says of an older index that it cannot tell. In the GUI's API: `volumes[].never_read_bytes` (feature `index-never-read`).
 - **Fixed:** a Btrfs file whose first copy is on sectors the acquisition could not read is hashed, and not said to have lost bytes, where cdexp reads
   a second copy that agrees with its checksum. The same for the volume's own tree blocks, in which small files lie.
 - **Added:** `volinfo`, `info` and the GUI say when a Btrfs volume has a log tree that was not replayed, as they do for ext4's and XFS's journals:
