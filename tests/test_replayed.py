@@ -575,7 +575,7 @@ def test_a_source_that_fails_while_the_list_is_made_is_an_error(cut, monkeypatch
     with pytest.raises((RemoteError, SystemExit)):
         cli.main(["info", str(cut)])
     said = capsys.readouterr()
-    assert "no answer" in said.err and "view" not in said.out
+    assert "no answer" in said.err and "view" not in said.out.replace(str(cut), "")     # (its folder can be "wt-review")
 
 
 def test_what_it_reads_is_fetched_together_and_is_kept_as_the_source_has_it(cut, tmp_path, range_server):

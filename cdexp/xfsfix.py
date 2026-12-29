@@ -27,6 +27,12 @@ Amazon Linux 2023 came out empty), and reads only the first file system block of
 directory. It also takes "one extent" to mean "one-block directory", which is wrong when a directory block spans
 several extents. `iterdir` is replaced for these formats: whole directory blocks, and the block's own magic (XDB3
 or XD2B: one-block directory, with a tail; XDD3 or XD2D: data block) says which layout it has.
+
+Allocation groups: dissect reads the superblock's copy and the inode header (AGI) at the start of a group before any
+inode of it, so with one of these two sectors lost, no file of that group was read: with the root folder's group, no
+file at all. Where an inode lies follows from its number and the volume's own superblock, which is all that Linux goes
+by: the copy is not read here, and the AGI only by what lists the inodes through it. Of the first group the AGI is asked
+for as before, as the volume is recognised by it; `without_agi` opens one that has lost it.
 """
 
 from __future__ import annotations
@@ -108,6 +114,32 @@ def patch() -> None:
     def walk_small_tree(self, block, agnum, leaf_size, magic=None):
         yield from _walk(self, agnum * self.sb.sb_agblocks + block, leaf_size, magic, True, agnum, None, set())
 
+    def group(self, fs, fh, num):
+        self.xfs, self.fh, self.num = fs, fh, num
+        if num:
+            self.sb = fs.sb
+        else:
+            fh.seek(0)
+            self.sb = c_xfs.xfs_sb(fh)
+            if self.sb.sb_magicnum != c_xfs.XFS_SB_MAGIC:
+                raise Error("Not a valid XFS filesystem (magic mismatch)")
+        sb = self.sb
+        self.block_size = sb.sb_blocksize
+        if self.block_size == 0 or self.block_size % 512:
+            raise Error("Not a valid XFS filesystem (invalid block size)")
+        self._inum_bits = sb.sb_agblklog + sb.sb_inopblog
+        self._inum_mask = (1 << self._inum_bits) - 1
+        self._inum_max = sb.sb_agblocks * sb.sb_inopblock
+        if not num and not isinstance(fs, WithoutAgi):
+            self.agi
+
+    def agi(self):
+        self.fh.seek(self.sb.sb_sectsize * 2)
+        header = c_xfs.xfs_agi(self.fh)
+        if header.agi_magicnum != c_xfs.XFS_AGI_MAGIC:
+            raise Error(f"no inode header (AGI) at the start of allocation group {self.num}")
+        return header
+
     original_iter_blocks = xfs.INode._iter_blocks
 
     def _iter_blocks(self):
@@ -150,12 +182,31 @@ def patch() -> None:
     # inodes before version 3 have no birth time: there, dissect read the start of the data fork as one
     xfs.INode.crtime_ns = property(lambda self: crtime_ns(self) if self.inode.di_version >= 3 else None)
     xfs.INode.iterdir = iterdir
+    xfs.AllocationGroup.__init__ = group
+    xfs.AllocationGroup.agi = cached_property(agi)
+    xfs.AllocationGroup.agi.__set_name__(xfs.AllocationGroup, "agi")
     xfs.XFS.walk_large_tree = walk_large_tree
     xfs.XFS.walk_small_tree = walk_small_tree
     xfs.INode._iter_blocks = _iter_blocks
     xfs.INode.dataruns = cached_property(dataruns)
     xfs.INode.dataruns.__set_name__(xfs.INode, "dataruns")
     _patched = True
+
+
+class WithoutAgi:
+    """Marks the reader that `without_agi` makes."""
+
+
+def without_agi(fh):
+    """The reader of a volume whose first allocation group has lost its inode header. Its root folder's inode must be there, and
+    be a folder's: the superblock alone can be left from an earlier use of the disk."""
+    from dissect.xfs import xfs
+    from dissect.xfs.exceptions import Error
+
+    fs = type("XFS", (WithoutAgi, xfs.XFS), {})(fh)
+    if fs.root.filetype != stat.S_IFDIR:
+        raise Error("its root folder's inode is not a folder's")
+    return fs
 
 
 def _directory_entries(node, xfs, c_xfs):

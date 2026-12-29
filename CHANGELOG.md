@@ -22,6 +22,9 @@
   the names of that sector were missing with nothing said but by `check-volume`. The index now has a problem that says so where clusters are in use that
   nothing listed names, with the folders that end so. A deleted file's name that is lost so is still not told of. On a volume of more than 16,777,216
   clusters they are not compared, and the index says that. FAT and exFAT volumes are indexed again.
+- **Fixed, can affect results:** on XFS, one lost sector at the start of an allocation group (its copy of the superblock, or its inode header) kept every file
+  of that group from being read: with the root folder's group, all files of the volume. The index said that folders could not be read. Neither sector
+  is needed, and the files are read now. A volume whose first group has lost its inode header did not open, with no reason given: it opens, and says so.
 - **Fixed:** `cp` and the GUI's export said of a file of which only the name is left that it is "a device, pipe, socket or entry of unknown type" with no
   contents of its own. They give the reason now, and count such entries apart, as their contents can still be on the disk.
 - **Fixed:** the GUI and its API give the note of an entry on every file system. They left it out on FAT, and a second note took the place of the first.

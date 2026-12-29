@@ -392,7 +392,9 @@ def _detect(fh, seen: Soft, tree: str | None):
         return other
     if udf_reason and not before:
         fh.cdexp_unreadable, fh.cdexp_udf_reason = udf_reason, True
-    kind, fs = _by_boot_copy(fh, seen)
+    kind, fs = _xfs_without_agi(fh, seen)
+    if kind is None:
+        kind, fs = _by_boot_copy(fh, seen)
     if kind is None and not getattr(fh, "cdexp_unreadable", None):
         kind, fs = _by_superblock_copy(fh, seen)
     if kind is None and not getattr(fh, "cdexp_unreadable", None):
@@ -493,6 +495,35 @@ def _detect_by_signature(fh, seen: Soft, refused: list):
     if known:
         fh.cdexp_unreadable = known
     return None, None
+
+
+def _xfs_without_agi(fh, seen: Soft):
+    """An XFS volume whose first allocation group has lost its inode header (AGI): no file needs it. Asked for only where nothing
+    else is recognised, as the superblock can be left from an earlier use of the disk."""
+    from . import xfsfix
+
+    seen.seek(0)
+    head = seen.read(SECTOR_0)
+    if head[:4] != b"XFSB" or len(head) < SECTOR_0:
+        return None, None
+    try:
+        fs = xfsfix.without_agi(fh)
+    except Exception as exc:
+        if unanswered(exc) is not None:
+            raise
+        fh.cdexp_note = "; ".join(filter(None, [getattr(fh, "cdexp_note", None), (
+            f"an XFS superblock is at its start, but no volume opens by it: {words(exc)}")]))
+        return None, None
+    at = 2 * fs.sb.sb_sectsize
+    seen.seek(at)
+    sector = seen.read(fs.sb.sb_sectsize)
+    why = ("cannot be read" if len(sector) < fs.sb.sb_sectsize else "is all zeros" if not any(sector) else
+           "is damaged, or something else")
+    fs.cdexp_not_opened = [
+        f"the inode header (AGI) of its first allocation group: the sector at byte {at} {why}. Files are found without it. No other "
+        "file system is recognised here, but if the volume was formatted again, this is what it held before"
+        + (". The marks of something else are here too" if _holds_other(seen, "XFS") else "")]
+    return "xfs", fs
 
 
 def _by_boot_copy(fh, seen: Soft):
