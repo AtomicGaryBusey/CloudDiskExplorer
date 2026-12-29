@@ -10,6 +10,7 @@ import json
 import lzma
 import stat
 import struct
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -166,15 +167,17 @@ class Tree:
     """A subvolume's tree of these items: {(inode, type, offset): data}."""
 
     def __init__(self, items):
-        self.items = items
+        self.groups: dict = {}
+        for (inode, kind, offset), data in sorted(items.items()):
+            self.groups.setdefault((inode, kind), {})[offset] = data
 
     def cursor(self):
         return self
 
     def iter(self, inode, kind, offset, ignore_offset):
-        for key in sorted(self.items):
-            if key[:2] == (inode, kind) and key[2] >= offset:
-                yield SimpleNamespace(key=SimpleNamespace(offset=key[2])), self.items[key]
+        for at, data in self.groups.get((inode, kind), {}).items():
+            if at >= offset:
+                yield SimpleNamespace(key=SimpleNamespace(offset=at)), data
 
 
 FILE, FOLDER = stat.S_IFREG | 0o644, stat.S_IFDIR | 0o755
@@ -307,6 +310,34 @@ def test_a_file_is_not_put_in_the_place_of_a_subvolume():
         _replayed({**NEW, (258, INODE_REF, 256): _ref(8, b"sub")}, base)
 
 
+def _seconds(log, base) -> float:
+    began = time.process_time()
+    _replayed(log, base, left=1 << 20)
+    return time.process_time() - began
+
+
+def test_a_crafted_log_takes_no_longer_than_its_size():
+    # Each was a search of all of one table for each row of another: 20,000 by 20,000 rows took minutes.
+    n = 20_000
+    extents = {(257, EXTENT_DATA, i * 4096): _extent(4096) for i in range(n)}
+    assert _seconds({(257, INODE_ITEM, 0): _inode(size=n * 4096), **{key: _extent(4096, at=1 << 21) for key in extents}},
+                    {**BASE, **extents}) < 10
+    names = {(256, DIR_INDEX, i + 10): _entry(1000 + i, b"%d" % i) for i in range(n)}
+    inodes = {(1000 + i, INODE_ITEM, 0): _inode() for i in range(n)}
+    refs = {(1000 + i, INODE_REF, 256): _ref(i + 10, b"%d" % i) for i in range(n)}
+    ranges = {(256, DIR_LOG_INDEX, i + 10): struct.pack("<Q", n + 9) for i in range(n)}
+    assert _seconds({(256, INODE_ITEM, 0): _inode(FOLDER), **ranges}, {**BASE, **names, **inodes, **refs}) < 10
+    many = b"".join(_ref(i + 10, b"%d" % i) for i in range(n))
+    assert _seconds({**NEW, (258, INODE_REF, 256): many}, BASE) < 10
+
+
+def test_the_bytes_that_are_held_have_a_limit_too():
+    budget = Budget(100, 1000)
+    budget.spend(1, 1000)
+    with pytest.raises(replayed.NoReplay, match="256 MiB"):
+        budget.spend(1, 1)
+
+
 def test_a_large_log_is_refused_with_no_table_without_end():
-    with pytest.raises(replayed.NoReplay, match="items that are held in memory"):
+    with pytest.raises(replayed.NoReplay, match="more than the 1,048,576 items, or the 256 MiB"):
         _replayed({(257, INODE_ITEM, 0): _inode(size=8192)}, left=3)

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import stat
 import struct
+from bisect import bisect_left, bisect_right, insort
 
 from .btrfslog import DIR_INDEX, DIR_LOG_INDEX, INODE_EXTREF, INODE_ITEM, INODE_REF, LOG, ROOT_ITEM, _name, _names
 from .replayed import NoReplay, Replay, _count
@@ -26,7 +27,8 @@ XATTR, DIR_ITEM, EXTENT_DATA, CSUM = 24, 84, 108, 128
 CSUM_OBJECT = (1 << 64) - 10
 INLINE, REGULAR, PREALLOC = 0, 1, 2
 NO_HOLES = 0x200                    # s_incompat_flags
-MAX_HELD = 1 << 21                  # items held in memory: past it there is no view
+MAX_HELD = 1 << 20                  # items and names held in memory, and ...
+MAX_BYTES = 256 << 20               # ... their bytes: past either there is no view
 LAST = (1 << 64) - 1
 GENERATION, SIZE, NBYTES, NLINK, MODE = 0, 16, 24, 40, 52       # in an inode item: u64, u64, u64, u32, u32
 
@@ -56,13 +58,53 @@ class BtrfsReplay(Replay):
 
 
 class Budget:
-    def __init__(self, left: int):
-        self.left = left
+    def __init__(self, left: int, size: int = MAX_BYTES):
+        self.left, self.size = left, size
 
-    def spend(self, n: int = 1) -> None:
+    def spend(self, n: int = 1, size: int = 0) -> None:
         self.left -= n
-        if self.left < 0:
-            raise NoReplay(f"its log tree, and what it changes, are more than the {MAX_HELD:,} items that are held in memory")
+        self.size -= size
+        if self.left < 0 or self.size < 0:
+            raise NoReplay(f"its log tree, and what it changes, are more than the {MAX_HELD:,} items, or the {MAX_BYTES >> 20} MiB, "
+                           "that are held in memory")
+
+
+class Names:
+    """The names by which an inode is known: those of its INODE_REF and INODE_EXTREF items, each found without a search."""
+
+    def __init__(self, items, budget: Budget):
+        self.by_folder: dict[int, dict[bytes, tuple]] = {}      # folder -> name -> (index number, type, offset of its item)
+        self.by_item: dict[tuple[int, int], dict[tuple[int, bytes], None]] = {}
+        self.count, self.budget = 0, budget
+        for kind, offset, data in items:
+            for folder, name, index in _refs(kind, offset, data):
+                self.add(folder, name, index, kind, offset)
+
+    def has(self, folder: int, name: bytes) -> bool:
+        return name in self.by_folder.get(folder, ())
+
+    def add(self, folder: int, name: bytes, index: int, kind: int, offset: int) -> None:
+        self.budget.spend(1, len(name))
+        self.remove(folder, name)
+        self.by_folder.setdefault(folder, {})[name] = index, kind, offset
+        self.by_item.setdefault((kind, offset), {})[folder, name] = None
+        self.count += 1
+
+    def remove(self, folder: int, name: bytes) -> None:
+        found = self.by_folder.get(folder, {}).pop(name, None)
+        if found is not None:
+            del self.by_item[found[1:]][folder, name]
+            self.count -= 1
+
+    def items(self, kind: int) -> dict[int, bytes]:
+        """The items of one type as the tree has them."""
+        out = {}
+        for (which, offset), names in self.by_item.items():
+            if which == kind and names:
+                out[offset] = b"".join((struct.pack("<QH", self.by_folder[folder][name][0], len(name)) if kind == INODE_REF else
+                                        struct.pack("<QQH", folder, self.by_folder[folder][name][0], len(name))) + name
+                                       for folder, name in names)
+        return out
 
 
 class Groups:
@@ -72,17 +114,38 @@ class Groups:
         self.tree, self.budget = tree, budget
         self.held: dict[tuple[int, int], dict[int, bytes]] = {}
         self.names: dict[int, dict[bytes, int]] = {}        # folder -> name -> its index number
+        self.known: dict[int, Names] = {}
+        self.starts: dict[int, list[int]] = {}              # where each extent of a file begins, rising
 
     def group(self, inode: int, kind: int) -> dict[int, bytes]:
         found = self.held.get((inode, kind))
         if found is None:
             found = {}
             for item, data in self.tree.cursor().iter(inode, kind, 0, ignore_offset=True):
-                self.budget.spend()
+                self.budget.spend(1, len(data))
                 found[item.key.offset] = bytes(data)
             self.budget.spend()
             self.held[inode, kind] = found
         return found
+
+    def names_of(self, inode: int) -> Names:
+        found = self.known.get(inode)
+        if found is None:
+            found = self.known[inode] = Names([(kind, offset, data) for kind in (INODE_REF, INODE_EXTREF)
+                                               for offset, data in self.group(inode, kind).items()], self.budget)
+        return found
+
+    def extents(self, inode: int) -> tuple[list[int], dict[int, bytes]]:
+        items = self.group(inode, EXTENT_DATA)
+        if inode not in self.starts:
+            self.starts[inode] = sorted(items)
+        return self.starts[inode], items
+
+    def finish(self) -> None:
+        """The names of each inode as items again."""
+        for inode, names in self.known.items():
+            for kind in (INODE_REF, INODE_EXTREF):
+                self.held[inode, kind] = names.items(kind)
 
     def inode(self, inode: int) -> bytes | None:
         return self.group(inode, INODE_ITEM).get(0)
@@ -138,6 +201,8 @@ class Subvolume:
         self.sector, self.no_holes = sector, no_holes
         self.count_again: set[int] = set()
         self.extents_changed: set[int] = set()
+        self.known: dict[int, Names] = {}                   # the names that the log gives an inode
+        self.compared: set[tuple[int, int]] = set()         # (inode, folder) whose names were held against the log's
         self.logged = [inode for inode, kind in sorted(log) if kind == INODE_ITEM
                        and self._links(log[inode, kind].get(0, b""))]
 
@@ -169,6 +234,7 @@ class Subvolume:
         for inode in self.extents_changed:
             if self.at.inode(inode) is not None:
                 self.at.set_inode(inode, NBYTES, "<Q", sum(_held_bytes(e) for e in self.at.group(inode, EXTENT_DATA).values()))
+        self.at.finish()
 
     # -- the first pass -------------------------------------------------------------------------------------------
 
@@ -200,11 +266,15 @@ class Subvolume:
             return
         logged = self.log.get((folder, DIR_INDEX), {})
         ranges = [(first, struct.unpack_from("<Q", data)[0]) for first, data in self.log.get((folder, DIR_LOG_INDEX), {}).items()]
+        entries = self.at.group(folder, DIR_INDEX)
+        order, done = sorted(entries), -1
         for first, last in sorted(ranges):
-            for index, data in sorted(self.at.group(folder, DIR_INDEX).items()):
-                if not first <= index <= last:
-                    continue
-                target, kind, name, _ = _entry(data)
+            at = bisect_left(order, max(first, done + 1))       # (each entry once, though ranges lie over each other)
+            done = max(done, last)
+            while at < len(order) and order[at] <= last:
+                index = order[at]
+                at += 1
+                target, kind, name, _ = _entry(entries[index])
                 if index in logged and _entry(logged[index])[2] == name:
                     continue
                 if kind != INODE_ITEM or self.at.inode(target) is None:
@@ -228,9 +298,11 @@ class Subvolume:
 
     def _in_log(self, inode: int, folder: int, name: bytes) -> bool:
         """Whether the log says that an inode has this name in this folder."""
-        return any((folder, name) == found[:2] for kind in (INODE_REF, INODE_EXTREF)
-                   for offset, data in self.log.get((inode, kind), {}).items() if kind == INODE_EXTREF or offset == folder
-                   for found in _refs(kind, offset, data))
+        found = self.known.get(inode)
+        if found is None:
+            found = self.known[inode] = Names([(kind, offset, data) for kind in (INODE_REF, INODE_EXTREF)
+                                               for offset, data in self.log.get((inode, kind), {}).items()], self.at.budget)
+        return found.has(folder, name)
 
     def _logged_name(self, folder: int, index: int, data: bytes) -> None:
         target, kind, name, _ = _entry(data)
@@ -263,23 +335,23 @@ class Subvolume:
                 continue
             if inode == folder:                             # the subvolume's root, which is its own parent
                 return
-            for _, old, at in self._refs_of(inode, folder):
-                if not self._in_log(inode, folder, old):
-                    self._unlink(folder, at)
+            if (inode, folder) not in self.compared:        # (once: the names given since are the log's)
+                self.compared.add((inode, folder))
+                for old, (at, _, _) in list(self.at.names_of(inode).by_folder.get(folder, {}).items()):
+                    if not self._in_log(inode, folder, old):
+                        self._unlink(folder, at, name=old)
             for at in (index, self.at.by_name(folder).get(name)):
                 entry = self.at.group(folder, DIR_INDEX).get(at)
                 if entry is not None and _entry(entry)[2] == name:
                     self._unlink(folder, at)
             self._link(folder, inode, name, index)
         now = {(folder, name) for folder, name, _ in names}
-        for folder, old, at in _refs(kind, offset, self.at.group(inode, kind).get(offset, b"")):
+        known = self.at.names_of(inode)
+        for folder, old in list(known.by_item.get((kind, offset), ())):
             if (folder, old) not in now and self.at.inode(folder) is not None:
-                self._unlink(folder, at)
-        self.at.group(inode, kind)[offset] = data
-
-    def _refs_of(self, inode: int, folder: int) -> list[tuple[int, bytes, int]]:
-        return [found for kind in (INODE_REF, INODE_EXTREF) for offset, data in self.at.group(inode, kind).items()
-                for found in _refs(kind, offset, data) if found[0] == folder]
+                self._unlink(folder, known.by_folder[folder][old][0], name=old)
+        for folder, name, index in names:                   # as the log has them, in the item in which it does
+            known.add(folder, name, index, kind, offset)
 
     def _link(self, folder: int, inode: int, name: bytes, index: int, data: bytes | None = None) -> bool:
         entries, by_name = self.at.group(folder, DIR_INDEX), self.at.by_name(folder)
@@ -288,37 +360,25 @@ class Subvolume:
         if data is None:
             kind = _TYPES.get(stat.S_IFMT(struct.unpack_from("<I", self.at.inode(inode), MODE)[0]), 0)
             data = struct.pack("<QBQQHHB", inode, INODE_ITEM, 0, 0, 0, len(name), kind) + name
-        self.at.budget.spend()
+        self.at.budget.spend(1, len(data))
         entries[index], by_name[name] = data, index
-        refs = self.at.group(inode, INODE_REF)
-        if (folder, name) not in {found[:2] for found in self._refs_of(inode, folder)}:
-            refs[folder] = refs.get(folder, b"") + struct.pack("<QH", index, len(name)) + name
+        if not self.at.names_of(inode).has(folder, name):
+            self.at.names_of(inode).add(folder, name, index, INODE_REF, folder)
         self._resize(folder, 2 * len(name))
         return True
 
-    def _unlink(self, folder: int, index: int) -> None:
-        """Take a name away, from the folder and from the inode it leads to."""
-        data = self.at.group(folder, DIR_INDEX).pop(index, None)
-        if data is None:
+    def _unlink(self, folder: int, index: int, name: bytes | None = None) -> None:
+        """Take a name away, from the folder and from the inode it leads to; `name`: only if it is that one."""
+        entries = self.at.group(folder, DIR_INDEX)
+        if index not in entries or name is not None and _entry(entries[index])[2] != name:
             return
-        target, kind, name, _ = _entry(data)
-        self.at.by_name(folder).pop(name, None)
+        by_name = self.at.by_name(folder)
+        target, kind, name, _ = _entry(entries.pop(index))
+        by_name.pop(name, None)
         self._resize(folder, -2 * len(name))
         if kind != INODE_ITEM:
             raise NoReplay("the log puts a file in the place of a subvolume")
-        for ref_kind in (INODE_REF, INODE_EXTREF):
-            items = self.at.group(target, ref_kind)
-            for offset, raw in list(items.items()):
-                left, at, head = [], 0, 10 if ref_kind == INODE_REF else 18
-                for where, known, _ in _refs(ref_kind, offset, raw):
-                    end = at + head + len(known)
-                    if (where, known) != (folder, name):
-                        left.append(raw[at:end])
-                    at = end
-                if left:
-                    items[offset] = b"".join(left)
-                else:
-                    del items[offset]
+        self.at.names_of(target).remove(folder, name)
         self.count_again.add(target)
 
     def _resize(self, folder: int, by: int) -> None:
@@ -331,8 +391,7 @@ class Subvolume:
             raw = self.at.inode(inode)
             if raw is None:
                 continue
-            links = sum(len(_refs(kind, offset, data)) for kind in (INODE_REF, INODE_EXTREF)
-                        for offset, data in self.at.group(inode, kind).items())
+            links = self.at.names_of(inode).count
             if links != self._links(raw):
                 self.at.set_inode(inode, NLINK, "<I", links)
             if not links and stat.S_ISDIR(struct.unpack_from("<I", raw, MODE)[0]):
@@ -352,28 +411,40 @@ class Subvolume:
         self._drop(inode, start, start + length)
         hole = data[20] != INLINE and not struct.unpack_from("<Q", data, 21)[0]
         if not (hole and self.no_holes):
-            self.at.budget.spend()
-            self.at.group(inode, EXTENT_DATA)[start] = data
+            self._put(inode, start, data)
 
     def _drop(self, inode: int, start: int, end: int) -> None:
         """Take a range of a file's contents away; an extent that reaches past it is cut."""
         self.extents_changed.add(inode)
-        extents = self.at.group(inode, EXTENT_DATA)
-        for at, data in list(extents.items()):
+        order, extents = self.at.extents(inode)
+        n = max(0, bisect_right(order, start) - 1)          # the one that begins before the range can reach into it
+        while n < len(order) and order[n] < end:
+            at = order[n]
+            data = extents[at]
             stop = at + _length(data)
-            if at >= end or stop <= start:
+            if stop <= start:
+                n += 1
                 continue
+            if data[20] == INLINE and (at < start or end < stop):
+                raise NoReplay("the log cuts contents that are kept in the tree itself, which Linux does not do")
+            del extents[at], order[n]
             if data[20] == INLINE:
-                if at < start or end < stop:
-                    raise NoReplay("the log cuts contents that are kept in the tree itself, which Linux does not do")
-                del extents[at]
                 continue
-            del extents[at]
             if at < start:
-                extents[at] = data[:45] + struct.pack("<Q", start - at) + data[53:]
+                self._put(inode, at, data[:45] + struct.pack("<Q", start - at) + data[53:])
+                n += 1
             if end < stop:
                 skipped = 0 if not struct.unpack_from("<Q", data, 21)[0] else end - at
-                extents[end] = data[:37] + struct.pack("<QQ", struct.unpack_from("<Q", data, 37)[0] + skipped, stop - end) + data[53:]
+                self._put(inode, end, data[:37] + struct.pack("<QQ", struct.unpack_from("<Q", data, 37)[0] + skipped, stop - end)
+                          + data[53:])
+                n += 1
+
+    def _put(self, inode: int, start: int, data: bytes) -> None:
+        order, extents = self.at.extents(inode)
+        self.at.budget.spend(1, len(data))
+        if start not in extents:
+            insort(order, start)
+        extents[start] = data
 
 
 _TYPES = {stat.S_IFREG: 1, stat.S_IFDIR: 2, stat.S_IFCHR: 3, stat.S_IFBLK: 4, stat.S_IFIFO: 5, stat.S_IFSOCK: 6, stat.S_IFLNK: 7}
@@ -440,7 +511,7 @@ def _log_of(tree, budget: Budget) -> dict:
     """{(inode, type): {offset: data}} of a log tree."""
     out: dict = {}
     for item, data in tree.cursor().walk():
-        budget.spend()
+        budget.spend(1, len(data))
         out.setdefault((item.key.objectid, item.key.type), {})[item.key.offset] = bytes(data)
     return out
 
@@ -480,14 +551,14 @@ def replay(reader, replayed: BtrfsReplay) -> None:
             replayed.gone += 1
             continue
         for start, raw in log.pop((CSUM_OBJECT, CSUM), {}).items():
-            budget.spend(len(raw) // (size or 32))
+            budget.spend(len(raw) // (size or 32), len(raw))
             for n in range(len(raw) // size if size else 0):
                 sums[start + n * fs.sector_size] = raw[n * size:(n + 1) * size]
         one = Subvolume(own, log, budget, fs.sector_size, bool(sb.incompat_flags & NO_HOLES))
         one.replay()
         replayed.subvolumes += 1
         replayed.inodes += len(one.logged)
-        replayed.differs += sum(_differs(own, one.at, inode) for inode in one.logged)
+        replayed.differs += len(_differing(own, one.at, set(one.logged)))
         trees[oid] = ReplayedTree(own, one.at)
     if _unsound(fs) > before:
         raise NoReplay("a tree block that the replay needs is damaged in every copy, so Linux would not mount the volume")
@@ -495,13 +566,14 @@ def replay(reader, replayed: BtrfsReplay) -> None:
     _install(reader, trees)
 
 
-def _differs(tree, groups: Groups, inode: int) -> bool:
-    """Whether an inode of the log is another one in place, in anything that was looked at."""
-    for (number, kind), now in groups.held.items():
-        if number == inode and now != {item.key.offset: bytes(data) for item, data
-                                       in tree.cursor().iter(inode, kind, 0, ignore_offset=True)}:
-            return True
-    return False
+def _differing(tree, groups: Groups, inodes: set) -> set:
+    """Those of these inodes that are other ones in place, in anything that was looked at."""
+    out: set = set()
+    for (inode, kind), now in groups.held.items():
+        if inode in inodes and inode not in out and now != {
+                item.key.offset: bytes(data) for item, data in tree.cursor().iter(inode, kind, 0, ignore_offset=True)}:
+            out.add(inode)
+    return out
 
 
 def _install(reader, trees: dict) -> None:
