@@ -228,7 +228,7 @@ def compare_entry(session, report, entry, row, path, strict=True):
 
         found, problems = xattrs.of_entry(session.volume, int(row["ref"])) if "xattrs" in entry else ([], [])
         have = {a["name"].encode("utf-8", "surrogateescape").hex(): a["value"].hex() if a["value"] is not None else None
-                for a in found}
+                for a in found if a["name"] != "system.data"}     # (the end of a small file's contents: Linux lists none)
         report.live["entries whose extended attributes were read"] += 1
         if have != entry["xattrs"] or problems:
             report.add("SILENT extended attributes" if not problems else "LOUD extended attributes", path,

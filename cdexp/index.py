@@ -133,7 +133,8 @@ REPLAY_READER = "2"
 # LABEL@replayed, XFS (xfsreplay.py): 1, version 5, without what the log had begun and not finished
 XFS_REPLAY_READER = "1"
 # ext, as it lies and replayed. 1: a file whose inode holds nothing is said to be lost, not listed as empty
-EXT_READER = "1"
+# 2: what an entry is comes from its inode, not from the folder that names it
+EXT_READER = "2"
 # XFS as it lies. 1, version 5: inodes and folder blocks that fail their checksum, or are not where they say, are said
 XFS_READER = "1"
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
@@ -385,7 +386,7 @@ class Index:
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
         if meta.get("fs_type") == "ext" and meta.get("ext_reader") != EXT_READER:
-            return False   # files whose inode is lost were listed as empty: built again (ext volumes only)
+            return False   # types were those the folders give, and links not read for that: built again (ext volumes only)
         if meta.get("fs_type") == "xfs" and not (meta.get("volume") or "").endswith("@replayed") \
                 and meta.get("xfs_reader") != XFS_READER:
             return False   # inodes and folders not checked: built again (XFS volumes only)
@@ -2815,17 +2816,21 @@ class _Repeats:
 class _Facts:
     """What the walk reads of one entry; `lost`: the first read of it the source gave no answer to, when that is kept."""
 
-    __slots__ = ("kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost", "empty")
+    __slots__ = ("kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost", "empty", "named")
 
     def __init__(self, child, kind_of, unix_of, keep: bool):
         asked = _Asked(keep)
         self.link_error = self.unix_error = self.extra = None
+        self.named = ""
         self.empty = asked(child.cdexp_lost, lambda exc: "") if hasattr(child, "cdexp_lost") else ""
         if self.empty:                  # ext: nothing but its name, and the type that the name gives, is known
             self.kind = _kind_of_mode(getattr(child, "_filetype", None) or 0)      # (FAT: its type is lost too)
             self.link = self.unix = None
             self.size, self.times, self.lost = 0, (None,) * 4, asked.lost
             return
+
+        if hasattr(child, "cdexp_named"):               # ext
+            self.named = asked(child.cdexp_named, lambda exc: "")
 
         def bad_link(exc):              # damage: the entry stays, and says what it lacks
             self.link_error = exc
@@ -2932,6 +2937,8 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                 first_wrong = first_wrong or f"{child_path}: {wrong}"
                 if kind != "dir":       # a folder's is said with what it lists
                     note = f"{link_unread}; {wrong}" if link_unread else wrong
+            if facts.named:
+                note = f"{note}; {facts.named}" if note else facts.named
             if facts.empty:
                 note = facts.empty
                 inodes_empty.add(f"{child_path}: {note}")

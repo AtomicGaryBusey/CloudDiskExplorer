@@ -1913,7 +1913,8 @@ read from. The view has its own index.
   blocks. cdexp does the same things again in memory: inodes, names, and the blocks of files. Where Linux would give a file or folder
   the time of its mount, the view keeps the time that it had, and the note counts them. There is no view where a fast commit changes
   a folder whose names are in its inode (option `inline_data`), or gives blocks to a file or folder that has
-  no extents. Of 278 logs with fast commits that were damaged on purpose, there was no view of each one that Linux 6.8 refused to mount, and the same names and contents of the others.
+  no extents. Of 400 volumes of random work that were cut off, 334 have a view, 154 of these with fast commits: names,
+  sizes, contents, owners, modes and link targets are those that Linux 6.8 gives after its replay. Of 278 logs with fast commits that were damaged on purpose, there was no view of each one that Linux 6.8 refused to mount, and the same names and contents of the others.
 - **The orphan list** (XFS: unlinked inodes). After its replay Linux also frees files that were open though deleted, and
   finishes files being cut to size. The view does not. Its note counts them.
 - **XFS: what the log had begun and not finished.** Linux finishes it after the replay, and the view does not. Extents to

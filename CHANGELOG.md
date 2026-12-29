@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** on ext2, ext3 and ext4, what an entry is came from the folder that names it, not from its inode. The two
+  can differ on a volume that was not unmounted, or where an inode was used again: a symbolic link was then listed without its target, and
+  a folder without its files. The inode decides now, as in Linux, and `stat` says where the two differ. Indexes are built again.
 - **New:** `LABEL@replayed` has ext4's fast commits (an option of ext4, off by default) too. Until now the view was without them, and said so,
   or there was no view when nothing else was pending.
 - **New:** `LABEL@replayed` is made of XFS version 4 volumes too, as RHEL 7 and older made them by default: the volume as Linux would show
