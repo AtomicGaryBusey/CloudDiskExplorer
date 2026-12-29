@@ -259,6 +259,16 @@ class Listing(Look):
             "wrong facts, and nothing else may say so")
 
 
+class Aside(Look):
+    """What nobody read of what a volume's journal is judged or replayed by. The disk is found from the volume."""
+
+    def __init__(self, volume):
+        self.gap = None
+        disk = getattr(volume.fh, "parent", None) or volume.fh
+        self._own = _own(disk)
+        self._watch(volume, _beneath(disk))
+
+
 KEPT = 4096                 # places kept of one file before they are joined
 _reading: ContextVar = ContextVar("cdexp_never_read_look", default=None)    # who hears of reads here: a Look or a making
 

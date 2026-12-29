@@ -29,7 +29,7 @@ from __future__ import annotations
 import hashlib
 import struct
 
-from . import btrfslog
+from . import btrfslog, neverread
 from .bounded import Table
 from .unread import answered, unanswered
 
@@ -66,6 +66,8 @@ class Pending:
         self.names_added = self.names_removed = 0
         self.at_least = False
         self.damaged: list[str] = []
+        self.unread = ""                # what of the bytes this was told from nobody read (neverread.Gap.said)
+        self.seemed_clean = False       # "unknown" for that alone: what is there reads as a clean journal
         self.places: list = []          # (byte, length) of each block and inode not in place
 
     @property
@@ -79,6 +81,18 @@ def read(volume) -> Pending | None:
     reader = {"xfs": _xfs, "ext": _ext}.get(kind)
     if reader is None and kind != "btrfs":
         return None
+    look = neverread.Aside(volume)
+    found = look.during(lambda: _read(volume, kind, reader))
+    if look.gap:
+        found.unread = look.gap.said()
+        if found.state == "clean" or found.state == "pending" and not found.differs:
+            # lost sectors read as zeros, and a journal ends at the first block that is not one of its own
+            found.seemed_clean = found.state == "clean"
+            found.state, found.why = "unknown", f"of what tells it, {found.unread}"
+    return found
+
+
+def _read(volume, kind: str, reader) -> Pending:
     try:
         with answered():                # also where a reader inside took the failed read for damage
             return btrfslog.pending(volume) if kind == "btrfs" else reader(volume.fs)
@@ -93,10 +107,13 @@ def describe(volume, found: Pending | None) -> tuple[str | None, bool]:
     if found is None or found.state == "clean":
         return None, False
     if volume.fs_type == "btrfs" and found.state != "unknown":
-        return btrfslog.describe(found), True
+        return btrfslog.describe(found) + _unread(found), True
     journal = {"xfs": "log", "ext": "journal", "btrfs": "log tree"}[volume.fs_type]
     start = {"xfs": "the log was not replayed: ", "ext": "the journal needs recovery: ",
              "btrfs": "the log tree was not replayed: "}[volume.fs_type]
+    if found.seemed_clean:
+        return (f"whether the {journal} holds what is not in place on the volume is not known: it reads as clean, but "
+                f"{found.why}. If it does, files can be missing, or older than Linux would show them"), True
     if found.state == "unknown":
         if found.why == EXTERNAL:
             start = f"the {journal} is on another device: "
@@ -104,7 +121,7 @@ def describe(volume, found: Pending | None) -> tuple[str | None, bool]:
                             "does, files can be missing, or older than Linux would show them"), True
         return (f"{start}the volume was not unmounted cleanly (or was in use when imaged), and how much of its "
                 f"{journal} is not in place is not known: {found.why}. Files can be missing, or older than Linux "
-                f"would show them"), True
+                f"would show them" + ("" if found.unread in found.why else _unread(found))), True
     unclean = "the volume was not unmounted cleanly (or was in use when imaged)"
     if not found.differs:
         return f"{start}{unclean}, but all that Linux would replay ({_count(found.transactions, 'transaction')}) " \
@@ -127,7 +144,12 @@ def describe(volume, found: Pending | None) -> tuple[str | None, bool]:
                  "contents")
     if found.damaged:
         text += ". The figures can be too low: " + "; ".join(found.damaged[:4])
+    text += _unread(found)
     return text + f". `{'xfs-log' if volume.fs_type == 'xfs' else 'ext-journal'}` lists what the {journal} holds", True
+
+
+def _unread(found: Pending) -> str:
+    return f". This can be wrong: of what tells it, {found.unread}" if found.unread else ""
 
 
 def verdict(found: Pending | None) -> bool | None:
@@ -144,7 +166,7 @@ def for_index(volume) -> tuple[str | None, bool | None]:
     from . import replayed
 
     if replayed.is_view(volume):
-        return volume.replay.note, volume.replay.left_out > 0
+        return volume.replay.note, volume.replay.left_out > 0 or (None if volume.replay.unread else False)
     found = read(volume)
     note, problem = describe(volume, found)
     return replayed.said_with(volume, note) if problem else None, verdict(found)

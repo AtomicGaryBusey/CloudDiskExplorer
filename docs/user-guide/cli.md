@@ -1879,6 +1879,11 @@ the figures can then be too low.
 Checked against Linux 6.8 on random volumes cut off while mounted, by the sectors its replay wrote
 (`tests/linuxvm`).
 
+A journal can lie on sectors that the image's acquisition could not read. They read as zeros, mostly, and a journal ends at
+the first block that is not its own. So where what is found would mean "nothing is missing", the note says that it is not
+known, and gives the disk bytes that were lost. Where changes are found, it says that the figures can be wrong. The note of
+the replayed view, or the reason why there is none, says it too. An index made before 2026-12-28 does not: index again.
+
 #### A volume with its journal replayed
 
 Where the journal of an ext3, ext4 or XFS version 5 volume holds changes that are not in place, `info` lists a second volume beside it,

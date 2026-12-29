@@ -146,6 +146,7 @@ class Replay:
         self.orphans: list[int] = []    # inodes on the orphan list, which Linux frees, or cuts to their size
         self.orphans_more = False       # the list goes on, or loops
         self.first = self.last = None   # sequence numbers
+        self.unread = ""                # what of the journal it was made of nobody read (neverread.Gap.said)
         self.at: int | None = None      # where the volume lies on the disk (Volume.fetch_at)
 
     @property
@@ -175,6 +176,9 @@ class Replay:
                      f"when the volume stopped) would then be freed or cut by Linux too: not done here")
         elif self.orphans_more:
             text += ". Its orphan list, of files Linux would then free or cut too, is damaged: they are not counted"
+        if self.unread:
+            text += (f". Of what it was made from, {self.unread}: transactions can be missing from it, or blocks be "
+                     f"other than what was written")
         return text
 
     @property
@@ -515,13 +519,15 @@ def _ext_orphans(fs, replay: Replay) -> None:
 @answered()
 def view_of(base):
     """The volume `base` with its journal replayed: a Volume labelled LABEL@replayed. NoReplay says why there is none."""
-    from . import xfsreplay
+    from . import neverread, xfsreplay
     from .disk import Volume, detect_into
 
     if base.fs_type not in MADE_OF:
         raise NoReplay("a replayed view is made of ext3, ext4 and XFS volumes only")
+    look = neverread.Aside(base)
     try:
-        overlay, replay = (_ext if base.fs_type == "ext" else xfsreplay.replay)(base)
+        overlay, replay = look.during(lambda: (_ext if base.fs_type == "ext" else xfsreplay.replay)(base))
+        replay.unread = look.gap.said() if look.gap else ""
         view = Volume(base.label + SUFFIX, None, base.size, "", overlay)
         detect_into(view)
         if view.fs_type != base.fs_type:
@@ -530,12 +536,15 @@ def view_of(base):
             _ext_orphans(view.fs, replay)
         else:
             xfsreplay.unlinked(view, replay)
-    except NoReplay:
+    except NoReplay as exc:
+        if look.gap:                    # as the journal reads with what is there instead, not as it was
+            raise NoReplay(f"{exc}. But of what tells it, {look.gap.said()}") from None
         raise
     except Exception as exc:            # damage: a read error of the image, or what a reader made of it
         if unanswered(exc) is not None:
             raise
-        raise NoReplay(f"its journal could not be read ({type(exc).__name__}: {str(exc)[:200]})") from None
+        raise NoReplay(f"its journal could not be read ({type(exc).__name__}: {str(exc)[:200]})"
+                       + (f". Of it, {look.gap.said()}" if look.gap else "")) from None
     replay.at = base.offset
     view.replay = replay
     view.description = f"volume {base.label}, {replay.note}"
