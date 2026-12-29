@@ -87,6 +87,14 @@ def test_a_number_that_is_only_a_files_place_in_the_list_is_no_change(tmp_path, 
     assert {"/b.txt", "/c.txt", "/d.txt"} <= {r["path"] for r in _diff(_session(a, "f2fs"), _session(b, "f2fs"))[1]}
 
 
+def test_two_times_within_one_second_are_shown_with_their_fractions(tmp_path):
+    a = _index(tmp_path / "a", [("/a.txt", "file", 5, 1, 4 * SEC, 4 * SEC, 0)])
+    b = _index(tmp_path / "b", [("/a.txt", "file", 5, 1, 4 * SEC + 100, 4 * SEC + 200, 0)])
+    row, = _diff(_session(a, "btrfs"), _session(b, "btrfs"))[1]
+    assert row["detail"] == ("modified 1970-01-01T00:00:04.0000000Z -> 1970-01-01T00:00:04.0000002Z; "
+                             "created 1970-01-01T00:00:04.0000000Z -> 1970-01-01T00:00:04.0000001Z")
+
+
 def test_a_btrfs_volume_against_its_replayed_view(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
