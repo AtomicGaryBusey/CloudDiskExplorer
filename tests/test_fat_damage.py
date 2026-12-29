@@ -1070,3 +1070,16 @@ def test_what_cannot_be_read_of_the_bitmap_is_not_said_to_be_in_use(tmp_path):
     (said,) = _problems(BadDisk(bytes(data)), tmp_path)
     assert MISSING in said
     assert not _problems(BadDisk(bytes(data), range(bitmap, bitmap + fs.cluster_size)), tmp_path)
+
+
+def test_that_names_can_be_missing_comes_before_the_entries_that_are_named(tmp_path):
+    """The API gives a volume's first 20 problems, and a volume can have 1,000 entries of which only the name is left."""
+    data = _fat32()
+    data[_cluster(BIG[3]):_cluster(BIG[3]) + 512] = bytes(512)
+    for n in (1, 2):                    # the last slot of a sector has a long name whose 8.3 entry was in the next one
+        slot = _cluster(BIG[n]) + 512 - 32
+        data[slot:slot + 32] = b"\x41" + "lost".encode("utf-16-le")[:10].ljust(10, b"\0") + b"\x0f\0\0" + b"\0\0" + b"\xff" * 16
+    data[_cluster(BIG[2]):_cluster(BIG[2]) + 32] = b"\xe5" + bytes(31)
+    problems = json.loads(_built(BadDisk(bytes(data)), tmp_path)[3].meta()["problems"])
+    at = [n for n, problem in enumerate(problems) if MISSING in problem]
+    assert len(at) == 1 and at[0] < 5 and at[0] < min(n for n, problem in enumerate(problems) if problem.startswith("/BIG/lost: "))
