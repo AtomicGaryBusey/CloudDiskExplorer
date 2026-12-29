@@ -1090,6 +1090,36 @@ def journal_file_lost(session, what: str, where: str, value, stream: str = "") -
     return [said] if said else []
 
 
+def change_journal_lost(session) -> list[str]:
+    """The same of the volume's change journal, NTFS's or ReFS's: [] where it has none."""
+    from . import journal
+    from .unread import unanswered
+
+    what, disk, volume = "the change journal", getattr(session, "disk", None), session.volume
+    if not neverread.keeps(disk):
+        return []
+    if volume.fs_type != "refs":
+        try:
+            segment = journal.record(volume.fs).segment
+        except Exception as exc:        # whoever reads the journal says that it is not there, or damaged
+            if unanswered(exc) is not None:
+                raise
+            return []
+        return journal_file_lost(session, what, "ref", segment, "$J")
+    stream = journal.refs_journal(volume.fs)
+    if stream is None:
+        return []
+    if not neverread.only_its_own(disk) or not volume.is_contiguous:
+        return [f"{what}: {neverread.NOT_KNOWN}"]
+    places, at, cluster = [], 0, volume.fs.cluster
+    for lcn, count in volume.fs.physical_runs(stream):
+        if lcn is not None:
+            places.append((at, volume.offset + lcn * cluster, count * cluster))
+        at += count * cluster
+    said = neverread.journal_said(neverread.of_places(disk, places, at), what)
+    return [said] if said else []
+
+
 MAX_UDF_VERSIONS_SAID = 32
 
 

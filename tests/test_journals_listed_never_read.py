@@ -20,7 +20,7 @@ def _image(env, name):  # noqa: F811
     if name.endswith(("-cut", "-deleted")):
         path.write_bytes(bytes(_raw(name)))
     else:
-        fixturecopy.unpack(next(FIXTURES.glob(f"{name}.*.?z")), path)
+        fixturecopy.unpack(next(p for p in FIXTURES.glob(f"{name}.*.?z") if ".json" not in p.name), path)
     return path
 
 
@@ -97,3 +97,59 @@ def test_a_journal_on_another_volume_is_watched_there(env, recorded, capsys, mon
         cli.main([command, str(path), "-v", "0", option, "1"])
         assert (SAID + "up to 512 of the bytes" in capsys.readouterr().err) is said
         assert "1" in watched           # (and "0", for the index of the volume)
+
+
+def test_check_times_says_it_of_both_its_journals(env, recorded, capsys):  # noqa: F811
+    path = _image(env, "history")
+    recorded.lost[path.name] = [0]
+    log, usn = _places(path, "history")[0][0] // 512, _places(path, "history-usn")[0][0] // 512
+    recorded.lost[path.name] = [log, usn]
+    for only, said in (([], (True, True)), (["--only", "logfile"], (True, True)), (["--only", "usn"], (False, True)),
+                       (["--only", "i30"], (False, False))):
+        capsys.readouterr()
+        cli.main(["check-times", str(path), *only])
+        err = capsys.readouterr().err
+        assert ("$LogFile " + SAID in err, "the change journal " + SAID in err) == said
+
+
+def test_the_change_journal_of_refs(env, recorded, capsys):  # noqa: F811
+    from cdexp import journal
+
+    path = _image(env, "refs-2022")
+    recorded.lost[path.name] = [0]
+    session = _session(path)
+    try:
+        fs, volume = session.volume.fs, session.volume
+        lcn = next(lcn for lcn, _ in fs.physical_runs(journal.refs_journal(fs)) if lcn is not None)
+        at = volume.offset + lcn * fs.cluster
+        label = volume.label
+    finally:
+        session.close()
+    # the sector before it: in the journal's second run, were the volume's own place on the disk left out
+    for sector, said in ((at // 512 + 1, True), (at // 512 - 1, False), (0, False)):
+        recorded.lost[path.name] = [sector]
+        capsys.readouterr()
+        cli.main(["journal", str(path), "-v", label])
+        err = capsys.readouterr().err
+        assert ("the change journal " + SAID + "512 of its " in err and f"at disk bytes {sector * 512}-" in err) is said
+
+
+def test_no_change_journal_is_no_note(env, recorded, capsys):  # noqa: F811
+    path = _image(env, "ntfs-slack")
+    recorded.lost[path.name] = range(4)
+    cli.main(["check-times", str(path)])
+    assert SAID not in capsys.readouterr().err
+
+
+def test_where_the_place_is_not_known_the_note_says_so(env, recorded, monkeypatch):  # noqa: F811
+    from cdexp import ops
+
+    path = _image(env, "refs-2022")
+    recorded.lost[path.name] = [0]
+    session = _session(path)
+    try:
+        assert ops.change_journal_lost(session) == []
+        monkeypatch.setattr(neverread, "only_its_own", lambda disk: False)
+        assert ops.change_journal_lost(session) == [f"the change journal: {neverread.NOT_KNOWN}"]
+    finally:
+        session.close()

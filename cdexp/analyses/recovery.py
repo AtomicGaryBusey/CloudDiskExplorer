@@ -530,6 +530,7 @@ def run_recycle_bin(session, opts, log) -> Result:
     journal_notes: list = []
     bin_folders: dict = {}          # the same key -> (segment, sequence), for the names the journal says are folders'
     journal_failed = [False]
+    journal_lost = [False]          # some of it is on sectors nobody read: what it does not show can have been there
 
     def journal_removals() -> dict:
         """When each item's contents left the bin, from the change journal (NTFS), read once and only when an item's
@@ -546,6 +547,9 @@ def run_recycle_bin(session, opts, log) -> Result:
         found = journal.look_for(session)
         if found:
             journal_notes.append(found)
+        lost = _ops.change_journal_lost(session)
+        journal_notes.extend(lost)
+        journal_lost[0] = bool(lost)
 
         live = dict(index.db.execute("SELECT ref, path FROM entries WHERE deleted = 0 AND kind = 'dir' "
                                      "AND ref IS NOT NULL"))
@@ -723,6 +727,11 @@ def run_recycle_bin(session, opts, log) -> Result:
                 if lfs.partly():
                     log_partly[0], log_missing[:] = lfs.partly(), lfs.missing
                     journal_notes.append(f"of what recycled folders held, not all can be told by $LogFile: {log_partly[0]}")
+                lost = _ops.journal_file_lost(session, "$LogFile", "ref", 2)
+                if lost:
+                    journal_notes.extend(lost)
+                    log_partly[0] = "; ".join(filter(None, (log_partly[0], "some of it was not read when the image was made")))
+                    log_missing.append((0, 1 << 64))
             except Exception as exc:
                 log_damage[:] = [dict(logfile.NOT_READ)]
                 log_unread[0] = cli._printable(failed_because(exc))
@@ -786,9 +795,9 @@ def run_recycle_bin(session, opts, log) -> Result:
             seen = folder_in_journal(key) if key else None
             if seen is not None:
                 empty, basis = seen.said(live)
-                if empty is not None:
+                if empty is not None and not journal_lost[0]:
                     return f"{'yes' if empty else 'no'}: {basis}"
-                why.append(basis)
+                why.append(basis + (", but not all of the change journal was read when the image was made" if journal_lost[0] else ""))
             else:
                 why.append("the change journal could not be read" if journal_failed[0] else
                            f"its files were not followed in the change journal, being past the first "

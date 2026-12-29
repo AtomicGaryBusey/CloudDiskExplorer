@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .. import bulkhash
 from .. import cli
+from .. import ops as _ops
 from ..account import NO_ANSWER
 from ..unread import failed_because, needed, unanswered
 from pathlib import Path
@@ -553,6 +554,10 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
                     {"txt": as_text, "json": as_json}, summary)
     if found:
         result.notes.append(found)
+    if "usn" in checks or "logfile" in checks:      # (the $LogFile check reads the change journal too)
+        result.notes += _ops.change_journal_lost(session)
+    if "logfile" in checks:
+        result.notes += _ops.journal_file_lost(session, "$LogFile", "ref", 2)
     for report in {id(r): r for r in (*reports.values(), *([journal] if "logfile" in checks else []))}.values():
         result.notes += report.notes
     if ("usn" in reports or "logfile" in reports) and not timecheck.independent(reports):

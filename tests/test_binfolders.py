@@ -381,3 +381,24 @@ def test_a_file_not_kept_is_not_one_that_was_in_it_once_there_is_room_again():
     room.free = 5                       # another folder, recycled again, gave its own back
     folder.child((60, 1), "a.txt", DELETE | CLOSE, None)
     assert folder.said(True)[0] is None
+
+
+def test_a_journal_that_nobody_read_whole_gives_no_firm_answer(tmp_path, monkeypatch):
+    """Of the journals on sectors the image's acquisition could not read (2026-12-28): what they do not show, such as the
+    deletion of a file from the folder, or its adding, can have been there."""
+    from cdexp import ops as _ops
+
+    lost = "the change journal was not read whole: of it, 512 of its 4096 bytes"
+    monkeypatch.setattr(_ops, "change_journal_lost", lambda session: [lost])
+    for records, extra, basis in (([*MOVE, *PURGE], [], "takes an empty folder"), (MOVE, [LIVE], "it is empty now")):
+        notes = []
+        said = listed(tmp_path, monkeypatch, records, extra=extra, notes=notes)[0]["folder_was_empty"]
+        assert said.startswith("cannot be told: ") and basis in said
+        assert "but not all of the change journal was read when the image was made" in said and notes.count(lost) == 1
+    monkeypatch.setattr(_ops, "change_journal_lost", lambda session: [])
+    lost = "$LogFile was not read whole: of it, 512 of its 4096 bytes"
+    monkeypatch.setattr(_ops, "journal_file_lost", lambda session, what, *where: [lost] if what == "$LogFile" else [])
+    notes = []
+    said = listed(tmp_path, monkeypatch, PURGE, operations=[INTO, OUT], notes=notes)[0]["folder_was_empty"]
+    assert said.startswith("cannot be told: ") and "an add after that can be among what is missing from the log (some of it was " in said
+    assert notes.count(lost) == 1

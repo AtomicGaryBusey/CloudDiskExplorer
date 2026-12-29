@@ -243,6 +243,16 @@ def keeps(disk) -> bool:
     return bool(_beneath(disk))
 
 
+def only_its_own(disk) -> bool:
+    """Whether the disk itself is the only image under it that keeps such a record."""
+    return all(image is _own(disk) for image in _beneath(disk))
+
+
+def of_places(disk, places, size: int) -> Gap | None:
+    """What nobody read of these places of the disk: (offset in the file, offset on the disk, length)."""
+    return _placed_gap(recorded(disk), (places, True, size), 0, None)
+
+
 class Listing(Look):
     """What nobody read of all that the list of a volume's files is made from: its folders, inodes, maps, and the MFT. An
     image gives zeros there, mostly, and a folder of zeros can look like an empty one."""
