@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** on Btrfs, UDF, ISO 9660, in archives, and on SquashFS, cramfs and EROFS, `diff` gave a file that did not change as `modified`
+  (`record 6 -> 8`) where one was added or removed before it: the number there is only its place in the list. A created time that differs is
+  given in its place (`created A -> B`).
 - **New:** for Btrfs, `LABEL@replayed` is the volume as Linux would show it after it replayed the log tree, computed in memory. A disk imaged or
   snapshotted while in use has there the files that programs made sure of last (`fsync`). Until now their names were given and their contents could not be
   read. Compared with Linux 6.8 on 200 random volumes copied while mounted.

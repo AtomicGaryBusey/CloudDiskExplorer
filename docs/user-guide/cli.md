@@ -8091,6 +8091,11 @@ listed: reading a file sets it, so they are many. `--atime` (API `atime: true`) 
 finds to differ. The note names the first 5, and `summary.accessed_only_files` the first 20 by path (`path`,
 `accessed_a`, `accessed`; feature `diff-accessed-named`).
 
+A changed record number makes a file `modified` too (`record 40 -> 52`): another file took its name. On Btrfs, UDF, ISO 9660, in
+archives, and on SquashFS, cramfs and EROFS, cdexp's numbers are only a file's place in the list or in the image, so they are not
+compared. There a file whose created time differs is `modified` (`created A -> B`). One of the same size, modified time and
+created time is told by `--hash` alone.
+
 Every row carries its own `created` and `modified` time (side B's; side A's for a removed file) and, where side A had
 the file (modified, moved, deleted in B), `modified_a`, A's modified time: an added file, inside an image too, is dated
 without an `ls` of its own. FAT's times are its writer's local clock, with no zone.

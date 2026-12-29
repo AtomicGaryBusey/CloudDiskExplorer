@@ -17,7 +17,7 @@ from ..bounded import Capped
 from .. import index
 from ..unread import unanswered, unread_because
 from .. import neverread
-from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, _table_csv, clock_judged, diff_order, seconds_with_fraction, select_collect)
+from ..ops import (DIFF_CATEGORIES, DIFF_CHANGES, DIFF_ESTIMATE_COLUMNS, DIFF_FOLDER_DEPTH, DIFF_NOISE, DIFF_OFFSET_FILES, HASHSET_COLUMNS, HASHSET_LOG_EVERY, HASHSET_RANK, HASHSET_SAID, HASHSET_SHOW, INNER_IMAGES, MAX_DIFF_FOLDERS, MAX_INNER_DIFFS, LISTING_REFS, Result, STABLE_REFS, TIMELINE_MODES, TM_BACKUP_FOLDER, TM_TIME_SLACK, TM_XATTRS, _FSEVENTSD, _acquired, _body_name, _csv_line, _jsonl, _ns_text, _table_csv, clock_judged, diff_order, seconds_with_fraction, select_collect)
 
 MAX_ACCESSED_NAMED = 20     # files whose accessed time alone changed that diff's summary names, the first by path
 MAX_ESTIMATE_NAMED = 5      # disk images --hash-estimate names that only their contents could tell apart
@@ -303,7 +303,8 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
     roots = (_diff_root(a, getattr(opts, "root_a", None)), _diff_root(b, getattr(opts, "root_b", None)))
     # A folder against a whole volume is a copy kept on another volume (a backup against the Mac): its record
     # numbers are that volume's own, so only their paths are matched.
-    compare_refs = same_fs and (roots[0] == "/") == (roots[1] == "/")
+    same_place = same_fs and (roots[0] == "/") == (roots[1] == "/")
+    compare_refs = same_place and a.volume.fs_type not in LISTING_REFS
     # What Time Machine changes in every copy it makes, which with a backup on either side would mark every file:
     # an ACL so backups cannot be changed by hand, xattrs of its own, and times through a lossier conversion (up
     # to 1280 ns off, seen on macOS 27).
@@ -354,6 +355,10 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
 
     def same_time(x, y) -> bool:
         return x == y or (x is not None and y is not None and abs(x - y) <= slack)
+
+    def from_to(x, y) -> str:
+        times = cli._time(x), cli._time(y)
+        return " -> ".join(times if times[0] != times[1] else (cli._time_full(x), cli._time_full(y)))    # (within one second)
 
     def streams(row) -> dict:
         found = json.loads(row["streams"] or "{}")
@@ -619,14 +624,14 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
                 if before["size"] != after["size"]:
                     what.append(f"size {before['size']} -> {after['size']}")
                 if not same_time(before["mtime"], after["mtime"]):
-                    times = [cli._time(x["mtime"]) for x in (before, after)]
-                    if times[0] == times[1]:        # apart by less than a second
-                        times = [cli._time_full(x["mtime"]) for x in (before, after)]
-                    what.append(f"modified {times[0]} -> {times[1]}")
+                    what.append(f"modified {from_to(before['mtime'], after['mtime'])}")
                     if before["mtime"] is not None and after["mtime"] is not None:
                         offsets[round((after["mtime"] - before["mtime"]) / 60e9)] += 1
                 if before["ref"] != after["ref"] and compare_refs:
                     what.append(f"record {before['ref']} -> {after['ref']}")
+                elif same_place and not compare_refs and None not in (before["btime"], after["btime"]) \
+                        and not same_time(before["btime"], after["btime"]):     # another file at that path
+                    what.append(f"created {from_to(before['btime'], after['btime'])}")
                 if streams(before) != streams(after):
                     what.append("streams changed")
                 to_hash = hashing and before["kind"] == after["kind"] == "file" and (bool(what) or not only_changed)
@@ -1007,7 +1012,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         result.notes.append("a Time Machine backup is compared without what Time Machine changes in every copy: its "
                             "ACL and xattrs (" + ", ".join(sorted(ignored)) + "), and times within 2 microseconds"
                             + ("" if compare_refs else "; nor are record numbers, which are each volume's own"))
-    elif not compare_refs and same_fs:
+    elif not same_place and same_fs:
         result.notes.append("record numbers are not compared: a folder against a whole volume is a copy on another volume")
     if getattr(opts, "under", None) or getattr(opts, "exclude", None):
         result.notes.append("only paths " + " and ".join(filter(None, [
@@ -1050,7 +1055,7 @@ def run_diff(a, b, opts, log=lambda message: None) -> Result:
         result.notes.append(("--hash-changed: " if only_changed else "--hash: ") + (
             ", ".join(f"{n} {what}" for what, n in sorted(tally.items())) or
             "no file pair of the same size changed in another way") + (
-            "; a file with the same size, times and record on both sides was NOT read, so one whose contents alone changed is not "
+            f"; a file with the same size, times{' and record' if compare_refs else ''} on both sides was NOT read, so one whose contents alone changed is not "
             "listed, and no move is matched by contents (--hash does both)" if only_changed else
             "; a file with the same size and times is hashed too, and listed only if it differs"))
     shown = [f"{counts[c]} {c}" for c in ("added", "removed", "modified")] + \

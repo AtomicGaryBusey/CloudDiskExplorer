@@ -427,7 +427,7 @@ text) had these already. Left:
 - [x] (done 2026-12-28) Btrfs: `check-volume` checks every copy of each tree block, and of every sector of the files, as `btrfs scrub` does.
 - [x] (done 2026-12-28) Btrfs: say when there is a log tree that was not replayed, and what it holds.
 - [x] (done 2026-12-29) Btrfs: a view of the volume with its log tree replayed (`LABEL@replayed`).
-- [ ] `diff` on Btrfs gives an unchanged file as modified ("record 6 -> 8"), as the reader's entry numbers go by the order of the listing.
+- [x] (done 2026-12-29) `diff` on Btrfs, UDF, ISO 9660 and in archives gave an unchanged file as modified ("record 6 -> 8").
 - [ ] Btrfs: a faster XXH64 (about 10 MB/s now).
 - [x] (done 2026-12-28) Btrfs: a sector the acquisition could not read, where the second copy is sound, is no longer said to be "never read".
 - [x] (Done 2026-12-26) Raw CD sectors where the first is damaged; a ZFS pool by its last two labels, and a dynamic disk by the copies of its

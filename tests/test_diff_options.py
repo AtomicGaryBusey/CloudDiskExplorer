@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import fixturecopy
 from cdexp import cli, files, ops
 from cdexp.analyses import casework
 from cdexp.index import Index
@@ -68,6 +69,33 @@ def test_moves_by_record_and_by_creation_time(tmp_path):
         "same created time and size; when it moved is not recorded: FAT keeps no change time, and the moved entry "
         "carries the file's own times")
     assert ("removed", "/slot.txt", None) in changes and ("added", "/other.txt", None) in changes
+
+
+@pytest.mark.parametrize("fs_type", ["btrfs", "udf", "iso9660", "archive", "squashfs", "cramfs", "erofs"])
+def test_a_number_that_is_only_a_files_place_in_the_list_is_no_change(tmp_path, fs_type):
+    a = _index(tmp_path / "a", [("/b.txt", "file", 5, 1, 4 * SEC, 4 * SEC, 0), ("/c.txt", "file", 5, 2, 4 * SEC, 4 * SEC, 0),
+                                ("/d.txt", "file", 5, 3, None, 4 * SEC, 0)])
+    b = _index(tmp_path / "b", [("/a.txt", "file", 9, 1, 5 * SEC, 5 * SEC, 0), ("/b.txt", "file", 5, 2, 4 * SEC, 4 * SEC, 0),
+                                ("/c.txt", "file", 5, 3, 6 * SEC, 4 * SEC, 0), ("/d.txt", "file", 5, 4, 4 * SEC, 4 * SEC, 0)])
+    changes, rows, result = _diff(_session(a, fs_type), _session(b, fs_type), hash_changed=False)
+    # c.txt was put in the place of another of the same size and modified time: its created time tells
+    assert changes == {("added", "/a.txt", None), ("modified", "/c.txt", None)}
+    detail = next(r for r in rows if r["change"] == "modified")["detail"]
+    assert detail == "created 1970-01-01T00:00:04Z -> 1970-01-01T00:00:06Z"
+    assert not any("record numbers" in note for note in result.notes)
+    # where the number is the file's own, or the place of its entry, it is a change
+    assert {"/b.txt", "/c.txt", "/d.txt"} <= {r["path"] for r in _diff(_session(a, "f2fs"), _session(b, "f2fs"))[1]}
+
+
+def test_a_btrfs_volume_against_its_replayed_view(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = tmp_path / "v.img"
+    fixturecopy.unpack(Path(__file__).parent / "fixtures" / "btrfs-log.img.xz", path)
+    cli.main(["diff", str(path), str(path), "-a", "0", "-b", "0@replayed", "--format", "json"])
+    rows = json.loads(capsys.readouterr().out)
+    assert "/home/letters/one.txt" not in {r["path"] for r in rows}         # it did not change
+    assert [r["path"] for r in rows if r["change"] == "modified"] == ["/etc/app.conf"]
 
 
 def test_deleted_entries(tmp_path):

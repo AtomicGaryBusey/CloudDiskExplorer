@@ -1271,6 +1271,9 @@ DIFF_ESTIMATE_COLUMNS = ["where", "max_size", "files_a", "bytes_a", "files_b", "
 # File systems whose record numbers stay with a file when it moves (an MFT segment, an inode, a catalog ID); on FAT and
 # exFAT the ref is a directory entry's place, which another file can take.
 STABLE_REFS = {"ntfs", "refs", "ext", "xfs", "apfs", "hfs"}
+# Those whose entries cdexp numbers in the order it lists them, or by their place in an image that is written as a whole:
+# one file more shifts the numbers of all after it, so they say nothing of a file.
+LISTING_REFS = {"btrfs", "udf", "iso9660", "archive", "squashfs", "cramfs", "erofs"}
 # A modified file with one of these names is a disk image `inner:` can open: diff inside it too.
 INNER_IMAGES = (".vmdk", ".vhd", ".vhdx", ".e01", ".dd", ".img", ".raw", ".iso", ".dmg")
 
