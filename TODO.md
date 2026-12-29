@@ -451,6 +451,8 @@ text) had these already. Left:
   overwritten too is not listed, and nothing says that such text is there.
 - [x] (done 2026-12-27) logfile, check-times and its history: `$LogFile` is read in pieces, and of one larger than 256 MiB the part
   up to its newest records, which is said. A crafted size took that much memory. A bad sector costs its log page, not the log.
+- [ ] From the MCP server (2026-12-28, no hurry): `check-volume` on ReFS says "not checked (--integrity)" of the data; give how many bytes have
+  checksums, as on Btrfs, so that a caller knows what the check would read.
 - [ ] A journal on sectors that nobody read: `xfs-log`, `ext-journal`, `ext-deleted` and `logfile` do not say that it can end there for that
   reason. (The index, `volinfo`, `check-volume` and the replayed view: done 2026-12-28.)
 - [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither
