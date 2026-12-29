@@ -154,9 +154,9 @@ F2FS, FAT, exFAT, XFS and ext volumes. CHANGELOG.md has every change; what matte
 - **Fixed, can affect results:** on JFFS2 a file with a lost or damaged node says so, with the bytes, in its note, the manifest and a download; one with no
   node left is refused (tests/test_jffs2_lost_nodes.py, tests/test_flashfs.py).
 - **Fixed, can affect results:** on F2FS a lost inode, feature bits lost from the first superblock, and names lost with a sector of their folder are said
-  (tests/test_f2fs.py, tests/test_damaged_folders.py).
+  (tests/test_damaged_folders.py, tests/test_superblock_copies.py).
 - **Fixed, can affect results:** on FAT a long name whose 8.3 entry was lost is no empty file of 1980. On FAT and exFAT the index says where the end of a
-  folder can be lost (tests/test_fat_damage.py, tests/test_lost_beside_whole.py).
+  folder can be lost (tests/test_fat_damage.py).
 - **Fixed, can affect results:** on XFS one lost sector at the start of an allocation group no longer keeps that group's files from being read. An XFS, ext2,
   ext3 or ext4 volume whose superblock is lost opens by a copy, and lost ext group descriptors are read from theirs, all with a note.
 - **Fixed, can affect results:** `diff` gives no file as `modified` for its place in the list alone, on Btrfs, UDF, ISO 9660, SquashFS, cramfs, EROFS and in
