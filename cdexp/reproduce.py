@@ -91,7 +91,7 @@ EXPECTED: dict[tuple[str, str], str] = {}
 # Fields that record the run, not the evidence: masked before two files of these kinds are compared, so a
 # difference only there is expected, and any other difference in the same file still shows.
 MASKS = {
-    ".provenance.json": "its written_at (when the file was written) and build.libraries (the libraries installed, "
+    ".provenance.json": "its written_at (when the file was written), source_reads (how the run's reads went) and build.libraries (the libraries installed, "
                         "compared run against run)",
     "cdexp-manifest.csv": "its extracted_at (when each file was copied) and the separators of its output column "
                           "(the local path, in the examining machine's form)",
@@ -107,6 +107,7 @@ def _masked(path: str, text: str) -> str | None:
         if path.endswith(".provenance.json"):
             data = json.loads(text)
             data["written_at"] = "TIME"
+            data.pop("source_reads", None)
             if isinstance(data.get("build"), dict):
                 data["build"]["libraries"] = "LIBRARIES"
             return json.dumps(data, sort_keys=True, indent=1)

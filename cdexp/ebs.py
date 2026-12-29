@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import bulkhash, fetchlimit
+from . import bulkhash, fetchlimit, sourcereads
 from .blob import DEFAULT_WORKERS, MEMORY, Pages, PageStore, RemoteDisk, RemoteError, Stats, _Own, note_source
 
 SCHEME = "ebs://"
@@ -148,6 +148,7 @@ class EbsSnapshotDisk(RemoteDisk):
             self.audit.writelines(self._pending_log)
             self._pending_log.clear()
             self.cache_path = directory
+        self._tags = sourcereads.tags_of(self.cache_path)
 
     # -- the EBS direct APIs --------------------------------------------------------------------
 
@@ -181,10 +182,12 @@ class EbsSnapshotDisk(RemoteDisk):
             fetchlimit.cannot_count(_UNCOUNTED)
         fetchlimit.take(self.page)
         mark = _sends.set(sends := [0, self.page])
+        reply = None
         try:
             reply = self._call("get_snapshot_block", BlockIndex=index, BlockToken=token)
         finally:
             _sends.reset(mark)
+            sourcereads.failed_try(max(0, sends[0] - (reply is not None)))      # botocore tries again by itself
         if not sends[0]:            # answered, and no send was told of: a botocore that has no such event any more
             fetchlimit.cannot_count(_UNCOUNTED)
         return reply
@@ -198,6 +201,7 @@ class EbsSnapshotDisk(RemoteDisk):
         kwargs: dict = {"MaxResults": 10000}
         while True:
             reply = self._call("list_snapshot_blocks", **kwargs)
+            sourcereads.answered(0, self.version, time.time())
             block_size = reply.get("BlockSize", block_size)
             volume_gib = reply.get("VolumeSize", volume_gib)
             if reply.get("ExpiryTime"):
@@ -255,10 +259,16 @@ class EbsSnapshotDisk(RemoteDisk):
 
     def _fetch_run(self, first: int, count: int) -> None:
         for index in range(first, first + count):
-            token = self._token(index)
+            token, latest = self._token(index), sourcereads.latest()
             reply = self._ask_block(index, token)
-            data = reply["BlockData"].read()
-            self._check_block(index, reply, data)
+            try:
+                data = reply["BlockData"].read()
+                self._check_block(index, reply, data)
+            except Exception:
+                sourcereads.failed_try()
+                raise
+            sourcereads.answered(len(data), self.version, time.time())
+            self._tags.fetched(index, 1, latest)
             data = data[:self._page_length(index)]       # a last block past the disk's end (EBS sizes are whole GiB)
             with self.stats.lock:
                 self.stats.requests += 1

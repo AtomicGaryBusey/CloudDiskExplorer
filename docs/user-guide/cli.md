@@ -9318,6 +9318,21 @@ parser is part of the method: a laboratory that validated one build validated th
 again with the output on each run; for a pipe or device given as `--output`, none is written. Output to stdout
 has none: use `--output` for a file you will cite.
 
+It also has `source_reads`: how the reads of this command went, also when nothing is missing. An open case's record has the
+same for each command, exports included, and the GUI's for each job.
+
+| Field | Meaning |
+|---|---|
+| `all_answered` | `true` when the disk's source answered every read, at the first try or a later one, and the volume's index lacked no folder for want of an answer. When `false`, `source_failures` says what is missing. It says nothing of damage on the disk itself |
+| `requests`, `bytes` | The requests that were answered, and the bytes of the disk they brought. 0 for a local image: its reads are not counted |
+| `first`, `last` | When the first and the last of them were answered (UTC) |
+| `failed_tries` | Tries of a request that failed, whether or not a later try was answered |
+| `pages_read_before` | How often a page was given again that this run of cdexp had read before (for a command, normally 0; for a job of the GUI, by an earlier job) |
+| `pages_from_cache` | How often a page came from the cache folder, where another run of cdexp had put it. `audit.jsonl` there has the time of each request |
+| `version` | For a remote source: `strong` (every read is tied to one version by a strong ETag, or it is a snapshot), `weak` or `unversioned` (see `sources_not_strongly_versioned`). With several files, the weakest |
+| `local_files` | How many local image files were compared, by size and time, with what they were when they were opened. 0: none was (a device, or a disk image inside another image) |
+| `changed` | `true` when the source was seen to change after it was opened: a remote file has another version, or a local one another size or time. A warning says so too: what was read can be of two versions. `null` when a local file could not be looked at again. With `weak` or `unversioned`, or `local_files` 0, `false` only means that no change was seen |
+
 ## Exit status
 
 | Status | When |

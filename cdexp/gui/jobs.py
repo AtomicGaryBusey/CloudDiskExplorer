@@ -9,7 +9,7 @@ import time
 import traceback
 from typing import Callable
 
-from .. import account
+from .. import account, sourcereads
 from ..account import Cancelled      # raised by Job.check_cancelled, and by a read the cancel ended
 from .state import ApiError, scrub
 
@@ -104,8 +104,13 @@ class JobManager:
                 finally:                    # before the status says it has ended, and however it ends
                     if job.account.short:
                         job.meta["source_failures"] = job.account.summary()
+                    asked = job.account.asked.summary(job.account)
+                    if asked is not None:
+                        job.meta["source_reads"] = asked
                     if job.account.reads:   # a read that failed with no request of its own (a network share's, or of
                         job.meta.setdefault("read_failures", job.account.reads)    # a place known not to be given)
+                if (job.meta.get("source_reads") or {}).get("changed"):
+                    message = ". ".join(filter(None, (message, sourcereads.CHANGED[:1].upper() + sourcereads.CHANGED[1:])))
                 job.status, job.progress = "done", 1.0
                 if message:
                     job.message = scrub(message)

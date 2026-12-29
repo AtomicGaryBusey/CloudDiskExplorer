@@ -38,7 +38,7 @@ import threading
 import time
 import weakref
 
-from . import bounded, fetchlimit
+from . import bounded, fetchlimit, sourcereads
 
 MAX_PATHS = 100             # files named in source_failures; the count goes on
 MAX_COUNTED = 1_000_000     # files not read that are told apart, so that each is counted once; "at least" past them
@@ -255,6 +255,7 @@ class Account:
 
     def __init__(self, stops: bool = False, outer: Account | None = None, build: bool = False):
         self.stops, self.outer, self.build = stops or build, outer, build
+        self.asked = sourcereads.Record()   # what it asked of the source, also where nothing is missing
         self.part = None                    # a build: the folder, or the entry, that is being listed now
         self.reads = 0                      # failed reads
         self.first: OSError | None = None   # the first one's error

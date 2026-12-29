@@ -1557,7 +1557,7 @@ class Analyses:
                 "read_from": read_from, "job": {"id": job.id, "started": utc(job.started), "finished": utc(job.finished),
                                                 "status": job.status, "rows": len(stored.offsets),
                                                 "partial": stored.partial},
-                **({"source_failures": job.meta["source_failures"]} if "source_failures" in job.meta else {}),
+                **{key: job.meta[key] for key in ("source_failures", "source_reads") if key in job.meta},
                 "written_at": utc(time.time()), "size": size, "sha256": digest.hexdigest(), "build": build.stamp()}
 
     def forget(self, job_ids) -> None:

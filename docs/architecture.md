@@ -295,6 +295,8 @@ the usable size is the footer's current size; otherwise the whole file.
   disk itself, where such a read is an error. A source that does not answer (`blob.RemoteError`) is raised by both, and
   `unread.answered` raises it at the end of the listing, or of one volume's detection, where a parser on the way took it
   for "not a file system of mine": no volume is called unreadable, or left out, because of the network.
+- How a run's reads of the source went, also where nothing is missing (requests, tries that failed, pages from the cache, a source
+  that changed), is counted in `sourcereads.py`, one `Record` per account. A reader that makes requests of its own tells it of each.
 - What the source did not give is kept per run in `account.py`: `cli.main` opens one for the command, `account.analysis`
   one for each analysis within it, and a GUI job has its own. The readers of a source tell it of each read that got no
   answer, whoever catches the error after that. It says what is missing (the note, `source_failures`, status 3) and

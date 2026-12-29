@@ -31,7 +31,7 @@ from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, dete
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
 from ..index import SCHEMA, Index, build_of, meta_problems, never_read_said, other_kind, other_source, row_factory
-from .. import seeking
+from .. import seeking, sourcereads
 from ..unread import met
 from ..winpath import sqlite_path, sqlite_uri
 
@@ -485,6 +485,7 @@ class DiskView(io.RawIOBase):
         self.disk = disk
         self.size = disk.size
         self._pos = 0
+        sourcereads.using(disk)
 
     def __getattr__(self, name):
         # cache_path, allocated, stats, prefetch_ranges, ... come from the shared disk.
@@ -674,6 +675,7 @@ class VolumeState:
 
     def open_volume(self):
         """The parsed volume (call with fs_lock held)."""
+        sourcereads.using(self.disk_state.disk)
         if self.volume is None and ("@vss" in self.label or "@snap" in self.label or "@txg" in self.label
                                     or self.label.endswith("@replayed") or self.label.startswith("at:")):
             from .. import cli

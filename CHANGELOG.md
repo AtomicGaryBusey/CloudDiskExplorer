@@ -7,6 +7,10 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **New:** each output's `OUTPUT.provenance.json`, each job of the GUI and an open case's record say how the reads of the disk's source went
+  (`source_reads`): the requests answered and when, the tries that failed, what came from the cache, and how far the source is tied to one version.
+- **New:** a warning when a local image file has another size or time after a command or a job than when it was opened (the disk of a running
+  virtual machine, for example): what was read can then be of two versions of it. Nothing said so before.
 - **Fixed, can affect results:** on ext2, ext3 and ext4, what an entry is came from the folder that names it, not from its inode. The two
   can differ on a volume that was not unmounted, or where an inode was used again: a symbolic link was then listed without its target, and
   a folder without its files. The inode decides now, as in Linux, and `stat` says where the two differ. Indexes are built again.

@@ -378,7 +378,7 @@ def record_start(config: Path, args, log) -> tuple[str, int | None]:
 
 
 def record_command(config: Path, args, started: str, status: int | str, exports: list[dict], log,
-                   start_seq: int | None = None, output_cut: bool = False) -> None:
+                   start_seq: int | None = None, output_cut: bool = False, source_reads: dict | None = None) -> None:
     """After a command: its line in the open case's record, if a case is open, naming its "command started" line
     (start_seq). A record that cannot be written is said on stderr; the command's own result stands."""
     state = current(config)
@@ -392,6 +392,8 @@ def record_command(config: Path, args, started: str, status: int | str, exports:
         entry["output_cut"] = True
     if exports:
         entry["exports"] = exports
+    if source_reads:            # what it asked of the disk's source (sourcereads.py)
+        entry["source_reads"] = source_reads
     try:
         append(Path(state["dir"]), entry)
     except (OSError, ValueError) as exc:
@@ -456,7 +458,8 @@ def _closed_case(directory: Path) -> dict:
 
 
 def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: str, status: str, message: str,
-                       started: float, finished: float, log, exports: list[dict] | None = None) -> None:
+                       started: float, finished: float, log, exports: list[dict] | None = None,
+                       source_reads: dict | None = None) -> None:
     """A GUI job's end (done, error or cancelled), naming the "gui started" line of the request that started it, in
     the record of the case that was open when it started. A job still running when that case was closed (from a
     terminal) ends there all the same, its line marked `after_case_closed`: it did end, and the record says when.
@@ -472,7 +475,8 @@ def record_gui_job_end(config: Path, start: tuple[str, int], job_id: str, kind: 
              **({"after_case_closed": True} if late else {}),
              "status": status, "message": scrub(message)[:500],
              "started": datetime.fromtimestamp(started, timezone.utc).isoformat(timespec="milliseconds")
-             .replace("+00:00", "Z"), "ended": None, **({"exports": exports} if exports is not None else {})}
+             .replace("+00:00", "Z"), "ended": None, **({"exports": exports} if exports is not None else {}),
+             **({"source_reads": source_reads} if source_reads else {})}
     try:
         append(Path(state["dir"]), entry, stamp="ended")
     except (OSError, ValueError) as exc:

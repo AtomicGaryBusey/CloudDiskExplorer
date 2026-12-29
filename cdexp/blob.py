@@ -43,7 +43,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import account, crterror, fetchlimit, paced, proclock, seeking, sparse, unread, winpath
+from . import account, crterror, fetchlimit, paced, proclock, seeking, sourcereads, sparse, unread, winpath
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -140,7 +140,7 @@ class _Failures:
         token = _JOB_FAILURES.set({"apart": True, "recovered": 0, "once": once, "question": question,
                                    "for_patient": around is not None and around.get("patient", around.get("for_patient"))})
         try:
-            with account.use(None):
+            with sourcereads.still_counted(), account.use(None):
                 yield
         finally:
             _JOB_FAILURES.reset(token)
@@ -1188,6 +1188,7 @@ class RemoteDisk(io.RawIOBase):
     reuse = True
     _memory = None
     _answered = (0, 511)        # the last range the source gave; before any, its first bytes
+    _tags = None                # when each page was asked for (sourcereads.Tags); None: not told
     _ahead_failed = False       # the last request was one made ahead, and failed: the next read asks for its own page only
 
     def __init__(
@@ -1324,6 +1325,7 @@ class RemoteDisk(io.RawIOBase):
                 _forget_at_exit(directory)
                 _SESSION_DISKS.add(self)
 
+        self._tags = sourcereads.tags_of(self.cache_path)
         self.allocated: list[tuple[int, int]] | None = None
         if use_page_ranges and self.blob_type == "PageBlob":
             self.allocated = _disjoint(self._load_page_ranges())
@@ -1490,6 +1492,7 @@ class RemoteDisk(io.RawIOBase):
                 until = time.monotonic() + max(1, left)     # the first try has a second, however late it is
             tried = attempt + 1
             hops: list[str] = []
+            good = False                # whether this try was answered, or was none (ended by a cancel)
             if method == "GET" and byte_range is not None:
                 fetchlimit.take(byte_range[1] - byte_range[0] + 1)      # each try can bring them all
             try:
@@ -1511,6 +1514,10 @@ class RemoteDisk(io.RawIOBase):
                             412: " (the blob changed since it was opened: its ETag or its modified time is no longer the "
                                  "one read first)",
                             }.get(status, "")
+                    if status == 412:
+                        sourcereads.seen_changed()
+                    # a HEAD that is not allowed, or a part of a set that is not there, is an answer
+                    good = status not in RETRY_STATUS and (method == "HEAD" or getattr(_probing, "on", False))
                     if not (status in ABSENT and getattr(_probing, "on", False)) and (
                             final or status not in RETRY_STATUS):
                         FAILED_REQUESTS.add(target, byte_range)
@@ -1530,6 +1537,7 @@ class RemoteDisk(io.RawIOBase):
                         raise _remote_error(f"{SOURCE} {why}", target, status)
                     answered = response.headers.get("ETag")
                     if self.etag_header and method == "GET" and answered and answered != self.etag_header:
+                        sourcereads.seen_changed()
                         FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} changed since it was opened (ETag {answered}, not "
                                             f"{self.etag_header}); open it again to read the new version", target)
@@ -1540,13 +1548,19 @@ class RemoteDisk(io.RawIOBase):
                     if method == "GET" and self.unmodified_since and modified and modified != self.unmodified_since:
                         changed = f"modified {modified}, not {self.unmodified_since}"
                     if changed:
+                        sourcereads.seen_changed()
                         FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} changed since it was opened ({changed}); open it again to "
                                             f"read the new version", target)
                     with self.stats.lock:
                         self.stats.requests += 1
                         self.stats.bytes += len(response.content) if method == "GET" else 0
+                    sourcereads.answered(len(response.content), self.version, time.time())
+                    good = True
                     return response
+            except account.Cancelled:
+                good = True
+                raise
             except Oversized as exc:
                 FAILED_REQUESTS.add(target, byte_range)
                 place = getattr(exc, "place", None)
@@ -1575,6 +1589,8 @@ class RemoteDisk(io.RawIOBase):
                     # no answer (a timeout, the connection lost): trying again can clear it
                     raise _remote_error(f"request to {SOURCE} failed: {last_error}", target, retry=True) from None
             finally:
+                if not good:
+                    sourcereads.failed_try()
                 self._log(method, byte_range, status, time.perf_counter() - start, headers, hops)
             if deadline is not None:
                 wait = min(wait, max(0, deadline - time.monotonic()))
@@ -1733,9 +1749,12 @@ class RemoteDisk(io.RawIOBase):
     def _fetch_run(self, first: int, count: int) -> None:
         start = first * self.page
         end = min((first + count) * self.page, self.size)
+        latest = sourcereads.latest()
         data = self._request("GET", (start, end - 1)).content
         if len(data) != end - start:
             raise RemoteError(f"short read at {start}: {len(data)} of {end - start} bytes")
+        if self._tags is not None:
+            self._tags.fetched(first, count, latest)
         self._keep(first, data)
         for i in range(count):
             self._remember(first + i, data[i * self.page : (i + 1) * self.page])
@@ -1873,6 +1892,8 @@ class RemoteDisk(io.RawIOBase):
             if data is not None:
                 with self.stats.lock:
                     self.stats.cache_hits += 1
+                if self._tags is not None:
+                    self._tags.given(page, self.version)
                 return data
             length = self._page_length(page)
             if self.store is not None and self.store.has(page):
@@ -1881,6 +1902,8 @@ class RemoteDisk(io.RawIOBase):
                     self._remember(page, data)
                     with self.stats.lock:
                         self.stats.cache_hits += 1
+                    if self._tags is not None:
+                        self._tags.given(page, self.version)
                     return data
                 self.store.forget(page)         # not to be believed: read again below
             if self._is_unwritten(page):

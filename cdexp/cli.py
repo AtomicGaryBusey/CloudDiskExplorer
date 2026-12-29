@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import account, bounded, bulkhash
-from . import desktopini, fatdeleted, files, private, winpath
+from . import desktopini, fatdeleted, files, private, sourcereads, winpath
 from .blob import RemoteError, kept_by_all_sources, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
@@ -302,6 +302,7 @@ def open_any(source: str, keys: dict | None = None):
     with contextlib.suppress(AttributeError):       # (a disk class with no room for it: its version is not known)
         disk.cdexp_sources = noted      # what an index records of its source (blob.source_version)
         kept_by_all_sources(disk, source, CACHE)
+    sourcereads.using(disk)
     try:
         LEFT_OPEN.add(disk)
     except TypeError:                       # a disk class that takes no weak reference: left to the caller
@@ -6737,6 +6738,7 @@ def provenance_of(path: Path, analysis: str, fmt: str, failures: dict | None = N
             digest.update(block)
     return {"output": path.name, "analysis": analysis, "format": fmt,
             **({"source_failures": failures} if failures else {}),
+            **({"source_reads": asked} if (asked := sourcereads.of_command()) else {}),
             "read_from": [dict(s) for s in {json.dumps(o, sort_keys=True): o for o in OPENED}.values()],
             # sources with no strong version marker, as opened: the output cannot be tied to one version of them
             "sources_not_strongly_versioned": __import__("cdexp.blob", fromlist=["x"]).not_pinned_lines(),
@@ -10018,10 +10020,14 @@ def main(argv=None, prog: str = "cdexp"):
                 log(f"warning: closing a {type(thing).__name__} the command opened: {type(exc).__name__}: {exc}")
         _warn_not_pinned(prog)
         _warn_second_tables(prog, second_before)
+        asked = run.asked.summary(run)
+        if asked and asked["changed"]:
+            print(f"{prog}: warning: {sourcereads.CHANGED}", file=sys.stderr)
         _warn_failed_reads(prog, failed_before, run, no_output)     # last: what is missing from this output is said last of all
         if args.command != "case":            # `case` commands write their own lines
             exports = [case.manifest_summary(Path(p), n, files.NOT_WHOLE.get(p, 0)) for p, n in files.EXPORTED.items()]
-            case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq, output_cut=cut)
+            case.record_command(CONFIG, args, started, status, exports, log, start_seq=start_seq, output_cut=cut,
+                                source_reads=asked)
     if status:
         sys.exit(status)
 
