@@ -206,6 +206,9 @@ Not verified: no command was run against a live AWS, Azure or Google Cloud accou
 The MCP server's build for it is `7735bcac` (`mcp-stable-20261228c`, tag object `8609b761`), whose suite passed against it on macOS (12,260 passed, 88 skipped, 0 failed) and
 Windows x64 (12,223 passed, 125 skipped, 0 failed).
 
+Deployed on Windows ARM64 (2026-12-28): the MCP suite there passed (12,252 passed, 96 skipped, 0 failed), `cdexp doctor` 21 ok, 2 missing,
+0 warnings, 3 not on this platform. The server reports a60e0f94, an index was rebuilt, and an export's SHA-256 was as expected.
+
 ### stable-20261228b: ec4fbf1e (named 2026-12-28, tag object `5df16e0b`)
 
 The fortieth named build, named on my own judgment under the owner's standing word of 2026-12-19. 21 commits after `stable-20261228`, records of builds
