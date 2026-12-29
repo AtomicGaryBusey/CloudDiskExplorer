@@ -921,6 +921,9 @@ class HfsFS:
                 continue
             if entry.ref not in self._forks:
                 continue
+            listed = next((s for s in entry.streams if s.name == RESOURCE_FORK), None)
+            if listed is not None:      # never read through libfshfs, which reads some wrongly: from here on, or not at all
+                self._resource_forks[entry.ref] = None
             both = forks.get(entry.ref)
             if both is None:
                 _note(self.problems, f"{entry.path}: no data fork in the catalog; its data is not read")
@@ -928,9 +931,11 @@ class HfsFS:
             data_fork, resource = both
             if resource is None:
                 _note(self.problems, f"{entry.path}: resource fork extents not all found; not read")
-            elif resource[0] and all(s.name != RESOURCE_FORK for s in entry.streams):
-                # libfshfs refuses the resource fork too; listed as on any file
-                entry.streams.append(XattrStream(RESOURCE_FORK, resource[0]))
+            elif resource[0]:   # libfshfs refuses the resource fork too; listed as on any file
+                if listed is None:
+                    entry.streams.append(XattrStream(RESOURCE_FORK, resource[0]))
+                else:
+                    listed.size = resource[0]
                 self._resource_forks[entry.ref] = resource
             if data_fork is None:
                 _note(self.problems, f"{entry.path}: data fork extents not all found; its data is not read")

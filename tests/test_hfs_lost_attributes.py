@@ -28,10 +28,13 @@ def _attributes(raw) -> tuple[int, int, int]:
 @pytest.fixture(scope="module")
 def mac(tmp_path_factory):
     """The HFS+ volume macOS wrote, as bytes."""
-    out = tmp_path_factory.mktemp("mac")
+    return _volume(tmp_path_factory.mktemp("mac"), "hfs.dmg")
+
+
+def _volume(out, name: str) -> bytes:
     with lzma.open(FIXTURES / "mac-xattrs.tar.xz") as src, tarfile.open(fileobj=src) as tar:
         tar.extractall(out, filter="data")
-    disk = cli.open_any(str(out / "hfs.dmg"))
+    disk = cli.open_any(str(out / name))
     try:
         fh = next(v for v in volumes(disk) if v.fs_type == "hfs").fs.fh
         fh.seek(0)
@@ -180,6 +183,33 @@ def test_each_name_of_a_file_says_the_same_of_it(mac):
     fs._no_attributes[entry.ref], fs._forks[entry.ref] = apple.NO_DECMPFS, None
     fs._read_forks([entry, entry])
     assert fs._lost_said(entry.ref) == apple.FORK_READ
+
+
+@pytest.mark.parametrize("found", ["all", "no fork", "no record", "no catalog"])
+def test_a_resource_fork_listed_already_is_still_read_from_the_catalog(tmp_path, monkeypatch, found):
+    """libfshfs reads one of more than eight extents wrongly: that it is listed does not choose who reads it (the commit security
+    review of cca2cf64)."""
+    fs, entries = _entries(_volume(tmp_path, "hfs-fragmented.dmg"))
+    entry = entries["/plain.bin"]
+    want = fs.open_stream(entry, apple.RESOURCE_FORK).read()
+    assert len(want) == 204809 and entry.ref in fs._overflowing
+    fs._forks[entry.ref] = None                 # as of a file whose attributes are lost
+    del fs._resource_forks[entry.ref]
+    real = apple.hfs_data_forks
+
+    def forks(fh, ids):
+        if found == "no catalog":
+            raise apple.AppleError("damaged")
+        return {} if found == "no record" else {i: (f[0], f[1] if found == "all" else None) for i, f in real(fh, ids).items()}
+
+    monkeypatch.setattr(apple, "hfs_data_forks", forks)
+    fs._read_forks([entry])
+    assert [s.name for s in entry.streams].count(apple.RESOURCE_FORK) == 1
+    if found == "all":
+        assert fs._resource_forks[entry.ref][0] == 204809 and fs.open_stream(entry, apple.RESOURCE_FORK).read() == want
+    else:
+        with pytest.raises(apple.AppleError, match="resource fork not readable"):
+            fs.open_stream(entry, apple.RESOURCE_FORK)
 
 
 def test_with_nothing_lost_nothing_is_said(mac):
