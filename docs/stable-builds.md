@@ -201,13 +201,15 @@ Commit `adaf8bb3bfc30c6486d3a86ea3ab5c5762bd4199`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,806 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 65 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,842 passed, 0 failed, 0 errors, 0 ResourceWarnings, 149 skipped, the same as at `a60e0f94` | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed, 2 skipped each; locked and unpinned installs passed | 146 min |
 | Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
-| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,846 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11, 3.12, 3.13, 3.14: 191 passed each; both installs passed | 139 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
 The MCP server's build for it is `2ece25fa` (`mcp-stable-20261228d`), whose suite passed against it on macOS (12,405 passed, 88 skipped, 0 failed) and
 Windows x64 (12,368 passed, 125 skipped, 0 failed; on Windows ARM64, 12,397 passed, 96 skipped, 0 failed).
+
+Deployed on Windows ARM64 (2026-12-29): `cdexp doctor` 21 ok, 2 missing, 0 warnings.
 
 ### stable-20261228c: a60e0f94 (named 2026-12-28, tag object `e1661737`)
 
