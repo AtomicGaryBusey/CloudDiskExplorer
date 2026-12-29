@@ -434,8 +434,18 @@ def test_the_nodes_of_a_list_of_blocks_count(monkeypatch):
 
 def test_blocks_named_twice_give_no_view(monkeypatch):
     data = _write(_raw("folder-x"), [[_add(A, 0, 9000, 1)]])
-    monkeypatch.setattr(F, "extents", lambda inode, read, notes: [(0, 100, 5, False), (4, 200, 2, False)])
-    assert f"the list of blocks of inode {A}, which a fast commit changes, names a block of it twice" in _refused(data)
+    for runs in ([(0, 100, 5, False), (4, 200, 2, False)], [(0, 100, 0, False), (4, 200, 2, False)]):
+        monkeypatch.setattr(F, "extents", lambda inode, read, notes, runs=runs: list(runs))
+        assert f"the list of blocks of inode {A}, which a fast commit changes, names a block of it twice, or" in _refused(data)
+
+
+def test_the_ranges_that_an_edit_goes_through_count():
+    view = _view(_raw("folder-x"))
+    fast = F.Fast(view.fs, view.fh, [])
+    fast.runs[A] = [(2 * i, 5000 + 2 * i, 1, False) for i in range(100)]
+    fast.many, before = 100, fast.budget
+    fast._replace(A, b"", 10, 100, None)
+    assert before - fast.budget == F.EACH * 51 and fast.many == len(fast.runs[A]) == 50
 
 
 def test_the_first_free_block_is_found_past_a_full_part():

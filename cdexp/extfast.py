@@ -497,15 +497,16 @@ class Fast:
         runs = self.runs.get(number)
         if runs is None:
             runs = self._extents(number, raw)
-            if any(a[0] + a[2] > b[0] for a, b in zip(runs, runs[1:])):
-                raise NoReplay(f"the list of blocks of inode {number}, which a fast commit changes, names a block of it twice")
+            if any(a[0] + a[2] > b[0] for a, b in zip(runs, runs[1:])) or not all(run[2] for run in runs):
+                raise NoReplay(f"the list of blocks of inode {number}, which a fast commit changes, names a block of it twice, "
+                               f"or has a range of none")
             self.runs[number] = runs
             self.many += len(runs)
-        self._spend(EACH)
         first = bisect_left(runs, (logical,))
         if first and runs[first - 1][0] + runs[first - 1][2] > logical:
             first -= 1
         last = bisect_left(runs, (logical + count,), first)
+        self._spend(EACH * (1 + last - first))
         piece = cut(runs[first:last], logical, count)
         if new:
             piece = sorted(piece + [new])
