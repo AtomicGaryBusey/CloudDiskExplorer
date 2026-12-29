@@ -219,7 +219,7 @@ def _lost_inode(volume: Volume, entry) -> str:
     """Why an entry's inode says nothing of it, or "". Never told by the entry's note, which can quote names from the evidence:
     one that holds these words would have its file refused; nor by the mode alone, as an inode with a size has contents to read."""
     keys = entry.keys()
-    if volume.fs_type == "ext":
+    if volume.fs_type in ("ext", "fat"):
         said = entry["ntfs"] if "ntfs" in keys else None
         return (json.loads(said).get("inode_lost") or "") if said else ""
     lost = volume.fs_type in MODE_OF_NOTHING and "attributes" in keys and entry["attributes"] == 0 and \

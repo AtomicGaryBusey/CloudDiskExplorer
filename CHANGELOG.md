@@ -15,6 +15,9 @@
   stored, and nothing said so. The second superblock is read then, where the two are the same in all else. The volume says so of any two that are not the same.
 - **Fixed, can affect results:** on F2FS, a file or folder whose inode was overwritten with zeros was listed as an entry of 0 bytes, of an unknown type,
   and nothing said so. It has a note now, and its contents are refused, as on ext, UFS, QNX and EROFS. F2FS volumes are indexed again.
+- **Fixed, can affect results:** on FAT, a long name whose 8.3 entry was lost with the next sector (zeros in its place) was listed as a file of 0 bytes, changed on
+  1980-01-01, and nothing said so. It has no times and a note now, its contents are refused, and the folder says that names are missing. FAT volumes are
+  indexed again.
 - **Fixed, can affect results:** on F2FS, names lost with a sector of their folder were missing from it, and nothing said so. The folder now says that it was read in
   part, and why. A name overwritten with zeros has a note, with the name that its inode has.
 - **Fixed:** `cp` and the GUI's export said "0 of 0 files" and no more where a path given is a symlink, a device or another entry with no contents to

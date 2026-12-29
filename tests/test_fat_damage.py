@@ -16,6 +16,7 @@ from cdexp import cli, damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix,
 from cdexp.blob import RemoteError
 from cdexp.disk import SubFile, volumes
 from cdexp.index import build_index
+from cdexp.unread import NO_SHORT_ENTRY
 from test_gui import env, server, vol_url  # noqa: F401
 from test_ntfs_damage import FIXTURES, OPEN, BadDisk, closed  # noqa: F401
 
@@ -259,6 +260,34 @@ def test_a_folder_that_ends_is_not_called_damaged(tmp_path):
     data[_cluster(BIG[1]) + 64:_cluster(BIG[1]) + 512] = bytes(448)     # ends there; what follows is from before
     _, rows, _, idx = _built(BadDisk(bytes(data)), tmp_path)
     assert "/BIG/F15" in rows and "/BIG/F16" not in rows and not idx.unreadable()
+
+
+@pytest.mark.parametrize("followed", [False, True])
+def test_a_long_name_whose_other_entry_was_overwritten_is_not_an_empty_file_of_1980(tmp_path, monkeypatch, capsys, followed):
+    """The sector after the one with the long name, as zeros: the file was one of 0 bytes, changed on 1980-01-01, and
+    nothing was said of it (2026-12-29). `followed`: more entries come after that sector."""
+    data = _image("floppy-1440")
+    row = _built(BadDisk(bytes(data)), tmp_path)[1]["/A long file name.txt"]
+    at = row["ref"]
+    assert at % 512 == 0 and data[at - 32 + 11] == 0x0F
+    data[at:at + 512] = bytes(512)
+    if followed:
+        data[at + 512:at + 544] = _entry(b"LATER   TXT", 0x20, 0)
+    volume, rows, said, index = _built(BadDisk(bytes(data)), tmp_path)
+    row = rows["/A long file name.txt"]
+    assert (row["kind"], row["size"], row["mtime"], row["btime"], row["atime"]) == ("other", 0, None, None, None)
+    assert json.loads(row["ntfs"])["recovery_note"] == NO_SHORT_ENTRY
+    assert index.unreadable()["/"].startswith("in part: ") and ("/LATER.TXT" in rows) is followed
+    assert ("it ends inside a long name" in index.unreadable()["/"]) is not followed
+    assert "(e.g. /A long file name.txt: the 8.3 entry" in said
+    with pytest.raises(files.ContentsUnavailable, match="its size, times and contents are not known"):
+        files.open_entry(volume, row)
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    (tmp_path / "v.img").write_bytes(data)
+    cli.main(["stat", str(tmp_path / "v.img"), "/A long file name.txt"])
+    out = capsys.readouterr().out
+    assert NO_SHORT_ENTRY in out and "1980" not in out
 
 
 def test_a_fat_root_that_holds_nothing_is_said(tmp_path):

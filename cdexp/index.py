@@ -27,7 +27,7 @@ from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .unread import IN_PART, NoAnswer, answered, unanswered, unexpected
+from .unread import IN_PART, NO_SHORT_ENTRY, NoAnswer, answered, unanswered, unexpected
 from .winpath import io_path, sqlite_path, sqlite_uri
 
 SCHEMA = """
@@ -85,8 +85,8 @@ EXFAT_READER = "5"
 # is free and not blank (fatdeleted.narrowed); 5: a live directory listed where a deleted entry met before it names
 # the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted
 # entry claims too (`shared_with`); 7: a folder with a damaged part is listed but for that part, and said, and the second
-# FAT is read where the first is damaged.
-FAT_READER = "7"
+# FAT is read where the first is damaged; 8: a long name whose 8.3 entry is lost has no made-up size or time, and says so.
+FAT_READER = "8"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 # 2: such a name's note (`recovery_note`), pointing to udf-history; 3: names after a damaged identifier, live names whose
@@ -2650,7 +2650,7 @@ def _children(node):
         return
     for child, ref in entries:
         volume_id = getattr(child, "is_volume_id", None)  # dissect.fat: a method
-        if callable(volume_id) and volume_id():
+        if callable(volume_id) and not hasattr(child, "cdexp_lost") and volume_id():
             continue  # FAT: the volume label is a directory entry, not a file
         name = getattr(child, "filename", None) or getattr(child, "name", None)
         if name in (None, ".", ".."):
@@ -2702,6 +2702,11 @@ def _fat_entries(directory):
             break
         position = fh.tell() - 32
         empty = False
+        if child.ldirents and child.dirent.DIR_Name[0] in (0, fatdeleted.DELETED):
+            # its zeros would be a file of 0 bytes of 1980 (a lost sector; folder_bytes puts deleted slots in such gaps)
+            child.cdexp_lost = lambda: NO_SHORT_ENTRY
+            if not child.dirent.DIR_Name[0]:
+                directory.cdexp_damage.append("it ends inside a long name, as where the rest was overwritten: names are missing")
         yield child, offset_of(position)
     if is_root and empty and not directory.cdexp_damage and (used := fatdeleted.clusters_in_use(fs, directory.cluster)):
         directory.cdexp_damage.append(
@@ -2777,7 +2782,7 @@ class _Facts:
         self.link_error = self.unix_error = self.extra = None
         self.empty = asked(child.cdexp_lost, lambda exc: "") if hasattr(child, "cdexp_lost") else ""
         if self.empty:                  # ext: nothing but its name, and the type that the name gives, is known
-            self.kind = _kind_of_mode(child._filetype or 0)
+            self.kind = _kind_of_mode(getattr(child, "_filetype", None) or 0)      # (FAT: its type is lost too)
             self.link = self.unix = None
             self.size, self.times, self.lost = 0, (None,) * 4, asked.lost
             return
@@ -2956,8 +2961,8 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
     info = {"names": count, **again, "unreadable_inodes": inodes_unread}
     problems = []
     if len(inodes_empty):
-        log(f"warning: {len(inodes_empty) + inodes_empty.dropped} entries are listed by name only, as their inodes are lost (e.g. {inodes_empty.items[0]})")
-        problems = inodes_empty.items + ([f"and {inodes_empty.dropped} more entries whose inodes are lost"] if inodes_empty.dropped else [])
+        log(f"warning: {len(inodes_empty) + inodes_empty.dropped} entries are listed by name only, as the rest of what describes them is lost (e.g. {inodes_empty.items[0]})")
+        problems = inodes_empty.items + ([f"and {inodes_empty.dropped} more entries of which only the name is left"] if inodes_empty.dropped else [])
     if len(links_unread):
         log(f"warning: the targets of {len(links_unread) + links_unread.dropped} symbolic links could not be read; "
             f"each is listed, with a note (e.g. {links_unread.items[0]})")
