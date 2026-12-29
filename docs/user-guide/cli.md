@@ -6103,6 +6103,9 @@ Behavior:
   are one path), the directory is written as `user (dir)`; the manifest keeps each file's real path.
 - **Prefetch.** When copying more than one file, Cloud Disk Explorer first fetches the contents of all files up
   to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
+- **What has no contents.** A symlink, junction, device, pipe or socket is not copied. One that you name is reported as
+  `  ! PATH: no contents to copy: it is a symlink`, has a manifest row that begins `NOT EXPORTED:`, and makes the status 1. Those below
+  a folder copied with `-r` are counted in a last line: `note: not copied, as they have no contents of their own: 5 symlinks`.
 - **Errors.** A path given that is not in the volume stops the command before anything is copied: `not found:
   PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
@@ -6157,7 +6160,7 @@ edited row), while a manifest without the column is checked by SHA-256 as before
 there but cannot be read (another program holds it, or it is a link) is counted apart from one that is not found.
 
 Every file asked for has a row, so the manifest alone shows whether an export is complete: one that could not be
-copied (a read error, a destination that refused it) has a row whose `notes` begin `NOT EXPORTED:` with the reason,
+copied (a read error, a destination that refused it, a symlink or device, which has no contents) has a row whose `notes` begin `NOT EXPORTED:` with the reason,
 and empty `size`, hashes and `output`. `cdexp case report` counts them apart from copies it could check.
 
 A copy that is not the whole file still matches its hashes, so check `not_whole` before you say what a copy is.

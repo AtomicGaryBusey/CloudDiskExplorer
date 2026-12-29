@@ -26,11 +26,12 @@ COMMAND = "gui"
 
 
 def collect_targets(state: VolumeState, items: list, recursive: bool, streams: bool = True,
-                    folders: list | None = None) -> list:
+                    folders: list | None = None, left: files.LeftOut | None = None, deleted: bool = True) -> list:
     """Resolve the requested items to file entries, like `cdexp cp`.
 
     Each item is a path, "@N" (MFT segment / inode N), or {"path": ..., "ref": N} to pick one of
-    several entries sharing a path. The folders exported whole are put in `folders`.
+    several entries sharing a path. The folders exported whole are put in `folders`, and what has no contents to copy in
+    `left` (deleted entries below a folder only with `deleted`).
     """
     targets = []
     carved = []     # (path, ref, the not-found error): items the index lacks, looked for as carved entries below
@@ -66,6 +67,9 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
             else:
                 # Named explicitly: copied even if deleted, as `cdexp cp` does.
                 rows = [{**dict(entry), "_explicit": True}]
+            for row in rows if left is not None else ():
+                if row is not entry and (deleted or not row["deleted"] or entry["kind"] != "dir"):
+                    left.look(row, named=entry["kind"] != "dir")
             for row in rows:
                 if files.exported_as_file(row):
                     targets.append(row)
@@ -91,15 +95,15 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
 
 
 def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND,
-           anchor=None) -> str:
-    """`anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
+           anchor=None, left: files.LeftOut | None = None) -> str:
+    """`left`: what collect_targets left out. `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
     file is then made relative to it, and no part of the output path is created or followed (the security review's
     H2/H3). It is closed when the export ends."""
     written = {"rows": 0, "not_whole": 0}
     failures = {"count": 0, "requests": []}
     try:
         with FAILED_REQUESTS.counted() as failures:
-            return _export(job, state, targets, output, deleted, command, anchor, written)
+            return _export(job, state, targets, output, deleted, command, anchor, written, left or files.LeftOut())
     finally:
         if failures["count"]:       # as an analysis's
             job.meta["read_failures"] = failures["count"]
@@ -116,7 +120,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
 
 
 def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str, anchor,
-            written: dict) -> str:
+            written: dict, left: files.LeftOut) -> str:
     disk_state = state.disk_state
     if anchor is None:
         private.make_dirs(output)
@@ -195,6 +199,9 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
 
     not_tried = 0
     with manifest:
+        for entry, why in left.named:
+            errors.append(scrub(f"{entry['path']}: {why}"))
+            not_exported(entry, entry["path"], why)
         mains = [entry for entry in wanted if not (isinstance(entry, dict) and entry.get("_stream"))]
         if len(mains) > 1:  # fetch many small files in parallel batches first, like `cdexp cp`
             job.update(f"Prefetching {len(mains)} files", None)
@@ -282,6 +289,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                           sha384=hashes["sha384"])
             manifest.flush()
     job.meta["errors"] = errors[:100]
+    if left.kinds:
+        job.meta["left_out"] = dict(left.kinds)
     if cut:
         job.meta["cut_short"] = cut[:100]
     if partial:
@@ -304,6 +313,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
         summary += f"; {len(partial)} not the whole file(s) copied from (first: {partial[0]})"
     if errors:
         summary += f"; {len(errors)} failed (first: {errors[0]})"
+    if left.said():
+        summary += f"; {left.said()}"
     if not_tried:
         summary += f"; {not_tried} {run.not_tried()}"
     return summary

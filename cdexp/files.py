@@ -664,6 +664,35 @@ def exported_as_file(entry) -> bool:
     return kind == "file" or (kind == "symlink" and tag == 0)
 
 
+class LeftOut:
+    """What a copy leaves out as it has no contents to copy: symlinks, devices, sockets and entries whose type is lost. One asked
+    for by its own name is named, with why, as "copied 0 of 0" said nothing of it; those met below a folder are counted."""
+
+    WORDS = {"symlink": ("symlink", "symlinks"), "junction": ("junction", "junctions"),
+             "other": ("device, pipe, socket or entry of unknown type", "devices, pipes, sockets or entries of unknown type")}
+
+    def __init__(self):
+        self.named: list = []           # (entry, why)
+        self.kinds: dict = {}           # kind -> how many below folders
+
+    def look(self, entry, named: bool = False) -> None:
+        kind = entry["kind"]
+        if kind == "dir" or exported_as_file(entry):
+            return
+        kind = kind if kind in self.WORDS else "other"
+        if named:
+            self.named.append((entry, f"no contents to copy: it is a {self.WORDS[kind][0]}"))
+        else:
+            self.kinds[kind] = self.kinds.get(kind, 0) + 1
+
+    def said(self) -> str:
+        """Those below folders, in one sentence, or ""."""
+        if not self.kinds:
+            return ""
+        return "not copied, as they have no contents of their own: " + ", ".join(
+            f"{n:,} {self.WORDS[kind][n != 1]}" for kind, n in sorted(self.kinds.items()))
+
+
 def exportable_streams(entry, fs_type: str = "ntfs") -> list[str]:
     """Names of the alternate data streams (NTFS, ReFS; UDF named streams) to export along with an entry (file or
     directory).

@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed:** `cp` and the GUI's export said "0 of 0 files" and no more where a path given is a symlink, a device or another entry with no contents to
+  copy. Such a path is an error now, with its row in the manifest, and `cp` ends with status 1. Those below a folder are counted. In the GUI's
+  API: `left_out` (feature `export-left-out`).
 - **Fixed, can affect results:** `check-times` said that a time was changed without NTFS recording it, or outside NTFS, where the change journal's
   record of an ordinary change was on sectors the image's acquisition could not read. Such a finding is a note now, and says that the record can be
   in the lost part. With `--history` and `--also` the notes name the other copies' journals and logs that nobody read whole.

@@ -6034,6 +6034,7 @@ def cmd_cp(args):
     session = Session(args)
     targets = []
     named = set()       # the entries named, each looked up once: its notes ("N entries share this path") said once
+    left = files.LeftOut()
     for path in args.paths:
         entry, stream, attr_type = session.entry_and_stream(path)
         named.add(entry["id"])
@@ -6046,24 +6047,28 @@ def cmd_cp(args):
             rows = [entry, *session.index.walk(entry["path"])]
             _short_index(session, entry["path"])
             targets.extend(_with_streams(rows, streams=not args.no_streams, fs_type=session.volume.fs_type))
+            for row in rows[1:]:
+                if args.deleted or not row["deleted"]:
+                    left.look(row)
         elif stream:
             targets.append((entry, stream))
         else:
             targets.extend(_with_streams([entry], streams=not args.no_streams, fs_type=session.volume.fs_type))
+            left.look(entry, named=True)
     if not args.deleted:
         # Deleted entries are skipped in recursive copies unless --deleted, but an entry named
         # explicitly (a path or @N) is always copied. (Looked up again here, each named path's notes were logged
         # twice: the engineering review's D-709.)
         targets = [(e, st) for e, st in targets if not e["deleted"] or e["id"] in named]
     targets = files.reading_order(session.volume, targets, lambda target: target[0])
-    status = _export(session, targets, Path(args.output), note="cp")
+    status = _export(session, targets, Path(args.output), note="cp", left=left)
     session.close()
     _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")   # a manifest that lists failures is sealed too
     if status:
         sys.exit(status)
 
 
-def _export(session, targets, out_dir: Path, note: str) -> int:
+def _export(session, targets, out_dir: Path, note: str, left: files.LeftOut | None = None) -> int:
     """Copy (entry, stream) pairs under out_dir with hashes, appending to cdexp-manifest.csv.
 
     Returns the command's exit status: 0; account.EXIT_STATUS when files were not copied for want of an answer from the
@@ -6108,6 +6113,10 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
                    datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "", entry["ref"], note,
                    f"NOT EXPORTED: {reason}"])
 
+    for entry, why in left.named if left else ():
+        log(f"  ! {_printable(str(entry['path']))}: {why}")
+        not_exported(entry, entry["path"], why)
+        other += 1
     for n, (entry, stream) in enumerate(targets, 1):
         shown = files.target_shown(entry["path"], stream)
         if run.stopped:
@@ -6194,10 +6203,15 @@ def _export(session, targets, out_dir: Path, note: str) -> int:
     if copied < len(targets):
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
+    if left and left.named:
+        log(f"warning: {len(left.named)} of the paths given have no contents to copy; see the messages above (the manifest lists "
+            "each as NOT EXPORTED)")
+    if left and left.said():
+        log(f"note: {left.said()}")
     if run.stopped:
         log(f"warning: {_printable(run.stopped)}")
     log(str(session.disk.stats))
-    return 0 if copied == len(targets) else 1 if other else account.EXIT_STATUS
+    return 1 if other else 0 if copied == len(targets) else account.EXIT_STATUS
 
 def _password_text(raw: bytes, where: str) -> str:
     """Password bytes as text, as Windows shells write them too: a UTF-8 or UTF-16 byte order mark honoured, else

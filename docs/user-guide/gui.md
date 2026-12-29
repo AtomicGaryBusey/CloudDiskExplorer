@@ -483,7 +483,7 @@ nothing is written outside the output folder.
 When the export finishes, Activities shows `Exported X of Y file(s) to FOLDER`, and the number of
 failures with the first error. A file that fails is skipped and the rest continue. If the disk's source is gone, the
 files that are left are not tried: the message counts them, and each has its row in the manifest, whose notes begin with
-`NOT EXPORTED:`.
+`NOT EXPORTED:`. The message also counts symlinks, devices and the like, which have no contents to copy.
 
 A stream found by a search (`NAME:STREAM`) is exported on its own as `NAME[STREAM]`, as
 `cdexp cp DISK 'PATH:STREAM'` does.
