@@ -22,12 +22,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import account, bounded, neverread, proclock
+from . import account, bounded, neverread, proclock, unnamed
 from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .unread import IN_PART, NO_SHORT_ENTRY, NoAnswer, answered, unanswered, unexpected
+from .unread import IN_PART, NO_SHORT_ENTRY, NoAnswer, answered, failed_because, unanswered, unexpected
 from .winpath import io_path, sqlite_path, sqlite_uri
 
 SCHEMA = """
@@ -77,16 +77,18 @@ VSS_READER = "2"
 # 2: deleted directories entered while their clusters are free; 3: each live directory's clusters and how many of them
 # the allocation bitmap marks free (`exfat_dir`: what an empty listing read, and a live directory the bitmap disowns);
 # 4: a deleted file whose clusters another deleted entry claims too (`shared_with`); 5: a folder with a damaged part is
-# listed but for that part, and said (it ended there, or was not listed).
-EXFAT_READER = "5"
+# listed but for that part, and said (it ended there, or was not listed); 6: clusters in use that nothing listed names
+# (unnamed.py) are a problem where a folder can have lost its end.
+EXFAT_READER = "6"
 # FAT volumes indexed by this version of the walk. 1: deleted entries (0xE5) and deleted directories (fatdeleted.py);
 # 2: times kept as the writer's wall clock, not converted through the zone of the machine indexing them; 3: exactly
 # (centiseconds had gone through a float); 4: a deleted FAT32 file's first cluster inferred when one candidate alone
 # is free and not blank (fatdeleted.narrowed); 5: a live directory listed where a deleted entry met before it names
 # the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted
 # entry claims too (`shared_with`); 7: a folder with a damaged part is listed but for that part, and said, and the second
-# FAT is read where the first is damaged; 8: a long name whose 8.3 entry is lost has no made-up size or time, and says so.
-FAT_READER = "8"
+# FAT is read where the first is damaged; 8: a long name whose 8.3 entry is lost has no made-up size or time, and says so;
+# 9: chains in use that nothing listed names, as exFAT's 6.
+FAT_READER = "9"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 # 2: such a name's note (`recovery_note`), pointing to udf-history; 3: names after a damaged identifier, live names whose
@@ -1977,6 +1979,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
     live_dirs = {fs.root_cluster: "/"}
     reused: list[tuple[str, int, dict, int]] = []   # deleted directories whose first cluster is in use again
     unreadable = _Unreadable(log)
+    named = unnamed.Named(fs.cluster_count)     # (what a live entry says its clusters are)
 
     def state(child, keep: bool) -> tuple:
         """(a live folder's clusters, what can be said of a deleted entry's contents, the read that got no answer)."""
@@ -1997,6 +2000,8 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
                                    and not _remote_failure(exc))
         if children is None:
             continue
+        if not deleted:
+            named.ends.met(path, *fs.listed_end)
         if damage:
             unreadable.record(path, ValueError("; ".join(damage)), IN_PART)
         for child, (dir_state, deleted_state, lost) in children:
@@ -2004,6 +2009,12 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             child_path, parent_path = clean.place(path, name)
             if lost is not None:
                 unreadable.record(child_path, lost, "what is known of its clusters could not be read: ")
+            if not child.deleted and child.allocated and child.size:
+                clusters = -(-child.size // fs.cluster_size)
+                if child.contiguous:
+                    named.names(child.first_cluster, clusters)
+                else:
+                    named.chains.append((child.first_cluster, min(clusters, fs.cluster_count)))
             kind = "dir" if child.is_dir else "file"
             # The UTC offset the writer recorded with each time (created, modified, accessed), in minutes east:
             # kept in the ntfs column (the per-entry JSON of every file system that has such details).
@@ -2049,7 +2060,33 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
             index.db.execute("UPDATE entries SET ntfs = ? WHERE path = ? AND ref = ? AND deleted = 1",
                              (json.dumps(details), path, ref))
     log(f"indexed {count} entries ({errors} unreadable directories)")
-    return unreadable.report(clean.report(log, {"names": count, **repeats.info(log)}))
+    info = {"names": count, **repeats.info(log)}
+    if missing := _names_missing(lambda: unnamed.exfat(fs, named), named, unreadable, log):
+        info["problems"] = json.dumps([missing])
+    return unreadable.report(clean.report(log, info))
+
+
+def _names_missing(compare, named, unreadable: _Unreadable, log) -> str | None:
+    """What unnamed.py says of a volume where folders end as where their last sector was overwritten, or why it cannot."""
+    waits = iter(DIR_RETRY_WAITS)
+    while True:
+        try:
+            said = named.not_compared() or compare()
+            break
+        except OSError as exc:
+            if _remote_failure(exc) and (wait := next(waits, None)) is not None:
+                log(f"  the disk's source did not give which clusters are in use ({exc}); it is asked for once more")
+                account.pause(wait)
+                continue
+            said = (f"whether names are missing is not known, as which clusters are in use could not all be read "
+                    f"({failed_because(exc)}): {named.ends.said()}")
+            if _remote_failure(exc):
+                unreadable.whole_volume(said)
+                return None
+            break
+    if said:
+        log(f"warning: {said}")
+    return said
 
 
 def _mark_shared(index: Index, claims, state: str, log) -> None:
@@ -2689,6 +2726,7 @@ def _fat_entries(directory):
     def offset_of(position):
         return root_start + position if fixed_root else _fat_offset(fs, runs, position)
 
+    directory.cdexp_end = data, fatdeleted.past_ends(bytearray(data))[2]
     empty = True
     while True:
         try:
@@ -2843,6 +2881,10 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
     inodes_wrong, first_wrong = 0, None
     inodes_empty = bounded.Capped(MAX_UNREADABLE_KEPT)
     clean = _Names()
+    fs = getattr(root, "fs", None)
+    named = unnamed.Named(fatdeleted.data_clusters(fs) - 2) if hasattr(getattr(fs, "fat", None), "cdexp_from_second") else None
+    if named is not None and root.cluster:
+        named.names(root.cluster)
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
     # same directory inode twice, or the walk would not end.
@@ -2861,6 +2903,9 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                                    lambda entry, keep: _Facts(entry[1], kind_of, unix_of, keep))
         if children is None:
             continue
+        if named is not None and (end := getattr(node, "cdexp_end", None)):
+            named.ends.met(path, *end)
+            node.cdexp_end = None           # (its bytes)
         if damage := getattr(node, "cdexp_damage", None):       # ext: some of its blocks could not be read (extfix)
             unreadable.record(path, ValueError("; ".join(damage[:3]) + (f"; {len(damage) - 3} more"
                                                                          if len(damage) > 3 else "")), IN_PART)
@@ -2891,6 +2936,8 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                 if kind in ("dir", "other"):        # with names in it, or perhaps so: what they were is not listed
                     unreadable.record(child_path, ValueError(note))
             deleted = getattr(child, "cdexp_deleted", False)
+            if named is not None and not deleted:
+                named.names(getattr(child, "cluster", None) or 0)
             lost = facts.lost
             if extra is not None:
                 claimed = _Asked(True)      # (what it reads was read for `extra`, but for a folder's first cluster)
@@ -2968,6 +3015,8 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
             f"each is listed, with a note (e.g. {links_unread.items[0]})")
         problems += links_unread.items + ([f"and {links_unread.dropped} more links, their targets not read"]
                                           if links_unread.dropped else [])
+    if named is not None and (missing := _names_missing(lambda: unnamed.fat(fs, named), named, unreadable, log)):
+        problems.append(missing)
     if problems:
         info["problems"] = json.dumps(problems)
     return unreadable.report(clean.report(log, info))

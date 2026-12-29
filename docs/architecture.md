@@ -95,6 +95,7 @@ flowchart TD
 | `cdexp/fvefix.py` | Runtime patch for two `dissect.fve` bugs with BitLocker Encrypt-On-Write volumes | `patch`, `_iter_run_state`, `bitmap_runs` |
 | `cdexp/index.py` | SQLite index schema, builders and prefetch planners per filesystem, queries | `Index`, `build_index`, `open_index`, `_build_ntfs`, `_build_ext`, `_ext_prefetch`, `_build_xfs`, `_xfs_prefetch`, `_build_walk`, `_walk`, `SCHEMA`, `SCHEMA_VERSION` |
 | `cdexp/damaged.py` | Reads a table around the sectors of it that cannot be read, and says which | `around`, `exact`, `Exactly` |
+| `cdexp/unnamed.py` | FAT and exFAT: clusters in use that no listed entry names, compared when the index is built and a folder can have lost its end | `Named`, `fat`, `exfat` |
 | `cdexp/mftfast.py` | Minimal NTFS MFT record parser for the index | `parse_mft`, `parse_record`, `apply_fixups`, `Record`, `FileName` |
 | `cdexp/files.py` | Open an index entry's data, stream it with windowed prefetch, hash it, choose safe output paths | `open_entry`, `node_runs`, `stream`, `extract`, `prefetch_entries`, `safe_destination` |
 | `cdexp/targets.py` | Built-in `collect` artifact sets and pattern matching | `TARGETS`, `DEFAULTS`, `compile_pattern`, `select` |

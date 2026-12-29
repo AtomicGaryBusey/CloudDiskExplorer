@@ -310,7 +310,8 @@ def test_a_live_directory_that_lists_nothing_or_whose_clusters_are_free(tmp_path
     assert f"1 of its {state['/many']['clusters']} clusters (from cluster {state['/many']['cluster']}) is marked " \
         "free in the allocation bitmap, though the directory is live" in err
     cli.main(["ls", str(image), "/a"])
-    assert "note:" not in capsys.readouterr().err                          # nothing to say of a sound directory
+    err = capsys.readouterr().err                                          # nothing to say of a sound directory; of the
+    assert [line.split(":")[1] for line in err.splitlines() if "note:" in line] == [" volume 0"]    # volume, that /a/b/c's names are gone
 
 
 def test_whether_a_folder_that_lists_nothing_is_empty_is_read_from_its_entries(tmp_path):

@@ -161,6 +161,9 @@ class ExFAT:
         if not 2 <= self.root_cluster < self.cluster_count + 2:
             raise ExfatError("exFAT root directory cluster out of range")
         self.label = ""
+        self.own_clusters: list[tuple[int, int]] = []       # (first cluster, count) of its bitmaps and up-case table
+        self.ends_in_zeros: int | None = None               # where the entries parsed last end, if at one of zeros
+        self.listed_end: tuple[bytes, int | None] = b"", None       # the folder listed last, and where it ends so
         self._bitmap_at: tuple[int, int] | None = None   # (first cluster, bytes) of the allocation bitmap
         self._bitmap: bytes | None = None
         self._failing, self._bitmap_failing = Budget(MAX_FAILED), Budget(MAX_FAILED)
@@ -181,6 +184,9 @@ class ExFAT:
                 self.label = data[2 : 2 + 2 * min(data[1], 11)].decode("utf-16-le", "replace")
             elif entry_type == 0x81 and self._bitmap_at is None:   # the (first) allocation bitmap
                 self._bitmap_at = (struct.unpack_from("<I", data, 20)[0], struct.unpack_from("<Q", data, 24)[0])
+            if entry_type in (0x81, 0x82):
+                first, length = struct.unpack_from("<IQ", data, 20)
+                self.own_clusters.append((first, min(-(-length // self.cluster_size), self.cluster_count)))
 
     # -- clusters -----------------------------------------------------------------------------
 
@@ -275,6 +281,28 @@ class ExFAT:
         """Whether the volume has an allocation bitmap cdexp could read (is_free answers False without one)."""
         self.is_free(2)
         return bool(self._bitmap)
+
+    def allocation_bitmap(self) -> bytes:
+        self.is_free(2)
+        return self._bitmap or b""
+
+    def bitmap_not_read(self) -> list[tuple[int, int]]:
+        """The byte ranges of the allocation bitmap that cannot be read."""
+        return list(self._bitmap_unread)
+
+    def chain_of(self, first: int, most: int) -> tuple[list[int], bool]:
+        """(the clusters of a chain, up to `most`, whether it breaks)."""
+        chain, seen, cluster = [], set(), first
+        while len(chain) < most and cluster < END_OF_CHAIN:
+            if cluster in seen or not 2 <= cluster < self.cluster_count + 2:
+                return chain, True
+            seen.add(cluster)
+            chain.append(cluster)
+            try:
+                cluster = self._link(cluster)
+            except ExfatError:
+                return chain, True
+        return chain, False
 
     def is_free(self, cluster: int) -> bool:
         """Whether the allocation bitmap marks a cluster free (False when there is no readable bitmap)."""
@@ -401,9 +429,11 @@ class ExFAT:
         """Split a directory's bytes into entry sets: ([(offset, primary, secondaries)], [other])."""
         sets, other = [], []
         i = self._broken = 0
+        self.ends_in_zeros = None
         while i + ENTRY <= len(data):
             entry_type = data[i]
             if entry_type == 0x00:  # end of directory
+                self.ends_in_zeros = i
                 break
             if entry_type in (FILE, FILE_DELETED):
                 count = data[i + 1]
@@ -455,7 +485,8 @@ class ExFAT:
     def directory(self, entry: Entry | None = None, damage: list[str] | None = None) -> list[Entry]:
         """Entries of a directory (the root if `entry` is None), deleted ones included. A deleted directory is read
         from the clusters it had while they are still free (deleted_clusters), and all it holds is deleted too.
-        `damage` gets what is wrong in a live one: what lies in a damaged place is lost, and the rest is listed."""
+        `damage` gets what is wrong in a live one: what lies in a damaged place is lost, and the rest is listed.
+        `listed_end` is then its bytes, and where its entries end in them."""
         damage = [] if damage is None else damage
         data = None
         if entry is None:
@@ -475,6 +506,7 @@ class ExFAT:
         # An entry set can cross a cluster boundary, so parse the joined bytes and map each set's
         # position back to the volume offset of its cluster.
         sets, _ = self._raw_entries(data, 0)
+        self.listed_end = data, self.ends_in_zeros
         wrong = sum(primary[0] == FILE and set_checksum(primary, rest) != struct.unpack_from("<H", primary, 2)[0]
                     for _, primary, rest in sets)
         if self._broken and (entry is None or not entry.deleted):

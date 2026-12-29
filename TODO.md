@@ -445,6 +445,9 @@ text) had these already. Left:
   survey still to be made of larger volumes than so far (ZFS and APFS: made 2026-12-27; what is missing is said). (ISO and
   UDF: done 2026-12-26, every sector they are opened by damaged in turn. Of UDF is left what a disc keeps once: the file set
   descriptor, the root's file entry, a write-once disc's last allocation table; and the anchor of a disc that is not closed.)
+  (Made 2026-12-29: each sector that a listing is made from as zeros, one at a time, on 38 images of 14 file systems. JFFS2, F2FS, FAT and
+  exFAT were silent somewhere, and are repaired. Left: entries of deleted files and folders, of which nothing else tells.)
+- [ ] XFS: a volume whose first allocation group has lost its inode header (AGI) does not open at all, and the reason is not said.
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [x] (done 2026-12-28) mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is

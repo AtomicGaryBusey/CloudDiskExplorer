@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 from dissect.util.stream import RangeStream
 
-from cdexp import cli, damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix, files, index as indexmod
+from cdexp import cli, damaged, exfat, exfatcheck, fatcheck, fatdeleted, fatfix, files, index as indexmod, unnamed
 from cdexp.blob import RemoteError
 from cdexp.disk import SubFile, volumes
 from cdexp.index import build_index
@@ -893,3 +893,124 @@ def test_only_a_whole_sector_of_zeros_can_be_a_lost_one():
     for n in range(30):
         ends.met(f"/{n}", bytes(512), 0)
     assert "in 30 folder(s)" in ends.said() and ends.said().endswith("/19 and 10 more")
+
+
+MISSING = "in use, and nothing that is listed names them, so names can be missing: "
+
+
+def _problems(disk, folder) -> list:
+    return [p for p in json.loads(_built(disk, folder)[3].meta().get("problems") or "[]") if "names are missing" in p or MISSING in p]
+
+
+def _last_sector_of_many(data) -> int:
+    fs = next(v for v in volumes(BadDisk(bytes(data))) if v.fs_type).fs
+    clusters, held = fs._folder_bytes(next(e for e in fs.directory() if e.name == "many"), [])
+    start = (next(at for at in range(0, len(held), 32) if not held[at]) - 1) // 512 * 512
+    return fs.cluster_offset(clusters[start // fs.cluster_size]) + start % fs.cluster_size
+
+
+def test_the_index_says_that_the_end_of_a_folder_can_be_lost(tmp_path):
+    """The names of a folder's last sector were gone from the listing, and only check-volume said that they can be (2026-12-29)."""
+    whole = _fat32()
+    assert not _problems(BadDisk(bytes(whole)), tmp_path)
+    (said,) = _problems(_damaged(whole, _cluster(BIG[3]), "zeros"), tmp_path)       # F61's name, which has a chain
+    assert said.startswith("1 chain(s) of clusters are " + MISSING) and "in 1 folder(s)" in said and "/BIG" in said
+    data = _fat32()                                 # the folder ends so and nothing is lost: it only ends there
+    data[_cluster(BIG[3]):_cluster(BIG[3]) + 512] = bytes(512)
+    for fat in (FAT1, FAT2):
+        for cluster in (200, 300):
+            struct.pack_into("<I", data, fat + 4 * cluster, 0)
+    assert not _problems(BadDisk(bytes(data)), tmp_path)
+    data = _fat32()                                 # a chain that nothing names, and no folder that ends so: check-volume's to say
+    _link(data, [400])
+    assert not _problems(BadDisk(bytes(data)), tmp_path)
+
+
+def test_an_entry_taken_from_the_second_fat_is_no_lost_chain(tmp_path):
+    data = _fat32()
+    data[_cluster(BIG[3]):_cluster(BIG[3]) + 512] = bytes(512)
+    for fat in (FAT1, FAT2):
+        struct.pack_into("<I", data, fat + 4 * 300, 0)
+        struct.pack_into("<I", data, fat + 4 * 200, 0)
+    struct.pack_into("<I", data, FAT1 + 4 * BIG[0], 0)      # the first FAT's entry of BIG leads nowhere: its next cluster has a name
+    assert not _problems(BadDisk(bytes(data)), tmp_path)
+
+
+def test_the_index_says_it_of_exfat_too(tmp_path):
+    whole = _image("exfat")
+    assert not _problems(BadDisk(bytes(whole)), tmp_path)
+    at = _last_sector_of_many(whole)
+    (said,) = _problems(_damaged(whole, at, "zeros"), tmp_path)
+    assert "cluster(s) are " + MISSING in said and "/many" in said and "each empty one" in said
+    checked = _words(_findings_of(_damaged(whole, at, "zeros"), "exfat"), "lost")
+    assert said.split(" ")[0] == checked.split(" cluster(s)")[0].split()[-1]       # as many as check-volume counts
+
+
+@pytest.mark.parametrize("name", ["fat", "exfat"])
+def test_where_what_is_in_use_cannot_be_read_the_index_says_so(tmp_path, monkeypatch, name):
+    monkeypatch.setattr(indexmod, "DIR_RETRY_WAITS", (0, 0))
+    data = _fat32() if name == "fat" else _image(name)
+    disk = _damaged(data, _cluster(BIG[3]) if name == "fat" else _last_sector_of_many(data), "zeros")
+    real, asked = getattr(unnamed, name), []
+
+    def fails(times, exc):
+        def compare(*args):
+            asked.append(1)
+            if len(asked) <= times:
+                raise exc
+            return real(*args)
+        asked.clear()
+        monkeypatch.setattr(unnamed, name, compare)
+    fails(1, RemoteError("example.org did not answer in time"))
+    assert MISSING in _problems(disk, tmp_path)[0] and len(asked) == 2      # asked once more
+    fails(9, RemoteError("example.org did not answer in time"))
+    index = _built(disk, tmp_path)[3]
+    assert "whether names are missing is not known" in index.unreadable()["/"] and index.unanswered() and len(asked) == 3
+    fails(9, OSError(errno.EIO, "a bad sector"))
+    assert _problems(disk, tmp_path)[0].startswith("whether names are missing is not known") and len(asked) == 1
+
+
+def test_a_volume_of_too_many_clusters_says_that_they_were_not_compared(tmp_path, monkeypatch):
+    monkeypatch.setattr(unnamed, "MOST", 100)
+    disk = _damaged(_fat32(), _cluster(BIG[3]), "zeros")
+    (said,) = [p for p in json.loads(_built(disk, tmp_path)[3].meta()["problems"])]
+    assert said.startswith("whether clusters are in use that nothing listed names was not looked at") and "`check-volume` does" in said
+    assert "problems" not in _built(BadDisk(bytes(_fat32())), tmp_path)[3].meta()
+
+
+def test_crafted_chains_that_many_entries_share_are_followed_within_a_budget():
+    followed = []
+
+    class Fs:
+        root_cluster, own_clusters = 2, []
+        has_bitmap = staticmethod(lambda: True)
+        allocation_bitmap = staticmethod(lambda: b"\xff" * 125)
+        bitmap_not_read = staticmethod(lambda: [])
+
+        @staticmethod
+        def chain_of(first, most):
+            followed.append(most)
+            return list(range(first, min(first + most, 1002))), False
+    named = unnamed.Named(1000)
+    named.ends.met("/a", bytes(512), 0)
+    named.chains = [(3, 900)] * 5000
+    unnamed.exfat(Fs, named)
+    assert sum(followed) < 5000
+
+
+@pytest.mark.parametrize("name", ["floppy-1440", "fat16-zip", "fat32-names"])
+def test_a_fat_is_read_whole_as_entry_by_entry(name):
+    fs = next(v for v in volumes(BadDisk(bytes(_image(name)))) if v.fs_type == "fat").fs
+    end = min(fatdeleted.data_clusters(fs), fs.fat.entry_count)
+    assert list(unnamed._entries(fs.fat, end)) == [fs.fat.get(cluster) for cluster in range(end)] and end > 100
+
+
+def test_what_cannot_be_read_of_the_bitmap_is_not_said_to_be_in_use(tmp_path):
+    data = _image("exfat")
+    fs = next(v for v in volumes(BadDisk(bytes(data))) if v.fs_type).fs
+    bitmap = fs.cluster_offset(fs._bitmap_at[0])
+    at = _last_sector_of_many(data)
+    data[at:at + 512] = bytes(512)
+    (said,) = _problems(BadDisk(bytes(data)), tmp_path)
+    assert MISSING in said
+    assert not _problems(BadDisk(bytes(data), range(bitmap, bitmap + fs.cluster_size)), tmp_path)

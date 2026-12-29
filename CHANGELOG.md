@@ -18,6 +18,10 @@
 - **Fixed, can affect results:** on FAT, a long name whose 8.3 entry was lost with the next sector (zeros in its place) was listed as a file of 0 bytes, changed on
   1980-01-01, and nothing said so. It has no times and a note now, its contents are refused, and the folder says that names are missing. FAT volumes are
   indexed again.
+- **Fixed, can affect results:** on FAT and exFAT, where the last sector of a folder was overwritten with zeros, the folder looks as one that ends there, and
+  the names of that sector were missing with nothing said but by `check-volume`. The index now has a problem that says so where clusters are in use that
+  nothing listed names, with the folders that end so. A deleted file's name that is lost so is still not told of. On a volume of more than 16,777,216
+  clusters they are not compared, and the index says that. FAT and exFAT volumes are indexed again.
 - **Fixed:** the GUI and its API give the note of an entry on every file system. They left it out on FAT, and a second note took the place of the first.
 - **Fixed, can affect results:** on F2FS, names lost with a sector of their folder were missing from it, and nothing said so. The folder now says that it was read in
   part, and why. A name overwritten with zeros has a note, with the name that its inode has.
