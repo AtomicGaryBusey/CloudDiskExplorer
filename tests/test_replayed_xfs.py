@@ -2,14 +2,19 @@
 
 kernel-xfs-cut is a volume Linux 6.8 was cut off from while it was mounted, with what Linux lists before and after its
 replay. Other logs are written over its own by tests/linuxvm/given.py (xfs_journal), which gave such volumes to that
-kernel in a VM too: OUTCOMES is what it did with them."""
+kernel in a VM too: OUTCOMES is what it did with them. kernel-xfs-cut-v4, OUTCOMES_4 and xfs4-cut-145 (from
+tests/linuxvm/cuts.py) are the same of version 4."""
 
 import csv
 import hashlib
 import io
 import json
+import lzma
 import random
 import struct
+
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,11 +74,12 @@ def _sealed(data, at, size, crc):
 
 # -- against Linux ---------------------------------------------------------------------------------------------------
 
-def test_the_view_is_what_linux_shows_after_its_replay(tools, tmp_path, monkeypatch, env):
+@pytest.mark.parametrize("name", ["xfs-cut", "xfs-cut-v4"])
+def test_the_view_is_what_linux_shows_after_its_replay(tools, tmp_path, monkeypatch, env, name):
     monkeypatch.setattr(cli, "log", cli.log)
     image = tmp_path / "cut.img"
-    image.write_bytes(bytes(_raw("xfs-cut")))
-    seen = _seen("xfs-cut")
+    image.write_bytes(bytes(_raw(name)))
+    seen = _seen(name)
     for label, view in (("0", "view"), ("0@replayed", "replayed")):
         session, _ = tools.compare.open_session(image, label)
         report = tools.compare.Report()
@@ -81,6 +87,21 @@ def test_the_view_is_what_linux_shows_after_its_replay(tools, tmp_path, monkeypa
         session.close()
         assert report.differences == [] and report.live["entries"] > 5
     assert hashlib.sha256(image.read_bytes()).hexdigest() == seen["sha256"]
+
+
+def test_a_version_4_volume_of_random_work_is_what_linux_shows_after_its_replay(tools, tmp_path, monkeypatch, env):
+    """With 512-byte blocks, 256-byte inodes, short folder entries and a B+tree of attributes whose root is in the log."""
+    monkeypatch.setattr(cli, "log", cli.log)
+    image, fixtures = tmp_path / "cut.img", Path(__file__).parent / "fixtures"
+    image.write_bytes(lzma.decompress((fixtures / "xfs4-cut-145.img.xz").read_bytes()))
+    seen = json.loads(lzma.decompress((fixtures / "xfs4-cut-145.json.xz").read_bytes()))
+    assert seen["before"] != seen["after"]
+    for label, view in (("0", "before"), ("0@replayed", "after")):
+        session, _ = tools.compare.open_session(image, label)
+        report = tools.compare.Report()
+        tools.compare.compare_live(session, report, seen[view], strict=False)
+        session.close()
+        assert report.differences == [] and (view == "before" or report.live["entries whose extended attributes were read"] > 1)
 
 
 CHECKSUM, TAIL, NOWHERE = "has a wrong checksum", "tail does not lie before its head", "no record where its newest should be"
@@ -105,6 +126,32 @@ def test_a_log_does_what_it_does_in_linux(tools, seed):
     data, outcome = tools.given.xfs_journal(seed), OUTCOMES[seed]
     if isinstance(outcome, int):
         assert _view(data).replay.transactions == outcome
+        return
+    with pytest.raises(R.NoReplay, match=outcome) as found:
+        _view(data)
+    assert found.value.nothing == (outcome is None)
+
+
+OUTCOMES_4 = {                                                                              # with whose names
+    24: (12, "low"), 48: (2, "low"), 97: TAIL, 121: CHECKSUM, 49: None, 50: (6, "low"), 26: CHECKSUM, 98: None,
+    99: (3, "UP"), 51: (1, "UP"),                                                           # no checksum is none missing here
+    52: (5, "UP"), 100: "a length that cannot be", 53: (5, "UP"), 101: (9, "UP"), 29: NOWHERE, 6: TAIL,
+    55: (1, "UP"), 199: (12, "low"), 8: "another file system's", 9: "a machine of another kind",
+    58: (6, "UP"), 178: (2, "low"), 34: None, 107: (3, "UP"), 35: "flags that cannot be", 36: (7, "UP"), 108: "an operation of",
+    37: "a number of parts", 14: "a kind not known here", 63: "pointer that cannot be",
+    16: (12, "low"), 184: (3, "UP"), 64: "inode 16420 is damaged", 400: "inode 16419 is damaged", 136: "not on the volume",
+    41: (3, "in place"), 113: (2, "in place"), 42: CHECKSUM, 162: None, 91: "inode 16419 is damaged",
+    20: (1, "in place"), 68: (12, "in place"), 92: (12, "in place"), 116: (12, "in place"), 140: (2, "in place"), 164: (2, "in place"), 
+    284: (7, "UP"),                                                                         # by the count of writes
+    45: (3, "UP"), 117: (7, "UP"), 22: (2, "low"), 23: None}
+
+
+@pytest.mark.parametrize("seed", OUTCOMES_4)
+def test_a_log_of_version_4_does_what_it_does_in_linux(tools, seed):
+    data, outcome = tools.given.xfs_journal(seed, "xfs-cut-v4"), OUTCOMES_4[seed]
+    if isinstance(outcome, tuple):
+        view = _view(data)
+        assert (view.replay.transactions, _names(view)) == (outcome[0], {"UP": NEW, "low": OLD}.get(outcome[1], _names(_volume(data))))
         return
     with pytest.raises(R.NoReplay, match=outcome) as found:
         _view(data)
@@ -345,14 +392,89 @@ def test_an_inode_is_converted_from_the_logs_form():
         assert len(logged) == 176 and X.disk_inode(bytes(logged), bytes(old), 77) == want
 
 
+def test_a_version_2_inode_is_converted_from_the_logs_form():
+    chance = random.Random(6)
+    want = bytearray(chance.randbytes(256))
+    want[:8] = b"IN" + struct.pack(">Hbb", 0o100644, 2, 2) + bytes(2)
+    want[24:32] = bytes(8)                                                  # (with the count of writes, begun anew)
+    logged, at = bytearray(), 0
+    for size in (2, 2, 1, 1, 2, 4, 4, 4, 2, 2, 8, *[4] * 6, 8, 8, 4, 4, 2, 1, 1, 4, 2, 2, 4):
+        logged += want[at:at + size][::-1]
+        at += size
+    logged[30:32] = b"\x07\x01"
+    old = bytearray(chance.randbytes(256))
+    want[96:] = old[96:]                                                    # the unlinked pointer, and the forks
+    assert len(logged) == 96 and X.disk_inode(bytes(logged), bytes(old), 77) == want
+
+
+@pytest.mark.parametrize(("copy", "there", "kept"), [
+    (1, 1, False), (2, 1, False), (1, 2, True), (0, 1, True), (0xFFFE, 0xFFFF, True),
+    (0, 0xFFFF, False), (0x7FFE, 0xFFFF, False), (0x7FFF, 0xFFFF, True), (0, 0xFFFE, True), (0x0100, 0x0002, False)])
+def test_a_version_2_inode_written_since_the_log_is_known_by_its_count(copy, there, kept):
+    assert X._written_since(bytes(30) + struct.pack("<H", copy), bytes(30) + struct.pack(">H", there)) is kept
+
+
+def _core(mode=0o100644, form=2, size=0, blocks=0, hint=0, extents=0, more=0, fork=0, attributes=2, flags=0, flags2=0, v5=True):
+    raw = bytearray(512 if v5 else 256)
+    struct.pack_into(">2sHBB", raw, 0, b"IN", mode, 3 if v5 else 2, form)
+    struct.pack_into(">QQIIHBB", raw, 56, size, blocks, hint, extents, more, fork, attributes)
+    struct.pack_into(">H", raw, 90, flags)
+    if v5:
+        struct.pack_into(">Q", raw, 120, flags2)
+    return raw, 176 if v5 else 100, (extents, more)
+
+
+FOLDER_MODE, LINK, PIPE = 0o040755, 0o120777, 0o010644
+
+
+@pytest.mark.parametrize("v5", [True, False])
+def test_an_inode_whose_parts_do_not_go_together_is_refused_as_by_linux(v5):
+    """xfs_dinode_verify and xfs_inode_validate_extsize. Room for forks: 336 bytes (version 4: 156), 21 (9) extents."""
+    sb = SimpleNamespace(v5=v5, agblocks=1000, realtime=0, ro=0, incompat=0)
+    room = 336 if v5 else 156
+
+    def damaged(**fields):
+        raw, start, counts = _core(v5=v5, **fields)
+        return X._damaged_inode(bytes(raw), sb, start, counts)
+    most = room // 16
+    for sound in ({}, {"mode": 0}, {"mode": 0, "hint": 5}, {"mode": 0, "form": 0, "attributes": 0}, {"mode": FOLDER_MODE, "form": 1, "size": room},
+                  {"mode": LINK, "form": 1, "size": 9}, {"mode": PIPE, "form": 0}, {"mode": PIPE, "form": 0, "fork": 1},
+                  {"extents": most, "blocks": 90}, {"form": 3, "extents": 500, "blocks": 900},
+                  {"fork": 8, "extents": 4, "more": (room - 64) // 16, "blocks": 90}, {"fork": 8, "attributes": 1},
+                  {"mode": FOLDER_MODE, "form": 1, "size": 64, "fork": 8, "attributes": 1},
+                  {"flags": 0x800, "hint": 500}, {"mode": FOLDER_MODE, "flags": 0x1000, "hint": 1}, {"attributes": 0}):
+        assert not damaged(**sound), sound
+    for bad in ({"size": 1 << 63}, {"blocks": 1}, {"flags": 1}, {"form": 1}, {"form": 0}, {"form": 4}, {"extents": most + 1, "blocks": 90},
+                {"mode": FOLDER_MODE, "form": 1, "size": room + 1}, {"mode": FOLDER_MODE, "form": 1, "extents": 1, "blocks": 1},
+                {"mode": FOLDER_MODE, "form": 1, "size": 65, "fork": 8, "attributes": 1}, {"mode": PIPE}, {"mode": 0o030644, "form": 0},
+                {"mode": PIPE, "form": 0, "fork": 2}, {"fork": room // 8 + 1}, {"mode": 0, "form": 4, "fork": 8},
+                {"attributes": 1}, {"attributes": 3}, {"more": 1, "blocks": 1}, {"fork": 8, "attributes": 0},
+                {"fork": 8, "more": (room - 64) // 16 + 1, "blocks": 90}, {"fork": 8, "attributes": 1, "more": 1, "blocks": 1},
+                {"fork": 8, "extents": 5, "blocks": 90},
+                {"flags": 0x800}, {"hint": 1}, {"flags": 0x800, "hint": 501}, {"flags": 0x1000, "hint": 1},
+                {"mode": FOLDER_MODE, "flags": 0x800, "hint": 1}, {"mode": LINK, "flags": 0x1000, "hint": 1}):
+        assert damaged(**bad), bad
+    sb.realtime, sb.agblocks = 1, 1 << 30
+    assert not damaged(flags=0x801, hint=0x1FFFFF) and damaged(flags=0x801, hint=0x200000) and damaged(flags=0x800, hint=0x200000)
+    for flags2, ro, incompat in ((2, 4, 0), (4, 4, 0), (8, 0, 8)):
+        assert damaged(flags2=flags2) is v5
+        sb.ro, sb.incompat = ro, incompat
+        assert not damaged(flags2=flags2)
+        sb.ro = sb.incompat = 0
+    sb.ro = 4
+    assert (damaged(flags2=2, flags=1), damaged(flags2=2, mode=FOLDER_MODE)) == (v5, v5)
+
+
 def test_a_forks_tree_root_is_put_together_as_on_the_disk():
     keys, pointers = struct.pack(">3Q", 0, 50, 90), struct.pack(">3Q", 700, 800, 900)
     logged = b"BMA3" + struct.pack(">HH", 1, 3) + bytes(64) + keys + b"\x55" * 16 + pointers + b"\x55" * 16    # room for 5
-    root = X._root(logged, 336)                                             # room for 20 of each
-    assert root == struct.pack(">HH", 1, 3) + keys.ljust(160, b"\0") + pointers.ljust(160, b"\0")
+    root = X._root(logged, 336, 72)                                         # room for 20 of each
+    assert root == X._root(b"BMAP" + logged[4:24] + logged[72:], 336, 24) == struct.pack(">HH", 1, 3) + keys.ljust(160, b"\0") + pointers.ljust(160, b"\0")
     for bad, room in ((logged[:60], 336), (logged, 36), (logged[:72 + 47], 336), (logged[:4] + bytes(2) + logged[6:], 336)):
         with pytest.raises(R.NoReplay, match="damaged B.tree root"):
-            X._root(bad, room)
+            X._root(bad, room, 72)
+    with pytest.raises(R.NoReplay, match="damaged B.tree root"):
+        X._root(logged[:23], 336, 24)
 
 
 # -- what Linux would do after it ---------------------------------------------------------------------------------------
@@ -395,7 +517,6 @@ def test_the_unlinked_inodes_are_counted_as_the_replay_leaves_them(log, monkeypa
 # -- no view -----------------------------------------------------------------------------------------------------------
 
 def test_what_is_not_covered_is_no_view_with_the_reason(log):
-    assert "this volume is version 4" in _why(_raw("xfs-cut-v4"))
     for at, value, why in ((216, 0x100, "features not known here"), (212, 0x100, "features not known here"),
                            (220, 0x2, "features not known here"), (216, 0x10, "marked as needing xfs_repair")):
         data = log.write()
@@ -413,6 +534,44 @@ def test_what_is_not_covered_is_no_view_with_the_reason(log):
     assert "the superblock was written after the log's end" in _why(data)
     assert "which is its own" in _why(log.write([[[struct.pack(
         "<HHHHqII", 0x123C, 2, 0, 8, log.at // BB + 8, 1, 1), bytes(128)]]]))
+
+
+def test_a_version_4_superblock_ends_before_the_features_of_version_5(log):
+    """What lies after it means nothing; a log of version 1 is not followed."""
+    sound, data = _view(_raw("xfs-cut-v4")), _raw("xfs-cut-v4")
+    data[204:512] = b"\xff" * 308
+    view = _view(data)
+    assert view.replay.note == sound.replay.note and _names(view) == _names(sound) == OLD
+    data = _raw("xfs-cut-v4")
+    data[100] &= ~0x4
+    assert "the log is of version 1, which is not followed here" in _why(data)
+
+
+@pytest.mark.parametrize(("name", "version", "why"), [
+    ("xfs-cut-v4", 1, "in the form of before 2007"), ("xfs-cut-v4", 3, "is damaged, so Linux"), ("xfs-cut", 1, "is damaged, so Linux"),
+    ("xfs-cut", 2, "is damaged, so Linux")])
+def test_a_logged_inode_of_another_version_is_not_taken(tools, name, version, why):
+    data = _raw(name)
+    log, at, [items] = tools.given.xfs_log(data)
+    inode = next(i for i in items if i[0][:2] == b"\x3b\x12")
+    other = [inode[0], inode[1][:4] + bytes([version]) + inode[1][5:], *inode[2:]]
+    ring = tools.given.xfs_records([[other if i is inode else i for i in items]], log.uuid, log.ring.blocks, 100, 3)
+    data[at:at + len(ring)] = ring
+    assert why in _why(data)
+
+
+def test_a_count_of_writes_alone_is_no_change():
+    """What the log holds of version 4 written in place: Linux only begins the inodes' counts of writes again."""
+    data = _raw("xfs-cut-v4")
+    view = _view(data)
+    done = bytearray(view.fh.at(0, len(data)))
+    for number in (16419, 16420, 16421, 16422):
+        at = X._Volume(view.fh, laid_over=True).inode_byte(number)
+        assert done[at:at + 2] == b"IN" and done[at + 30:at + 32] == bytes(2)
+        done[at + 31] = 1
+    with pytest.raises(R.NoReplay, match="in place already") as found:
+        _view(done)
+    assert found.value.nothing
 
 
 def test_damage_never_crashes_and_never_leaves_a_hole(tools):

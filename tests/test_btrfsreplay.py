@@ -1,6 +1,6 @@
 """LABEL@replayed of a Btrfs volume (cdexp/btrfsreplay.py) against what Linux 6.8 lists after its own replay of the same volume.
 
-The volumes btrfs-cut-N are of tests/linuxvm/btrfscuts.py: random work, some of it synced, and the disk copied while mounted. Of 200
+The volumes btrfs-cut-N are of tests/linuxvm/cuts.py: random work, some of it synced, and the disk copied while mounted. Of 200
 such volumes compared on 2026-12-29, 195 were the same in every name, size, owner, mode, link count, attribute and byte (but
 for the empty folder that a snapshot has in the place of a subvolume, of which cdexp gives the name alone), and the
 other five Linux refused to mount, as cdexp makes no view of them. These six run every rule of the replay."""

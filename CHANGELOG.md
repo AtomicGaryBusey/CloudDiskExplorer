@@ -7,6 +7,10 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **New:** `LABEL@replayed` is made of XFS version 4 volumes too, as RHEL 7 and older made them by default: the volume as Linux would show
+  it after it replayed the log, computed in memory. Until now only version 5 had one.
+- **Fixed:** on XFS, a view was made where the log's copy of an inode has a kind, size, flags and extents that do not go together. Linux
+  refuses to mount such a volume, so there is no view now, and the reason is given.
 - **Fixed, can affect results:** on Btrfs, UDF, ISO 9660, in archives, and on SquashFS, cramfs and EROFS, `diff` gave a file that did not change as `modified`
   (`record 6 -> 8`) where one was added or removed before it: the number there is only its place in the list. A created time that differs is
   given in its place (`created A -> B`).

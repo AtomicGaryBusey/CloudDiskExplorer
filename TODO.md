@@ -409,8 +409,7 @@ text) had these already. Left:
   that was off by 419,874 s (ext2:124) was the comparison's own fault.
 - [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
   may have been overwritten: those looked at were overwritten by files the journal never showed.
-- [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
-  them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
+- [ ] `LABEL@replayed` for ext4's fast commits (ext3, ext4 without them, XFS and Btrfs: done; XFS version 4 2026-12-29). Then XFS block map and attribute updates that the log had begun and not finished.
 - [x] (done 2026-12-25) `check-volume` on XFS version 5: the checksum of every block of the volume's own structures.
 - [x] (done 2026-12-25) XFS: the same said by `ls`, `stat` and the index of the inode or folder they read.
 - [x] (done 2026-12-27) XFS: `check-volume` checks quota records.

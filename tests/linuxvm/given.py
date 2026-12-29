@@ -282,6 +282,7 @@ def xfs_log(data) -> tuple:
     sb = X._Volume(io.BytesIO(data))
     at, size = sb.byte(sb.logstart), sb.logblocks * sb.block
     log = X.Log(X.Ring(io.BytesIO(data), at, size // XFS_BB), sb.uuid, sb.v2, sb.unit)
+    log.sealed = sb.v5
     log.find()
     return log, at, [[[r.data for r in regions] for regions in items] for _, items in log.transactions()]
 
@@ -407,18 +408,25 @@ def xfs_states(data) -> tuple:
     went."""
     log, at, [items] = xfs_log(data)
     folder = next(i for i in items if i[0][:2] == b"\x3b\x12" and len(i) > 2 and i[0][4] & 2)
-    other = [folder[0], folder[1], folder[2].swapcase()]
-    assert other[2][:6] == folder[2][:6] and other[2] != folder[2]
+    names, name = bytearray(folder[2]), 6                   # a short folder: its head, then length, offset, name, kind, inode
+    for _ in range(names[0]):
+        end = name + 3 + names[name]
+        names[name + 3:end] = names[name + 3:end].swapcase()    # (a letter can be in an offset too)
+        name = end + 5
+    other = [folder[0], folder[1], bytes(names)]
+    assert other[2] != folder[2]
     return ([other if i is folder else i for i in items], [folder]), log, at
 
 
-def xfs_journal(seed: int) -> bytes:
-    """kernel-xfs-cut with a log written anew: the two states of a folder by turns in 1 to 40 transactions, or as many as
+def xfs_journal(seed: int, name: str = "xfs-cut") -> bytes:
+    """kernel-NAME (xfs-cut, or xfs-cut-v4) with a log written anew: the two states of a folder by turns in 1 to 40 transactions, or as many as
     fill the log, in records of any size, going round its end on some; each kind of damage by turns."""
     chance = random.Random(f"xfs-journal:{seed}")
-    data = bytearray(lzma.decompress((FIXTURES / "kernel-xfs-cut.img.xz").read_bytes()))
+    data = bytearray(lzma.decompress((FIXTURES / f"kernel-{name}.img.xz").read_bytes()))
     (first, second), log, at = xfs_states(data)
     folder = next(i for i in first if len(i) > 2 and i[0][4] & 2)
+    cluster, length, within = struct.unpack_from("<qii", folder[0], 40)
+    v4 = name.endswith("v4")
     damage = XFS_DAMAGE[seed % len(XFS_DAMAGE)]
     count = chance.choice([1, 2, 3, 7, 12, 40, 0])
     per = chance.choice([500, 1000, 4096, 16000, 32256])
@@ -430,7 +438,7 @@ def xfs_journal(seed: int) -> bytes:
             transactions += [second, [folder]] * 20
     if damage == "cancel":                                  # a buffer freed later, and its inodes' too
         item = chance.choice([i for i in first if i[0][:2] == b"\x3c\x12"] + [None])
-        where = item[0][8:16] + item[0][6:8] if item else struct.pack("<qH", 5184, 32)
+        where = item[0][8:16] + item[0][6:8] if item else struct.pack("<qH", cluster, length)
         transactions.append([[struct.pack("<HHHH", 0x123C, 1, 2, struct.unpack("<H", where[8:])[0]) + where[:8]
                               + struct.pack("<I", 0)], *second])
     if damage in ("regions", "item", "pointer", "inode"):
@@ -449,7 +457,7 @@ def xfs_journal(seed: int) -> bytes:
             pointers = bytearray(chance.randbytes(128) if chance.random() < .3 else b"\xff" * 128)
             if chance.random() < .5:
                 pointers[96:100] = bytes(4)
-            items.append([bytearray(struct.pack("<HHHHqII", 0x123C, 2, 1 | 8 << 11, 32, 5184, 1, 1)), pointers])
+            items.append([bytearray(struct.pack("<HHHHqII", 0x123C, 2, 1 | 8 << 11, length, cluster, 1, 1)), pointers])
         transactions[n] = items
     hit = chance.choice([-1, -1, -2, -3, -9, 0, chance.randrange(1 << 16)])
 
@@ -476,10 +484,12 @@ def xfs_journal(seed: int) -> bytes:
         data[at + (block + 2) * XFS_BB] ^= 1
         return bytes(data)
     data[at:at + len(ring)] = ring
-    if damage.startswith("later"):                          # written in place after the log's copies
+    if damage == "later inode" and v4:                      # its count of writes, beside the copies'
+        struct.pack_into(">H", data, cluster * 512 + within + 30, chance.choice([0, 1, 2, 3, 9, 0x7FFF, 0xFFFE, 0xFFFF]))
+    elif damage.startswith("later") and not v4:             # written in place after the log's copies
         newest = xfs_log(data)[0]
         lsn = newest.cycle << 32 | newest.head
-        place, size, fields = (5187 * 512, 512, (112, 100)) if damage == "later inode" else (1024, 512, (320, 312))
+        place, size, fields = (cluster * 512 + within, 512, (112, 100)) if damage == "later inode" else (1024, 512, (320, 312))
         raw = data[place:place + size]
         struct.pack_into(">Q", raw, fields[0], lsn)
         raw[fields[1]:fields[1] + 4] = bytes(4)

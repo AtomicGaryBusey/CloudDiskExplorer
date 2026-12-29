@@ -1,6 +1,6 @@
 """XFS: what Linux would write at its next mount from the log of a volume cut off while mounted (replayed.py's view).
 
-Linux 6.8's fs/xfs/xfs_log_recover.c and the xfs_*_item_recover.c files are followed, version 5 volumes only:
+Linux 6.8's fs/xfs/xfs_log_recover.c and the xfs_*_item_recover.c files are followed:
 
 - The head of the log is where its blocks' cycle numbers step down, taken back to the start of a record written in part.
   The newest record gives the tail. Its last eight records can be torn: at the first of them with a wrong checksum the
@@ -10,6 +10,8 @@ Linux 6.8's fs/xfs/xfs_log_recover.c and the xfs_*_item_recover.c files are foll
   cancelled (freed) later are gathered; none of them is replayed, nor an inode in one. Then, transaction by transaction:
   new inode chunks and buffers, inodes, the unlinked pointers of inode clusters. A buffer or inode is passed by where it
   bears a later LSN than the transaction's.
+- A version 4 volume has no LSN and no checksum in its blocks: every copy is laid over it. Its inodes have a count of the
+  times they were written, and one that was written more often than the log's copy tells is kept.
 - A logged inode is in the log's own form, in the byte order of the machine: it is converted as Linux does.
 
 What Linux does after that is counted, not done (`XfsReplay`): intents without their done item, and unlinked inodes.
@@ -52,6 +54,8 @@ FORM_LINUX_LE = 1
 BLF_INODE_BUF, BLF_CANCEL, BLF_QUOTA = 0x1, 0x2, 0x4 | 0x8 | 0x10
 BLFT_RT = (19, 20)
 CORE = 176                        # an inode's fixed part, version 3
+CORE_V2, CORE_V2_LOG = 100, 96    # version 2: on the disk, and what the log has of it (not the unlinked pointer)
+MOST_WRITES = 0xFFFF              # an inode's count of writes begins again after it
 CORE_LOG = "<2sHbbHIIIHH8s8s8s8sQQI6sBbIHHI"        # struct xfs_log_dinode, to di_gen
 CORE_DISK = CORE_LOG.replace("<", ">")
 BIGTIME, NREXT64 = 0x8, 0x10
@@ -148,6 +152,7 @@ class Log:
         self.good: set = set()                          # records whose checksum was found right
         self.head = self.tail = self.cycle = 0
         self.clean = False
+        self.sealed = True                              # whether a record without a checksum is refused
 
     # -- xlog_find_head
 
@@ -352,7 +357,7 @@ class Log:
         held, ring = 0, self.ring
         try:
             for rec, headers in self._headers_from(self.head, self.tail):
-                if rec.block not in self.good:
+                if self.sealed and rec.block not in self.good:
                     raise refused(f"the log's record at block {rec.block} has no checksum")
                 if rec.form != FORM_LINUX_LE:
                     raise NoReplay(f"the log was written by a machine of another kind (format {rec.form}): only that of a "
@@ -641,6 +646,7 @@ class _Volume:
         if len(raw) < BB or raw[:4] != b"XFSB":
             raise NoReplay("the volume's superblock cannot be read")
         self.block, self.dblocks = struct.unpack_from(">IQ", raw, 4)
+        self.realtime, = struct.unpack_from(">Q", raw, 16)          # the blocks of its realtime device
         self.logstart, = struct.unpack_from(">Q", raw, 48)
         self.agblocks, self.agcount = struct.unpack_from(">II", raw, 84)
         self.logblocks, version, self.sector, self.inode, self.per = struct.unpack_from(">IHHHH", raw, 96)
@@ -648,15 +654,17 @@ class _Volume:
         self.align, = struct.unpack_from(">I", raw, 180)
         self.unit, = struct.unpack_from(">I", raw, 196)
         self.v5, self.v2 = version & 0xF == 5, version & 0xF == 5 or bool(version & 0x400)
-        self.ro, self.incompat, self.log = struct.unpack_from(">III", raw, 212)
-        self.uuid, self.lsn = raw[32:48], struct.unpack_from(">Q", raw, 240)[0]
+        # (version 4 ends before these: what lies there means nothing)
+        self.ro, self.incompat, self.log = struct.unpack_from(">III", raw, 212) if self.v5 else (0, 0, 0)
+        self.uuid, self.lsn = raw[32:48], struct.unpack_from(">Q", raw, 240)[0] if self.v5 else 0
         self.meta_uuid = raw[248:264] if self.v5 and self.incompat & 0x4 else self.uuid
         if not (512 <= self.block <= 65536 and self.block.bit_count() == 1 and self.agblocks and self.agcount
                 and 512 <= self.sector <= 32768 and self.sector.bit_count() == 1 and self.agblklog < 32):
             raise NoReplay("the volume's superblock is damaged")
+        least = 512 if self.v5 else 256
+        if not (least <= self.inode <= min(2048, self.block) and self.inode.bit_count() == 1):
+            raise NoReplay("the volume's superblock is damaged")
         if self.v5:
-            if not (512 <= self.inode <= 2048 and self.inode.bit_count() == 1 and self.inode <= self.block):
-                raise NoReplay("the volume's superblock is damaged")
             fh.seek(0)
             if not laid_over and not _good(fh.read(self.sector), 224):
                 raise refused("the superblock's checksum is wrong")
@@ -683,9 +691,11 @@ def _fields(raw: bytes) -> tuple[int, int, int] | None:
 
 def disk_inode(core: bytes, old: bytes, lsn: int) -> bytearray:
     """A logged inode's fixed part as Linux writes it on the disk (xfs_log_dinode_to_disk). `old`: the inode in place,
-    which keeps its unlinked pointer and what lies behind the fixed part."""
+    which keeps its unlinked pointer and what lies behind the fixed part. Of a version 2 inode Linux sets the count of
+    writes to 0."""
     values = list(struct.unpack_from(CORE_LOG, core))
-    changes, _, flags2, cow, _, born, ino = struct.unpack_from("<QQQI12s8sQ", core, 104)
+    v3 = len(core) == CORE
+    changes, _, flags2, cow, _, born, ino = struct.unpack_from("<QQQI12s8sQ", core, 104) if v3 else (0,) * 7
 
     def time(raw):
         return raw[::-1] if flags2 & BIGTIME else raw[3::-1] + raw[:3:-1]
@@ -696,6 +706,8 @@ def disk_inode(core: bytes, old: bytes, lsn: int) -> bytearray:
     values[17] = counts[3::-1] + (bytes(2) if flags2 & NREXT64 else counts[:3:-1])
     out = bytearray(old)
     struct.pack_into(CORE_DISK, out, 0, *values)
+    if not v3:
+        return out
     struct.pack_into(">QQQI12s", out, 104, changes, lsn, flags2, cow, bytes(12))
     out[144:152] = time(born)
     struct.pack_into(">Q", out, 152, ino)
@@ -703,19 +715,57 @@ def disk_inode(core: bytes, old: bytes, lsn: int) -> bytearray:
     return out
 
 
-def _root(region: bytes, room: int) -> bytes:
+def _damaged_inode(raw: bytes, sb: _Volume, start: int, counts: tuple[int, int]) -> bool:
+    """Whether an inode's kind, size, flags and forks do not go together (xfs_dinode_verify). `start`: where its forks
+    begin; `counts`: the extents of its data and of its attributes. (Linux 6.8 also refuses a small folder not in
+    the inode, and an empty one. Newer versions do not, nor does this.)"""
+    mode, form = struct.unpack_from(">HxB", raw, 2)
+    size, blocks, hint = struct.unpack_from(">QQI", raw, 56)
+    flags, = struct.unpack_from(">H", raw, 90)
+    kind, fork, room = mode & 0o170000, raw[82] * 8, len(raw) - start
+    regular, folder, realtime = kind == 0o100000, kind == 0o040000, flags & 1
+    if size >> 63 or blocks and not any(counts) or realtime and mode and not sb.realtime:
+        return True
+    if fork and (form > 3 or (fork != 8 if form == 0 else fork >= room)):
+        return True
+    # xfs_inode_validate_extsize: the hint of an extent's size, for a file's own or for what is made in a folder
+    if flags & 0x800 and not regular or flags & 0x1000 and not folder or (not hint if flags & 0x1800 else hint and mode) \
+            or hint > (0x1FFFFF if realtime else min(sb.agblocks // 2, 0x1FFFFF)):
+        return True
+    more, = struct.unpack_from(">Q", raw, 120) if sb.v5 else (0,)
+    if more & 6 and not sb.ro & 4 or more & 2 and (not regular or realtime) or more & BIGTIME and not sb.incompat & 8:
+        return True                                         # shared blocks, and times past 2038, where the volume has none
+
+    def damaged(form, room, extents):
+        return form not in (1, 2, 3) or form == 1 and extents > 0 or form == 2 and extents > room // 16
+    if regular or folder or kind == 0o120000:
+        within = fork or room
+        if damaged(form, within, counts[0]) or form == 1 and (regular or size > within):
+            return True
+    elif mode and (kind not in (0o010000, 0o020000, 0o060000, 0o140000) or form):
+        return True
+    return damaged(raw[83], room - fork, counts[1]) if fork else raw[83] not in (0, 2) or counts[1] > 0
+
+
+def _written_since(core: bytes, old: bytes) -> bool:
+    """Whether a version 2 inode was written in place after the log's copy of it, by its count of writes (di_flushiter)."""
+    copy, there = struct.unpack_from("<H", core, 30)[0], struct.unpack_from(">H", old, 30)[0]
+    return copy < there and not (there == MOST_WRITES and copy < MOST_WRITES >> 1)
+
+
+def _root(region: bytes, room: int, head: int) -> bytes:
     """A fork's B+tree root as the disk has it (xfs_bmbt_to_bmdr): the keys and pointers of the one in memory moved
-    together behind a header of 4 bytes."""
-    if len(region) < 72:
+    together behind a header of 4 bytes, in place of one of `head`."""
+    if len(region) < head:
         raise refused("the log has an inode with a damaged B+tree root")
     level, count = struct.unpack_from(">HH", region, 4)
-    most, held = (room - 4) // 16, (len(region) - 72) // 16
+    most, held = (room - 4) // 16, (len(region) - head) // 16
     if not level or count > min(most, held):
         raise refused("the log has an inode with a damaged B+tree root")
     out = bytearray(4 + most * 16)
     struct.pack_into(">HH", out, 0, level, count)
-    out[4:4 + 8 * count] = region[72:72 + 8 * count]
-    pointers = 72 + 8 * held
+    out[4:4 + 8 * count] = region[head:head + 8 * count]
+    pointers = head + 8 * held
     out[4 + 8 * most:4 + 8 * most + 8 * count] = region[pointers:pointers + 8 * count]
     return bytes(out)
 
@@ -792,7 +842,7 @@ class _Changes:
             self.replay.quota += 1
             return
         head = self._read(at, min(length, BB))
-        fields = _fields(head)
+        fields = _fields(head) if self.sb.v5 else None
         if fields and flags >> L.BLFT_SHIFT & L.BLFT_MASK not in BLFT_RT:
             there = self._lsn(at, head, fields)
             if there and there >= self.lsn:
@@ -805,7 +855,7 @@ class _Changes:
             return self.unlinked(at, length, chunks)
         for offset, region, within in chunks:
             self.view.lay(at + offset, region, within)
-        self._laid(at, _fields(self._read(at, min(length, BB))))
+        self._laid(at, _fields(self._read(at, min(length, BB))) if self.sb.v5 else None)
         return None
 
     def _lsn(self, at: int, head: bytes, fields) -> int:
@@ -876,47 +926,51 @@ class _Changes:
         if offset < 0 or offset + sb.inode > length or at != sb.inode_byte(ino) or not fields & L.ILOG_CORE:
             raise NoReplay(f"the log puts inode {ino} where no such inode is, which Linux does not look for")
         core = regions[1].data if len(regions) > 1 else b""
-        if len(core) != CORE or core[:2] != b"NI" or core[4] != 3:
+        size = CORE if sb.v5 else CORE_V2_LOG
+        if len(core) == size and core[:2] == b"NI" and core[4] == 1 and not sb.v5:
+            raise NoReplay(f"the log has inode {ino} in the form of before 2007 (version 1), which is not followed here")
+        if len(core) != size or core[:2] != b"NI" or core[4] != (3 if sb.v5 else 2):
             raise refused(f"the log's copy of inode {ino} is damaged")
         old = self._read(at, sb.inode)
-        there = self._lsn(at, old, INODE_FIELDS)
-        if there > self.lsn:
+        if self._lsn(at, old, INODE_FIELDS) > self.lsn if sb.v5 else _written_since(core, old):
             return
         new = disk_inode(core, old, self.lsn)
-        mode, form = struct.unpack_from(">HxB", new, 2)
-        allowed = {0o100000: (2, 3), 0o040000: (1, 2, 3)}.get(mode & 0o170000)
-        fork = new[82] * 8
-        if (allowed and form not in allowed) or struct.unpack_from(">Q", new, 152)[0] != ino \
-                or new[160:176] != sb.meta_uuid or CORE + fork > sb.inode:
+        fork, start = new[82] * 8, CORE if sb.v5 else CORE_V2
+        if start + fork > sb.inode or sb.v5 and (
+                struct.unpack_from(">Q", new, 152)[0] != ino or new[160:176] != sb.meta_uuid):
             raise refused(f"the log's copy of inode {ino} is damaged")
-        many = new[127] & NREXT64                       # xlog_dinode_verify_extent_counts
+        many = sb.v5 and new[127] & NREXT64             # xlog_dinode_verify_extent_counts
         blocks, pad = struct.unpack_from(">Q", new, 64)[0], core[80:82] if many else core[24:32]
-        extents = sum(struct.unpack_from(">Q44xI" if many else ">52xIH", new, 24))
-        if any(pad) or extents > blocks or many and not sb.incompat & 0x20:
+        extents = struct.unpack_from(">Q44xI" if many else ">52xIH", new, 24)
+        if sb.v5 and any(pad) or sum(extents) > blocks or many and not sb.incompat & 0x20:
             raise refused(f"the log's copy of inode {ino} has a number of extents that cannot be")
         if fields & L.ILOG_DEV:
-            new[CORE:CORE + 4] = regions[0].data[24 if len(regions[0].data) == 56 else 20:][:4][::-1]
+            new[start:start + 4] = regions[0].data[24 if len(regions[0].data) == 56 else 20:][:4][::-1]
         parts = [r.data for r in regions[2:]]
-        for flags, root, start, end in ((L.ILOG_DDATA | L.ILOG_DEXT, L.ILOG_DBROOT, CORE, CORE + fork if fork else sb.inode),
-                                        (L.ILOG_ADATA | L.ILOG_AEXT, L.ILOG_ABROOT, CORE + fork, sb.inode)):
+        for flags, root, begin, end in ((L.ILOG_DDATA | L.ILOG_DEXT, L.ILOG_DBROOT, start, start + fork if fork else sb.inode),
+                                        (L.ILOG_ADATA | L.ILOG_AEXT, L.ILOG_ABROOT, start + fork, sb.inode)):
             if not fields & (flags | root):
                 continue
             if not parts:
                 raise refused(f"the log's copy of inode {ino} is not whole")
             data = parts.pop(0)
             if fields & root:
-                data = _root(data, end - start)
-            if start + len(data) > end:
+                data = _root(data, end - begin, 72 if sb.v5 else 24)
+            if begin + len(data) > end:
                 raise refused(f"the log's copy of inode {ino} is larger than an inode")
-            new[start:start + len(data)] = data
+            new[begin:begin + len(data)] = data
+        if _damaged_inode(new, sb, start, extents):
+            raise refused(f"the log's copy of inode {ino} is damaged")
         self.view.hold(at, new, regions[1].places[0][1])
-        self._laid(at, INODE_FIELDS)
+        self._laid(at, INODE_FIELDS if sb.v5 else None)
+        if not sb.v5:
+            self.masks.setdefault(at, set()).add((30, 2))       # the count of writes, which says nothing of the file
 
     def whole_cluster(self, at: int, length: int) -> None:
         """xfs_inode_buf_verify, which the buffer under a logged inode has to pass."""
         raw = self._read(at, length)
         for i in range(0, length - self.sb.inode + 1, self.sb.inode):
-            if raw[i:i + 2] != b"IN" or raw[i + 4] != 3:
+            if raw[i:i + 2] != b"IN" or raw[i + 4] not in ((3,) if self.sb.v5 else (1, 2)):
                 raise refused(f"what the log takes for the inodes at volume byte {at} are none")
 
     def differs(self) -> int:
@@ -1022,11 +1076,12 @@ def replay(volume) -> tuple[Overlay, Replay]:
     if not 0 < size <= L.MAX_LOG or size % BB or at + size > min(sb.size, volume.size):
         raise NoReplay("the superblock gives a log that cannot be")
     log = Log(Ring(volume.fh, at, size // BB), sb.uuid, sb.v2, sb.unit)
+    log.sealed = sb.v5
     log.find()
     if log.clean:
         raise NoReplay("the volume was unmounted cleanly: its log holds nothing to replay", nothing=True)
-    if not sb.v5:
-        raise NoReplay("a replayed view is made of XFS version 5 only, and this volume is version 4")
+    if not sb.v2:
+        raise NoReplay("the log is of version 1, which is not followed here")
     if sb.incompat & NEEDSREPAIR:
         raise refused("the volume is marked as needing xfs_repair")
     if sb.incompat & ~KNOWN_INCOMPAT or sb.ro & ~KNOWN_RO or sb.log & ~KNOWN_LOG:

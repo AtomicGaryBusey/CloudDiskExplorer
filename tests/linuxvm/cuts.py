@@ -1,6 +1,7 @@
-"""Random Btrfs volumes that lost their power: each image as it lay, and what Linux lists before and after its replay. As root, in a
-throwaway VM with btrfs-progs; no KVM is needed. The volumes tests/fixtures/btrfs-cut-N are its seeds N (Linux 6.8).
-usage: gen.py OUTDIR FIRST LAST"""
+"""Random Btrfs or XFS volumes that lost their power: each image as it lay, and what Linux lists before and after its replay. As root,
+in a throwaway VM with btrfs-progs and xfsprogs; no KVM is needed. The volumes tests/fixtures/btrfs-cut-N are its seeds N of btrfs,
+xfs4-cut-N those of xfs4 (Linux 6.8). What Linux lists of XFS is in guest.py's form, which compare.py reads.
+usage: cuts.py OUTDIR btrfs|xfs4|xfs5 FIRST LAST"""
 import hashlib
 import json
 import os
@@ -10,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-out, first, last = Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+out, FS, first, last = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
 out.mkdir(exist_ok=True)
 
 def run(*a): return subprocess.run(a, check=True, capture_output=True, text=True)
@@ -45,6 +46,9 @@ def work(top, rng, steps, sync):
             try: (os.fdatasync if rng.random() < .2 else os.fsync)(fd)
             finally: os.close(fd)
     for n in range(steps):
+        if FS != "btrfs" and rng.random() < .04:        # all that is only in the log is written in place
+            run("fsfreeze", "-f", top)
+            run("fsfreeze", "-u", top)
         op = rng.choice("create create create append over trunc punch falloc unlink rename rename link symlink mkdir rmdir xattr rmxattr chmod replace reflink fsync fsync fsyncdir tmp exchange".split())
         try:
             f, d = pick("file"), pick("dir")
@@ -85,31 +89,70 @@ def work(top, rng, steps, sync):
             if sync and (op.startswith("fsync") or rng.random() < .35): fsync(touched)
         except (OSError, subprocess.CalledProcessError): pass
 
-for seed in range(first, last + 1):
-    rng = random.Random(seed)
-    TMP = seed % 10 == 9
-    img, mnt = Path(f"/var/tmp/bx-{seed}.img"), f"/mnt/bx-{seed}"
-    os.makedirs(mnt, exist_ok=True)
-    with open(img, "wb") as h: h.truncate(rng.choice([120, 160, 300]) << 20)
+def btrfs(rng, img, mnt, result):
+    """Make, mount and use a Btrfs volume, up to where it is cut off."""
     args = ["-q", "-f", "--csum", rng.choice(["crc32c", "crc32c", "xxhash", "sha256", "blake2"]), "-n", rng.choice(["4096", "16384", "16384", "65536"])]
     if rng.random() < .3: args += ["-O", "^no-holes"]
     run("mkfs.btrfs", *args, str(img))
     opts = "loop,commit=300" + rng.choice(["", "", ",compress-force=zstd", ",compress=lzo", ",nodatacow", ",max_inline=0"])
     run("mount", "-o", opts, str(img), mnt)
-    result = {"seed": seed, "mkfs": args, "mount": opts}
+    result.update(mkfs=args, mount=opts)
+    run("btrfs", "-q", "subvolume", "create", f"{mnt}/sub")
+    work(mnt, rng, rng.randrange(5, 120), False)
+    run("btrfs", "filesystem", "sync", mnt)
+    if rng.random() < .3:
+        subprocess.run(["btrfs", "-q", "subvolume", "snapshot", mnt, f"{mnt}/snap"]); run("btrfs", "filesystem", "sync", mnt)
+    work(mnt, rng, rng.randrange(3, 90), True)
+
+def xfs(rng, img, mnt, result):
+    block = rng.choice([512, 1024, 4096, 4096] if FS == "xfs4" else [1024, 4096, 4096])
+    inode = rng.choice([n for n in ((256, 256, 512, 1024) if FS == "xfs4" else (512, 512, 1024)) if n * 2 <= block])
+    args = ["-q", "-f", "-b", f"size={block}", "-i", f"size={inode}", "-d", f"agcount={rng.choice([1, 2, 4])}"]
+    args += ["-m", "crc=0,finobt=0", "-n", f"ftype={rng.randrange(2)}"] if FS == "xfs4" else ["-m", "crc=1"]
+    log = rng.choice([[], ["-l", "su=16k"], ["-l", "su=64k"]] + ([["-l", "lazy-count=0"]] if FS == "xfs4" else []))
+    for size in rng.sample([["-l", f"size={n}m"] for n in (3, 5, 8)], 3) + [[]]:       # the smallest that it takes is by its options
+        made = subprocess.run(["mkfs.xfs", *args, *log, *size, str(img)], capture_output=True, text=True, env=ANY_SIZE)
+        if not made.returncode: break
+    else: raise RuntimeError(f"{args + log}: {made.stderr}")
+    result.update(mkfs=args + log + size, mount="loop,nouuid")
+    run("mount", "-o", "loop,nouuid", str(img), mnt)
+    os.mkdir(f"{mnt}/sub")
+    work(mnt, rng, rng.randrange(5, 120), False)
+    if rng.random() < .7: os.sync()
+    work(mnt, rng, rng.choice([3, 20, 90, 300]), True)
+    if seed >= 1000:                                    # inodes go to their place, and the log does not tell it yet
+        Path("/proc/sys/fs/xfs/xfssyncd_centisecs").write_text("100")
+        for _ in range(rng.randrange(1, 4)):
+            time.sleep(rng.random() * 1.5)
+            work(mnt, rng, rng.choice([0, 1, 4]), True)
+
+ANY_SIZE = {**os.environ, "TEST_DIR": "/tmp", "TEST_DEV": "/dev/null", "QA_CHECK_FS": "1"}
+if FS == "btrfs":
+    make, HOW = btrfs, (("before", "loop,ro,rescue=nologreplay"), ("after", "loop,noatime"))
+else:
+    import guest
+
+    make, HOW = xfs, (("before", "loop,ro,norecovery,nouuid"), ("after", "loop,noatime,nouuid"))
+    def listing(top): return guest.view(os.fsencode(top))
+
+for seed in range(first, last + 1):
+    rng = random.Random(seed)
+    TMP = seed % 10 == 9
+    img, mnt = Path(f"/var/tmp/{FS}-{seed}.img"), f"/mnt/{FS}-{seed}"
+    os.makedirs(mnt, exist_ok=True)
+    with open(img, "wb") as h: h.truncate(rng.choice([120, 160, 300]) << 20)
+    result = {"seed": seed}
     try:
-        run("btrfs", "-q", "subvolume", "create", f"{mnt}/sub")
-        work(mnt, rng, rng.randrange(5, 120), False)
-        run("btrfs", "filesystem", "sync", mnt)
-        if rng.random() < .3:
-            subprocess.run(["btrfs", "-q", "subvolume", "snapshot", mnt, f"{mnt}/snap"]); run("btrfs", "filesystem", "sync", mnt)
-        work(mnt, rng, rng.randrange(3, 90), True)
+        make(rng, img, mnt, result)
         live = out / f"{seed}.img"
         run("cp", "--sparse=always", str(img), str(live))
-    finally: run("umount", mnt)
-    for which, how in (("before", "loop,ro,rescue=nologreplay"), ("after", "loop,noatime")):
+    except Exception as exc:
+        print(seed, "NOT MADE", exc, getattr(exc, "stderr", ""), flush=True)
+        continue
+    finally: subprocess.run(["umount", mnt])
+    for which, how in HOW:
         for attempt in range(6):
-            copy = Path(f"/var/tmp/bx-{seed}-{which}-{attempt}.img"); run("cp", "--sparse=always", str(live), str(copy))
+            copy = Path(f"/var/tmp/{FS}-{seed}-{which}-{attempt}.img"); run("cp", "--sparse=always", str(live), str(copy))
             try:
                 run("mount", "-o", how, str(copy), mnt); result[which] = listing(mnt); run("umount", mnt); break
             except subprocess.CalledProcessError as exc: refused = exc.stderr[-200:]; time.sleep(.3)

@@ -356,7 +356,7 @@ one.
 | `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
 | `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
 | `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
-| `LABEL@replayed` | The ext3, ext4, XFS (version 5) or Btrfs volume `LABEL` with its journal (Btrfs: log tree) replayed in memory: what Linux would show after its next mount. Listed by `info` only where that differs. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed). |
+| `LABEL@replayed` | The ext3, ext4, XFS or Btrfs volume `LABEL` with its journal (Btrfs: log tree) replayed in memory: what Linux would show after its next mount. Listed by `info` only where that differs. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed). |
 | `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. Joliet comes before a Rock Ridge tree that has the Rock Ridge mark but no names, as macOS's `hdiutil` writes it: that one has only the short upper-case names of ISO 9660. |
 | `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |
 | `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
@@ -1870,8 +1870,7 @@ is in place already, `volinfo` alone says that. With `data=journal`, ext4 logs c
 file whose size and times are right can have older contents.
 
 To see the volume as Linux would show it, open `LABEL@replayed` ([below](#a-volume-with-its-journal-replayed)). Examine
-both: each can list files that the other does not. There is none of an XFS version 4 volume (as RHEL 7 and older made
-them): keep the image as it is, and mount a second copy of it in Linux, which replays the log.
+both: each can list files that the other does not.
 
 [`xfs-log`](#xfs-log) and [`ext-journal`](#ext-journal) list what the journal holds. Files listed here that Linux would
 no longer show after its replay are evidence and stay listed.
@@ -1892,7 +1891,7 @@ the replayed view, or the reason why there is none, says it too. An index made b
 
 #### A volume with its journal replayed
 
-Where the journal of an ext3, ext4 or XFS version 5 volume, or the log tree of a Btrfs volume, holds changes that are not in place, `info` lists a second volume beside it,
+Where the journal of an ext3, ext4 or XFS volume, or the log tree of a Btrfs volume, holds changes that are not in place, `info` lists a second volume beside it,
 `LABEL@replayed`:
 
 ```
@@ -1918,6 +1917,10 @@ read from. The view has its own index.
   free, and updates of the reverse map or of reference counts, change no file: the note counts them. Block map and attribute
   updates can change a file: where there are any, the note begins with how many were left out. Quota records are left out
   too, and counted.
+- **XFS version 4** (as RHEL 7 and older made them by default) has no checksums in its blocks. cdexp checks those of the log's
+  records, where Linux wrote them, and the parts of each inode, as Linux does. Compared with Linux 6.8 on 265 random volumes copied
+  while mounted: the 222 views were the same in every name, size, time, mode, owner, link count, attribute and byte of contents, and
+  on the other 43 Linux's replay changed nothing either. A log of version 1, or an inode in the form from before 2007, is not followed.
 - **Btrfs.** The log's items are laid over the trees of each subvolume in memory: names, inodes, extents, attributes and checksums.
   The files' contents are checked against the checksums that the log has for them. Linux also gives each file and folder whose names
   the replay changes the time of that replay. The view keeps the times that the disk has. There is no view where the log takes away
@@ -1933,7 +1936,7 @@ read from. The view has its own index.
   damage: Linux ends the replay before them, and so does cdexp. A journal without checksums can be damaged with neither
   noticing.
 - There is no view either when the journal is on another device, names more than 262,144 blocks, or names a block past the
-  volume's end or of the journal itself; or when an XFS volume is version 4, has features not known to cdexp, or has a log
+  volume's end or of the journal itself; or when an XFS volume has features not known to cdexp, or has a log
   written by a big-endian machine. A view is never given in part.
 - **Checksums in place.** Linux puts the checksum of an XFS block or inode right as it writes it. cdexp writes nothing, so in
   the view a block from the log has an older checksum than its contents. That is no damage.
@@ -1945,7 +1948,10 @@ opened (from the page cache for a remote disk). It was compared with Linux 6.8 a
 cut off while mounted: every name, time, size and SHA-256, and the reasons for no view on more than 1,000 journals with
 damage put in (`tests/linuxvm`). XFS was compared the same way on 321 random volumes and 1,064 logs with damage put in. On 22
 of those logs Linux refused the mount and cdexp gave a view, and on 3 it could not read a file or folder that the view lists:
-the damage was in what an item says, with its checksum put right. cdexp does not check whether what an item says can be.
+the damage was in what an item says, with its checksum put right. Since 2026-12-29 cdexp checks the parts of a logged inode as Linux
+does. On 709 such logs, of versions 4 and 5, Linux then refused three that cdexp gives a view of: the replay had succeeded, and
+Linux failed as it freed a deleted file. On two it could not read a folder that the view lists. On 17 others there is no view,
+though Linux mounts the volume: their logs break rules that Linux does not check.
 
 ### index
 

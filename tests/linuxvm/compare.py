@@ -224,7 +224,15 @@ def compare_entry(session, report, entry, row, path, strict=True):
             report.add("SILENT contents of a file Linux cannot read", path, f"{size} bytes, Linux errno {entry['read_error']}")
     streams = json.loads(row["streams"] or "{}")
     if entry.get("xattrs") and not streams:
-        report.live["entries whose extended attributes cdexp does not list"] += 1
+        from cdexp import xattrs                    # (not in the index: `cdexp xattr` reads them)
+
+        found, problems = xattrs.of_entry(session.volume, int(row["ref"])) if "xattrs" in entry else ([], [])
+        have = {a["name"].encode("utf-8", "surrogateescape").hex(): a["value"].hex() if a["value"] is not None else None
+                for a in found}
+        report.live["entries whose extended attributes were read"] += 1
+        if have != entry["xattrs"] or problems:
+            report.add("SILENT extended attributes" if not problems else "LOUD extended attributes", path,
+                       f"{have}, Linux {entry['xattrs']} {problems}"[:600])
     elif streams:
         want = {bytes.fromhex(k).decode("utf-8", "surrogateescape"): len(v) // 2 for k, v in entry.get("xattrs", {}).items()}
         if session.volume.fs_type == "jffs2":       # an ACL is given in JFFS2's own form, as cdexp/jffs2.py says
