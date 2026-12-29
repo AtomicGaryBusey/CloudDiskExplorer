@@ -979,24 +979,79 @@ def test_a_volume_of_too_many_clusters_says_that_they_were_not_compared(tmp_path
     assert "problems" not in _built(BadDisk(bytes(_fat32())), tmp_path)[3].meta()
 
 
-def test_crafted_chains_that_many_entries_share_are_followed_within_a_budget():
-    followed = []
+class Clusters:
+    """What unnamed.exfat asks of a volume of 1,000 clusters, all in use; `breaks`: its chains end after one cluster."""
 
-    class Fs:
-        root_cluster, own_clusters = 2, []
-        has_bitmap = staticmethod(lambda: True)
-        allocation_bitmap = staticmethod(lambda: b"\xff" * 125)
-        bitmap_not_read = staticmethod(lambda: [])
+    root_cluster, own_clusters, breaks = 2, [], False
 
-        @staticmethod
-        def chain_of(first, most):
-            followed.append(most)
-            return list(range(first, min(first + most, 1002))), False
+    def __init__(self):
+        self.followed = []
+
+    def has_bitmap(self):
+        return True
+
+    def allocation_bitmap(self):
+        return b"\xff" * 125
+
+    def bitmap_not_read(self):
+        return []
+
+    def chain_of(self, first, most):
+        self.followed.append(most)
+        return ([first], True) if self.breaks and first != 2 else (list(range(first, min(first + most, 1002))), False)
+
+
+def _named(*runs, chains=()):
     named = unnamed.Named(1000)
     named.ends.met("/a", bytes(512), 0)
-    named.chains = [(3, 900)] * 5000
-    unnamed.exfat(Fs, named)
-    assert sum(followed) < 5000
+    for first, count in runs:
+        named.names(first, count)
+    for first, count in chains:
+        named.names(first, count, chain=True)
+    return named
+
+
+def test_crafted_entries_that_share_clusters_do_not_hide_that_names_can_be_missing():
+    """The commit security review: such claims cancelled the warning, or took a very long time to add up."""
+    fs = Clusters()
+    fs.root_cluster = 1001
+    said = unnamed.exfat(fs, _named(chains=[(3, 900)] * 5000))
+    assert sum(fs.followed) < 5000 and said.startswith("whether clusters are in use that nothing listed names is not known")
+    fs = Clusters()
+    fs.root_cluster, fs.breaks = 1001, True
+    fs.chain_of = lambda first, most: ([first], first != 1001)
+    said = unnamed.exfat(fs, _named(chains=[(3, 900), (4, 900)]))
+    assert said.startswith("997 cluster(s) are " + MISSING) and said.endswith("Some can be of the 2 listed entries whose cluster chain breaks")
+
+
+def test_the_clusters_of_many_entries_are_set_once():
+    named = _named((5, 10), (3, 4), (8, 2), (900, 5000), (1002, 1), (1, 7), (0, 3), (20, 0))
+    assert [n for n, flag in enumerate(named.flags()) if flag] == [*range(3, 15), *range(900, 1002)] and len(named.flags()) == 1002
+    written = []
+
+    class Counting(bytearray):
+        def __setitem__(self, at, value):
+            written.append(len(value))
+            super().__setitem__(at, value)
+    unnamed_bytearray, unnamed.bytearray = getattr(unnamed, "bytearray", None), Counting
+    try:
+        _named(*[(2, 1000)] * 3000).flags()
+    finally:
+        del unnamed.bytearray
+    assert unnamed_bytearray is None and sum(written) == 1000
+
+
+def test_a_boot_sector_with_no_data_area_ends_no_index(tmp_path):
+    """The commit security review: a negative number of clusters raised ValueError, and nothing of the volume was listed."""
+    data = _image("floppy-1440")
+    whole = _built(BadDisk(bytes(data)), tmp_path)[1]
+    struct.pack_into("<H", data, 19, 20)                    # 20 sectors in all, and the root folder alone ends at 33
+    volume, rows, _, _ = _built(BadDisk(bytes(data)), tmp_path)
+    assert fatdeleted.data_clusters(volume.fs) < 2 and "/A long file name.txt" in rows and len(rows) > len(whole) / 2
+    named = unnamed.Named(-5000)
+    named.names(0)
+    named.names(7)
+    assert not named.flags()[2:] and len(named.flags()) == 2
 
 
 @pytest.mark.parametrize("name", ["floppy-1440", "fat16-zip", "fat32-names"])

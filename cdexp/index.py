@@ -2011,10 +2011,7 @@ def _build_exfat(volume: Volume, disk, index: Index, log) -> dict:
                 unreadable.record(child_path, lost, "what is known of its clusters could not be read: ")
             if not child.deleted and child.allocated and child.size:
                 clusters = -(-child.size // fs.cluster_size)
-                if child.contiguous:
-                    named.names(child.first_cluster, clusters)
-                else:
-                    named.chains.append((child.first_cluster, min(clusters, fs.cluster_count)))
+                named.names(child.first_cluster, clusters, chain=not child.contiguous)
             kind = "dir" if child.is_dir else "file"
             # The UTC offset the writer recorded with each time (created, modified, accessed), in minutes east:
             # kept in the ntfs column (the per-entry JSON of every file system that has such details).

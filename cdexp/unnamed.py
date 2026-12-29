@@ -18,25 +18,36 @@ BYTES = [bytes(byte >> bit & 1 for bit in range(8)) for byte in range(256)]
 
 
 class Named:
-    """What the live entries of a volume name: `flags` has a byte for each cluster number."""
+    """What the live entries of a volume name. Kept as numbers alone, as a volume can hold millions of files."""
 
     def __init__(self, clusters: int):
-        self.end = clusters + 2
-        self.flags = bytearray(self.end) if clusters <= MOST else None
+        self.end = max(0, clusters) + 2         # (a crafted boot sector's data area can end before it begins)
+        self.few = clusters <= MOST
         self.ends = Ends()
-        self.chains: list[tuple[int, int]] = []     # exFAT's (first cluster, count) that are followed in its FAT
+        self.runs = array("Q")                  # first cluster << 32 | how many follow each other
+        self.chains = array("Q")                # exFAT's that are followed in its FAT, in the same form
 
-    def names(self, first: int, count: int = 1) -> None:
-        if self.flags is not None and 2 <= first < self.end:
-            count = min(count, self.end - first)
-            self.flags[first:first + count] = b"\1" * count
+    def names(self, first: int, count: int = 1, chain: bool = False) -> None:
+        if self.few and 2 <= first < self.end and count > 0:
+            (self.chains if chain else self.runs).append(first << 32 | min(count, self.end - first if not chain else self.end))
+
+    def flags(self) -> bytearray:
+        """A byte for each cluster number: whether `runs` have it. Each is set once, however many entries claim it."""
+        out, done = bytearray(self.end), 0
+        for run in sorted(self.runs):
+            first, end = run >> 32, (run >> 32) + (run & 0xFFFFFFFF)
+            first = max(first, done)
+            if first < end:
+                out[first:end] = b"\1" * (end - first)
+                done = end
+        return out
 
     @property
     def asked(self) -> bool:
-        return self.flags is not None and bool(self.ends.folders)
+        return self.few and bool(self.ends.folders)
 
     def not_compared(self) -> str | None:
-        if self.flags is None and self.ends.folders:
+        if not self.few and self.ends.folders:
             return (f"whether clusters are in use that nothing listed names was not looked at, as the volume has more than {MOST:,}: "
                     f"`check-volume` does")
         return None
@@ -56,21 +67,26 @@ def exfat(fs, named: Named) -> str | None:
     for start, end in fs.bitmap_not_read():         # what cannot be read of it is not said to be in use
         start, end = min(2 + start * 8, named.end), min(2 + end * 8, named.end)
         in_use[start:end] = bytes(end - start)
-    in_use = int.from_bytes(in_use, "little")
+    in_use, flags = int.from_bytes(in_use, "little"), named.flags()
 
     def left() -> int:
-        return (in_use ^ in_use & int.from_bytes(named.flags, "little")).bit_count()
-    unknown, budget = 0, 2 * named.end              # (crafted entries can share one long chain)
+        return (in_use ^ in_use & int.from_bytes(flags, "little")).bit_count()
+    broken, budget = 0, 2 * named.end
     if left():
-        for first, count in [(fs.root_cluster, 0), *fs.own_clusters, *named.chains]:
-            found, broken = fs.chain_of(first, min(count or named.end, max(0, budget)))
-            budget -= len(found)
+        for first, count in [(fs.root_cluster, 0), *fs.own_clusters, *((c >> 32, c & 0xFFFFFFFF) for c in named.chains)]:
+            if budget <= 0:
+                return (f"whether clusters are in use that nothing listed names is not known, as entries share clusters, more than the "
+                        f"volume has: {named.ends.said()}")
+            found, breaks = fs.chain_of(first, min(count or named.end, budget))
+            budget -= max(1, len(found))
             for cluster in found:
-                named.names(cluster)
-            if broken or len(found) < count:        # they are the entry's all the same, wherever they are
-                unknown += max(0, count - len(found))
-    count = left() - unknown
-    return said(count, "cluster(s)", named.ends, ", and each empty one") if count > 0 else None
+                flags[cluster] = 1
+            broken += breaks or len(found) < count
+    count = left()
+    if not count:
+        return None
+    return said(count, "cluster(s)", named.ends, ", and each empty one") + (
+        f". Some can be of the {broken} listed entries whose cluster chain breaks" if broken else "")
 
 
 def fat(fs, named: Named) -> str | None:
@@ -80,7 +96,7 @@ def fat(fs, named: Named) -> str | None:
     table = fs.fat
     end = min(named.end, table.entry_count)
     values = _entries(table, end)
-    pointed = bytearray(named.flags)
+    pointed = named.flags()
     # an entry of the first FAT that leads nowhere is read from the second (fatfix), so what either leads to has a name
     second = getattr(table, "cdexp_second", None) if table.cdexp_from_second else None
     for entries in (values, *([_entries(second, end)] if second is not None else [])):
