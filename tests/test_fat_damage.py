@@ -310,8 +310,9 @@ def test_the_api_gives_the_note_of_an_entry_that_was_lost(env, server, monkeypat
     assert not listed[other].get("entry_note") and not entry(other).get("entry_note")
     monkeypatch.setattr(files, "damage_passed_said", lambda volume, row: "read past damage")
     assert entry()["entry_note"] == f"{NO_SHORT_ENTRY}; read past damage" and entry(other)["entry_note"] == "read past damage"
-    monkeypatch.setattr(files, "damage_passed_said", lambda volume, row: NO_SHORT_ENTRY)
-    assert entry()["entry_note"] == NO_SHORT_ENTRY
+    for said in (NO_SHORT_ENTRY, NO_SHORT_ENTRY[4:40]):             # said there already, whole or as a part of it
+        monkeypatch.setattr(files, "damage_passed_said", lambda volume, row, said=said: said)
+        assert entry()["entry_note"] == NO_SHORT_ENTRY
 
 
 def test_a_fat_root_that_holds_nothing_is_said(tmp_path):
