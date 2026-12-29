@@ -145,6 +145,67 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261229: 900dd255 (named 2026-12-29, tag object `aaa937f6`)
+
+The forty-third named build, named on my own judgment under the owner's standing word of 2026-12-19. 13 commits after `stable-20261228d`, records of
+builds and tests among them. It is named out of the daily rhythm for its first change. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** on HFS+, where one part of the volume's attributes file is damaged, every file with an extended attribute was listed,
+  copied and hashed as an empty one. Their sizes and contents come from the catalog now, with a note. A compressed file needs the lost attribute: it is
+  refused (tests/test_hfs_lost_attributes.py). HFS+ and APFS volumes are indexed again. Results of earlier builds that show empty files on HFS+, where
+  the index's problems name unreadable extended attributes, should be made again.
+- **Fixed, can affect results:** on ext2, ext3 and ext4 a file whose inode reads as zeros was listed as something of no type, and `cat`, the GUI's
+  download and the MCP server gave it as empty. It is listed by its name and type with a note, has no owner, and its contents are refused
+  (tests/test_damaged_folders.py, tests/test_lost_beside_whole.py, which was added after this build and passes on it).
+- **Fixed, can affect results:** `check-times` calls no time forged where the change journal that could explain it was not read whole, and its `logfile`
+  check none where that journal is not there or does not reach back far enough. `burns` says when its journal was not read whole
+  (tests/test_journals_listed_never_read.py).
+- **Fixed:** `cp` and the GUI's export name a path asked for that has no contents to copy, such as a symlink or a device, and count those below a folder
+  (tests/test_left_out.py; feature `export-left-out`).
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- For a Btrfs volume with a log tree there is no view with the log replayed: what it holds is counted and named, not listed.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+- **Can affect results:** \* on JFFS2 a file with a lost or damaged node can be given with other bytes, its own older ones or zeros, and no word of it. The
+  build before this one has the fault too.
+- **Can affect results:** \* on F2FS a file or folder whose inode was overwritten with zeros is listed with 0 bytes and an unknown type, and no word of it.
+  Where the first superblock lost the sector of its feature bits, compressed files are given as they are stored, and no word of it. Names
+  lost with a sector of their folder are missing, and no word of it. Every stable build before this one has these faults.
+- **Can affect results:** \* on FAT a long name whose 8.3 entry was overwritten with zeros is listed as a file of 0 bytes, changed on 1980-01-01, and no
+  word of it. Earlier builds have the fault too.
+- **Can affect results:** on FAT and exFAT, where a sector of zeros lies where a folder could also end, the names after it are missing from the listing,
+  and only `check-volume` says that they can be.
+
+The automatic security review of each commit is a program's, not an independent review. What it found in these commits was fixed before this build.
+
+Commit `900dd2552846b1080c85458bfeda5ad48330272c`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,847 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 65 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,883 passed, 0 failed, 0 errors, 0 ResourceWarnings, 149 skipped, the same as at `adaf8bb3` | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed, 0 failed each; locked and unpinned installs passed | 149 min |
+| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `014d7729` (`mcp-stable-20261229`), whose suite passed against it on macOS (12,463 passed, 88 skipped, 0 failed) and
+Windows x64 (12,426 passed, 125 skipped, 0 failed).
+
 ### stable-20261228d: adaf8bb3 (named 2026-12-28, tag object `784b5b56`)
 
 The forty-second named build, named on my own judgment under the owner's standing word of 2026-12-19. 24 commits after `stable-20261228c`, records of
