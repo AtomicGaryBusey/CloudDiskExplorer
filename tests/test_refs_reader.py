@@ -279,6 +279,21 @@ def test_check_volume_passes_clean_volumes_and_catches_damage(volume):
     assert any(f["check"] == "pages" and "fails its checksum" in f["detail"] for f in findings)
 
 
+def test_check_volume_says_how_much_integrity_would_read(volume, monkeypatch):
+    """The cdexp MCP server's ask of 2026-12-28, as on Btrfs: as many bytes as the check then reads."""
+    from cdexp.refs.check import run
+
+    name, path, _ = volume
+    fs = refs_fs.RefsFS(cli.open_any(str(path)), PARTITION)
+    read, real = [], fs.read
+    monkeypatch.setattr(fs, "read", lambda stream, *at: (read.append(at[1] if len(at) > 1 else None), real(stream, *at))[1])
+    said = run(fs)[0]["integrity streams"]
+    assert read == []                               # from the metadata alone
+    run(fs, integrity=True)
+    assert sum(read) >= 256 * 1024                  # integrity.bin, and what else has checksums
+    assert said == f"not checked (--integrity): {sum(read)} bytes have a checksum"
+
+
 def test_gui_check_volume_matches_the_cli(volume, tmp_path, monkeypatch):
     import threading
 

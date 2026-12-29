@@ -6541,7 +6541,7 @@ them (`cdexp/refs/check.py`). Each passed on all the test volumes (Windows Serve
 | `checkpoint` | A checkpoint is unreadable or fails its self-checksum |
 | `tables` | The two copies of the container table, or of the object table, list different keys |
 | `pages` | A metadata page of any table fails its checksum (CRC-64/NVME or SHA-256), or a table is unreadable |
-| `integrity` | With `--integrity`: a cluster of an integrity stream fails its checksum. This reads the data of every such file, so it is off by default |
+| `integrity` | With `--integrity`: a cluster of an integrity stream fails its checksum. This reads the data of every such file, so it is off by default; without it the coverage says how many bytes that is, from the metadata alone |
 | `volume information` | The volume information's two copies differ, or its backup (row 0x540's cluster) gives another creation time; or the volume was upgraded in place: the backup boot record or the backup of the volume information names an earlier ReFS version (a note: a newer Windows mounted it; Windows rewrites the boot record's version but not its backup's). Its coverage line gives the creation time and the time of the last mount (the layout published by Nordvik et al. 2019 and Prade et al. 2019; see [prior work](../findings/refs-1x-2x-prior-work.md)) |
 | `allocation` | The allocators mark a cluster in use that holds data but that nothing on the volume points at (a note), or mark a cluster free that a table or a file uses (inconsistent). It reads the metadata and only the few clusters that are allocated with nothing pointing at them |
 

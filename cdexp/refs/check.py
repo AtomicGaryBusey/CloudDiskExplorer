@@ -14,13 +14,15 @@ What a clean volume looks like comes from the four test volumes (Windows Server 
   must list the same containers and the same objects.
 - **Metadata pages.** Every page of every object's tree (and the object, container and schema tables) is read
   and its checksum recomputed: a page whose checksum fails was damaged or edited after Windows wrote it.
-- **Integrity streams** (opt-in, it reads file data): every cluster of every file with per-cluster checksums.
+- **Integrity streams** (opt-in, it reads file data): every cluster of every file with per-cluster checksums. Without it, how
+  many bytes those are.
 """
 
 from __future__ import annotations
 
 import struct
 
+from ..unread import failed_because, unanswered
 from .fs import RefsFS, Stream
 from .minstore import SUPERBLOCK_LCN, RefsError, boot_checksum
 
@@ -142,7 +144,7 @@ def run(fs: RefsFS, integrity: bool = False, log=lambda *_: None) -> tuple[dict,
         coverage["integrity streams"] = (f"{files} stream(s), {fs.data_checksums_ok} clusters ok, "
                                          f"{len(fs.data_checksums_bad)} bad")
     else:
-        coverage["integrity streams"] = "not checked (--integrity)"
+        coverage["integrity streams"] = _not_checked(fs)
     _guarded(_volume_information, fs, coverage, findings, older)
     _allocation(fs, coverage, findings, log)
     return coverage, findings
@@ -271,7 +273,7 @@ def run_v1(fs, integrity: bool = False, log=lambda *_: None) -> tuple[dict, list
         coverage["integrity streams"] = (f"{files} stream(s), {fs.data_checksums_ok} 16 KiB units ok, "
                                          f"{len(fs.data_checksums_bad)} bad (CRC-64 per 16 KiB)")
     else:
-        coverage["integrity streams"] = "not checked (--integrity)"
+        coverage["integrity streams"] = _not_checked(fs)
     _guarded(_volume_information_v1, fs, coverage, findings, set())
     _allocation(fs, coverage, findings, log)
     return coverage, findings
@@ -282,18 +284,49 @@ def _integrity(fs, finding) -> int:
     directory is read once (a crafted one can list itself), and a file that cannot be read is a finding, not the end
     of the check."""
     files = 0
+
+    def read(path, stream):
+        nonlocal files
+        files += 1
+        bad_before = len(fs.data_checksums_bad)
+        _read_checked(fs, stream)
+        if len(fs.data_checksums_bad) > bad_before:
+            finding("integrity", f"{path}{':' + stream.name if stream.name else ''}: "
+                                 f"{len(fs.data_checksums_bad) - bad_before} cluster(s) fail their checksum")
+    _with_checksums(fs, read, lambda detail: finding("integrity", detail))
+    return files
+
+
+def _not_checked(fs) -> str:
+    """Without `integrity`: how much it would read, from the metadata alone (in btrfscheck's words)."""
+    size, unread = 0, 0
+
+    def add(_path, stream):
+        nonlocal size
+        size += sum(hi - lo for _, lo, hi in _checked_parts(fs, stream))
+
+    def missed(_detail):
+        nonlocal unread
+        unread += 1
+    _with_checksums(fs, add, missed)
+    return f"not checked (--integrity): {size} bytes have a checksum" + (
+        f", without those of {unread} file(s) or folder(s) whose metadata could not be read" if unread else "")
+
+
+def _with_checksums(fs, on_stream, unreadable) -> None:
+    """on_stream(path, stream) for each stream that has per-cluster checksums, unreadable(detail) for each file and
+    directory that cannot be read."""
     seen = set()
     v1 = getattr(fs, "v1", False)
 
     def walk(oid, path, depth=0):
-        nonlocal files
         if depth > 64 or oid in seen:
             return
         seen.add(oid)
         try:
             entries = fs.list(oid)
-        except (RefsError, struct.error) as exc:
-            finding("integrity", f"{path or '/'}: the directory is unreadable: {exc}")
+        except Exception as exc:
+            unreadable(f"{path or '/'}: the directory is unreadable: {_why(exc)}")
             return
         for e in entries:
             p = f"{path}/{e.name}"
@@ -304,31 +337,39 @@ def _integrity(fs, finding) -> int:
             try:
                 for s in fs.streams(e):
                     if any(x.digests for x in s.extents):
-                        files += 1
-                        bad_before = len(fs.data_checksums_bad)
-                        _read_checked(fs, s)
-                        if len(fs.data_checksums_bad) > bad_before:
-                            finding("integrity", f"{p}{':' + s.name if s.name else ''}: "
-                                                 f"{len(fs.data_checksums_bad) - bad_before} cluster(s) fail their "
-                                                 f"checksum")
-            except (RefsError, struct.error, ValueError) as exc:
-                finding("integrity", f"{p}: unreadable: {exc}")
+                        on_stream(p, s)
+            except Exception as exc:
+                unreadable(f"{p}: unreadable: {_why(exc)}")
     walk(0x600, "")
-    return files
 
 
-def _read_checked(fs, stream: Stream) -> None:
-    """Read the clusters of a stream that carry checksums (RefsFS.read checks each one), one extent and CHUNK bytes
-    at a time: a large integrity stream (a virtual machine's disk image) is never held in memory whole."""
+def _why(exc: Exception) -> str:
+    """Why a file or directory was not read. Any error of the parsers is one of that file (a crafted offset gives an
+    IndexError, an odd name a UnicodeDecodeError) and never ends the check; a source that did not answer does."""
+    if unanswered(exc) is not None:
+        raise exc
+    return str(exc) if isinstance(exc, RefsError) else failed_because(exc)
+
+
+def _checked_parts(fs, stream: Stream):
+    """(extent, from, to) for the bytes of a stream that carry checksums, none of them twice."""
     c, done = fs.cluster, 0
     for e in stream.extents:
         if not e.digests:
             continue
         lo, hi = max(e.vcn * c, done), min((e.vcn + e.length) * c, stream.size, stream.valid)
+        if hi > lo:
+            yield e, lo, hi
+        done = max(done, hi)
+
+
+def _read_checked(fs, stream: Stream) -> None:
+    """Read the clusters of a stream that carry checksums (RefsFS.read checks each one), one extent and CHUNK bytes
+    at a time: a large integrity stream (a virtual machine's disk image) is never held in memory whole."""
+    for e, lo, hi in _checked_parts(fs, stream):
         one = Stream(stream.name, stream.size, stream.valid, extents=[e])
         for offset in range(lo, hi, CHUNK):
             fs.read(one, offset, min(CHUNK, hi - offset))
-        done = max(done, hi)
 
 
 def _guarded(section, fs, coverage, findings, older) -> None:

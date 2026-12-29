@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import ops
+from cdexp import cli, ops
 from cdexp.disk import SubFile, volumes
 from cdexp.refs import RefsVolume, open_refs
 from cdexp.refs import allocation, check, history
@@ -412,3 +412,68 @@ def test_check_volume_survives_a_bad_superblock_copy_and_a_bad_time(upgrade_imag
     assert "not a valid time" in coverage["volume information"]
     assert any(f["check"] == "superblock" and "different checkpoints" in f["detail"] for f in findings)
     assert "allocation" in coverage
+
+
+def test_the_count_of_checksummed_bytes_takes_no_byte_twice_and_says_what_it_missed():
+    def extent(vcn, length, digests=(b"x",)):
+        return Extent(vcn, 0, length, 0x10, digests=digests)
+
+    def entry(name, is_dir=False, oid=0):
+        return types.SimpleNamespace(name=name, is_dir=is_dir, file_id=(oid, 0), attributes=0)
+    held = {"a": [Stream("", 10 * 4096, 10 * 4096, extents=[extent(0, 4), extent(2, 4), extent(6, 2, ()), extent(8, 100)])],
+            "part": [Stream("", 4096 * 4, 5000, extents=[extent(0, 4)])]}
+
+    def streams(e):
+        if e.name == "bad":
+            raise RefsError("damaged")
+        return held[e.name]
+
+    def entries(oid):
+        if oid == 7:
+            raise RefsError("damaged")
+        return [entry("a"), entry("part"), entry("bad"), entry("sub", True, 7), entry("again", True, 0x600)]
+    fs = types.SimpleNamespace(cluster=4096, list=entries, streams=streams)
+    # a: clusters 0-5 and 8-9 (the file ends there); part: its valid data
+    assert check._not_checked(fs) == (f"not checked (--integrity): {8 * 4096 + 5000} bytes have a checksum, without those of "
+                                      f"2 file(s) or folder(s) whose metadata could not be read")
+
+
+@pytest.mark.parametrize("integrity", [False, True])
+def test_a_crafted_file_or_folder_does_not_end_check_volume(monkeypatch, tmp_path, integrity):
+    """The commit security review of 8fc358dd: the count runs on every check, and an error that was none of three
+    ended it, with every finding lost."""
+    path = tmp_path / "v.vhd"
+    with lzma.open(FIXTURES / "refs-2022.vhd.xz") as src, open(path, "wb") as dst:
+        fixturecopy.copyfileobj(src, dst)
+    fs = RefsFS(cli.open_any(str(path)), 16 << 20)
+    streams, listing = fs.streams, fs.list
+    data = next(e for e in fs.list() if e.name == "data").file_id[0]
+    folder = next(e for e in fs.list() if e.is_dir and e.file_id[0] != data).file_id[0]
+
+    def crafted_streams(e):
+        if e.name == "integrity.bin":
+            return fs._extents(struct.pack("<I", 0xFFFFFF00) + bytes(64), 0)
+        if e.name == "pattern-17m.bin":
+            return [][0]
+        return streams(e)
+
+    def crafted_list(oid=0x600):
+        return [entry_name(b"a")] if oid == folder else listing(oid)
+    monkeypatch.setattr(fs, "streams", crafted_streams)
+    monkeypatch.setattr(fs, "list", crafted_list)
+    coverage, findings = check.run(fs, integrity=integrity)
+    assert "allocation" in coverage and "volume information" in coverage
+    if integrity:
+        said = [f["detail"] for f in findings if f["check"] == "integrity"]
+        assert len(said) == 3 and any("/data/integrity.bin: unreadable: extent node header outside" in d for d in said)
+        assert any("the directory is unreadable: " in d for d in said)
+    else:
+        assert coverage["integrity streams"].endswith("without those of 3 file(s) or folder(s) whose metadata could not be read")
+
+
+def test_a_source_that_does_not_answer_ends_the_count():
+    def gone(oid=0x600):
+        raise RefsError("page") from TimeoutError("timed out")
+    fs = types.SimpleNamespace(cluster=4096, list=gone)
+    with pytest.raises(RefsError):
+        check._not_checked(fs)

@@ -17,6 +17,8 @@
   says of an older index that it cannot tell. In the GUI's API: `volumes[].never_read_bytes` (feature `index-never-read`).
 - **Fixed:** a Btrfs file whose first copy is on sectors the acquisition could not read is hashed, and not said to have lost bytes, where cdexp reads
   a second copy that agrees with its checksum. The same for the volume's own tree blocks, in which small files lie.
+- **Added:** `check-volume` on ReFS says without `--integrity` how many bytes have a checksum, as on Btrfs: what the check would read.
+  A file or folder whose metadata is damaged in a way cdexp does not know no longer ends the check of integrity streams.
 - **Added:** `volinfo`, `info` and the GUI say when a Btrfs volume has a log tree that was not replayed, as they do for ext4's and XFS's journals:
   how many files it holds, the first names that are not listed, and those Linux would remove. These are the files programs synced last before the
   power went, and nothing said that they are missing. Btrfs volumes are indexed again.

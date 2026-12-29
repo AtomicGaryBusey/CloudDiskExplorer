@@ -501,6 +501,8 @@ class RefsFS:
 
     def _extents(self, buf: bytes, base: int, depth: int = 0, seen: set | None = None) -> list[Extent]:
         header = base + struct.unpack_from("<I", buf, base)[0]
+        if header + 0x24 > len(buf):
+            raise RefsError("extent node header outside its buffer")
         if buf[header + 0x0C]:          # an index node: ordinary rows whose values are references to pages
             if depth > 8:
                 raise RefsError("extent tree deeper than 8 levels (a loop?)")
