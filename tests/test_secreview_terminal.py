@@ -6,6 +6,7 @@ carry a SAS token, and must reach mactime and spreadsheets in a form those tools
 """
 
 import csv
+import dataclasses
 import gzip
 import io
 import re
@@ -63,12 +64,28 @@ def test_index_build_note_is_escaped(capsys):
                  first_cluster=5, contiguous=True, allocated=True, btime=None, mtime=None, atime=None)
 
     class FS:
-        root_cluster = 4
+        root_cluster, cluster_count, cluster_size, own_clusters = 4, 16, 512, []
+        listed_end = b"", None
 
         def directory(self, d=None, damage=None):
             if d is None:
-                return [evil]
+                return [evil, dataclasses.replace(evil, name="ends" + ESC, first_cluster=6, size=512)]
+            if d.name.startswith("ends"):           # it ends in a sector of zeros, beside clusters that nothing names
+                self.listed_end = bytes(512), 0
+                return []
             raise ExfatError(f"directory {d.name!r} claims {d.size} bytes")
+
+        def has_bitmap(self):
+            return True
+
+        def allocation_bitmap(self):
+            return b"\xff\xff"
+
+        def bitmap_not_read(self):
+            return []
+
+        def chain_of(self, first, most):
+            return [first], False
 
     class Idx:
         def _insert(self, rows):
@@ -77,6 +94,7 @@ def test_index_build_note_is_escaped(capsys):
     ix._build_exfat(types.SimpleNamespace(fs=FS()), None, Idx(), cli.log)
     err = capsys.readouterr().err
     assert "unreadable directory /docs\\x1b]0;PWNED" in err and not raw(err)
+    assert "so names can be missing" in err and "/ends\\x1b]0;PWNED" in err
 
 
 def _vhd_differencing(locator: str, parent_name: str) -> bytes:
