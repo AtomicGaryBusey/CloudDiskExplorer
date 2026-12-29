@@ -212,6 +212,21 @@ def _on_account(opens):
     return opened
 
 
+MODE_OF_NOTHING = ("ufs", "qnx", "erofs")       # their readers list a live name whose inode is all zeros with mode 0 and size 0
+
+
+def _lost_inode(volume: Volume, entry) -> str:
+    """Why an entry's inode says nothing of it, or "". Never told by the entry's note, which can quote names from the evidence:
+    one that holds these words would have its file refused; nor by the mode alone, as an inode with a size has contents to read."""
+    keys = entry.keys()
+    if volume.fs_type == "ext":
+        said = entry["ntfs"] if "ntfs" in keys else None
+        return (json.loads(said).get("inode_lost") or "") if said else ""
+    lost = volume.fs_type in MODE_OF_NOTHING and "attributes" in keys and entry["attributes"] == 0 and \
+        not entry["size"] and not ("deleted" in keys and entry["deleted"])
+    return unread.EMPTY_INODE if lost else ""
+
+
 @_on_account
 def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = None,
                raw: bool = False, before_recall: bool = False) -> tuple[BinaryIO, list[tuple[int | None, int]], int]:
@@ -232,6 +247,8 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
                                   "Windows would replay it at its next mount): the log holds its name, times and size, "
                                   "not its data")
+    if lost := _lost_inode(volume, entry):          # read, it gave no bytes, and those have a hash too
+        raise ContentsUnavailable(lost)
     if before_recall and (volume.fs_type != "ntfs" or stream or attr_type is not None):
         raise ContentsUnavailable("earlier contents are kept only for deduplicated NTFS files")
     if volume.fs_type == "ntfs":

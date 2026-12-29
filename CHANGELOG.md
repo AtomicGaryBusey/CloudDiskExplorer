@@ -21,6 +21,10 @@
 - **Added:** an index says when folders, inodes, maps or the MFT, from which the list of files is made, lie on sectors that the image's acquisition
   could not read (`problems`, `never_read_bytes`). Such a folder reads as zeros and could look like an empty one. `info`
   says of an older index that it cannot tell. In the GUI's API: `volumes[].never_read_bytes` (feature `index-never-read`).
+- **Fixed, can affect results:** on ext2, ext3 and ext4 a file whose inode holds only zeros, as where a bad sector was copied, was listed as
+  something of no type and 0 bytes with nothing said, and a copy or hash of it was that of an empty file. Where the descriptor of its group of
+  inodes was lost, the file had other bytes of the volume as its contents. Such a file or folder is listed now by its name and type, with a
+  note and among the index's `problems`, and its contents are refused, as they are now on UFS, EROFS and QNX. ext volumes are indexed again.
 - **Fixed:** a Btrfs file whose first copy is on sectors the acquisition could not read is hashed, and not said to have lost bytes, where cdexp reads
   a second copy that agrees with its checksum. The same for the volume's own tree blocks, in which small files lie.
 - **Added:** `check-volume` on ReFS says without `--integrity` how many bytes have a checksum, as on Btrfs: what the check would read.

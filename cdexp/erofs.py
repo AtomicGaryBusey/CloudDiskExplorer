@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 
 from . import bounded
 from .names import entry_name
-from .unread import EMPTY_INODE
+from .unread import EMPTY_INODE, NO_MODE
 
 MAGIC = 0xE0F5E1E2
 SB_AT = 1024
@@ -708,9 +708,10 @@ class ErofsFS:
                     continue
                 mode = info["mode"]
                 if not mode:                    # whether it was a folder, with names in it, is not known either
-                    note = "; ".join(filter(None, [note, EMPTY_INODE]))
-                    self.unreadable[child_path] = EMPTY_INODE
-                    self.problems.append(f"{child_path}: {EMPTY_INODE}")
+                    nothing = NO_MODE if info["size"] else EMPTY_INODE
+                    note = "; ".join(filter(None, [note, nothing]))
+                    self.unreadable[child_path] = nothing
+                    self.problems.append(f"{child_path}: {nothing}")
                 kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
                         if statmod.S_ISLNK(mode) else "other")
                 entry = Entry(child_path, text, kind, 0 if kind == "dir" else info["size"], child,

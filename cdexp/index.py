@@ -130,6 +130,8 @@ UNIX_WALKED = ("ext", "xfs")
 REPLAY_READER = "1"
 # LABEL@replayed, XFS (xfsreplay.py): 1, version 5, without what the log had begun and not finished
 XFS_REPLAY_READER = "1"
+# ext, as it lies and replayed. 1: a file whose inode holds nothing is said to be lost, not listed as empty
+EXT_READER = "1"
 # XFS as it lies. 1, version 5: inodes and folder blocks that fail their checksum, or are not where they say, are said
 XFS_READER = "1"
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
@@ -378,6 +380,8 @@ class Index:
             return False   # times before 1970 read 2^64 s late, and link targets: built again (EROFS volumes only)
         if meta.get("fs_type") in UNIX_WALKED and meta.get("unix_reader") != UNIX_READER:
             return False   # built before modes and owners were kept: built again (ext and XFS volumes only)
+        if meta.get("fs_type") == "ext" and meta.get("ext_reader") != EXT_READER:
+            return False   # files whose inode is lost were listed as empty: built again (ext volumes only)
         if meta.get("fs_type") == "xfs" and not (meta.get("volume") or "").endswith("@replayed") \
                 and meta.get("xfs_reader") != XFS_READER:
             return False   # inodes and folders not checked: built again (XFS volumes only)
@@ -639,6 +643,7 @@ class Index:
         info["replay_reader"] = REPLAY_READER
         info["xfs_replay_reader"] = XFS_REPLAY_READER
         info["xfs_reader"] = XFS_READER
+        info["ext_reader"] = EXT_READER
         info["apple_reader"] = APPLE_READER
         info["optical_reader"] = OPTICAL_READER
         info["btrfs_reader"] = BTRFS_READER
@@ -2763,11 +2768,17 @@ class _Repeats:
 class _Facts:
     """What the walk reads of one entry; `lost`: the first read of it the source gave no answer to, when that is kept."""
 
-    __slots__ = ("kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost")
+    __slots__ = ("kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost", "empty")
 
     def __init__(self, child, kind_of, unix_of, keep: bool):
         asked = _Asked(keep)
         self.link_error = self.unix_error = self.extra = None
+        self.empty = asked(child.cdexp_lost, lambda exc: "") if hasattr(child, "cdexp_lost") else ""
+        if self.empty:                  # ext: nothing but its name, and the type that the name gives, is known
+            self.kind = _kind_of_mode(child._filetype or 0)
+            self.link = self.unix = None
+            self.size, self.times, self.lost = 0, (None,) * 4, asked.lost
+            return
 
         def bad_link(exc):              # damage: the entry stays, and says what it lacks
             self.link_error = exc
@@ -2791,6 +2802,10 @@ class _Facts:
         self.times = asked(lambda: (_time(child, "ctime" if fat else "crtime"), _time(child, "mtime"),
                                     None if fat else _time(child, "ctime"), _time(child, "atime"))) or (None,) * 4
         self.lost = asked.lost
+
+
+def _kind_of_mode(mode: int) -> str:
+    return "dir" if stat.S_ISDIR(mode) else "file" if stat.S_ISREG(mode) else "symlink" if stat.S_ISLNK(mode) else "other"
 
 
 def _raised(exc: BaseException):
@@ -2819,6 +2834,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
     inodes_unread, first_unread = 0, None
     links_unread = bounded.Capped(MAX_UNREADABLE_KEPT)
     inodes_wrong, first_wrong = 0, None
+    inodes_empty = bounded.Capped(MAX_UNREADABLE_KEPT)
     clean = _Names()
     stack = [("/", root)]
     # A crafted image can make a directory contain itself (or an ancestor). Never descend into the
@@ -2862,6 +2878,11 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                 first_wrong = first_wrong or f"{child_path}: {wrong}"
                 if kind != "dir":       # a folder's is said with what it lists
                     note = f"{link_unread}; {wrong}" if link_unread else wrong
+            if facts.empty:
+                note = facts.empty
+                inodes_empty.add(f"{child_path}: {note}")
+                if kind in ("dir", "other"):        # with names in it, or perhaps so: what they were is not listed
+                    unreadable.record(child_path, ValueError(note))
             deleted = getattr(child, "cdexp_deleted", False)
             lost = facts.lost
             if extra is not None:
@@ -2883,11 +2904,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                 *((None, None, None, json.dumps(extra) if extra else None) if deleted else
                   (None, unix[0] if unix else None, None,
                    json.dumps({**({"uid": unix[1], "gid": unix[2]} if unix else {}),
-                               **({"recovery_note": note} if note else {})}))
+                               **({"recovery_note": note} if note else {}),
+                               **({"inode_lost": facts.empty} if facts.empty else {})}))     # (files._lost_inode)
                   if unix or note else ()),
             ))
             count += 1
-            if kind == "dir":
+            if kind == "dir" and not facts.empty:
                 # FAT has no inode numbers; a directory's first cluster identifies it instead.
                 inum = getattr(child, "inum", None)
                 if inum is None and getattr(child, "cluster", None) is not None:
@@ -2930,11 +2952,17 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
         log(f"warning: the inodes of {inodes_wrong} entries fail their checksum or are not where they say, so their sizes, times, "
             f"owners and contents may not be what the file system wrote (e.g. {first_wrong})")
     info = {"names": count, **again, "unreadable_inodes": inodes_unread}
+    problems = []
+    if len(inodes_empty):
+        log(f"warning: {len(inodes_empty) + inodes_empty.dropped} entries are listed by name only, as their inodes are lost (e.g. {inodes_empty.items[0]})")
+        problems = inodes_empty.items + ([f"and {inodes_empty.dropped} more entries whose inodes are lost"] if inodes_empty.dropped else [])
     if len(links_unread):
         log(f"warning: the targets of {len(links_unread) + links_unread.dropped} symbolic links could not be read; "
             f"each is listed, with a note (e.g. {links_unread.items[0]})")
-        info["problems"] = json.dumps(links_unread.items + ([f"and {links_unread.dropped} more links, their "
-                                                             "targets not read"] if links_unread.dropped else []))
+        problems += links_unread.items + ([f"and {links_unread.dropped} more links, their targets not read"]
+                                          if links_unread.dropped else [])
+    if problems:
+        info["problems"] = json.dumps(problems)
     return unreadable.report(clean.report(log, info))
 
 

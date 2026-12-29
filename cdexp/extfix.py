@@ -28,6 +28,8 @@ import io
 import stat
 import struct
 
+from .unread import EMPTY_INODE, NO_INODE_TABLE
+
 _patched = False
 
 MAX_EXTENT_DEPTH = 5  # EXT4_MAX_EXTENT_DEPTH in the Linux kernel
@@ -340,6 +342,15 @@ def patch() -> None:
         stream.size = self.size
         return stream
 
+    def cdexp_lost(self) -> str:
+        """Why an inode that a live name gives says nothing of the file, or "": it is all zeros, or the descriptor of its
+        group is, and what was read as the inode is the volume's first bytes. Both were listed as files of no bytes."""
+        fs = self.extfs
+        group = fs._read_group_desc((self.inum - 1) // fs.sb.s_inodes_per_group)
+        if not (group.bg_inode_table_lo or getattr(group, "bg_inode_table_hi", 0)):
+            return NO_INODE_TABLE
+        return "" if any(self.inode.dumps()[:128]) else EMPTY_INODE        # (past its own size dissect has the next one's)
+
     def iterdir(self):
         """The folder's entries as Linux lists them. dissect.extfs's stopped before an entry in the last 12 bytes,
         left out the volume's last inode, and at an entry of length 0 dropped the rest of the folder. Here a damaged
@@ -359,6 +370,7 @@ def patch() -> None:
                 yield fs.get_inode(inum, name.decode(errors="surrogateescape"), FILETYPES.get(kind))
 
     extfs.INode.iterdir = iterdir
+    extfs.INode.cdexp_lost = cdexp_lost
     extfs.INode.open = open_
     extfs.INode.atime_ns = property(lambda self: _ns(self, "i_atime", "i_atime_extra", 0x90))
     extfs.INode.mtime_ns = property(lambda self: _ns(self, "i_mtime", "i_mtime_extra", 0x8C))

@@ -24,7 +24,7 @@ from dissect.util.stream import RunlistStream
 from . import bounded
 from .mftmirror import Patched
 from .names import entry_name
-from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage, reason, unanswered
+from .unread import EMPTY_INODE, IN_PART, NO_DOT, NO_MODE, damage, reason, unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -97,7 +97,7 @@ def _odd_inode(node) -> str:
     """What is wrong with the inode that a live name gives, "" for nothing: one of zeros was listed as an empty file."""
     named, held = getattr(node, "_type", None), (node.mode or 0) & 0o170000
     if not node.mode:
-        return EMPTY_INODE
+        return NO_MODE if node.size else EMPTY_INODE
     return "its inode is damaged, or another file's: it is not of the type that its name says" if named and named != held else ""
 
 

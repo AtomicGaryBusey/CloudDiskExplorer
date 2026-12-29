@@ -1,21 +1,24 @@
 """UFS, QNX, F2FS, EROFS and JFFS2: what an overwritten folder block, inode or superblock takes away is said, never listed as if the
 folder or the file were empty (found 2026-12-26 by damaging, one at a time, each block that the readers read)."""
 
+import argparse
 import gzip
 import io
+import json
 import lzma
 import struct
+import types
 from pathlib import Path
 
 import pytest
 from dissect.ffs import ffs
 from workcount import at_most
 
-from cdexp import cli, disk, jffs2, qnxfs, ufs
+from cdexp import cli, disk, files, jffs2, qnxfs, ufs
 from cdexp.f2fs import BLOCK, F2fsFS
 from cdexp.qnxfs import QnxFS
 from cdexp.ufs import DIRBLK, GONE, UfsFS
-from cdexp.unread import EMPTY_INODE, IN_PART, NO_DOT
+from cdexp.unread import EMPTY_INODE, IN_PART, NO_DOT, NO_INODE_TABLE, NO_MODE
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -446,3 +449,101 @@ def test_damage_in_an_hfs_catalog_is_said(how):
     assert _paths(fs) < before
     assert "/" in fs.unreadable and (how != "a record" or fs.unreadable["/"].startswith(IN_PART + "2 records of"))
     assert any("names can be missing from any folder" in p for p in fs.problems)
+
+
+@pytest.mark.parametrize("path, kind", [("/bytes-1", "file"), ("/several", "dir")])
+def test_an_ext_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, monkeypatch, capsys, path, kind):
+    """A bad sector copied as zeros left the file listed as something other than a file, of 0 bytes and with no word, and
+    a copy or hash of it was that of an empty file (2026-12-28)."""
+    data, image = _ext(tmp_path, monkeypatch, "ext4-inline")
+    volume = disk.volumes(cli.open_any(str(image)))[0]
+    node = volume.fs.get(path)
+    raw, others = node.inode.dumps()[:volume.fs.sb.s_inode_size], len(list(volume.fs.get("/").iterdir())) - 2
+    assert data.count(raw) == 1 and node.cdexp_lost() == ""     # (the bytes after it are the next inode's: not zeros)
+    at = data.find(raw)
+    data[at:at + len(raw)] = bytes(len(raw))
+    image.write_bytes(data)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    try:
+        row, = session.index.lookup_all(path)
+        assert (row["kind"], row["size"], row["mtime"], row["attributes"]) == (kind, 0, None, None)
+        assert json.loads(row["ntfs"])["recovery_note"] == EMPTY_INODE
+        assert f"{path}: {EMPTY_INODE}" in json.loads(session.index.meta()["problems"])
+        assert (path in session.index.unreadable()) is (kind == "dir")      # what was in it is not listed
+        assert len(session.index.db.execute("SELECT * FROM entries WHERE parent_path = '/'").fetchall()) == others
+        if kind == "file":
+            with pytest.raises(files.ContentsUnavailable, match="its inode holds nothing"):
+                files.open_entry(session.volume, row)
+    finally:
+        session.close()
+    capsys.readouterr()
+    if kind == "file":
+        with pytest.raises(SystemExit):
+            cli.main(["cat", str(image), path])
+        assert EMPTY_INODE in _ending(capsys)
+        with pytest.raises(SystemExit):
+            cli.main(["cp", str(image), path, "-o", str(tmp_path / "out")])
+        assert EMPTY_INODE in _ending(capsys)
+        assert not [p for p in (tmp_path / "out").rglob("*") if p.name == path[1:]]
+
+
+def test_an_ext_group_whose_descriptor_holds_nothing_gives_no_file_another_files_bytes(tmp_path, monkeypatch):
+    """Its inodes were read from the volume's first bytes, the superblock among them, and /f700.txt had 31 other ones."""
+    data, image = _ext(tmp_path, monkeypatch, "ext4-metabg")
+    at = 262146 * 512                       # of a later meta group: opening the volume does not need it
+    assert any(data[at:at + 512])
+    data[at:at + 512] = bytes(512)
+    image.write_bytes(data)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    try:
+        row, sound = (session.index.lookup_all(p)[0] for p in ("/f700.txt", "/f1.txt"))
+        assert (row["kind"], row["size"]) == ("file", 0) and NO_INODE_TABLE in row["ntfs"]
+        assert sound["size"] == 7 and "recovery_note" not in sound["ntfs"]
+        with pytest.raises(files.ContentsUnavailable, match="record of where its inode lies"):
+            files.open_entry(session.volume, row)
+    finally:
+        session.close()
+
+
+@pytest.mark.parametrize("fs_type", ["ext", "ufs", "qnx", "erofs", "jffs2", "refs"])
+def test_a_note_that_quotes_such_words_does_not_have_the_file_refused(fs_type):
+    """Notes can quote names from the evidence (the commit security review of 93c19d9d)."""
+    volume = types.SimpleNamespace(fs_type=fs_type)
+    row = {"ntfs": json.dumps({"recovery_note": f"a; {EMPTY_INODE}; {NO_INODE_TABLE}"}), "attributes": 0o100644, "deleted": 0, "size": 0}
+    assert files._lost_inode(volume, row) == ""
+    row["attributes"] = 0
+    assert files._lost_inode(volume, row) == (EMPTY_INODE if fs_type in ("ufs", "qnx", "erofs") else "")
+    assert files._lost_inode(volume, {**row, "deleted": 1}) == files._lost_inode(volume, {**row, "size": 7}) == ""
+
+
+def test_a_ufs_file_whose_inode_was_overwritten_is_refused(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    data = _image("ufs2.img.gz")
+    at = data.find(UfsFS(io.BytesIO(data)).fs.get("/dir/sub/deep.txt").inode.dumps())
+    data[at:at + 2] = bytes(2)              # its mode alone: the contents are there, and are given
+    (tmp_path / "mode.img").write_bytes(data)
+    cli.main(["index", str(tmp_path / "mode.img")])
+    assert NO_MODE in _ending(capsys)
+    out = tmp_path / "out"
+    cli.main(["cp", str(tmp_path / "mode.img"), "/dir/sub/deep.txt", "-o", str(out)])
+    assert next(p for p in out.rglob("deep.txt")).read_bytes()
+    capsys.readouterr()
+    data[at:at + 256] = bytes(256)
+    (tmp_path / "disk.img").write_bytes(data)
+    with pytest.raises(SystemExit):
+        cli.main(["cat", str(tmp_path / "disk.img"), "/dir/sub/deep.txt"])
+    assert EMPTY_INODE in _ending(capsys)
+
+
+def _ext(tmp_path, monkeypatch, name):
+    monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
+    monkeypatch.setenv("CDEXP_CACHE", str(tmp_path / "cache"))
+    image = tmp_path / "disk.img"
+    data = _image(f"{name}.img.gz")
+    image.write_bytes(data)
+    return data, image
+
+
+def _ending(capsys) -> str:
+    return "".join(capsys.readouterr())

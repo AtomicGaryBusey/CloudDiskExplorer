@@ -61,7 +61,7 @@ from dissect.util.stream import RunlistStream
 
 from . import bounded
 from .names import entry_name, escape_component
-from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage, unanswered
+from .unread import EMPTY_INODE, IN_PART, NO_DOT, NO_MODE, damage, unanswered
 
 if TYPE_CHECKING:
     from typing import BinaryIO
@@ -697,8 +697,9 @@ class QnxFS:
                     kind = self._kind(child)
                     ref = child.inum
                     if not child.mode and not deleted:
-                        odd = "; ".join(filter(None, [odd, EMPTY_INODE]))
-                        self.problems.append(f"{path}: {EMPTY_INODE}")
+                        nothing = NO_MODE if child.size else EMPTY_INODE
+                        odd = "; ".join(filter(None, [odd, nothing]))
+                        self.problems.append(f"{path}: {nothing}")
                     entry = Entry(path, text, kind, 0 if kind == "dir" else (child.size or 0), ref,
                                   btime=_ns(child.ftime), mtime=_ns(child.mtime), ctime=_ns(child.ctime),
                                   atime=_ns(child.atime), link=self._link(child, path) if kind == "symlink" else None,
