@@ -1145,7 +1145,7 @@ class App:
                         if extra.get("uid") is not None else None
                 else:
                     try:
-                        owner = linuxusers.ext_inode_owner(volume.fs.get_inode(row["ref"]).inode)
+                        owner = linuxusers.owner_of_node(volume.fs.get_inode(row["ref"]))
                     except Exception:
                         owner = None
                 if owner:

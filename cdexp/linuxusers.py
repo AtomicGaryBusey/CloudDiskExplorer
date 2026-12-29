@@ -668,6 +668,11 @@ def ext_inode_owner(raw) -> dict:
             "links": raw.i_links_count, "dtime": raw.i_dtime or None}
 
 
+def owner_of_node(node) -> dict | None:
+    """ext_inode_owner of dissect.extfs's INode; None where its inode is lost, whose zeros would say root."""
+    return None if node.cdexp_lost() else ext_inode_owner(node.inode)
+
+
 def names(volume, disk, index) -> tuple[dict, dict]:
     """uid -> user name and gid -> group name from the volume's /etc/passwd and /etc/group ({} where absent)."""
     notes: list[str] = []
@@ -689,8 +694,10 @@ def ext_owner(volume, disk, index, row) -> dict | None:
     if volume.fs_type != "ext" or row["ref"] is None:
         return None
     try:
-        info = ext_inode_owner(volume.fs.get_inode(row["ref"]).inode)
+        info = owner_of_node(volume.fs.get_inode(row["ref"]))
     except Exception:
+        return None
+    if info is None:
         return None
     try:
         users, groups = names(volume, disk, index)

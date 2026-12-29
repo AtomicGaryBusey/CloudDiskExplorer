@@ -14,7 +14,7 @@ import pytest
 from dissect.ffs import ffs
 from workcount import at_most
 
-from cdexp import cli, disk, files, jffs2, qnxfs, ufs
+from cdexp import cli, disk, files, jffs2, linuxusers, qnxfs, ufs
 from cdexp.f2fs import BLOCK, F2fsFS
 from cdexp.qnxfs import QnxFS
 from cdexp.ufs import DIRBLK, GONE, UfsFS
@@ -474,6 +474,7 @@ def test_an_ext_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, 
         assert json.loads(row["ntfs"])["recovery_note"] == EMPTY_INODE
         assert f"{path}: {EMPTY_INODE}" in json.loads(session.index.meta()["problems"])
         assert (path in session.index.unreadable()) is (kind == "dir")      # what was in it is not listed
+        assert linuxusers.ext_owner(session.volume, session.disk, session.index, row) is None     # not root's
         assert len(session.index.db.execute("SELECT * FROM entries WHERE parent_path = ?", (parent,)).fetchall()) == others
         if kind == "file":
             with pytest.raises(files.ContentsUnavailable, match="its inode holds nothing"):
@@ -503,6 +504,8 @@ def test_an_ext_group_whose_descriptor_holds_nothing_gives_no_file_another_files
         row, sound = (session.index.lookup_all(p)[0] for p in ("/f700.txt", "/f1.txt"))
         assert (row["kind"], row["size"]) == ("file", 0) and NO_INODE_TABLE in row["ntfs"]
         assert sound["size"] == 7 and "recovery_note" not in sound["ntfs"]
+        owners = [linuxusers.ext_owner(session.volume, session.disk, session.index, r) for r in (row, sound)]
+        assert owners[0] is None and owners[1]["file_type"] == "file"
         with pytest.raises(files.ContentsUnavailable, match="record of where its inode lies"):
             files.open_entry(session.volume, row)
     finally:

@@ -1481,6 +1481,28 @@ def test_the_routes_give_deleted_names_deleted_inodes_and_owners(tmp_path, serve
     assert found and all(e["owner"] is not None for e in found if e["path"].startswith("/home"))
 
 
+def test_the_routes_give_no_owner_of_an_inode_of_zeros(tmp_path, server):
+    """It read as a file of root's with no permissions (the MCP server's check of 4209abdd)."""
+    from test_gui import vol_url
+
+    data, _ = _deleted_image(journal=False)
+    data = bytearray(data)
+    fs = _fs(data)
+    path = "/home/alice"
+    node = fs.get(path)
+    slot = fs._read_group_desc(0).bg_inode_table_lo * fs.block_size + (node.inum - 1) * fs.sb.s_inode_size
+    assert node.inum <= fs.sb.s_inodes_per_group and any(data[slot:slot + 128])
+    data[slot:slot + fs.sb.s_inode_size] = bytes(fs.sb.s_inode_size)
+    (tmp_path / "lost.img").write_bytes(data)
+    server.json("POST", "/api/disks", {"name": "x", "url": str(tmp_path / "lost.img")}, expect=201)
+    label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("x", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    listed = {e["path"]: e["owner"] for e in server.json("GET", vol_url("x", label, "ls", path="/home", owner=1))}
+    assert listed[path] is None and server.json("GET", vol_url("x", label, "entry", path=path))["owner"] is None
+    assert server.json("GET", vol_url("x", label, "entry", path="/home"))["owner"]["file_type"] == "directory"
+
+
 def test_a_slack_name_whose_inode_is_reused_reads_nothing_by_it_and_dot_names_are_skipped():
     """The commit security review of 26779b6: a deleted name whose inode another file holds now kept that inode as its
     ref, so its download or type would read the other file as this name's; and "." or ".." left in slack would be a
