@@ -247,11 +247,13 @@ class GuiSession(cli.Session):
     def index(self):
         if self._index is None:
             path = self._state.index_file()
-            index = open_index(path) if path is not None and path.exists() else None
-            if index is None or not index.complete:         # never one that opening it has just made: it says that nothing is there
-                if index is not None:
-                    index.db.close()
+            if path is None:
                 raise ApiError(409, f"volume {self._state.label} is not indexed yet", "not_indexed")
+            index = open_index(path)
+            if not index.complete:      # an empty one says that nothing is there
+                index.db.close()
+                raise ApiError(409, f"the index of volume {self._state.label} is not whole: build it again (rebuild)",
+                               "not_indexed")
             self._index = index
         return self._index
 

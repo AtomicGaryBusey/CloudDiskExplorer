@@ -277,13 +277,27 @@ def test_the_index_in_use_stays_so_when_the_image_changes(env, server, tmp_path)
         session.close()
     assert not state.index_path.exists()                                # and nothing was made by the other name
 
-    state.reset_index()                                                 # an empty one, and none at all, are no index
-    for there in (True, False):
-        state.index_file = lambda: used
-        used.unlink()
-        if there:
-            sqlite3.connect(used).close()
-        done = server.json("POST", vol_url("near", label, "analysis/grep"), {"text": ["x"]}, expect=202)["job"]["id"]
-        done = server.wait_job(done)
-        assert done["status"] == "error" and "is not indexed yet" in done["message"]
-        assert there or not used.exists()
+    def search():
+        response, raw = server.request("POST", vol_url("near", label, "analysis/grep"), {"text": ["x"]})
+        if response.status != 202:
+            return json.loads(raw)["code"], 0
+        done = server.wait_job(json.loads(raw)["job"]["id"])
+        rows = server.json("GET", f"/api/jobs/{done['id']}/result")["total"] if done["status"] == "done" else 0
+        return done["status"] if rows else done["message"], rows
+
+    # who is told that the volume is indexed can use the index, and who is told that it is not can build it: no circle
+    assert server.json("POST", vol_url("near", label, "index"), {}, expect=202) == {"job": None, "indexed": True}
+    assert search() == ("done", 100)
+    held = state.index
+    used.rename(tmp_path / "away")
+    assert state.index is held and search() == ("not_indexed", 0) and not used.exists()
+    done = server.wait_job(server.json("POST", vol_url("near", label, "index"), {}, expect=202)["job"]["id"])
+    assert done["status"] == "done" and state.index_file() == state.index_path != used and search() == ("done", 100)
+    with sqlite3.connect(state.index_file()) as db:                     # one that is not whole
+        server.json("GET", vol_url("near", label, "ls?path=/"))
+        db.execute("DELETE FROM meta")
+    db.close()
+    said, rows = search()
+    assert not rows and "is not whole: build it again (rebuild)" in said
+    done = server.wait_job(server.json("POST", vol_url("near", label, "index"), {"rebuild": True}, expect=202)["job"]["id"])
+    assert done["status"] == "done" and search() == ("done", 100)

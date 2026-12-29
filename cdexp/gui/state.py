@@ -766,7 +766,7 @@ class VolumeState:
         named by the file's size and time as they are now, and the one that is open here stays in use when they change. A job
         opened that other name, where nothing was, and searched the empty index this made (2026-12-29)."""
         held = self.index
-        if held is not None:
+        if held is not None and held.path.exists():         # (deleted under a running server: there is none, so one is built)
             return held.path
         path = self.index_path
         return path if self._complete(path) else None
