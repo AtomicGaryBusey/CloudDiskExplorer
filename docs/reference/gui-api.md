@@ -151,7 +151,7 @@ One index entry: a file, directory, symbolic link or other object.
 | `name` | string | Last path component; `""` for `/` |
 | `kind` | string | `file`, `dir`, `symlink` or `other` |
 | `size` | integer or null | Size in bytes as indexed (`0` for directories) |
-| `ref` | integer or null | MFT segment number (NTFS) or inode number (ext, XFS); `null` on FAT and exFAT, and for `/$Orphan` |
+| `ref` | integer or null | The number that `@N` takes ([by file system](../user-guide/cli.md#path-syntax)): an MFT segment (NTFS), an inode (ext, XFS), the byte offset of the directory entry (FAT, exFAT), or only the entry's place in cdexp's list (Btrfs, UDF, ISO 9660, archives); `null` for `/$Orphan`. It names an entry of one volume in one index: go from a volume to its `LABEL@replayed`, its shadow copies or another disk by `path` |
 | `deleted` | boolean | `true` for NTFS MFT records not in use |
 | `btime`, `mtime`, `ctime`, `atime` | string or null | Created, modified, metadata changed, accessed. See the [timestamp table](../user-guide/cli.md#timestamps). |
 | `fn_btime`, `fn_mtime`, `fn_ctime`, `fn_atime` | string or null | NTFS `$FILE_NAME` created, modified, metadata changed and accessed |

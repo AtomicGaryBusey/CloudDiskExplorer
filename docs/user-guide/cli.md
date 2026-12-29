@@ -1900,7 +1900,8 @@ Where the journal of an ext3, ext4 or XFS version 5 volume, or the log tree of a
   [0@replayed] volume 0, the volume as Linux would show it after its replay of the journal, computed by cdexp in memory: 2 transactions (9 to 10), 13 blocks read from the journal, 8 of them different in place
 ```
 
-Every command accepts the label, as `ls -v 0@replayed`. Nothing is written to the image: cdexp notes in memory which
+Every command accepts the label, as `ls -v 0@replayed`. Name a file by its path there: `@N` can be another file in the view than
+in `0`. Nothing is written to the image: cdexp notes in memory which
 blocks have a newer copy in the journal, and reads those copies in their place. Volume `0` stays as it is, is still the
 default, and still lists what Linux would no longer show. [`diff`](#diff) tells the two apart:
 `cdexp diff DISK DISK -a 0 -b 0@replayed`.
