@@ -133,6 +133,7 @@ def test_hfs_unreadable_catalog_record_is_skipped_not_fatal():
     fs.root_entry, fs._xattrs = apple.Entry("/", "", "dir", 0, 2), lambda *_, **__: []   # attributes: test_dmg.py
     fs._forks, fs._resource_forks, fs.compressed, fs._overflowing = {}, {}, set(), set()
     fs._finder, fs._slots, fs._links, fs._linked = {}, {}, apple.HfsLinks(), []
+    fs._no_attributes, fs._from_fork, fs._cut = {}, set(), set()
     fs.volume = SimpleNamespace(get_root_directory=lambda: Dir())
     fs._entries, fs._by_ref, fs.problems = None, {}, []
     assert [e.path for e in fs.entries()] == ["/ok.txt"]
