@@ -611,9 +611,14 @@ def test_a_block_kept_from_the_read_before_does_not_hide_a_lost_sector(raid, rec
 
 
 @pytest.mark.parametrize("name", ["f2fs-default", "erofs-newer-fragments", "btrfs-zlib", "ufs2", "ext4-metabg", "history"])
-def test_a_second_look_asks_the_image_for_all_the_first_asked_for(env, recorded, name):  # noqa: F811
+def test_a_second_look_asks_the_image_for_all_the_first_asked_for(env, recorded, name, monkeypatch):  # noqa: F811
     """A reader keeps records, tree nodes, or the map of the file others are packed in: a file whose own were on a lost
     sector was said to be the first time, and not again. UFS's superblock holds pointers that raise when asked for any name."""
+    from cdexp import btrfs
+
+    class Unproven(neverread.proving):      # (what is here is right by its checksums, so none of it would be told)
+        right = property(lambda self: False, lambda self, value: None)
+    monkeypatch.setattr(btrfs, "proving", Unproven)
     image = env / f"{name}.img"
     fixturecopy.gunzip("history.vhd.gz" if name == "history" else f"{name}.img.gz", image)
     recorded.lost[f"{name}.img"] = range(image.stat().st_size // 512)       # so whatever is asked for is in the gap

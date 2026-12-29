@@ -166,6 +166,10 @@ class Look:
         self.caches: dict = {}              # its own of each _Apart
         if found is not None:
             self.gap = _placed_gap(recorded(disk), found, start, length)
+            if self.gap and getattr(volume, "fs_type", None) == "btrfs" and volume.fs.has_second_copy(entry["ref"]):
+                # what is on the lost sectors is read from another copy, and only reading tells whether that is sound
+                self.gap, self.pending = None, True
+                self._watched = {id(d): d for d in images}
 
     def over(self, chunks):
         """The chunks, each read with the images watched, and the gap told once they end."""
@@ -306,6 +310,38 @@ class making:
             vars(self.reader).setdefault("cdexp_made_from", _MadeFrom()).add(self.key, disk, offset, length)
         if self.asker is not None:
             self.asker.asked(disk, offset, length)
+
+
+class proving:
+    """`with proving() as proof:` around reads whose bytes are then held against a checksum the volume keeps. Where they
+    are right (`proof.right = True`), they are what was written there, whichever copy they came from, and no one hears of a
+    lost sector among them; else all is told as the block ends."""
+
+    __slots__ = ("right", "asker", "caches", "token", "heard")
+
+    def __enter__(self):
+        self.right, self.heard = False, []
+        self.asker = _reading.get()
+        self.caches: dict = {}
+        self.token = _reading.set(self) if self.asker is not None else None
+        return self
+
+    def __exit__(self, *_):
+        if self.token is None:
+            return
+        _reading.reset(self.token)
+        if not self.right:
+            for read in self.heard:
+                self.asker.asked(*read)
+
+    @property
+    def top(self):
+        return self if self.asker is None else self.asker.top
+
+    def asked(self, disk, offset: int, length: int) -> None:
+        record = recorded(disk)
+        if record and next(record.within(offset, length), None):
+            self.heard.append((disk, offset, length))
 
 
 def again(reader, key) -> None:
@@ -471,8 +507,8 @@ def _name(image) -> str:
     return "an image under this one"
 
 
-NOT_KNOWN = ("not known without reading it: the image has sectors its acquisition could not read, and where this "
-             "lies on the disk is not known")
+NOT_KNOWN = ("not known without reading it: the image has sectors its acquisition could not read, and whether this "
+             "is read from them is not known")
 
 
 def of_entry(volume, disk, entry) -> list[tuple[str, Gap | None]]:

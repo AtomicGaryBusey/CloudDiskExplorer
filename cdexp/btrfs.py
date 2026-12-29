@@ -33,6 +33,7 @@ from dissect.util.stream import AlignedStream
 
 from . import seeking
 from .names import escape_component
+from .neverread import proving
 from .bounded import Table
 from .unread import unanswered
 
@@ -313,6 +314,12 @@ class _CheckedData:
         return data
 
     def _checked(self, start: int, length: int) -> bytes:
+        with proving() as proof:
+            data, proof.right = self._held_against(start, length)
+        return data
+
+    def _held_against(self, start: int, length: int) -> tuple[bytes, bool]:
+        """The bytes, and whether each of their sectors was right by its checksum, in the copy it is given from."""
         fh = self.btrfs._logical_fh
         try:
             fh.seek(start)
@@ -326,22 +333,24 @@ class _CheckedData:
                 if len(pieces[-1]) < self.sector:       # the end of what there is, however long the extent says it is
                     break
             data = b"".join(pieces)
-        out = None
+        out, right = None, not len(data) % self.sector
         for at, want in self._wanted(start, len(data) - len(data) % self.sector):
             place = at - start
             raw = data[place:place + self.sector]
             if want is None:
+                right = False
                 self.sectors.unchecked.put(at, True)
                 self.sectors.mended.pop(at, None)       # (read from another copy, and not known to be sound)
             elif _checksum(self.kind, raw) != want:
                 sound = next((copy for copy in self._copies(at) if _checksum(self.kind, copy) == want), None)
                 (self.sectors.unsound if sound is None else self.sectors.mended).put(at, True)
                 if sound is None:
+                    right = False
                     self.sectors.mended.pop(at, None)
                 if sound is not None:
                     out = out or bytearray(data)
                     out[place:place + self.sector] = sound
-        return data if out is None else bytes(out)
+        return (data if out is None else bytes(out)), right
 
     def _mended(self, at: int, failed: OSError) -> bytes:
         """A sector by itself, after a read that met a bad one: from another copy where the first does not give it."""
@@ -573,6 +582,12 @@ def _tree_classes():
             before = _before_read.get()
             if before is not None:
                 before(blocks.size)
+            with proving() as proof:
+                node, proof.right = self._sound_node(blocks, address)
+            return node, c_btrfs.btrfs_header(node)
+
+        def _sound_node(self, blocks, address: int) -> tuple:
+            """A tree block, from another copy where the first is damaged, and whether its checksum says that it is right."""
             first = failed = None
             try:
                 first = bytes(self.btrfs._read_node(address))
@@ -593,7 +608,7 @@ def _tree_classes():
                         continue
                     if blocks.wrong(raw, address, self.expected) is None:
                         blocks.note(blocks.mended, address, why)
-                        node = raw
+                        node, why = raw, None
                         break
                     if not headed and blocks.headed(raw, address):      # damaged too, but it is that block
                         node, headed = raw, True
@@ -601,8 +616,7 @@ def _tree_classes():
                     blocks.note(blocks.unsound, address, why)
                     if node is None:
                         raise failed
-            node = memoryview(node)
-            return node, c_btrfs.btrfs_header(node)
+            return memoryview(node), why is None and blocks.kind in CSUM_SIZES
 
         def _other_copies(self, address: int):
             """(device, place) of each copy of a tree block but the one dissect.btrfs reads."""
@@ -844,6 +858,24 @@ class BtrfsFS:
             return ""               # its contents are refused, which says more
         held = stream._rest if isinstance(stream, _InlineHead) else stream
         return NOT_CHECKED if isinstance(held, ExtentStream) and any(e.disk_offset for e in held.extents) else ""
+
+    def has_second_copy(self, ref: int) -> bool:
+        """Whether a file's contents lie in more than one copy, each held against a checksum as it is read."""
+        from dissect.btrfs.stream import ExtentStream
+
+        inode = self._inodes.get(ref)
+        if inode is None or inode.inode.flags & NODATASUM:
+            return False
+        try:
+            stream = _open_inode(self.fs, inode)
+        except _READ_ERRORS as exc:
+            _damage(exc)
+            return False
+        held = stream._rest if isinstance(stream, _InlineHead) else stream
+        chunks = self.fs._logical_fh
+        return isinstance(held, ExtentStream) and any(
+            e.disk_offset and (k := bisect.bisect_right(chunks._chunk_offsets, e.disk_offset)) and
+            _other_places(chunks.chunks[k - 1], e.disk_offset) for e in held.extents)
 
     def _led_by_damage(self, ref: int) -> str:
         from dissect.btrfs.c_btrfs import c_btrfs

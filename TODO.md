@@ -427,8 +427,8 @@ text) had these already. Left:
 - [x] (done 2026-12-28) Btrfs: `check-volume` checks every copy of each tree block, and of every sector of the files, as `btrfs scrub` does.
 - [x] (done 2026-12-28) Btrfs: say when there is a log tree that was not replayed, and what it holds. Left: a view of the volume with it replayed
   (`LABEL@replayed`), and a list of all it holds.
-- [ ] Btrfs: a faster XXH64 (about 10 MB/s now); and a sector
-  the acquisition could not read, where the second copy is sound, is still said to be "never read" (cdexp/neverread.py).
+- [ ] Btrfs: a faster XXH64 (about 10 MB/s now).
+- [x] (done 2026-12-28) Btrfs: a sector the acquisition could not read, where the second copy is sound, is no longer said to be "never read".
 - [x] (Done 2026-12-26) Raw CD sectors where the first is damaged; a ZFS pool by its last two labels, and a dynamic disk by the copies of its
   private header and table of contents; its database itself is once on each disk of the group.
 - [ ] Windows: make the git time limit hold with Git for Windows' `cmd\git.exe`, which starts a second git.

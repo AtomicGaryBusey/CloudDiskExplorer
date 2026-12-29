@@ -6170,6 +6170,8 @@ say when some of a file's bytes are on such sectors, so are not the evidence's:
   another, a file that is compressed or packed with others), by what the image is asked for while the file is read:
   `up to 4096 of the bytes read for it lie on sectors ...`. "Up to", as whole blocks are read, and the file system's
   own maps with them: some of it may be a neighbour's. `stat` reads no contents, so it says that it is not known.
+- On Btrfs, not of bytes that agree with the checksum the volume keeps of them: they are what was written, also where they
+  were read from a second copy because the first is on such a sector. A file with two copies is told by reading it.
 
 This is not a failed read. A disk's source that did not answer (`not read: the disk's source did not answer`,
 `source_failures`) may answer when the command is run again; what the acquisition could not read is lost to this image.
