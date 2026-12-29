@@ -612,7 +612,7 @@ class XfsReplay(Replay):
                     f"this is not yet what Linux would show: files can have other contents or attributes there. It is the "
                     f"volume with the log's transactions replayed in memory by cdexp, {said}")
         else:
-            text = f"the volume as Linux would show it after its replay of the log, computed by cdexp in memory: {said}"
+            text = f"{self.as_linux('log')}: {said}"
         rest = [f"{n} {kind}" for kind, n in self.intents.items() if kind not in CHANGE_FILES]
         if self.orphans:
             more = "at least " if self.orphans_more else ""
@@ -624,12 +624,12 @@ class XfsReplay(Replay):
             text += ". A list of unlinked inodes, which Linux would then free, is damaged: they are not counted"
         if self.quota:
             text += f". {_count(self.quota, 'change')} of quota blocks left out"
-        return text
+        return text + self.unread_said
 
     @property
     def short(self) -> str:
         left = f", without {self.left_out} of its updates" if self.left_out else ""
-        return f"read with the log replayed in memory by cdexp{left}: not as the bytes lie on the disk"
+        return f"read with the log{self.in_part} replayed in memory by cdexp{left}: not as the bytes lie on the disk"
 
 
 class _Volume:

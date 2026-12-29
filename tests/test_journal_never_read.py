@@ -82,6 +82,23 @@ def test_what_is_still_found_is_said_with_what_can_be_wrong_with_it(image):
     assert "transactions can be missing from it" in problems[0]
 
 
+@pytest.mark.parametrize("name", ["ext4-cut", "xfs-cut"])
+def test_every_view_says_what_of_its_journal_was_lost(image, name, capsys):
+    """An XFS view has a note of its own, which did not (our commit security review of c6e38fe0)."""
+    whole = image(name, lost=[])
+    problems, verdict = _index(whole, "0@replayed")
+    assert verdict is False and "the volume as Linux would show it after its replay" in problems[0]
+    path = image(name, lost=range(whole.stat().st_size // 512))
+    problems, verdict = _index(path, "0@replayed")
+    assert verdict is None and ". Of what it was made from, up to " in problems[0]
+    assert "as Linux would show it" not in problems[0] and "which can be less than Linux would: " in problems[0]
+    capsys.readouterr()
+    cli.main(["volinfo", "--json", str(path), "-v", "0@replayed"])
+    assert ". Of what it was made from, up to " in capsys.readouterr().out
+    cli.main(["ls", str(path), "/", "-v", "0@replayed"])
+    assert ", some of which nobody read, replayed in memory by cdexp" in capsys.readouterr().err
+
+
 def test_a_lost_sector_elsewhere_changes_nothing(image):
     sound = _index(image("ext4-cut", lost=[]))
     end = len(_raw("ext4-cut")) // 512 - 1

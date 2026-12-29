@@ -169,23 +169,35 @@ class Replay:
                     f"{'is' if self.fast_commits == 1 else 'are'} left out, so this is not yet what Linux would show: "
                     f"it is the volume with the journal's whole transactions replayed in memory by cdexp, {said}")
         else:
-            text = f"the volume as Linux would show it after its replay of the journal, computed by cdexp in memory: {said}"
+            text = f"{self.as_linux('journal')}: {said}"
         if self.orphans:
             more = "at least " if self.orphans_more else ""
             text += (f". {more}{_count(len(self.orphans), 'file')} on the orphan list (open though deleted, or being cut "
                      f"when the volume stopped) would then be freed or cut by Linux too: not done here")
         elif self.orphans_more:
             text += ". Its orphan list, of files Linux would then free or cut too, is damaged: they are not counted"
+        return text + self.unread_said
+
+    def as_linux(self, journal: str) -> str:
+        """What the view is where nothing known was left out of it: not Linux's after all where some was not read."""
         if self.unread:
-            text += (f". Of what it was made from, {self.unread}: transactions can be missing from it, or blocks be "
-                     f"other than what was written")
-        return text
+            return f"the volume with what is there of the {journal} replayed in memory by cdexp, which can be less than Linux would"
+        return f"the volume as Linux would show it after its replay of the {journal}, computed by cdexp in memory"
+
+    @property
+    def unread_said(self) -> str:
+        return (f". Of what it was made from, {self.unread}: transactions can be missing from it, or blocks be other than "
+                f"what was written") if self.unread else ""
+
+    @property
+    def in_part(self) -> str:
+        return ", some of which nobody read," if self.unread else ""
 
     @property
     def short(self) -> str:
         """The same in a few words, for each thing read."""
         left = f", without {_count(self.fast_commits, 'fast commit')}" if self.fast_commits else ""
-        return f"read with the journal replayed in memory by cdexp{left}: not as the bytes lie on the disk"
+        return f"read with the journal{self.in_part} replayed in memory by cdexp{left}: not as the bytes lie on the disk"
 
 
 def _fetch(volume, ranges: list) -> None:
