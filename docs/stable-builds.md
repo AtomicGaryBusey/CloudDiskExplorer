@@ -190,6 +190,9 @@ JFFS2, F2FS, FAT and exFAT volumes are indexed again. Results of earlier builds 
 - On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
   says whether names are missing at the end of a folder but that this was not compared.
 - \* Nothing says that a local image file changed while it was read, as the disk of a running virtual machine does.
+- **Can affect results:** \* in the GUI and its API, a job on a local image file that changed (its size or time) after it was opened can search an empty
+  index: no rows, and "no file has the name, folder and state asked for". The command line is not affected. Found after this build was named. The
+  stable builds before it have the same code.
 
 The automatic security review of each commit is a program's, not an independent review. What it found in these commits was fixed before this build.
 

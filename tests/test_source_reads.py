@@ -197,10 +197,24 @@ def test_a_job_whose_image_changed_says_so(env, server, tmp_path):
     label = next(v["label"] for v in server.json("GET", "/api/disks/near")["volumes"] if v["fs_type"])
     done = server.wait_job(server.json("POST", vol_url("near", label, "index"), {}, expect=202)["job"]["id"])
     assert done["source_reads"]["local_files"] == 1 and done["source_reads"]["changed"] is False
+    done = server.wait_job(server.json("POST", vol_url("near", label, "analysis/grep"), {"text": ["x"]}, expect=202)["job"]["id"])
+    summary = server.json("GET", f"/api/jobs/{done['id']}/result")["summary"]
+    assert "source_changed" not in summary and sourcereads.CHANGED_NOTE not in summary["notes"]
+    before, rows = summary["notes"], done["message"]
+    problems = [(v["label"], v["indexed"], v.get("problems")) for v in server.json("GET", "/api/disks/near")["volumes"]]
     os.utime(path, ns=(1, 1_000_000_000))
     done = server.wait_job(server.json("POST", vol_url("near", label, "analysis/grep"), {"text": ["x"]}, expect=202)["job"]["id"])
     assert done["status"] == "done" and done["source_reads"]["changed"] is True
     assert done["message"].endswith(sourcereads.CHANGED[1:])
+    # it searched the index in use, not an empty one by the name that the changed file's index would have
+    assert not rows.startswith("0 row") and done["message"].startswith(rows.split(";")[0])
+    assert problems == [(v["label"], v["indexed"], v.get("problems")) for v in server.json("GET", "/api/disks/near")["volumes"]]
+    for status in ("done", "cancelled"):            # who opens the results alone sees it, also those of a cancelled job
+        job = server.app.jobs.get(done["id"])
+        job.status, server.app.analyses.results[done["id"]].partial = status, status == "cancelled"
+        for _ in range(2):                          # a second page does not say it twice
+            summary = server.json("GET", f"/api/jobs/{done['id']}/result")["summary"]
+            assert summary["source_changed"] is True and summary["notes"] == [sourcereads.CHANGED_NOTE, *before]
 
 
 def test_the_examination_record_has_it(source, capsys, tmp_path):
@@ -226,3 +240,50 @@ def test_snapshot_blocks_are_counted(image, tmp_path):
         with _disk(stub, tmp_path / "other") as far, pytest.raises(blob.RemoteError, match="SHA-256"):
             far.pread(512, stub.corrupt * BLOCK)
         assert run.asked.failed_tries == 1
+
+
+def test_the_index_in_use_stays_so_when_the_image_changes(env, server, tmp_path):
+    """A local image's index is named by the size and time of the file: a job of the GUI looked for it by the name of the
+    changed file, made an empty one there and searched that, and the volume list lost the index's problems (2026-12-29)."""
+    import gzip
+    import json
+    import sqlite3
+    from pathlib import Path
+
+    from cdexp.gui.analysis import GuiSession
+
+    path = tmp_path / "disk.img"
+    path.write_bytes(gzip.decompress((Path(__file__).parent / "fixtures" / "ufs1.img.gz").read_bytes()))
+    cli.main(["add", "near", str(path)])
+    label = next(v["label"] for v in server.json("GET", "/api/disks/near")["volumes"] if v["fs_type"])
+    server.wait_job(server.json("POST", vol_url("near", label, "index"), {}, expect=202)["job"]["id"])
+    state = server.app.library.disk("near").volume(label)
+    used = state.index_file()
+    with sqlite3.connect(used) as db:
+        db.execute("INSERT OR REPLACE INTO meta VALUES ('problems', ?)", (json.dumps(["a problem of the index"]),))
+    db.close()
+    server.json("GET", vol_url("near", label, "ls?path=/"))             # it is open now
+    os.utime(path, ns=(1, 1_000_000_000))
+    assert state.index_path != used and state.index_file() == used
+
+    def problems():
+        return next(v for v in server.json("GET", "/api/disks/near")["volumes"] if v["label"] == label).get("problems")
+
+    assert problems() == ["a problem of the index"]
+    session = GuiSession(state)
+    try:
+        assert session.index.path == used == session.index_path         # beside it are those of the disk's other volumes
+    finally:
+        session.close()
+    assert not state.index_path.exists()                                # and nothing was made by the other name
+
+    state.reset_index()                                                 # an empty one, and none at all, are no index
+    for there in (True, False):
+        state.index_file = lambda: used
+        used.unlink()
+        if there:
+            sqlite3.connect(used).close()
+        done = server.json("POST", vol_url("near", label, "analysis/grep"), {"text": ["x"]}, expect=202)["job"]["id"]
+        done = server.wait_job(done)
+        assert done["status"] == "error" and "is not indexed yet" in done["message"]
+        assert there or not used.exists()

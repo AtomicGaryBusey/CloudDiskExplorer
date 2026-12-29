@@ -80,6 +80,7 @@ def _utc(when: float | None) -> str | None:
 
 CHANGED = ("the disk's source changed after it was opened, so what was read can be of two versions of it, and may not fit "
            "together. Read a copy or a snapshot that nothing writes to")
+CHANGED_NOTE = CHANGED[:1].upper() + CHANGED[1:]        # as a sentence of its own
 
 
 _apart: contextvars.ContextVar = contextvars.ContextVar("cdexp_reads_apart", default=None)

@@ -18,7 +18,7 @@ import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import account, blob, cli, fetchlimit, imagesample, matching, ops, private
+from .. import account, blob, cli, fetchlimit, imagesample, matching, ops, private, sourcereads
 from ..disk import UnlockError, get_volume
 from ..index import open_index
 from ..targets import MAX_FILE_SIZE
@@ -246,10 +246,19 @@ class GuiSession(cli.Session):
     @property
     def index(self):
         if self._index is None:
-            if not self._state.is_indexed():
+            path = self._state.index_file()
+            index = open_index(path) if path is not None and path.exists() else None
+            if index is None or not index.complete:         # never one that opening it has just made: it says that nothing is there
+                if index is not None:
+                    index.db.close()
                 raise ApiError(409, f"volume {self._state.label} is not indexed yet", "not_indexed")
-            self._index = open_index(self._state.index_path)
+            self._index = index
         return self._index
+
+    @property
+    def index_path(self) -> Path:
+        """Of the index in use, beside which those of the disk's other volumes are (cli.Session.zone)."""
+        return self._state.index_file() or self._state.index_path
 
 
 def _regex_allowed(pattern: str) -> None:
@@ -1493,6 +1502,9 @@ class Analyses:
         if "report" in result.summary and "txt" in result.renderers:  # journal --summary: the CLI's text
             summary["text"] = "".join(result.render("txt", []))
         summary["notes"] = result.notes
+        if (job.meta.get("source_reads") or {}).get("changed"):     # also of a cancelled job, whose message has no word of it
+            summary["source_changed"] = True
+            summary["notes"] = [sourcereads.CHANGED_NOTE, *result.notes]
         return {"analysis": job.meta.get("analysis"), "total": len(stored.offsets), "offset": offset,
                 "columns": [{"key": key, "label": label} for key, label in result.columns],
                 "rows": [ops.public(row) for row in stored.rows(offset, limit)],

@@ -761,15 +761,26 @@ class VolumeState:
         offset = found["offset"] if found and isinstance(found.get("offset"), int) else None
         return index_is_complete(path, self.label, offset, found, getattr(self.disk_state, "disk", None))
 
+    def index_file(self) -> Path | None:
+        """The file of the finished index in use, None where there is none. Not always `index_path`: a local image's index is
+        named by the file's size and time as they are now, and the one that is open here stays in use when they change. A job
+        opened that other name, where nothing was, and searched the empty index this made (2026-12-29)."""
+        held = self.index
+        if held is not None:
+            return held.path
+        path = self.index_path
+        return path if self._complete(path) else None
+
     def is_indexed(self) -> bool:
-        return self.index is not None or self._complete(self.index_path)
+        return self.index_file() is not None
 
     def index_said(self, indexed: bool | None = None) -> dict:
         """`indexed`, which build of the index it is (`index_build`), and of a volume whose index has problems how many (`problem_count`) and the first of them
         (`problems`), for the volume list; on ext, XFS and Btrfs also `journal_not_replayed`, and of an
         image that records sectors not read `never_read_bytes`."""
         indexed = self.is_indexed() if indexed is None else indexed
-        found, journal = index_problems(self.index_path, getattr(self.disk_state, "disk", None)) if indexed else ([], {})
+        held = self.index
+        found, journal = index_problems(held.path if held is not None else self.index_path, getattr(self.disk_state, "disk", None)) if indexed else ([], {})
         return {"indexed": indexed} | journal | ({"problem_count": len(found), "problems": [
             scrub(problem) for problem in found[:cli.MAX_PROBLEMS_SHOWN]]} if found else {})
 

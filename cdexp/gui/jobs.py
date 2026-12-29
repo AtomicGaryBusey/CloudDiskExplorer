@@ -110,7 +110,7 @@ class JobManager:
                     if job.account.reads:   # a read that failed with no request of its own (a network share's, or of
                         job.meta.setdefault("read_failures", job.account.reads)    # a place known not to be given)
                 if (job.meta.get("source_reads") or {}).get("changed"):
-                    message = ". ".join(filter(None, (message, sourcereads.CHANGED[:1].upper() + sourcereads.CHANGED[1:])))
+                    message = ". ".join(filter(None, (message, sourcereads.CHANGED_NOTE)))
                 job.status, job.progress = "done", 1.0
                 if message:
                     job.message = scrub(message)

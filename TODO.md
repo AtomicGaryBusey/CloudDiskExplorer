@@ -400,7 +400,8 @@ text) had these already. Left:
   held it.
 - [x] (done 2026-12-29: `source_reads`, sourcereads.py) A record of the source's reliability in every output's provenance, job and line of the examination
   record. Left: an export's manifest has no such record of its own (its job, or its command's line in the case record, has it); a local image's reads
-  are not counted; a disk image inside another image is not looked at again.
+  are not counted; a disk image inside another image is not looked at again; a listing, or a file read in the GUI, does not say that the disk's
+  source changed (an ask of the MCP session, 2026-12-29).
 - [x] (done 2026-12-25) `xfs-log`: 180 contents on 51 of the random volumes were not the file's last state, with no flag. On volumes made again,
   98 of 114 were another file's bytes, written while the blocks were free, and 16 an earlier state. A block that names another inode is
   said now, with no hash; 90 of 4,342 are left with only the standing words, as nothing on the disk tells of them.
