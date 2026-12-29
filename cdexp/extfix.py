@@ -112,14 +112,14 @@ def group_desc_copies(fs, group: int):
     per = max(1, bs // size)
     meta = group // per
     if sb.s_feature_incompat & INCOMPAT_META_BG and meta >= sb.s_first_meta_bg:
-        holders, after, offset = [meta * per + 1, meta * per + per - 1], 0, group % per * size
+        holders, offset = [meta * per + 1, meta * per + per - 1], group % per * size
     else:
         backups = tuple(getattr(sb, "s_backup_bgs", ()) or ()) if sb.s_feature_compat & COMPAT_SPARSE_SUPER2 else (1, 3, 5, 7, 9)
-        holders, after, offset = backups, 1, group * size
+        holders, offset = backups, group * size
     for holder in holders:
         if 0 < holder < fs.groups_count:
             block = sb.s_first_data_block + holder * sb.s_blocks_per_group
-            yield (block + (after or int(_has_super(fs, holder)))) * bs + offset
+            yield (block + (1 if _has_super(fs, holder) else 0)) * bs + offset
 
 
 def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: int = 0):

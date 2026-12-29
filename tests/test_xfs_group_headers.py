@@ -217,6 +217,16 @@ def test_a_copy_that_does_not_place_itself_is_not_one(groups, changed, at, value
         assert not list(bootcopy.xfs(fh, groups.stat().st_size))
 
 
+def test_a_copy_past_the_last_group_that_it_gives_is_not_one(groups, changed):
+    """Left from a longer volume: this one says that the volume has two groups, and lies where a third would begin."""
+    changed(0, bytes(SECTOR))
+    changed(GROUP, bytes(SECTOR))
+    changed(2 * GROUP + 8, struct.pack(">Q", 2 * 20480))
+    changed(2 * GROUP + 88, struct.pack(">I", 2))
+    with open(groups, "rb") as fh:
+        assert not list(bootcopy.xfs(fh, groups.stat().st_size))
+
+
 def test_few_places_are_looked_at_where_nothing_is_recognised():
     class Watched(io.BytesIO):
         reads = 0
