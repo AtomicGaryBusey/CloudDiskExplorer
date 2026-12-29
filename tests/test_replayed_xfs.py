@@ -572,6 +572,29 @@ def test_a_count_of_writes_alone_is_no_change():
     with pytest.raises(R.NoReplay, match="in place already") as found:
         _view(done)
     assert found.value.nothing
+    done[X._Volume(view.fh, laid_over=True).inode_byte(16419) + 113] ^= 0x20    # a letter of a name, where version 5 has the LSN
+    again = _view(done)
+    assert again.replay.differs == 1 and _names(again) == OLD
+
+
+def test_a_block_of_version_4_has_no_lsn_whatever_lies_there():
+    data = _raw("xfs-cut-v4")
+    assert data[1024:1028] == b"XAGI" and _view(data).fh.at(1024, 296) != data[1024:1320]
+    want = _view(data).fh.at(1024, 296)
+    data[1024 + 296:1024 + 312], data[1024 + 320:1024 + 328] = data[32:48], b"\x7f" * 8
+    assert _view(data).fh.at(1024, 296) == want
+
+
+@pytest.mark.parametrize(("name", "other"), [("xfs-cut", 2), ("xfs-cut", 1), ("xfs-cut-v4", 3)])
+def test_a_cluster_with_an_inode_of_another_version_is_none(tools, name, other):
+    data = _raw(name)
+    _, _, [items] = tools.given.xfs_log(data)
+    cluster, = struct.unpack_from("<q", next(i for i in items if i[0][:2] == b"\x3b\x12")[0], 40)
+    data[cluster * BB + 4] = other
+    assert "are none, so Linux would not mount the volume" in _why(data)
+    if name == "xfs-cut-v4":
+        data[cluster * BB + 4] = 1
+        assert _view(data)
 
 
 def test_damage_never_crashes_and_never_leaves_a_hole(tools):

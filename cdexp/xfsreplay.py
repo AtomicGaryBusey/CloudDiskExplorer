@@ -842,7 +842,7 @@ class _Changes:
             self.replay.quota += 1
             return
         head = self._read(at, min(length, BB))
-        fields = _fields(head) if self.sb.v5 else None
+        fields = self._fields(head)
         if fields and flags >> L.BLFT_SHIFT & L.BLFT_MASK not in BLFT_RT:
             there = self._lsn(at, head, fields)
             if there and there >= self.lsn:
@@ -855,8 +855,12 @@ class _Changes:
             return self.unlinked(at, length, chunks)
         for offset, region, within in chunks:
             self.view.lay(at + offset, region, within)
-        self._laid(at, _fields(self._read(at, min(length, BB))) if self.sb.v5 else None)
+        self._laid(at, self._fields(self._read(at, min(length, BB))))
         return None
+
+    def _fields(self, raw: bytes):
+        """Where this block has its LSN, UUID and CRC. None of version 4 has them, whatever lies there."""
+        return _fields(raw) if self.sb.v5 else None
 
     def _lsn(self, at: int, head: bytes, fields) -> int:
         """The LSN a block or inode bears, 0 where it has none that counts."""
