@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import cli, sourcereads
+from cdexp import blob, cli, sourcereads
+from test_account import source  # noqa: F401 (a fixture)
 from test_gui import env, server, vol_url  # noqa: F401
 
 FIXTURE = Path(__file__).parent / "fixtures" / "ufs1.img.gz"
@@ -65,5 +66,60 @@ def test_jobs_on_an_image_that_changed_give_their_rows(env, server, tmp_path, ch
     again = cli.open_any(str(path))
     try:
         assert not index_is_complete(built, label, disk=again)
+    finally:
+        again.close()
+
+
+def test_the_disk_itself_says_whether_its_source_changed(env, server, tmp_path):  # noqa: F811
+    """For what runs no job: a listing, a file read, a client's own record of a range (the MCP session's ask, 2026-12-29)."""
+    path = tmp_path / "disk.img"
+    path.write_bytes(gzip.decompress(FIXTURE.read_bytes()))
+    cli.main(["add", "near", str(path)])
+
+    def said():
+        return server.json("GET", "/api/disks/near/source")
+
+    assert said() == {"source_changed": None} and server.app.library.opened("near") is None     # not opened for it
+    assert server.json("GET", "/api/disks/near")["source_changed"] is False and said() == {"source_changed": False}
+    _touched(path)
+    assert said() == {"source_changed": True} and server.json("GET", "/api/disks/near")["source_changed"] is True
+    server.app.refresh_disk("near")                                     # opened again, as it is now
+    assert server.json("GET", "/api/disks/near")["source_changed"] is False
+    there = server.app.library.opened("near").disk
+    away = path.with_name("away.img")
+    there.cdexp_sources = [f"{away}|1|1"]                               # a file that cannot be looked at
+    assert said() == {"source_changed": None}
+    for unknown in ([], [None], [lambda: "x"], ["a remote file whose reader is not found"]):
+        there.cdexp_sources = unknown
+        assert said() == {"source_changed": None}
+    assert server.json("GET", "/api/disks/nowhere/source", expect=404)["code"] == "no_disk"
+
+
+def test_a_remote_disk_says_it_after_a_read_that_found_it(source):  # noqa: F811
+    far = cli.open_any(source.url)
+    try:
+        source.asked.clear()
+        assert sourcereads.of_disk(far) is False and not source.asked       # it asks for nothing
+    finally:
+        far.close()
+    far = blob.RemoteDisk(source.url)
+    try:
+        assert not sourcereads.of_disk(far)
+        far.etag_header = '"another"'
+        whole = far._sent
+
+        def sent(*args, **options):
+            answer = whole(*args, **options)
+            answer.headers["ETag"] = '"one"'
+            return answer
+        far._sent = sent
+        with pytest.raises(blob.RemoteError, match="changed since it was opened"):
+            far.pread(512, 0)
+        assert sourcereads.of_disk(far) is True
+    finally:
+        far.close()
+    again = cli.open_any(source.url)
+    try:
+        assert sourcereads.of_disk(again) is False                          # the one opened now did not
     finally:
         again.close()

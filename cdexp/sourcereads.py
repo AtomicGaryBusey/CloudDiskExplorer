@@ -41,17 +41,7 @@ class Record:
 
     def files_changed(self) -> bool | None:
         """Whether a local file has another size or time now than when it was opened; None where one cannot be looked at."""
-        from .blob import local_version
-
-        changed: bool | None = False
-        for version in self.files:
-            path = version.rsplit("|", 2)[0]
-            try:
-                if local_version(path, os.stat(path)) != version:
-                    return True
-            except (OSError, ValueError):       # gone, or a share that is away
-                changed = None
-        return changed
+        return _files_changed(self.files)
 
     def summary(self, run) -> dict | None:
         """The record of `run`, whose record this is, as data; None for one that used no disk."""
@@ -64,6 +54,41 @@ class Record:
                 "pages_read_before": self.earlier, "pages_from_cache": self.kept,
                 "version": max(self.versions, key=ORDER.index) if self.versions else None,
                 "local_files": len(self.files), "changed": changed}
+
+
+def _files_changed(files) -> bool | None:
+    from .blob import local_version
+
+    changed: bool | None = False
+    for version in files:
+        path = version.rsplit("|", 2)[0]
+        try:
+            if local_version(path, os.stat(path)) != version:
+                return True
+        except (OSError, ValueError):       # gone, or a share that is away
+            changed = None
+    return changed
+
+
+def _local(noted) -> set[str]:
+    """Of the versions of the files opened for a disk (`cdexp_sources`), those of local files (blob.local_version)."""
+    return {one for one in noted or () if isinstance(one, str) and one.count("|") >= 2}
+
+
+def of_disk(disk) -> bool | None:
+    """Whether the source of an opened disk was seen to change since it was opened; None where that is not known. Its local
+    files are looked at now. A remote one is not asked: each read of it says so where the version it was opened as is gone."""
+    from .blob import readers_found
+
+    readers, _whole = readers_found(disk)
+    if any(reader.source_changed for reader in readers):
+        return True
+    noted = set(getattr(disk, "cdexp_sources", None) or ())
+    files = _local(noted)
+    changed = _files_changed(files)
+    if changed is False and (not noted or noted - files - {reader.opened_version for reader in readers if reader.opened_version}):
+        return None         # a device, a source with no strong version marker, or a file whose reader was not found
+    return changed
 
 
 def of_command() -> dict | None:
@@ -126,8 +151,9 @@ def failed_try(count: int = 1) -> None:
             one.failed_tries += count
 
 
-def seen_changed() -> None:
-    """A remote file is not the version that it was opened as."""
+def seen_changed(reader) -> None:
+    """The remote file of `reader` (blob.RemoteDisk) is not the version that it was opened as."""
+    reader.source_changed = True
     with _lock:
         for one in _records():
             one.changed = True
@@ -135,7 +161,7 @@ def seen_changed() -> None:
 
 def using(disk) -> None:
     """The run reads `disk` (as cli.open_any opened it): its local files are looked at again when the run is told of."""
-    files = {one for one in getattr(disk, "cdexp_sources", None) or () if isinstance(one, str) and one.count("|") >= 2}
+    files = _local(getattr(disk, "cdexp_sources", None))
     if files:
         with _lock:
             for one in _records():

@@ -1182,6 +1182,7 @@ class RemoteDisk(io.RawIOBase):
     # defaults for an object made without __init__ (tests' stand-ins) or closed before its HEAD was answered
     version = STRONG
     weak_validator = unmodified_since = None
+    source_changed = False      # an answer was of another version than the one opened (sourcereads.of_disk)
     # A reader that sets itself up without this class's __init__ (the AWS snapshot reader: there is no URL to HEAD)
     # reads an immutable source: its bytes are kept and given again. Without this default every such reader failed
     # at its first read (the whole run on the merge of the security fixes, 2026-12-04: 11 tests, all AWS).
@@ -1515,7 +1516,7 @@ class RemoteDisk(io.RawIOBase):
                                  "one read first)",
                             }.get(status, "")
                     if status == 412:
-                        sourcereads.seen_changed()
+                        sourcereads.seen_changed(self)
                     # a HEAD that is not allowed, or a part of a set that is not there, is an answer
                     good = status not in RETRY_STATUS and (method == "HEAD" or getattr(_probing, "on", False))
                     if not (status in ABSENT and getattr(_probing, "on", False)) and (
@@ -1537,7 +1538,7 @@ class RemoteDisk(io.RawIOBase):
                         raise _remote_error(f"{SOURCE} {why}", target, status)
                     answered = response.headers.get("ETag")
                     if self.etag_header and method == "GET" and answered and answered != self.etag_header:
-                        sourcereads.seen_changed()
+                        sourcereads.seen_changed(self)
                         FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} changed since it was opened (ETag {answered}, not "
                                             f"{self.etag_header}); open it again to read the new version", target)
@@ -1548,7 +1549,7 @@ class RemoteDisk(io.RawIOBase):
                     if method == "GET" and self.unmodified_since and modified and modified != self.unmodified_since:
                         changed = f"modified {modified}, not {self.unmodified_since}"
                     if changed:
-                        sourcereads.seen_changed()
+                        sourcereads.seen_changed(self)
                         FAILED_REQUESTS.add(target, byte_range)
                         raise _remote_error(f"{SOURCE} changed since it was opened ({changed}); open it again to "
                                             f"read the new version", target)

@@ -10,6 +10,7 @@
 - **Fixed, can affect results:** in the GUI and its API, a job on a local image file that had changed after it was opened (its size or time, as the
   disk of a running virtual machine does) could search an empty index: no rows, "no file has the name, folder and state asked for", and no word
   of the change. It uses the index that is in use now. The command line did not have this fault. Search such an image again if a job gave no rows.
+- **New:** the GUI's API says of an open disk whether its source was seen to change (`source_changed`), for clients that list or read without a job.
 - **New:** each output's `OUTPUT.provenance.json`, each job of the GUI and an open case's record say how the reads of the disk's source went
   (`source_reads`): the requests answered and when, the tries that failed, what came from the cache, and how far the source is tied to one version.
 - **New:** a warning when a local image file has another size or time after a command or a job than when it was opened (the disk of a running

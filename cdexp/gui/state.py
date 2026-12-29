@@ -1590,6 +1590,15 @@ class Library:
         with self.lock:
             return self._disks.get(name)
 
+    def source_changed(self, name: str) -> bool | None:
+        """Whether the source of a disk was seen to change since it was opened here (sourcereads.of_disk); None too for one
+        that is not open, which this does not open."""
+        state = self.opened(name)
+        if state is None:
+            self._source(name)          # 404 for a disk that there is not
+            return None
+        return sourcereads.of_disk(state.disk)
+
     def disk(self, name: str) -> DiskState:
         with self.lock:
             state = self._disks.get(name)
