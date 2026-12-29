@@ -452,8 +452,10 @@ text) had these already. Left:
 - [x] (done 2026-12-27) logfile, check-times and its history: `$LogFile` is read in pieces, and of one larger than 256 MiB the part
   up to its newest records, which is said. A crafted size took that much memory. A bad sector costs its log page, not the log.
 - [x] (done 2026-12-28) From the MCP server: `check-volume` on ReFS says how many bytes have checksums, as on Btrfs.
-- [ ] A journal on sectors that nobody read: `check-times --history` and `--also` do not say it of the other copies' journals, nor do
-  `burns`, `diff` and other analyses that read the change journal beside. (The commands that list or judge a journal: done 2026-12-28.)
+- [ ] A journal on sectors that nobody read: `burns`, `diff` and other analyses that read the change journal beside do not say so. (The commands
+  that list or judge a journal, `check-times --history` and `--also` too: done 2026-12-28.)
+- [ ] `check-times`: where the change journal is absent, or cannot be read at all, the `logfile` check still says firmly that the MFT record was
+  written outside NTFS, though only that journal can show a change through Windows' API that NTFS did not log. Decide what it can say then.
 - [ ] Read errors: try a real or simulated bad sector on Windows, where Python may give EINVAL (cdexp/unread.py takes it neither
   for damage nor for a lost source).
 - [ ] evtx: compare with wevtutil on logs of Windows 7, 10 and Server, and on a live log not closed cleanly.

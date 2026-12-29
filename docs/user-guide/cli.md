@@ -6190,8 +6190,7 @@ listed with wrong facts. An index made before 2026-12-28 cannot say it, and `inf
 A journal can be on such sectors too. [`journal`](#journal), [`logfile`](#logfile), [`ext-journal`](#ext-journal),
 [`ext-deleted`](#ext-deleted), [`xfs-log`](#xfs-log), [`check-times`](#check-times) and [`recycle-bin`](#recycle-bin) then say
 `the journal was not read whole: of it, ...`, with the disk bytes: what it recorded there is missing from the list. `recycle-bin`
-then says `cannot be told` in `folder_was_empty` where only that journal tells it. Not said: that a journal in a shadow copy or in
-another image (`check-times --history` and `--also`) is on such sectors.
+then says `cannot be told` in `folder_was_empty` where only that journal tells it.
 
 Not said of the file itself: that its own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. Where
 the file's place is not known, two readers go on from what they have in memory: that of an archive whose files are
@@ -7944,7 +7943,9 @@ cdexp check-times [-v LABEL] [--only mftmirr|i30|records|usn|logfile|history ...
 The check is optional because it reads every directory's `$I30` index buffers, the 64 MiB `$LogFile`
 and the allocated part of the journal: 110-185 MiB on a Windows Server system volume, about a minute
 from outside Azure (20 s once cached). Each check prints its coverage. Where the change journal or the `$LogFile` was not read, or the log not whole, a note
-says so: no finding is then no proof. The journal and the log only
+says so: no finding is then no proof. Where the image's acquisition could not read all of the change journal, or of an older copy's that is
+used with it, a finding that rests on a missing `BASIC_INFO_CHANGE` record is a `note`, not `inconsistent`: that record can be in the lost part.
+The journal and the log only
 reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
 changed earlier is checked by `i30` alone. MFT records that are damaged in an older copy are counted, not compared. A file whose times were also changed through the API is
 excused by `usn` and `logfile`, since that change explains a difference; `i30` still checks it.

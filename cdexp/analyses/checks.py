@@ -450,6 +450,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
     found = change_journal.look_for(session)
     reports = {}
     stitched = log_records = log_from = None
+    lost: list[str] = []            # of the other copies' journals, what nobody read
     history_lines: list[str] = []
     copies = None
     if opts.history or opts.also:
@@ -474,6 +475,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
         journals = history.read_journals(copies, log)
         stitched = history.stitch_journals(journals)
         log_records, log_from, log_lines = history.stitch_logs(copies, log)
+        lost = [j.unread for j in journals if j.unread and not j.copy.live] + list(log_records.unread)
         history_lines = stitched.windows + log_lines
     if "mftmirr" in checks:
         from ..mftmirror import NAMES, compare, describe
@@ -498,24 +500,25 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
             window = (f"stitched from {len(copies)} copies, continuous since {timecheck._fmt(stitched.continuous_since)}"
                       if stitched.continuous_since else "empty")
             reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log,
-                                                 records=stitched.records, window=window)
+                                                 records=stitched.records, window=window, partly=stitched.partly)
         else:
             reports["usn"] = timecheck.check_usn(session.volume, session.disk, wanted, paths, log)
     if "logfile" in checks:
         log("check 3/3: $LogFile")
         # Time changes made through the API are in the change journal; the $LogFile check needs them.
         journal = reports.get("usn") or timecheck.check_usn(
-            session.volume, session.disk, wanted, paths, log, records=stitched.records if stitched else None)
+            session.volume, session.disk, wanted, paths, log, records=stitched.records if stitched else None,
+            partly=bool(stitched and stitched.partly))
         reports["logfile"] = timecheck.check_logfile(
             session.volume, session.disk, wanted, paths, log, api_changed=journal.api_changed,
             tunneled=journal.tunneled, records=log_records, continuous_from=log_from,
-            journal_from=stitched.continuous_since if stitched else None)
+            journal_from=stitched.continuous_since if stitched else None, journal_partly=journal.journal_partly)
     if "history" in checks and copies is not None:
         log("check 4/4: older copies of the MFT")
         journal = reports.get("usn") or timecheck.check_usn(
             session.volume, session.disk, wanted, paths, log, records=stitched.records)
         reports["history"] = history.check_history(copies, wanted, paths, journal.api_changed,
-                                                   stitched.continuous_since, log)
+                                                   stitched.continuous_since, log, partly=stitched.partly)
         for gap in stitched.gaps:
             reports["history"].findings.append(timecheck.Finding(
                 "history", 0, "/$Extend/$UsnJrnl",
@@ -558,6 +561,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
         result.notes += _ops.change_journal_lost(session)
     if "logfile" in checks:
         result.notes += _ops.journal_file_lost(session, "$LogFile", "ref", 2)
+    result.notes += lost
     for report in {id(r): r for r in (*reports.values(), *([journal] if "logfile" in checks else []))}.values():
         result.notes += report.notes
     if ("usn" in reports or "logfile" in reports) and not timecheck.independent(reports):

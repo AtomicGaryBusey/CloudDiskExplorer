@@ -280,6 +280,14 @@ class Aside(Look):
         self._watch(volume, _beneath(disk))
 
 
+def watched(volume, disk, read) -> tuple[object, Gap | None]:
+    """(what `read()` gives, what nobody read of what it was made from), for a journal of `volume` on `disk`."""
+    if not keeps(disk):
+        return read(), None
+    look = Aside(volume)
+    return look.during(read), look.gap
+
+
 def journal_said(gap: Gap | None, what: str) -> str:
     """For who lists what a journal holds, or "": lost sectors of it read as zeros, mostly, which are no record."""
     return "" if gap is None else (f"{what} was not read whole: of it, {gap.said()}. What it recorded there is missing here, "

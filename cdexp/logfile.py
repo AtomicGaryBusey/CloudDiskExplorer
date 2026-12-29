@@ -490,9 +490,9 @@ def prefetch(volume, disk, record, log=lambda message: None) -> None:
 
 class Records(dict):
     """{lsn: NTFS log record (header and data)}; `partly`: what is said of a log that was not read whole; `missing`: Log.missing;
-    `damage`: Log.damage."""
+    `damage`: Log.damage; `unread`: a note for each copy whose log lies on sectors nobody read (history.stitch_logs)."""
 
-    partly, missing, damage = "", Gaps([]), None
+    partly, missing, damage, unread = "", Gaps([]), None, ()
 
     def later(self, after: int, until: int, newest: int) -> bool:
         """Whether a record later than LSN `after` can be missing, of a file whose last one is `until`, by its own word: one

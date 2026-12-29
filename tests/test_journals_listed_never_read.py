@@ -10,7 +10,7 @@ from test_gui import env  # noqa: F401  (fixture)
 from test_never_read import recorded  # noqa: F401  (fixture)
 from test_not_replayed import FIXTURES, _raw
 
-from cdexp import cli, files, neverread
+from cdexp import cli, files, neverread, timecheck
 
 SAID = "was not read whole: of it, "
 
@@ -153,3 +153,53 @@ def test_where_the_place_is_not_known_the_note_says_so(env, recorded, monkeypatc
         assert ops.change_journal_lost(session) == [f"the change journal: {neverread.NOT_KNOWN}"]
     finally:
         session.close()
+
+
+API_CHANGE = 562972         # history's sector with the only journal record that explains api.txt's created time
+
+
+@pytest.mark.parametrize("options, check", [(["--history"], "usn"), (["--history", "--only", "history"], "history")])
+def test_a_time_whose_explanation_nobody_read_is_not_called_a_change_outside_windows(env, recorded, capsys, options, check):  # noqa: F811
+    path = _image(env, "history")
+    with open(path, "r+b") as fh:                       # as an acquisition leaves a sector it could not read
+        fh.seek(API_CHANGE * 512)
+        assert "api.txt".encode("utf-16-le") in fh.read(512)
+        fh.seek(API_CHANGE * 512)
+        fh.write(bytes(512))
+    for lost in ([0], [API_CHANGE]):                    # (elsewhere: whoever wiped it is found out as before)
+        recorded.lost[path.name] = lost
+        capsys.readouterr()
+        cli.main(["check-times", str(path), *options, "--json"])
+        said = [f for f in json.loads(capsys.readouterr().out)["findings"] if f["path"] == "/api.txt" and f["check"] == check]
+        assert [f["severity"] for f in said] == ["note" if lost[0] else "inconsistent"], said
+        assert ("what was read of the" in said[0]["detail"] and timecheck.CAN_BE_UNREAD in said[0]["detail"]) is bool(lost[0])
+
+
+@pytest.mark.parametrize("name, options, stream", [("normal.txt", [], "-usn"), ("keep.txt", ["--history"], None)], ids=["now", "copies"])
+def test_the_logs_word_against_a_time_waits_for_a_journal_that_was_read(env, recorded, capsys, name, options, stream):  # noqa: F811
+    from test_timecheck import FORGED, setmace
+
+    path = _image(env, "timecheck" if stream else "history")
+    setmace(path, [name], FORGED)
+    recorded.lost[path.name] = [0]
+    lost = _places(path, "timecheck-usn")[0][0] // 512 if stream else API_CHANGE
+    for sector in (0, lost):
+        recorded.lost[path.name] = [sector]
+        capsys.readouterr()
+        cli.main(["check-times", str(path), *options, "--only", "logfile", "--json"])
+        said = capsys.readouterr()
+        (found,) = [f for f in json.loads(said.out)["findings"] if f["path"] == f"/{name}"]
+        assert found["severity"] == ("note" if sector else "inconsistent")
+        assert ("nor does what was read of the change journal have one: " + timecheck.CAN_BE_UNREAD in found["detail"]) is bool(sector)
+        assert ("the change journal of 0@vss2 " + SAID in said.err) is (sector == API_CHANGE)
+
+
+def test_the_journals_of_the_other_copies_are_named(env, recorded, capsys):  # noqa: F811
+    path = _image(env, "history")
+    recorded.lost[path.name] = range(0, path.stat().st_size // 512, 8)       # one of each cluster
+    cli.main(["check-times", str(path), "--history"])
+    err = capsys.readouterr().err
+    for copy in ("0@vss1", "0@vss2"):
+        assert f"the change journal of {copy} {SAID}" in err and f"the $LogFile of {copy} {SAID}" in err
+    assert err.count("the change journal " + SAID) == err.count("$LogFile " + SAID) == 1       # the volume's own, once
+    assert " of 0 " + SAID not in err

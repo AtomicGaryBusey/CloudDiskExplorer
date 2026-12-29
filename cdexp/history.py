@@ -21,7 +21,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
-from . import timecheck
+from . import neverread, timecheck
 from .damaged import Gaps
 from .logfile import NOT_READ, Records
 from .mftfast import Corrupt, parse_mft
@@ -48,6 +48,7 @@ class Journal:
     records: list = field(default_factory=list)   # (fref, pref, ts, reason, name, usn)
     first: int | None = None                       # lowest USN
     end: int | None = None                         # the USN just past the newest record
+    unread: str = ""                               # said where it lies on sectors nobody read (neverread.journal_said)
 
 
 def volume_serial(volume) -> int | None:
@@ -92,7 +93,9 @@ def read_journals(copies: list[Copy], log) -> list[Journal]:
             journals.append(journal)
             continue
         try:
-            journal.records = list(timecheck.read_usn(copy.volume, copy.disk, log))
+            journal.records, gap = neverread.watched(copy.volume, copy.disk,
+                                                     lambda: list(timecheck.read_usn(copy.volume, copy.disk, log)))
+            journal.unread = neverread.journal_said(gap, f"the change journal of {copy.label}")
         except Exception as exc:
             log(f"{copy.label}: journal not readable ({type(exc).__name__})")
         if journal.records:
@@ -115,6 +118,7 @@ class Stitched:
     gaps: list[tuple[int, int]]    # (last USN before, first USN after) of each gap
     id_changes: list[tuple[str, str]]  # (copy, later copy) whose journal IDs differ
     windows: list[str]
+    partly: bool = False           # one of them lies on sectors nobody read: a record can be missing in the continuous run
 
 
 def stitch_journals(journals: list[Journal]) -> Stitched:
@@ -149,7 +153,7 @@ def stitch_journals(journals: list[Journal]) -> Stitched:
     start = next(first for first, end in merged if first <= newest <= end)
     records = [by_usn[u] for u in sorted(by_usn) if u >= start]
     since = min((r[2] for r in records if r[2] is not None), default=None)
-    return Stitched(records, start, since, gaps, id_changes, _windows(journals))
+    return Stitched(records, start, since, gaps, id_changes, _windows(journals), any(j.unread for j in same))
 
 
 def _windows(journals: list[Journal]) -> list[str]:
@@ -179,7 +183,9 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
             fs = copy.volume.fs
             logfile = fs.mft.get("$LogFile")
             timecheck.prefetch(copy.volume, copy.disk, logfile)
-            records = timecheck.read_logfile(logfile.open())
+            records, gap = neverread.watched(copy.volume, copy.disk, lambda: timecheck.read_logfile(logfile.open()))
+            if gap is not None and not copy.live:       # (the live one's: said by whoever asks for the check)
+                merged.unread = (*merged.unread, neverread.journal_said(gap, f"the $LogFile of {copy.label}"))
         except Exception as exc:
             log(f"{copy.label}: $LogFile not readable ({type(exc).__name__})")
             merged.partly = "; ".join(filter(None, [merged.partly, f"{copy.label}: not read ({failed_because(exc)})"]))
@@ -217,8 +223,8 @@ def stitch_logs(copies: list[Copy], log) -> tuple[dict[int, bytes], int | None, 
 
 
 def check_history(copies: list[Copy], wanted: set[int] | None, paths: dict[int, str], api_changed: set,
-                  continuous_since: int | None, log) -> timecheck.Report:
-    """Compare each file's $SI created time in every older copy with the live volume's."""
+                  continuous_since: int | None, log, partly: bool = False) -> timecheck.Report:
+    """Compare each file's $SI created time in every older copy with the live volume's. `partly`: Stitched.partly."""
     report = timecheck.Report()
     live = next(c for c in copies if c.live)
     damaged: dict[str, int] = {}
@@ -238,7 +244,13 @@ def check_history(copies: list[Copy], wanted: set[int] | None, paths: dict[int, 
             if now[key] == created or key in api_changed:
                 continue
             when = timecheck._fmt(copy.time) if copy.time else "then"
-            if covered:
+            if covered and partly:
+                report.findings.append(timecheck.Finding(
+                    "history", segment, paths.get(segment, f"@{segment}"),
+                    f"$SI created is {timecheck._fmt(now[key])} now but was {timecheck._fmt(created)} in "
+                    f"{copy.label} ({when}), and what was read of the change journal has no BASIC_INFO_CHANGE record "
+                    f"for it: {timecheck.CAN_BE_UNREAD} it was changed outside NTFS (a direct MFT write)", "note"))
+            elif covered:
                 report.findings.append(timecheck.Finding(
                     "history", segment, paths.get(segment, f"@{segment}"),
                     f"$SI created is {timecheck._fmt(now[key])} now but was {timecheck._fmt(created)} in "

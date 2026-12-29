@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** `check-times` said that a time was changed without NTFS recording it, or outside NTFS, where the change journal's
+  record of an ordinary change was on sectors the image's acquisition could not read. Such a finding is a note now, and says that the record can be
+  in the lost part. With `--history` and `--also` the notes name the other copies' journals and logs that nobody read whole.
 - **Fixed, can affect results:** an ext3, ext4 or XFS journal that lies partly on sectors the image's acquisition could not read was taken to end
   there. cdexp could then say that all of it is in place and the files read as Linux would show them, or make a `LABEL@replayed` view without the
   transactions after that place. It says now that this is not known, and which disk bytes were lost. Index such an image again.
