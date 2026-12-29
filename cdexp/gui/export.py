@@ -69,7 +69,7 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
                 rows = [{**dict(entry), "_explicit": True}]
             for row in rows if left is not None else ():
                 if row is not entry and (deleted or not row["deleted"] or entry["kind"] != "dir"):
-                    left.look(row, named=entry["kind"] != "dir")
+                    left.look(row, fs_type, named=entry["kind"] != "dir")
             for row in rows:
                 if files.exported_as_file(row):
                     targets.append(row)

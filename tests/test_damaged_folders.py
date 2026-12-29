@@ -590,12 +590,11 @@ def test_an_ext_group_whose_descriptor_holds_nothing_gives_no_file_another_files
 @pytest.mark.parametrize("fs_type", ["ext", "ufs", "qnx", "erofs", "jffs2", "refs"])
 def test_a_note_that_quotes_such_words_does_not_have_the_file_refused(fs_type):
     """Notes can quote names from the evidence (the commit security review of 93c19d9d)."""
-    volume = types.SimpleNamespace(fs_type=fs_type)
     row = {"ntfs": json.dumps({"recovery_note": f"a; {EMPTY_INODE}; {NO_INODE_TABLE}"}), "attributes": 0o100644, "deleted": 0, "size": 0}
-    assert files._lost_inode(volume, row) == ""
+    assert files._lost_inode(fs_type, row) == ""
     row["attributes"] = 0
-    assert files._lost_inode(volume, row) == (EMPTY_INODE if fs_type in ("ufs", "qnx", "erofs") else "")
-    assert files._lost_inode(volume, {**row, "deleted": 1}) == files._lost_inode(volume, {**row, "size": 7}) == ""
+    assert files._lost_inode(fs_type, row) == (EMPTY_INODE if fs_type in ("ufs", "qnx", "erofs") else "")
+    assert files._lost_inode(fs_type, {**row, "deleted": 1}) == files._lost_inode(fs_type, {**row, "size": 7}) == ""
 
 
 def test_a_ufs_file_whose_inode_was_overwritten_is_refused(tmp_path, monkeypatch, capsys):

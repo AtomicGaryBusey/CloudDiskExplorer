@@ -22,6 +22,8 @@
   the names of that sector were missing with nothing said but by `check-volume`. The index now has a problem that says so where clusters are in use that
   nothing listed names, with the folders that end so. A deleted file's name that is lost so is still not told of. On a volume of more than 16,777,216
   clusters they are not compared, and the index says that. FAT and exFAT volumes are indexed again.
+- **Fixed:** `cp` and the GUI's export said of a file of which only the name is left that it is "a device, pipe, socket or entry of unknown type" with no
+  contents of its own. They give the reason now, and count such entries apart, as their contents can still be on the disk.
 - **Fixed:** the GUI and its API give the note of an entry on every file system. They left it out on FAT, and a second note took the place of the first.
 - **Fixed, can affect results:** on F2FS, names lost with a sector of their folder were missing from it, and nothing said so. The folder now says that it was read in
   part, and why. A name overwritten with zeros has a note, with the name that its inode has.

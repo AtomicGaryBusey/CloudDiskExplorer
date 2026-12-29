@@ -215,14 +215,14 @@ def _on_account(opens):
 MODE_OF_NOTHING = ("ufs", "qnx", "erofs", "f2fs")       # their readers list a live name whose inode is all zeros with mode 0 and size 0
 
 
-def _lost_inode(volume: Volume, entry) -> str:
+def _lost_inode(fs_type: str | None, entry) -> str:
     """Why an entry's inode says nothing of it, or "". Never told by the entry's note, which can quote names from the evidence:
     one that holds these words would have its file refused; nor by the mode alone, as an inode with a size has contents to read."""
     keys = entry.keys()
-    if volume.fs_type in ("ext", "fat"):
+    if fs_type in ("ext", "fat"):
         said = entry["ntfs"] if "ntfs" in keys else None
         return (json.loads(said).get("inode_lost") or "") if said else ""
-    lost = volume.fs_type in MODE_OF_NOTHING and "attributes" in keys and entry["attributes"] == 0 and \
+    lost = fs_type in MODE_OF_NOTHING and "attributes" in keys and entry["attributes"] == 0 and \
         not entry["size"] and not ("deleted" in keys and entry["deleted"])
     return unread.EMPTY_INODE if lost else ""
 
@@ -247,7 +247,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         raise ContentsUnavailable("only in ReFS's metadata log (logged after the checkpoint the volume is read from; "
                                   "Windows would replay it at its next mount): the log holds its name, times and size, "
                                   "not its data")
-    if lost := _lost_inode(volume, entry):          # read, it gave no bytes, and those have a hash too
+    if lost := _lost_inode(volume.fs_type, entry):          # read, it gave no bytes, and those have a hash too
         raise ContentsUnavailable(lost)
     if before_recall and (volume.fs_type != "ntfs" or stream or attr_type is not None):
         raise ContentsUnavailable("earlier contents are kept only for deduplicated NTFS files")
@@ -668,7 +668,8 @@ def exported_as_file(entry) -> bool:
 
 class LeftOut:
     """What a copy leaves out as it has no contents to copy: symlinks, devices, sockets and entries whose type is lost. One asked
-    for by its own name is named, with why, as "copied 0 of 0" said nothing of it; those met below a folder are counted."""
+    for by its own name is named, with why, as "copied 0 of 0" said nothing of it; those met below a folder are counted. One whose
+    inode or directory entry is lost can have contents on the disk still, so it is told apart."""
 
     WORDS = {"symlink": ("symlink", "symlinks"), "junction": ("junction", "junctions"),
              "other": ("device, pipe, socket or entry of unknown type", "devices, pipes, sockets or entries of unknown type")}
@@ -676,23 +677,32 @@ class LeftOut:
     def __init__(self):
         self.named: list = []           # (entry, why)
         self.kinds: dict = {}           # kind -> how many below folders
+        self.lost: dict = {}            # of them, those of which only the name is left
 
-    def look(self, entry, named: bool = False) -> None:
+    def look(self, entry, fs_type: str | None, named: bool = False) -> None:
         kind = entry["kind"]
         if kind == "dir" or exported_as_file(entry):
             return
         kind = kind if kind in self.WORDS else "other"
+        lost = _lost_inode(fs_type, entry)
         if named:
-            self.named.append((entry, f"no contents to copy: it is a {self.WORDS[kind][0]}"))
-        else:
-            self.kinds[kind] = self.kinds.get(kind, 0) + 1
+            self.named.append((entry, f"where its contents are is not known: {lost}" if lost else
+                               f"no contents to copy: it is a {self.WORDS[kind][0]}"))
+            return
+        self.kinds[kind] = self.kinds.get(kind, 0) + 1
+        if lost:
+            self.lost[kind] = self.lost.get(kind, 0) + 1
 
     def said(self) -> str:
-        """Those below folders, in one sentence, or ""."""
-        if not self.kinds:
-            return ""
-        return "not copied, as they have no contents of their own: " + ", ".join(
-            f"{n:,} {self.WORDS[kind][n != 1]}" for kind, n in sorted(self.kinds.items()))
+        """Those below folders, or ""."""
+        out, none = [], {kind: n - self.lost.get(kind, 0) for kind, n in sorted(self.kinds.items())}
+        if any(none.values()):
+            out.append("not copied, as they have no contents of their own: " + ", ".join(
+                f"{n:,} {self.WORDS[kind][n != 1]}" for kind, n in none.items() if n))
+        if lost := sum(self.lost.values()):
+            out.append(f"not copied, as only {'its name is' if lost == 1 else 'their names are'} left (contents can still be on the disk): "
+                       f"{lost:,} {'entry' if lost == 1 else 'entries'}")
+        return "; ".join(out)
 
 
 def exportable_streams(entry, fs_type: str = "ntfs") -> list[str]:

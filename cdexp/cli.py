@@ -6050,12 +6050,12 @@ def cmd_cp(args):
             targets.extend(_with_streams(rows, streams=not args.no_streams, fs_type=session.volume.fs_type))
             for row in rows[1:]:
                 if args.deleted or not row["deleted"]:
-                    left.look(row)
+                    left.look(row, session.volume.fs_type)
         elif stream:
             targets.append((entry, stream))
         else:
             targets.extend(_with_streams([entry], streams=not args.no_streams, fs_type=session.volume.fs_type))
-            left.look(entry, named=True)
+            left.look(entry, session.volume.fs_type, named=True)
     if not args.deleted:
         # Deleted entries are skipped in recursive copies unless --deleted, but an entry named
         # explicitly (a path or @N) is always copied. (Looked up again here, each named path's notes were logged
@@ -6205,7 +6205,7 @@ def _export(session, targets, out_dir: Path, note: str, left: files.LeftOut | No
         log(f"warning: {len(targets) - copied} file(s) failed; see the messages above (the manifest lists each as "
             "NOT EXPORTED)")
     if left and left.named:
-        log(f"warning: {len(left.named)} of the paths given have no contents to copy; see the messages above (the manifest lists "
+        log(f"warning: {len(left.named)} of the paths given have no contents that can be copied; see the messages above (the manifest lists "
             "each as NOT EXPORTED)")
     if left and left.said():
         log(f"note: {left.said()}")

@@ -6111,6 +6111,8 @@ Behavior:
 - **What has no contents.** A symlink, junction, device, pipe or socket is not copied. One that you name is reported as
   `  ! PATH: no contents to copy: it is a symlink`, has a manifest row that begins `NOT EXPORTED:`, and makes the status 1. Those below
   a folder copied with `-r` are counted in a last line: `note: not copied, as they have no contents of their own: 5 symlinks`.
+  An entry of which only the name is left (its inode or directory entry was overwritten) gives that reason: its contents can still be
+  on the disk, but nothing says where. Below a folder: `not copied, as only its name is left (contents can still be on the disk): 1 entry`.
 - **Errors.** A path given that is not in the volume stops the command before anything is copied: `not found:
   PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
   A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
