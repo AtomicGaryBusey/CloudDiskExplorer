@@ -398,6 +398,27 @@ def test_f2fs_is_read_by_its_second_superblock(how):
             f2fs.F2fsFS(io.BytesIO(bytes(data)))
 
 
+def test_an_f2fs_superblock_that_lost_the_sector_of_its_feature_bits():
+    """Its other numbers can be right. Compressed files were then given as they are stored, and nothing said so (2026-12-29)."""
+    data = _image("f2fs-compressed-lz4.img.gz")
+    want = _listed(f2fs.F2fsFS(io.BytesIO(bytes(data))))
+    hurt = bytearray(data)
+    hurt[1024 + 2048:1024 + 2560] = bytes(512)
+    fs = f2fs.F2fsFS(io.BytesIO(bytes(hurt)))
+    assert _listed(fs) == want and any("at byte 1024, has only zeros from its byte 2" in p for p in fs.problems)
+    hurt[5120 + 96] ^= 1                    # the root's inode: who changed the second could have it read in place of the first
+    fs = f2fs.F2fsFS(io.BytesIO(bytes(hurt)))
+    assert fs.sb["offset"] == 1024 and any("its two superblocks are not the same (from byte 96" in p for p in fs.problems)
+    # one changed byte does not tell which is right; and a lost sector of the second is no reason to read by it
+    for at, there in ((1024 + 2181, b"\x60"), (5120 + 2181, b"\x60"), (5120 + 2048, bytes(512))):
+        hurt = bytearray(data)
+        hurt[at:at + len(there)] = there
+        assert hurt != data
+        fs = f2fs.F2fsFS(io.BytesIO(bytes(hurt)))
+        assert fs.sb["offset"] == 1024 and any("its two superblocks are not the same" in p for p in fs.problems)
+    assert not any("superblock" in p for p in f2fs.F2fsFS(io.BytesIO(bytes(data))).problems)
+
+
 @pytest.mark.parametrize("damaged_first", [True, False])
 @pytest.mark.parametrize("name, kind, own, copy, field, value", [
     ("hfs-finder.img.gz", "hfs", 1024, 4193280, 0x28, b"\xff" * 4),

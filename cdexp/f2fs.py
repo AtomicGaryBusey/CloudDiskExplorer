@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 
 from . import bounded
 from .names import entry_name, escape_component
-from .unread import IN_PART, NO_DOT, damage
+from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage
 
 MAGIC = 0xF2F52010
 SB_AT = (0x400, 0x1400)
@@ -55,6 +55,7 @@ DEFAULT_INLINE_XATTR_ADDRS = 50
 I_ADDR = 360                                # the inode's address array (or extra attributes, then addresses)
 I_NID = 4052                                # its five node IDs
 NULL_ADDR, NEW_ADDR, COMPRESS_ADDR = 0, 0xFFFFFFFF, 0xFFFFFFFE
+DENTRY_KINDS = {1: "file", 2: "dir", 7: "symlink"}      # a dentry's file_type; the others are devices, pipes and sockets
 COMPR_FL = 0x04                             # i_flags: the file is compressed
 COMPRESS_HEADER = 24                        # a compressed cluster's clen, chksum and four reserved words
 COMPRESS_CHKSUM = 0x1                       # i_compress_flag: each cluster's CRC is kept
@@ -119,16 +120,24 @@ def _checkpoint_sound(raw: bytes) -> bool:
 
 
 def superblock(fh) -> dict | None:
-    """The first of the two superblocks whose numbers can be right; else the first that is there. `damaged`: where one is
-    that was passed by."""
-    first, passed = None, []
-    for at in SB_AT:
-        sb = _superblock_at(fh, at)
-        if sb is not None and not _odd(sb):
-            return {**sb, "damaged": passed}
-        first = first or sb
-        passed.append(at)
-    return first and {**first, "damaged": []}
+    """The first of the two superblocks whose numbers can be right; else the first that is there. The second where the first
+    has only zeros in a sector and it has not, and they are the same in all others: few fields can be told to be wrong, and
+    one without its feature bits had compressed files read as they are stored. `damaged`: where one is that was passed by.
+    `differ`: the first byte in which two that can both be right are not the same, else None."""
+    found = [_superblock_at(fh, at) for at in SB_AT]
+    right = [sb for sb in found if sb is not None and not _odd(sb)]
+    if not right:
+        first = next((sb for sb in found if sb is not None), None)
+        return first and {**first, "damaged": [], "differ": None}
+    sb, differ = right[0], None
+    if len(right) == 2:
+        one, two = (each["raw"] for each in right)
+        if one != two:
+            differ = next(at for at in range(len(one)) if one[at] != two[at])
+            others = [one[at:at + 512] for at in range(0, len(one), 512) if one[at:at + 512] != two[at:at + 512]]
+            if not any(any(sector) for sector in others):
+                sb = right[1]
+    return {**sb, "damaged": [at for at in SB_AT if at < sb["offset"]], "differ": differ}
 
 
 def _odd(sb: dict) -> str:
@@ -158,7 +167,7 @@ def _superblock_at(fh, at: int) -> dict | None:
     (segment_count, seg_ckpt, seg_sit, seg_nat, seg_ssa, seg_main, segment0, cp, sit, nat, ssa, main, root,
      node, meta) = struct.unpack_from("<15I", raw, 48)
     name = raw[124:124 + 1024].decode("utf-16-le", "replace").split("\0", 1)[0]
-    return {"offset": at, "version": struct.unpack_from("<HH", raw, 4), "log_blocks_per_seg": log_bps,
+    return {"offset": at, "raw": raw, "version": struct.unpack_from("<HH", raw, 4), "log_blocks_per_seg": log_bps,
             "block_count": block_count, "segment_count_nat": seg_nat, "cp_blkaddr": cp, "nat_blkaddr": nat,
             "main_blkaddr": main, "ssa_blkaddr": ssa, "segment_count_main": seg_main, "root_ino": root, "label": name, "uuid": raw[108:124].hex(),
             "cp_payload": struct.unpack_from("<I", raw, 1664)[0],
@@ -192,9 +201,16 @@ class F2fsFS:
         self.run_unit = self.block_size          # files.open_entry: runs in whole blocks (they were rounded to 2 KiB)
         self.blocks_per_seg = 1 << sb["log_blocks_per_seg"]
         self.problems: list[str] = bounded.Notes()
-        if sb["damaged"]:
+        if sb["damaged"] and sb["differ"] is not None:
+            self.problems.append(f"its first superblock, at byte {sb['damaged'][0]}, has only zeros from its byte {sb['differ']} on, "
+                                 "to the end of a sector or more, where the second has not: it is damaged, or the second was "
+                                 "changed. Read by the second (Linux reads by the first)")
+        elif sb["damaged"]:
             self.problems.append(f"its first superblock, at byte {sb['damaged'][0]}, is damaged: read by the second, which "
                                  "is the same")
+        elif sb["differ"] is not None:
+            self.problems.append(f"its two superblocks are not the same (from byte {sb['differ']} of them on): one is damaged, "
+                                 "was changed, or was not written yet. Read by the first, as Linux does")
         self._blocks = bounded.Blocks()              # the folders' blocks: many inodes can name one
         self.unreadable: dict[str, str] = {}
         self._blank: dict[int, int] = {}      # folders: how many of their blocks hold nothing
@@ -703,7 +719,7 @@ class F2fsFS:
             blocks = self._block_of                      # none where the folder is kept in its inode
             places = {number: hash_place(number, level) for number in set(blocks)}
             strange: dict[int, list[int]] = {number: [0, 0] for number in places}       # block: entries, and of those misplaced
-            for index, (name, child, _kind, hash_) in enumerate(found):
+            for index, (name, child, said_kind, hash_) in enumerate(found):
                 if name == b"." and child == nid or name == b".." and child == above:
                     continue
                 if sealed and name:
@@ -725,6 +741,10 @@ class F2fsFS:
                 except F2fsError as exc:
                     self.problems.append(f"{child_path}: its inode not read ({exc})")
                     info = None
+                lost = info is not None and not info["raw"][:I_ADDR].strip(b"\0")
+                if lost:                        # its zeros are no size, owner or times, nor the folder it is in
+                    info = None
+                    notes.append(EMPTY_INODE)
                 block = blocks[index] if blocks else None
                 away = self._misplaced(nid, info, hash_, places.get(block)) if name not in (b".", b"..") else None
                 if away:
@@ -738,7 +758,13 @@ class F2fsFS:
                 mode = info["mode"] if info else None
                 kind = ("dir" if statmod.S_ISDIR(mode) else "file" if statmod.S_ISREG(mode) else "symlink"
                         if statmod.S_ISLNK(mode) else "other") if mode is not None else "other"
+                if lost:                        # what it is, by its name's entry
+                    kind = DENTRY_KINDS.get(said_kind, "other")
+                    if kind == "dir":
+                        self.unreadable[child_path] = EMPTY_INODE       # its names are not known
                 entry = Entry(child_path, text, kind, 0 if kind == "dir" or not info else info["size"], child, note=note)
+                if lost:
+                    entry.attributes = 0                                # (as files._lost_inode looks for it)
                 if info:
                     encrypted += info["encrypted"]
                     entry.mtime, entry.ctime, entry.atime, entry.btime = (info["mtime"], info["ctime"],
@@ -766,7 +792,7 @@ class F2fsFS:
                         entry.runs, entry.link = shared[child]
                 out.append(entry)
                 self._by_ref[entry.ref] = entry
-                if kind == "dir":
+                if kind == "dir" and not lost:
                     # one named "." or "..", or with a damaged name, last: a folder is listed at its own place first
                     stack.insert(0 if note else len(stack), (child_path, child, nid))
             others = sum(1 for count, away in strange.values() if away * 2 > count)

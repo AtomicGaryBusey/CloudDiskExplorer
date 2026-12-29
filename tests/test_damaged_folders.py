@@ -492,6 +492,39 @@ def test_an_ext_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, 
         assert not [p for p in (tmp_path / "out").rglob("*") if p.name == path.rpartition("/")[2]]
 
 
+@pytest.mark.parametrize("path, kind", [("/a.txt", "file"), ("/many", "dir")])
+def test_an_f2fs_entry_whose_inode_was_overwritten_is_not_an_empty_one(tmp_path, monkeypatch, capsys, path, kind):
+    """The first sector of an inode, with its size and mode, copied as zeros: the file was one of 0 bytes, of an unknown
+    type, and nothing was said of it (2026-12-29)."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    data = _image("f2fs-default.img.gz")
+    whole = F2fsFS(io.BytesIO(bytes(data)))
+    entry = next(e for e in whole.entries() if e.path == path)
+    at = whole.node_address(entry.ref) * BLOCK
+    data[at:at + 512] = bytes(512)
+    image = tmp_path / "v.img"
+    image.write_bytes(data)
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    try:
+        row, = session.index.lookup_all(path)
+        assert (row["kind"], row["size"], row["mtime"]) == (kind, 0, None)
+        assert json.loads(row["ntfs"])["recovery_note"] == EMPTY_INODE      # (nor that it can be another folder's)
+        assert f"{path}: {EMPTY_INODE}" in json.loads(session.index.meta()["problems"])
+        assert (path in session.index.unreadable()) is (kind == "dir")
+        sound = {e.path for e in whole.entries() if not e.path.startswith("/many/")}
+        assert sound <= {r["path"] for r in session.index.db.execute("SELECT path FROM entries")}
+        if kind == "file":
+            with pytest.raises(files.ContentsUnavailable, match="its inode holds nothing"):
+                files.open_entry(session.volume, row)
+    finally:
+        session.close()
+    capsys.readouterr()
+    cli.main(["stat", str(image), path])
+    said = capsys.readouterr().out
+    assert EMPTY_INODE in said and "uid 0" not in said and "1970" not in said
+
+
 def test_an_ext_group_whose_descriptor_holds_nothing_gives_no_file_another_files_bytes(tmp_path, monkeypatch):
     """Its inodes were read from the volume's first bytes, the superblock among them, and /f700.txt had 31 other ones."""
     data, image = _ext(tmp_path, monkeypatch, "ext4-metabg.img.gz")

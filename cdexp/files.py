@@ -212,7 +212,7 @@ def _on_account(opens):
     return opened
 
 
-MODE_OF_NOTHING = ("ufs", "qnx", "erofs")       # their readers list a live name whose inode is all zeros with mode 0 and size 0
+MODE_OF_NOTHING = ("ufs", "qnx", "erofs", "f2fs")       # their readers list a live name whose inode is all zeros with mode 0 and size 0
 
 
 def _lost_inode(volume: Volume, entry) -> str:
