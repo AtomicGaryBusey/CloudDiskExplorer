@@ -6512,7 +6512,8 @@ XFS version 4 has no checksums, and is refused.
 
 Files are read without the two sectors at the start of their allocation group (the superblock's copy and the inode header, AGI), so
 damage there is told by `check-volume` only (on version 4, by nothing). A volume of either version whose first group has lost its AGI opens where nothing else is
-recognised, and its description and its index say so. `xfs-deleted` names each group whose AGI is lost: its deleted inodes are not looked for.
+recognised, and its description and its index say so. So does one whose superblock is lost, by the copy in the next group or the one
+after it; a volume of one group keeps no copy. `xfs-deleted` names each group whose AGI is lost: its deleted inodes are not looked for.
 
 A volume cut off while it was mounted has changes in its log that are not in place. There the `magic`, `misplaced`,
 `pointer` and `twice` findings are notes, as an interrupted write can account for them, and the coverage says so.

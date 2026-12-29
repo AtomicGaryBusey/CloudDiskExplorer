@@ -493,7 +493,7 @@ def _not_replayed(volume, fields: dict, notes: list) -> None:
 # -- XFS -----------------------------------------------------------------------------------------
 
 def _xfs(volume, fields: dict, notes: list) -> None:
-    sb = _at(volume.fh, 0, 512)
+    sb = _at(volume.fs.fh, 0, 512)         # the copy that the volume was opened by, where its own is lost
     if sb[:4] != b"XFSB":
         raise ValueError("no XFS superblock magic")
     block, blocks = struct.unpack_from(">IQ", sb, 4)

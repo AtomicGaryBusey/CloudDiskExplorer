@@ -22,6 +22,8 @@
   the names of that sector were missing with nothing said but by `check-volume`. The index now has a problem that says so where clusters are in use that
   nothing listed names, with the folders that end so. A deleted file's name that is lost so is still not told of. On a volume of more than 16,777,216
   clusters they are not compared, and the index says that. FAT and exFAT volumes are indexed again.
+- **New:** an XFS volume whose superblock is lost opens by the copy in its second or third allocation group, where nothing else is recognised. The volume,
+  its index and `check-volume` say so.
 - **Fixed, can affect results:** on XFS, one lost sector at the start of an allocation group (its copy of the superblock, or its inode header) kept every file
   of that group from being read: with the root folder's group, all files of the volume. The index said that folders could not be read. Neither sector
   is needed, and the files are read now. A volume whose first group has lost its inode header did not open, with no reason given: it opens, and says so.

@@ -7,6 +7,8 @@
 - UFS keeps its superblock again in each cylinder group: one of those in the first FIND_IN bytes is taken. One of a later
   group would open nothing more: the root folder's inode lies just after the first group's copy, and is lost with it
   (tried 2026-12-27);
+- XFS keeps its superblock again at the start of each allocation group. How long a group is stands in the two headers that
+  follow the first superblock (AGF and AGI); where these are lost too, the lengths that mkfs.xfs gives are tried;
 - QNX6 has two superblocks, one at each end, which it writes in turn (F2FS's two are beside each other: f2fs.py).
 
 A copy is taken only where its own numbers place it: its sector size, its volume's size, where it is. The detector
@@ -153,6 +155,40 @@ def qnx6(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
                     yield at, raw, own
 
 
+def xfs(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
+    """The copies of the second group and of the third, at one place for each size that a block can have. Those of version 5
+    whose checksum is wrong come last."""
+    from .refs.minstore import crc32c
+
+    lengths, wrong = [], []
+    for sector in SECTOR_SIZES:
+        for magic, at in ((b"XAGF", sector), (b"XAGI", 2 * sector)):
+            header = _read(fh, at, 16)
+            if header[:4] == magic and len(header) == 16:
+                blocks, = struct.unpack_from(">I", header, 12)
+                lengths += [blocks << shift for shift in range(9, 17)]
+    for groups in (4, 16, 32):                              # mkfs.xfs: 4 below 4 TiB, 16 or 32 for an array of disks
+        for shift in (12, 10, 9, 11, 13, 14, 15, 16):
+            blocks = size >> shift
+            lengths.append(-(-blocks // groups) << shift)
+    for length in dict.fromkeys(lengths):
+        for at in (length, 2 * length):
+            if not 0 < at <= size - 512:
+                continue
+            copy = _read(fh, at, 512)
+            if copy[:4] != b"XFSB" or len(copy) < 512:
+                continue
+            block, blocks = struct.unpack_from(">IQ", copy, 4)
+            per_group, groups = struct.unpack_from(">II", copy, 84)
+            if per_group * block == length and at // length < groups and per_group * (groups - 1) < blocks <= per_group * groups:
+                whole = _read(fh, at, struct.unpack_from(">H", copy, 102)[0])
+                if copy[101] & 0xF == 5 and struct.unpack_from("<I", copy, 224)[0] != crc32c(whole[:224] + bytes(4) + whole[228:]):
+                    wrong.append((at, copy, 0))
+                else:
+                    yield at, copy, 0
+    yield from wrong
+
+
 def by_first_that_opens(fh, copies, open_by):
     """(the copy, the reader it opens, None) by the first of `copies` that a volume opens by, or (the first copy, None, why
     not), or None where there is no copy. A UFS volume that opens with numbers that cannot be right is not taken."""
@@ -198,5 +234,14 @@ def _qnx(view, _place):
     return QnxFS(view)
 
 
+def _xfs(view, _place):
+    from .xfsfix import without_agi
+
+    fs = without_agi(view)              # the sector with the first group's inode header can be lost with it
+    if _read(view, 2 * fs.sb.sb_sectsize, 4) != b"XAGI":
+        fs.cdexp_not_opened = ["the inode header (AGI) of its first allocation group"]
+    return fs
+
+
 SUPERBLOCKS = (("hfs", "HFS+", "volume header", hfs, _served(_hfs)), ("ufs", "UFS", "superblock", ufs, _served(_ufs)),
-               ("qnx", "QNX6", "superblock", qnx6, _served(_qnx)))
+               ("qnx", "QNX6", "superblock", qnx6, _served(_qnx)), ("xfs", "XFS", "superblock", xfs, _served(_xfs)))

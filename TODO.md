@@ -449,8 +449,7 @@ text) had these already. Left:
   exFAT were silent somewhere, and are repaired. Left: entries of deleted files and folders, of which nothing else tells.)
 - [x] (done 2026-12-29) XFS: a volume whose first allocation group has lost its inode header (AGI) does not open at all, and the reason is not
   said. The same sector, or the superblock's copy, lost in another group hid all of that group's files.
-- [ ] XFS: open a volume whose superblock (sector 0) is lost by the copy in another allocation group. Where the next group begins has to be
-  searched for; a volume of one group keeps none.
+- [x] (done 2026-12-29) XFS: a volume whose superblock (sector 0) is lost opens by the copy in the next allocation group. A volume of one group keeps none.
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [x] (done 2026-12-28) mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is

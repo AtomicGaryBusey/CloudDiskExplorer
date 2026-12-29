@@ -566,7 +566,7 @@ def _by_boot_copy(fh, seen: Soft):
 
 
 def _by_superblock_copy(fh, seen: Soft):
-    """An HFS+, UFS or QNX6 volume whose superblock is damaged, by the copy it keeps: as _by_boot_copy."""
+    """An HFS+, UFS, QNX6 or XFS volume whose superblock is damaged, by the copy it keeps: as _by_boot_copy."""
     from . import bootcopy
     from .qnxfs import EARLIER
 

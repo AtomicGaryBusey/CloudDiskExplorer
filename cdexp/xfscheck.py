@@ -554,4 +554,6 @@ def check(volume, name, log) -> tuple[list[dict], dict]:
         raise XfsCheckError(f"{volume.label} is the volume with its log's changes laid over it, whose checksums Linux "
                             f"would write anew. Check the volume as it lies, {volume.label.removesuffix('@replayed')}")
     found = notreplayed.read(volume)
-    return _Check(volume.fs, volume.size, name, _dirty(found), log).run()
+    checked = _Check(volume.fs, volume.size, name, _dirty(found), log)
+    checked.fh = volume.fh              # as the volume lies: its reader has a copy in the place of a lost superblock
+    return checked.run()
