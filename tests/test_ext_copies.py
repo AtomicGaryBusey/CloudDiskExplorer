@@ -2,6 +2,7 @@
 (2026-12-29: such a volume did not open, or listed nothing)."""
 
 import json
+import lzma
 import struct
 from pathlib import Path
 
@@ -147,9 +148,21 @@ def test_whether_the_journal_is_in_place_is_asked_of_the_journal(changed):
     with open_any(str(path)) as opened:
         volume, = disk.volumes(opened)
         assert notreplayed.read(volume).state == "pending"
+        with pytest.raises(replayed.NoReplay, match="no whole transaction") as why:
+            replayed._ext(volume)
+        assert why.value.nothing and replayed.offered(volume) == (None, None)
+
+
+def test_no_view_is_made_from_a_copy_where_the_journal_holds_something(tmp_path):
+    path = tmp_path / "v.img"
+    path.write_bytes(lzma.decompress((FIXTURES / "kernel-ext4-cut.img.xz").read_bytes()))
+    with open_any(str(path)) as opened:
+        volume, = disk.volumes(opened)
+        assert replayed._ext(volume)[1].differs
+        volume.fs.cdexp_by_copy = True                  # (it has one block group, so no copy of its own)
         with pytest.raises(replayed.NoReplay, match="the volume's superblock is lost") as why:
             replayed._ext(volume)
-        assert not why.value.nothing
+        assert not why.value.nothing and "superblock is lost" in replayed.offered(volume)[1]
 
 
 def test_a_copy_with_a_wrong_checksum_comes_last_and_one_that_does_not_place_itself_is_none(images, changed):

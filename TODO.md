@@ -409,8 +409,6 @@ text) had these already. Left:
   that was off by 419,874 s (ext2:124) was the comparison's own fault.
 - [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
   may have been overwritten: those looked at were overwritten by files the journal never showed.
-- [ ] ext: a volume opened by a copy of its superblock whose journal holds no transaction is said to have no replayed view; nothing is to
-  be replayed there (from the MCP session, 2026-12-29).
 - [ ] `LABEL@replayed` for XFS version 4 and for ext4's fast commits (ext3, ext4 without
   them and XFS version 5: done). Then XFS block map and attribute updates that the log had begun and not finished.
 - [x] (done 2026-12-25) `check-volume` on XFS version 5: the checksum of every block of the volume's own structures.

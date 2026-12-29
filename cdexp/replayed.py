@@ -446,8 +446,6 @@ def _ext(volume) -> tuple[Overlay, Replay]:
     log, replay = _Log(blocks), Replay()
     if not log.start:
         raise NoReplay("the journal is empty: nothing is to be replayed", nothing=True)
-    if by_copy:
-        raise NoReplay("the volume's superblock is lost, and a view is made only from the volume's own")
     transactions, following = _scan(log)
     replay.transactions, replay.first, replay.last = len(transactions), log.sequence, (following - 1) & 0xFFFFFFFF
 
@@ -495,6 +493,8 @@ def _ext(volume) -> tuple[Overlay, Replay]:
         raise NoReplay("all that Linux would replay is in place already" if not replay.fast_commits else
                        f"what is not in place is in {_count(replay.fast_commits, 'fast commit')} only, which cdexp does "
                        f"not replay yet", nothing=not replay.fast_commits)
+    if by_copy:
+        raise NoReplay("the volume's superblock is lost, and a view is made only from the volume's own")
     return overlay, replay
 
 
