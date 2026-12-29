@@ -814,6 +814,8 @@ Compressed means marked so (the `UF_COMPRESSED` flag, read on HFS+ from the cata
 marked compressed hides nothing, and the file reads as its data fork, as on macOS (on HFS+ such a file, which libfshfs
 refuses, is read from its catalog record's extents and the extents overflow file). A resource fork in more than eight
 pieces, which libfshfs reads wrongly from there on (it takes the data fork's overflow extents), is read the same way.
+So is a file whose attributes cannot be read, as where the attributes file is damaged: `stat` says so. A compressed file cannot
+be read then, as the lost attribute says how it is compressed: its contents are refused, and not given as empty.
 The catalog is read once when an HFS+ volume opens (40,831 entries over 200 ms requests: about 0.15 s more, nothing more
 downloaded). A `/` in an attribute's name is shown as `\x2f`, as in file names,
 and a `\` as `\x5c`, so two names never look alike. At most 4,096 attributes are read for one file. `stat` shows the POSIX mode (`mode: -rw-r--r-- (0644)`).

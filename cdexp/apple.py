@@ -629,6 +629,15 @@ class _LibyalFile(io.RawIOBase):
         return len(data)
 
 
+# Of a file whose extended attributes cannot be read, as where the attributes file is damaged
+ATTRIBUTES_ONLY = "its extended attributes could not be read, and are not listed: its size and contents are its catalog record's"
+NO_ATTRIBUTES = "its extended attributes could not be read, nor its size and contents from its catalog record: they are not known"
+NO_DECMPFS = ("marked as compressed, but the attribute that says how was not found or could not be read: its size and contents "
+              "are not known")
+FORK_READ = ("marked as compressed, but the attribute that says how was not found or could not be read: its size and contents "
+             "are its data fork's")
+
+
 class HfsFS:
     fs_type = "hfs"
 
@@ -661,6 +670,9 @@ class HfsFS:
         self._gap: OSError | None = None        # why the walk is short: the disk's source did not answer
         self._forks: dict[int, tuple | None] = {}       # files libfshfs refuses, read from their catalog records
         self._resource_forks: dict[int, tuple | None] = {}   # theirs, and those libfshfs would read wrongly
+        self._no_attributes: dict[int, str] = {}        # those whose attributes are lost: NO_DECMPFS or NO_ATTRIBUTES
+        self._from_fork: set[int] = set()               # those of them read from their catalog records
+        self._cut: set[int] = set()                     # those with more than MAX_XATTRS attributes
         self._slots: dict[int, tuple[int, int]] = {}    # catalog ID -> (its folder's, its position there) (_file_entry)
         self._overflowing: set[int] = set()   # resource forks past their eighth extent: read here, not by libfshfs
         self._finder: dict[int, tuple[bytes, int | None]] = {}      # catalog ID -> its Finder information, date added
@@ -707,6 +719,12 @@ class HfsFS:
             compressed = self.compressed is not None and fe.identifier in self.compressed
             if not compressed and entry is not None and any(name == DECMPFS for name, _, _ in names):
                 entry.size, entry.embedded = 0, b""
+            cut = fe.number_of_extended_attributes > MAX_XATTRS
+            if cut and entry is not None:
+                self._cut.add(entry.ref)
+            unfound = compressed and not any(name == DECMPFS for name, _, _ in names)
+            if unfound and entry is not None and not (cut and entry.size):      # (libfshfs found it past those listed)
+                self._no_attributes[entry.ref] = NO_DECMPFS
             # The names of the catalog's own two are never written to the attributes file by macOS: an attribute there
             # under one would hide it, or be hidden, so it is listed beside it (as a second one of any name is)
             taken, hidden = {FINDER_INFO, RESOURCE_FORK}, False
@@ -721,12 +739,15 @@ class HfsFS:
                                          f"macOS keeps elsewhere, or a second one of that name: listed as {listed}")
                 taken.add(listed)
                 out.append(XattrStream(listed, size, slot=i, stored=stored))
-            if forks and not compressed and fe.has_resource_fork():
+            if forks and (not compressed or cut and unfound) and fe.has_resource_fork():
                 fork = fe.get_resource_fork()
                 if fork.size:
                     out.append(XattrStream(RESOURCE_FORK, fork.size))
         except Exception as exc:
             _note(self.problems, f"unreadable extended attributes of {path}: {words(exc)}")
+            if entry is not None and entry.kind != "dir":
+                marked = self.compressed is not None and entry.ref in self.compressed
+                self._no_attributes[entry.ref] = NO_DECMPFS if marked else NO_ATTRIBUTES
         return out
 
     def describe(self) -> str:
@@ -738,6 +759,8 @@ class HfsFS:
         if self._entries is None:
             out: list[Entry] = []
             root = self.volume.get_root_directory()
+            for kept in (self._no_attributes, self._from_fork, self._cut, self._forks, self._by_ref, self._slots):
+                kept.clear()                        # of a walk before this one, which the source did not answer
             stack = [("/", root)]
             seen = set()
             from .index import Retried
@@ -780,6 +803,13 @@ class HfsFS:
             if self._forks or self._overflowing:
                 self._read_forks(out)
             self._read_links()
+            for entry in out if self._cut else ():
+                if entry.ref in self._cut:
+                    entry.note = "; ".join(filter(None, [entry.note, f"more than {MAX_XATTRS:,} extended attributes: the rest "
+                                                                     f"are not listed"]))
+            for entry in out if self._no_attributes else ():
+                if entry.ref in self._no_attributes and entry.kind != "dir":
+                    entry.note = "; ".join(filter(None, [entry.note, self._lost_said(entry.ref)]))
             self._entries = out
         return self._entries
 
@@ -844,6 +874,8 @@ class HfsFS:
                       btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
                       ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time), attributes=mode)
         entry.added = self._finder.get(entry.ref, (b"", None))[1]
+        if entry.ref not in self._by_ref:               # (two records of a crafted catalog can have one ID)
+            self._no_attributes.pop(entry.ref, None)    # of a try that the source did not answer
         refused = False
         if kind != "dir":
             try:
@@ -855,14 +887,19 @@ class HfsFS:
                     raise
                 refused = True
         if kind == "symlink":
+            entry.streams = self._xattrs(fe, entry.path, entry)
+            if entry.ref in self._no_attributes:        # libfshfs has no target for it then: read with the forks
+                return entry, fe, True
             entry.link = fe.symbolic_link_target
+            return entry, fe, False
         elif kind == "file" and not refused:
             try:
                 entry.runs = [fe.get_extent(e)[:2] for e in range(fe.number_of_extents)]
             except Exception:   # a compressed file (decmpfs) has no data extents: read through
                 entry.runs = []  # libfshfs, which decompresses it, with no prefetch ranges
         entry.streams = self._xattrs(fe, entry.path, None if refused else entry, forks=not refused)
-        return entry, fe, refused
+        # libfshfs gives a file whose attributes it could not read 0 bytes, with no word: its catalog record has its size
+        return entry, fe, refused or entry.ref in self._no_attributes
 
     def _read_forks(self, entries: list[Entry]) -> None:
         """Size and runs of the files libfshfs refused, from their catalog records' data forks, and of the resource
@@ -891,14 +928,45 @@ class HfsFS:
             data_fork, resource = both
             if resource is None:
                 _note(self.problems, f"{entry.path}: resource fork extents not all found; not read")
-            elif resource[0]:   # libfshfs refuses the resource fork too; listed as on any file
+            elif resource[0] and all(s.name != RESOURCE_FORK for s in entry.streams):
+                # libfshfs refuses the resource fork too; listed as on any file
                 entry.streams.append(XattrStream(RESOURCE_FORK, resource[0]))
                 self._resource_forks[entry.ref] = resource
             if data_fork is None:
                 _note(self.problems, f"{entry.path}: data fork extents not all found; its data is not read")
                 continue
+            lost = self._no_attributes.get(entry.ref)
+            if lost == NO_DECMPFS and not data_fork[0]:         # as every compressed file's: not that it is empty
+                continue
             entry.size = data_fork[0]
             entry.runs, self._forks[entry.ref] = data_fork[1], data_fork
+            if lost:
+                self._from_fork.add(entry.ref)
+                if entry.kind == "symlink":
+                    self._find_target(entry)
+
+    def _find_target(self, entry: Entry) -> None:
+        """Where a symlink leads, from its data fork. One that cannot be read costs no other entry."""
+        from .index import Retried
+        from .optical import RunStream
+
+        size, runs = self._forks[entry.ref]
+        try:
+            raw = Retried()(lambda: RunStream(self.fh, runs, size).read(min(size, 1024)))       # (macOS's PATH_MAX)
+        except Exception as exc:
+            _note(self.problems, f"{entry.path}: where it leads could not be read: {words(exc)}")
+            if unanswered(exc) is not None:
+                _unread(self, entry.path.rpartition("/")[0] or "/", exc)
+                self._gap = self._gap or unanswered(exc)
+            return
+        entry.link = escape_lone_surrogates(raw.rstrip(b"\0").decode("utf-8", "surrogateescape")) or None
+
+    def _lost_said(self, ref: int) -> str:
+        """What is said of a file whose attributes are lost."""
+        lost = self._no_attributes[ref]
+        if ref not in self._from_fork:
+            return lost
+        return FORK_READ if lost == NO_DECMPFS else ATTRIBUTES_ONLY
 
     @account.made_again()       # what the walk did not get elsewhere on the volume is no loss to an entry that is found
     def entry(self, ref: int) -> Entry:
@@ -943,7 +1011,8 @@ class HfsFS:
         if entry.ref in self._forks:      # one libfshfs refuses: its data fork, read from the catalog's extents
             fork = self._forks[entry.ref]
             if fork is None:
-                raise AppleError(f"{entry.path}: data fork not readable (see the volume's problems)")
+                raise AppleError(f"{entry.path}: {self._lost_said(entry.ref)}" if entry.ref in self._no_attributes else
+                                 f"{entry.path}: data fork not readable (see the volume's problems)")
             from .optical import RunStream
 
             return RunStream(self.fh, fork[1], fork[0])

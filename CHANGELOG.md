@@ -25,6 +25,10 @@
   something of no type and 0 bytes with nothing said, and a copy or hash of it was that of an empty file. Where the descriptor of its group of
   inodes was lost, the file had other bytes of the volume as its contents. Such a file or folder is listed now by its name and type, with a
   note and among the index's `problems`, and its contents are refused, as they are now on UFS, EROFS and QNX. ext volumes are indexed again.
+- **Fixed, can affect results:** on HFS+, where one part of the volume's attributes file is damaged, every file with an extended attribute was
+  listed, copied and hashed as an empty one. macOS gives most files such an attribute. Their sizes and contents are read from the catalog now, with a
+  note that the attributes could not be read. A compressed file needs the lost attribute: it is refused, and not given as empty. HFS+ and APFS volumes are
+  indexed again.
 - **Fixed:** a Btrfs file whose first copy is on sectors the acquisition could not read is hashed, and not said to have lost bytes, where cdexp reads
   a second copy that agrees with its checksum. The same for the volume's own tree blocks, in which small files lie.
 - **Added:** `check-volume` on ReFS says without `--integrity` how many bytes have a checksum, as on Btrfs: what the check would read.
