@@ -10,6 +10,9 @@
 - **Fixed, can affect results:** `check-times` said that a time was changed without NTFS recording it, or outside NTFS, where the change journal's
   record of an ordinary change was on sectors the image's acquisition could not read. Such a finding is a note now, and says that the record can be
   in the lost part. With `--history` and `--also` the notes name the other copies' journals and logs that nobody read whole.
+- **Fixed, can affect results:** the `logfile` check of `check-times` said that an MFT record was written outside NTFS where the volume has no change
+  journal, or one that does not reach back to the file's creation. NTFS does not log every change of a time through Windows' API, and only that
+  journal shows the others: the finding is a note then, and says both.
 - **Fixed, can affect results:** an ext3, ext4 or XFS journal that lies partly on sectors the image's acquisition could not read was taken to end
   there. cdexp could then say that all of it is in place and the files read as Linux would show them, or make a `LABEL@replayed` view without the
   transactions after that place. It says now that this is not known, and which disk bytes were lost. Index such an image again.

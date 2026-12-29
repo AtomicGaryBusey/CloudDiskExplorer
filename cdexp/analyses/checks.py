@@ -512,7 +512,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
         reports["logfile"] = timecheck.check_logfile(
             session.volume, session.disk, wanted, paths, log, api_changed=journal.api_changed,
             tunneled=journal.tunneled, records=log_records, continuous_from=log_from,
-            journal_from=stitched.continuous_since if stitched else None, journal_partly=journal.journal_partly)
+            journal_from=journal.journal_since, journal_partly=journal.journal_partly)
     if "history" in checks and copies is not None:
         log("check 4/4: older copies of the MFT")
         journal = reports.get("usn") or timecheck.check_usn(

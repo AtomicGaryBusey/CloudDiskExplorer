@@ -282,3 +282,49 @@ def test_one_changed_bit_in_another_log_page_does_not_excuse_a_forged_time(env, 
     report = run(forged, capsys, "--only", "logfile")
     assert "are damaged" in report["coverage"]["logfile"]["log"]
     assert [(f["path"], f["severity"]) for f in report["findings"]] == [("/normal.txt", "inconsistent")]
+
+
+def test_the_log_alone_does_not_say_that_a_time_was_changed_outside_ntfs(env, clean, tmp_path, monkeypatch, capsys):
+    """NTFS does not log every change of a time through Windows' API, and the change journal shows them: without a journal
+    that reaches back to the file's creation, such a change was "written outside NTFS" (2026-12-28)."""
+
+    forged = tmp_path / "forged.vhd"
+    fixturecopy.copy(clean, forged)
+    segments = setmace(forged, ["normal.txt"], FORGED)
+    real = timecheck.read_usn
+
+    def found():
+        (finding,) = [f for f in run(forged, capsys, "--only", "logfile")["findings"] if f["path"] == "/normal.txt"]
+        return finding["severity"], finding["detail"]
+    severity, detail = found()
+    assert severity == "inconsistent" and "logged no later change to it: the MFT record was written outside NTFS" in detail
+    every = list(real(*_opened(forged), lambda _: None))
+    created = min(ts for ref, _, ts, reason, *_ in every if ref & (1 << 48) - 1 == segments["normal.txt"] and reason & 0x100)
+
+    def absent(*_args, **_options):
+        raise FileNotFoundError("File not found: $UsnJrnl")
+    for read, why in ((absent, "no record of it was read"), (lambda *_: [], "no record of it was read"),
+                      (lambda *_: [r for r in every if r[2] > created + 10**7], timecheck.NOT_SO_FAR)):
+        monkeypatch.setattr(timecheck, "read_usn", read)
+        severity, detail = found()
+        assert severity == "note" and f"The change journal has, but {why}: it was such a change, or" in detail
+    monkeypatch.setattr(timecheck, "read_usn", lambda *_: [r for r in every if r[2] >= created - 10**7])     # and where it does
+    assert found()[0] == "inconsistent"
+
+
+def _opened(path):
+    volume = next(v for v in volumes(cli.open_any(str(path))) if v.fs_type == "ntfs")
+    return volume, volume.fh.parent
+
+
+def test_an_image_from_across_a_gap_of_the_log_counts_only_where_the_journal_reaches(clean, tmp_path):
+    forged = tmp_path / "forged.vhd"
+    fixturecopy.copy(clean, forged)
+    segment = setmace(forged, ["normal.txt"], FORGED)["normal.txt"]
+
+    def found(**options):
+        report = timecheck.check_logfile(*_opened(forged), {segment}, {}, lambda _: None, **options)
+        return [f.severity for f in report.findings], report.coverage["files whose creation the log still holds"]
+    assert found(journal_from=1) == found(journal_from=1, continuous_from=1 << 62) == (["inconsistent"], 1)
+    assert found() == found(continuous_from=1) == (["note"], 1)
+    assert found(continuous_from=1 << 62) == ([], 0)

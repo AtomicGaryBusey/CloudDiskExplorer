@@ -7945,6 +7945,8 @@ and the allocated part of the journal: 110-185 MiB on a Windows Server system vo
 from outside Azure (20 s once cached). Each check prints its coverage. Where the change journal or the `$LogFile` was not read, or the log not whole, a note
 says so: no finding is then no proof. Where the image's acquisition could not read all of the change journal, or of an older copy's that is
 used with it, a finding that rests on a missing `BASIC_INFO_CHANGE` record is a `note`, not `inconsistent`: that record can be in the lost part.
+So is one of `logfile` where there is no change journal, or it does not reach back to the file's creation: NTFS does not log every change made
+through Windows' API.
 The journal and the log only
 reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
 changed earlier is checked by `i30` alone. MFT records that are damaged in an older copy are counted, not compared. A file whose times were also changed through the API is

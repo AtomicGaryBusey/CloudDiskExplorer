@@ -70,6 +70,7 @@ class Report:
     coverage: dict = field(default_factory=dict)
     api_changed: set = field(default_factory=set)  # (segment, sequence) with BASIC_INFO_CHANGE journal records
     notes: list = field(default_factory=list)       # what was not read, for the command's notes
+    journal_since: int | None = None                # the oldest time in the change journal (ns); None: it has no record
     journal_partly: bool = False                    # the change journal lies partly on sectors nobody read
     log_damage: dict | None = None                  # logfile.Log.damage
     tunneled: set = field(default_factory=set)     # (segment, sequence) that took a name freed within 15 s
@@ -239,6 +240,7 @@ def _usn_records(buf: bytes):
 
 # of a finding that rests on what the change journal does not have, where nobody read all of it
 CAN_BE_UNREAD = "one can be in the part on sectors nobody read, or"
+NOT_SO_FAR = "it does not reach back to when the file was created"
 
 
 def check_usn(volume, disk, wanted: set[int] | None, paths: dict[int, str], log, records: list | None = None,
@@ -319,7 +321,7 @@ def check_usn(volume, disk, wanted: set[int] | None, paths: dict[int, str], log,
                 f"and {'what was read of ' if partly else ''}the journal has no BASIC_INFO_CHANGE record that would "
                 f"explain it (nor a name taken over by tunneling): {CAN_BE_UNREAD + ' ' if partly else ''}"
                 f"the time was changed without NTFS recording it", "note" if partly else "inconsistent"))
-    report.journal_partly = partly
+    report.journal_partly, report.journal_since = partly, first
     report.api_changed = set(basic)
     report.tunneled = {key for key, names in taken.items()
                        if any(0 <= when - left <= TUNNEL_NS for parent, name, when in names
@@ -367,11 +369,11 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
                   journal_partly: bool = False) -> Report:
     """Compare $SI.B of each file created within the log's reach with the logged creation image.
 
-    `records` replaces the live log (logs stitched from shadow copies). Images older than
-    `continuous_from` (the LSN from which the stitched log has no gap) are used only when the change
-    journal reaches back past the file's creation (`journal_from`, ns): a creation time changes only
-    through the API or tunneling, which the journal records, or through a direct write. `journal_partly`: of
-    those, some can lie on sectors nobody read (Report.journal_partly).
+    A creation time changes only through the API or tunneling, which the change journal records (the log not always), or
+    through a direct write: a difference shows the last only where the journal reaches back past the file's creation
+    (`journal_from`, ns: Report.journal_since) and all of it was read (`journal_partly`: Report.journal_partly). `records`
+    replaces the live log (logs stitched from shadow copies). Images older than `continuous_from` (the LSN from which
+    the stitched log has no gap) are used only when the journal reaches back so far.
     """
     """Compare each MFT record whose last logged change wrote its $SI times with what was logged."""
     fs = volume.fs
@@ -428,11 +430,10 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
             continue
         created = bytearray(image[logged[1] : logged[1] + 8])
         source = ops[first][0]
-        if continuous_from is not None and source < continuous_from:
-            # From an older copy of the log, across a gap: only usable if the journal covers since then.
-            logged_ns = filetime_ns(struct.unpack("<Q", bytes(created))[0])
-            if journal_from is None or logged_ns is None or journal_from > logged_ns:
-                continue
+        logged_ns = filetime_ns(struct.unpack("<Q", bytes(created))[0])
+        covered = journal_from is not None and logged_ns is not None and journal_from <= logged_ns
+        if continuous_from is not None and source < continuous_from and not covered:
+            continue        # from an older copy of the log, across a gap: only usable if the journal covers since then
         for lsn, redo, rec_off, off, payload in ops[first + 1 :]:
             if redo != LFS_UPDATE_RESIDENT or rec_off != si_offset:
                 continue
@@ -456,11 +457,14 @@ def check_logfile(volume, disk, wanted: set[int] | None, paths: dict[int, str], 
                 + ("no later change to it is in what was read of the log: one can be in the rest, or the MFT record was written "
                    "outside NTFS" if unsure else
                    f"logged no later change to it, nor does what was read of the change journal have one: {CAN_BE_UNREAD} the "
-                   "MFT record was written outside NTFS" if journal_partly else
+                   "MFT record was written outside NTFS" if journal_partly and covered else
+                   "logged no later change to it. The log does not have every change made through Windows' API. The change "
+                   f"journal has, but {'no record of it was read' if journal_from is None else NOT_SO_FAR}: it was such a "
+                   "change, or the MFT record was written outside NTFS" if not covered else
                    "logged no later change to it: the MFT record was written outside NTFS")
                 + (f". The record names LSN {record_lsn} as its last change, and the log's newest record is {newest}"
                    if record_lsn > newest else ""),
-                "note" if unsure or journal_partly else "inconsistent"))
+                "note" if unsure or journal_partly or not covered else "inconsistent"))
     report.coverage = {"log records": len(records), "files whose creation the log still holds": verifiable}
     if partly:
         report.coverage["log"] = partly
