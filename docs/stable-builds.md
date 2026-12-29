@@ -145,6 +145,67 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261228d: adaf8bb3 (named 2026-12-28, tag object `784b5b56`)
+
+The forty-second named build, named on my own judgment under the owner's standing word of 2026-12-19. 24 commits after `stable-20261228c`, records of
+builds and tests among them. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** an ext3, ext4 or XFS journal that lies partly on sectors the image's acquisition could not read was taken to end there.
+  cdexp could then say that the files read as Linux would show them, though changes were waiting in the journal. It says now that this is not
+  known (tests/test_journal_never_read.py). Index such an image again.
+- **Fixed, can affect results:** `recycle-bin` gave a firm yes or no in `folder_was_empty` from a change journal or $LogFile that lies partly on such
+  sectors. It says "cannot be told" now (tests/test_binfolders.py). The commands that list or judge a journal name the bytes that were lost.
+- **Fixed, can affect results:** a Linux MD array whose members are LVM logical volumes is listed and read (tests/test_mdraid.py), and `mail` lists the text of a
+  message deleted from an Outlook Express folder whose index record is overwritten too (tests/test_dbx.py).
+- **Fixed:** a crafted Btrfs volume that names thousands of copies of one place no longer makes the read of a damaged sector take very long
+  (tests/test_btrfscheck.py).
+- **New:** an index says when the list of files itself was made from sectors that nobody read (tests/test_listing_never_read.py; feature `index-never-read`).
+- **New:** `check-volume` on Btrfs, as Linux's `btrfs scrub` does it; on ReFS it says how many bytes have a checksum. A Btrfs file without checksums is said to
+  have none.
+- **New:** a Btrfs volume that was not unmounted cleanly is said to have a log tree that was not replayed, with the names that are missing from the list.
+- **New:** `evtx` says beside a Security log what Windows was set to audit.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- **Can affect results:** `check-times` can say that a time was changed outside NTFS where the change journal's record of an ordinary change is on sectors
+  the image's acquisition could not read*. Its notes say that the journal was not read whole, but with `--history` and `--also` not of the other copies'*.
+- **Can affect results:** the `logfile` check of `check-times` says that an MFT record was written outside NTFS where the volume has no change journal too, or
+  one that does not reach back to the file's creation, though it can be a change through Windows' API that NTFS did not log*.
+- **Can affect results:** `burns` can say that no staging file of a burn was found where part of the change journal is on such sectors*.
+- **Can affect results:** on ext2, ext3 and ext4 a file whose inode reads as zeros, as after a bad sector, is listed as 0 bytes with nothing said, and copied and hashed
+  as an empty file*. HFS+ and JFFS2 have such cases too, where part of the catalog or a node is lost.
+- For a Btrfs volume with a log tree there is no view with the log replayed: what it holds is counted and named, not listed.
+- For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+
+The automatic security review of each commit is a program's, not an independent review. What it found in these commits was fixed before this build.
+
+Commit `adaf8bb3bfc30c6486d3a86ea3ab5c5762bd4199`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,806 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 65 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,842 passed, 0 failed, 0 errors, 0 ResourceWarnings, 149 skipped, the same as at `a60e0f94` | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed, 2 skipped each; locked and unpinned installs passed | 146 min |
+| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `2ece25fa` (`mcp-stable-20261228d`), whose suite passed against it on macOS (12,405 passed, 88 skipped, 0 failed) and
+Windows x64 (12,368 passed, 125 skipped, 0 failed; on Windows ARM64, 12,397 passed, 96 skipped, 0 failed).
+
 ### stable-20261228c: a60e0f94 (named 2026-12-28, tag object `e1661737`)
 
 The forty-first named build, named on my own judgment under the owner's standing word of 2026-12-19. 37 commits after `stable-20261228b`, records of
@@ -182,11 +243,14 @@ builds and tests among them. CHANGELOG.md has every change; what matters most:
   disk tells of them.
 - **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
   place is on such a sector, nor one read through APFS nodes kept in memory.
-- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so*.
 - Found after this build was named, and changed since: **can affect results:** a Btrfs volume that was not unmounted cleanly can have a log tree with
   the files synced last. They are not listed, and nothing says so. A crafted Btrfs volume that names thousands of copies of one place can make
   the read of a damaged sector take very long.
 - For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
+- **Can affect results:** a journal that lies partly on sectors the image's acquisition could not read is taken to end there: an ext3, ext4 or XFS
+  volume can then be said to read as Linux would show it though changes are waiting, and `recycle-bin` can say firmly whether a recycled folder
+  was empty*.
 
 The automatic security review of each commit is a program's, not an independent review. What it found in the HFS+, WIM and `.esd` readers was fixed before
 this build.
