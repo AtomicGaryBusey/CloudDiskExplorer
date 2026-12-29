@@ -223,7 +223,7 @@ def test_a_file_without_links_gives_its_blocks_back():
     old = _view(base)
     start = old.fs.get("/a").dataruns()[0][0]
     unlink = _name(F.UNLINK, A, b"a", parent=2)
-    view = _view(_write(base, [[unlink]]))
+    view = _view(_write(base, [[_add(A, 20, 9000, 1), unlink]]))
     assert "a" not in _listed(view)
     inode = view.fs.get_inode(A)
     assert inode.size == 0 and inode.dataruns() == []
@@ -260,14 +260,16 @@ def test_a_name_goes_where_there_is_room_for_it():
 
 
 def test_a_full_folder_gets_a_block():
-    """Its last 12 bytes are no room. What the folder has past its size is replaced."""
-    data, tags = _folder_of(_leaf(*FULL, (B, 244, b"s" * 236)), more=[_add(FOLDER, 1, 9100, 2), _name(F.LINK, B, b"one")])
-    data[9100 * 1024:9102 * 1024] = b"a" * 2048
-    view = _view(_write(data, [tags]))
+    """Its last 12 bytes are no room. Where it has a block past its size already, Linux gives it none."""
+    one = _name(F.LINK, B, b"one")
+    data, tags = _folder_of(_leaf(*FULL, (B, 244, b"s" * 236)), more=[one])
+    data[9100 * 1024:9102 * 1024] = b"a" * 2048                       # (not read as names)
+    assert "has a block past its end already" in _refused(_write(data, [tags[:-1] + [_add(FOLDER, 1, 9100, 2), one]]))
+    view = _view(_write(data, [tags[:-1] + [_add(FOLDER, 2, 9100, 2), one]]))
     folder = view.fs.get("/d")
     blocks = folder.open().read()
     assert folder.size == 2048 and blocks[:1024] == _leaf(*FULL, (B, 244, b"s" * 236))
-    assert blocks[1024:] == _leaf((B, 1012, b"one")) and 9100 not in [start for start, _ in folder.dataruns()]
+    assert blocks[1024:] == _leaf((B, 1012, b"one"))
 
 
 def test_the_index_of_a_folder_is_no_room_for_a_name():
@@ -368,6 +370,13 @@ def test_a_list_of_blocks_that_cannot_be_followed_gives_no_view(monkeypatch):
     assert f"the list of blocks of inode {A}, which a fast commit changes, cannot be followed: a node" in _refused(data)
 
 
+def test_a_file_that_goes_into_its_inode_has_no_blocks_of_before():
+    base = _raw("folder-x")
+    tag, body = _inode(_view(base), A, [(0x20, "<I", F.INLINE_DATA_FL), (4, "<I", 5), (0x28, "5s", b"short")])
+    view = _view(_write(base, [[_add(A, 20, 9000, 1), (tag, body)]]))
+    assert view.fs.get("/a").open().read() == b"short"
+
+
 def test_joined_and_cut():
     assert F.joined([(3, 103, 2, False), (0, 100, 3, False), (5, 105, 1, True)]) == [(0, 100, 5, False), (5, 105, 1, True)]
     assert F.joined([(0, 0, 32000, False), (32000, 32000, 769, False)]) == [(0, 0, 32000, False), (32000, 32000, 769, False)]
@@ -380,12 +389,67 @@ def test_joined_and_cut():
 
 @pytest.mark.parametrize("name, value, said", [
     ("MAX_TAGS", 3, "more than 3 tags"), ("MAX_REGIONS", 1, "more than 1 ranges of blocks"),
-    ("MAX_HELD", 1024, "change more than"), ("MAX_FOLDER", 1024, "of folders read")])
+    ("MAX_HELD", 1024, "change more than"), ("MAX_WORK", 1024, "gone through")])
 def test_limits_refuse_the_view(monkeypatch, name, value, said):
     commit = [_name(F.LINK, A, b"one"), _name(F.LINK, B, b"two"), _add(A, 0, 9000, 1), _add(B, 0, 9002, 1)]
     data = _write(_raw("folder-x"), [commit])
     monkeypatch.setattr(F, name, value)
     assert said in _refused(data)
+
+
+def test_tags_are_counted_where_they_are_read(monkeypatch):
+    """Those of a commit without an end, and the padding, too."""
+    monkeypatch.setattr(F, "MAX_TAGS", 40)
+    base, one = _raw("folder-x"), _name(F.LINK, A, b"one")
+    pads = [(F.PAD, b"")] * 40
+    assert "more than 40 tags" in _refused(_write(base, [[one], pads], damage=1))
+    assert "one" in _listed(_view(_write(base, [[one], pads[:30]], damage=1)), "/d")
+
+
+def test_what_is_gone_through_is_counted(monkeypatch):
+    """Many tags of one file cost as many steps, not as many times its list of blocks. A search for a name goes through the
+    list of the folder's blocks, whose nodes count."""
+    base = _raw("folder-x")
+    adds = [_add(A, 2 * i, 5000 + 3 * i, 1) for i in range(400)]
+    data = _write(base, [adds])
+    monkeypatch.setattr(F, "MAX_WORK", 64 * 800)
+    assert len([r for r in _view(data).fs.get("/a").dataruns() if r[0]]) >= 400
+    parts = [_add(FOLDER, 100 + 2 * i, 5000 + 3 * i, 1) for i in range(400)]
+    names = [_name(F.LINK, A, b"%d" % i) for i in range(20)]              # there already: each search reads one block or two
+    assert "gone through" in _refused(_write(base, [parts + names]))
+    monkeypatch.setattr(F, "MAX_WORK", 64 * 800 + 20 * 2 * 402 * 64 + (1 << 16))
+    assert _view(_write(base, [parts + names]))
+    monkeypatch.setattr(F, "MAX_REGIONS", 405)
+    assert "are in more than 405 ranges of blocks" in _refused(_write(base, [parts, [_add(A, 2 * i, 9000, 1) for i in range(5)]]))
+
+
+def test_the_nodes_of_a_list_of_blocks_count(monkeypatch):
+    base = _raw("folder-x")
+    view = _view(_write(base, [[_add(A, 2 * i, 5000 + 3 * i, 1) for i in range(200)]]))
+    fast = F.Fast(view.fs, view.fh, [])
+    before = fast.budget
+    found = fast._extents(A, fast._raw(A))
+    assert before - fast.budget == 3 * 1024 + F.EACH * (1 + len(found))
+
+
+def test_blocks_named_twice_give_no_view(monkeypatch):
+    data = _write(_raw("folder-x"), [[_add(A, 0, 9000, 1)]])
+    monkeypatch.setattr(F, "extents", lambda inode, read, notes: [(0, 100, 5, False), (4, 200, 2, False)])
+    assert f"the list of blocks of inode {A}, which a fast commit changes, names a block of it twice" in _refused(data)
+
+
+def test_the_first_free_block_is_found_past_a_full_part():
+    view = _view(_raw("folder-x"))
+    fast = F.Fast(view.fs, view.fh.base, [])
+    layout, size = fast.layout, len(fast.layout.read_block(1))
+    first = layout.first_data_block
+    for full, rest, block, start in ((b"\xff" * 700, b"\x07", 5603, 0), (b"", b"\x7f", 7, 0), (b"\xff" * 1024, b"", 8192, 0),
+                                     (b"\xff" * 700, b"\xf0", 5600, 3)):
+        layout._bitmaps[("block_bitmap", 0)] = (full + rest).ljust(size, b"\xff" if not rest else b"\0")
+        layout._bitmaps[("block_bitmap", 1)] = bytes(size)
+        fast._free, fast.budget = first + start, 64 * 5000
+        want = next(b for b in range(first + block, layout.block_count) if not layout.classify(b)[0] and not layout.block_in_use(b))
+        assert fast._new_block() == want and layout.block_count > want
 
 
 def test_reading_across_blocks_in_memory_and_in_place():

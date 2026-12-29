@@ -34,7 +34,8 @@ BLOCK_AT, GENERATION_AT = 0x28, 0x64            # i_block, i_generation
 MAX_HELD = 64 << 20                             # bytes of blocks kept in memory
 MAX_TAGS = 1 << 18
 MAX_REGIONS = 1 << 18                           # ranges that the tags give to files
-MAX_FOLDER = 1 << 28                            # bytes of folders read, over all the tags
+MAX_WORK = 1 << 28                              # bytes of folders and lists of blocks gone through, over all the tags
+EACH = 64                                       # what an extent, or a step in the search for a free block, counts for
 MAX_UNWRITTEN, MAX_WRITTEN = 32767, 32768       # blocks of one extent
 MAX_BLOCK = (1 << 32) - 1                       # a file's last block has a number under it (EXT_MAX_BLOCKS)
 TYPES = {statmod.S_IFREG: 1, statmod.S_IFDIR: 2, statmod.S_IFCHR: 3, statmod.S_IFBLK: 4, statmod.S_IFIFO: 5,
@@ -49,7 +50,7 @@ def scan(log, sequence: int, inode_size: int) -> tuple[list, int]:
     """([(tag, its bytes, where the volume has it)] of the whole fast commits, how many they are): ext4_fc_replay_scan().
     `log`: replayed._Log. `sequence`: that of the transaction the journal would write next, which each names."""
     whole: list = []
-    commits, tags, crc = 0, [], 0
+    commits, tags, crc, met = 0, [], 0, 0
     names, most = range(9, 8 + 255 + 1), 4 + inode_size
     lengths = {ADD: (16,), DEL: (12,), CREAT: names, LINK: names, UNLINK: names, INODE: range(132, most + 1), HEAD: (8,)}
 
@@ -73,15 +74,17 @@ def scan(log, sequence: int, inode_size: int) -> tuple[list, int]:
                 if tid != sequence:
                     return whole, commits
             crc = _crc32c(raw[at:at + (8 if tag == TAIL else 4 + length)], crc)
-            tags.append((tag, body, log.blocks.place(number) + at))
+            met += 1
+            if met > MAX_TAGS:
+                raise NoReplay(f"its fast commits have more than {MAX_TAGS} tags")
+            if tag != PAD:
+                tags.append((tag, body, log.blocks.place(number) + at))
             if tag == TAIL:
                 if struct.unpack_from("<II", body) != (sequence, crc):
                     return damaged("has a wrong checksum")
                 commits += 1
                 whole += tags
                 tags, crc = [], 0
-                if len(whole) > MAX_TAGS:
-                    raise NoReplay(f"its fast commits have more than {MAX_TAGS} tags")
             at += 4 + length
     return whole, commits
 
@@ -153,7 +156,9 @@ class Fast:
         self.sb, self.block_size, self.inode_size = fs.sb, layout.block_size, layout.inode_size
         self.changed: set = set()                       # inodes
         self.undated: set = set()                       # whose times Linux sets to its mount's
-        self.budget = MAX_FOLDER
+        self.budget = MAX_WORK
+        self.runs: dict = {}                            # inode -> its extents, in order, laid down at the end
+        self.many = 0                                   # how many these are
         self.tail = 12 if layout.ro_compat & RO_METADATA_CSUM else 0
         self.given = Table(MAX_REGIONS)                 # start -> end of the ranges the tags give to files
         for tag, body, _ in tags:
@@ -177,8 +182,15 @@ class Fast:
                 steps[tag](body)
         for number in sorted(self.changed):
             self._fill(number)
+        for number in sorted(self.runs):
+            self._lay(number)
         self.undated = {n for n in self.undated if self._get(n) is not None}
         return self.view
+
+    def _spend(self, much: int) -> None:
+        self.budget -= much
+        if self.budget < 0:
+            raise NoReplay(f"its fast commits need more than {MAX_WORK >> 20} MiB of folders and lists of blocks gone through")
 
     # -- inodes
 
@@ -225,8 +237,11 @@ class Fast:
         if flags & EXTENTS_FL:
             if struct.unpack_from("<H", raw, BLOCK_AT)[0] != EXTENT_MAGIC:
                 raw[BLOCK_AT:BLOCK_AT + 12] = struct.pack("<HHHHI", EXTENT_MAGIC, 0, 4, 0, 0)
-        elif flags & INLINE_DATA_FL:
-            raw[BLOCK_AT:GENERATION_AT] = new[BLOCK_AT:GENERATION_AT]
+                self._forget(number)
+        else:
+            self._forget(number)
+            if flags & INLINE_DATA_FL:
+                raw[BLOCK_AT:GENERATION_AT] = new[BLOCK_AT:GENERATION_AT]
         self._write(number, raw)
         self.undated.discard(number)
         if self._get(number) is None:
@@ -236,6 +251,7 @@ class Fast:
         self.undated.add(number)
         struct.pack_into("<H", raw, 0x1A, count)
         if not count:                                   # ext4_evict_inode(): its blocks are given back
+            self._forget(number)
             raw[4:8], raw[0x6C:0x70] = bytes(4), bytes(4)
             flags, = struct.unpack_from("<I", raw, 0x20)
             raw[BLOCK_AT:GENERATION_AT] = (struct.pack("<HHHHI", EXTENT_MAGIC, 0, 4, 0, 0) if flags & EXTENTS_FL else
@@ -311,9 +327,7 @@ class Fast:
         blocks = inode["size"] // self.block_size
         for logical, start, count, _ in self._extents(number, raw):
             for block in range(start, start + max(0, min(count, blocks - logical))):
-                self.budget -= self.block_size
-                if self.budget < 0:
-                    raise NoReplay(f"its fast commits need more than {MAX_FOLDER >> 20} MiB of folders read")
+                self._spend(self.block_size)
                 yield block, self.view.block(block)
 
     def _entries(self, data: bytes):
@@ -388,25 +402,21 @@ class Fast:
             raise NoReplay(f"a fast commit makes folder inode {number}, whose names are in the inode itself, which is "
                            f"not followed here")
         raw[4:8], raw[0x6C:0x70] = bytes(4), bytes(4)
-        first = next((e for e in self._extents(number, raw) if not e[0]), None)
-        if first is None:
-            block = self._append(number, raw)
-        else:
-            block = first[1]
-            struct.pack_into("<I", raw, 4, self.block_size)
-            self._write(number, raw)
+        block = self._append(number, raw)
         kind = b"\2" if self.layout.incompat & INCOMPAT_FILETYPE else b"\0"
         self._empty(block)
         self.view.change(block, 0, struct.pack("<IHB", number, 12, 1) + kind + b".\0\0\0" + struct.pack(
             "<IHB", parent, self._packed(self.block_size - self.tail - 12), 2) + kind + b"..\0\0", self.place)
 
     def _append(self, number: int, raw: bytearray) -> int:
-        """A new last block of a folder."""
+        """A new last block of a folder: ext4_append(), which makes none where there is one."""
         size, = struct.unpack_from("<I", raw, 4)
         logical, block = size // self.block_size, self._new_block()
         if struct.unpack_from("<I", raw, 0x20)[0] & EXTENTS_FL:
-            kept = [e for e in self._extents(number, raw) if e[0] + e[2] <= logical]
-            self._put_extents(raw, kept + [(logical, block, 1, False)])
+            if any(at <= logical < at + count for at, _, count, _ in self._extents(number, raw)):
+                raise NoReplay(f"folder inode {number}, which a fast commit makes longer, has a block past its end already: "
+                               f"that is not followed here")
+            self._replace(number, raw, logical, 1, (logical, block, 1, False))
         else:
             raise NoReplay(f"a fast commit needs a new block for folder inode {number}, which has no extents: that is "
                            f"not followed here")
@@ -428,11 +438,10 @@ class Fast:
         if end < blocks:
             if (blocks - end) * self.block_size > MAX_HELD:
                 raise NoReplay(f"folder inode {number} has {size} bytes, and blocks for {end * self.block_size} of them")
-            new = []
             for logical in range(end, blocks):
-                new.append((logical, self._new_block(), 1, False))
-                self._empty(new[-1][1])
-            self._put_extents(raw, there + new)
+                block = self._new_block()
+                self._replace(number, raw, logical, 1, (logical, block, 1, False))
+                self._empty(block)
             self._write(number, raw)
 
     # -- blocks
@@ -441,7 +450,8 @@ class Fast:
         """A block that neither the volume nor a tag has in use."""
         layout = self.layout
         while self._free < layout.block_count:
-            block = self._free
+            self._spend(EACH)
+            self._free = block = self._past_full(self._free)
             self._free += 1
             i = bisect_right(self._starts, block) - 1
             if i >= 0 and self._ends[i] > block:
@@ -450,16 +460,59 @@ class Fast:
                 return block
         raise NoReplay("its fast commits need a new block, and the volume has none free")
 
+    def _past_full(self, block: int) -> int:
+        """The first block from this one on whose byte of the bitmap has a free block, or the next group's first."""
+        layout = self.layout
+        group, at = divmod(block - layout.first_data_block, layout.blocks_per_group)
+        bitmap = layout._bitmap("block_bitmap", group) if group < len(layout.groups) else None
+        if bitmap is None or at % (8 * layout.per_bit):
+            return block
+        rest = bitmap[at // (8 * layout.per_bit):]
+        full = (len(rest) - len(rest.lstrip(b"\xff"))) * 8 * layout.per_bit
+        return layout.first_data_block + group * layout.blocks_per_group + min(at + full, layout.blocks_per_group) \
+            if full else block
+
     def _extents(self, number: int, raw: bytes) -> list[tuple[int, int, int, bool]]:
+        """An inode's extents, in order. The list is not to be changed."""
+        if number in self.runs:
+            self._spend(EACH * (1 + len(self.runs[number])))
+            return self.runs[number]
         notes: list = []
 
         def read(block):
+            self._spend(self.block_size)
             return self.view.block(block) if block < self.layout.block_count else b""
         found = extents(decode_inode(bytes(raw), self.inode_size), read, notes)
         if notes:
             raise NoReplay(f"the list of blocks of inode {number}, which a fast commit changes, cannot be followed: "
                            f"{notes[0]}")
+        self._spend(EACH * (1 + len(found)))
         return found
+
+    def _forget(self, number: int) -> None:
+        self.many -= len(self.runs.pop(number, ()))
+
+    def _replace(self, number: int, raw: bytes, logical: int, count: int, new: tuple | None) -> None:
+        """Give these blocks of a file to `new`, an extent, or to none."""
+        runs = self.runs.get(number)
+        if runs is None:
+            runs = self._extents(number, raw)
+            if any(a[0] + a[2] > b[0] for a, b in zip(runs, runs[1:])):
+                raise NoReplay(f"the list of blocks of inode {number}, which a fast commit changes, names a block of it twice")
+            self.runs[number] = runs
+            self.many += len(runs)
+        self._spend(EACH)
+        first = bisect_left(runs, (logical,))
+        if first and runs[first - 1][0] + runs[first - 1][2] > logical:
+            first -= 1
+        last = bisect_left(runs, (logical + count,), first)
+        piece = cut(runs[first:last], logical, count)
+        if new:
+            piece = sorted(piece + [new])
+        self.many += len(piece) - (last - first)
+        if self.many > MAX_REGIONS:
+            raise NoReplay(f"the files that its fast commits change are in more than {MAX_REGIONS} ranges of blocks")
+        runs[first:last] = piece
 
     def _range(self, body: bytes) -> tuple[int, int, int, bool]:
         """(the file's block, the volume's, how many, whether unwritten) of an ADD_RANGE tag."""
@@ -483,18 +536,20 @@ class Fast:
         logical, start, count, unwritten = self._range(body)
         raw = self._file(number)
         if raw is not None and count:
-            self._put_extents(raw, cut(self._extents(number, raw), logical, count) + [(logical, start, count, unwritten)])
+            self._replace(number, raw, logical, count, (logical, start, count, unwritten))
             self._write(number, raw)
 
     def del_range(self, body: bytes) -> None:
         number, logical, count = struct.unpack_from("<III", body)
         raw = self._file(number)
         if raw is not None and count:
-            self._put_extents(raw, cut(self._extents(number, raw), logical, count))
+            self._replace(number, raw, logical, count, None)
             self._write(number, raw)
 
-    def _put_extents(self, raw: bytearray, runs: list) -> None:
-        """Make these an inode's extents: in the inode itself where they fit, else in a tree of new blocks."""
+    def _lay(self, number: int) -> None:
+        """Write an inode's extents: in the inode itself where they fit, else in a tree of new blocks."""
+        raw, runs = self._raw(number), self.runs[number]
+        self.place = self.view.held[self._at(number)[0]][1]             # the tag that changed the inode last
         rows = [struct.pack("<IHHI", logical, count + MAX_WRITTEN * unwritten, start >> 32, start & 0xFFFFFFFF)
                 for logical, start, count, unwritten in joined(runs)]
         each, depth = (self.block_size - 12) // 12, 0
@@ -508,6 +563,7 @@ class Fast:
             rows, depth = above, depth + 1
         raw[BLOCK_AT:GENERATION_AT] = (struct.pack("<HHHHI", EXTENT_MAGIC, len(rows), 4, depth, 0)
                                        + b"".join(rows)).ljust(GENERATION_AT - BLOCK_AT, b"\0")
+        self._write(number, raw)
 
 
 def cut(runs: list, logical: int, count: int) -> list:
