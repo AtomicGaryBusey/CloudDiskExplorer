@@ -157,19 +157,22 @@ class Look:
         found = None if before_recall or not recorded(disk) else \
             files.placed(volume, entry, stream, size, attr_type, raw)
         # the disk itself needs no watching where the file's place on it is known; an image it is kept in does
-        self._watched = {id(d): d for d in images if found is None or d is not self._own}
+        self._watch(volume, [d for d in images if found is None or d is not self._own])
+        if found is not None:
+            self.gap = _placed_gap(recorded(disk), found, start, length)
+            if self.gap and getattr(volume, "fs_type", None) == "btrfs" and volume.fs.has_second_copy(entry["ref"]):
+                # what is on the lost sectors is read from another copy, and only reading tells whether that is sound
+                self.gap = None
+                self._watch(volume, images)
+
+    def _watch(self, volume, images) -> None:
+        self._watched = {id(d): d for d in images}
         self.pending = bool(self._watched)
         self._seen: dict[int, list] = {}    # by id() of the image: (offset, length) of what was asked for and lost
         self._room: dict[int, int] = {}
         self._lock = threading.Lock()
         self._volume = volume
         self.caches: dict = {}              # its own of each _Apart
-        if found is not None:
-            self.gap = _placed_gap(recorded(disk), found, start, length)
-            if self.gap and getattr(volume, "fs_type", None) == "btrfs" and volume.fs.has_second_copy(entry["ref"]):
-                # what is on the lost sectors is read from another copy, and only reading tells whether that is sound
-                self.gap, self.pending = None, True
-                self._watched = {id(d): d for d in images}
 
     def over(self, chunks):
         """The chunks, each read with the images watched, and the gap told once they end."""
@@ -233,6 +236,22 @@ class Look:
                 joined = Record(seen)
                 seen[:] = [(start, end - start) for start, end in zip(joined.starts, joined.ends)]
                 self._room[key] = max(KEPT, 2 * len(seen))
+
+
+class Listing(Look):
+    """What nobody read of all that the list of a volume's files is made from: its folders, inodes, maps, and the MFT. An
+    image gives zeros there, mostly, and a folder of zeros can look like an empty one."""
+
+    def __init__(self, volume, disk):
+        self.gap = None
+        self._own = _own(disk)
+        self._watch(volume, _beneath(disk))
+
+    def said(self) -> str:
+        """For the index's problems, or ""."""
+        return "" if self.gap is None else (
+            f"of what the list of files is made from, {self.gap.said()}. Files can be missing from it, or listed with "
+            "wrong facts, and nothing else may say so")
 
 
 KEPT = 4096                 # places kept of one file before they are joined

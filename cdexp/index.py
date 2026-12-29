@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import account, bounded, proclock
+from . import account, bounded, neverread, proclock
 from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
@@ -1075,7 +1075,11 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
                 warned.append(str(message)[len("warning: "):])
             say(message)
 
-        info = builder(volume, disk, index, log)
+        look = neverread.Listing(volume, disk)
+        info = look.during(lambda: builder(volume, disk, index, log))
+        if look.gap:
+            log(f"warning: {look.said()}")
+            info["never_read_bytes"] = look.gap.bytes
         account.still_there()       # an index made of reads that a cancel ended is not put in the place of a whole one
         if volume.fs_type in (*UNIX_WALKED, "btrfs"):
             from . import notreplayed
@@ -1090,6 +1094,8 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
                 log(f"note: {note}")
                 first.append(note)
             info["journal_not_replayed"] = json.dumps(verdict)
+        if look.gap:
+            first.append(look.said())
         if getattr(volume.fh, "cdexp_boot", None) is not None:
             # opened by its boot sector's copy: kept, as what is listed can be what was here before a format, and first
             log(f"warning: {volume.fh.cdexp_note}")

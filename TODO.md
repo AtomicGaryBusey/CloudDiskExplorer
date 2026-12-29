@@ -469,7 +469,7 @@ text) had these already. Left:
 - [x] (done 2026-12-25) A floppy image's sectors recorded with a data error (their data is there, its checksum was wrong) are said of a
   file on them, in words of their own, as the bytes may be right.
 - [ ] Never read: a file's own record (inode, FAT chain), a small file kept in an inode, and a volume's map that is read once are not
-  told. Nor for sure is a file that an archive's decoder reads on from where it is (a solid 7z, a cab), or one found through nodes that
+  told of the file (since 2026-12-28 the index says it of the whole list). Nor for sure is a file that an archive's decoder reads on from where it is (a solid 7z, a cab), or one found through nodes that
   APFS's reader has kept.
 - [x] From the MCP server's evaluation of 2026-12-24: `clock-changes`' `check_times` places two times in a session that the session
   list ends earlier or gives to another. (done 2026-12-24: the list was by time, and is now in the logs' record order.)
