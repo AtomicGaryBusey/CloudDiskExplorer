@@ -289,8 +289,8 @@ def test_the_index_in_use_stays_so_when_the_image_changes(env, server, tmp_path)
     assert server.json("POST", vol_url("near", label, "index"), {}, expect=202) == {"job": None, "indexed": True}
     assert search() == ("done", 100)
     held = state.index
-    used.rename(tmp_path / "away")
-    assert state.index is held and search() == ("not_indexed", 0) and not used.exists()
+    held.path = tmp_path / "gone"       # as if its file was deleted, which Windows refuses while it is open
+    assert state.index is held and search() == ("not_indexed", 0) and not held.path.exists()
     done = server.wait_job(server.json("POST", vol_url("near", label, "index"), {}, expect=202)["job"]["id"])
     assert done["status"] == "done" and state.index_file() == state.index_path != used and search() == ("done", 100)
     with sqlite3.connect(state.index_file()) as db:                     # one that is not whole
