@@ -475,9 +475,12 @@ def _not_replayed(volume, fields: dict, notes: list) -> None:
 
     if replayed.is_view(volume):
         replay = volume.replay
+        by_file = volume.fs_type == "btrfs"         # its log tree has files' items, not blocks
         fields.update(journal_replayed_in_memory=True, journal_transactions_replayed=replay.transactions,
-                      journal_blocks_read_from_it=replay.blocks, journal_blocks_different_in_place=replay.differs,
-                      **replay.unfinished)
+                      journal_blocks_read_from_it=replay.blocks,
+                      journal_blocks_different_in_place=None if by_file else replay.differs, **replay.unfinished)
+        if by_file:
+            fields["logged_files_and_folders_different_in_place"] = replay.differs
         notes.append(replay.note)
         return
     found = notreplayed.read(volume)

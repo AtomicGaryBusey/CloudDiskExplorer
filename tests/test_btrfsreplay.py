@@ -114,7 +114,8 @@ def test_the_view_through_the_commands(tmp_path, monkeypatch, capsys):
     assert replayed.rests_on(session.volume, row) == session.volume.replay.short
     fields = volmeta.read(session.volume)["fields"]
     assert (fields["logged_files_and_folders"], fields["logged_subvolumes"]) == (6, 2)
-    assert fields["journal_transactions_replayed"] is None
+    assert fields["logged_files_and_folders_different_in_place"] == 6
+    assert all(fields[f"journal_{what}"] is None for what in ("transactions_replayed", "blocks_read_from_it", "blocks_different_in_place"))
     session.close()
 
 
