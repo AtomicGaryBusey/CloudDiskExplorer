@@ -185,7 +185,9 @@ builds and tests among them. CHANGELOG.md has every change; what matters most:
   one that does not reach back to the file's creation, though it can be a change through Windows' API that NTFS did not log*.
 - **Can affect results:** `burns` can say that no staging file of a burn was found where part of the change journal is on such sectors*.
 - **Can affect results:** on ext2, ext3 and ext4 a file whose inode reads as zeros, as after a bad sector, is listed as 0 bytes with nothing said, and copied and hashed
-  as an empty file*. HFS+ and JFFS2 have such cases too, where part of the catalog or a node is lost.
+  as an empty file*. JFFS2 has such cases too, where a node is lost.
+- **Can affect results:** on HFS+, where one node of the volume's attributes file is damaged, every file with an extended attribute is listed, copied and
+  hashed as an empty file*. The index's problems say that the attributes could not be read, but not that the size is wrong. Every named build before this one has the fault too.
 - For a Btrfs volume with a log tree there is no view with the log replayed: what it holds is counted and named, not listed.
 - For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
 
