@@ -1711,7 +1711,12 @@ def _build_ext(volume: Volume, disk, index: Index, log) -> dict:
             _ext_prefetch(volume, disk, fs, log)
         except Exception as exc:  # a planner failure only costs speed
             log(f"ext prefetch stopped early ({exc}); walking directories")
-    return _walk(fs.root, index, log, kind_of=_ext_kind, unix_of=_unix_of)
+    found = _walk(fs.root, index, log, kind_of=_ext_kind, unix_of=_unix_of)
+    if copied := sorted(getattr(fs, "cdexp_desc_copied", ())):
+        some = ", ".join(map(str, copied[:5])) + (", ..." if len(copied) > 5 else "")
+        log(f"warning: where the inodes of {len(copied):,} block group{'s' if len(copied) != 1 else ''} lie ({some}) was read from the copy "
+            "of the group's descriptor, as the first is lost")
+    return found
 
 
 def _ext_prefetch(volume: Volume, disk, fs, log) -> None:

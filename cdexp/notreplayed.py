@@ -419,7 +419,8 @@ def _ext(fs) -> Pending | None:
     sb = fs.sb
     if not sb.s_feature_compat & 0x4:
         return None
-    if not sb.s_feature_incompat & 0x4:                     # needs_recovery
+    by_copy = getattr(fs, "cdexp_by_copy", False)            # of the superblock, in which Linux does not keep this flag current
+    if not sb.s_feature_incompat & 0x4 and not by_copy:     # needs_recovery
         return Pending()
     if not sb.s_journal_inum:
         return Pending("unknown", "its journal is on another device")
@@ -427,6 +428,8 @@ def _ext(fs) -> Pending | None:
     journal = jbd2.Journal.open(fs, notes)
     if journal is None:
         return Pending("unknown", "; ".join(notes))
+    if by_copy and not journal.start:
+        return Pending()                                    # the journal says itself that it holds nothing to replay
     found = Pending("pending")
     last, following = Table(MAX_BLOCKS), journal.sequence   # file system block -> the journal's copy (block, flags)
     if journal.start:

@@ -573,6 +573,12 @@ def test_an_ext_group_whose_descriptor_holds_nothing_gives_no_file_another_files
     at = 262146 * 512                       # of a later meta group: opening the volume does not need it
     assert any(data[at:at + 512])
     data[at:at + 512] = bytes(512)
+    first, groups = at // (8192 * 1024), 1024 // 64         # its copies are in the meta group's second and last group
+    for group in (first + 1, first + groups - 1):
+        for block in (1, 2):                                # (after a superblock's copy, where the group has one)
+            copy = (group * 8192 + block) * 1024
+            if copy < len(data) and data[copy + 56:copy + 58] != b"\x53\xef":
+                data[copy:copy + 512] = bytes(512)
     image.write_bytes(data)
     session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
     try:

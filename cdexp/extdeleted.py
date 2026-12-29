@@ -19,6 +19,8 @@ import stat as statmod
 import struct
 import types
 
+from .unread import unanswered
+
 INODE_MIN = 128
 EXTENTS_FL = 0x80000
 INLINE_DATA_FL = 0x10000000
@@ -493,6 +495,16 @@ class Layout:
                 bbh, ibh, ith = struct.unpack_from("<III", d, 0x20)
                 bb, ib, it = bb | bbh << 32, ib | ibh << 32, it | ith << 32
                 unused |= struct.unpack_from("<H", d, 0x32)[0] << 16
+            if not it or it >= self.block_count:                    # lost: its copy has where the tables lie (extfix)
+                try:
+                    copy = fs._read_group_desc(g)
+                except Exception as exc:
+                    if unanswered(exc) is not None:
+                        raise
+                else:
+                    bb, ib, it = (getattr(copy, f"bg_{name}_lo") | getattr(copy, f"bg_{name}_hi", 0) << 32
+                                  for name in ("block_bitmap", "inode_bitmap", "inode_table"))
+                    flags = unused = 0
             self.groups.append({"block_bitmap": bb, "inode_bitmap": ib, "inode_table": it,
                                 "flags": flags if tracked else 0, "unused": min(unused, self.inodes_per_group)
                                 if tracked else 0})

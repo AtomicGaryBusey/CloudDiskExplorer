@@ -450,6 +450,9 @@ text) had these already. Left:
 - [x] (done 2026-12-29) XFS: a volume whose first allocation group has lost its inode header (AGI) does not open at all, and the reason is not
   said. The same sector, or the superblock's copy, lost in another group hid all of that group's files.
 - [x] (done 2026-12-29) XFS: a volume whose superblock (sector 0) is lost opens by the copy in the next allocation group. A volume of one group keeps none.
+- [x] (done 2026-12-29) ext2, ext3 and ext4: a volume that lost its superblock did not open, and one that lost the first block of its group descriptors
+  listed nothing. Both are read by their copies.
+- [ ] ext4 with bigalloc, or groups of another length than mke2fs's own: the superblock's copy is not looked for. A volume of one block group has none.
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [x] (done 2026-12-28) mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is

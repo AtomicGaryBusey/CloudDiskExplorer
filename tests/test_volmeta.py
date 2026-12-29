@@ -196,7 +196,7 @@ def test_ext_free_space_from_the_superblock():
     dumpe2fs -h gives them for linux-ext4.img (made by mkfs.ext4 and Linux's ext4 driver): 933 of 2048 blocks of
     1024 bytes free, 102 reserved, 43 inodes free."""
     raw = gzip.decompress((FIXTURES / "linux-ext4.img.gz").read_bytes())
-    volume = SimpleNamespace(fh=io.BytesIO(raw))
+    volume = SimpleNamespace(fh=io.BytesIO(raw), fs=SimpleNamespace(fh=io.BytesIO(raw)))
     fields, notes = {}, []
     volmeta._ext(volume, fields, notes)
     assert {k: fields[k] for k in ("block_size", "blocks", "free_blocks", "reserved_blocks", "free_inodes",
@@ -206,7 +206,8 @@ def test_ext_free_space_from_the_superblock():
     data = bytearray(raw)
     struct.pack_into("<H", data, 1024 + 58, 0)          # s_state: not clean
     fields, notes = {}, []
-    volmeta._ext(SimpleNamespace(fh=io.BytesIO(bytes(data))), fields, notes)
+    held = io.BytesIO(bytes(data))
+    volmeta._ext(SimpleNamespace(fh=held, fs=SimpleNamespace(fh=held)), fields, notes)
     assert any("not unmounted cleanly, so they can be behind" in n for n in notes)
     assert fields["clean_unmount"] is False              # as a field too (the MCP server's list, 2026-12-19, item 8)
 

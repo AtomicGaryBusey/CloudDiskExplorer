@@ -22,6 +22,10 @@
   the names of that sector were missing with nothing said but by `check-volume`. The index now has a problem that says so where clusters are in use that
   nothing listed names, with the folders that end so. A deleted file's name that is lost so is still not told of. On a volume of more than 16,777,216
   clusters they are not compared, and the index says that. FAT and exFAT volumes are indexed again.
+- **New:** an ext2, ext3 or ext4 volume whose superblock is lost opens by the copy in block group 1 or 3, where nothing else is recognised. The volume and its
+  index say so. `volinfo` leaves out the last mount, the state and the free counts, which Linux does not keep current in a copy.
+- **Fixed, can affect results:** an ext2, ext3 or ext4 volume whose first group descriptors were lost (one damaged sector) listed no files, and said that `/`
+  could not be read. They are read from their copies in other block groups, and the index says for which groups.
 - **New:** an XFS volume whose superblock is lost opens by the copy in its second or third allocation group, where nothing else is recognised. The volume,
   its index and `check-volume` say so.
 - **Fixed, can affect results:** on XFS, one lost sector at the start of an allocation group (its copy of the superblock, or its inode header) kept every file

@@ -408,7 +408,7 @@ def _flags(value: int, names: dict) -> list:
 
 
 def _ext(volume, fields: dict, notes: list) -> None:
-    sb = _at(volume.fh, 1024, 1024)
+    sb = _at(volume.fs.fh, 1024, 1024)      # the copy that the volume was opened by, where its own is lost
     if struct.unpack_from("<H", sb, 56)[0] != 0xEF53:
         raise ValueError("no ext superblock magic at byte 1024")
     inodes, blocks_lo = struct.unpack_from("<II", sb, 0)
@@ -446,19 +446,25 @@ def _ext(volume, fields: dict, notes: list) -> None:
     # as a field, not only the note's words (the MCP server's list of notes it matched by their words, 2026-12-19,
     # item 8): false where the superblock's state is not clean, so its free counts can lag the block groups'
     fields["clean_unmount"] = bool(state & 1)
-    if "clean" not in fields["state"]:
+    by_copy = getattr(volume.fs, "cdexp_by_copy", False)
+    if by_copy:
+        fields.update(dict.fromkeys(("last_mounted_on", "last_mount", "last_write", "last_check", "mount_count", "state", "free_blocks",
+                                     "free_inodes", "free_bytes", "clean_unmount")))
+        notes.append("read from a copy of the superblock, in which Linux does not keep the last mount, the state and the free counts "
+                     "current: they are not known")
+    elif "clean" not in fields["state"]:
         notes.append("free_blocks and free_inodes are the superblock's, which Linux writes at unmount: this volume was "
                      "not unmounted cleanly, so they can be behind its block groups' counts")
-    if len(sb) >= 0x180:
+    if len(sb) >= 0x180 and not by_copy:
         fields["lifetime_kib_written"] = struct.unpack_from("<Q", sb, 0x178)[0] or None
-    if len(sb) >= 0x1D0:
+    if len(sb) >= 0x1D0 and not by_copy:
         error_count, first_error = struct.unpack_from("<II", sb, 0x194)
         last_error, = struct.unpack_from("<I", sb, 0x1CC)
         if error_count:
             fields.update(error_count=error_count, first_error=_unix(first_error), last_error=_unix(last_error))
             notes.append(f"the kernel recorded {error_count} file system errors")
     _not_replayed(volume, fields, notes)
-    if not state & 1:
+    if not state & 1 and not by_copy:
         notes.append("the superblock does not record a clean unmount")
 
 

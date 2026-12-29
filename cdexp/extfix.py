@@ -28,11 +28,12 @@ import io
 import stat
 import struct
 
-from .unread import EMPTY_INODE, NO_INODE_TABLE
+from .unread import EMPTY_INODE, NO_INODE_TABLE, unanswered
 
 _patched = False
 
 MAX_EXTENT_DEPTH = 5  # EXT4_MAX_EXTENT_DEPTH in the Linux kernel
+MAX_MISSED = 1 << 12  # lost group descriptors with no copy, after which none is looked for: a crafted volume can claim millions of groups
 
 
 INCOMPAT_META_BG = 0x10
@@ -102,6 +103,23 @@ def group_desc_offset(fs, group: int) -> int:
     first = meta * per
     block = sb.s_first_data_block + first * sb.s_blocks_per_group + (1 if _has_super(fs, first) else 0)
     return block * bs + (group % per) * size
+
+
+def group_desc_copies(fs, group: int):
+    """Where the copies of a block group's descriptor are, in bytes: after the superblock's copies, in groups 1, 3 and others;
+    of a metadata group (meta_bg) in its second and its last group."""
+    size, bs, sb = fs._group_desc_size, fs.block_size, fs.sb
+    per = max(1, bs // size)
+    meta = group // per
+    if sb.s_feature_incompat & INCOMPAT_META_BG and meta >= sb.s_first_meta_bg:
+        holders, after, offset = [meta * per + 1, meta * per + per - 1], 0, group % per * size
+    else:
+        backups = tuple(getattr(sb, "s_backup_bgs", ()) or ()) if sb.s_feature_compat & COMPAT_SPARSE_SUPER2 else (1, 3, 5, 7, 9)
+        holders, after, offset = backups, 1, group * size
+    for holder in holders:
+        if 0 < holder < fs.groups_count:
+            block = sb.s_first_data_block + holder * sb.s_blocks_per_group
+            yield (block + (after or int(_has_super(fs, holder)))) * bs + offset
 
 
 def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: int = 0):
@@ -175,10 +193,41 @@ def patch() -> None:
     from dissect.extfs.exceptions import Error, NotADirectoryError
 
     def _read_group_desc(self, group_num: int):
-        """dissect.extfs's, with the descriptor found where meta_bg puts it (group_desc_offset)."""
+        """dissect.extfs's, with the descriptor found where meta_bg puts it (group_desc_offset). One that is lost is read from
+        its copies: where the group's tables lie does not change, and the rest, which Linux keeps current only in the first,
+        is left out, as if every inode of the group were in use."""
         if group_num >= self.groups_count:
             raise Error("Group number exceeds amount of groups")
-        self.fh.seek(group_desc_offset(self, group_num))
+        try:
+            own = one_at(self, group_desc_offset(self, group_num))
+            if own.bg_inode_table_lo or getattr(own, "bg_inode_table_hi", 0):
+                return own
+            failed = None
+        except (Error, EOFError, OSError) as exc:
+            if unanswered(exc) is not None:
+                raise
+            own, failed = None, exc
+        missed = self.__dict__.setdefault("cdexp_desc_missed", [0])
+        for at in group_desc_copies(self, group_num) if missed[0] < MAX_MISSED else ():
+            try:
+                copy = one_at(self, at)
+            except (Error, EOFError, OSError) as exc:
+                if unanswered(exc) is not None:
+                    raise
+                continue
+            if copy.bg_inode_table_lo or getattr(copy, "bg_inode_table_hi", 0):
+                for name in ("bg_flags", "bg_itable_unused_lo", "bg_itable_unused_hi"):
+                    if hasattr(copy, name):
+                        setattr(copy, name, 0)
+                self.__dict__.setdefault("cdexp_desc_copied", set()).add(group_num)
+                return copy
+        missed[0] += 1
+        if failed is not None:
+            raise failed
+        return own
+
+    def one_at(self, at: int):
+        self.fh.seek(at)
         group_desc = self._group_desc_struct(self.fh)
         if self._group_desc_struct == c_ext.ext4_group_desc:
             block_bitmap = (group_desc.bg_block_bitmap_hi << 32) | group_desc.bg_block_bitmap_lo

@@ -7,6 +7,8 @@
 - UFS keeps its superblock again in each cylinder group: one of those in the first FIND_IN bytes is taken. One of a later
   group would open nothing more: the root folder's inode lies just after the first group's copy, and is lost with it
   (tried 2026-12-27);
+- ext2, ext3 and ext4 keep their superblock again in the block groups 1, 3 and others. Linux does not keep the state in a copy
+  current (whether the volume was unmounted, the last mount, what is free): nothing is concluded from these;
 - XFS keeps its superblock again at the start of each allocation group. How long a group is stands in the two headers that
   follow the first superblock (AGF and AGI); where these are lost too, the lengths that mkfs.xfs gives are tried;
 - QNX6 has two superblocks, one at each end, which it writes in turn (F2FS's two are beside each other: f2fs.py).
@@ -17,6 +19,7 @@ no volume opens by its numbers. The volume says that it was opened so."""
 
 from __future__ import annotations
 
+import stat
 import struct
 from collections.abc import Iterator
 
@@ -155,6 +158,33 @@ def qnx6(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
                     yield at, raw, own
 
 
+EXT_CHECKSUM = 0x400                    # s_feature_ro_compat: metadata_csum
+
+
+def ext(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
+    """The copies in block groups 1 and 3, where the groups are as long as mke2fs makes them: 8 blocks for each byte of one."""
+    from .refs.minstore import crc32c
+
+    wrong = []
+    for shift in range(7):
+        block = 1024 << shift
+        first, per_group = int(shift == 0), 8 * block
+        for group in (1, 3):
+            at = (first + group * per_group) * block
+            if at + 1024 > size:
+                break
+            copy = _read(fh, at, 1024)
+            if len(copy) < 1024 or copy[56:58] != b"\x53\xef" or struct.unpack_from("<H", copy, 90)[0] != group \
+                    or struct.unpack_from("<II", copy, 20) != (first, shift) or struct.unpack_from("<I", copy, 32)[0] != per_group:
+                continue
+            if struct.unpack_from("<I", copy, 100)[0] & EXT_CHECKSUM \
+                    and struct.unpack_from("<I", copy, 1020)[0] != crc32c(copy[:1020]) ^ 0xFFFFFFFF:
+                wrong.append((at, copy, 1024))
+            else:
+                yield at, copy, 1024
+    yield from wrong
+
+
 def xfs(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
     """The copies of the second group and of the third, at one place for each size that a block can have. Those of version 5
     whose checksum is wrong come last."""
@@ -234,6 +264,16 @@ def _qnx(view, _place):
     return QnxFS(view)
 
 
+def _ext(view, _place):
+    from dissect.extfs import ExtFS
+
+    fs = ExtFS(view)
+    if not stat.S_ISDIR(fs.root.inode.i_mode):
+        raise ValueError("its root folder's inode is not a folder's")
+    fs.cdexp_by_copy = True
+    return fs
+
+
 def _xfs(view, _place):
     from .xfsfix import without_agi
 
@@ -244,4 +284,5 @@ def _xfs(view, _place):
 
 
 SUPERBLOCKS = (("hfs", "HFS+", "volume header", hfs, _served(_hfs)), ("ufs", "UFS", "superblock", ufs, _served(_ufs)),
-               ("qnx", "QNX6", "superblock", qnx6, _served(_qnx)), ("xfs", "XFS", "superblock", xfs, _served(_xfs)))
+               ("qnx", "QNX6", "superblock", qnx6, _served(_qnx)), ("xfs", "XFS", "superblock", xfs, _served(_xfs)),
+               ("ext", "ext2, ext3 or ext4", "superblock", ext, _served(_ext)))

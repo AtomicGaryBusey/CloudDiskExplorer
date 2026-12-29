@@ -428,7 +428,8 @@ def _ext(volume) -> tuple[Overlay, Replay]:
     sb = fs.sb
     if not sb.s_feature_compat & 0x4:
         raise NoReplay("the volume has no journal", nothing=True)
-    if not sb.s_feature_incompat & 0x4:
+    by_copy = getattr(fs, "cdexp_by_copy", False)            # whether the volume was unmounted is not known from it
+    if not sb.s_feature_incompat & 0x4 and not by_copy:
         raise NoReplay("the volume was unmounted cleanly: its journal holds nothing to replay", nothing=True)
     if not sb.s_journal_inum:
         raise NoReplay("the journal is on another device")
@@ -445,6 +446,8 @@ def _ext(volume) -> tuple[Overlay, Replay]:
     log, replay = _Log(blocks), Replay()
     if not log.start:
         raise NoReplay("the journal is empty: nothing is to be replayed", nothing=True)
+    if by_copy:
+        raise NoReplay("the volume's superblock is lost, and a view is made only from the volume's own")
     transactions, following = _scan(log)
     replay.transactions, replay.first, replay.last = len(transactions), log.sequence, (following - 1) & 0xFFFFFFFF
 

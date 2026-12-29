@@ -217,6 +217,10 @@ def test_a_damaged_file_system_is_said(env, name, at, data, said):
             assert fh.read(8)[3:] == b"NTFS "
             fh.seek(-512 + at, 2)
             fh.write(data)
+        for group in (1, 2) if said == "XFS" else ():   # else it opens by the copy of its superblock in one of these
+            fh.seek(group * 20480 * 4096)
+            assert fh.read(4) == b"XFSB"
+            fh.write(data)
     assert _rows(plain)[0][1] is None, "the damage must stop the reader, or this tests nothing"
     rows = _rows(_with_zip(plain)[0])
     assert [(r[0], r[1]) for r in rows] == [("0", None), ("0:zip", "archive")]
