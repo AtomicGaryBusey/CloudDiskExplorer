@@ -1922,7 +1922,8 @@ read from. The view has its own index.
   the replay changes the time of that replay. The view keeps the times that the disk has. There is no view where the log takes away
   a subvolume's name (Linux 6.8 does not mount such a volume), where a tree block it needs is damaged in every copy, or where more
   than 1,048,576 items, or 256 MiB of them, would be held. Compared with Linux 6.8 on 200 random volumes copied while mounted: 195 were the same in
-  every name, size, mode, owner, link count, attribute and byte of contents, and the other five Linux refused too.
+  every name, size, mode, owner, link count, attribute and byte of contents, and the other five Linux refused too. Not compared: the
+  empty folder that a snapshot has in the place of a subvolume. cdexp gives its name alone, in the view and without it.
 - **No view of a volume opened by a copy of its superblock,** where its journal is not empty.
 - **No view where Linux would not mount.** cdexp checks the checksums of the journal, and on XFS those of the superblock and
   of blocks written in place after the log's copies, as Linux 6.8 does. At a wrong one Linux

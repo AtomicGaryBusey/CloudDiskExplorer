@@ -1,7 +1,8 @@
 """LABEL@replayed of a Btrfs volume (cdexp/btrfsreplay.py) against what Linux 6.8 lists after its own replay of the same volume.
 
 The volumes btrfs-cut-N are of tests/linuxvm/btrfscuts.py: random work, some of it synced, and the disk copied while mounted. Of 200
-such volumes compared on 2026-12-29, 195 were the same in every name, size, owner, mode, link count, attribute and byte, and the
+such volumes compared on 2026-12-29, 195 were the same in every name, size, owner, mode, link count, attribute and byte (but
+for the empty folder that a snapshot has in the place of a subvolume, of which cdexp gives the name alone), and the
 other five Linux refused to mount, as cdexp makes no view of them. These six run every rule of the replay."""
 
 import argparse
@@ -19,7 +20,7 @@ import pytest
 import fixturecopy
 from cdexp import btrfsreplay, cli, disk, files, index, notreplayed, replayed, volmeta
 from cdexp.btrfslog import DIR_INDEX, DIR_LOG_INDEX, INODE_ITEM, INODE_REF
-from cdexp.btrfsreplay import EXTENT_DATA, XATTR, Budget, Subvolume
+from cdexp.btrfsreplay import EXTENT_DATA, INODE_EXTREF, XATTR, Budget, Subvolume
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CUTS = json.loads(lzma.decompress((FIXTURES / "btrfs-cuts.json.xz").read_bytes()))
@@ -203,6 +204,7 @@ def _extent(length, at=1 << 20, skipped=0, kind=1) -> bytes:
     return struct.pack("<QQBBHB", 7, length, 0, 0, 0, kind) + struct.pack("<QQQQ", at, length, skipped, length)
 
 
+NEW = {(258, INODE_ITEM, 0): _inode()}
 BASE = {(256, INODE_ITEM, 0): _inode(FOLDER, 6), (256, INODE_REF, 256): _ref(0, b".."),
         (256, DIR_INDEX, 2): _entry(257, b"one"), (257, INODE_ITEM, 0): _inode(size=8192, held=8192), (257, INODE_REF, 256): _ref(2, b"one"),
         (257, EXTENT_DATA, 0): _extent(8192)}
@@ -264,6 +266,26 @@ def test_names_go_only_in_the_ranges_that_the_log_holds_whole():
     assert set(at.by_name(256)) == {b"one", b"two"}
 
 
+def test_a_name_in_the_place_of_another_takes_it():
+    at = _replayed({(256, INODE_ITEM, 0): _inode(FOLDER, 6), (256, DIR_LOG_INDEX, 2): struct.pack("<Q", 2),
+                    (256, DIR_INDEX, 2): _entry(258, b"uno"), **NEW, (258, INODE_REF, 256): _ref(2, b"uno")})
+    assert at.by_name(256) == {b"uno": 2} and not at.group(257, INODE_REF)
+
+
+def test_a_name_that_the_log_does_not_give_an_inode_goes_from_its_other_item_too():
+    old = struct.pack("<QQH", 256, 5, 3) + b"old"
+    base = {**BASE, (256, DIR_INDEX, 5): _entry(257, b"old"), (257, INODE_EXTREF, 77): old, (257, INODE_ITEM, 0): _inode(size=8192, links=2)}
+    at = _replayed({(257, INODE_ITEM, 0): _inode(size=8192), (257, INODE_REF, 256): _ref(9, b"new")}, base)
+    assert at.by_name(256) == {b"new": 9} and not at.group(257, INODE_EXTREF)
+    assert struct.unpack_from("<I", at.inode(257), 40)[0] == 1
+
+
+def test_an_extent_that_ends_before_the_range_stays_and_the_next_one_goes():
+    base = {**BASE, (257, EXTENT_DATA, 0): _extent(4096), (257, EXTENT_DATA, 8192): _extent(4096, at=1 << 22)}
+    at = _replayed({(257, INODE_ITEM, 0): _inode(size=12288), (257, EXTENT_DATA, 4096): _extent(8192, at=1 << 21)}, base)
+    assert at.group(257, EXTENT_DATA) == {0: _extent(4096), 4096: _extent(8192, at=1 << 21)}
+
+
 def test_a_folder_with_no_name_left_loses_what_is_in_it():
     base = {**BASE, (256, DIR_INDEX, 3): _entry(260, b"dir", file_type=2), (260, INODE_ITEM, 0): _inode(FOLDER, 6),
             (260, INODE_REF, 256): _ref(3, b"dir"), (260, DIR_INDEX, 2): _entry(257, b"too"),
@@ -278,9 +300,6 @@ def test_attributes_that_the_log_does_not_have_go():
     base = {**BASE, (257, XATTR, 1): one(b"user.a", b"1") + one(b"user.b", b"2"), (257, XATTR, 2): one(b"user.c", b"3")}
     at = _replayed({(257, INODE_ITEM, 0): _inode(size=8192), (257, XATTR, 1): one(b"user.b", b"new")}, base)
     assert at.group(257, XATTR) == {1: one(b"user.b", b"new")}
-
-
-NEW = {(258, INODE_ITEM, 0): _inode()}
 
 
 @pytest.mark.parametrize("log, why", [
