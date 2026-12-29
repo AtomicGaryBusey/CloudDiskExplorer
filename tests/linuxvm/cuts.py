@@ -148,8 +148,12 @@ for seed in range(first, last + 1):
         run("cp", "--sparse=always", str(img), str(live))
     except Exception as exc:
         print(seed, "NOT MADE", exc, getattr(exc, "stderr", ""), flush=True)
+        live = None
+    finally: subprocess.run(["umount", mnt], capture_output=True)
+    if live is None:
+        img.unlink()
+        os.rmdir(mnt)
         continue
-    finally: subprocess.run(["umount", mnt])
     for which, how in HOW:
         for attempt in range(6):
             copy = Path(f"/var/tmp/{FS}-{seed}-{which}-{attempt}.img"); run("cp", "--sparse=always", str(live), str(copy))
