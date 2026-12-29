@@ -18,6 +18,7 @@
 - **Fixed, can affect results:** on FAT, a long name whose 8.3 entry was lost with the next sector (zeros in its place) was listed as a file of 0 bytes, changed on
   1980-01-01, and nothing said so. It has no times and a note now, its contents are refused, and the folder says that names are missing. FAT volumes are
   indexed again.
+- **Fixed:** the GUI and its API give the note of an entry on every file system. They left it out on FAT, and a second note took the place of the first.
 - **Fixed, can affect results:** on F2FS, names lost with a sector of their folder were missing from it, and nothing said so. The folder now says that it was read in
   part, and why. A name overwritten with zeros has a note, with the name that its inode has.
 - **Fixed:** `cp` and the GUI's export said "0 of 0 files" and no more where a path given is a symlink, a device or another entry with no contents to

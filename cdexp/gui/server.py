@@ -1480,8 +1480,9 @@ class App:
                 result["folder_classes"] = desktopini.of_entry(state.open_volume(), row)
                 if second := "; ".join(filter(None, (files.damage_passed_said(state.open_volume(), row),
                                                      files.not_checked_said(state.open_volume(), row)))):
-                    if second not in (result.get("entry_note") or ""):      # (JFFS2: said there already)
-                        result["entry_note"] = second
+                    kept = result.get("entry_note") or ""
+                    if second not in kept:      # (JFFS2: said there already)
+                        result["entry_note"] = second if kept in second else f"{kept}; {second}"
                 origin = getattr(state.open_volume().fs, "origin", None)
                 found = origin(row["ref"]) if callable(origin) and row["ref"] is not None else None
             if found:

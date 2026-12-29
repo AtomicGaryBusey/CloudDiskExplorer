@@ -323,16 +323,14 @@ def entry_json(row, fs_type: str | None = None, zone=..., mac_volume: bool = Fal
             found["writers"] = zoneofrecord.writers(found["writer_offsets"])
     if fs_type == "fat":   # FAT records local times with no zone: the times above are that wall clock, not UTC
         found["local_times"] = True
-    from ..index import RECOVERY_NOTE_FS
-
     if fs_type == "jffs2":      # extended attributes since removed or replaced, still on the flash
         from ..cli import _ntfs_extra
 
         history = _ntfs_extra(row).get("attribute_history")
         if history:
             found["attribute_history"] = history
-    if fs_type in RECOVERY_NOTE_FS:   # what a deleted entry was read from, or what is odd in a live one: its reader's
-        from ..cli import _ntfs_extra
+    if "recovery_note" in (row["ntfs"] or ""):  # what a deleted entry was read from, or what is odd in a live one: its reader's,
+        from ..cli import _ntfs_extra           # whatever the file system (a list of them had left FAT's out)
 
         note = _ntfs_extra(row).get("recovery_note")
         if note:

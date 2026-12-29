@@ -290,6 +290,30 @@ def test_a_long_name_whose_other_entry_was_overwritten_is_not_an_empty_file_of_1
     assert NO_SHORT_ENTRY in out and "1980" not in out
 
 
+def test_the_api_gives_the_note_of_an_entry_that_was_lost(env, server, monkeypatch):  # noqa: F811
+    """The index had the note and `stat` gave it, but the API gave notes only for a list of file systems, without FAT (found by
+    the MCP server's session, 2026-12-29). A second note took the place of the first."""
+    data = _image("floppy-1440")
+    at = next(r["ref"] for path, r in _built(BadDisk(bytes(data)), env)[1].items() if path == "/A long file name.txt")
+    data[at:at + 512] = bytes(512)
+    (env / "lost83.img").write_bytes(data)
+    server.json("POST", "/api/disks", {"name": "lost83", "url": str(env / "lost83.img")}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/lost83")["volumes"] if v["fs_type"] == "fat")
+    job = server.json("POST", vol_url("lost83", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    listed = {e["path"]: e for e in server.json("GET", vol_url("lost83", label, "ls", path="/"))}
+
+    def entry(path="/A long file name.txt"):
+        return server.json("GET", vol_url("lost83", label, "entry", path=path))
+    assert listed["/A long file name.txt"]["entry_note"] == entry()["entry_note"] == NO_SHORT_ENTRY
+    other = next(path for path, e in listed.items() if e["kind"] == "file")
+    assert not listed[other].get("entry_note") and not entry(other).get("entry_note")
+    monkeypatch.setattr(files, "damage_passed_said", lambda volume, row: "read past damage")
+    assert entry()["entry_note"] == f"{NO_SHORT_ENTRY}; read past damage" and entry(other)["entry_note"] == "read past damage"
+    monkeypatch.setattr(files, "damage_passed_said", lambda volume, row: NO_SHORT_ENTRY)
+    assert entry()["entry_note"] == NO_SHORT_ENTRY
+
+
 def test_a_fat_root_that_holds_nothing_is_said(tmp_path):
     _, rows, _, idx = _built(_damaged(_fat32(), _cluster(2), "zeros"), tmp_path)
     assert set(rows) == {"/"} and "other clusters are in use" in idx.unreadable()["/"]
