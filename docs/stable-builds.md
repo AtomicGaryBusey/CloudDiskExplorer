@@ -183,6 +183,9 @@ builds and tests among them. CHANGELOG.md has every change; what matters most:
 - **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
   place is on such a sector, nor one read through APFS nodes kept in memory.
 - A Btrfs file made with no checksums (`nodatacow`) is not checked, and nothing says so.
+- Found after this build was named, and changed since: **can affect results:** a Btrfs volume that was not unmounted cleanly can have a log tree with
+  the files synced last. They are not listed, and nothing says so. A crafted Btrfs volume that names thousands of copies of one place can make
+  the read of a damaged sector take very long.
 - For XFS version 4, and for ext4 with fast commits, there is no view with the journal replayed.
 
 The automatic security review of each commit is a program's, not an independent review. What it found in the HFS+, WIM and `.esd` readers was fixed before
@@ -195,7 +198,7 @@ Commit `a60e0f94c86e253fbb6579339f941a59cc617c1b`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,682 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 962 of 962 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 67 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,718 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings; `tests/test_rar7_unpack.py`, which needs `unrar`, among them | 15 reports, all met or partly met | 962 of 962 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 141 min |
 | Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
-| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,722 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 962 of 962 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | 151 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
