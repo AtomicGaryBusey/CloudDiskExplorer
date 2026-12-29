@@ -128,8 +128,8 @@ OPTICAL_READER = "5"
 # 4: what the journal holds that is not in place, among the index's problems (notreplayed.py)
 UNIX_READER = "4"
 UNIX_WALKED = ("ext", "xfs")
-# LABEL@replayed (replayed.py), ext: 1, without its fast commits
-REPLAY_READER = "1"
+# LABEL@replayed (replayed.py), ext: 2, with its fast commits (extfast.py)
+REPLAY_READER = "2"
 # LABEL@replayed, XFS (xfsreplay.py): 1, version 5, without what the log had begun and not finished
 XFS_REPLAY_READER = "1"
 # ext, as it lies and replayed. 1: a file whose inode holds nothing is said to be lost, not listed as empty

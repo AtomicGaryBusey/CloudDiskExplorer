@@ -146,9 +146,10 @@ class Sweep:
             shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "kernel-xfs-cut.img.xz") as src, open(img / "xfs-cut.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
-        for name in ("ext4-cut", "ext4-cut-fast"):
-            with lzma.open(FIXTURES / f"kernel-{name}.img.xz") as src, open(img / f"{name}.img", "wb") as dst:
-                shutil.copyfileobj(src, dst)
+        with lzma.open(FIXTURES / "kernel-ext4-cut.img.xz") as src, open(img / "ext4-cut.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
+        with lzma.open(FIXTURES / "ext4-fast-unwritten-noext.img.xz") as src, open(img / "ext4-fast.img", "wb") as dst:
+            shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "xattrs-xfs5.img.xz") as src, open(img / "xattrs-xfs5.img", "wb") as dst:
             shutil.copyfileobj(src, dst)
         with lzma.open(FIXTURES / "jffs2-xattr.img.xz") as src, open(img / "jffs2-xattr.img", "wb") as dst:
@@ -227,7 +228,7 @@ class Sweep:
                 "fat-damaged": str(img / "fat-damaged.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
-                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "xfs-cut": str(img / "xfs-cut.img"), "btrfs-check": str(img / "btrfs-check.img"), "replay-made": str(img / "ext4-cut.img"), "replay-none": str(img / "ext4-cut-fast.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "mac-dmg": str(FIXTURES / "dmg-hfs-zlib.dmg"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
+                "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "xfs-cut": str(img / "xfs-cut.img"), "btrfs-check": str(img / "btrfs-check.img"), "replay-made": str(img / "ext4-cut.img"), "replay-none": str(img / "ext4-fast.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "mac-dmg": str(FIXTURES / "dmg-hfs-zlib.dmg"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
                 # A real macOS system disk (not committed: none can be made here), when one is named
                 **({"mac-real": os.environ["CDEXP_SWEEP_MAC"]} if os.environ.get("CDEXP_SWEEP_MAC") else {})}
 
@@ -2017,7 +2018,7 @@ class Sweep:
         self.shot(page, "volume-not-replayed")
         said = page.locator(".volume-not-replayed")
         self.record("problems", "where there is no such view, the volume says why before it is indexed",
-                    said.count() == 1 and "3 fast commits only" in said.inner_text())
+                    said.count() == 1 and "which has no extents" in said.inner_text())
 
     def step_downloads(self, page):
         self.open_volume(page, "meta")

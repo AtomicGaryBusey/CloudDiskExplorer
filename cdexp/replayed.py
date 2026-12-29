@@ -15,7 +15,7 @@ ext3 and ext4 (fs/jbd2/recovery.c of Linux 6.8, whose three passes are followed)
   block's (v2 and v3), or one over the whole transaction (the older journal_checksum). Where one is wrong, Linux 6.8
   refuses to mount the volume, but for what is older than the transaction before it: that is an earlier journal's, and
   the log ends there. So here: a replay up to the damage would be a state that Linux never shows.
-- Fast commits are not applied: their number is said first (`Replay.note`).
+- Fast commits, which are no copies of blocks, are done over that: extfast.py.
 - After the replay Linux also finishes the files on the orphan list, which were open though deleted, or being cut.
   They are counted, not finished.
 
@@ -127,6 +127,10 @@ class Overlay(io.RawIOBase):
         buffer[:len(data)] = data
         return len(data)
 
+    def block(self, number: int) -> bytes:
+        self.seek(number * self.block_size)
+        return self.read(self.block_size)
+
     def copies(self, start: int, length: int) -> list[tuple[int, int]]:
         """(block, byte of the volume its copy is at) of the blocks in [start, start + length) read from the journal."""
         lo = bisect_left(self.blocks, start // self.block_size)
@@ -141,8 +145,9 @@ class Replay:
         self.transactions = 0
         self.blocks = 0                 # in the map
         self.differs = 0                # of them, those whose copy differs from what lies in place
-        self.fast_commits = 0           # left out
-        self.fast_inodes = 0
+        self.fast_commits = 0
+        self.fast_blocks = 0            # that they change
+        self.fast_undated = 0           # files and folders that Linux would give the time of its mount
         self.orphans: list[int] = []    # inodes on the orphan list, which Linux frees, or cuts to their size
         self.orphans_more = False       # the list goes on, or loops
         self.first = self.last = None   # sequence numbers
@@ -152,12 +157,12 @@ class Replay:
     @property
     def left_out(self) -> int:
         """What of the journal is not in the view though it can change files."""
-        return self.fast_commits
+        return 0
 
     @property
     def unfinished(self) -> dict:
         """What Linux does beside, in figures (volinfo, the GUI's volume list)."""
-        return {"fast_commits_left_out": self.fast_commits, "orphans_not_finished": len(self.orphans)}
+        return {"fast_commits_replayed": self.fast_commits, "fast_commits_left_out": 0, "orphans_not_finished": len(self.orphans)}
 
     @property
     def note(self) -> str:
@@ -165,11 +170,12 @@ class Replay:
         said = f"{_count(self.transactions, 'transaction')} ({self.first} to {self.last}), {_count(self.blocks, 'block')} " \
                f"read from the journal, {self.differs} of them different in place"
         if self.fast_commits:
-            text = (f"{_count(self.fast_commits, 'fast commit')} ({_count(self.fast_inodes, 'inode')}) of the journal "
-                    f"{'is' if self.fast_commits == 1 else 'are'} left out, so this is not yet what Linux would show: "
-                    f"it is the volume with the journal's whole transactions replayed in memory by cdexp, {said}")
-        else:
-            text = f"{self.as_linux('journal')}: {said}"
+            said = (f"{said}, then " if self.transactions else "") + \
+                f"{_count(self.fast_commits, 'fast commit')}, by which {_count(self.fast_blocks, 'block')} differ"
+        text = f"{self.as_linux('journal')}: {said}"
+        if self.fast_undated:
+            text += (f". Linux would set times of change of {self.fast_undated} of its files and folders to the time of its "
+                     f"mount: here they are as they were")
         if self.orphans:
             more = "at least " if self.orphans_more else ""
             text += (f". {more}{_count(len(self.orphans), 'file')} on the orphan list (open though deleted, or being cut "
@@ -196,8 +202,7 @@ class Replay:
     @property
     def short(self) -> str:
         """The same in a few words, for each thing read."""
-        left = f", without {_count(self.fast_commits, 'fast commit')}" if self.fast_commits else ""
-        return f"read with the journal{self.in_part} replayed in memory by cdexp{left}: not as the bytes lie on the disk"
+        return f"read with the journal{self.in_part} replayed in memory by cdexp: not as the bytes lie on the disk"
 
 
 def _fetch(volume, ranges: list) -> None:
@@ -421,8 +426,8 @@ def _scan(log: _Log) -> tuple[list, int]:
 
 
 def _ext(volume) -> tuple[Overlay, Replay]:
+    from . import extfast
     from .extdeleted import Layout
-    from .notreplayed import Pending, _fast_commits
 
     fs, fh = volume.fs, volume.fh
     sb = fs.sb
@@ -473,10 +478,9 @@ def _ext(volume) -> tuple[Overlay, Replay]:
                     raise NoReplay(f"transaction {sequence} names block {block}, which is the journal's own")
                 if not copies.put(block, blocks.place(position) | bool(flags & jbd2.FLAG_ESCAPE)):
                     raise NoReplay(f"the log holds more than {MAX_BLOCKS} blocks")
-    found = Pending("pending")
+    tags = []
     if log.incompat & jbd2.INCOMPAT_FAST_COMMIT:
-        _fast_commits(fs, log, following, found)
-    replay.fast_commits, replay.fast_inodes = found.fast_commits, found.fast_inodes
+        tags, replay.fast_commits = extfast.scan(log, following, fs.sb.s_inode_size or 128)
 
     order = sorted(copies)
     _fetch(volume, [(block * fs.block_size, fs.block_size) for block in order])
@@ -489,13 +493,28 @@ def _ext(volume) -> tuple[Overlay, Replay]:
         replay.differs += fh.read(fs.block_size) != copy
     if not transactions and not replay.fast_commits:
         raise NoReplay("the log holds no whole transaction: nothing is to be replayed", nothing=True)
-    if not replay.differs:
-        raise NoReplay("all that Linux would replay is in place already" if not replay.fast_commits else
-                       f"what is not in place is in {_count(replay.fast_commits, 'fast commit')} only, which cdexp does "
-                       f"not replay yet", nothing=not replay.fast_commits)
+    if tags:
+        whole = _again(volume, overlay)
+        fast = extfast.Fast(whole, overlay, tags)
+        edited = fast.run()
+        replay.fast_blocks = sum(bytes(raw) != overlay.block(block) for block, (raw, _) in edited.held.items())
+        replay.fast_undated, overlay = len(fast.undated), edited
+    if not replay.differs and not replay.fast_blocks:
+        raise NoReplay("all that Linux would replay is in place already", nothing=True)
     if by_copy:
         raise NoReplay("the volume's superblock is lost, and a view is made only from the volume's own")
     return overlay, replay
+
+
+def _again(volume, fh):
+    """The file system of `volume` opened over `fh`, the same with changes laid over it."""
+    from .disk import Volume, detect_into
+
+    view = Volume(volume.label, None, volume.size, "", fh)
+    detect_into(view)
+    if view.fs_type != volume.fs_type:
+        raise NoReplay(f"the volume does not read as {volume.fs_type} once its journal is replayed")
+    return view.fs
 
 
 def _ext_orphans(fs, replay: Replay) -> None:

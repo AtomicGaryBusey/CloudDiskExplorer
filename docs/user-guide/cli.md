@@ -1875,8 +1875,8 @@ both: each can list files that the other does not.
 [`xfs-log`](#xfs-log) and [`ext-journal`](#ext-journal) list what the journal holds. Files listed here that Linux would
 no longer show after its replay are evidence and stay listed.
 
-Limits: ext4's fast commits are counted, not compared. On XFS, quota changes and operations left half done (such as
-freeing a deleted file's blocks) are not counted. Whether a journal on another device holds changes is said to be not
+Limits: ext4's fast commits are counted here, not compared (the replayed view has them). On XFS, quota changes and
+operations left half done (such as freeing a deleted file's blocks) are not counted. Whether a journal on another device holds changes is said to be not
 known. For these figures ext's journal checksums are not checked, except those of fast commits (the replayed view
 checks them all). A damaged log is said to be damaged, and
 the figures can then be too low.
@@ -1909,8 +1909,11 @@ What is read from the view is not what lies at those places on the disk, so each
 row of an export's manifest in `notes`, with the places of the journal's blocks that a file's inode and contents were
 read from. The view has its own index.
 
-- **Fast commits** (an ext4 option, off by default) are not replayed. When the journal has some, the view's note begins with
-  how many were left out: it is then not yet what Linux would show. When only fast commits are pending, there is no view.
+- **Fast commits** (an ext4 option, off by default) say what was done since the last whole transaction, and hold no copies of
+  blocks. cdexp does the same things again in memory: inodes, names, and the blocks of files. Where Linux would give a file or folder
+  the time of its mount, the view keeps the time that it had, and the note counts them. There is no view where a fast commit changes
+  a folder whose names are in its inode (option `inline_data`), or gives blocks to a file or folder that has
+  no extents. Of 278 logs with fast commits that were damaged on purpose, there was no view of each one that Linux 6.8 refused to mount, and the same names and contents of the others.
 - **The orphan list** (XFS: unlinked inodes). After its replay Linux also frees files that were open though deleted, and
   finishes files being cut to size. The view does not. Its note counts them.
 - **XFS: what the log had begun and not finished.** Linux finishes it after the replay, and the view does not. Extents to

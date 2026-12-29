@@ -771,11 +771,26 @@ def compare_replayed(session, report, result, image) -> None:
         report.live["replayed views with something left out"] += 1
         return
     other, _ = open_session(image, "0@replayed")
-    found = Report()
+    found, dated = Report(), {}
+    if session.volume.fs_type == "ext" and "cut" in result:     # the replay of a fast commit gives the time of the mount
+        whole = session.volume.fs.sb.s_inode_size == 128        # such an inode has whole seconds
+        cut = result["cut"] // SECOND * SECOND if whole else result["cut"]
+        for entry in result["replayed"]:
+            for name in ("mtime", "ctime"):
+                if (entry.get(name) or 0) >= cut:
+                    dated[printable_path(entry["path"])] = entry["ino"]
+                    entry[name] = None
+        fewest = view.replay.fast_undated               # a file on the orphan list that Linux cuts gets that time too
+        if not whole and not fewest <= len(set(dated.values())) <= fewest + len(view.replay.orphans):
+            report.add("SILENT replayed: how many files have the time of the mount", "/",
+                       f"{view.replay.fast_undated}, in Linux {len(set(dated.values()))}: {sorted(dated)}")
     compare_live(other, found, result["replayed"], strict=False)
     other.close()
     report.live["replayed views compared"] += 1
+    report.live["replayed views with fast commits"] += bool(getattr(view.replay, "fast_commits", 0))
     for what, path, detail in found.differences:
+        if path in dated and what in ("NOTE mtime only in cdexp", "NOTE ctime only in cdexp"):
+            continue
         report.add(what.replace(" ", " replayed: ", 1), path, detail)
 
 

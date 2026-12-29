@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **New:** `LABEL@replayed` has ext4's fast commits (an option of ext4, off by default) too. Until now the view was without them, and said so,
+  or there was no view when nothing else was pending.
 - **New:** `LABEL@replayed` is made of XFS version 4 volumes too, as RHEL 7 and older made them by default: the volume as Linux would show
   it after it replayed the log, computed in memory. Until now only version 5 had one.
 - **Fixed:** on XFS, a view was made where the log's copy of an inode has a kind, size, flags and extents that do not go together. Linux

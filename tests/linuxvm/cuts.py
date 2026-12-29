@@ -1,7 +1,7 @@
-"""Random Btrfs or XFS volumes that lost their power: each image as it lay, and what Linux lists before and after its replay. As root,
+"""Random Btrfs, XFS or ext4 (with fast commits) volumes that lost their power: each image as it lay, and what Linux lists before and after its replay. As root,
 in a throwaway VM with btrfs-progs and xfsprogs; no KVM is needed. The volumes tests/fixtures/btrfs-cut-N are its seeds N of btrfs,
-xfs4-cut-N those of xfs4 (Linux 6.8). What Linux lists of XFS is in guest.py's form, which compare.py reads.
-usage: cuts.py OUTDIR btrfs|xfs4|xfs5 FIRST LAST"""
+xfs4-cut-N those of xfs4 (Linux 6.8). What Linux lists of XFS and ext4 is in guest.py's form, which compare.py reads.
+usage: cuts.py OUTDIR btrfs|xfs4|xfs5|ext4 FIRST LAST"""
 import hashlib
 import json
 import os
@@ -46,7 +46,7 @@ def work(top, rng, steps, sync):
             try: (os.fdatasync if rng.random() < .2 else os.fsync)(fd)
             finally: os.close(fd)
     for n in range(steps):
-        if FS != "btrfs" and rng.random() < .04:        # all that is only in the log is written in place
+        if FS.startswith("xfs") and rng.random() < .04:        # all that is only in the log is written in place
             run("fsfreeze", "-f", top)
             run("fsfreeze", "-u", top)
         op = rng.choice("create create create append over trunc punch falloc unlink rename rename link symlink mkdir rmdir xattr rmxattr chmod replace reflink fsync fsync fsyncdir tmp exchange".split())
@@ -126,6 +126,22 @@ def xfs(rng, img, mnt, result):
             time.sleep(rng.random() * 1.5)
             work(mnt, rng, rng.choice([0, 1, 4]), True)
 
+def ext4(rng, img, mnt, result):
+    block = rng.choice([1024, 2048, 4096, 4096])
+    args = ["-q", "-F", "-b", str(block), "-I", rng.choice(["128", "256", "256", "512"]), "-O", ",".join(["fast_commit"] + rng.sample(
+        ["^metadata_csum", "inline_data", "^dir_index", "^64bit", "^huge_file", "^flex_bg", "orphan_file"], rng.choice([0, 0, 1, 2])))]
+    if "inline_data" in args[-1] and args[5] == "128": args[5] = "256"
+    args += ["-J", f"size={rng.choice([4, 8])}", "-N", str(rng.choice([400, 2000, 20000]))]
+    run("mkfs.ext4", *args, str(img))
+    result.update(mkfs=args, mount="loop,commit=300")
+    run("mount", "-o", "loop,commit=300", str(img), mnt)
+    os.mkdir(f"{mnt}/sub")
+    work(mnt, rng, rng.randrange(5, 120), False)
+    os.sync()                                           # a whole commit: what follows can be fast ones
+    work(mnt, rng, rng.choice([2, 5, 15, 40, 120]), True)
+    device = os.path.basename(run("findmnt", "-no", "SOURCE", mnt).stdout.strip())
+    result["fast"] = Path(f"/proc/fs/ext4/{device}/fc_info").read_text().split("Ineligible reasons")[0].split("\n")[1:3]
+
 ANY_SIZE = {**os.environ, "TEST_DIR": "/tmp", "TEST_DEV": "/dev/null", "QA_CHECK_FS": "1"}
 if FS == "btrfs":
     make, HOW = btrfs, (("before", "loop,ro,rescue=nologreplay"), ("after", "loop,noatime"))
@@ -133,6 +149,7 @@ else:
     import guest
 
     make, HOW = xfs, (("before", "loop,ro,norecovery,nouuid"), ("after", "loop,noatime,nouuid"))
+    if FS == "ext4": make, HOW = ext4, (("before", "loop,ro,noload"), ("after", "loop,noatime"))
     def listing(top): return guest.view(os.fsencode(top))
 
 for seed in range(first, last + 1):
@@ -140,11 +157,11 @@ for seed in range(first, last + 1):
     TMP = seed % 10 == 9
     img, mnt = Path(f"/var/tmp/{FS}-{seed}.img"), f"/mnt/{FS}-{seed}"
     os.makedirs(mnt, exist_ok=True)
-    with open(img, "wb") as h: h.truncate(rng.choice([120, 160, 300]) << 20)
+    with open(img, "wb") as h: h.truncate(rng.choice([24, 48, 100] if FS == "ext4" else [120, 160, 300]) << 20)
     result = {"seed": seed}
     try:
         make(rng, img, mnt, result)
-        live = out / f"{seed}.img"
+        live, result["cut"] = out / f"{seed}.img", time.time_ns()
         run("cp", "--sparse=always", str(img), str(live))
     except Exception as exc:
         print(seed, "NOT MADE", exc, getattr(exc, "stderr", ""), flush=True)

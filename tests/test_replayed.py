@@ -40,6 +40,7 @@ def tools(monkeypatch):
     import compare
     import given
 
+    monkeypatch.setattr(cli, "log", cli.log)            # compare.open_session puts its own there: undone with this
     yield collections.namedtuple("Tools", "compare given")(compare, given)
     for module in ("compare", "given", "filesystems"):
         sys.modules.pop(module, None)
@@ -458,7 +459,7 @@ def test_two_files_of_one_tick_that_went_are_not_one_that_came(cut, capsys, tmp_
 
 # -- the note ----------------------------------------------------------------------------------------------------------
 
-def test_fast_commits_left_out_are_said_first(tools, env, tmp_path, capsys):
+def test_the_fast_commits_of_a_volume_that_was_cut_off(tools, env, tmp_path, capsys):
     data = _raw("ext4-cut-fast")
     (blocks, _), = [t for t in tools.given.logged(data)[0] if t[0]][-1:]
     at = next(b for b, copy in sorted(blocks.items()) if b"kept.txt" in copy) * 1024
@@ -467,12 +468,15 @@ def test_fast_commits_left_out_are_said_first(tools, env, tmp_path, capsys):
     path.write_bytes(bytes(data))
     line, = [x for x in _run(capsys, "info", path).out.splitlines() if "[0@replayed]" in x]
     said = line.split("volume 0, ")[1]
-    assert said.startswith("3 fast commits (") and "are left out, so this is not yet what Linux would show" in said
-    assert "as Linux would show it" not in said
-    assert "without 3 fast commits" in _run(capsys, "ls", path, "-v", "0@replayed").err
-    assert notreplayed.for_index(_view(data)) == (_view(data).replay.note, True)       # for a program too
+    assert said.startswith("the volume as Linux would show it") and "then 3 fast commits, by which 2 blocks differ" in said
+    assert "without" not in _run(capsys, "ls", path, "-v", "0@replayed").err
+    assert notreplayed.for_index(_view(data)) == (_view(data).replay.note, False)
     path.write_bytes(bytes(_raw("ext4-cut-fast")))
-    assert "no 0@replayed view: what is not in place is in 3 fast commits only" in _run(capsys, "info", path).out
+    session, _ = tools.compare.open_session(path)
+    seen, report = _seen("ext4-cut-fast"), tools.compare.Report()
+    tools.compare.compare_replayed(session, report, {**seen, "cut": 1790000000100000000}, path)
+    session.close()
+    assert report.differences == [] and report.live["replayed views with fast commits"] == 1
 
 
 def test_the_orphan_list_is_counted_as_the_replay_leaves_it(tools):
