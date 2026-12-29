@@ -16,7 +16,7 @@
 - **Fixed, can affect results:** an ext3, ext4 or XFS journal that lies partly on sectors the image's acquisition could not read was taken to end
   there. cdexp could then say that all of it is in place and the files read as Linux would show them, or make a `LABEL@replayed` view without the
   transactions after that place. It says now that this is not known, and which disk bytes were lost. Index such an image again.
-  `journal`, `logfile`, `ext-journal`, `ext-deleted`, `xfs-log`, `check-times` and `recycle-bin` say it of the journal they read.
+  `journal`, `logfile`, `ext-journal`, `ext-deleted`, `xfs-log`, `check-times`, `recycle-bin` and `burns` say it of the journal they read.
   `recycle-bin` no longer answers yes or no in `folder_was_empty` from a change journal or $LogFile that nobody read whole.
 - **Added:** an index says when folders, inodes, maps or the MFT, from which the list of files is made, lie on sectors that the image's acquisition
   could not read (`problems`, `never_read_bytes`). Such a folder reads as zeros and could look like an empty one. `info`

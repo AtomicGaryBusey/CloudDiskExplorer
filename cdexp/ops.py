@@ -1095,9 +1095,10 @@ def change_journal_lost(session) -> list[str]:
     from . import journal
     from .unread import unanswered
 
-    what, disk, volume = "the change journal", getattr(session, "disk", None), session.volume
+    what, disk = "the change journal", getattr(session, "disk", None)
     if not neverread.keeps(disk):
         return []
+    volume = session.volume
     if volume.fs_type != "refs":
         try:
             segment = journal.record(volume.fs).segment

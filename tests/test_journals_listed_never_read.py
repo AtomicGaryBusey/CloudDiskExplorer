@@ -203,3 +203,29 @@ def test_the_journals_of_the_other_copies_are_named(env, recorded, capsys):  # n
         assert f"the change journal of {copy} {SAID}" in err and f"the $LogFile of {copy} {SAID}" in err
     assert err.count("the change journal " + SAID) == err.count("$LogFile " + SAID) == 1       # the volume's own, once
     assert " of 0 " + SAID not in err
+
+
+def test_burns_does_not_say_there_was_none_over_a_journal_nobody_read_whole(env, recorded):  # noqa: F811
+    """No staging file in the change journal was "not found", though a burn's records could be in the lost part."""
+    import types
+
+    from cdexp import ops
+    from cdexp.gui.analysis import KINDS
+
+    path = _image(env, "history")
+    at, length = _places(path, "history-usn")[-1]
+
+    def run(sector):
+        recorded.lost[path.name] = [sector]
+        session = _session(path)
+        try:
+            result = ops.run_burns(session, types.SimpleNamespace(**KINDS["burns"][1]), lambda m: None)
+            assert list(result.rows) == []
+            return result.summary["no_rows"], result.notes
+        finally:
+            session.close()
+    what, notes = run((at + length + 511) // 512)           # beside the journal
+    assert "in the time it still covers" in notes[0] and not any(SAID in n for n in notes)
+    what, notes = run(at // 512 + 3)
+    assert what == "not read" and f"the change journal {SAID}" in notes[0] and "in the time it still covers" not in notes[0]
+    assert sum(SAID in n and n.endswith("a burn's files can be among what was not read") for n in notes[1:]) == 1

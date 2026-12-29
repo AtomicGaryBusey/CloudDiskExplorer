@@ -1183,6 +1183,8 @@ def run_burns(session, opts, log) -> Result:
         journal_read = True
     except SystemExit as exc:
         notes.append(f"no change journal read ({exc}): staging files not looked for")
+    lost = _ops.change_journal_lost(session) if journal_read else []
+    notes += [f"{said}: a burn's files can be among what was not read" for said in lost]
     burns = []
     for item in sorted(staged.values(), key=lambda i: i["first"] or 0):
         if burns and item["first"] is not None and burns[-1]["ended"] is not None and \
@@ -1372,7 +1374,7 @@ def run_burns(session, opts, log) -> Result:
         [x[c] if x[c] is not None else "" for c in BURN_COLUMNS] for x in rows]), "json": _jsonl}
     # the journal holds the last weeks or months only: read whole, it can say nothing of a burn before them
     said = [("not found", "the change journal: no burn's staging file (DAT, FIL or POST and five digits, .tmp) in the "
-                          "time it still covers") if journal_read else ("not read", notes[0])]
+                          "time it still covers") if journal_read and not lost else ("not read", notes[0])]
     return norows.explained(session, result, list, said + evtx_said)
 
 
