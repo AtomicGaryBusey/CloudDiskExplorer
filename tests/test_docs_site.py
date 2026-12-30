@@ -240,7 +240,7 @@ def test_each_command_is_in_one_group_and_each_page_in_the_sidebar_once(staged):
 
     def pages(items):
         for item in items:
-            yield from [item] if isinstance(item, str) else pages(item["items"])
+            yield from [item] if isinstance(item, str) else [item["id"]] if item["type"] == "doc" else pages(item["items"])
     sidebar = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))["docs"]
     command_line = next(i for i in sidebar if isinstance(i, dict) and i["label"] == "Command line")
     commands = command_line["items"][-1]["items"]
@@ -265,3 +265,29 @@ def test_the_output_folder_is_the_named_one_and_no_other_folder_is_emptied(tmp_p
     with pytest.raises(SystemExit, match="did not write"):
         site.main(["--out", str(other)])
     assert (other / "keep.txt").read_text(encoding="utf-8") == "kept"
+
+
+def test_each_endpoint_has_a_page_with_its_methods_in_the_menu(staged):
+    """GET, POST and DELETE beside each endpoint in the menu (the owner's choice, 2026-12-30): from the headings."""
+    import json
+
+    site, docs = staged
+    shown = {}
+
+    def walk(items):
+        for item in items:
+            if isinstance(item, dict) and item["type"] == "doc":
+                shown[item["id"].removeprefix("reference/gui-api/")] = item["customProps"]["methods"]
+            elif isinstance(item, dict):
+                walk(item["items"])
+    walk(json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))["docs"])
+    assert shown["disks/list-disks"] == ["GET"] and shown["disks/save-a-disk"] == ["POST"]
+    assert shown["disks/remove-a-disk"] == ["DELETE"] and shown["system-information/zone-of-record"] == ["GET", "POST"]
+    text = (ROOT / site.API).read_text(encoding="utf-8")
+    endpoints = [t for _, level, t in site.headings(text.splitlines()) if level == 3 and site.METHOD.match(t)]
+    assert len(endpoints) > 40
+    for heading in endpoints:                            # each under a title in words, with its own tags
+        [page] = [p for p in (docs / "reference" / "gui-api").rglob("*.md")
+                  if f"\n## {heading}\n" in p.read_text(encoding="utf-8")]
+        name = page.relative_to(docs / "reference" / "gui-api").with_suffix("").as_posix()
+        assert shown[name] == list(dict.fromkeys(site.METHOD.findall(heading))), name

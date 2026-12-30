@@ -42,7 +42,7 @@ PAGES = [
 GENERATED_PAGES = {"cli/syntax", "reference/optional-readers"}     # made from cdexp's own code, not a page
 CLI = "docs/user-guide/cli.md"          # cut into cli/<section> and cli/commands/<command>
 GUI = "docs/user-guide/gui.md"          # cut into gui/<section>
-API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> and /<subject>
+API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> and /<subject>/<endpoint>
 CHANGES = "CHANGELOG.md"                # cut into release-notes/<version> and /<version>/<day>
 # the sidebar's groups at the top; "A > B" is a group in a group, and comes after the pages of A
 ORDER = ["Using it", "Graphical interface", "Command line", "Cloud sources", "Examining evidence", "For defenders",
@@ -74,35 +74,46 @@ COMMAND_GROUPS = [
     ("Cloud Disk Explorer itself", ["gui", "doctor", "about", "limits", "validation", "reproduce"]),
 ]
 
-# The API reference's endpoints by subject: (page, title, the "###" headings on it). A heading that ends in * is the
-# start of one. Each heading is on exactly one page, and staging stops at one that is on none.
+# The API reference's endpoints by subject: (folder, title, [(the "###" heading of the source, the page's title)]).
+# A heading that ends in * is the start of one; a title of None is the heading itself. Each heading is a page of its
+# own, and staging stops at one that is not here. The menu shows the methods of the heading beside the title.
+VOLUME = "/api/disks/{disk}/volumes/{label}"
 API_GROUPS = [
-    ("server-and-cases", "Server, settings and cases", ["GET /api/info", "GET /api/limits", "GET /api/validation",
-                                                       "GET /api/settings", "POST /api/settings", "GET /api/case",
-                                                       "POST /api/case/*"]),
-    ("disks", "Disks", ["GET /api/disks", "POST /api/disks", "GET /api/disks/{disk}", "GET /api/disks/{disk}/source",
-                        "DELETE /api/disks/{disk}", "POST /api/disks/{disk}/unlock-image",
-                        "POST /api/disks/{disk}/volumes/{label}/unlock", "POST /api/disks/{disk}/volumes/{label}/open-inner"]),
-    ("volumes-and-entries", "Volumes, folders and entries", [
-        "POST /api/disks/{disk}/volumes/{label}/index", "GET /api/disks/{disk}/volumes/{label}/ls",
-        "GET /api/disks/{disk}/volumes/{label}/entry", "GET /api/disks/{disk}/volumes/{label}/find",
-        "GET /api/disks/{disk}/volumes/{label}/metadata", "GET /api/disks/{disk}/volumes/{label}/diff-root"]),
+    ("server-and-cases", "Server, settings and cases", [
+        ("GET /api/info", "Server information"), ("GET /api/limits", "List the known limits"),
+        ("GET /api/validation", "List the validation tests"), ("GET /api/settings", "Read the settings"),
+        ("POST /api/settings", "Change the settings"), ("GET /api/case", "Show the open case"),
+        ("POST /api/case/open*", "Open, close and check a case"), ("POST /api/case/note*", "Case notes and bookmarks")]),
+    ("disks", "Disks", [
+        ("GET /api/disks", "List disks"), ("POST /api/disks", "Save a disk"), ("GET /api/disks/{disk}", "Open a disk"),
+        ("GET /api/disks/{disk}/source", "Check the source of a disk"), ("DELETE /api/disks/{disk}", "Remove a disk"),
+        ("POST /api/disks/{disk}/unlock-image", "Unlock an image"), (f"POST {VOLUME}/unlock", "Unlock a volume"),
+        (f"POST {VOLUME}/open-inner", "Open an image on a volume")]),
+    ("volumes-and-entries", "Volumes and entries", [
+        (f"POST {VOLUME}/index", "Index a volume"), (f"GET {VOLUME}/ls", "List a folder"),
+        (f"GET {VOLUME}/entry", "Read one entry"), (f"GET {VOLUME}/find", "Find by name"),
+        (f"GET {VOLUME}/metadata", "Volume properties"), (f"GET {VOLUME}/diff-root", "Find where to compare")]),
     ("system-information", "The system on a volume", [
-        "GET /api/disks/{disk}/volumes/{label}/zone and *", "GET /api/disks/{disk}/volumes/{label}/timezone",
-        "GET /api/disks/{disk}/volumes/{label}/accounts", "GET /api/disks/{disk}/volumes/{label}/network",
-        "GET /api/disks/{disk}/volumes/{label}/system", "GET /api/disks/{disk}/volumes/{label}/usb",
-        "GET /api/disks/{disk}/volumes/{label}/registry"]),
-    ("contents-and-export", "File contents, raw bytes and export", [
-        "POST /api/disks/{disk}/volumes/{label}/download-ticket", "GET /api/disks/{disk}/volumes/{label}/view",
-        "GET /api/disks/{disk}/volumes/{label}/download", "GET /api/disks/{disk}/unread", "GET /api/disks/{disk}/bytes",
-        "POST /api/disks/{disk}/raw-ticket", "GET /api/disks/{disk}/raw", "POST /api/disks/{disk}/volumes/{label}/export"]),
-    ("analyses", "Analyses", ["Analyses", "GET /api/collect-targets"]),
-    ("jobs", "Jobs and their results", ["GET /api/jobs", "DELETE /api/jobs", "POST /api/jobs/{id}/cancel",
-                                       "GET /api/jobs/{id}/result", "POST /api/jobs/{id}/result-ticket",
-                                       "GET /api/jobs/{id}/result/provenance"]),
-    ("cloud", "Cloud accounts", ["Azure", "AWS", "Google Cloud", "The Explorer tree: where each disk lives"]),
-    ("other-additions", "Other additions", ["Other additions"]),
+        (f"GET {VOLUME}/zone and *", "Zone of record"), (f"GET {VOLUME}/timezone", "Time zone of the system"),
+        (f"GET {VOLUME}/accounts", "Accounts and groups"), (f"GET {VOLUME}/network", "Network"),
+        (f"GET {VOLUME}/system", "System"), (f"GET {VOLUME}/usb", "USB devices"),
+        (f"GET {VOLUME}/registry", "Read a registry key")]),
+    ("contents-and-export", "File contents and export", [
+        (f"POST {VOLUME}/download-ticket", "Get a download ticket"), (f"GET {VOLUME}/view", "View a file"),
+        (f"GET {VOLUME}/download", "Download a file"), ("GET /api/disks/{disk}/unread", "List the parts not read"),
+        ("GET /api/disks/{disk}/bytes", "Read raw bytes"), ("POST /api/disks/{disk}/raw-ticket", "Get a raw bytes ticket"),
+        ("GET /api/disks/{disk}/raw", "Download raw bytes"), (f"POST {VOLUME}/export", "Export files")]),
+    ("analyses", "Analyses", [("Analyses", "Start an analysis"), ("GET /api/collect-targets", "List the collect targets")]),
+    ("jobs", "Jobs and their results", [
+        ("GET /api/jobs", "List jobs"), ("DELETE /api/jobs", "Clear finished jobs"),
+        ("POST /api/jobs/{id}/cancel", "Cancel a job"), ("GET /api/jobs/{id}/result", "Read the results"),
+        ("POST /api/jobs/{id}/result-ticket", "Save the results"),
+        ("GET /api/jobs/{id}/result/provenance", "Provenance of the results")]),
+    ("cloud", "Cloud accounts", [("Azure", None), ("AWS", None), ("Google Cloud", None),
+                                 ("The Explorer tree: where each disk lives", "Where each disk lives"),
+                                 ("Other additions", None)]),
 ]
+METHOD = re.compile(r"\b(GET|POST|PUT|DELETE)(?= /)")
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 LINK = re.compile(r"(?<!!)\[([^\]]*)\]\(([^)\s]+)\)")
@@ -202,7 +213,7 @@ def cut_gui(text: str) -> list[tuple[str, str, str, str]]:
 
 def cut_api(text: str) -> list[tuple[str, str, str, str]]:
     """The API reference: a page per "##" section, and the "###" sections of "Endpoints" and of "Parity with the
-    command line" on the page of their subject (API_GROUPS), in that table's order."""
+    command line" each on a page of their own, by subject (API_GROUPS), in that table's order."""
     lines, base, group = text.splitlines(), "reference/gui-api", "Reference > The GUI's API"
     first, parts = sections(lines, 2)
     pages, subjects = [(f"{base}/index", group, "Overview", "\n".join(lines[:first]))], {}
@@ -216,16 +227,14 @@ def cut_api(text: str) -> list[tuple[str, str, str, str]]:
             place = len(pages)
     grouped = []
     for name, title, wanted in API_GROUPS:
-        body: list[str] = []
-        for want in wanted:
+        for want, label in wanted:
             found = [t for t in subjects if t == want or (want.endswith("*") and t.startswith(want[:-1]))]
-            if not found:
-                raise SystemExit(f"docs_site.py: API_GROUPS names {want!r}, which is no heading of {API}")
-            for t in found:
-                body += _promote(subjects.pop(t), by=2 if t == title else 1, top=t == title)
-        if not body[0].startswith("# "):                  # no section of the page has the page's own title
-            body = [f"# {title}", "", *body]
-        grouped.append((f"{base}/{name}", group, title, "\n".join(body)))
+            if len(found) != 1:
+                raise SystemExit(f"docs_site.py: API_GROUPS names {want!r}, which is {len(found)} headings of {API}, not one")
+            body = subjects.pop(found[0])
+            body = [f"# {label}", "", *_promote(body, by=1, top=False)] if label else _promote(body, by=2)
+            grouped.append((f"{base}/{name}/{slug(label or found[0])}", f"{group} > {title}", label or found[0],
+                            "\n".join(body)))
     if subjects:
         raise SystemExit(f"docs_site.py: no page of API_GROUPS has these headings of {API}: {sorted(subjects)}")
     return pages[:place] + grouped + pages[place:]
@@ -517,6 +526,13 @@ def llms(staged) -> tuple[str, str]:
     return "\n".join(index), "\n".join(full)
 
 
+def page_methods(page: str, text: str) -> list[str]:
+    """The HTTP methods in the headings of an endpoint's page, each once, for its tags in the menu."""
+    if not any(page.startswith(f"reference/gui-api/{name}/") for name, *_ in API_GROUPS):
+        return []
+    return list(dict.fromkeys(m for _, _, title in headings(text.splitlines()) for m in METHOD.findall(title)))
+
+
 def sidebar_of(staged) -> list:
     """The sidebar: a category per group, in ORDER, and "A > B" is the category B at the end of A."""
     top: list = ["index"]
@@ -534,9 +550,11 @@ def sidebar_of(staged) -> list:
     for depth in range(3):                                # a category's own pages come before the categories in it
         for name, _ in COMMAND_GROUPS if depth == 2 else []:
             category(f"Command line > Commands > {name}")             # in that table's order
-        for page, group, *_ in staged:
+        for page, group, _, text, _ in staged:
             if group and group.count(" > ") == depth:
-                category(group)["items"].append(page)
+                methods = page_methods(page, text)
+                category(group)["items"].append(
+                    {"type": "doc", "id": page, "customProps": {"methods": methods}} if methods else page)
     return top
 
 
