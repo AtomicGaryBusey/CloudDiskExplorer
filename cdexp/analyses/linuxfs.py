@@ -1827,6 +1827,7 @@ def run_ext_deleted(session, opts, log) -> Result:
     nodes: dict = collections.defaultdict(list)     # a block outside the fixed structures: (order, its tag)
     logged_last: dict = {}          # a block outside the fixed structures: the last transaction that logged it
     bitmaps: dict = collections.defaultdict(list)       # a group: (order, the tag of its block bitmap's copy)
+    metadata: dict = collections.defaultdict(list)      # and (order, the bit) of its blocks that are metadata in the journal
     room = {"left": _ops.MAX_PARENT_RANGES, "blocks": 1 << 24}
 
     def remember(history, order, *what):
@@ -1862,6 +1863,9 @@ def run_ext_deleted(session, opts, log) -> Result:
                 if tx.intact and kind in jbd2.FILE_BLOCKS:
                     logged_last[tag.fs_block] = tx.order
                     nodes[tag.fs_block].append((tx.order, tag))
+                    if kind != jbd2.OTHER:
+                        where, bit = layout.place_in_bitmap(tag.fs_block)
+                        metadata[where].append((tx.order, bit))
                     if kind != "directory" and kind != "xattr block":
                         claim(extdeleted.listed_blocks(journal.logged(tag), layout), tx.order, None, tag.fs_block,
                               tx.order)
@@ -2064,15 +2068,27 @@ def run_ext_deleted(session, opts, log) -> Result:
 
     given: dict = {}                    # a group: extdeleted.used_again of its bitmaps in the journal
 
+    def bitmaps_of(group):
+        """What extdeleted.used_again takes."""
+        seen, rest = metadata.get(group, ()), len(metadata.get(group, ()))
+        for order, tag in reversed(bitmaps[group]):
+            named = bytearray(layout.block_size)
+            while rest and seen[rest - 1][0] >= order:
+                rest -= 1
+                bit = seen[rest][1]
+                if bit // 8 < len(named):       # a damaged superblock can give a group more blocks than its bitmap has
+                    named[bit // 8] |= 1 << bit % 8
+            yield order, journal.logged(tag), int.from_bytes(named, "little")
+
     def given_again(block, order, purse="checks"):
         """The transaction by which a block was in use again, as the journal's block bitmaps show, after it was free since
-        transaction `order`; None where they show no such thing. The caller sees that `budget` has room."""
+        transaction `order`, and not as metadata that the journal has; None where they show no such thing. The caller sees that `budget` has room."""
         group, bit = layout.place_in_bitmap(block)
         if not bitmaps.get(group):
             return None
         if group not in given:
             budget[purse] -= len(bitmaps[group]) * (1 + layout.block_size // 256)      # a crafted journal can have it made often
-            again = extdeleted.used_again((then, journal.logged(tag)) for then, tag in reversed(bitmaps[group]))
+            again = extdeleted.used_again(bitmaps_of(group))
             budget[purse] -= len(again) // 16
             while given and sum(map(len, given.values())) + len(again) > _ops.MAX_BLOCKS_GIVEN_AGAIN:
                 del given[next(iter(given))]
@@ -2448,7 +2464,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                     later += b not in places
                     whose = whose or (f"inode {rival}'s", f"which was deleted later, {_ext_dtime(gone)}, and still names "
                                                           "them" + (" through a list of blocks" if by_list else ""))
-                elif order is not None and (then := given_again(b, order)) and logged_last.get(b, order) < then.order:
+                elif order is not None and (then := given_again(b, order)):
                     again += 1
                     as_metadata = False
                     taken += b not in places

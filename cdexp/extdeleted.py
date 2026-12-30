@@ -606,18 +606,21 @@ NOT_ZERO = re.compile(rb"[^\0]", re.S)
 
 
 def used_again(copies) -> dict[int, tuple[int, int]]:
-    """From a group's block bitmaps as the journal logged them, (transaction order, the bitmap), newest first: for each bit
-    that was free in one and set in a later one, (the last such one where it was free, the next one, where it is set).
+    """From a group's block bitmaps as the journal logged them, (transaction order, the bitmap, the bits of the blocks that the
+    journal has as metadata from this copy until the next one), newest first: for each bit that was free in one and set in the
+    next one, (the order of the last such one where it was free, that of the next one). A time in use is left out where the
+    journal has the block as metadata in it: that says what it was used for.
 
     Linux gives a freed block to another file only after the transaction that freed it is on the disk, so a file's block that
     was free after the file had it, and in use after that, was given to another file. What was given and freed again within one
     transaction is in no copy."""
     out: dict[int, tuple[int, int]] = {}
     next_used = seen = 0            # bits set in the copy after this one; those that are in `out`
+    named = 0                       # bits set in the copy after this one, and metadata before they were free again
     after = None                    # the order of the copy after this one
-    for order, data in copies:
+    for order, data, metadata in copies:
         bits = int.from_bytes(data, "little")
-        new = next_used & ~bits & ~seen
+        new = next_used & ~bits & ~named & ~seen
         seen |= new
         if new:
             then = order, after     # one for all of them: there can be a bit for every block of a group
@@ -628,6 +631,7 @@ def used_again(copies) -> dict[int, tuple[int, int]]:
                     out[found.start() * 8 + low.bit_length() - 1] = then
                     byte ^= low
         next_used = bits
+        named = (named | metadata) & bits
         after = order
     return out
 

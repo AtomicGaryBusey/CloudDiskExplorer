@@ -43,13 +43,20 @@ def test_with_room_for_no_group(volume, monkeypatch):
 
 def test_used_again():
     def of(*copies):
-        return extdeleted.used_again((order, bytes([bits, 0])) for order, bits in reversed(copies))
+        return extdeleted.used_again((order, bytes([bits, 0]), named[0] if named else 0) for order, bits, *named in reversed(copies))
 
     assert of((1, 0b01), (2, 0b00), (5, 0b01), (6, 0b00)) == {0: (2, 5)}            # free by 2, used by 5
     assert of((1, 0b11), (2, 0b10)) == {}                                           # freed, and not used since
     assert of((1, 0), (2, 0b10), (3, 0), (4, 0b11), (5, 0b11)) == {0: (3, 4), 1: (3, 4)}     # the last time counts
     assert of() == of((1, 0)) == {}
-    assert extdeleted.used_again([(3, b"\0\x80"), (1, b"\0\0")]) == {15: (1, 3)}
+    assert extdeleted.used_again([(3, b"\0\x80", 0), (1, b"\0\0", 0)]) == {15: (1, 3)}
+    # the journal has the block as metadata: as it was given, or later in the same time in use
+    assert of((1, 0), (2, 1, 1), (3, 0)) == of((1, 0), (2, 1), (3, 1, 1), (4, 0)) == {}
+    # that says nothing of another time in use, before it or after it
+    assert of((1, 0), (2, 1), (3, 0), (4, 1, 1), (5, 0)) == {0: (1, 2)}
+    assert of((1, 0), (2, 1, 1), (3, 0), (4, 1), (5, 0)) == {0: (3, 4)}
+    assert of((1, 0, 1), (2, 1), (3, 0)) == {0: (1, 2)}                             # while the bitmap has it free
+    assert of((1, 0), (2, 0b11, 0b10), (3, 0)) == {0: (1, 2)}                       # another block
 
 
 def test_a_block_that_was_not_compared_is_never_called_the_files(volume, monkeypatch):
