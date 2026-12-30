@@ -2066,13 +2066,11 @@ def run_ext_deleted(session, opts, log) -> Result:
 
     def given_again(block, order, purse="checks"):
         """The transaction by which a block was in use again, as the journal's block bitmaps show, after it was free since
-        transaction `order`; None where they show no such thing, or where `budget` has no room left (the caller says so)."""
+        transaction `order`; None where they show no such thing. The caller sees that `budget` has room."""
         group, bit = layout.place_in_bitmap(block)
         if not bitmaps.get(group):
             return None
         if group not in given:
-            if budget[purse] < 0:       # at 0 it is made once more: the block that took the last check is compared whole
-                return None
             budget[purse] -= len(bitmaps[group]) * (1 + layout.block_size // 256)      # a crafted journal can have it made often
             again = extdeleted.used_again((then, journal.logged(tag)) for then, tag in reversed(bitmaps[group]))
             budget[purse] -= len(again) // 16
@@ -2089,6 +2087,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             return None
         if logged_last.get(block, order) > order:
             return f"block {block} of it was written again {_tx_text(by_order[logged_last[block]])}"
+        if budget[purse] <= 0:
+            return f"block {block} of it was not compared with the journal (too many)"
         if used_since(block, 1, order, number, generation, own - {block}, purse):
             return f"block {block} of it held another file's data since, as the journal shows"
         if given_again(block, order, purse):

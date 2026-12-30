@@ -61,16 +61,3 @@ def test_a_block_that_was_not_compared_is_never_called_the_files(volume, monkeyp
         assert not f60["sha256"] and re.search("held other data since|only the first [0-9]+ checked", f60["recovery"]), (room, f60)
         seen.add(f60["recovery"].split(":")[0])
     assert {"overwritten", "150 blocks"} <= seen
-
-
-def test_the_work_on_a_groups_bitmaps_is_counted(volume, monkeypatch):
-    """Without room left the bitmaps are not read again and again (a crafted journal can have more groups than are kept)."""
-    made = []
-    whole = extdeleted.used_again
-    monkeypatch.setattr(extdeleted, "used_again", lambda copies: made.append(1) or whole(copies))
-    _run(volume, "ext-deleted")
-    assert made
-    made.clear()
-    monkeypatch.setattr(ops, "MAX_TOTAL_BITMAP_CHECKS", 1)
-    _run(volume, "ext-deleted")
-    assert len(made) <= 1

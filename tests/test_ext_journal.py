@@ -702,6 +702,32 @@ def test_a_list_of_blocks_that_the_journal_shows_used_again(how):
     assert any("lists of blocks were not followed" in n for n in notes)
 
 
+@pytest.mark.parametrize("room", [None, 0])
+def test_a_list_of_blocks_that_the_journals_bitmaps_show_given_again(room, monkeypatch):
+    """Free in one copy of the block bitmap and in use in the next one. With no room for checks the bitmaps are not worked on (the
+    commit security review: a crafted journal could have that done many times), and the row says that this was not compared."""
+    def later(data, fs, second, where):
+        bs = fs.block_size
+        at = fs._read_group_desc(0).bg_block_bitmap_lo
+        bit = where - fs.sb.s_first_data_block
+        free = bytearray(data[at * bs:(at + 1) * bs])
+        free[bit // 8] &= ~(1 << bit % 8)
+        used = bytearray(free)
+        used[bit // 8] |= 1 << bit % 8
+        _put_journal(data, fs, {1: _descriptor(5, [at], bs), 2: bytes(free), 3: _commit(5, bs, DTIME + 3600),
+                                4: _descriptor(6, [at], bs), 5: bytes(used), 6: _commit(6, bs, DTIME + 3601)}, sequence=7)
+    made, whole = [], extdeleted.used_again
+    monkeypatch.setattr(extdeleted, "used_again", lambda copies: made.append(1) or whole(copies))
+    if room is not None:
+        monkeypatch.setattr(ops, "MAX_TOTAL_BITMAP_CHECKS", room)
+    _, two, _, (_, _, where) = _second_with_a_list(DTIME + 60, change=later)
+    assert two["sha256"] is None and two["recovery"].startswith("not known to be the file's blocks: ")
+    if room is None:
+        assert f"block {where} of it was given to another file since, as the journal's block bitmaps show" in two["recovery"]
+    else:
+        assert f"block {where} of it was not compared with the journal (too many)" in two["recovery"] and not made
+
+
 def test_a_block_that_was_another_deleted_files_list():
     one, two, *_ = _second_with_a_list(DTIME + 60, lambda _, free: free + 1)
     assert one["recovery"].startswith("overwritten: 1 of 3 blocks") and one["sha256"] is None
