@@ -6,15 +6,81 @@
 
 Each of these can give a result that is wrong or not complete, with no word of it:
 
-- **EROFS:** a file that overlayfs marks as metadata only (as in a composefs image that is read alone) is read, exported and hashed as zeros of its size. Linux gives the
-  same zeros where such an image is mounted alone. On ext, XFS, Btrfs and F2FS such a file is refused, and the reason is given.
-- A folder on APFS whose contents are only in iCloud is listed as empty, or with a part of its files.
 - What macOS keeps beside a file on FAT, exFAT and in archives (`._NAME`) is listed as files of its own, and is not read into the file's attributes.
 - The attributes of a FAT entry (hidden, system, read-only) are not shown.
+
+No folder or file that iCloud itself emptied has been examined: how cdexp tells them was tested with images that carry macOS's mark for it.
 
 docs/stable-builds.md lists what else is known of the build that this release was made from.
 
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### xattrs: an XFS attribute left half set is no fault to a search for others (2026-12-30, 788a5cf6)
+A system that stops while it sets an attribute can leave it marked as not whole, for
+good. Linux passes it by. A search for another attribute called the file's attributes
+not read whole, so a file that is one hole, which Linux reads, was refused as one that
+overlayfs may have marked. Where the half set one has that mark's name, it still is.
+
+Found and corrected by the session on Linux ARM64, before a build had the refusal.
+
+### changelog: git's list of conflicts in a merge's message is left out (2026-12-30, f9e96236)
+Three entries had it, and Markdown shows its first line as a title. Found by the
+session that keeps the documentation site.
+
+### evtx: the records of a log that was once cleared are not said to be lost (2026-12-30, d8639b4f)
+A chunk's header counts its records twice: by their places in the file and by their
+EventRecordIDs. The two differ in a log that was cleared, and in one of a Windows that
+was installed from a prepared image. A record's own header has its EventRecordID there,
+and cdexp looked for the places: it said of records that it had read and given that
+they were lost, in 45 chunks of one healthy System log. No row was wrong or missing.
+
+The pair is now taken that holds the records found. In a log exported by wevtutil that
+is the places, as before. A record that is truly gone is still said, by its own number.
+
+In builds from stable-20261223c to stable-20261230d; release 0.1.0 does not have it.
+Found by the Windows x64 session, which compared four logs of a Windows 11 with what
+Windows' own reader gives.
+
+The guide said that a cleared log starts again at 1. Windows 11 goes on counting.
+
+### Three kinds of contents that are not on the disk are no longer passed over without a word (2026-12-30, a6e7adb2)
+Each could give a result that is wrong or not complete, and nothing said so.
+
+EROFS: a file that overlayfs marks as metadata only, as nearly all files of a
+composefs image are, read as zeros of its size and was exported and hashed as that.
+It is refused, as on ext, XFS, Btrfs and F2FS.
+
+On all of these, a file with a size and no block whose attributes cannot all be read
+can have that mark among those that are lost. It read as zeros too, and only stat
+showed the damage. It is refused as well, where it is opened, so that no command, job
+or download gives zeros or a hash for it. Nothing is hidden: no byte is recorded.
+
+APFS: a folder that is only in iCloud is marked dataless and holds nothing on the
+disk, or a part. It was listed as empty. It is now one of the folders that the index
+says it has only in part, so ls, stat, tree, info, find, an export's manifest, an
+index job and the API say that its files are not all on this disk, and that indexing
+again does not bring them back. Tested with the mark set in an image that macOS made:
+no folder that iCloud itself emptied has been examined.
+
+In the view of a Mac as it boots, a folder of either volume that was read in part was
+counted as one that could not be read at all. It is counted right.
+
+The EROFS part, its images and the kernel comparison are the work of the Linux ARM64
+session; that a download still gave zeros was found by the MCP server's session.
+
+### docs: the run on Linux x86-64 is of the build that 0.1.1 is made from (2026-12-30, 260da592)
+
+### The documentation site: what an audit against WCAG 2.2 AA found is corrected (2026-12-30, e87a6393)
+- Contrast: code comments and values, links in code (dark theme), the search box and its keys.
+- One clear focus indicator; the bar at the top does not cover the focused item.
+- Links in text are underlined.
+- A wide table scrolls in its own box, which the keyboard reaches, and stays a table for screen readers.
+- Text at 200 % wraps in the bar and in the menu.
+- The search page has a main region, and the number of results is a status message.
+- The menu of a narrow window keeps the focus, and Escape closes it.
+- Each column of the generated tables has a title. A test holds it.
+
+prism-react-renderer, which Docusaurus already installs, is now a direct dependency at the same version.
+
 ### The comparison with macOS leaves out what macOS adds by itself, whenever it does (2026-12-30, a7c4acad)
 macOS writes .fseventsd to a volume when it likes. On a busy Mac it did so before the
 image was compared, its own listing left it out, and cdexp's had it: four tests failed
@@ -2555,8 +2621,6 @@ Both were called recoverable, with a hash each, though one file had the
 blocks after the other.
 
 ### Merge zgx/btrfs-copies: Btrfs tree blocks are checked, and read from their other copy where the first is damaged (2026-12-25, 87e2f46f)
-# Conflicts:
-#	CHANGELOG.md
 
 ### check-volume on XFS: every block named is charged to the bound, also again (2026-12-25, 74151126)
 The commit security review: a crafted volume's repeated blocks, group count
@@ -2574,8 +2638,6 @@ The bare words of a TypeError read like something said of the file.
 A guard keeps str(exc) out of "not read" notes.
 
 ### Merge zgx/ext2-names: a folder with two names, and a link whose target was never written, are said as what they are (2026-12-25, 8a7d4f50)
-# Conflicts:
-#	CHANGELOG.md
 
 ### grep, yara: an error nobody expected is not taken for an unreadable file (2026-12-25, bc5b1ed7)
 A fault of cdexp's own inside a read was noted in its bare words, as if
@@ -2587,9 +2649,6 @@ Only the disk's description counted them. The bytes may be right, so the
 file is still hashed, with the note beside the hash.
 
 ### Merge zgx/ext2-cut: deleted XFS files whose blocks say they are another's, and cut-off ext2 volumes compared (2026-12-25, de977f96)
-# Conflicts:
-#	CHANGELOG.md
-#	TODO.md
 
 ### GUI sweep: the check of a FAT volume's dialog looks at the dialog only (2026-12-25, fed4f67a)
 It found $MFTMirr in the results that the mft_search step leaves open
