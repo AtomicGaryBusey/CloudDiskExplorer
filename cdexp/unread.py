@@ -75,6 +75,9 @@ def unread_because(exc: BaseException, otherwise: str | None = None) -> str:
 
 
 IN_PART = "in part: "       # what the why of a folder that was read, but not whole or not surely right, starts with
+# the why of a folder that is whole on the disk, and whose files are not all there (apple.py): no damage, and nothing to try again
+NOT_HERE = ("macOS marks it dataless, as a folder of iCloud or another cloud service that it has not fetched, or not whole: what is "
+            "listed of it can be nothing, or a part")
 NO_DOT = 'it holds no "." entry of its own, which every folder has: names in it can be missing or wrong'
 EMPTY_INODE = "its inode holds nothing, as where it was overwritten: its size, times and contents are not known"
 NO_SHORT_ENTRY = "the 8.3 entry that should follow its long name holds nothing or is a deleted one: its size, times and contents are not known"

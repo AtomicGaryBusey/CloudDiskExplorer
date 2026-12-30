@@ -5,8 +5,11 @@ its full size and no block, and the attribute `overlay.metacopy` in the namespac
 `userxattr`). Its contents stay in a lower layer. Read as any file with a hole, it gave zeros up to its size, and
 those have a hash too, of contents that never were. So it is refused (files.open_entry).
 
+An image of composefs is an EROFS volume of such files alone: their contents are in a store of files named by their digests.
+
 The attribute alone refuses nothing: anyone who can write to the disk can set it, and it must hide no byte that is there. The file must have
-no block at all, by what its own inode says: none written, none only reserved, and no contents in the inode itself."""
+no block at all, by what its own inode says: none written, none only reserved, and no contents in the inode itself. Where the attributes of a file with no
+block cannot all be read, the mark can be among those: that is refused too, as not known. It hides nothing, as no byte is recorded."""
 
 from __future__ import annotations
 
@@ -16,6 +19,8 @@ from . import xattrs
 
 EXT4_EXTENTS, EXT4_INLINE_DATA = 0x80000, 0x10000000
 EXTENT_MAGIC = 0xF30A
+NOT_KNOWN = ("it has no block, and its attributes could not all be read: whether its contents are elsewhere (in a lower layer of an "
+             "overlay) is not known, so it is not read as the zeros of a hole")
 
 
 def _none_ext(node) -> bool:
@@ -41,8 +46,8 @@ def why_not_read(volume, entry, runs, node=None) -> str | None:
             volume.fs.no_block(entry["ref"]))
     if not none:
         return None
-    found, _ = xattrs.of_entry(volume, entry["ref"], xattrs.Pass(volume, xattrs.is_metacopy, values=False))
+    found, problems = xattrs.of_entry(volume, entry["ref"], xattrs.Pass(volume, xattrs.is_metacopy, values=False))
     if not found:
-        return None
+        return NOT_KNOWN if problems else None
     return (f"its contents are not in it: overlayfs marks it as metadata only ({found[0]['name']}), and no block of the disk is "
             "recorded for it. They are in a lower layer of the overlay, if they are anywhere")

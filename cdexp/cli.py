@@ -29,7 +29,7 @@ from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_en
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import IN_PART, build_index, gaps_said, meta_gaps, meta_try_again, open_index, other_kind, other_source, recorded_problems
-from .unread import answered, unanswered
+from .unread import NOT_HERE, answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
 LEGACY_DIR = "azvhd"  # the folder name before the rename to Cloud Disk Explorer (2026-10-12)
@@ -3071,12 +3071,17 @@ def cmd_tree(args):
     session = Session(args)
     root = session.entry(args.path)["path"]
     _short_index(session, root)
+    _say_problems(session)
+    gaps = session.index.unreadable()
 
     def show(path, prefix, depth):
         children = session.index.children(path, include_deleted=not args.no_deleted)
         for i, row in enumerate(children):
             last = i == len(children) - 1
             mark = (" (deleted)" if row["deleted"] else "") + (" (cut short)" if _ntfs_extra(row).get("cut_short") else "")
+            if row["kind"] == "dir" and (why := gaps.get(row["path"])):
+                mark += (" (not all on this disk)" if why.endswith(NOT_HERE) else " (read in part)" if why.startswith(IN_PART)
+                         else " (could not be read)")
             streams = json.loads(row["streams"] or "{}")
             extra = f"  [+{len(streams)} stream{'s' if len(streams) > 1 else ''}]" if streams else ""
             print(f"{prefix}{'└── ' if last else '├── '}{_shown(row['name'])}{'/' if row['kind'] == 'dir' else ''}{mark}{extra}")
@@ -3108,11 +3113,20 @@ def unread_note(index, path: str, unnamed: bool = True) -> str | None:
     here = "/" + path.strip("/") if path.strip("/") else "/"
     return (f"{'this directory' if directory.casefold() == here.casefold() else directory[:300]} "
             + (f"was read in part when the index was built ({why[len(IN_PART):]}): some of its entries can be missing from "
-               f"the index, or wrong; " if why.startswith(IN_PART) else
+               f"the index{'' if why.endswith(NOT_HERE) else ', or wrong'}; " if why.startswith(IN_PART) else
                f"could not be read when the index was built ({why}): what it holds is missing from the index, not "
                f"absent from the volume; ") + ("index the volume again to try it again"
                                            if index.meta().get("unanswered_dirs") is None or index.unanswered(directory, below=False)
+                                           else "indexing again would not bring them back: they are not on this disk" if why.endswith(NOT_HERE)
                                            else "indexing again would not bring it back: it is damaged or overwritten on the disk"))
+
+
+def folder_gap(index, entry) -> str | None:
+    """unread_note of a folder that is itself one the index could not list, or not whole; None for any other entry (stat, and
+    the API's `entry_note`)."""
+    if entry["kind"] != "dir" or entry["deleted"] or entry["path"] not in index.unreadable():
+        return None
+    return unread_note(index, entry["path"])
 
 
 def empty_listing_note(entry, rows, fs_type) -> str | None:
@@ -3485,6 +3499,8 @@ def cmd_stat(args):
         fields.append((f"never read (stream {name})" if name else "never read", gap.said() if gap else neverread.NOT_KNOWN))
     second = "; ".join(filter(None, (files.damage_passed_said(session.volume, row),     # (a file's chain was followed for
                                       files.not_checked_said(session.volume, row))))    # its type, above)
+    if gap := folder_gap(session.index, row):
+        fields.append(("listing", gap))
     kept = _ntfs_extra(row).get("recovery_note") or ""
     if second and (second not in kept or kept in second):       # (JFFS2: what is kept can say it and more)
         fields.append(("note", second))

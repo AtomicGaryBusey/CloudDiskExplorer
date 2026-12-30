@@ -77,12 +77,12 @@ def test_ext_times_before_1970_and_past_2038(differences):
     assert of(differences("ext4"), "mtime", "atime", "ctime", "btime") == []
 
 
-@pytest.mark.parametrize("name", ["ext4", "ext3", "xfs", "xfs-v4", "btrfs", "btrfs-holes", "f2fs"])
+@pytest.mark.parametrize("name", ["ext4", "ext3", "xfs", "xfs-v4", "btrfs", "btrfs-holes", "f2fs", "erofs"])
 def test_the_layers_of_an_overlay(differences, name):
     """Linux, asked for the upper layer itself, gives zeros for what is metadata only: that is all it is not agreed on."""
-    found = differences(f"overlay-{name}")
+    found = [d for d in differences(f"overlay-{name}") if d[0] != "NOTE no atime"]      # (EROFS keeps none)
     assert {path for _, path, _ in found} == {f"/upper/{n}" for n in ("mode.txt", "owner.txt", "renamed.txt", "small.txt", "hole.bin")} \
-        | {"/hand/user", "/hand/nested"}
+        | {"/hand/user", "/hand/nested"} | ({"/hand/reserved"} if name == "erofs" else set())       # (EROFS reserves no block)
     assert all(kind == "LOUD contents not read" and "metadata only" in str(detail) for kind, _, detail in found)
 
 

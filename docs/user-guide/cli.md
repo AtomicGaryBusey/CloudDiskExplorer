@@ -2003,6 +2003,7 @@ Progress goes to stderr. The JSON on stdout has string values. Keys depend on th
 | `never_read_bytes` | all, of an image that records such sectors | How many of the bytes that the list of files was made from lie on sectors the image's acquisition could not read ([more](#cp)); also among the `problems` |
 | `source_version` | all | A digest of the version of the disk's source the index was made of (of every file the disk is made of, as it was when it was opened: a strong version marker, or a local file's size and time), or `not known` when one of them has none |
 | `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops`, `folders_twice` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories inside themselves, not entered again; directories with a second name, whose files are listed under the first |
+| `not_here_dirs` | HFS+ and APFS, archives and other volumes listed by their own reader | How many of the `unreadable_dirs` are folders of iCloud or another cloud service whose files are not all on this disk ([more](#stat)); 0 on all but APFS |
 | `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
 | `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
 
@@ -2896,11 +2897,17 @@ cdexp find web01 -v 1 "*" --under /home --with acl
 A container's files can be metadata only. Containers write to an upper layer over the layers of their image (overlayfs:
 Docker's `overlay2/ID/diff`, Podman's `overlay/ID/diff`). With overlayfs's option `metacopy`, a change of a file's owner, mode
 or times copies only those up: the file in the upper layer has its full size, no block of the disk, and the attribute
-`trusted.overlay.metacopy` (or `user.overlay.metacopy`). Its contents are in a lower layer. On ext, XFS, Btrfs and F2FS
+`trusted.overlay.metacopy` (or `user.overlay.metacopy`). Its contents are in a lower layer. On ext, XFS, Btrfs, F2FS and EROFS
 `cat`, `cp`, `grep` and every hash refuse such a file and say so (before 2026-12-30 they gave zeros up to its size,
 with no word: check an earlier report with `find --with metacopy`). The attribute alone refuses nothing, as anyone who can write to
-the disk can set it: a file with any block, written or only reserved, or with contents in its inode, is read as before. On EROFS
-such a file is not refused yet, and still reads as zeros.
+the disk can set it: a file with any block, written or only reserved, or with contents in its inode, is read as before.
+
+An image of composefs (Podman and bootable container systems can use it) is an EROFS volume, and all its files of more than 64 bytes
+are metadata only: their contents are in a store of files beside it. `stat` shows which one in `trusted.overlay.redirect`.
+Linux itself gives zeros for them where such an image is mounted alone.
+
+Where a file has a size and no block, and its attributes cannot all be read, they can hold that mark: whether its contents are
+elsewhere is not known. Such a file is refused too, and the message says so. No byte of the disk is recorded for it, so nothing is hidden.
 
 #### UTC offsets of exFAT
 
@@ -2940,6 +2947,12 @@ Explorer. Windows uses it only when the folder has the read-only or system attri
 
 On APFS, a file can be `dataless`: macOS keeps the name and size of a file that is in iCloud only, and its contents are not on this disk. Where no
 block of the disk is recorded for such a file, `cat`, `cp` and every hash refuse it and say so.
+
+A folder on APFS can be `dataless` too: macOS lists such a folder of iCloud only when somebody opens it, so on the disk it can hold nothing, or
+a part of its files. An empty listing of it does not show that the folder is empty. `ls` and `stat` of the folder say so, `tree` shows it with
+`(not all on this disk)`, and `info`, the build of the index and an export's manifest say that there are such folders. What the disk does hold of
+the folder is listed and read as usual. To index the volume again does not bring the other files back.
+(Before release 0.1.1, cdexp gave no word of this.) The mark was set in a test image for this: no folder that iCloud itself emptied has been examined.
 
 On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with
 `i_uid_high`, with the names `/etc/passwd` and `/etc/group` on the same volume give them), `mode` (as `ls -l` shows

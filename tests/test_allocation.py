@@ -330,7 +330,7 @@ def _resident(fs, segment: int) -> bool:
         return False
 
 
-def test_a_deleted_files_hash_row_says_its_clusters_are_in_use_again(image, tmp_path, capsys):
+def test_a_deleted_files_hash_row_says_its_clusters_are_in_use_again(image, tmp_path, capsys, monkeypatch):
     def delete(raw):
         struct.pack_into("<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1)
     patch_record(image, FILE, delete)
@@ -342,6 +342,13 @@ def test_a_deleted_files_hash_row_says_its_clusters_are_in_use_again(image, tmp_
     assert gone and gone[0]["clusters"] == gone[0]["clusters_in_use"] > 0
     assert "most likely not the file's hash" in gone[0]["note"]
     assert all(r["clusters"] is None for r in rows if not r["deleted"])
+    # beside it, that a file has no block and its attributes could not be read (overlayfs.py; tests/test_overlayfs.py has real ones)
+    from cdexp import overlayfs
+
+    monkeypatch.setattr(overlayfs, "not_known_said", lambda volume, entry: "NOT KNOWN")
+    cli.main(["hashset", str(image), "--known-bad", str(known), "--show", "all", "--deleted", "--format", "json"])
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert [r["note"] for r in rows if r["deleted"] and r["size"] == 5000] == [gone[0]["note"] + "; NOT KNOWN"]
 
 
 def test_cat_says_a_deleted_files_clusters_are_in_use_again(image, capsysbinary):

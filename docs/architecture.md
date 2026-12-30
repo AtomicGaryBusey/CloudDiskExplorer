@@ -803,6 +803,7 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 | `fs_type`, `volume`, `seconds` | all | Filesystem, volume label, build duration |
 | `records`, `names`, `deleted_records`, `orphans`, `corrupt_records`, `unread_records`, `lost_records`, `lost_folders` | NTFS | Counts from the MFT parse; the last four of damaged records (see `docs/user-guide/cli.md`) |
 | `names`, `unreadable_dirs`, `directory_loops`, `folders_twice` | ext, XFS, FAT, exFAT, ReFS | Entries indexed, directories that raised errors, directories not entered again because their inode was already walked: inside themselves, or under a second name |
+| `not_here_dirs` | as `partial_dirs` | Of `unreadable_dirs`: APFS folders marked dataless, whose files are not all on the disk (`unread.NOT_HERE`); also among `partial_dirs` |
 | `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of them the disk's source did not answer for, not damaged on the disk (`unread.NoAnswer`); `/` stands for "anywhere", where a reader does not tell what is missing (`index._Unreadable.whole_volume`) |
 | `source_version`, `source_rule` | all | The version of the disk's source (`blob.source_version`; `not known` without a strong marker) and of the rule for reads with no answer: indexes are compared only where both are equal (`index._before`) |
 | `escaped_names`, `too_deep` | all | Names with `/` or NUL shown as `\x2f`/`\x00`; entries whose path was over 32,767 characters |

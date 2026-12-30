@@ -27,7 +27,7 @@ from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
 from .files import node_runs
-from .unread import IN_PART, NO_SHORT_ENTRY, NoAnswer, answered, failed_because, unanswered, unexpected
+from .unread import IN_PART, NOT_HERE, NO_SHORT_ENTRY, NoAnswer, answered, failed_because, unanswered, unexpected
 from .winpath import io_path, sqlite_path, sqlite_uri
 
 SCHEMA = """
@@ -117,7 +117,8 @@ UFS_READER = "2"
 # catalog is said; 4: HFS+'s hard links that macOS before 10.5 and Linux made (they were listed as empty files), and
 # those of folders, as links to where the volume keeps the folder; 5: HFS+ files whose attributes are lost keep their size.
 # 6: the resource fork of a file with a decmpfs attribute that is not marked compressed; an APFS link's size; an HFS+ date of 0 is none
-APPLE_READER = "6"
+# 7: folders whose files are in iCloud or another cloud service are said to be listed in part
+APPLE_READER = "7"
 # ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
 # short keep their size; 2: volume 0 is the Joliet tree where the Rock Ridge tree has no names of its own;
 # 3: what is behind damage is found, and said (isowalk.py); 4: Rock Ridge's access, change and creation times;
@@ -718,16 +719,18 @@ def meta_gaps(meta: dict) -> tuple[int, int]:
 TRY_AGAIN = "index the volume again to try them again"
 
 
-def try_again(count: int, unanswered: int | None) -> str:
+def try_again(count: int, unanswered: int | None, not_here: int = 0) -> str:
     """What to do about `count` directories an index build could not read, `unanswered` of them because the disk's source
     did not answer (None: not known). A new index brings back only those: the others are damaged on the disk, and one
     message said to index again where another said not to (the MCP server's evaluation, 2026-12-24)."""
     if unanswered is None or unanswered >= count:
         return TRY_AGAIN
+    why = "damaged or overwritten on the disk"
+    if not_here:            # folders whose files are in a cloud service (unread.NOT_HERE)
+        why = "not on this disk" if not_here >= count - unanswered else f"{why}, or not on it"
     if not unanswered:
-        return "indexing again would not bring them back: they are damaged or overwritten on the disk"
-    return (f"index the volume again to try again the {unanswered} the disk's source did not give (the rest are damaged or "
-            f"overwritten on the disk)")
+        return f"indexing again would not bring them back: they are {why}"
+    return f"index the volume again to try again the {unanswered} the disk's source did not give (the rest are {why})"
 
 
 def meta_try_again(*metas: dict) -> str:
@@ -735,7 +738,8 @@ def meta_try_again(*metas: dict) -> str:
     try:
         gaps = [(int(m["unreadable_dirs"]), m.get("unanswered_dirs")) for m in metas if int(m.get("unreadable_dirs") or 0)]
         return try_again(sum(count for count, _ in gaps),
-                         None if not gaps or any(lost is None for _, lost in gaps) else sum(int(lost) for _, lost in gaps))
+                         None if not gaps or any(lost is None for _, lost in gaps) else sum(int(lost) for _, lost in gaps),
+                         sum(int(m.get("not_here_dirs") or 0) for m in metas))
     except ValueError:
         return TRY_AGAIN
 
@@ -1355,6 +1359,7 @@ class _Unreadable:
 
     def __init__(self, log):
         self.log, self.paths, self.count = log, {}, 0
+        self.not_here = 0       # of `count`: whole on the disk, their files in a cloud service (unread.NOT_HERE)
         self.partial = 0        # of `count`: read, but not whole or not surely right
         # those of them the source did not answer for, apart from the damaged; None: which they are is not known
         self.unanswered: list[str] | None = []
@@ -1429,12 +1434,13 @@ class _Unreadable:
         info["unreadable_dirs"] = self.count
         info["unreadable_paths"] = json.dumps(self.paths)
         info["partial_dirs"] = self.partial
+        info["not_here_dirs"] = self.not_here
         if self.unanswered is not None:
             info["unanswered_dirs"] = len(self.unanswered)
             info["unanswered_paths"] = json.dumps(self.unanswered[:MAX_UNREADABLE_KEPT])
         if self.count:
             self.log(f"warning: {gaps_said(self.count, self.partial)} (e.g. {next(iter(self.paths))}); "
-                     + try_again(self.count, None if self.unanswered is None else len(self.unanswered)))
+                     + try_again(self.count, None if self.unanswered is None else len(self.unanswered), self.not_here))
         return info
 
 
@@ -2644,6 +2650,7 @@ def _build_optical(volume: Volume, disk, index: Index, log) -> dict:
     gaps = getattr(fs, "unreadable", None) or {}
     unreadable.count = len(gaps)
     unreadable.partial = sum(str(why).startswith(IN_PART) for why in gaps.values())
+    unreadable.not_here = sum(str(why).endswith(NOT_HERE) for why in gaps.values())
     unreadable.paths = dict(list(gaps.items())[:MAX_UNREADABLE_KEPT])
     unreadable.unanswered = [path for path, why in gaps.items() if isinstance(why, NoAnswer)]
     if in_vain and not (getattr(fs, "tells_no_answer", False) and unreadable.unanswered):

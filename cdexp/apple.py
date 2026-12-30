@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 
 from .names import escape_component, escape_lone_surrogates
 from . import account, seeking
-from .unread import IN_PART, answered, damage, reason, unanswered, words
+from .unread import IN_PART, NOT_HERE as FOLDER_NOT_HERE, answered, damage, reason, unanswered, words
 
 
 class AppleError(Exception):
@@ -1332,11 +1332,14 @@ class ApfsFS:
             self.root_entry.streams = self._xattrs(root, "/")
             stack = [("/", root)]
             seen = set()
+            elsewhere: list[str] = []       # folders whose files are not all on this disk
             from .index import Retried
 
             tried = Retried()
             while stack:
                 path, directory = stack.pop()
+                if getattr(directory, "bsd_flags", 0) & SF_DATALESS:
+                    elsewhere.append(path)
                 try:
                     records = tried(lambda: list(directory.iterdir()))
                 except Exception as exc:
@@ -1355,6 +1358,12 @@ class ApfsFS:
                     if entry.kind == "dir" and de.file_id not in seen:
                         seen.add(de.file_id)
                         stack.append((entry.path, node))
+            for path in elsewhere:          # after those that are damaged: the index keeps the names of the first ones
+                if path not in self.unreadable:
+                    self.unreadable[path] = IN_PART + FOLDER_NOT_HERE
+            if elsewhere:
+                _note(self.problems, f"{len(elsewhere)} folder{'s' if len(elsewhere) > 1 else ''} (the first: {elsewhere[0]}) "
+                                     f"can have files that are not on this disk and not listed: {FOLDER_NOT_HERE}")
             self._entries = out
         return self._entries
 
@@ -1536,13 +1545,17 @@ class MergedMacFS:
         # The directories either volume could not list, where the merged view shows them: the system volume's as
         # they are (but under a firmlink, which shows the Data volume's), the Data volume's under DATA_MOUNT and at
         # each firmlinked folder that shows them
-        self.unreadable = {p: type(why)(f"system volume: {why}") for p, why in getattr(self.system, "unreadable", {}).items()
+        def of(volume: str, why: str) -> str:
+            part = IN_PART if why.startswith(IN_PART) else ""       # it stays first: what tells a folder read in part
+            return type(why)(f"{part}{volume}: {why[len(part):]}")
+
+        self.unreadable = {p: of("system volume", why) for p, why in getattr(self.system, "unreadable", {}).items()
                            if not any(under(p, f) for f in self.firmlinks)}
         for p, why in getattr(self.data, "unreadable", {}).items():
-            self.unreadable[DATA_MOUNT + ("" if p == "/" else p)] = type(why)(f"Data volume: {why}")
+            self.unreadable[DATA_MOUNT + ("" if p == "/" else p)] = of("Data volume", why)
             for folder, target in self.firmlinks.items():
                 if under(p, target):
-                    self.unreadable[folder + p[len(target):]] = type(why)(f"Data volume: {why}")
+                    self.unreadable[folder + p[len(target):]] = of("Data volume", why)
         if not any(e.path == DATA_MOUNT for e in out):
             _note(self.problems, f"the system volume has no {DATA_MOUNT} folder; the Data volume is shown there anyway")
         for e in data:
