@@ -43,7 +43,7 @@ import requests
 import requests.adapters
 from defusedxml import ElementTree
 
-from . import account, crterror, fetchlimit, paced, proclock, seeking, sourcereads, sparse, unread, winpath
+from . import account, crterror, fetchlimit, macprivacy, paced, proclock, seeking, sourcereads, sparse, unread, winpath
 
 X_MS_VERSION = "2021-08-06"
 PAGE = 64 << 10
@@ -2112,7 +2112,10 @@ class LocalDisk(io.FileIO):
             return False
 
     def __init__(self, path):
-        super().__init__(path, "rb")
+        try:
+            super().__init__(path, "rb")
+        except PermissionError as exc:
+            raise macprivacy.explained(exc) from exc
         if winpath.on_windows():
             crterror.cleared()          # looked up now, not after a failure
         self.size = os.path.getsize(path)

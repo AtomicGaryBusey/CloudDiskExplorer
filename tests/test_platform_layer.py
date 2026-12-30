@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent / "cdexp"
 # file (relative to cdexp/) -> why it asks which platform it is on
 ALLOWED = {
     "winpath.py": "long paths: Windows' extended-length form",
+    "macprivacy.py": "what macOS's privacy settings refuse (EPERM): the message says so, and what to do",
     "private.py": "private files: access lists on Windows, file modes elsewhere",
     "bulkhash.py": "the hashes of much data: Windows' own (CNG) on Windows ARM64, where Python's OpenSSL is slower",
     "sparse.py": "holes in written files: FSCTL_SET_SPARSE on NTFS, F_PUNCHHOLE on APFS",

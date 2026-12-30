@@ -34,7 +34,7 @@ from array import array
 from bisect import bisect_left
 from collections import OrderedDict
 
-from . import plists
+from . import macprivacy, plists
 from .blob import RemoteError, local_version, not_mapped, note_source
 from .unread import answered
 
@@ -244,7 +244,11 @@ def _bands(info: str) -> tuple[str | None, bool]:
     if info.startswith(("http://", "https://")) or not os.path.isdir(folder):
         return None, False
     digest, count, whole = hashlib.sha256(), 0, True
-    with os.scandir(folder) as entries:
+    try:
+        listed = os.scandir(folder)
+    except PermissionError as exc:
+        raise macprivacy.explained(exc) from exc
+    with listed as entries:
         for entry in sorted(entries, key=lambda e: e.name):
             try:
                 st = entry.stat(follow_symlinks=False)
@@ -422,6 +426,8 @@ def local_band_opener(bundle: str):
             fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
         except FileNotFoundError:
             return None
+        except PermissionError as exc:
+            raise macprivacy.explained(exc) from exc
         except OSError as exc:
             raise SparseError(f"{path}: not opened ({exc.strerror}; a symbolic link?)") from None
         if not stat.S_ISREG(os.fstat(fd).st_mode):

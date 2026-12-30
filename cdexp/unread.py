@@ -33,7 +33,7 @@ _ERRNOS = {None, errno.EIO, *(getattr(errno, name) for name in ("ENODATA", "EILS
 _WINDOWS = {23, 27, 483, 1117}      # a cyclic redundancy check, a sector not found, a device's hardware or I/O error
 # What a local path gives when its share, its server or its device went away
 _GONE = {getattr(errno, name) for name in ("ESTALE", "ETIMEDOUT", "EHOSTDOWN", "EHOSTUNREACH", "ENETDOWN", "ENETUNREACH",
-                                           "ENOTCONN", "ENODEV", "ENXIO", "EBADF", "EACCES") if hasattr(errno, name)}
+                                           "ENOTCONN", "ENODEV", "ENXIO", "EBADF", "EACCES", "EPERM") if hasattr(errno, name)}
 _WINDOWS_GONE = {21, 53, 55, 59, 64, 67, 121, 1167, 1231}   # not ready, a network path, name or share gone, a time-out
 _LIBRARIES = {"requests", "urllib3", "urllib", "botocore", "ssl", "socket"}     # whose OSErrors have no number
 

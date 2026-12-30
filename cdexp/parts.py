@@ -268,6 +268,9 @@ def discover(source: str, cache_dir: Path | None = None, look: Beside | None = N
     return found if len(found) > 1 else None
 
 
+MAX_ASKED = 2000        # later parts asked for by name, one by one, where their folder cannot be listed
+
+
 def missing(source: str, found: list[str] | None, look: Beside | None = None) -> str | None:
     """What a local set lacks: it is read to its first missing part, and when a later one is there the rest of the disk
     is somewhere, so a short disk must not pass for the whole. Not asked of a remote set (a request for each name)."""
@@ -279,8 +282,8 @@ def missing(source: str, found: list[str] | None, look: Beside | None = None) ->
     count = len(found) if found else 1
     try:
         beside = look.names(source)
-    except OSError:
-        return None
+    except OSError:         # a folder whose names may not be listed, as by macOS's privacy settings: its files can still be asked for
+        beside = {n for n in names[count + 1:count + 1 + MAX_ASKED] if look.exists(look.sibling(source, n))}
     later = [n for n in names[count + 1:] if n in beside]
     if not later:
         return None
