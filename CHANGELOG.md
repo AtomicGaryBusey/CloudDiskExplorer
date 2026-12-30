@@ -14,6 +14,33 @@ No folder or file that iCloud itself emptied has been examined: how cdexp tells 
 docs/stable-builds.md lists what else is known of the build that this release was made from.
 
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### docs: one name for each processor, "x64" and "ARM64", on every system (2026-12-30, b53dc2e7)
+"Linux x86-64" stood beside "Windows x64" and read like another processor. The names in
+commands, wheels and archive files stay as those tools write them (x86_64, aarch64).
+
+docs/platforms.md: the run on Linux x64 that it names was of an earlier build than the
+release, which has other code now.
+
+### EROFS: the end of a file stored as it is was read from the wrong place (2026-12-30, f7f5b0f7)
+mkfs.erofs with fragments stores what does not compress "interlaced": as it is, each
+byte at its own place in the block. An extent that ends before its block does was
+read from the block's end. Its bytes were wrong, with no word of it. In the packed
+inode, which holds the ends of files, that can be the ends of several files.
+
+Release 0.1.0 has it too. Found by the session on Linux ARM64, by comparing random
+images with Linux 6.8. The rule is now that of Linux's own z_erofs_transform_plain.
+
+### packages: the product's icon in the window of the macOS installer and in the Windows package (2026-12-30, 42d95d2a)
+Windows shows it beside the name in Settings > Apps. The picture files are made from the
+two drawings by tools/icon/make.py and kept, so building a package needs no more programs.
+
+The macOS package was built with it. The Windows one was not yet: its tests need Windows.
+
+### gui: the product's new icon, in the browser's tab and the title bar (2026-12-30, 87b53a3f)
+A disk with one sector lifted out, which the owner had designed. The drawing for small
+sizes is used in both places. The title bar's blue hides its violet, so it stands on
+white there. A test holds the copies of the drawing together.
+
 ### tests: a small Btrfs file whose tree block is lost in both copies is refused (2026-12-30, 1e73cd36)
 What recorded its contents was in the lost part, and it was read as 292 zeros before.
 With each sector of that block lost in turn, the refusal hid no byte that a read gave.
