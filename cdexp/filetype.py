@@ -195,7 +195,9 @@ def identify(read, size: int | None = None) -> dict | None:
                 continue
             kind = "BMP image"
         elif magic == b"XSym\n":
-            if size != 1067 or not head[5:9].isdigit():
+            from .appledouble import link_target        # one that only starts as a link is what else it is
+
+            if size != 1067 or link_target(head[:size], size) is None:
                 continue
             kind = XSYM
         elif magic == b"ftyp":

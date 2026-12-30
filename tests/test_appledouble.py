@@ -68,6 +68,52 @@ def test_a_damaged_one_says_what_is_lost():
         appledouble.parse(bytes(bad[:rng.randrange(20, len(bad) + 1)]), len(raw))
 
 
+def test_parts_that_overlap_and_values_made_to_be_large(tmp_path, monkeypatch, capsys):
+    """Found by the review of the commit: thousands of attributes that all name the same bytes, a plist that names one string a thousand
+    times, and a time of many digits, which ended the whole list."""
+    count = 3000
+    head = made({f"n{i:04}": b"" for i in range(count)})
+    raw = bytearray(head + b"v" * 500_000)
+    at = 0x78
+    for _ in range(count):
+        struct.pack_into(">II", raw, at, len(head), 500_000)
+        at += (11 + raw[at + 10] + 3) & ~3
+    double = appledouble.parse(bytes(raw))
+    assert sum(len(a.value or b"") for a in double.attributes) <= len(raw) and any("overlap" in p for p in double.problems)
+    twice = bytearray(made(HELD))
+    struct.pack_into(">I", twice, 38, 9)
+    assert any("a second part of type 9" in p for p in appledouble.parse(bytes(twice)).problems)
+    big = made({}, fork=b"r" * (appledouble.HEAD + 10))
+    double = appledouble.parse(big[:appledouble.HEAD], len(big))
+    assert [(a.name, a.size, a.value) for a in double.attributes] == [("com.apple.ResourceFork", appledouble.HEAD + 10, None)]
+    assert not list(double.problems) and "first 1 MiB" in appledouble.meaning("com.apple.ResourceFork", None)
+
+    long = plistlib.dumps(["x" * 1000] * 5000, fmt=plistlib.FMT_BINARY)       # (one string, named 5000 times)
+    assert len(long) < 20_000 and len(" | ".join(quarantine.where_froms(long))) < 70_000 and "the rest is not given" in quarantine.where_froms(long)[-1]
+    digits = b"0083;" + b"f" * 5000 + b";Safari;"
+    assert quarantine.parse_attribute(digits) is None and quarantine.parse_attribute(b"f" * 5000 + b";1;a;") is None
+    assert "quarantined" in appledouble.meaning(quarantine.ATTRIBUTE, b"0083;" + b"f" * 16 + b";Safari;")
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    with zipfile.ZipFile(tmp_path / "bad.zip", "w") as z:
+        z.writestr("._bad", made({quarantine.ATTRIBUTE: digits, quarantine.WHERE_FROMS: FROMS}))
+        z.writestr("._large", made({quarantine.ATTRIBUTE: MARK, quarantine.WHERE_FROMS: b"x" * 70_000}))
+        z.writestr("._good", made(HELD))
+    cli.main(["quarantine", str(tmp_path / "bad.zip"), "--format", "json"])
+    said = capsys.readouterr()
+    assert {json.loads(line)["path"] for line in said.out.splitlines()} == {"/bad", "/large", "/good"}
+    assert "is 70000 bytes, more than is read" in said.err
+
+    def fails(*_):
+        raise RuntimeError("no meaning")
+
+    monkeypatch.setattr(appledouble, "meaning", fails)
+    cli.main(["stat", str(tmp_path / "bad.zip"), "/._good"])
+    out = capsys.readouterr().out
+    assert "no meaning" in out and quarantine.WHERE_FROMS in out
+
+
 def test_whose_it_is():
     assert appledouble.belongs_to("/a/._b") == "/a/b" and appledouble.belongs_to("/__MACOSX/a/._b") == "/a/b"
     assert appledouble.paths_for("/a/b") == ["/a/._b", "/__MACOSX/a/._b"] and appledouble.paths_for("/b") == ["/._b", "/__MACOSX/._b"]
@@ -83,6 +129,8 @@ def test_a_link_kept_as_a_file_and_stored_characters():
         assert filetype.describe("photo.jpg", lambda at, n, raw=raw: raw[at:at + n], 1067) == {"file_type": filetype.XSYM, "type_mismatch": None}
     assert appledouble.link_target(raw.replace(b"folder", b"fo1der"), 1067) is None         # (its MD5 is another's)
     assert appledouble.link_target(raw + b" ", 1068) is None
+    script = b"XSym\n0001\nnot a link's hash\necho hidden\n".ljust(1067)      # (it was named a link by its first bytes)
+    assert "does not fit" in filetype.describe("photo.jpg", lambda at, n: script[at:at + n], 1067)["type_mismatch"]
     assert filetype.describe("a.txt", lambda at, n: raw[at:at + n], 5000)["file_type"] != filetype.XSYM
     assert appledouble.mac_name("a\uf022b\uf028") == "a:b " and appledouble.mac_name("two.\uf029\uf001") == "two..\x01"
     assert appledouble.mac_name("plain \uf02a\uf000") is None

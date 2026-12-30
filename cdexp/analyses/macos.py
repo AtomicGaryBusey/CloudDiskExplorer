@@ -181,8 +181,8 @@ def run_quarantine(session, opts, log) -> Result:
     every = bool(getattr(opts, "all", False))
 
     def attribute(row, name) -> bytes | None:
-        if (double := doubles.get(id(row))) is not None:
-            return double.value(name)
+        if (held := doubles.get(id(row))) is not None:
+            return held.get(name)
         streams = json.loads(row["streams"] or "{}")
         if name not in streams or (streams[name] or 0) > quarantine.MAX_ATTRIBUTE:
             return None
@@ -227,13 +227,16 @@ def run_quarantine(session, opts, log) -> Result:
             continue
         beside += 1
         lost.extend(f"{cli._printable(row['path'])}: {cli._printable(p)}" for p in double.problems)
-        if double.value(quarantine.ATTRIBUTE) is None and double.value(quarantine.WHERE_FROMS) is None:
+        held = {n: v for n in (quarantine.ATTRIBUTE, quarantine.WHERE_FROMS, quarantine.DOWNLOADED) if (v := double.value(n)) is not None}
+        for n in [n for n, v in held.items() if len(v) > quarantine.MAX_ATTRIBUTE]:
+            lost.append(f"{cli._printable(row['path'])}: {n} is {len(held.pop(n))} bytes, more than is read")
+        if not held.keys() - {quarantine.DOWNLOADED}:
             others += 1
             continue
         about = next((r for r in index.lookup_all(appledouble.belongs_to(row["path"])) if not r["deleted"]), None)
         marked.append({"path": about["path"] if about else appledouble.belongs_to(row["path"]), "btime": about["btime"] if about else None,
                        "size": about["size"] if about else None, "from": row["path"], "there": about is not None})
-        doubles[id(marked[-1])] = double
+        doubles[id(marked[-1])] = held
     notes.extend(lost)
     log(f"reading {len(marked)} marked file(s) and {len(by_user)} quarantine event database(s)")
 

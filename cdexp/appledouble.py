@@ -50,6 +50,7 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
     if magic != MAGIC or version not in VERSIONS:
         return None
     double = Double()
+    room = [len(raw)]           # parts do not overlap: the values are no more than the file together
 
     def held(what: str, at: int, length: int) -> bytes | None:
         if at + length > size:
@@ -58,15 +59,24 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
         if at + length > len(raw):
             double.problems.append(f"{what} is past the first {len(raw)} bytes, which are all that is read")
             return None
+        room[0] -= length
+        if room[0] < 0:
+            double.problems.append(f"{what} is not read: the parts overlap, and are more than the file together")
+            return None
         return raw[at:at + length]
 
     if count > MAX_PARTS:
         double.problems.append(f"{count} parts: the first {MAX_PARTS} read")
+    met = set()
     for i in range(min(count, MAX_PARTS)):
         if 26 + 12 * (i + 1) > len(raw):
             double.problems.append("the table of its parts is cut short")
             break
         kind, at, length = struct.unpack_from(">III", raw, 26 + 12 * i)
+        if kind in met:
+            double.problems.append(f"a second part of type {kind}, not read")
+            continue
+        met.add(kind)
         if kind == FINDER and length:
             info = held("the Finder information", at, min(length, 32))
             if info and any(info):
@@ -74,6 +84,9 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
             if length > 32 + 2:
                 _attributes(raw, at + 34, held, double)
         elif kind == RESOURCE and length:
+            if len(raw) < at + length <= size:              # a large one, as any may be
+                double.attributes.append(Attribute(RESOURCE_FORK, length, None))
+                continue
             fork = held("the resource fork", at, length)
             if fork is None or BLANK_FORK not in fork[:512]:
                 double.attributes.append(Attribute(RESOURCE_FORK, length, fork))
@@ -102,7 +115,9 @@ def meaning(name: str, value: bytes | None) -> str | None:
     from . import quarantine
     from .cli import _time
 
-    if value is None:
+    if value is None and name == RESOURCE_FORK:
+        return f"past the first {HEAD >> 20} MiB of the file, which are all that is read"
+    if value is None or len(value) > quarantine.MAX_ATTRIBUTE:
         return None
     if name == quarantine.ATTRIBUTE:
         told = quarantine.parse_attribute(value)
@@ -193,8 +208,13 @@ def details(volume, disk, index, row) -> dict | None:
             continue
         where = "in this file, for the file it is named after" if own else f"in {one['path']}"
         for a in double.attributes:
+            try:
+                means = meaning(a.name, a.value)
+            except Exception as exc:            # one value loses only its own meaning
+                means = None
+                out["problems"].append(f"{one['path']}: {a.name}: {failed_because(exc)}")
             out["attributes"].append({
-                "name": a.name, "size": a.size, "where": where, "meaning": meaning(a.name, a.value),
+                "name": a.name, "size": a.size, "where": where, "meaning": means,
                 "preview": None if a.value is None else preview(a.value.removesuffix(b"\0")),
                 "sha256": None if a.value is None else hashlib.sha256(a.value).hexdigest(),
                 **({"value_hex": a.value.hex()} if a.value is not None and len(a.value) <= 4096 else {})})
