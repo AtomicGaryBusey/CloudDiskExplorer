@@ -2850,6 +2850,8 @@ Use the pattern `'*'` to search the whole volume.
 | `user-ea` | ext, XFS, Btrfs, F2FS and EROFS: an extended attribute whose name begins with `user.` | (not NTFS) |
 | `acl` | ext, XFS, Btrfs, F2FS and EROFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
 | `compressed-end` | A file compressed by NTFS whose contents cdexp gave **wrong before 2026-12-28**: the last part still compressed, so its hash was wrong too. They are read right now. Use it to check an earlier report | not measured |
+| `mac-hidden` | APFS and HFS+: the `hidden` flag, with which the Finder does not show the file | (not NTFS) |
+| `mac-dataless` | APFS and HFS+: the `dataless` flag: the file's contents are in iCloud or another cloud service, and not on this disk | (not NTFS) |
 | `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
 
 `--with compressed-end` reads the MFT records of files whose size, or an alternate data stream's, is a whole number of clusters, and no
@@ -2907,6 +2909,12 @@ them, `GPS position` gives where it was taken (decimal degrees, with the map dat
 in its `[.ShellClassInfo]` section (`Recycle Bin (CLSID {645ff040-...})`): what the file tells Explorer to show the
 folder as. A Recycle Bin's own has that line; on any other folder it hides the folder's files from someone looking in
 Explorer. Windows uses it only when the folder has the read-only or system attribute.
+
+On APFS and HFS+, `flags` gives the file's flags, as `ls -lO` on a Mac does: `hidden` (the Finder does not show it),
+`locked (uchg)`, `locked by the system (schg)`, `append-only`, `restricted (System Integrity Protection)`, `compressed` and others.
+`dataless` means that the file's contents are not on this disk: macOS keeps the name and size of a file that is in iCloud
+only. Anyone can hide a file with `chflags hidden`, and the flag is no evidence of who did so. `find --with mac-hidden` and
+`find --with mac-dataless` list the files that have them. A file whose name begins with a full stop is hidden too, with no flag.
 
 On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with
 `i_uid_high`, with the names `/etc/passwd` and `/etc/group` on the same volume give them), `mode` (as `ls -l` shows

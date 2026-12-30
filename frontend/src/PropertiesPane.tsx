@@ -437,6 +437,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         <SharedClusters key={stream} state={{ shared_with: path }} stream={stream} />
       ))}
       {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
+      {entry.mac_flags && entry.mac_flags.length > 0 && <Prop name="Flags" value={entry.mac_flags.join(", ")} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop
           name={posixMode ? "Mode" : "Attributes"}

@@ -3497,6 +3497,10 @@ def cmd_stat(args):
     elif attributes:
         fields.append(("attributes", f"{attributes:#x} "
                                      f"({', '.join(attribute_names(attributes, session.volume.fs_type)) or 'none'})"))
+    if flags := _ntfs_extra(row).get("bsd_flags"):
+        from .apple import flag_names
+
+        fields.append(("flags", f"{', '.join(flag_names(flags))} ({flags:#x})"))
     if (held := _ntfs_extra(row)).get("posix_mode") is not None:        # Rock Ridge
         fields.append(("mode", attribute_names(held["posix_mode"], "hfs")[0][len("mode "):]))
         fields.append(("owner", f"uid {held['uid']}, gid {held['gid']}"))
@@ -3647,10 +3651,12 @@ WITH_FILTERS = {
     "odd-short-name": _odd_short_name,
     "truncated-times": lambda row: _truncated(row),
     "mixed-utc-offsets": lambda row: _mixed_offsets(row),
+    "mac-hidden": lambda row: bool(_ntfs_extra(row).get("bsd_flags", 0) & 0x8000),
+    "mac-dataless": lambda row: bool(_ntfs_extra(row).get("bsd_flags", 0) & 0x40000000),
 }
 IN_RECORDS = ("compressed-end",)       # ntfsfix.compressed_ends: found in the MFT, not in the index
 IN_INODES = ("ext", "xfs", "btrfs", "f2fs", "erofs")     # xattrs.READ_ON: the index does not keep their attributes
-WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES,
+WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "mac-hidden": ("hfs", "apfs"), "mac-dataless": ("hfs", "apfs"), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES,
              **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name",
                               *IN_RECORDS), ("ntfs",))}
 WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})

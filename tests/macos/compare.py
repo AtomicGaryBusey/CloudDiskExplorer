@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import ctypes
 import hashlib
+import json
 import os
 import plistlib
 import random
@@ -127,7 +128,7 @@ def fill(top: Path, rng: random.Random, steps: int) -> None:
                 ns = rng.choice([-86400 * 10**9 * 400, 0, 1, 1_000_000_001, 1_600_000_000_123_456_789, 4_000_000_000_000_000_000])
                 os.utime(some, ns=(ns, ns + 7))
             elif act == "flags":
-                os.chflags(some, rng.choice([0x8000, 0x1, 0x2, 0]))     # hidden, nodump, immutable (which later steps then meet), none
+                os.chflags(some, rng.choice([0x8000, 0x8001, 0x8, 0x1, 0x2, 0]))     # hidden, opaque, nodump, locked (which later steps then meet), none
         except (OSError, subprocess.CalledProcessError):
             continue
 
@@ -198,6 +199,11 @@ def compared(image: Path, entries: list[dict]):
     session, _ = compare.open_session(image, label)
     report = compare.Report()
     compare.compare_live(session, report, entries, strict=False)
+    held = {r["path"]: json.loads(r["ntfs"] or "{}").get("bsd_flags", 0) for r in session.index.db.execute("SELECT path, ntfs FROM entries")}
+    for entry in entries:
+        path = compare.shown_path(entry["path"], session.volume.fs_type)
+        if path in held and path != "/" and held[path] != entry["flags"]:
+            report.add("SILENT flags", path, f"{held[path]:#x}, Linux {entry['flags']:#x}")
     # what the file system keeps for itself, which macOS lists to no one and cdexp shows
     # and a date before 1970 on HFS+, which macOS gives as 1970 and cdexp as it is on the disk
     report.differences = [d for d in report.differences if not (d[0] == "SILENT listed, not in Linux" and d[1].startswith(HFS_OWN))

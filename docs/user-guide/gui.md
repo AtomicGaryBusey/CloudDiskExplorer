@@ -372,7 +372,7 @@ For performance figures, see the [research log](../research-log.md).
   more. **Clear search** returns to the folder.
 - **Search filter** (the list left of the box) is `cdexp find --with`: only entries with extended
   attributes (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`),
-  `truncated-times` or a TxF marker. With a filter, an empty box searches every entry.
+  `truncated-times`, a TxF marker, or a Mac file's `hidden` or `dataless` flag (`mac-hidden`, `mac-dataless`). With a filter, an empty box searches every entry.
 - **Copy path** copies the selected paths (one per line, escaped as shown), or the current folder's path.
 - **Refresh** reloads the folder or the search.
 

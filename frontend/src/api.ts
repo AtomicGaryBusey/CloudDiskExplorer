@@ -111,6 +111,8 @@ export interface Entry {
   udf_recovery?: { entry_offset: number | null; unique_id: number | string | null; contents: string | null };
   /** ext and XFS, a live entry in a listing: the ids its inode records. */
   unix_owner?: { uid: number; gid: number };
+  /** APFS and HFS+: the file's flags as words (feature mac-flags); [] where it has none. */
+  mac_flags?: string[];
   /** ext, single entry: the owner and mode its inode records, with the names the volume's passwd and group give. */
   owner?: {
     uid: number;
@@ -565,6 +567,8 @@ export const FIND_FILTERS = [
   "compressed-end",
   "dir-data",
   "ea",
+  "mac-dataless",
+  "mac-hidden",
   "mixed-utc-offsets",
   "object-id",
   "odd-short-name",

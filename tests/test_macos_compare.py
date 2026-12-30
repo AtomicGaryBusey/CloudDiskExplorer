@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from cdexp import apple, cli
+from test_dmg import mac_xattrs  # noqa: F401
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "macos"))
 ON_A_MAC = pytest.mark.skipif(sys.platform != "darwin", reason="compares with macOS")
@@ -61,3 +62,51 @@ def test_the_resource_fork_of_a_file_no_longer_marked_compressed(tmp_path):
     row = session.index.lookup("/empty.txt")
     assert row["size"] == 0 and b"".join(files.stream(session.volume, session.disk, row)) == b""
     assert b"".join(files.stream(session.volume, session.disk, row, ads="com.apple.ResourceFork", size=len(fork) // 2)).hex() == fork
+
+
+@pytest.mark.parametrize("kind", ["hfs", "apfs"])
+def test_the_flags_of_files_are_read(mac_xattrs, kind, tmp_path):  # noqa: F811
+    """On any platform: the two files that macOS compressed, and no other."""
+    from cdexp import disk, index
+    from cdexp.gui.state import entry_json
+
+    opened = cli.open_any(str(mac_xattrs / f"{kind}.dmg"))
+    volume = next(v for v in disk.volumes(opened) if v.fs_type == kind)
+    index.build_index(volume, opened, tmp_path / "index.db", log=lambda *_: None)
+    rows = list(index.open_index(tmp_path / "index.db").db.execute("SELECT * FROM entries"))
+    said = {r["path"]: entry_json(r, kind)["mac_flags"] for r in rows}
+    assert {p for p, flags in said.items() if "compressed" in flags} == {"/large.z", "/small.z"}
+    assert said["/dl.txt"] == said["/fake.txt"] == []       # the second has the attribute of a compressed file, and no flag
+
+
+def test_the_words_of_flags():
+    assert apple.flag_names(0) == []
+    assert apple.flag_names(0x8002) == ["hidden", "locked (uchg)"]
+    assert apple.flag_names(0x40000000) == ["dataless (its contents are not on this disk)"]
+    assert apple.flag_names(0x20000100) == ["0x20000100"]
+
+
+@ON_A_MAC
+@pytest.mark.parametrize("kind", ["Journaled HFS+", "APFS"])
+def test_a_hidden_file_is_found(tmp_path, monkeypatch, capsys, kind):
+    import os
+
+    import compare
+
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "one.dmg"
+    compare._hdiutil("create", "-size", "20m", "-fs", kind, "-volname", "CDEXPCMP", "-type", "UDIF", image)
+    (tmp_path / "mnt").mkdir()
+    with compare.mounted(image, tmp_path / "mnt"):
+        (tmp_path / "mnt" / "shown.txt").write_bytes(b"1")
+        for name, flags in (("put away.txt", 0x8000), ("locked.txt", 0x2)):
+            (tmp_path / "mnt" / name).write_bytes(b"2")
+            os.chflags(tmp_path / "mnt" / name, flags)
+    cli.main(["find", str(image), "*", "--with", "mac-hidden"])
+    out = capsys.readouterr().out
+    assert "put away.txt" in out and "shown.txt" not in out and "locked.txt" not in out
+    cli.main(["stat", str(image), "/locked.txt"])
+    assert "locked (uchg) (0x2)" in capsys.readouterr().out
+    cli.main(["stat", str(image), "/shown.txt"])
+    assert "flags" not in capsys.readouterr().out

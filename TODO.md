@@ -323,7 +323,8 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [x] A repeatable comparison with macOS of random APFS and HFS+ volumes (`tests/macos/compare.py`, 2026-12-30). It found an unlisted resource
   fork, an HFS+ date of 0 given as 1904, and APFS links of size 0.
 - [ ] The same for exFAT and FAT, for snapshots, and for the unified log, Spotlight and `fsck_apfs` on a test VM's disk, with made-up data only.
-- [ ] A Mac file's flags (`chflags`: hidden, immutable, no dump) are not shown anywhere, on APFS and HFS+. "Hidden" is what an examiner looks for.
+- [x] A Mac file's flags (`chflags`: hidden, locked; dataless) in `stat`, the API and the GUI, and `find --with mac-hidden` and `mac-dataless`.
+- [ ] The owner and group of a file on APFS and HFS+, which `stat` does not show (ext and XFS have them).
 - [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.
 - [ ] The GUI by keyboard alone, and what its page tells VoiceOver.
 - [ ] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
