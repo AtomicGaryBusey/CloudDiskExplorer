@@ -532,8 +532,8 @@ class ErofsFS:
                 if how == "z":
                     data = self._decompress(alg, raw, n, ino["nid"])
                 elif how == "interlaced":    # rotated: the extent's first bytes are at the end of its block(s)
-                    first = min(bs - start % bs, n, len(raw))
-                    data = raw[len(raw) - first:] + raw[:n - first]
+                    first = min(bs - start % bs, len(raw))       # (they need not reach that end)
+                    data = raw[len(raw) - first:][:n] + raw[:max(0, n - first)]
                 else:
                     data = raw[:n]
                 if cache is not None:

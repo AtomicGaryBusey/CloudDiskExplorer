@@ -380,3 +380,35 @@ def test_a_links_chunks_are_mapped_only_as_far_as_a_link_goes(monkeypatch):
     fs = _written([(DIR, 2, 16, 0, names), (0o120777, 1, 1 << 30, 0, bytes(64))])
     [link] = fs.entries()
     assert link.link is None and "over the 4096 one has at most: not read" in fs.problems[0]
+
+
+# made of three files of 2026-12-30 by mkfs.erofs 1.7.1: -b 4096 -z lz4 -E fragments. fsck.erofs --extract gives these same bytes
+INTERLACED = {"/random0": "2441d1fa56d98f44989764bd99f4a52c76a789a6629042ee66f9c6a4c6558b6e",
+              "/random1": "610e9fac7701a18795cdc43a2da9cfe13e5f37ef2ec7bca52e26b8d0d39ebf12",
+              "/text1": "0ad59772c3a664f76991d0096d2257042720d45c38fab85d4f56aaa79b8b6674"}
+
+
+def test_the_end_of_a_file_stored_as_it_is_short_of_its_block_is_read_from_its_place():
+    """The packed inode's last extent ends before its block does. It was read from the block's end: wrong bytes, and no word of it."""
+    fs = ErofsFS(io.BytesIO(_image("interlaced")))
+    packed = fs._packed()
+    *_, (start, length, how, _, held, _) = fs._extents(packed)
+    assert how == "interlaced" and start % 4096 + length < held == 4096 and start + length == packed["size"]
+    assert {e.path: hashlib.sha256(fs.open(e).read()).hexdigest() for e in fs.entries() if e.kind == "file"} == INTERLACED
+
+
+@pytest.mark.parametrize("held", [4096, 8192])
+@pytest.mark.parametrize("at", [0, 1, 1596, 4095])
+def test_an_interlaced_extent_of_each_length(held, at):
+    """Its bytes lie in its blocks from its own place in a block on, up to the end, and go on at their start (Linux's
+    z_erofs_transform_plain): one that ends short of that end, at it, one byte past it, and all of its blocks."""
+    fs = ErofsFS(io.BytesIO(_image("interlaced")))
+    contents = random.Random(at).randbytes(held)
+    to_end = 4096 - at
+    raw = contents[to_end:] + contents[:to_end]
+    fs._read = lambda where, size: raw[:size]
+    for length in {1, to_end - 1, to_end, to_end + 1, held - 1, held} - {0}:
+        if length <= held:
+            ino = {"nid": 1, "size": 4096 + at + length}
+            extents = [(4096 + at, length, "interlaced", 0, held, None)]
+            assert fs.read_compressed(ino, extents, 4096 + at, length) == contents[:length], length
