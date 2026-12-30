@@ -1165,6 +1165,10 @@ def test_xfs_deleted_files_of_one_time_or_of_none(analysis, monkeypatch):
         files = _xfs_two_names(analysis("xfs-named-by-two", "xfs-deleted")[0])
         assert [n for n, r in files.items() if r["blocks_sha256"] is None] == ["new", "old1", "old2"]
         assert all(said in files[n]["blocks_state"] for n in ("new", "old1", "old2"))
+    # only the seventh's is not known: it can have been the last
+    monkeypatch.setattr(xfsdeleted, "scan", lambda *a: ((n, {**i, "changed": None} if n == 67 else i) for n, i in scan(*a)))
+    files = _xfs_two_names(analysis("xfs-named-by-two", "xfs-deleted")[0])
+    assert [n for n, r in files.items() if r["blocks_sha256"] is None] == ["new", "old1", "old2"]
 
 
 def test_xfs_deleted_with_no_room_to_compare(analysis, monkeypatch):
