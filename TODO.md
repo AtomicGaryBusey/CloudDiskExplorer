@@ -340,6 +340,13 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
   all from one night's damage tests on small made-up images. Say how many are of files that are not there, and offer to clear those.
 
+## The product's new icon (the owner's, 2026-12-30)
+
+- [x] In the browser's tab and the GUI's title bar; in the window of the macOS installer; in the Windows package, for the row in Settings > Apps.
+- [ ] The look of the two installers, by eye, and Settings > Apps after an installation on Windows.
+- [ ] The two programs in the Windows package (`cdexp.exe`, `CloudDiskExplorer.exe`) have uv's icon, not the product's.
+- The macOS and Linux packages install command-line programs and no app in a folder of apps, so there is no other place for one.
+
 ## The question before a known-bad file (2026-12-30)
 
 - [x] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask. Since 2026-12-30 it

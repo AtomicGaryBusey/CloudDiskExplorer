@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -562,3 +563,24 @@ def test_only_a_verified_releases_wheel_in_its_own_checkout_is_signed(package, c
                       {"wheel": None, "allow_dirty": False}):
             with pytest.raises(SystemExit, match="only a signed release"):
                 package.macos(tmp_path, signing=signing, **wrong)
+
+
+def test_the_icon_files_are_of_the_products_drawings(package):
+    """tools/icon/make.py makes them. Here, that they are whole and the two drawings of one icon; not that they were made again after
+    a change of a drawing, as another version of rsvg-convert gives other bytes."""
+    spec = importlib.util.spec_from_file_location("icon_make", package.ICON / "make.py")
+    make = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(make)
+    data = (package.ICON / "product.ico").read_bytes()
+    assert struct.unpack_from("<3H", data) == (0, 1, len(make.SIZES))
+    pictures = {}
+    for n in range(len(make.SIZES)):
+        width, height, _, _, _, _, size, at = struct.unpack_from("<4B2H2I", data, 6 + 16 * n)
+        assert width == height and struct.unpack_from(">2I", data, at + 16) == (width or 256,) * 2
+        pictures[width or 256] = data[at:at + size]
+    assert tuple(pictures) == make.SIZES and make.ico(pictures) == data
+    window = (package.ICON / "installer.png").read_bytes()
+    held = [name for name, _ in make.chunks(window)]
+    assert held[:3] == [b"IHDR", b"pHYs", b"IDAT"] and set(held[3:-1]) <= {b"IDAT"} and held[-1] == b"IEND"
+    colors = set(re.findall("#[0-9A-F]{6}", (package.ICON / "icon.svg").read_text(encoding="utf-8")))
+    assert colors == set(re.findall("#[0-9A-F]{6}", make.SMALL.read_text(encoding="utf-8"))) and len(colors) == 2
