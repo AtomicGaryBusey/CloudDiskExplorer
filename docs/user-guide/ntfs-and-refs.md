@@ -1,7 +1,7 @@
 # NTFS and ReFS
 
 This page tells you what Cloud Disk Explorer shows on Windows volumes that other tools can hide or read incorrectly.
-[NTFS edge cases](../forensics/ntfs-edge-cases.md) lists each case that we tested.
+[NTFS edge cases](../forensics/ntfs-edge-cases.md) lists the unusual cases.
 
 ## Files on NTFS
 
@@ -50,6 +50,4 @@ while it was in use, `logfile` also reads the newest records from the fast pages
 | Change journal (`journal`) | Yes | Yes |
 | Metadata log (`mlog`) | Yes | ReFS 1.x does not have this log. Use `journal` |
 
-cdexp gets deleted files from the slack of the nodes and from old copy-on-write pages. It reads ReFS with its own reader. We
-compared each file on our test volumes with what Windows shows, and the volume of ReFS 1.2 came from Windows Server
-2012 R2. For more data, read the [design notes](../design/refs-plan.md).
+cdexp gets deleted files from the slack of the nodes and from old copy-on-write pages. It reads ReFS with its own reader. For more data, read the [design notes](../design/refs-plan.md).

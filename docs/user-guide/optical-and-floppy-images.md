@@ -51,14 +51,9 @@ To select a track, put `#TRACK` at the end.
 
 `info` shows the sectors that the imaging could not read, or that it found deleted or damaged.
 
-## How we tested these formats
-
-- The ISO of Ubuntu Server 24.04.5: 336 files, compared with its `md5sum.txt`.
-- The evaluation ISO of Windows Server 2025. We read the two ISOs through HTTP from their publishers.
-- UDF named streams: volumes of UDF 2.01 and 2.50 that Windows 11 wrote.
-
 ## More information
 
 - [Optical disc and Apple disk images](cli.md#optical-disc-and-apple-disk-images) and [Floppy images](cli.md#floppy-images)
   in the command-line guide
 - [Design notes](../design/optical-and-apple-images.md)
+- [How we tested the readers](how-we-tested.md) gives the evidence for these results.

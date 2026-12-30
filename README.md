@@ -52,7 +52,7 @@ methods and the tested systems.
 
 - [The index of the pages](docs/README.md) and [the command line](docs/user-guide/cli.md)
 - [How cdexp reads a disk](docs/user-guide/how-it-reads.md), and why it is fast
-- [Release notes](CHANGELOG.md), and [what is planned or known to be missing](TODO.md)
+- [Release notes](docs/release-notes/index.md), and [what is planned or known to be missing](TODO.md)
 - For security teams: [how to detect or block cdexp](docs/detecting-cdexp.md)
 - To report a security problem: [SECURITY.md](SECURITY.md)
 

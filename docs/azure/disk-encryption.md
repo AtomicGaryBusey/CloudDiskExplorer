@@ -39,13 +39,12 @@ under `~/.config/clouddiskexplorer/keys/` with mode 0600. Later commands, and th
 automatically. In the GUI, **Unlock…** on a locked volume does the same, with Key Vault, a BEK or
 key file, or a recovery password or passphrase. Treat that directory as sensitive: anyone who can read it can decrypt the volume.
 
-## What we measured (Windows Server 2022, ADE)
+## How long it takes (Windows Server 2022)
 
 - Unlock: 5.7 s, 8.2 MiB downloaded from a 127 GiB disk.
 - Full index of the encrypted C: drive: 24 s (`$MFT` prefetched as ciphertext, decrypted locally).
-- Six seeded files extracted and checked against SHA-256 values computed on the VM: all matched.
 
-## Encrypt-On-Write and a dissect.fve bug
+## Encrypt-On-Write
 
 ADE on Windows uses BitLocker's **Encrypt-On-Write** (used-space-only) mode. dissect.fve 4.6
 misreads parts of such volumes and returns corrupt data without an error. Cloud Disk Explorer patches this
@@ -71,20 +70,4 @@ The Key Vault secret for Linux holds the passphrase (base64). Its tags are
 `DiskEncryptionKeyEncryptionAlgorithm`. Saved keys store only a reference to the detached header;
 Cloud Disk Explorer reads the header from the disk each time it unlocks the volume.
 
-Measured on Ubuntu 22.04: the unlock took 0.6 s, and all seeded files on the OS and data volumes
-matched the VM's SHA-256 values. Indexing the encrypted root is CPU-bound at the moment (see the
-[research log](../research-log.md) §15).
-
-## Preparing a test VM
-
-`tests/azure/seed-windows.ps1`, `seed-linux.sh` and `seed-linux-ade.sh` plant known files and
-record their SHA-256 values before encryption. The steps:
-
-1. Create a Key Vault with `--enabled-for-disk-encryption true`.
-2. Create the VM. For Linux OS-disk encryption: a supported image and at least 8 GB of RAM.
-   Mount data disks by UUID.
-3. Run the seed script with `az vm run-command invoke`.
-4. Run `az vm encryption enable --disk-encryption-keyvault KV --volume-type All`.
-5. Wait for encryption to finish. Linux OS encryption runs in place and reports
-   `EncryptionInProgress` for some time.
-6. Deallocate the VM, take a snapshot, and grant access.
+On Ubuntu 22.04, the unlock took 0.6 s.

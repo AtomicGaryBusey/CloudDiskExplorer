@@ -4,7 +4,7 @@
     python tools/docs_site.py --out DIR  # writes DIR instead: a new or empty folder, or an earlier stage
 
 The pages stay where they are and are the one copy: this script reads the files listed in PAGES and CUT, cuts
-the long ones (the two guides, the API reference and the release notes) into pages, rewrites the links between them to the site's own
+the long ones (the two guides and the API reference) into pages, rewrites the links between them to the site's own
 paths, sends links to files that are not on the site to the public repository on GitHub, and writes the sidebar. Nothing here is edited by hand; a build starts from it again.
 Only files listed there are read: the site shows user-facing pages and nothing else (the owner's decision,
 2026-12-05)."""
@@ -51,19 +51,19 @@ PAGES = [
     ("docs/forensics/azure-artifacts.md", "forensics/azure-artifacts", "Examining evidence", None),
     ("docs/forensics/aws-gcp-artifacts.md", "forensics/aws-gcp-artifacts", "Examining evidence", None),
     ("docs/forensics/ntfs-edge-cases.md", "forensics/ntfs-edge-cases", "Examining evidence", None),
-    ("docs/forensics/parser-sources.md", "forensics/parser-sources", "Examining evidence", "Parser sources"),
     ("docs/user-guide/live-response.md", "live-response", "Examining evidence", "Live response"),
     ("docs/detecting-cdexp.md", "detecting-cdexp", "For defenders", "Detecting and blocking cdexp"),
     ("docs/user-guide/how-it-reads.md", "how-it-reads", "Reference", "How cdexp reads a disk"),
-    ("docs/platforms.md", "reference/platforms", "Reference", "Platforms"),
-    ("docs/architecture.md", "reference/architecture", "Reference", "Architecture"),
+    ("docs/user-guide/how-we-tested.md", "how-we-tested", "Reference", "How we tested the readers"),
+    ("docs/release-notes/index.md", "release-notes/index", "Reference > Release notes", "All releases"),
+    ("docs/release-notes/0.1.1.md", "release-notes/0.1.1", "Reference > Release notes", "0.1.1"),
+    ("docs/release-notes/0.1.0.md", "release-notes/0.1.0", "Reference > Release notes", "0.1.0"),
 ]
 GENERATED_PAGES = {"cli/syntax", "reference/optional-readers"}     # made from cdexp's own code, not a page
 README = "README.md"                    # cut into the front page and reference/credits
 CLI = "docs/user-guide/cli.md"          # cut into cli/<section> and cli/commands/<command>
 GUI = "docs/user-guide/gui.md"          # cut into gui/<section>
 API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> and /<subject>/<endpoint>
-CHANGES = "CHANGELOG.md"                # cut into release-notes/<version> and /<version>/<day>
 # the sidebar's groups at the top; "A > B" is a group in a group, and comes after the pages of A
 ORDER = ["Start here", "Cloud disks", "Images and file systems", "Examining evidence", "Graphical interface",
          "Command line", "For defenders", "Reference"]
@@ -260,45 +260,6 @@ def cut_api(text: str) -> list[tuple[str, str, str, str]]:
     return pages[:place] + grouped + pages[place:]
 
 
-DATED = re.compile(r"\([^()]*?(\d{4}-\d\d-\d\d)[^()]*\)$")
-UNDATED = "undated"
-CONFLICTS = re.compile(r"^#(?: Conflicts:|\t\S.*)$")
-
-
-def cut_changelog(text: str) -> list[tuple[str, str, str, str]]:
-    """The release notes: a page per release, with what it says before its first dated change, a page for each day of
-    its changes, and one for the changes whose heading has no date. The lines git adds to a merge's message ("# Conflicts:" and its files) are left out."""
-    lines = [line for line in text.splitlines() if not CONFLICTS.match(line)]
-    group = "Reference > Release notes"
-    first, releases = sections(lines, 2)
-    pages, listed, names = [], [], {UNDATED: "Changes with no date"}
-    for title, a, b in releases:
-        version = title.split()[0].lower()
-        base = f"release-notes/{version}"
-        _, changes = sections(lines, 3, a, b)
-        days: dict[str, list[str]] = {}
-        day, intro_end = None, b
-        for heading, i, e in changes:
-            found = DATED.search(heading)
-            if found and day is None:
-                intro_end = i
-            day = found.group(1) if found else day and UNDATED      # before the first dated one: the summary's
-            if day:
-                days.setdefault(day, []).extend(["", *_promote(lines[i:e], by=1, top=False)])
-        order = sorted(days, key=lambda d: (d != UNDATED, d), reverse=True)
-        counts = {d: sum(level == 2 for _, level, _ in headings(days[d])) for d in order}
-        body = _promote(lines[a:intro_end], by=1)
-        if order:
-            body += ["", "## All changes by day", "",
-                     *(f"- [{names.get(d, d)}](/{base}/{d}) ({counts[d]} {'change' if counts[d] == 1 else 'changes'})" for d in order)]
-        pages.append((f"{base}/index", f"{group} > {title}", "Summary", "\n".join(body)))
-        pages += [(f"{base}/{d}", f"{group} > {title}", names.get(d, d),
-                   "\n".join([f"# {names.get(d, f'Changes of {d}')} ({version})", *days[d]]))
-                  for d in order]
-        listed.append(f"- [{title}](/{base})")
-    return [("release-notes/index", group, "All releases", "\n".join([*lines[:first], *listed]))] + pages
-
-
 def cut_readme(text: str) -> list[tuple[str, str | None, str, str]]:
     """The README: its credits are a page of the reference, and the rest is the front page."""
     lines = text.splitlines()
@@ -307,7 +268,7 @@ def cut_readme(text: str) -> list[tuple[str, str | None, str, str]]:
             ("reference/credits", "Reference", "Credits", "\n".join(_promote(lines[a:b], by=1)))]
 
 
-CUT = {README: cut_readme, GUI: cut_gui, CLI: cut_cli, API: cut_api, CHANGES: cut_changelog}
+CUT = {README: cut_readme, GUI: cut_gui, CLI: cut_cli, API: cut_api}
 
 
 def _promote(body: list[str], by: int | None = None, top: bool = True) -> list[str]:

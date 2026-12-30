@@ -93,9 +93,7 @@ system: they are not on the disk ([S50]).
 
 ## Checked on real guests
 
-On 2026-10-16 four short-lived guests were made, used, stopped, snapshotted and deleted, and each snapshot was read
-with cdexp (`aws open` or `gcp open`, then `collect --dry-run`). The files under each agent's folders were compared
-with what the set collected; what was missing and worth having was added to the sets.
+This table shows what `cdexp collect` found on four VMs in October 2026. Use it as an example of what you can expect.
 
 | Guest | What ran | What the set found |
 |---|---|---|

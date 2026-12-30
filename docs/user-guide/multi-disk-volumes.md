@@ -52,15 +52,13 @@ Reconstruction Codes (LRC, for 11 or more columns).
   this. `check-disk` compares each stripe with its parity, and lists the stripes that do not agree. For dual parity and
   LRC, it also names the disk with the incorrect data. For a mirror, it shows where the copies are different.
 
-We found the layout of parity spaces and the `SPACELOG` format from images of Windows Server, because no public
-description of `SPACELOG` exists. We compared the results with files that Windows hashed, and with the woffko project.
-For `SPCACHE`, we used the description from woffko. [Parity in Storage Spaces](../forensics/storage-spaces-parity.md) gives
+[Parity in Storage Spaces](../forensics/storage-spaces-parity.md) gives
 the details, and [Storage Spaces](cli.md#storage-spaces) describes the options.
 
 ## Linux MD RAID and SNIA DDF
 
 cdexp reads linear arrays and RAID 0, 1, 4, 5, 6 and 10 that mdadm made. It also reads DDF, the format that hardware RAID
-controllers write on their disks. It does not use a disk whose data is old. We tested arrays that Linux made. For more
+controllers write on their disks. It does not use a disk whose data is old. For more
 data, read [the volume layers that cdexp reads](../forensics/volume-layer-coverage.md).
 
 ## ZFS pools
@@ -69,7 +67,7 @@ cdexp reads a pool with its own reader, and never does a `zpool import`. Each da
 (`PART:zfsID`).
 
 - cdexp reads one disk, mirrors, stripes and RAID-Z1, Z2 and Z3, also with deduplication.
-- A dataset with native encryption (AES-GCM) opens with its passphrase: `cdexp unlock`.
+- A dataset with native encryption (AES-GCM or AES-CCM) opens with its passphrase or its key file: `cdexp unlock`.
 - cdexp examines the checksum of each block before it uses the block: fletcher4, SHA-256, SHA-512/256, BLAKE3, Skein and
   Edon-R. It does not calculate fletcher2.
 - For BLAKE3, Skein and Edon-R, cdexp uses slow Python code. Thus, it examines a maximum of 32 MiB of these blocks for
@@ -78,13 +76,10 @@ cdexp reads a pool with its own reader, and never does a `zpool import`. Each da
   compares each map with its checksum. As an alternative, `CDEXP_ZFS_DRAID_MAPS` names a copy of the maps. Without the
   maps, cdexp names the pool and refuses it. The license of the maps (CDDL) does not let us include them.
 
-We tested pools that OpenZFS 2.2.2 made.
-
 ## Windows dynamic disks
 
 cdexp reads simple, spanned, striped, mirrored and RAID-5 volumes, on MBR and GPT disks. If you give only one disk, `info`
-lists the volumes that this disk fully contains (`LABEL:ldmN`), and tells you which disks the other volumes need. We tested
-disks that Windows Server 2003 R2 and 2008 R2 made.
+lists the volumes that this disk fully contains (`LABEL:ldmN`), and tells you which disks the other volumes need.
 
 ## LVM
 
@@ -92,4 +87,6 @@ disks that Windows Server 2003 R2 and 2008 R2 made.
 - If it uses more than one disk, give the disks with `vg:`. If `info` cannot read a logical volume alone, it tells you to
   use `vg:`.
 - `#vg/lv` selects the logical volume. If only one is possible, it is not necessary.
-- cdexp reads striped, RAID, thin, snapshot and cached volumes as Linux reads them. We compared the results with Linux 6.8.
+- cdexp reads striped, RAID, thin, snapshot and cached volumes as Linux reads them.
+
+[How we tested the readers](how-we-tested.md) tells you what we compared these results with.

@@ -34,9 +34,4 @@ rules).
 
 - `recent` reads the bookmark of each item. It does not open the item that the bookmark points to.
 - `spotlight` compares the paths of its records with the inodes of the volume.
-
-## How we tested these commands
-
-We compared `system`, `accounts` and `network` with `sw_vers`, `dscl`, `id`, `networksetup` and `ipconfig` from macOS. We
-compared the flags of `fsevents` with the API of Apple, the package lists of `installs` with `lsbom`, and `yara` with the
-classic YARA program. [Credits](../../README.md#credits-and-acknowledgements) lists the sources for each format.
+- [How we tested the readers](how-we-tested.md) gives the evidence for these results.

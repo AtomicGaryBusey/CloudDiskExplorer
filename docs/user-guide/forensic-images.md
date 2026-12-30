@@ -59,21 +59,10 @@ shows each one correctly.
 
 Use `cdexp unlock DISK -v image`, or unlock the image in the GUI. For more data, read [unlock](cli.md#unlock).
 
-## How we tested these formats
-
-| Format | Compared with |
-|---|---|
-| E01 | Four published images (20 GiB in total): the MD5 and SHA-1 of each one agreed with the stored ones |
-| Ex01 | Sets that libewf 20260924 wrote. We did not do a test with Ex01 files that EnCase wrote |
-| L01 | Two files that EnCase 7.2.4.2 wrote (9,219 and 13,867 files): each file is the same as libewf's `ewfexport` writes, and each recorded MD5 agrees |
-| AFF | Published AFF images, and the E01 copies of the same disks: identical |
-| AFF4 | The AFF4 Canonical Reference Images, as pyaff4 reads them: identical. For AFF4-L, containers that pyaff4 wrote |
-| AD1 | Files from FTK Imager 8.3: compressed and not compressed, split, and encrypted with a password and with a certificate |
-| AD encryption of E01 and S01 | Files from FTK Imager 3.1.1 |
-| Header times | E01: FTK Imager 3.1.1, 4.2.2.0 and 8.3.0.27. AFF: 4.2.2.0 and 8.3.0.27 |
-
 ## More information
 
 [EnCase images](cli.md#encase-images-e01), [EnCase logical evidence files](cli.md#encase-logical-evidence-files-l01),
 [AFF images](cli.md#aff-images), [AFF4 images](cli.md#aff4-images) and [AD1 images](cli.md#ad1-images) in the command-line
 guide.
+
+[How we tested the readers](how-we-tested.md) gives the evidence for these results.

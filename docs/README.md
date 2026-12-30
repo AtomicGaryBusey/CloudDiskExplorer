@@ -31,6 +31,7 @@ pages below.
 | [user-guide/hashes-and-seals.md](user-guide/hashes-and-seals.md) | The hashes that cdexp records, and post-quantum signatures |
 | [user-guide/hostile-evidence.md](user-guide/hostile-evidence.md) | How to work safely with images that can contain an attack |
 | [user-guide/how-it-reads.md](user-guide/how-it-reads.md) | Why cdexp does not download the disk, measured times, and what it sends and writes |
+| [user-guide/how-we-tested.md](user-guide/how-we-tested.md) | What we compared the results of the readers with |
 | [user-guide/cli.md](user-guide/cli.md) | Complete command-line reference: every subcommand and flag, path syntax, volume labels, output formats, files and permissions, and an end-to-end investigation walkthrough |
 | [user-guide/gui.md](user-guide/gui.md) | How to launch and use the graphical browser (`cdexp gui`), and its security model |
 | [reference/gui-api.md](reference/gui-api.md) | The GUI server's HTTP API: endpoints, parameters, JSON shapes, status and error codes, authentication |
@@ -111,6 +112,7 @@ pages below.
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Development setup, code style, tests, commit messages, and security-sensitive areas |
 | [testing.md](testing.md) | Running the tests, what each test covers, fixtures and their generators, independent checks (libmirage, hdiutil), and the cloud integration checks |
 | [../SECURITY.md](../SECURITY.md) | Threat model and how to report a vulnerability |
+| [release-notes/index.md](release-notes/index.md) | What is new and what changed in each version, for users: [0.1.1](release-notes/0.1.1.md), [0.1.0](release-notes/0.1.0.md) |
 | [../CHANGELOG.md](../CHANGELOG.md) | Changes by version |
 | [../frontend/README.md](../frontend/README.md) | Building and developing the GUI frontend |
 

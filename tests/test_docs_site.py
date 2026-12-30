@@ -51,7 +51,7 @@ def test_only_the_listed_pages_are_on_the_site(staged):
     site, docs = staged
     listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"}) | {"index", "reference/credits"}
     on_site = {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
-    cut = ("cli/", "gui/", "reference/gui-api/", "release-notes/")            # the pages of the files in CUT
+    cut = ("cli/", "gui/", "reference/gui-api/")            # the pages of the files in CUT
     others = {p for p in on_site if not p.startswith(cut)}
     assert others == listed
     assert all(any(p.startswith(c) for p in on_site) for c in cut)
@@ -197,14 +197,12 @@ def test_the_generated_tables_name_each_column(staged):
 
 
 def test_each_heading_of_a_cut_file_is_on_exactly_one_page(staged):
-    """The two guides, the API reference and the release notes are cut into pages: no section is lost or shown twice."""
+    """The two guides and the API reference are cut into pages: no section is lost or shown twice."""
     from collections import Counter
 
     site, docs = staged
     for source, cut in site.CUT.items():
         text = (ROOT / source).read_text(encoding="utf-8")
-        if source == site.CHANGES:                       # what git adds to a merge's message is left out
-            text = "\n".join(line for line in text.splitlines() if not site.CONFLICTS.match(line))
         pages = cut(text)
         assert len({page for page, *_ in pages}) == len(pages), source
         whole = Counter(t for _, _, t in site.headings(text.splitlines()))
@@ -216,13 +214,11 @@ def test_each_heading_of_a_cut_file_is_on_exactly_one_page(staged):
         assert not lines - Counter(line for *_, body in pages for line in body.splitlines()), source
 
 
-def test_each_page_has_one_title_and_no_line_of_a_merge(staged):
+def test_each_page_has_one_title(staged):
     site, docs = staged
     for page in docs.rglob("*.md"):
         levels = [level for _, level, _ in site.headings(page.read_text(encoding="utf-8").splitlines())]
         assert levels.count(1) == 1 and levels[0] == 1, page.relative_to(docs)
-    notes = "\n".join(p.read_text(encoding="utf-8") for p in (docs / "release-notes").rglob("*.md"))
-    assert "# Conflicts:" not in notes
 
 
 def test_each_command_is_in_one_group_and_each_page_in_the_sidebar_once(staged):
@@ -315,3 +311,18 @@ def test_githubs_alerts_are_boxes_on_the_site(staged):
     assert site.boxes(kept) == kept
     left = [p.name for p in docs.rglob("*.md") if any(site.ALERT.match(x) for x in p.read_text(encoding="utf-8").splitlines())]
     assert not left
+
+
+def test_the_guides_are_for_people_who_use_cdexp(staged):
+    """The owner's request of 2026-12-30: what only helps to develop cdexp is in the repository, not on the site."""
+    import re
+
+    site, docs = staged
+    gone = ["CHANGELOG.md", "docs/architecture.md", "docs/platforms.md", "docs/forensics/parser-sources.md"]
+    assert not {source for source, *_ in site.PAGES} & set(gone) and not set(site.CUT) & set(gone)
+    inside = re.compile(r"\btests/(?!fixtures/|blackbox)\w|\btest_\w+\.py|\bmake-[\w-]+\.sh|\bround \d|the owner's choice|the test suite")
+    # the command-line guide is being rewritten, a command at a time; the credits name test data on purpose
+    pages = [p for p in docs.rglob("*.md") if not p.relative_to(docs).as_posix().startswith(("cli/", "reference/"))]
+    found = [f"{p.relative_to(docs).as_posix()}: {m.group()}" for p in pages
+             if (m := inside.search(p.read_text(encoding="utf-8")))]
+    assert len(pages) > 50 and not found

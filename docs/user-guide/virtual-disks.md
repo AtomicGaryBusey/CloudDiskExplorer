@@ -73,17 +73,9 @@ If the parents are in different folders, name the folders: `parents:DIR[+DIR...]
 
 Give cdexp the `.hdd` folder. `info` lists the snapshots, and `BUNDLE#{GUID}` opens one.
 
-## How we tested these formats
-
-| Format | Compared with |
-|---|---|
-| VHD Set | Sets that Windows 11, Windows Server 2022 and Windows Server 2025 made, with and without checkpoints ([details](cli.md#vhd-and-vhdx)) |
-| VMDK | libvmdk, for a 12 GiB disk in an E01 image, read through HTTPS: the same bytes. qemu-img, for a 4.2 GiB disk in three extents and for a chain of two snapshots |
-| COWD and SEsparse | qemu-img, on disks that we made by hand, because there is no published description of these formats |
-| qcow2, qcow | qemu-img, on images that it and qemu-io made. For encrypted images, the decryption of qemu-img |
-| VDI | qemu-img. For a chain of two snapshots, the disk that VirtualBox 7.2 made from the chain: identical |
-
 ## More information
 
 [VHD and VHDX](cli.md#vhd-and-vhdx) and [Internal snapshots of a qcow2 image](cli.md#internal-snapshots-of-a-qcow2-image)
 in the command-line guide.
+
+[How we tested the readers](how-we-tested.md) gives the evidence for these results.

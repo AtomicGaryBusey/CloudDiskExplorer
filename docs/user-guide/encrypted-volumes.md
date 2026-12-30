@@ -23,7 +23,7 @@ The decryption occurs on your computer. cdexp gets only encrypted data from the 
 | Azure Disk Encryption | Access to the key in Key Vault, or the BEK file | [Azure Disk Encryption](../azure/disk-encryption.md) |
 | LUKS (Linux) | The passphrase or the key file | [unlock](cli.md#unlock) |
 | FileVault (APFS) | The password or the recovery key. This is not possible for a Mac with Apple silicon or a T2 chip | [Apple disks and images](apple-disks.md#filevault) |
-| ZFS native encryption | The passphrase | [ZFS pools](multi-disk-volumes.md#zfs-pools) |
+| ZFS native encryption | The passphrase or the key file | [ZFS pools](multi-disk-volumes.md#zfs-pools) |
 | An encrypted image | The password, or for some images a private key | [Forensic images](forensic-images.md#encrypted-images), [Virtual machine disks](virtual-disks.md#qcow2-and-qcow), [Apple disks and images](apple-disks.md#disk-images) |
 | An encrypted archive | The password | [Archives](archives.md#encrypted-archives) |
 

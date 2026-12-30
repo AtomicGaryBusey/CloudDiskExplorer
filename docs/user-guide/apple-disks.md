@@ -44,13 +44,9 @@ cdexp lists an encrypted APFS volume with its password hint. It opens after you 
 - `--root-a` and `--root-b` compare the Data folder of a backup with the volume of the Mac. This does not show what Time
   Machine changes in each copy (its ACL, its extended attributes, and differences in time of 2 microseconds or less).
 
-## How we tested these formats
-
-- Encrypted images: the bytes of each decrypted disk are the same as macOS reads from the attached image.
-- The system disk of a virtual Mac with macOS 27: each file of the system volume agrees with what macOS reads.
-
 ## More information
 
 - [Evidence on a Mac](mac-evidence.md): the commands that read the logs, the privacy settings and the history of a Mac
 - [Optical disc and Apple disk images](cli.md#optical-disc-and-apple-disk-images) in the command-line guide
 - [Optical and Apple disk images](gui.md#optical-and-apple-disk-images) in the graphical interface
+- [How we tested the readers](how-we-tested.md) gives the evidence for these results.
