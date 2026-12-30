@@ -456,7 +456,7 @@ def test_timeline_fractions_and_the_deleted_marker(env, fat16, tmp_path):
 
 def test_a_missing_tz_database_is_named_as_such(monkeypatch):
     # Windows has no system tz database; without the tzdata package every named zone fails. Say that, rather than
-    # calling a real zone name unknown (found on a Windows 11 x86-64 run, 2026-10-30).
+    # calling a real zone name unknown (found on a Windows 11 x64 run, 2026-10-30).
     import zoneinfo
 
     def no_zone(name):

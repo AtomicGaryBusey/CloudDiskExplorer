@@ -73,7 +73,7 @@ body:
         - Windows 11 (ARM64)
         - macOS (Apple silicon)
         - macOS (Intel)
-        - Linux (x86-64)
+        - Linux (x64)
         - Linux (ARM64)
         - Another (say which below)
     validations:

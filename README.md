@@ -445,7 +445,7 @@ uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, m
 ### Tested platforms
 
 We do tests of cdexp on macOS 27 (Apple silicon), Windows 11 (x64 and ARM64) and Ubuntu 24.04 (ARM64). On Ubuntu 24.04
-(x86-64), one full test run was successful, for release 0.1.1. We did no tests on other types of Linux or on Windows 10.
+(x64), one full test run was successful, for release 0.1.1. We did no tests on other types of Linux or on Windows 10.
 
 On an Intel Mac, you cannot install with the lock files, because one library in them has no build for that computer. You can
 install without the lock files. `pip` then uses an old version of that library, which its developers no longer correct. We

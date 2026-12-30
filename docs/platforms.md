@@ -11,14 +11,15 @@ layer cannot spread. A new difference goes in one of those files, or adds its fi
 
 **Where cdexp is tested:** macOS 27 on Apple silicon (ARM64), Windows 11 on x64 and ARM64, and Ubuntu 24.04 on
 ARM64: the fleet's machines, which run the whole suite for every stable build (docs/stable-builds.md). Ubuntu 24.04 on
-x86-64 runs on a cloud machine with the server image and no screen, for each release and for named builds when it is started. Its run for release 0.1.1
-(2026-12-30) had 10,262 tests passed and none failed, with the GUI sweep and the installs. It was of f63f9ac7, which has the same `cdexp/` as the release. **Untested:** other Linux
+x64 runs on a cloud machine with the server image and no screen, for each release and for named builds when it is started. A run of f63f9ac7, a build
+shortly before release 0.1.1 (2026-12-30), had 10,262 tests passed and none failed, with the GUI sweep and the installs. docs/stable-builds.md has the
+later runs. **Untested:** other Linux
 distributions and Windows 10. Nothing known stops them, but no run of the whole suite
 shows they work (the owner's choice, 2026-12-14, after the claims audit). The Linux archives
-(docs/strategy/packaged-builds.md) passed the black-box tests in Debian 12 containers on ARM64 and, emulated, on x86-64
+(docs/strategy/packaged-builds.md) passed the black-box tests in Debian 12 containers on ARM64 and, emulated, on x64
 (161 each, 2026-12-21).
 
-**Intel (x86-64) Macs: partly, and not from the lock file.** `cryptography`, which cdexp needs, has published no build
+**Intel (x64) Macs: partly, and not from the lock file.** `cryptography`, which cdexp needs, has published no build
 for them since 48.0.1 (June 2026), and `requirements.lock` pins a later one, so the README's locked install fails there.
 An install without the lock file takes 48.0.1, which gets no more fixes. Installed so, the black-box tests passed (161,
 2026-12-21, Intel code under Rosetta on an Apple silicon Mac; not on an Intel Mac, and not the whole suite). There will
@@ -261,7 +262,7 @@ Python 3.14 on macOS: the whole suite passed under Homebrew's CPython 3.14.9 at 
 | The `[postgres]` extra on Windows on Arm | `psycopg-binary` has no wheel there, so plain `psycopg` is installed, which needs PostgreSQL's libpq on the PATH. **Nobody ships an ARM64 libpq for Windows** (winget, Chocolatey and EDB have none, checked 2026-12-04), and an x64 one cannot load into ARM64 Python: it is built, with vcpkg (`vcpkg install libpq:arm64-windows-release` with a release triplet of dynamic libraries: libpq 18.4 and OpenSSL 3.5 from source, about 4 minutes). That needs Visual Studio Build Tools' ARM64 compiler component (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`), whose installation is the one step that needs an administrator. `libpq.dll` and the two OpenSSL DLLs then go in one folder on the user's PATH; a program started before the PATH changed (Claude Code and so the MCP server) must be started again **from a new terminal**: one started again from a terminal that was open before keeps the old PATH. Without libpq, a hash set in Postgres says "need psycopg and libpq" rather than failing with an ImportError, and a URL holding a password is refused first | handled (`hashset_pg._connect`). With the built libpq, on the Windows ARM64 laptop (2026-12-04): `cdexp doctor` reports `ok postgres`, `tests/test_hashset_pg.py` 6 passed, a connection plain and over TLS 1.3, and NIST's NSRL modern set imported and used (the user guide, `hashset`) |
 | Postgres hash sets on Windows x64 | the same as elsewhere: `test_hashset_pg.py` 6 passed, 0 skipped at 8e563fe4 (psycopg 3.3.9's binary wheel, CPython 3.13.14, PostgreSQL 16.16 from EDB's portable binaries; how in docs/testing.md), by the Windows x86 session | handled (no difference); on Windows 11 ARM64 too, with an ARM64 libpq on the PATH: `test_hashset_pg.py` 10 passed, 0 skipped at a7f8e7d0 (2026-12-12, the RTX session, its own test database) |
 | Python's `tarfile` from 3.13.6 and 3.12.12 reading a GNU long name or pax header | `_safe_read` reads the record in pieces and joins them, so cdexp's cap on one read no longer met an oversized record (an 80 MiB long name took 168 MB on 3.13.18, on Windows and so likely everywhere). Such a record is refused at its header block, before its data, whatever the version | handled (`archive/tar._refuse_long_record`) |
-| The `[yara]` extra (`yara-x`, Rust) | wheels for 1.21.0 (2026-09): macOS 14 and later (arm64, x86_64), Windows x64, Linux glibc 2.28 and later (x86_64, aarch64); none for musl (Alpine) or older macOS, where pip would need a Rust toolchain to build it. Windows on Arm has wheels for 1.24.0, the locked version, and 1.25.0 (PyPI, 2026-12-02; the lock installed from wheels alone on Windows 11 ARM64 the same day), as do `[mail]`'s libpff-python 20261030 and `[zstd]`'s zstandard 0.25.0. Without it `cdexp yara` says what to install; the tests skip | open: check per release |
+| The `[yara]` extra (`yara-x`, Rust) | wheels for 1.21.0 (2026-09): macOS 14 and later (ARM64, x64), Windows x64, Linux glibc 2.28 and later (x64, ARM64); none for musl (Alpine) or older macOS, where pip would need a Rust toolchain to build it. Windows on Arm has wheels for 1.24.0, the locked version, and 1.25.0 (PyPI, 2026-12-02; the lock installed from wheels alone on Windows 11 ARM64 the same day), as do `[mail]`'s libpff-python 20261030 and `[zstd]`'s zstandard 0.25.0. Without it `cdexp yara` says what to install; the tests skip | open: check per release |
 
 ## External programs
 
@@ -287,7 +288,7 @@ What a build for each platform must keep, from the rows above:
   - A Start menu shortcut can run `CloudDiskExplorer` with no arguments, which opens the GUI.
 - **macOS**
   - `F_PUNCHHOLE` (`fcntl` 99) on APFS.
-  - The `[apple]` extra's wheels for both arm64 and x86_64 if both are targeted.
+  - The `[apple]` extra's wheels for both ARM64 and x64 if both are targeted.
 - **All platforms:** the cache and configuration folders (`CDEXP_CACHE`, `CDEXP_CONFIG`) hold evidence and keys.
   Put them on a volume that can hold holes and access lists (APFS, ext4, XFS, NTFS), not FAT or exFAT.
 

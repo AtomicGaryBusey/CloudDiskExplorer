@@ -1109,7 +1109,7 @@ Both write-back cache formats of parity spaces are read: `SPACELOG` (Server 2022
 - (Done 2026-11-09, research log 92: write-back caches on a pool of 4 KiB sectors, and chunks cached again after a
   destage, checked on `spaces-spcache-4k`; simple and mirror spaces of 4 KiB sectors are no longer refused.)
 
-## Windows 11 x86-64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
+## Windows 11 x64 run (2026-10-30, Cloud Disk Explorer (Windows) session) — follow-ups
 
 - Windows full-suite memory: resolved. test_aff's LZMA encoder (16.6 GB committed up front, a test fix in 8532d3b);
   test_exif's 4.1 GB was cdexp's own: io.BufferedReader.read(n) allocates n, and ExifRead asked for a crafted 4 GiB
@@ -1271,7 +1271,7 @@ Can be done alone, in this order (each needs the one before it only where said):
    macOS, Linux and Windows 11 ARM64; results in docs/platforms.md "Reproducibility".) The owner allowed the
    downloads. Python 3.13.2 is now installed in the "Windows 11 (Personal)" VM at C:\Python313, with a venv and
    fixtures in C:\cdexp-scratch\repro: remove them if the owner wants. Left:
-   - x86-64 machines (all three runs were on Arm).
+   - x64 machines (all three runs were on Arm).
    - Linux with its own newest libraries rather than the Mac's versions. An earlier run with dissect.util 3.25.dev23
      gave the same evidence output.
    - More probes: (ten analysis and metadata probes added 2026-12-03: 29 in all) the GUI's API, the artifact
@@ -1530,7 +1530,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 - **The platform plan (2026-12-04; docs/strategy/packaged-builds.md).** Done: `cdexp doctor`, the platform-layer
   guard test, named stable builds (signed tags, tiers, the deployment procedure with the MCP repository's), TEAM.md.
   Done 2026-12-21: the unsigned macOS `.pkg` (tools/package.py, arm64; Intel Macs decided against, platforms.md), the
-  Linux archives (aarch64, x86_64), and GitHub attestations by rebuilding
+  Linux archives (ARM64, x64), and GitHub attestations by rebuilding
   (attest-release.yml; first run at 0.1.1). Installed, upgraded and removed on clean macOS 15 and 26
   (packages.yml, 2026-12-21). Next: the signing and notarization step (the owner's Developer ID Installer certificate is there since 2026-12-22; signing only while
   the owner watches), then the Windows packages (Azure Artifact Signing, the owner's to set up), and the

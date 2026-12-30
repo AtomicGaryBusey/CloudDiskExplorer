@@ -1,4 +1,4 @@
-"""Windows behaviour found on the first Windows 11 x86-64 run (2026-10-30): redirected output in the ANSI code page,
+"""Windows behaviour found on the first Windows 11 x64 run (2026-10-30): redirected output in the ANSI code page,
 a SQLite handle left open before a delete, and os.kill(pid, 0) as a liveness probe. Each is emulated here so the
 tests fail on the old code on any platform; the last two tests run only on Windows, against the real thing."""
 

@@ -3,7 +3,7 @@
 A plan of 2026-12-04, being built since 2026-12-21; the owner's decisions are listed at the end.
 
 **Built so far:** the unsigned macOS package (`tools/package.py macos --out DIR`, for the Mac's own processor; made on
-arm64), the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for aarch64 and x86_64), and the
+arm64), the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for ARM64 and x64), and the
 Windows package (`tools/package.py windows --out DIR`; "The Windows package", below), made on ARM64 and on x64;
 only the ARM64 one was installed, in a virtual machine (2026-12-29). The macOS signing and notarization is written and has not been run. No package is published.
  It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
@@ -16,10 +16,10 @@ Python and its own locked libraries. The user needs no Python, no venv, no pip a
 
 | Platform | Python inside | Package | Signed with |
 |---|---|---|---|
-| macOS (arm64; not x86_64: `cryptography` has no build for it since June 2026, docs/platforms.md) | python-build-standalone | a `.pkg` installing an app folder, with `cdexp` on the PATH | the owner's Apple Developer ID (Installer and Application), notarized and stapled |
+| macOS (ARM64; not x64: `cryptography` has no build for it since June 2026, docs/platforms.md) | python-build-standalone | a `.pkg` installing an app folder, with `cdexp` on the PATH | the owner's Apple Developer ID (Installer and Application), notarized and stapled |
 | Windows x64 | python-build-standalone (its OpenSSL is the faster one on x64) | an MSI (WiX) or MSIX | see "Windows signing", below |
 | Windows ARM64 | python-build-standalone, from the same release as the others (its OpenSSL is the slow one on ARM64: SHA-256 125 MB/s against 423 for python.org's, whose embeddable package for 3.13.18 was not there to download on 2026-12-23) | as x64 | as x64 |
-| Linux (x86_64, aarch64) | python-build-standalone | a `.tar.gz` to unpack anywhere; a distribution package later if asked for | the release's SSH signature, as today |
+| Linux (x64, ARM64) | python-build-standalone | a `.tar.gz` to unpack anywhere; a distribution package later if asked for | the release's SSH signature, as today |
 
 Inside each: the interpreter; the wheels `requirements.lock` pins, installed from wheels only with their hashes
 checked (`--only-binary :all: --require-hashes`), as the README's lock-file install does now; and the cdexp wheel of
@@ -102,7 +102,7 @@ So there are three routes, from cheapest:
 **Recommendation:** route 1 now, at no cost. Route 2 when the repository becomes public, or if Enterprise Cloud is
 wanted anyway. **It became public on 2026-12-21, so route 2 is open now**, and built the same
 day: `.github/workflows/attest-release.yml`, to be run on each release's tag from 0.1.1. A rehearsal gave the same wheel
-and sdist, byte for byte, on macOS (arm64, uv 0.13.5) and on Linux in containers (arm64 and x86_64,
+and sdist, byte for byte, on macOS (ARM64, uv 0.13.5) and on Linux in containers (ARM64 and x64,
 Python 3.13). The workflow itself has not run yet: it needs a release tag that holds it.
 
 ## macOS signing: what exists on the Mac (looked at 2026-12-04)
@@ -156,7 +156,7 @@ Step 1 and an unsigned `.pkg` for testing can be built before the certificate ex
 - **Installed on clean Macs** (2026-12-21, commit fa16e769; GitHub's macOS 15 and 26 machines, Apple silicon;
   `.github/workflows/packages.yml`, started by hand): over an older version, whose extra file was removed; found and run
   by a new terminal; its files root's and closed to others; system folders' owners and modes unchanged; removed by the
-  steps below. The same run built and unpacked the Linux archives on Ubuntu, x86_64 and ARM64.
+  steps below. The same run built and unpacked the Linux archives on Ubuntu, x64 and ARM64.
 - **Not checked yet:** macOS 14 (GitHub offers no such machine any more; the tool's check of each file is all that
   supports it), and a download opened in Finder, which needs the signed and notarized package.
 
@@ -190,7 +190,7 @@ wrapper, which Apple's tools make, holds the time of the build and the account n
   that baseline (`manylinux_2_28`): left to itself, the installer took the builds for the machine that made the
   archive (Debian 12), and that archive failed on Ubuntu 20.04, Debian 11 and AlmaLinux 8. The one built with the
   baseline ran on all three and on Fedora 45 (2026-12-21, containers on aarch64: `--version`, `doctor`, listing a zip);
-  the x86_64 one, 89 MB, built and run under emulation, ran on Ubuntu 20.04 and AlmaLinux 8.
+  the x64 one, 89 MB, built and run under emulation, ran on Ubuntu 20.04 and AlmaLinux 8.
 - **Not for musl** (Alpine): the interpreter is built for glibc.
 - **Its signature** is the release's: `SHA256SUMS` lists it, and the release key signs that list.
 
