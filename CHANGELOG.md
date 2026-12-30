@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** `ext-deleted` gave a hash of blocks that two deleted files name where nothing tells which one had them last, and
+  called both recoverable. `recovery` now begins `not known to be the file's blocks`, and no hash is given.
 - **Fixed, can affect results:** `ext-deleted` gave some deleted files as recoverable, with a hash, though another file had had their blocks since.
   It now compares the block bitmaps in the journal too. `recovery` says `overwritten` and no hash is given. Where another file got the blocks and
   lost them within one transaction, nothing on the volume shows it, and the row has only the standing words.

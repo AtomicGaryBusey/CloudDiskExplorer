@@ -601,12 +601,17 @@ def test_one_with_no_time_is_not_hidden_by_one_deleted_before():
     data[table + (third - 1) * size:table + third * size] = raw
     rows = {r["inode"]: r["recovery"] for r in _run(data, "ext-deleted")[0]}
     assert f"; 3 of its blocks are named by another deleted inode too ({third}), and nothing here tells" in rows[first]
+    assert rows[first].startswith("not known to be the file's blocks: ")
 
 
 def test_two_deleted_in_one_second_name_the_same_blocks():
     data, first, second, _ = _two_deleted_with_their_blocks(DTIME, second_from=1)
-    rows = {r["inode"]: r["recovery"] for r in _run(data, "ext-deleted")[0]}
+    found = {r["inode"]: r for r in _run(data, "ext-deleted")[0]}
+    rows = {number: r["recovery"] for number, r in found.items()}
     for number, other in ((first, second), (second, first)):
+        # neither is called recoverable, or gets a hash of what can be the other one's data (the MCP session's question, 2026-12-29)
+        assert rows[number].startswith("not known to be the file's blocks: the journal gives them and none is in use now (")
+        assert found[number]["sha256"] is None and found[number]["data_runs"]
         assert f"; 2 of its blocks are named by another deleted inode too ({other}), and nothing here tells which file " \
                "had them last" in rows[number]
 

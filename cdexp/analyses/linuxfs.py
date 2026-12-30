@@ -2474,6 +2474,8 @@ def run_ext_deleted(session, opts, log) -> Result:
                     again += 1
                     whose = whose or ("a folder's or another structure's", f"by {_tx_text(by_order[logged_last[b]])}")
                 elif rival and not (deleted and gone and gone < deleted):       # one deleted first had them before this file
+                    taken += b not in places
+                    later += b not in places
                     rivals[rival] = rivals.get(rival, 0) + 1
             total += count
             length = min(count * bs, max(0, size - logical * bs))
@@ -2501,6 +2503,8 @@ def run_ext_deleted(session, opts, log) -> Result:
         elif in_use == 0 and again:
             text = (f"overwritten: {again} of {total} blocks held other data since, though none is in use now "
                     f"({whose[0]}, {whose[1]})")
+        elif in_use == 0 and rivals and not doubted:
+            text = f"not known to be the file's blocks: the journal gives them and none is in use now {WHILE_FREE[:-1]}, {CHANGED_AFTER})"
         elif in_use == 0:
             text = f"recoverable: the journal gives its blocks and none is in use now {WHILE_FREE[:-1]}, {CHANGED_AFTER})"
         elif in_use < total:
