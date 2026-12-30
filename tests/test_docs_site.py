@@ -172,3 +172,14 @@ def test_a_link_to_a_heading_finds_it_on_its_page(staged):
                 if anchor not in held[page]:
                     lost.append((name, target))
     assert not lost and checked > 200
+
+
+def test_a_colon_before_a_name_and_a_bracket_stays_text(staged):
+    """Docusaurus read `parents:DIR[+DIR]#CHILD` in the options' help as a directive, and the page showed
+    `parents+DIR#CHILD`: outside code the colon is escaped, inside code nothing is added."""
+    site, docs = staged
+    assert site.plain_colons("a:DIR[+DIR]#C and at:OFFSET, http://x/[y]\n") == "a\\:DIR[+DIR]#C and at:OFFSET, http://x/[y]\n"
+    for kept in ("`a:DIR[+B]` and ``x`:y{z}``\n", "a `code\nb:DIR[+B]` c\n", "```\na:DIR[+B]\n\nb:C{d}\n```\n", "a\\:DIR[+B]\n"):
+        assert site.plain_colons(kept) == kept
+    syntax = (docs / "cli" / "syntax.md").read_text(encoding="utf-8")
+    assert "parents\\:DIR[+DIR]#CHILD" in syntax and "parents:DIR[+DIR]#CHILD" not in syntax
