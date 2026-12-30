@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -295,6 +296,63 @@ def test_the_packages_workflow_signs_and_uploads_nothing():
     assert "upload" not in text.split("jobs:", 1)[1] and "gh release" not in text
     used = re.findall(r"uses: (\S+)", text)
     assert used and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u) for u in used), used
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the macOS package is made with a Mac's own tools")
+def test_the_installer_does_not_name_who_built_it(package, tmp_path):
+    """Its table of contents had the building account's name and group on two of its files, as pkgbuild writes them."""
+    import getpass
+
+    (tmp_path / "root" / "usr").mkdir(parents=True)
+    (tmp_path / "root" / "usr" / "some.txt").write_text("some text\n" * 500)
+    package.run("pkgbuild", "--root", tmp_path / "root", "--identifier", "org.example.some", "--version", "1.0", tmp_path / "some.pkg")
+    package.run("productbuild", "--synthesize", "--package", tmp_path / "some.pkg", tmp_path / "distribution.xml")
+    built, made = tmp_path / "built.pkg", tmp_path / "made.pkg"
+    package.run("productbuild", "--distribution", tmp_path / "distribution.xml", "--package-path", tmp_path, built)
+    with pytest.raises(SystemExit, match="built.pkg: its table of contents gives the building Mac's .*user"):
+        package.refuse_named(built)
+    package.nameless(built, tmp_path / "contents", made)
+    said = package.run("xar", "-tvf", made)
+    assert getpass.getuser() not in said and "1970-01-01" in said and str(time.gmtime().tm_year) not in said
+    # Apple's own tools take it, and every file in it is the same
+    for name, pkg in (("a", built), ("b", made)):
+        package.run("pkgutil", "--expand", pkg, tmp_path / name)
+    files = [{p.relative_to(tmp_path / n).as_posix(): p.read_bytes() for p in (tmp_path / n).rglob("*") if p.is_file()} for n in "ab"]
+    assert files[0] == files[1] and {"Distribution", "some.pkg/Payload", "some.pkg/Bom"} <= set(files[1])
+    assert "./usr/some.txt" in package.run("pkgutil", "--payload-files", made)
+
+
+@pytest.mark.parametrize("signed", [False, True])
+def test_the_package_is_made_nameless_before_it_is_signed(package, monkeypatch, tmp_path, signed):
+    """The whole macOS step with Apple's tools recorded: a signature is on the package as it is given out, and what
+    productsign made of it is looked at too."""
+    ran = []
+
+    def run(*args, **kwargs):
+        ran.append(Path(str(args[0])).name)
+        if args[0] == "productbuild" and "--synthesize" in args:
+            Path(args[-1]).write_text('<installer-gui-script hostArchitectures="x"></installer-gui-script>', encoding="utf-8")
+        return ""
+    monkeypatch.setattr(package, "run", run)
+    monkeypatch.setattr(package.sys, "platform", "darwin")
+    monkeypatch.setattr(package, "prepared", lambda work, home, *a: home.mkdir(parents=True) or "1.2.3")
+    monkeypatch.setattr(package, "needs_newer", lambda *a: [])
+    monkeypatch.setattr(package, "check", lambda *a: None)
+    monkeypatch.setattr(package, "said", lambda path, home, how: path)
+    monkeypatch.setattr(package, "nameless", lambda built, contents, to: (ran.append("nameless"), to.write_bytes(b"p")))
+    monkeypatch.setattr(package, "refuse_named", lambda path: (ran.append("refuse_named"), path.write_bytes(b"signed")))
+    signing = None
+    if signed:
+        signing = package.Signing.__new__(package.Signing)
+        signing.installer = "B" * 40
+        for name in ("confirm", "programs"):
+            monkeypatch.setattr(signing, name, lambda *a: None, raising=False)
+        monkeypatch.setattr(signing, "release_wheel", lambda folder: folder, raising=False)
+        monkeypatch.setattr(signing, "notarize", lambda path: ran.append("notarize"), raising=False)
+    made = package.macos(tmp_path / "out", None, False, signing, tmp_path if signed else None)
+    assert ran == ["pkgbuild", "productbuild", "productbuild", "nameless",
+                   *(["productsign", "refuse_named", "notarize"] if signed else [])]
+    assert made.read_bytes() == (b"signed" if signed else b"p") and ("unsigned" in made.name) is not signed
 
 
 APP, INSTALLER = "A" * 40, "B" * 40

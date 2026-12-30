@@ -1463,10 +1463,9 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   workflow, no Python or REST reference. Phases 1 and 2 done 2026-12-05 (the local site; generated syntax and
   optional-readers pages, llms.txt, the build in tools/ci.py and a hand-started workflow, offline checked).
   Next: phases 3 (hosting) and 4 (releases), each on the owner's word. Hosting (Azure Static Web Apps) and release integration wait for the owner's word.
-- [ ] **macOS package, before the first is published: its wrapper names the builder (found 2026-12-23).** The table of
-  contents of the `.pkg` (`xar -tvf`) has the build's time and the builder's account name on `Bom` and `Payload`, which Apple's
-  `pkgbuild` takes from its own files. Pack it without them (`xar --distribution` leaves owners and times out), check that
-  Installer takes it and that signing keeps it so, and add a test that the account's name is not in the package.
+- [x] (done 2026-12-29) macOS package: its table of contents named the building account. It is packed again without owners and times before it is
+  signed, and a build whose package has them stops, the signed one too. The time of the packing itself stays: `xar` always writes it.
+- [ ] macOS package: Installer has not yet installed one that was packed again (packages.yml does it on GitHub's Macs), and no signed one was made.
 - [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** Try install, upgrade and removal on a throwaway
   machine (the owner's choice of which); build the x64 one; the licence texts of uv's launchers and yara-x.
 - [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.

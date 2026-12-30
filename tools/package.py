@@ -587,6 +587,27 @@ class Signing(SignedRelease):
         run("spctl", "--assess", "--type", "install", package)
 
 
+def refuse_named(package: Path) -> None:
+    """Stop where the package's table of contents has an owner, a time or an inode of a file on the building Mac."""
+    with tempfile.TemporaryDirectory(prefix=WORK) as folder:
+        toc = Path(folder) / "toc.xml"
+        run("xar", f"--dump-toc={toc}", "-f", package)
+        found = sorted(set(re.findall(r"<(user|group|uid|gid|mtime|ctime|atime|inode|deviceno)>", toc.read_text(encoding="utf-8"))))
+    if found:
+        raise SystemExit(f"{package.name}: its table of contents gives the building Mac's {', '.join(found)}")
+
+
+def nameless(built: Path, contents: Path, package: Path) -> None:
+    """The same installer package without the building account's name: pkgbuild takes the owner and the times of its own
+    files into the table of contents, and has no option against it. Every file in it stays as it was, byte for byte."""
+    contents.mkdir()
+    run("xar", "-xf", built, cwd=contents)
+    first = ["Distribution"] if (contents / "Distribution").exists() else []
+    run("xar", "--distribution", "--compression", "gzip", "--no-compress", "Payload$", "-cf", package.resolve(), *first,
+        *sorted(p.name for p in contents.iterdir() if p.name not in first), cwd=contents)
+    refuse_named(package)
+
+
 def macos(out: Path, wheel: Path | None, allow_dirty: bool, signing: Signing | None = None,
           released: Path | None = None) -> Path:
     if sys.platform != "darwin":
@@ -627,10 +648,13 @@ def macos(out: Path, wheel: Path | None, allow_dirty: bool, signing: Signing | N
         out.mkdir(parents=True, exist_ok=True)
         name = f"CloudDiskExplorer-{version}-macos-{arch}"
         package = work / f"{name}.pkg" if signing else out / f"{name}-unsigned.pkg"
-        run("productbuild", "--distribution", distribution, "--package-path", work, "--resources", resources,
-            *(("--sign", signing.installer, "--timestamp") if signing else ()), package)
+        built = work / "built.pkg"
+        run("productbuild", "--distribution", distribution, "--package-path", work, "--resources", resources, built)
+        nameless(built, work / "contents", work / "nameless.pkg" if signing else package)
         if not signing:
             return said(package, home, "unsigned: for testing, not for publishing")
+        run("productsign", "--sign", signing.installer, "--timestamp", work / "nameless.pkg", package)
+        refuse_named(package)
         signing.notarize(package)           # in the work folder until Apple accepts it: a refused one is not left in out
         return said(Path(shutil.copy2(package, out / package.name)), home, "signed, notarized and stapled")
 
