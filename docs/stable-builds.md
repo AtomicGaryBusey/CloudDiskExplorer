@@ -192,13 +192,13 @@ Commit `ea84e00d5080a9812a9285ab8e84f5f35dcbf606`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,101 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 67 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,137 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 149 min |
 | Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
-| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 10,141 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11, 3.12, 3.13, 3.14: 191 passed each; both installs passed | 144 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `07539cd2` (`mcp-stable-20261229c`), whose suite passed against it on macOS (12,537 passed, 88 skipped, 0 failed)
-and Windows x64 (12,500 passed, 125 skipped, 0 failed).
+The MCP server's build for it is `07539cd2` (`mcp-stable-20261229c`), whose suite passed against it on macOS (12,537 passed, 88 skipped, 0 failed),
+Windows x64 (12,500 passed, 125 skipped, 0 failed) and Windows ARM64 (12,529 passed, 96 skipped, 0 failed).
 
 ### stable-20261229b: a4fe3732 (named 2026-12-29, tag object `bdf448d4`)
 
