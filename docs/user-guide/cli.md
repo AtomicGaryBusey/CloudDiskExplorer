@@ -1917,9 +1917,12 @@ read from. The view has its own index.
   sizes, contents, owners, modes and link targets are those that Linux 6.8 gives after its replay. Of 278 logs with fast commits that were damaged on purpose, there was no view of each one that Linux 6.8 refused to mount, and the same names and contents of the others.
 - **The orphan list** (XFS: unlinked inodes). After its replay Linux also frees files that were open though deleted, and
   finishes files being cut to size. The view does not. Its note counts them.
-- **XFS: what the log had begun and not finished.** Linux finishes it after the replay, and the view does not. Extents to
-  free, and updates of the reverse map or of reference counts, change no file: the note counts them. Block map and attribute
-  updates can change a file: where there are any, the note begins with how many were left out. Quota records are left out
+- **XFS: what the log had begun and not finished.** Linux finishes it after the replay. The view does so for block map updates, which
+  decide the blocks that a file's contents are in (blocks shared between files, and files that `xfs_fsr` was moving). It cannot where the
+  file's list of extents would need a new block, and attribute updates are not finished: the note then begins with how many
+  were left out, and names the inodes of the files. Extents to free, and updates of the reverse map or of reference counts, change
+  no file: the note counts them. On 76 random volumes with work of this kind, cut off from Linux 6.8, 101 of 106 such updates were finished, and
+  every file but the 5 left out had the contents and extents that Linux gives it. Quota records are left out
   too, and counted.
 - **XFS version 4** (as RHEL 7 and older made them by default) has no checksums in its blocks. cdexp checks those of the log's
   records, where Linux wrote them, and the parts of each inode, as Linux does. Compared with Linux 6.8 on 265 random volumes copied

@@ -415,7 +415,10 @@ text) had these already. Left:
   file data with data=journal) is said to be used "as metadata" since, where the block bitmaps show no other use, and the file gets its hash. On 160
   new volumes with data=journal and a mark in every sector no row was such a one, and none of 208 hashes was of another file's data.
 - [x] (done 2026-12-29) `LABEL@replayed` for ext4's fast commits (ext3, ext4 without them, XFS and Btrfs: done before; XFS version 4 2026-12-29).
-- [ ] `LABEL@replayed`: XFS block map and attribute updates that the log had begun and not finished. ext4 fast commits that change a folder
+- [x] (done 2026-12-29) `LABEL@replayed`: XFS block map updates that the log had begun and not finished are finished. Before, 44 of 1,965 files on 40
+  random volumes had other contents than Linux gives them.
+- [ ] `LABEL@replayed`: XFS block map updates that need a new block of the file's B+tree, and attribute updates (on volumes read here Linux logs them with a debug option
+  only). ext4 fast commits that change a folder
   whose names are in its inode (`inline_data`), or that give blocks to a file that has no extents.
 - [x] (done 2026-12-25) `check-volume` on XFS version 5: the checksum of every block of the volume's own structures.
 - [x] (done 2026-12-25) XFS: the same said by `ls`, `stat` and the index of the inode or folder they read.

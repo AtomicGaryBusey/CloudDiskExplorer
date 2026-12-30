@@ -131,7 +131,7 @@ UNIX_WALKED = ("ext", "xfs")
 # LABEL@replayed (replayed.py), ext: 2, with its fast commits (extfast.py)
 REPLAY_READER = "2"
 # LABEL@replayed, XFS (xfsreplay.py): 1, version 5, without what the log had begun and not finished
-XFS_REPLAY_READER = "1"
+XFS_REPLAY_READER = "2"
 # ext, as it lies and replayed. 1: a file whose inode holds nothing is said to be lost, not listed as empty
 # 2: what an entry is comes from its inode, not from the folder that names it
 EXT_READER = "2"

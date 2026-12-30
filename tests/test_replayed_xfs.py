@@ -700,8 +700,8 @@ def test_the_gui_lists_it_and_says_why_there_is_none(cut, log, tmp_path, server)
     base, view = server.json("GET", "/api/disks/x")["volumes"]
     assert (view["label"], view["offset"], view["fs_type"]) == ("0@replayed", None, "xfs")
     assert {k: v for k, v in view["replayed"].items() if k != "note"} == {
-        "of": "0", "transactions": 1, "blocks": 10, "different_in_place": 10, "updates_left_out": 0, "intents_not_finished": 0,
-        "orphans_not_finished": 1}
+        "of": "0", "transactions": 1, "blocks": 10, "different_in_place": 10, "updates_left_out": 0, "updates_finished": 0,
+        "intents_not_finished": 0, "orphans_not_finished": 1}
     bad = tmp_path / "bad.img"
     bad.write_bytes(log.write(damage="no checksum"))
     server.json("POST", "/api/disks", {"name": "bad", "url": str(bad)}, expect=201)

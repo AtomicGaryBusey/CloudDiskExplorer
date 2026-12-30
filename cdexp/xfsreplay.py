@@ -14,9 +14,10 @@ Linux 6.8's fs/xfs/xfs_log_recover.c and the xfs_*_item_recover.c files are foll
   times they were written, and one that was written more often than the log's copy tells is kept.
 - A logged inode is in the log's own form, in the byte order of the machine: it is converted as Linux does.
 
-What Linux does after that is counted, not done (`XfsReplay`): intents without their done item, and unlinked inodes.
-Freeing extents, and the reverse map and reference counts, change no file; a block map or attribute intent can, and is
-said first. Quota blocks are left out and counted: they are no file's.
+Of what Linux does after that, block map intents without their done item are finished (`_Map`), where that needs no new
+block of the file's B+tree: which one Linux takes is not known. The rest is counted, not done (`XfsReplay`): other intents,
+and unlinked inodes. Freeing extents, and the reverse map and reference counts, change no file; a block map intent that is
+left, or an attribute intent, can, and is said first. Quota blocks are left out and counted: they are no file's.
 
 A logged block has the checksum and LSN it had in memory, both older than its contents. Linux puts them right as it
 writes; here nothing is written, so a checksum of a block laid over says nothing.
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import errno
 import struct
+from bisect import bisect_right
 from array import array
 from collections import OrderedDict
 
@@ -45,6 +47,7 @@ MAX_HELD = 128 << 20              # bytes of pieces kept in memory: inodes conve
 MAX_OPEN = 192 << 20              # bytes of transactions whose commit is not read yet
 REGION_COST = 400                 # what a region takes beside its bytes
 MAX_INTENTS = 1 << 20
+MAX_MAPPED, MAX_MAP_BLOCKS, MAX_MAP_FILES = 1 << 20, 1 << 14, 1 << 12   # read to finish block map updates: extents, tree blocks, files
 MAX_AGS = 1 << 16                 # allocation groups whose unlinked lists are followed
 HELD = 1 << 63
 KNOWN_RO, KNOWN_INCOMPAT, KNOWN_LOG = 0xF, 0x3F, 0x1
@@ -64,6 +67,9 @@ INTENTS = {0x1236: "extents to free", 0x1240: "reverse map updates", 0x1242: "re
            0x1244: "block map updates", 0x1246: "attribute updates"}
 DONE = {kind + 1: kind for kind in INTENTS}
 CHANGE_FILES = ("block map updates", "attribute updates")
+MAP_UPDATES = 0x1244
+MAPPED, UNMAPPED, UNWRITTEN = 1, 2, 1 << 30     # what a block map update does (its low byte), and of what kind the extent is
+MAX_EXTENT, MAX_OFFSET = (1 << 21) - 1, 1 << 54
 QUOTA_ITEMS = (L.LI_DQUOT, L.LI_QUOTAOFF)
 
 # a version 5 block's LSN, UUID and CRC, by its magic
@@ -596,6 +602,8 @@ class XfsReplay(Replay):
     def __init__(self):
         super().__init__()
         self.intents: dict[str, int] = {}               # what Linux would still finish, by its kind
+        self.finished = self.finished_files = 0         # block map updates finished here as Linux would, and of how many files
+        self.unfinished_inodes: list = []               # the files of those that are left out
         self.quota = 0                                  # quota items and blocks left out
 
     @property
@@ -604,13 +612,16 @@ class XfsReplay(Replay):
 
     @property
     def unfinished(self) -> dict:
-        return {"updates_left_out": self.left_out, "intents_not_finished": sum(self.intents.values()) - self.left_out,
+        return {"updates_left_out": self.left_out, "updates_finished": self.finished, "intents_not_finished": sum(self.intents.values()) - self.left_out,
                 "orphans_not_finished": len(self.orphans)}
 
     @property
     def note(self) -> str:
         said = (f"{_count(self.transactions, 'transaction')} ({self.first} to {self.last}), {_count(self.blocks, 'block')} "
                 f"read from the log, {self.differs} of them different in place")
+        if self.finished:
+            said += (f". {_count(self.finished, 'block map update')} that the log had begun, of "
+                     f"{_count(self.finished_files, 'file')}, {'is' if self.finished == 1 else 'are'} finished here, as Linux does")
         if self.left_out:
             what = " and ".join(f"{self.intents[k]} {k}" for k in CHANGE_FILES if self.intents.get(k))
             text = (f"{what} begun in the log and not finished there {'is' if self.left_out == 1 else 'are'} left out, so "
@@ -625,6 +636,9 @@ class XfsReplay(Replay):
         if rest:
             text += (f". Linux would then also finish what the log had begun, which changes no file: {', '.join(rest)}. Not "
                      f"done here")
+        if self.unfinished_inodes:
+            text += (f". The block map updates left out are of {'file' if len(self.unfinished_inodes) == 1 else 'files'} with inode "
+                     f"{', '.join(map(str, self.unfinished_inodes[:8]))}{' and others' if len(self.unfinished_inodes) > 8 else ''}")
         if self.orphans_more and not self.orphans:
             text += ". A list of unlinked inodes, which Linux would then free, is damaged: they are not counted"
         if self.quota:
@@ -799,17 +813,17 @@ class _Changes:
             elif kind == L.LI_INODE:
                 self.inode(regions)
             elif kind in INTENTS or kind in DONE:
-                self.intent(kind, regions[0].data)
+                self.intent(kind, regions[0].data, regions[0].places[0][1])
             else:
                 self.replay.quota += 1
 
-    def intent(self, kind: int, data: bytes) -> None:
+    def intent(self, kind: int, data: bytes, origin: int) -> None:
         if len(data) < 16:
             raise refused("the log has a damaged intent")
         number, = struct.unpack_from("<Q", data, 8)
         if kind in DONE:
             self.open[DONE[kind]].pop(number, None)
-        elif not self.open[kind].put(number, True):
+        elif not self.open[kind].put(number, (bytes(data[:48]), len(data), origin) if kind == MAP_UPDATES else True):
             raise NoReplay(f"the log holds more than {MAX_INTENTS} intents")
 
     def _place(self, daddr: int, length: int) -> int:
@@ -977,6 +991,25 @@ class _Changes:
             if raw[i:i + 2] != b"IN" or raw[i + 4] not in ((3,) if self.sb.v5 else (1, 2)):
                 raise refused(f"what the log takes for the inodes at volume byte {at} are none")
 
+    def finish_maps(self) -> None:
+        """The block map updates that the log had begun and not finished (copied blocks put in their file's place, blocks
+        shared with another file), done as Linux does them after its replay. All of a file's are done or none: those that
+        cannot be are left open, and counted."""
+        table, files = self.open[MAP_UPDATES], {}
+        for number, (data, size, origin) in table.items():
+            if size == 48 and len(data) == 48:
+                files.setdefault(struct.unpack_from("<Q", data, 16)[0], []).append((number, data, origin))
+        self.extents_left, self.map_blocks_left = MAX_MAPPED, MAX_MAP_BLOCKS
+        for ino, updates in list(files.items())[:MAX_MAP_FILES]:
+            tree = _Map(self, ino)
+            if tree.sound and all(tree.update(*struct.unpack_from("<QQII", data, 24)) for _, data, _ in updates) \
+                    and tree.write(updates[-1][2]):
+                self.replay.finished += len(updates)
+                self.replay.finished_files += 1
+                for number, _, _ in files.pop(ino):
+                    table.pop(number, None)
+        self.replay.unfinished_inodes = sorted(files)
+
     def differs(self) -> int:
         """The blocks whose contents are others in place. An LSN and a checksum alone are not contents."""
         out = 0
@@ -990,6 +1023,187 @@ class _Changes:
                         old[start:start + n] = new[start:start + n] = bytes(n)
                 out += old != new
         return out
+
+
+class _Map:
+    """The extents of a file's contents as the replayed volume has them, to change and to put back in the same inode and
+    B+tree blocks. `sound`: they could be read, and are what Linux can have written."""
+
+    def __init__(self, changes: _Changes, ino: int):
+        self.changes, self.sb, self.view, self.ino = changes, changes.sb, changes.view, ino
+        self.records: list = []                         # (offset in the file, block, blocks, whether unwritten)
+        self.leaves: list = []                          # (byte, the offset its first record has)
+        self.nodes: list = []                           # (byte, its block, [the leaf that each child begins with])
+        self.delta = 0                                  # blocks the file has more
+        self.head = 72 if self.sb.v5 else 24
+        self.sound = self._read()
+
+    def _on_volume(self, fsb: int, blocks: int = 1) -> bool:
+        sb = self.sb
+        ag, start = fsb >> sb.agblklog, fsb & (1 << sb.agblklog) - 1
+        return ag < sb.agcount and start + blocks <= sb.agblocks and sb.byte(fsb) + blocks * sb.block <= sb.size
+
+    def _read(self) -> bool:
+        sb = self.sb
+        if not self._on_volume(self.ino >> sb.inopblog) or self.ino & (1 << sb.inopblog) - 1 >= sb.per:
+            return False
+        self.at = sb.inode_byte(self.ino)
+        self.raw = raw = bytearray(self.view.at(self.at, sb.inode))
+        if len(raw) < sb.inode or raw[:2] != b"IN" or raw[4] != (3 if sb.v5 else 2) or raw[91] & 1 or \
+                sb.v5 and struct.unpack_from(">Q", raw, 152)[0] != self.ino:            # (raw[91] & 1: a realtime file)
+            return False
+        mode, self.form = struct.unpack_from(">H", raw, 2)[0], raw[5]
+        self.start, fork = CORE if sb.v5 else CORE_V2, raw[82] * 8
+        self.room = fork or sb.inode - self.start
+        self.many = sb.v5 and bool(raw[127] & NREXT64)
+        told, = struct.unpack_from(">Q", raw, 24) if self.many else struct.unpack_from(">I", raw, 76)
+        if mode >> 12 != 8 or self.start + self.room > sb.inode or told > self.changes.extents_left:
+            return False
+        if self.form == 2:
+            if told > self.room // 16:
+                return False
+            self._take(raw[self.start:self.start + told * 16])
+        elif self.form != 3 or not self._walk(raw[self.start:self.start + self.room]):
+            return False
+        end = 0
+        for offset, fsb, blocks, _ in self.records:
+            if offset < end or not blocks or not self._on_volume(fsb, blocks):
+                return False
+            end = offset + blocks
+        return len(self.records) == told
+
+    def _take(self, raw: bytes) -> None:
+        self.changes.extents_left -= len(raw) // 16
+        for high, low in struct.iter_unpack(">QQ", raw):
+            self.records.append((high >> 9 & MAX_OFFSET - 1, (high & 0x1FF) << 43 | low >> 21, low & MAX_EXTENT, high >> 63))
+
+    def _walk(self, root: bytes) -> bool:
+        """The tree's leaves from the left. A block is met once, one level below the one that names it."""
+        block, seen = self.sb.block, set()
+        self.root_level, count = struct.unpack_from(">HH", root)
+        most = (self.room - 4) // 16
+        if not 0 < self.root_level < 10 or not 0 < count <= most:
+            return False
+        self.root = (count, [])
+        todo = [(fsb, self.root_level - 1, self.root[1]) for fsb in struct.unpack_from(f">{count}Q", root, 4 + 8 * most)][::-1]
+        while todo:
+            fsb, level, firsts = todo.pop()
+            if not self._on_volume(fsb) or fsb in seen or not self.changes.map_blocks_left:
+                return False
+            seen.add(fsb)
+            self.changes.map_blocks_left -= 1
+            at = self.sb.byte(fsb)
+            raw = self.view.at(at, block)
+            if len(raw) < block or raw[:4] != (b"BMA3" if self.sb.v5 else b"BMAP") or \
+                    self.sb.v5 and struct.unpack_from(">Q", raw, 56)[0] != self.ino:
+                return False
+            its, count = struct.unpack_from(">HH", raw, 4)
+            most = (block - self.head) // 16
+            if its != level or not 0 < count <= most:
+                return False
+            firsts.append(len(self.leaves))
+            if level:
+                self.nodes.append((at, raw, []))
+                todo += [(child, level - 1, self.nodes[-1][2])
+                         for child in struct.unpack_from(f">{count}Q", raw, self.head + 8 * most)][::-1]
+            else:
+                self.leaves.append((at, struct.unpack_from(">Q", raw, self.head)[0] >> 9 & MAX_OFFSET - 1))
+                self._take(raw[self.head:self.head + 16 * count])
+                if self.changes.extents_left < 0:
+                    return False
+        return True
+
+    def update(self, fsb: int, offset: int, blocks: int, flags: int) -> bool:
+        """One update, as the log has it. False: not one that Linux can do here."""
+        what = flags & 0xFF
+        if what not in (MAPPED, UNMAPPED) or flags & ~(0xFF | UNWRITTEN) or not 0 < blocks <= MAX_EXTENT or \
+                offset + blocks > MAX_OFFSET or not self._on_volume(fsb, blocks):
+            return False
+        records, end = self.records, offset + blocks
+        first = bisect_right(records, (offset, -1, 0, 0))
+        if first and records[first - 1][0] + records[first - 1][2] > offset:
+            first -= 1
+        last = first
+        while last < len(records) and records[last][0] < end:
+            last += 1
+        if what == MAPPED:
+            if first != last:
+                return False                            # blocks are there already
+            new = [(offset, fsb, blocks, int(bool(flags & UNWRITTEN)))]
+            if first and self._joins(records[first - 1], new[0]):
+                first -= 1
+                new = [(records[first][0], records[first][1], records[first][2] + blocks, new[0][3])]
+            if last < len(records) and self._joins(new[0], records[last]):
+                new = [(*new[0][:2], new[0][2] + records[last][2], new[0][3])]
+                last += 1
+            self.delta += blocks
+        else:
+            new = []
+            for start, place, length, unwritten in records[first:last]:
+                if start < offset:
+                    new.append((start, place, offset - start, unwritten))
+                if start + length > end:
+                    new.append((end, place + end - start, start + length - end, unwritten))
+                self.delta -= min(start + length, end) - max(start, offset)
+        records[first:last] = new
+        return True
+
+    @staticmethod
+    def _joins(a: tuple, b: tuple) -> bool:
+        return a[0] + a[2] == b[0] and a[1] + a[2] == b[1] and a[3] == b[3] and a[2] + b[2] <= MAX_EXTENT
+
+    @staticmethod
+    def _packed(records: list) -> bytes:
+        return b"".join(struct.pack(">QQ", unwritten << 63 | offset << 9 | fsb >> 43, (fsb & (1 << 43) - 1) << 21 | blocks)
+                        for offset, fsb, blocks, unwritten in records)
+
+    def _shares(self) -> list | None:
+        """Each leaf's records: those of its own offsets, or as many for each where a leaf would have none or too many.
+        None where they need another block, which only Linux can choose."""
+        most, n, leaves = (self.sb.block - self.head) // 16, len(self.records), len(self.leaves)
+        cuts = [0, *(bisect_right(self.records, (first, -1, 0, 0)) for _, first in self.leaves[1:]), n]
+        if any(not 0 < b - a <= most for a, b in zip(cuts, cuts[1:])):
+            cuts = [n * k // leaves for k in range(leaves + 1)]
+            if any(not 0 < b - a <= most for a, b in zip(cuts, cuts[1:])):
+                return None
+        return [self.records[a:b] for a, b in zip(cuts, cuts[1:])]
+
+    def write(self, origin: int) -> bool:
+        """The changed list put where the old one was. False, with nothing changed, where there is no room for it."""
+        sb, raw, out, n = self.sb, self.raw, [], len(self.records)
+        if n <= self.room // 16:                        # it fits in the inode, and Linux frees the tree's blocks then
+            self.delta -= len(self.leaves) + len(self.nodes)
+            raw[5] = 2
+            raw[self.start:self.start + n * 16] = self._packed(self.records)
+        elif self.form == 2:
+            return False
+        else:
+            shares = self._shares()
+            if shares is None:
+                return False
+            for (at, _), records in zip(self.leaves, shares):
+                old = self.view.at(at, sb.block)
+                new = bytearray(old)
+                struct.pack_into(">H", new, 6, len(records))
+                new[self.head:self.head + 16 * len(records)] = self._packed(records)
+                out.append((at, old, new))
+            for at, old, firsts in self.nodes:
+                new = bytearray(old)
+                struct.pack_into(f">{len(firsts)}Q", new, self.head, *(shares[k][0][0] for k in firsts))
+                out.append((at, old, new))
+            count, firsts = self.root
+            struct.pack_into(f">{count}Q", raw, self.start + 4, *(shares[k][0][0] for k in firsts))
+        out = [(at, new) for at, old, new in out if old != new]
+        if len(self.view.held) + len(out) * sb.block + sb.inode > MAX_HELD or len(self.view.map) + len(out) + 1 > self.view.map.limit:
+            return False
+        blocks = struct.unpack_from(">Q", raw, 64)[0] + self.delta
+        if blocks < 0:
+            return False
+        struct.pack_into(">Q", raw, 64, blocks)
+        struct.pack_into(*((">Q", raw, 24) if self.many else (">I", raw, 76)), n)
+        for at, new in [*out, (self.at, raw)]:
+            self.view.hold(at, new, origin)
+        return True
 
 
 def cluster_size(sb: _Volume) -> int:
@@ -1104,6 +1318,7 @@ def replay(volume) -> tuple[Overlay, Replay]:
     changes = _Changes(volume.fh, sb, view, cancelled, made)
     for lsn, items in log.transactions():
         changes.transaction(lsn, items)
+    changes.finish_maps()
     made.intents = {INTENTS[kind]: len(table) for kind, table in changes.open.items() if table}
     made.blocks, made.differs = len(view.map), changes.differs()
     if not made.differs:
