@@ -308,6 +308,11 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] `docs/user-guide/gui.md`, ACCESSIBILITY.md's keyboard check, the sweep's step for it (`tests/gui/sweep.py`), tests with a stand-in PhotoRec, and
   one real run on each platform.
 
+## Journal filters missing from the GUI's dialog (documentation review, 2026-12-30)
+
+- [ ] The Change journal dialog has no `--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles` and `--lifecycle-reason`. The API
+  takes them all, so only the dialog is missing.
+
 ## Platform test coverage
 
 - [x] tests/test_secreview_cloud.py's planted-link test skips on every win32 (`skipif sys.platform == "win32"`), not

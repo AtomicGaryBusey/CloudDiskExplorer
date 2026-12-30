@@ -9,7 +9,7 @@ filesystem over HTTPS, fetching only the parts it needs.
 > Azure, AWS and Google Cloud are supported. Only the bottom layer (range reads and the list of written
 > blocks) is cloud-specific; everything above it is the same for all three.
 
-Documentation: [the index of all pages](docs/README.md), [the command line](docs/user-guide/cli.md), [the GUI](docs/user-guide/gui.md),
+Documentation: [the index of the pages](docs/README.md), [the command line](docs/user-guide/cli.md), [the GUI](docs/user-guide/gui.md),
 [what changed](CHANGELOG.md), and [what is planned or known to be missing](TODO.md).
 
 ## Why
@@ -47,7 +47,7 @@ optical and Apple images sit inside a container that is read the same way: raw C
 CloneCD) are mapped to their 2048 data bytes, and a DMG's compressed chunks are fetched and decompressed
 only when a read needs them.
 
-Also read by a directory walk: Btrfs (through `dissect.btrfs`; every subvolume and snapshot, those no folder leads to under `/(subvolume ID)`;
+Also read by a directory walk: Btrfs (through `dissect.btrfs`; subvolumes and snapshots, those no folder leads to under `/(subvolume ID)`, at most 100,000 of these;
 zlib, LZO and Zstandard compression), VMFS 5 and 6 (VMware
 datastores, through `dissect.vmfs`; the VMDKs inside are listed and their bytes read), UFS1 and UFS2 (BSD and Solaris
 FFS, through `dissect.ffs`), QNX4 and QNX6 (Power-Safe; car head units, industrial and medical devices: with
@@ -59,7 +59,7 @@ JFFS2 (both byte orders; zlib, LZO, rtime; CRCs checked; deleted files whose nod
 padded for a boot loader or not; its CRC checked). UBI and UBIFS are named, not read.
 
 ZFS (OpenZFS) pools are read by cdexp's own read-only reader (no `zpool import`): single disks, mirrors, stripes and
-RAID-Z1, Z2 and Z3, native encryption and every checksum OpenZFS writes (see **ZFS pools** under
+RAID-Z1, Z2 and Z3, native encryption, and the checksums OpenZFS writes but for fletcher2 (see **ZFS pools** under
 [Windows special cases](#windows-special-cases)). dRAID is read with its permutation maps taken from an installed
 OpenZFS (cdexp ships none: they are CDDL).
 
@@ -102,7 +102,8 @@ cdexp azure preserve web01 --to contosoevidence/case42 --sha256  # server-side e
 cdexp azure close web01 --delete-snapshot          # revoke, and delete the snapshot cdexp made
 ```
 
-Cloud Disk Explorer never reads a disk directly. A snapshot leaves the source disk untouched, and an active
+`cdexp azure open` reads a snapshot, never the disk itself. (`cdexp add` takes any URL you give it, so do not give it the
+URL of a disk in use.) A snapshot leaves the source disk untouched, and an active
 export SAS on a disk prevents its VM from starting. `--snapshot` is required before Cloud Disk Explorer
 creates anything in your subscription, and `close --delete-snapshot` only deletes snapshots that
 Cloud Disk Explorer created. SAS URLs are stored in `~/.config/clouddiskexplorer/sas/` with mode 0600.
@@ -546,7 +547,7 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
 - a sortable file grid with tabs;
 - a Properties pane with every timestamp and the MFT reference;
 - an Activities pane for index builds, exports and analyses;
-- an Analyze menu with every analysis of the command line (check-volume, check-times, journal,
+- an Analyze menu with the command line's analyses, but for `carve` (check-volume, check-times, journal,
   logfile, index-slack, mlog, check-archive, timeline, collect, diff; check-disk from a disk's **Check disk…**, and
   check-image from **Check image…** on an EnCase image),
   whose results can be saved byte for byte as the CLI prints them, and an Azure view for `azure disks`,
@@ -559,7 +560,8 @@ Most of what the command line does, the GUI does too; carving files (`cdexp carv
 [parity table](docs/reference/gui-api.md#parity-with-the-command-line) lists each command, and `—` marks those that the GUI does not have.
 
 It listens on 127.0.0.1 only and requires a per-session token, which reaches the browser through a
-private launch file and never through the command line. It sends no CORS headers.
+private launch file and never through the command line of a process. With `--no-browser` the link, with the token in it, is printed
+in your terminal: treat it as a password while the GUI runs. It sends no CORS headers.
 
 ### Encrypted volumes (BitLocker, LUKS, Azure Disk Encryption)
 
