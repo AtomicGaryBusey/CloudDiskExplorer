@@ -1,0 +1,27 @@
+{
+  "about": "The licence texts of what a package holds that brings none itself (tools/package.py, licence_texts). A sha256 is the text's with LF line ends, as its source has it. A new version of one needs its text looked at again: take it from the new tag, and change version, source and sha256 here.",
+  "uv": {
+    "version": "0.13.13",
+    "what": "the two .exe launchers of the Windows package",
+    "files": {
+      "uv-0.13.13-LICENSE-MIT": {
+        "source": "https://raw.githubusercontent.com/astral-sh/uv/0.13.13/LICENSE-MIT",
+        "sha256": "1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3"
+      },
+      "uv-0.13.13-LICENSE-APACHE": {
+        "source": "https://raw.githubusercontent.com/astral-sh/uv/0.13.13/LICENSE-APACHE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      }
+    }
+  },
+  "yara-x": {
+    "version": "1.24.0",
+    "what": "the yara_x library, whose wheel names its licence only",
+    "files": {
+      "yara-x-1.24.0-LICENSE": {
+        "source": "https://raw.githubusercontent.com/VirusTotal/yara-x/v1.24.0/LICENSE",
+        "sha256": "fdf05444c9178e662fa28810d94a1fa6ec32d7be798241c98094213317265880"
+      }
+    }
+  }
+}

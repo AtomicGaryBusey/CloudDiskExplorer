@@ -47,6 +47,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
 PINS = ROOT / "release" / "interpreters.json"
+LICENCES = ROOT / "release" / "licences.json"
 DOWNLOADS = Path.home() / ".local" / "share" / "cdexp-packaging" / "downloads"
 IDENTIFIER = "com.clouddiskexplorer.cdexp"          # the package's receipt: an upgrade replaces the files it lists
 FOLDER = "clouddiskexplorer"
@@ -162,6 +163,38 @@ def interpreter(target: str, downloads: Path = DOWNLOADS, pins: Path = PINS) -> 
     return kept
 
 
+def locked(name: str, lock: Path = ROOT / "requirements.lock") -> str:
+    """The version of a library that requirements.lock pins; "none" where it pins none."""
+    found = re.search(rf"^{re.escape(name)}==([^\s;\\]+)", lock.read_text(encoding="utf-8"), re.M)
+    return found[1] if found else "none"
+
+
+def uv_version() -> str:
+    """The version of the uv that builds this, whose launchers the Windows package holds."""
+    said = run("uv", "--version")
+    found = re.match(r"uv (\S+)", said)
+    if not found:
+        raise SystemExit(f"uv --version says no version: {said[:200]!r}")
+    return found[1]
+
+
+def licence_texts(home: Path, versions: dict[str, str], pins: Path = LICENCES) -> None:
+    """home/licenses: the texts of what brings none of its own, as release/licences.json lists them. `versions` is what
+    the package holds. A text of another version, or one changed since it was taken, stops the build."""
+    listed = json.loads(pins.read_text(encoding="utf-8"))
+    (home / "licenses").mkdir()
+    for name, version in versions.items():
+        entry = listed[name]
+        if version != entry["version"]:
+            raise SystemExit(f"release/licences.json holds the licence of {name} {entry['version']}, and the package would hold "
+                             f"{name} {version}: look at that version's licence, and bring its text and the list up to date")
+        for file, pinned in entry["files"].items():
+            text = (pins.parent / "licences" / file).read_bytes().replace(b"\r\n", b"\n")     # a checkout on Windows can have CRLF
+            if (found := hashlib.sha256(text).hexdigest()) != pinned["sha256"]:
+                raise SystemExit(f"release/licences/{file}: its SHA-256 is {found}, not the pinned {pinned['sha256']}")
+            (home / "licenses" / file).write_bytes(text)
+
+
 def wheel_commit(wheel: Path) -> tuple[str, dict]:
     """(version, build stamp) of a cdexp wheel, from the wheel itself."""
     with zipfile.ZipFile(wheel) as z:
@@ -200,7 +233,7 @@ def prune(python: Path) -> None:
 
 
 def assemble(home: Path, target: str, wheel: Path) -> None:
-    """home/python (interpreter, locked libraries, cdexp), home/bin (launchers), home/LICENSE."""
+    """home/python (interpreter, locked libraries, cdexp), home/bin (launchers), home/LICENSE, home/licenses."""
     home.mkdir(parents=True)
     with tarfile.open(interpreter(target)) as tar:
         tar.extractall(home, filter="data")
@@ -222,6 +255,7 @@ def assemble(home: Path, target: str, wheel: Path) -> None:
         script.write_text(LAUNCHER.format(name=name, run=how), encoding="utf-8")
         script.chmod(0o755)
     shutil.copy2(ROOT / "LICENSE", home / "LICENSE")
+    licence_texts(home, {"yara-x": locked("yara-x")})
     # compiled now, since a user cannot write there; with the sources' hashes, not their times, and the installed path
     for old in python.rglob("__pycache__"):
         shutil.rmtree(old)
@@ -230,7 +264,7 @@ def assemble(home: Path, target: str, wheel: Path) -> None:
 
 
 def assemble_windows(home: Path, target: str, wheel: Path) -> None:
-    """The same for Windows: home/python, home/bin (two .exe launchers), home/LICENSE."""
+    """The same for Windows: home/python, home/bin (two .exe launchers), home/LICENSE, home/licenses."""
     home.mkdir(parents=True)
     python = home / "python"
     with tarfile.open(interpreter(target)) as tar:
@@ -254,6 +288,7 @@ def assemble_windows(home: Path, target: str, wheel: Path) -> None:
     if wrong := [str(p.relative_to(home)) for p in pe_files(home) if pe_machine(p) != machine]:
         raise SystemExit(f"not built for {target}:\n  " + "\n  ".join(wrong))
     shutil.copy2(ROOT / "LICENSE", home / "LICENSE")
+    licence_texts(home, {"yara-x": locked("yara-x"), "uv": uv_version()})
     for old in python.rglob("__pycache__"):
         shutil.rmtree(old)
     # as on the others; the folder is known only when it is installed, so a traceback names files from the package's own

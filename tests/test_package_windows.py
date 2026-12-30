@@ -102,7 +102,7 @@ def test_the_windows_folder_is_assembled_from_locked_wheels_and_loads_only_itsel
             for source in [*library.glob("*.py"), library / "site-packages" / "cdexp" / "cli.py"]:
                 (source.parent / "__pycache__").mkdir(exist_ok=True)
                 (source.parent / "__pycache__" / f"{source.stem}.cpython-313.pyc").write_bytes(b"compiled")
-        return ""
+        return "uv 0.13.13 (f213d1e48 2026-12-04)" if calls[-1] == ["uv", "--version"] else ""
 
     monkeypatch.setattr(package, "run", run)
     monkeypatch.setattr(package, "set_launcher", lambda exe, python, main: launchers.append((exe.name, python, main)))
@@ -116,7 +116,8 @@ def test_the_windows_folder_is_assembled_from_locked_wheels_and_loads_only_itsel
     assert [(n, p) for n, p, _ in launchers] == [("cdexp.exe", r"..\python\python.exe"), ("CloudDiskExplorer.exe", r"..\python\python.exe")]
     assert "import main\n" in launchers[0][2] and "import launcher\n" in launchers[1][2]
     left = {p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()}
-    assert left == {"LICENSE", "bin/cdexp.exe", "bin/CloudDiskExplorer.exe", "python/python.exe", "python/python3.dll", "python/LICENSE.txt",
+    assert left == {"LICENSE", "licenses/uv-0.13.13-LICENSE-APACHE", "licenses/uv-0.13.13-LICENSE-MIT", "licenses/yara-x-1.24.0-LICENSE",
+                    "bin/cdexp.exe", "bin/CloudDiskExplorer.exe", "python/python.exe", "python/python3.dll", "python/LICENSE.txt",
                     "python/python313.dll", "python/python313._pth", "python/python313.zip", "python/vcruntime140.dll", "python/DLLs/_ssl.pyd",
                     "python/Lib/site-packages/cdexp/cli.py", "python/Lib/site-packages/cdexp/__pycache__/cli.cpython-313.pyc",
                     } | ({"python/vcruntime140_1.dll"} if stays else set())

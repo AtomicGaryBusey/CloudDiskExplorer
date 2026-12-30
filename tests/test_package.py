@@ -205,7 +205,57 @@ def test_the_baseline_reaches_the_installer(package, tmp_path, monkeypatch):
     wheel = next(a for a, _ in calls if a[-1].endswith("cdexp.whl"))
     assert "--offline" in wheel and "--no-deps" in wheel
     left = {p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()}
-    assert left == {"LICENSE", "bin/cdexp", "bin/CloudDiskExplorer", "python/bin/python3", "python/lib/python3.13/os.py"}
+    assert left == {"LICENSE", "licenses/yara-x-1.24.0-LICENSE", "bin/cdexp", "bin/CloudDiskExplorer", "python/bin/python3",
+                    "python/lib/python3.13/os.py"}
+
+
+def test_the_listed_licences_are_whole_and_of_the_locked_version(package, tmp_path):
+    """Every text the list names is here, unchanged, from the tag of its version; and the locked yara-x is the one listed."""
+    listed = json.loads(package.LICENCES.read_text(encoding="utf-8"))
+    parts = {name: entry for name, entry in listed.items() if name != "about"}
+    assert set(parts) == {"uv", "yara-x"} and package.locked("yara-x") == parts["yara-x"]["version"]
+    for name, entry in parts.items():
+        assert entry["files"] and all(f"/{entry['version']}/" in f["source"].replace("/v", "/") for f in entry["files"].values()), name
+    package.licence_texts(tmp_path, {name: entry["version"] for name, entry in parts.items()})
+    put = {p.name: p.read_bytes() for p in (tmp_path / "licenses").iterdir()}
+    assert put.keys() == {file for entry in parts.values() for file in entry["files"]}
+    assert {p.name for p in (package.LICENCES.parent / "licences").iterdir()} == put.keys()
+    assert b"The YARA-X Authors" in put["yara-x-1.24.0-LICENSE"] and b"Apache License" in put["uv-0.13.13-LICENSE-APACHE"]
+
+
+def test_a_licence_of_another_version_or_a_changed_text_stops_the_build(package, tmp_path):
+    folder = tmp_path / "release"
+    (folder / "licences").mkdir(parents=True)
+    good = b"Copyright\nAll rights\n"
+    pins = folder / "licences.json"
+    pins.write_text(json.dumps({"part": {"version": "1.2", "files": {"part-LICENSE": {
+        "source": "", "sha256": hashlib.sha256(good).hexdigest()}}}}), encoding="utf-8")
+    text = folder / "licences" / "part-LICENSE"
+
+    def put(name, version="1.2"):
+        (tmp_path / name).mkdir()
+        package.licence_texts(tmp_path / name, {"part": version}, pins)
+        return (tmp_path / name / "licenses" / "part-LICENSE").read_bytes()
+
+    text.write_bytes(good.replace(b"\n", b"\r\n"))     # as Git can leave it on Windows: the package gets the source's own
+    assert put("a") == good
+    for version in ("1.2.1", "1.20", "none"):
+        with pytest.raises(SystemExit, match=rf"part 1\.2, and the package would hold part {re.escape(version)}:"):
+            put(f"v{version}", version)
+    text.write_bytes(good + b"more")
+    with pytest.raises(SystemExit, match="part-LICENSE: its SHA-256 is .*, not the pinned"):
+        put("b")
+    lock = tmp_path / "requirements.lock"
+    lock.write_text("part-x==9 \\\n    --hash=sha256:0\npart==1.2.1 ; python_version > '3' \\\n", encoding="utf-8")
+    assert package.locked("part", lock) == "1.2.1" and package.locked("part-x", lock) == "9" and package.locked("par", lock) == "none"
+
+
+def test_the_version_of_uv_is_its_own_word(package, monkeypatch):
+    monkeypatch.setattr(package, "run", lambda *a, **k: "uv 0.13.13 (f213d1e48 2026-12-04 aarch64-pc-windows-msvc)\n")
+    assert package.uv_version() == "0.13.13"
+    monkeypatch.setattr(package, "run", lambda *a, **k: "something else")
+    with pytest.raises(SystemExit, match="says no version"):
+        package.uv_version()
 
 
 def test_the_package_does_not_say_where_or_when_it_was_built(package, tmp_path, monkeypatch):
@@ -246,7 +296,7 @@ def test_the_package_does_not_say_where_or_when_it_was_built(package, tmp_path, 
     assert [p.name for p in note.iterdir()] == ["RECORD"]
     assert (note / "RECORD").read_bytes() == b"cdexp.py,sha256=a,0\nclouddiskexplorer-1.dist-info/RECORD,,\n"
     files = [p for p in home.rglob("*") if p.is_file()]
-    assert len(files) == 6 and not [p for p in files if b"cdexp-package-x1" in p.read_bytes()]
+    assert len(files) == 7 and not [p for p in files if b"cdexp-package-x1" in p.read_bytes()]
     assert package.problems(home) == []
     # and were one left, the build stops: by its name, or by the build folder's in any file
     (note / "uv_cache.json").write_text("{}", encoding="utf-8")
