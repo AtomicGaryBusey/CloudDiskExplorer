@@ -47,6 +47,7 @@ import { ExplorerTree, innerLabel, type DiskState } from "./ExplorerTree";
 import { FolderView, type FolderTabState } from "./FolderView";
 import { baseName, printable } from "./format";
 import { PropertiesPane, type PropertiesTarget } from "./PropertiesPane";
+import { SourceChanged } from "./SourceChanged";
 import { useJobs } from "./useJobs";
 
 type DiskTabState = { id: string; kind: "disk"; disk: string };
@@ -823,6 +824,12 @@ function Explorer() {
                   hidden={t.id !== activeId}
                   style={{ display: t.id === activeId ? "flex" : "none", flexDirection: "column", flex: 1, minHeight: 0 }}
                 >
+                  {t.kind !== "results" && t.id === activeId && (
+                    <SourceChanged
+                      disk={t.disk}
+                      asked={t.kind === "folder" ? `${t.volume}\n${t.path}\n${selection[t.id]?.path ?? ""}\n${reloadKey}` : t.id}
+                    />
+                  )}
                   {t.kind === "disk" ? (
                     <DiskOverview
                       name={t.disk}

@@ -981,6 +981,34 @@ class Sweep:
                 with sqlite3.connect(path) as db:
                     db.execute("DELETE FROM meta WHERE key = 'unreadable_paths'")
 
+    def step_source_changed(self, page):
+        """An image that changes while it is open is told of beside its folders and on its overview, and one that did not is not."""
+        image = self.work / "img" / "changing.img"
+        shutil.copy(self.work / "img" / "ntfs-meta.img", image)
+        said = page.get_by_text(re.compile("The source of this disk changed after it was opened"))
+        self.api("POST", "/api/disks", {"name": "changing", "url": str(image)})
+        try:
+            self.api("POST", "/api/disks/changing/volumes/0/index", {})
+            self.wait_jobs("index")
+            page.reload()
+            self.open_volume(page, "changing")
+            page.wait_for_timeout(2000)
+            self.record("source-changed", "an image that did not change has no warning", said.count() == 0)
+            with open(image, "ab") as f:
+                f.write(bytes(512))
+            page.get_by_text("ea.txt", exact=True).first.click()
+            page.wait_for_timeout(2500)
+            self.shot(page, "source-changed")
+            self.record("source-changed", "a folder says that the image changed", said.count() == 1 and said.first.is_visible())
+            self.open_disk(page, "changing")
+            page.wait_for_timeout(2000)
+            self.record("source-changed", "so does the disk's overview", said.count() == 1 and said.first.is_visible())
+            self.open_volume(page, "meta")
+            page.wait_for_timeout(2000)
+            self.record("source-changed", "another disk has no such warning", said.count() == 0)
+        finally:
+            self.api("DELETE", "/api/disks/changing")
+
     def step_exfat_times(self, page):
         self.open_volume(page, "exfat")
         page.get_by_text("known.txt", exact=True).first.click()
@@ -2901,7 +2929,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "linux_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "dmg_check", "fast_job", "unread_dirs", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "linux_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "dmg_check", "fast_job", "unread_dirs", "source_changed", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

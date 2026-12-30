@@ -17,3 +17,13 @@ def test_every_analysis_dialog_field_is_reset_for_each_request():
     effect = source[source.rfind("useEffect(", start, end):end]
     unreset = sorted(setters - set(re.findall(r"\b(set\w+)\(", effect)))
     assert len(setters) > 50 and unreset == [], unreset
+
+
+def test_a_page_says_that_the_disks_source_changed():
+    """The page itself is checked in a browser (tests/gui/sweep.py, step source_changed); here, that folders and disks have the
+    warning, and that the built page that is served has it too."""
+    app = (FRONTEND / "App.tsx").read_text(encoding="utf-8")
+    assert re.search(r't\.kind !== "results" && t\.id === activeId && \(\s*<SourceChanged\s+disk=\{t\.disk\}', app)
+    built = FRONTEND.parent.parent / "cdexp" / "gui" / "static"
+    script, = re.findall(r'src="\.?/?(assets/index-[^"]+\.js)"', (built / "index.html").read_text(encoding="utf-8"))
+    assert "The source of this disk changed after it was opened" in (built / script).read_text(encoding="utf-8")

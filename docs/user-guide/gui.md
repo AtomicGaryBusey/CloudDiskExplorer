@@ -377,6 +377,14 @@ crafted entry can hold) is shown as `\x2f` or `\x00`, so it cannot pose as a pat
 NTFS orphans (entries whose parent no longer exists), and entries whose path would be longer than 32,767
 characters, are under `/$Orphan`.
 
+### A disk that changes while it is open
+
+A warning above a folder, and on the disk's own page, says that the source of the disk changed after it was opened: a local image file has
+another size or time than then (the disk of a running virtual machine does), or a read of a remote file found another version of it. What is on
+the page can then be of two versions of the disk, and may not fit together. Make a copy or a snapshot that nothing writes to, and add that. The
+page asks the server when you open a folder or select a file, and every 15 seconds. A change of a remote file is seen only when something of it
+is read. No warning does not prove that nothing changed: for a disk with no strong version marker, or a device, it is not known.
+
 ## Deleted files
 
 On NTFS, the index includes MFT records that are no longer in use; on exFAT, deleted directory entry

@@ -7,6 +7,8 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **New:** the GUI warns above a folder, and on the disk's page, that the source of the disk changed after it was opened. Only the results of a
+  job said it there.
 - **Fixed, can affect results:** `xfs-deleted` gave a hash and a file type of free blocks that a file deleted later names too: they can be of that
   file. `blocks_state` now begins `not known to be the file's blocks`, and names the other inode. In older results, look for rows whose
   `extents` overlap. `reiserfs-deleted` gives no hash where there were too many blocks to compare a file with the others.

@@ -723,6 +723,9 @@ export const api = {
   caseReport: async (format: "md" | "json", dir?: string) =>
     (await call<{ format: string; verifies: boolean; body: string; name: string; warnings?: string[] }>(
       "GET", `/api/case/report?format=${format}` + (dir ? `&dir=${encodeURIComponent(dir)}` : ""))).data,
+  /** Whether the source of an open disk was seen to change since it was opened; null: not known. Reads nothing of the disk. */
+  sourceChanged: async (disk: string) =>
+    (await call<{ source_changed: boolean | null }>("GET", `/api/disks/${encodeURIComponent(disk)}/source`)).data.source_changed,
   folders: async (path?: string, hidden = false) => {
     const query = [path ? `path=${encodeURIComponent(path)}` : "", hidden ? "hidden=1" : ""].filter(Boolean).join("&");
     return (await call<FolderList>("GET", "/api/folders" + (query ? `?${query}` : ""))).data;
