@@ -53,6 +53,7 @@ SKIP = [
     (r"--keyvault", "needs Azure Key Vault"),
     (r'^cdexp add \S+ "ebs://', "saves an EBS source, which reads the AWS profile"),
     (r"^cdexp gui", "starts the GUI server and runs until stopped"),
+    (r"^cdexp doctor$", "starts the helper programs it checks"),
     (r"--bek |--recovery-password ", "no BitLocker volume among the fixtures"),
     (r"^cdexp check-image ipod_nano_virgin\.aff", "reads every page of the AFF fixture, 15 s of this test's minute "
                                                    "(test_aff.py checks it)"),
@@ -137,7 +138,10 @@ def adapt(command: str, argv: list[str]) -> list[str]:
 
 # (document, the command as the doc has it, strings both the document and the command's output hold)
 CLI = "docs/user-guide/cli.md"
+FIRST = "docs/user-guide/first-steps.md"
 SHOWN = [
+    (FIRST, "cdexp info practice", ["volumes:", "  [0]     1.4M fat    whole disk @0"]),
+    (FIRST, "cdexp check-image practice", ["verified: True"]),
     (CLI, "cdexp info web01", ["source:", "size:", "vhd:      fixed VHD,", "volumes:", "  [0]", "ntfs", " @"]),
     (CLI, "cdexp info case.E01", ["image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case42'; "
                                   "evidence number '7'; examiner 'Contoso IR'; acquired ",
@@ -281,6 +285,8 @@ def desk(tmp_path_factory):
     # EnCase, AFF4, AD1, L01
     put(FIXTURES / "ewf" / "encase6-split.E01", "case.E01")
     put(FIXTURES / "ewf" / "encase6-split.E02", "case.E02")
+    for part in ("encase6-split.E01", "encase6-split.E02"):          # the first-steps page opens it where it is
+        put(FIXTURES / "ewf" / part, f"tests/fixtures/ewf/{part}")
     aff4 = _tar("aff4-sets.tar.gz", work)
     put(aff4 / "zlib.aff4", "Base-Linear.aff4")
     put(aff4 / "snappy.aff4", "Base-Linear_2.aff4")
@@ -353,7 +359,7 @@ def desk(tmp_path_factory):
 
 
 # The disks the examples take as saved already.
-SAVED = {"web01": "history.vhd", "web01-march": "history.vhd", "meta": "meta.img", "traps": "traps.img",
+SAVED = {"practice": "case.E01", "web01": "history.vhd", "web01-march": "history.vhd", "meta": "meta.img", "traps": "traps.img",
          "usb01": "usb.img", "usb": "usb.img", "tree": "tree.zip", "webserver": "linux.img", "linux": "linux.img",
          "app01": "linux.img", "db01": "luks.img", "test-linux": "linux.img", "winsrv": "winsrv.img",
          "ubuntu": "ubuntu.iso", "mac": "mac.sparseimage", "snaps": "snaps.dmg", "xattrs": "xattrs.dmg",

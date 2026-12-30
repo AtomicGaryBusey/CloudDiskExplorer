@@ -24,6 +24,7 @@ REPOSITORY = "https://github.com/AtomicGaryBusey/CloudDiskExplorer"      # publi
 # (source, site path without .md, sidebar group, title in the sidebar or None for the page's own heading)
 PAGES = [
     ("README.md", "index", None, "Introduction"),
+    ("docs/user-guide/first-steps.md", "first-steps", "Using it", "First steps"),
     ("docs/user-guide/gui.md", "gui", "Using it", "The graphical interface"),
     ("docs/user-guide/live-response.md", "live-response", "Using it", "Live response"),
     ("docs/azure/access-and-snapshots.md", "azure/access-and-snapshots", "Cloud sources", None),
