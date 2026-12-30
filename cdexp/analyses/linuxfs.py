@@ -1826,6 +1826,7 @@ def run_ext_deleted(session, opts, log) -> Result:
     held: dict = {}                 # an inode number's last such ranges: [generation, ranges, first order, last order]
     nodes: dict = collections.defaultdict(list)     # a block outside the fixed structures: (order, its tag)
     logged_last: dict = {}          # a block outside the fixed structures: the last transaction that logged it
+    bitmaps: dict = collections.defaultdict(list)       # a group: (order, the tag of its block bitmap's copy)
     room = {"left": _ops.MAX_PARENT_RANGES, "blocks": 1 << 24}
 
     def remember(history, order, *what):
@@ -1857,13 +1858,15 @@ def run_ext_deleted(session, opts, log) -> Result:
         journal, txs = _ext_journal(session.volume, notes, log, _external_journal(session, opts, fs, notes))
         if journal is not None:
             in_journal = _journal_places(fs, journal)
-            for tx, tag, kind, _, decoded in jbd2.logged_blocks(journal, layout, txs, log):
+            for tx, tag, kind, group, decoded in jbd2.logged_blocks(journal, layout, txs, log):
                 if tx.intact and kind in jbd2.FILE_BLOCKS:
                     logged_last[tag.fs_block] = tx.order
                     nodes[tag.fs_block].append((tx.order, tag))
                     if kind != "directory" and kind != "xattr block":
                         claim(extdeleted.listed_blocks(journal.logged(tag), layout), tx.order, None, tag.fs_block,
                               tx.order)
+                if kind == "block bitmap" and tx.intact:
+                    bitmaps[group].append((tx.order, tag))
                 if kind == "inode table":
                     place = in_journal(tag.journal_block)
                     for number, inode in decoded:
@@ -2059,6 +2062,23 @@ def run_ext_deleted(session, opts, log) -> Result:
             at -= 1
         return sorted(out, key=lambda x: x[:2])
 
+    given: dict = {}                    # a group: extdeleted.used_again of its bitmaps in the journal
+
+    def given_again(block, order, purse="checks"):
+        """The transaction by which a block was in use again, as the journal's block bitmaps show, after it was free since
+        transaction `order`; None where they show no such thing."""
+        group, bit = layout.place_in_bitmap(block)
+        if not bitmaps.get(group):
+            return None
+        if group not in given:
+            again = extdeleted.used_again((then, journal.logged(tag)) for then, tag in reversed(bitmaps[group]))
+            budget[purse] -= len(bitmaps[group]) + len(again) // 64     # a crafted journal can have it made many times
+            while given and sum(map(len, given.values())) + len(again) > _ops.MAX_BLOCKS_GIVEN_AGAIN:
+                del given[next(iter(given))]
+            given[group] = again
+        free, used = given[group].get(bit, (order, None))
+        return by_order[used] if free > order else None
+
     def list_reused(block, order, number, generation, own, purse="checks"):
         """How the journal shows that a block of a file's list of blocks, as the volume has it, can be something else since
         transaction `order`; None where it does not."""
@@ -2068,6 +2088,8 @@ def run_ext_deleted(session, opts, log) -> Result:
             return f"block {block} of it was written again {_tx_text(by_order[logged_last[block]])}"
         if used_since(block, 1, order, number, generation, own - {block}, purse):
             return f"block {block} of it held another file's data since, as the journal shows"
+        if given_again(block, order, purse):
+            return f"block {block} of it was given to another file since, as the journal's block bitmaps show"
         return f"block {block} of it was not compared with the journal (too many)" if budget[purse] <= 0 else None
 
     def order_of(number, inode):
@@ -2423,6 +2445,12 @@ def run_ext_deleted(session, opts, log) -> Result:
                     later += b not in places
                     whose = whose or (f"inode {rival}'s", f"which was deleted later, {_ext_dtime(gone)}, and still names "
                                                           "them" + (" through a list of blocks" if by_list else ""))
+                elif order is not None and (then := given_again(b, order)):
+                    again += 1
+                    as_metadata = False
+                    taken += b not in places
+                    later += b not in places
+                    whose = whose or ("another file's, as the journal's block bitmaps show", f"by {_tx_text(then)}")
                 elif order is not None and logged_last.get(b, order) > order and inode["kind"] != "directory":
                     again += 1
                     whose = whose or ("a folder's or another structure's", f"by {_tx_text(by_order[logged_last[b]])}")

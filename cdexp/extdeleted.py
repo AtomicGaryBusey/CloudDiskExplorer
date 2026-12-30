@@ -586,6 +586,11 @@ class Layout:
             return None
         return bool(bitmap[bit // 8] >> (bit % 8) & 1)
 
+    def place_in_bitmap(self, block: int) -> tuple[int, int]:
+        """(the group, the bit in its block bitmap) of a block."""
+        group, bit = divmod(block - self.first_data_block, self.blocks_per_group)
+        return group, bit // self.per_bit
+
     def inode_in_use(self, number: int) -> bool | None:
         group, bit = divmod(number - 1, self.inodes_per_group)
         if number < 1 or group >= len(self.groups):
@@ -594,6 +599,32 @@ class Layout:
         if bitmap is None:
             return False
         return bool(bitmap[bit // 8] >> (bit % 8) & 1) if bit // 8 < len(bitmap) else None
+
+
+def used_again(copies) -> dict[int, tuple[int, int]]:
+    """From a group's block bitmaps as the journal logged them, (transaction order, the bitmap), newest first: for each bit
+    that was free in one and set in a later one, (the last such one where it was free, the next one, where it is set).
+
+    Linux gives a freed block to another file only after the transaction that freed it is on the disk, so a file's block that
+    was free after the file had it, and in use after that, was given to another file. What was given and freed again within one
+    transaction is in no copy."""
+    out: dict[int, tuple[int, int]] = {}
+    later_used = seen = 0           # bits set in a later copy; those that are in `out`
+    after = None                    # the order of the copy after this one
+    for order, data in copies:
+        bits = int.from_bytes(data, "little")
+        new = later_used & ~bits & ~seen
+        seen |= new
+        if new:
+            then = order, after     # one for all of them: there can be a bit for every block of a group
+            for at, byte in enumerate(new.to_bytes(new.bit_length() // 8 + 1, "little")):
+                while byte:
+                    low = byte & -byte
+                    out[at * 8 + low.bit_length() - 1] = then
+                    byte ^= low
+        later_used |= bits
+        after = order
+    return out
 
 
 # -- the scan --------------------------------------------------------------------------------------------------------

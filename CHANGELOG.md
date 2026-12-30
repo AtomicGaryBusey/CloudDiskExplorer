@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** `ext-deleted` gave some deleted files as recoverable, with a hash, though another file had had their blocks since.
+  It now compares the block bitmaps in the journal too. `recovery` says `overwritten` and no hash is given. Where another file got the blocks and
+  lost them within one transaction, nothing on the volume shows it, and the row has only the standing words.
 - **Fixed, can affect results:** in the GUI and its API, a job on a local image file that had changed after it was opened (its size or time, as the
   disk of a running virtual machine does) could search an empty index: no rows, "no file has the name, folder and state asked for", and no word
   of the change. It uses the index that is in use now. The command line did not have this fault. Search such an image again if a job gave no rows.

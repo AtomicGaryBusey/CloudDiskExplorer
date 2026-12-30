@@ -407,8 +407,10 @@ text) had these already. Left:
   said now, with no hash; 90 of 4,342 are left with only the standing words, as nothing on the disk tells of them.
 - [x] (done 2026-12-25) tests/linuxvm: no ext2 volume that was cut off was compared, as Linux refuses `noload` for ext2. The deletion time
   that was off by 419,874 s (ext2:124) was the comparison's own fault.
-- [ ] `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words that free blocks
-  may have been overwritten: those looked at were overwritten by files the journal never showed.
+- [x] (done 2026-12-29) `ext-deleted`: 107 recovered contents on 572 random volumes were another file's, with only the standing words. The
+  journal's block bitmaps are compared now. On 320 new volumes with a mark in every sector, 1 of 601 hashes is of another file's data (2 before), and
+  no right row changed. The one left: the other file got the blocks and lost them within one transaction, which nothing on the volume shows. The 572
+  volumes are on the Linux ARM64 machine: compare them again there.
 - [x] (done 2026-12-29) `LABEL@replayed` for ext4's fast commits (ext3, ext4 without them, XFS and Btrfs: done before; XFS version 4 2026-12-29).
 - [ ] `LABEL@replayed`: XFS block map and attribute updates that the log had begun and not finished. ext4 fast commits that change a folder
   whose names are in its inode (`inline_data`), or that give blocks to a file that has no extents.

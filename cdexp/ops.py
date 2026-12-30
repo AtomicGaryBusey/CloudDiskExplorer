@@ -1150,6 +1150,7 @@ MAX_LIST_BYTES = 64 << 20        # of deleted inodes' lists of blocks (indirect 
 MAX_NAMES_PER_INODE = 16
 MAX_COPIES_PER_INODE = 256
 MAX_BITMAP_CHECKS = 1 << 20
+MAX_BLOCKS_GIVEN_AGAIN = 1 << 20    # blocks kept at once of which the journal's block bitmaps say that they were used again
 # Over the whole scan: crafted inodes can all point at the same large extents, so per-inode caps alone don't bound it.
 MAX_TOTAL_BITMAP_CHECKS = 1 << 26
 MAX_TOTAL_HASHED = 4 << 30        # bytes read for sha256 and file_type

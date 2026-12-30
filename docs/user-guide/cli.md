@@ -7525,7 +7525,9 @@ extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for 
 deletion leaves no copy, and nothing on the volume shows it: on 572 random ext3 and ext4 volumes that Linux wrote,
 48 of the rows gave a size the file had had shortly before. `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
 in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
-file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were. Where it shows them as
+file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were. The journal's copies of the
+block bitmaps show it too, without a name (`another file's, as the journal's block bitmaps show`). A file that got blocks and lost them within one
+transaction is in neither, and nothing on the volume tells of it. Where it shows them as
 metadata only since, `recovery` says `free now, but used again later in the journal (as metadata: ...)`.
 Where deleted inodes still have their lists of blocks (ext2 as older Linux wrote it), the blocks are also compared with those that other
 deleted files name, themselves or through a list of blocks (an indirect block) that is free now. Where a file's own list of
