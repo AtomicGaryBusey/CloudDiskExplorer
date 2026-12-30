@@ -96,7 +96,7 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
 
 def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND,
            anchor=None, left: files.LeftOut | None = None, known_bad=None) -> str:
-    """`left`: what collect_targets left out. `known_bad`: a path's known-bad sets that a hash-set job matched it to, or None. `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
+    """`left`: what collect_targets left out. `known_bad`: the known-bad sets that a hash-set job matched contents of this SHA-256 to, or None. `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
     file is then made relative to it, and no part of the output path is created or followed (the security review's
     H2/H3). It is closed when the export ends."""
     written = {"rows": 0, "not_whole": 0}
@@ -104,7 +104,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
     try:
         with FAILED_REQUESTS.counted() as failures:
             return _export(job, state, targets, output, deleted, command, anchor, written, left or files.LeftOut(),
-                           known_bad or (lambda path: None))
+                           known_bad or (lambda sha256: None))
     finally:
         if failures["count"]:       # as an analysis's
             job.meta["read_failures"] = failures["count"]
@@ -263,7 +263,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
             if result.get("cut_short"):
                 cut.append(scrub(f"{shown}: {result['notes']}"))
             times = manifest_times(entry, fs_type, zone)
-            sets = "" if stream else known_bad(entry["path"])       # (the job looked up the file's contents, and no stream)
+            sets = known_bad(result["sha256"])      # by what was copied, never by its path
             if sets:
                 matched.append(scrub(f"{shown}: {sets}"))
             why = write_row([source, state.label, shown, result["size"], result["md5"], result["sha1"],

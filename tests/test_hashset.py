@@ -265,6 +265,18 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
     assert not any("known-bad" in note for path, note in notes.items() if path != "/owned.txt") and "/ea.txt" in notes
     assert (tmp_path / "after" / "owned.txt").read_bytes() == contents["owned.txt"]
     assert "export-known-bad" in server.json("GET", "/api/info")["features"]
+    # by what was copied: with another file at that path, the path is still asked about, and no copy is called known-bad
+    server.app.note_known_bad("kb", "0", [{"path": "/ea.txt", "verdict": "known-bad", "sets": "bad", "sha256": "0" * 64}])
+    done, notes = exported("other")
+    assert len(done["known_bad"]) == 1 and "known-bad" not in notes["/ea.txt"]
+    # and nothing is left of it when the name is another disk's
+    other = tmp_path / "other.img"
+    other.write_bytes(image.read_bytes())
+    server.json("POST", "/api/disks", {"name": "kb", "url": str(other)}, expect=201)
+    assert server.app.known_bad("kb", "0", "/owned.txt") is None
+    job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    assert "known_bad" not in exported("replaced")[0]
 
 
 def test_the_settings_file_is_its_users_alone_each_time_it_is_written(monkeypatch):

@@ -208,17 +208,34 @@ class App:
         # {(disk, volume): {path: the sets that matched}}: files a finished hash-set job matched to a known-bad set
         # (note_known_bad), asked about before they are downloaded and marked in the folder view
         self._known_bad: dict[tuple[str, str], dict[str, str]] = {}
+        # {(disk, volume): {SHA-256: the sets that matched}}: the contents of those files, for what an export says of a copy
+        self._known_bad_contents: dict[tuple[str, str], dict[str, str]] = {}
 
     # -- known-bad files ------------------------------------------------------------------------
 
     def note_known_bad(self, name: str, label: str, rows) -> None:
         """A finished hash-set job's rows: each file it matched to a known-bad set, by path (a deleted file and a
         live one at the same path are both asked about: the cautious reading)."""
-        found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows
-                 if r.get("verdict") == "known-bad" and r.get("path")}
+        rows = [r for r in rows if r.get("verdict") == "known-bad" and r.get("path")]
+        found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows}
+        contents = {r["sha256"]: str(r.get("sets") or "a known-bad hash set") for r in rows if r.get("sha256")}
         if found:
             with self.lock:
                 self._known_bad.setdefault((name, label), {}).update(found)
+                self._known_bad_contents.setdefault((name, label), {}).update(contents)
+
+    def known_bad_contents(self, name: str, label: str, sha256: str) -> str | None:
+        """The sets, if a copy with this SHA-256 has the contents of a file that a hash-set job matched. Not by the path: a deleted and a
+        live file can have the same one, and the name of a disk can be given to another image (the commit's security review, 2026-12-30)."""
+        with self.lock:
+            return self._known_bad_contents.get((name, label), {}).get(sha256)
+
+    def forget_known_bad(self, name: str) -> None:
+        """The disk of this name was removed, or is another one now."""
+        with self.lock:
+            for held in (self._known_bad, self._known_bad_contents):
+                for key in [key for key in held if key[0] == name]:
+                    del held[key]
 
     def known_bad(self, name: str, label: str, path: str) -> str | None:
         with self.lock:
@@ -649,6 +666,7 @@ class App:
         except SystemExit as exc:   # a name opened through a cloud command: closed there first
             raise ApiError(409, scrub(exc), "cloud_opened") from None
         self.library.forget(name)  # a replaced URL takes effect on the next request
+        self.forget_known_bad(name)
         return {"name": name, "description": cli._describe(cli._load_sources()[name])}
 
     def _add_transient(self, name: str, url: str) -> dict:
@@ -672,6 +690,7 @@ class App:
         if previous is not None:
             release_source(previous)
         self.library.forget(name)
+        self.forget_known_bad(name)
         self.library.drop(name)
         try:
             layout = self._layout(name)
@@ -701,6 +720,7 @@ class App:
 
         placement.forget(name)
         self.library.forget(name)
+        self.forget_known_bad(name)
         # Images open-inner opened from it, at any depth, would read through handles left open and then fail on their
         # next reopen naming a disk that is gone: they are closed with it. (One opened from another opened image
         # stays open when that one is closed: its source names the saved disk itself, not the image's handles.)
@@ -714,6 +734,7 @@ class App:
         with self.lock:
             source = self.library.transient.pop(name, None)
         self.library.forget(name)
+        self.forget_known_bad(name)
         self.library.drop(name)
         if source:
             release_source(source)
@@ -2420,7 +2441,7 @@ class App:
         def work(job):
             job.account.index_short(short, account.rebuild(name, label))
             return export(job, state, targets, output_path, deleted, anchor=anchor, left=left,
-                          known_bad=lambda path: self.known_bad(name, label, path))
+                          known_bad=lambda sha256: self.known_bad_contents(name, label, sha256))
         deleted = bool(body.get("deleted", False))
         title = f"Export {len(paths)} item(s) from {name} / {label}"
         anchor = self._output_anchor(output_path, body)
