@@ -23,14 +23,15 @@ fault in this code.
 |---|---|
 | A file name that contains control characters for your terminal | It shows control characters as `\xNN` |
 | A path that points to a place outside the output folder | `cp` cleans each part of a path, and never writes outside the output folder |
-| Two files with the same output name | `cp` never overwrites a file. It adds ` (deleted, ref N)` to the name. The manifest gives the original path of each output file |
+| Two files with the same output name | `cp` never overwrites a file. For a deleted file, it adds ` (deleted, ref N)` to the name. For other files, it adds ` (ref N)`. If that name is also in use, it adds a number. The manifest gives the original path of each output file |
 | Damaged MFT records | It counts them and does not use them. The index continues |
 | Data that has faults on purpose | We do fuzz tests of the parsers for ext, XFS, NTFS, GPT, WOF and Storage Spaces ([Testing](../testing.md#fuzzing)) |
 
 ## Files that cdexp cannot read correctly
 
-- If cdexp cannot read the contents of a file correctly, it reports an error. It never gives you zeros in their place.
-  Examples are a cloud placeholder, damaged WOF data, and a damaged chunk store.
+- If cdexp finds that it cannot read the contents of a file correctly, it reports an error. It does not give you zeros in
+  their place. Examples are a cloud placeholder, damaged WOF data, and a damaged chunk store.
+- If cdexp has a fault that it does not find, it cannot show a message. Thus, compare important files with a second tool.
 - Space that a file reserved but did not write reads as zeros, as the operating system shows it. cdexp never shows the old
   data of a deleted file there. This is applicable to the valid data length of NTFS and to unwritten extents of XFS.
 - For a file with EFS encryption, cdexp exports the full encrypted blocks and the `$EFS` key data. The manifest marks the

@@ -27,13 +27,14 @@ cdexp add db "spaces:DATA1+DATA2#SpaceName"
 | MD RAID 4, 5 and 6 | One disk can be missing. For RAID 6, two |
 | ZFS mirror | Each side is sufficient |
 | ZFS RAID-Z1, Z2 and Z3 | One, two or three disks can be missing |
+| ZFS dRAID1, dRAID2 and dRAID3 | One, two or three disks can be missing |
 | ZFS stripe | The files that use only the available disks. The other files tell you which disk they need |
 | Dynamic disks | One disk of a mirror is sufficient. For RAID-5, one disk can be missing |
 
 > [!WARNING]
 > Be careful with a volume that has a missing disk. cdexp calculates the missing data from the parity. If the parity is
-> not up to date, that data is incorrect. For Storage
-> Spaces, the label RECONSTRUCTED shows that cdexp calculated a part of the volume.
+> not up to date, that data is incorrect. For Storage Spaces, the label RECONSTRUCTED shows that cdexp calculated a part of
+> the volume.
 
 ## Windows Storage Spaces
 
