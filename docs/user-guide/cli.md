@@ -2924,9 +2924,11 @@ level into containers: a ZIP's first members name an Office Open XML document, w
 OpenDocument file, a JAR or an APK; an OLE2 compound file's directory (followed through its FAT and DIFAT) names a
 Word, Excel, PowerPoint, Outlook or Visio file of Office 97-2003; an MP4 or QuickTime file that begins with
 `skip`, `free`, `wide`, `pnot` or `uuid` boxes is walked to its `ftyp` box, or in an old QuickTime movie with none, to
-its `mdat` or `moov` (at most eight boxes; a bare `mdat` first is too weak a mark alone). Text is recognized as text. The extension is then
+its `mdat` or `moov` (at most eight boxes; a bare `mdat` first is too weak a mark alone). Text is recognized as text: UTF-8, or
+UTF-16 and UTF-32 with a byte order mark where what follows decodes. The extension is then
 compared with what that format uses: a mismatch is reported only when the extension is one the format table knows
-(`.jpg` holding a Word document, `.txt` holding a presentation); an unfamiliar extension, or contents no signature
+(`.jpg` holding a Word document, `.txt` holding a presentation), or when there is none and the format has one (a JPEG named `photo`; not a
+program of Linux or a Mac, nor a registry hive); an unfamiliar extension, or contents no signature
 fits, make no claim. `stat`, `find --type-mismatch`, `fat-orphans`, `udf-history` and the GUI API (`file_type`,
 `type_mismatch`) use it. On CFReDS's Data Leakage rm#2 stick all 17 documents in the orphaned tree were named this way:
 OLE2 and Office Open XML files under `.amr`, `.zip`, `.db`, `.7z`, `.jpg`, `.avi`, `.svg`, `.png`, `.one`, `.gif` and `.txt`.
