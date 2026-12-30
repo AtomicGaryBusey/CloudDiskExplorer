@@ -411,6 +411,8 @@ text) had these already. Left:
   journal's block bitmaps are compared now. On 320 new volumes with a mark in every sector, 1 of 601 hashes is of another file's data (2 before), and
   no right row changed. The one left: the other file got the blocks and lost them within one transaction, which nothing on the volume shows. The 572
   volumes are on the Linux ARM64 machine: compare them again there.
+- [ ] `ext-deleted`: a block that the journal has with contents of no known kind (a list of blocks, or file data with data=journal) is said to be used
+  "as metadata" since, where the block bitmaps show no other use, and the file gets its hash. Measure on volumes with data=journal.
 - [x] (done 2026-12-29) `LABEL@replayed` for ext4's fast commits (ext3, ext4 without them, XFS and Btrfs: done before; XFS version 4 2026-12-29).
 - [ ] `LABEL@replayed`: XFS block map and attribute updates that the log had begun and not finished. ext4 fast commits that change a folder
   whose names are in its inode (`inline_data`), or that give blocks to a file that has no extents.
