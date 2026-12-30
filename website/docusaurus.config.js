@@ -61,7 +61,7 @@ const config = {
       colorMode: { respectPrefersColorScheme: true },
       navbar: {
         title: "Cloud Disk Explorer",
-        logo: { alt: "", src: "img/favicon.svg" },
+        logo: { alt: "", src: "img/icon.svg" },
         items: [
           { to: "/cli", label: "Command line", position: "left" },
           { to: "/gui", label: "Graphical interface", position: "left" },
