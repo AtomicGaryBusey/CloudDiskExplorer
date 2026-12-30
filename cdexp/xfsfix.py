@@ -41,6 +41,8 @@ import io
 import stat
 from functools import cached_property
 
+from .extfix import named_otherwise, type_of
+
 _patched = False
 
 MAX_LEVELS = 9  # XFS_BTREE_MAXLEVELS
@@ -182,6 +184,8 @@ def patch() -> None:
     # inodes before version 3 have no birth time: there, dissect read the start of the data fork as one
     xfs.INode.crtime_ns = property(lambda self: crtime_ns(self) if self.inode.di_version >= 3 else None)
     xfs.INode.iterdir = iterdir
+    xfs.INode.filetype = property(lambda self: type_of(self._filetype, lambda: self.inode.di_mode))
+    xfs.INode.cdexp_named = lambda self: named_otherwise(self._filetype, self.inode.di_mode)
     xfs.AllocationGroup.__init__ = group
     xfs.AllocationGroup.agi = cached_property(agi)
     xfs.AllocationGroup.agi.__set_name__(xfs.AllocationGroup, "agi")

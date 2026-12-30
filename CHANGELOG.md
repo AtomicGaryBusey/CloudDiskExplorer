@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** on XFS, what an entry is came from the folder that names it, not from its inode. The two can differ on
+  a volume that was not unmounted, or where an inode was used again: a folder was then listed as a file, without what is in it, and a symbolic
+  link without its target. The inode decides now, as in Linux and as on ext, and `stat` says where the two differ. Indexes are built again.
 - **New:** the GUI warns above a folder, and on the disk's page, that the source of the disk changed after it was opened. Only the results of a
   job said it there.
 - **Fixed, can affect results:** `xfs-deleted` gave a hash and a file type of free blocks that a file deleted later names too: they can be of that

@@ -126,6 +126,28 @@ KINDS = {stat.S_IFREG: "file", stat.S_IFDIR: "folder", stat.S_IFLNK: "symbolic l
          stat.S_IFBLK: "block device", stat.S_IFIFO: "pipe", stat.S_IFSOCK: "socket"}
 
 
+def type_of(named: int | None, mode_of) -> int:
+    """What a file is, as in Linux: what its inode's mode says (`mode_of` reads it), ext's or XFS's. dissect's is what the entry
+    that names it says (`named`), which can be of another time (a journal not replayed, an inode used again): the target of
+    a link was then not read, nor a folder's names. The entry's counts where the inode says nothing."""
+    try:
+        own = stat.S_IFMT(mode_of())
+    except Exception:       # the walk reads the inode too, and says why it cannot
+        if not named:
+            raise
+        return named
+    return own if own in KINDS or not named else named
+
+
+def named_otherwise(named: int | None, mode: int) -> str:
+    """What an index says of an entry whose type is not its inode's, or ""."""
+    own = stat.S_IFMT(mode)
+    if not named or named == own or own not in KINDS:
+        return ""
+    return (f"its folder names it as a {KINDS.get(named, 'file of a type unknown')}, and its inode is a {KINDS[own]}'s: one "
+            f"of the two is older, as where the journal was not replayed, or the inode was used again for another file")
+
+
 def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: int = 0):
     """(inode number, name, file type) of the entries of one directory block, checked as Linux checks them
     (ext4_check_dir_entry). What stops the reading is added to `damage`."""
@@ -404,26 +426,9 @@ def patch() -> None:
             return NO_INODE_TABLE
         return "" if any(self.inode.dumps()[:128]) else EMPTY_INODE        # (past its own size dissect has the next one's)
 
-    def filetype(self) -> int:
-        """What the inode says it is, as in Linux. dissect.extfs's is what the entry that names it says, which can be of
-        another time (a journal not replayed, an inode used again): the target of a link was then not read, nor a folder's
-        names. The entry's counts where the inode says nothing."""
-        named = self._filetype
-        try:
-            own = stat.S_IFMT(self.inode.i_mode)
-        except Exception:       # the walk reads the inode too, and says why it cannot
-            if not named:
-                raise
-            return named
-        return own if own in KINDS or not named else named
-
     def cdexp_named(self) -> str:
-        """What an index says of an entry whose type is not its inode's, or ""."""
-        named, own = self._filetype, stat.S_IFMT(self.inode.i_mode)
-        if not named or named == own or own not in KINDS or self.cdexp_lost():
-            return ""
-        return (f"its folder names it as a {KINDS.get(named, 'file of a type unknown')}, and its inode is a {KINDS[own]}'s: one "
-                f"of the two is older, as where the journal was not replayed, or the inode was used again for another file")
+        said = named_otherwise(self._filetype, self.inode.i_mode)
+        return "" if said and self.cdexp_lost() else said
 
     def iterdir(self):
         """The folder's entries as Linux lists them. dissect.extfs's stopped before an entry in the last 12 bytes,
@@ -446,7 +451,7 @@ def patch() -> None:
     extfs.INode.iterdir = iterdir
     extfs.INode.cdexp_lost = cdexp_lost
     extfs.INode.cdexp_named = cdexp_named
-    extfs.INode.filetype = property(filetype)
+    extfs.INode.filetype = property(lambda self: type_of(self._filetype, lambda: self.inode.i_mode))
     extfs.INode.open = open_
     extfs.INode.atime_ns = property(lambda self: _ns(self, "i_atime", "i_atime_extra", 0x90))
     extfs.INode.mtime_ns = property(lambda self: _ns(self, "i_mtime", "i_mtime_extra", 0x8C))

@@ -131,12 +131,14 @@ UNIX_WALKED = ("ext", "xfs")
 # LABEL@replayed (replayed.py), ext: 2, with its fast commits (extfast.py)
 REPLAY_READER = "2"
 # LABEL@replayed, XFS (xfsreplay.py): 1, version 5, without what the log had begun and not finished
-XFS_REPLAY_READER = "2"
+# 2: the block map updates it had begun are finished. 3: what an entry is comes from its inode
+XFS_REPLAY_READER = "3"
 # ext, as it lies and replayed. 1: a file whose inode holds nothing is said to be lost, not listed as empty
 # 2: what an entry is comes from its inode, not from the folder that names it
 EXT_READER = "2"
 # XFS as it lies. 1, version 5: inodes and folder blocks that fail their checksum, or are not where they say, are said
-XFS_READER = "1"
+# 2: what an entry is comes from its inode, not from the folder that names it
+XFS_READER = "2"
 # Btrfs volumes indexed by this version of btrfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times
 # before 1970, and what followed it. 2: tree blocks checked, and read from their second copy where the first is damaged
 # 3: what the log tree holds that is not in place, among the index's problems (btrfslog.py)
@@ -2829,7 +2831,7 @@ class _Facts:
             self.size, self.times, self.lost = 0, (None,) * 4, asked.lost
             return
 
-        if hasattr(child, "cdexp_named"):               # ext
+        if hasattr(child, "cdexp_named"):               # ext, XFS
             self.named = asked(child.cdexp_named, lambda exc: "")
 
         def bad_link(exc):              # damage: the entry stays, and says what it lacks
