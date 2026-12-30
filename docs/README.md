@@ -11,6 +11,26 @@ pages below.
 | Page | Description |
 |---|---|
 | [user-guide/first-steps.md](user-guide/first-steps.md) | For a new user: install, open the practice image, look around, copy files out and check the image, on the command line and in the GUI |
+| [user-guide/install.md](user-guide/install.md) | How to install Cloud Disk Explorer, with and without the lock files, and the tested systems |
+| [user-guide/install-windows.md](user-guide/install-windows.md) | What is different on Windows 11, on x64 and on ARM64 |
+| [user-guide/common-commands.md](user-guide/common-commands.md) | The commands that you use most, with examples |
+| [user-guide/aws-snapshots.md](user-guide/aws-snapshots.md) | Open an Amazon EBS snapshot, and make an evidence copy |
+| [user-guide/gcp-snapshots.md](user-guide/gcp-snapshots.md) | Open a Google Cloud snapshot through a reader VM, and what it costs |
+| [user-guide/disk-formats.md](user-guide/disk-formats.md) | The list of the sources that cdexp opens, and an image in an image |
+| [user-guide/forensic-images.md](user-guide/forensic-images.md) | EnCase, SMART, AFF, AFF4 and AD1 images |
+| [user-guide/virtual-disks.md](user-guide/virtual-disks.md) | VHD, VHDX, VMDK, qcow2, VDI and Parallels disks |
+| [user-guide/optical-and-floppy-images.md](user-guide/optical-and-floppy-images.md) | ISO and UDF images, raw CD images, floppies and disks of older computers |
+| [user-guide/apple-disks.md](user-guide/apple-disks.md) | DMG, sparse images, APFS, HFS+, FileVault and Time Machine |
+| [user-guide/archives.md](user-guide/archives.md) | zip, tar, 7z, cab, RAR and WIM archives |
+| [user-guide/file-systems.md](user-guide/file-systems.md) | The file systems that cdexp reads |
+| [user-guide/multi-disk-volumes.md](user-guide/multi-disk-volumes.md) | Storage Spaces, RAID, ZFS, dynamic disks and LVM |
+| [user-guide/encrypted-volumes.md](user-guide/encrypted-volumes.md) | How to unlock BitLocker, LUKS, Azure Disk Encryption and FileVault volumes |
+| [user-guide/triage-collections.md](user-guide/triage-collections.md) | The sets of files that `cdexp collect` copies |
+| [user-guide/ntfs-and-refs.md](user-guide/ntfs-and-refs.md) | Streams, shadow copies, changed times, the transaction log and ReFS |
+| [user-guide/mac-evidence.md](user-guide/mac-evidence.md) | The commands that read the logs, privacy settings and history of a Mac |
+| [user-guide/hashes-and-seals.md](user-guide/hashes-and-seals.md) | The hashes that cdexp records, and post-quantum signatures |
+| [user-guide/hostile-evidence.md](user-guide/hostile-evidence.md) | How to work safely with images that can contain an attack |
+| [user-guide/how-it-reads.md](user-guide/how-it-reads.md) | Why cdexp does not download the disk, measured times, and what it sends and writes |
 | [user-guide/cli.md](user-guide/cli.md) | Complete command-line reference: every subcommand and flag, path syntax, volume labels, output formats, files and permissions, and an end-to-end investigation walkthrough |
 | [user-guide/gui.md](user-guide/gui.md) | How to launch and use the graphical browser (`cdexp gui`), and its security model |
 | [reference/gui-api.md](reference/gui-api.md) | The GUI server's HTTP API: endpoints, parameters, JSON shapes, status and error codes, authentication |

@@ -25,28 +25,48 @@ REPOSITORY = "https://github.com/AtomicGaryBusey/CloudDiskExplorer"      # publi
 
 # (source, site path without .md, sidebar group, title in the sidebar or None for the page's own heading)
 PAGES = [
-    ("README.md", "index", None, "Introduction"),
-    ("docs/user-guide/first-steps.md", "first-steps", "Using it", "First steps"),
-    ("docs/user-guide/live-response.md", "live-response", "Using it", "Live response"),
-    ("docs/azure/access-and-snapshots.md", "azure/access-and-snapshots", "Cloud sources", None),
-    ("docs/azure/disk-encryption.md", "azure/disk-encryption", "Cloud sources", None),
-    ("docs/detecting-cdexp.md", "detecting-cdexp", "For defenders", "Detecting and blocking cdexp"),
-    ("docs/forensics/evidence-handling.md", "forensics/evidence-handling", "Examining evidence", None),
+    ("docs/user-guide/install.md", "install", "Start here", "Install"),
+    ("docs/user-guide/install-windows.md", "install-windows", "Start here", "Install on Windows"),
+    ("docs/user-guide/first-steps.md", "first-steps", "Start here", "First steps"),
+    ("docs/user-guide/common-commands.md", "common-commands", "Start here", "Common commands"),
+    ("docs/azure/access-and-snapshots.md", "azure/access-and-snapshots", "Cloud disks", "Azure: get a SAS URL"),
+    ("docs/azure/disk-encryption.md", "azure/disk-encryption", "Cloud disks", "Azure Disk Encryption"),
+    ("docs/user-guide/aws-snapshots.md", "aws-snapshots", "Cloud disks", "Amazon EBS snapshots"),
+    ("docs/user-guide/gcp-snapshots.md", "gcp-snapshots", "Cloud disks", "Google Cloud snapshots"),
+    ("docs/user-guide/disk-formats.md", "disk-formats", "Images and file systems", "What you can open"),
+    ("docs/user-guide/forensic-images.md", "forensic-images", "Images and file systems", "Forensic images"),
+    ("docs/user-guide/virtual-disks.md", "virtual-disks", "Images and file systems", "Virtual machine disks"),
+    ("docs/user-guide/optical-and-floppy-images.md", "optical-and-floppy-images", "Images and file systems", "Optical discs and floppies"),
+    ("docs/user-guide/apple-disks.md", "apple-disks", "Images and file systems", "Apple disks and images"),
+    ("docs/user-guide/archives.md", "archives", "Images and file systems", "Archives"),
+    ("docs/user-guide/file-systems.md", "file-systems", "Images and file systems", "File systems"),
+    ("docs/user-guide/multi-disk-volumes.md", "multi-disk-volumes", "Images and file systems", "Volumes on more than one disk"),
+    ("docs/user-guide/encrypted-volumes.md", "encrypted-volumes", "Images and file systems", "Encrypted volumes"),
+    ("docs/user-guide/hostile-evidence.md", "hostile-evidence", "Examining evidence", "Hostile evidence"),
+    ("docs/forensics/evidence-handling.md", "forensics/evidence-handling", "Examining evidence", "Evidence handling"),
+    ("docs/user-guide/triage-collections.md", "triage-collections", "Examining evidence", "Triage collections"),
+    ("docs/user-guide/hashes-and-seals.md", "hashes-and-seals", "Examining evidence", "Hashes and seals"),
+    ("docs/user-guide/ntfs-and-refs.md", "ntfs-and-refs", "Examining evidence", "NTFS and ReFS"),
+    ("docs/user-guide/mac-evidence.md", "mac-evidence", "Examining evidence", "Evidence on a Mac"),
     ("docs/forensics/azure-artifacts.md", "forensics/azure-artifacts", "Examining evidence", None),
     ("docs/forensics/aws-gcp-artifacts.md", "forensics/aws-gcp-artifacts", "Examining evidence", None),
     ("docs/forensics/ntfs-edge-cases.md", "forensics/ntfs-edge-cases", "Examining evidence", None),
-    ("docs/forensics/parser-sources.md", "forensics/parser-sources", "Examining evidence", None),
+    ("docs/forensics/parser-sources.md", "forensics/parser-sources", "Examining evidence", "Parser sources"),
+    ("docs/user-guide/live-response.md", "live-response", "Examining evidence", "Live response"),
+    ("docs/detecting-cdexp.md", "detecting-cdexp", "For defenders", "Detecting and blocking cdexp"),
+    ("docs/user-guide/how-it-reads.md", "how-it-reads", "Reference", "How cdexp reads a disk"),
     ("docs/platforms.md", "reference/platforms", "Reference", "Platforms"),
     ("docs/architecture.md", "reference/architecture", "Reference", "Architecture"),
 ]
 GENERATED_PAGES = {"cli/syntax", "reference/optional-readers"}     # made from cdexp's own code, not a page
+README = "README.md"                    # cut into the front page and reference/credits
 CLI = "docs/user-guide/cli.md"          # cut into cli/<section> and cli/commands/<command>
 GUI = "docs/user-guide/gui.md"          # cut into gui/<section>
 API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> and /<subject>/<endpoint>
 CHANGES = "CHANGELOG.md"                # cut into release-notes/<version> and /<version>/<day>
 # the sidebar's groups at the top; "A > B" is a group in a group, and comes after the pages of A
-ORDER = ["Using it", "Graphical interface", "Command line", "Cloud sources", "Examining evidence", "For defenders",
-         "Reference"]
+ORDER = ["Start here", "Cloud disks", "Images and file systems", "Examining evidence", "Graphical interface",
+         "Command line", "For defenders", "Reference"]
 
 # The one table of command groups: each command's page is in exactly one, in the sidebar and on "All commands".
 # A command with commands of its own (azure, aws, gcp) is named once. Staging stops at a command in no group.
@@ -279,7 +299,15 @@ def cut_changelog(text: str) -> list[tuple[str, str, str, str]]:
     return [("release-notes/index", group, "All releases", "\n".join([*lines[:first], *listed]))] + pages
 
 
-CUT = {GUI: cut_gui, CLI: cut_cli, API: cut_api, CHANGES: cut_changelog}
+def cut_readme(text: str) -> list[tuple[str, str | None, str, str]]:
+    """The README: its credits are a page of the reference, and the rest is the front page."""
+    lines = text.splitlines()
+    [(a, b)] = [(a, b) for title, a, b in sections(lines, 2)[1] if title.startswith("Credits")]
+    return [("index", None, "Introduction", "\n".join(lines[:a] + lines[b:])),
+            ("reference/credits", "Reference", "Credits", "\n".join(_promote(lines[a:b], by=1)))]
+
+
+CUT = {README: cut_readme, GUI: cut_gui, CLI: cut_cli, API: cut_api, CHANGES: cut_changelog}
 
 
 def _promote(body: list[str], by: int | None = None, top: bool = True) -> list[str]:
@@ -399,6 +427,27 @@ def plain_colons(text: str) -> str:
             block.append(line)
     flush()
     return "\n".join(out) + "\n"
+
+
+ALERT = re.compile(r"^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$")
+BOX = {"NOTE": "note", "TIP": "tip", "IMPORTANT": "info[Important]", "WARNING": "warning", "CAUTION": "danger[Caution]"}
+
+
+def boxes(text: str) -> str:
+    """GitHub's alerts (`> [!NOTE]` and the quoted lines after it) as Docusaurus's boxes, outside fenced code."""
+    out, box, fenced = [], False, False
+    for line in [*text.splitlines(), ""]:
+        if box and not line.startswith(">"):
+            out += ["", ":::"]
+            box = False
+        fenced ^= bool(FENCE.match(line))
+        found = None if fenced or box else ALERT.match(line)
+        if found:
+            out += [f":::{BOX[found.group(1)]}", ""]
+            box = True
+        else:
+            out.append(line[1:].removeprefix(" ") if box else line)
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 GENERATED = ("<!-- Generated by tools/docs_site.py from cdexp's own argument parser (cdexp/cli.py build_parser). "
@@ -619,7 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         body = rewrite(text, source, page, where, anchor_page, page_top)
         written.append((page, group, title, body, source))
-        target.write_text(front(title, n, bool(page_methods(page, text))) + plain_colons(body), encoding="utf-8", newline="\n")
+        target.write_text(front(title, n, bool(page_methods(page, text))) + boxes(plain_colons(body)), encoding="utf-8", newline="\n")
     (OUT / "sidebars.json").write_text(json.dumps(sidebars_of(staged), indent=1), encoding="utf-8", newline="\n")
     static = OUT / "static"
     static.mkdir(parents=True, exist_ok=True)

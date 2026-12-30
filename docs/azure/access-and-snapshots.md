@@ -1,4 +1,4 @@
-# Azure: getting read access to a disk
+# Azure: get a SAS URL
 
 Cloud Disk Explorer reads a disk through a **read-only SAS URL**. This page explains where that URL comes from,
 why Cloud Disk Explorer reads snapshots and never live disks, and the limits that matter.
@@ -32,6 +32,7 @@ az login
 cdexp azure disks                                   # disks and snapshots in the default subscription
 cdexp azure open web01-os --snapshot --name web01   # create a snapshot, grant a read-only SAS (4 h)
 cdexp azure renew web01 --duration 8h               # extend
+cdexp azure preserve web01 --to contosoevidence/case42 --sha256  # an evidence copy in Azure, compared with the source
 cdexp azure close web01 --delete-snapshot           # revoke; delete the snapshot that cdexp made
 ```
 
@@ -39,6 +40,10 @@ cdexp azure close web01 --delete-snapshot           # revoke; delete the snapsho
   (`created-by=CloudDiskExplorer`, `cdexp-source`, `cdexp-created`).
 - `close --delete-snapshot` deletes only a snapshot that Cloud Disk Explorer created. It checks this before it
   changes anything.
+- `azure preserve` copies a snapshot, in Azure, into a storage container that you control. If you want, it puts the copy
+  under a legal hold or a retention policy. It compares the copy with the source, and writes a chain-of-custody record
+  beside the copy. See [azure preserve](../user-guide/cli.md#azure-preserve).
+- `cdexp add` accepts each URL that you give it. Do not give it the URL of a disk in use.
 - SAS URLs are stored in `~/.config/clouddiskexplorer/sas/<name>` with mode 0600. `sources.json` holds only a
   reference to that file.
 

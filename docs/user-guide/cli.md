@@ -50,7 +50,7 @@ python -m venv .venv
 The `cdexp` command is in the `.venv/bin` folder (`.venv\Scripts` on Windows). Activate the environment, or type the
 full path of the command. To examine the installation, use `cdexp doctor`.
 
-For the data about your system, read [Install](../../README.md#install) in the README. That section also tells you how
+For the data about your system, read [Install](install.md). That page also tells you how
 to install other library versions. The tests of the stable builds do not use those versions.
 
 ```sh

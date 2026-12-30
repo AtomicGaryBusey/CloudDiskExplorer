@@ -1,0 +1,39 @@
+# Triage collections
+
+`cdexp collect` copies a set of important files from a volume, for a first look at a computer. It writes the same hashes and
+the same manifest as [`cp`](cli.md#cp).
+
+```sh
+# show the sets and the paths that they contain
+cdexp collect --list --verbose
+# show the files that it finds, and copy nothing
+cdexp collect web01 --dry-run
+# copy them
+cdexp collect web01 -o ./case42
+```
+
+## The sets
+
+| Target | Contents |
+|---|---|
+| `windows` | `$MFT`, `$LogFile`, `$UsnJrnl:$J`, registry hives (system and per-user), event logs, Prefetch, SRUM, Amcache, scheduled tasks, WMI repository, PowerShell history, browser history, Recycle Bin, DPAPI keys |
+| `azure-windows` | Guest agent logs and goal state, extension settings and status, **scripts run through Run Command and Custom Script**, `CustomData.bin`, `unattend.xml` |
+| `linux` | `/var/log`, accounts, sudoers, cron, systemd units, SSH configuration and keys, shell histories, `/tmp` |
+| `azure-linux` | waagent goal state and `ovf-env.xml`, extension settings, status and downloaded scripts, cloud-init |
+| `aws-windows`, `aws-linux` | SSM Agent logs, **scripts run through Run Command** with their output, Session Manager transcripts, EC2Launch and EC2Config (Windows), user data, cloud-init and EC2 Instance Connect (Linux), CloudWatch agent, AWS CLI credentials |
+| `gcp-windows`, `gcp-linux` | Guest agent configuration and state, accounts made from `ssh-keys` and OS Login (Linux), startup scripts and their output, OS Config, Ops Agent, gcloud credentials |
+
+For the set of a Mac, read [Evidence on a Mac](mac-evidence.md).
+
+## The default sets
+
+| Volume | Sets that `collect` uses |
+|---|---|
+| Windows (NTFS, FAT, ReFS) | `windows`, and the Windows sets of the three clouds |
+| Linux | `linux`, and the Linux sets of the three clouds |
+
+## More information
+
+- [collect](cli.md#collect) in the command-line guide
+- [AWS and Google Cloud artifacts](../forensics/aws-gcp-artifacts.md) gives the source of each path in their sets.
+- [Azure artifacts](../forensics/azure-artifacts.md) tells you what the files of the Azure agent show.

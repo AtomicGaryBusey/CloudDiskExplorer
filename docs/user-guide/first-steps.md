@@ -4,8 +4,8 @@ On this page you install Cloud Disk Explorer, open a disk image, and copy files 
 first, and then the graphical interface. A cloud account is not necessary: the practice image is in the repository.
 
 Python 3.11 to 3.14 and Git are necessary. To find the best Python build for your system, read
-[Install](../../README.md#install) in the README. That section also tells you
-which other items are necessary on Windows.
+[Install](install.md). On Windows, also read
+[Install on Windows](install-windows.md): it tells you which other items are necessary.
 
 ## 1. Install Cloud Disk Explorer
 

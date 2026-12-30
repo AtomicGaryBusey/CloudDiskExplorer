@@ -49,7 +49,7 @@ def test_every_command_has_its_own_page(staged):
 
 def test_only_the_listed_pages_are_on_the_site(staged):
     site, docs = staged
-    listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"})
+    listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"}) | {"index", "reference/credits"}
     on_site = {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
     cut = ("cli/", "gui/", "reference/gui-api/", "release-notes/")            # the pages of the files in CUT
     others = {p for p in on_site if not p.startswith(cut)}
@@ -296,3 +296,22 @@ def test_each_endpoint_has_a_page_with_its_methods_in_the_menu(staged):
                   if f"\n## {heading}\n" in p.read_text(encoding="utf-8")]
         name = page.relative_to(docs / "reference" / "gui-api").with_suffix("").as_posix()
         assert shown[name] == list(dict.fromkeys(site.METHOD.findall(heading))), name
+
+
+def test_the_readme_is_a_short_front_page_and_its_credits_a_page_of_their_own(staged):
+    """The owner's request of 2026-12-30: the front page was the whole README, 1,265 lines."""
+    site, docs = staged
+    front = (docs / "index.md").read_text(encoding="utf-8")
+    assert len(front.splitlines()) < 100 and "Credits and acknowledgements" not in front
+    assert "Independence and trademarks" in (docs / "reference" / "credits.md").read_text(encoding="utf-8")
+
+
+def test_githubs_alerts_are_boxes_on_the_site(staged):
+    site, docs = staged
+    assert site.boxes("a\n\n> [!CAUTION]\n> One.\n>\n> Two.\n\nb\n") == \
+        "a\n\n:::danger[Caution]\n\nOne.\n\nTwo.\n\n:::\n\nb\n"
+    assert site.boxes("> [!NOTE]\n> Last.") == ":::note\n\nLast.\n\n:::\n"
+    kept = "```\n> [!NOTE]\n```\n\n> a quotation\n"
+    assert site.boxes(kept) == kept
+    left = [p.name for p in docs.rglob("*.md") if any(site.ALERT.match(x) for x in p.read_text(encoding="utf-8").splitlines())]
+    assert not left
