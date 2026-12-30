@@ -32,6 +32,7 @@ HASH_MEANS = ("a SHA-256 here is of what the blocks hold now: one that is a know
               "another file's data or of an earlier state")
 XFS_FREED_ENTRY = "perhaps an earlier file with this number"        # a name whose file is not known (xfs-log, xfs-deleted)
 EXT_SLACK_BASIS = "by the inode number only: a name can be an earlier file's with this number"     # ext-deleted's names_now
+NOT_COMPARED = "not known: too many blocks to compare with those of the others"     # reiserfs-deleted's reused_by: no hash
 NOT_ITS_BLOCKS = "not known to be the file's blocks"             # what is there now may be another deleted file's: no hash
 FREE_USED_AGAIN = "free now, but used again later in the "         # log or journal (as metadata: ...)
 
@@ -1171,8 +1172,8 @@ def _reiserfs_reused(fs, found: list[dict]) -> tuple[list, bool]:
                         said += " (before or after: free space does not say)"
                 if taken:
                     break
-        if said is None and item["blocks"] and (claims.exhausted or nodes.exhausted):
-            said, taken = "not known: too many blocks to compare with those of the others", True
+        if not taken and item["blocks"] and (claims.exhausted or nodes.exhausted):      # also where a node that was only logged had some
+            said, taken = NOT_COMPARED + (f"; known: {said}" if said else ""), True
         out.append((said, taken))
     return out, not (claims.exhausted or nodes.exhausted)
 

@@ -1190,3 +1190,11 @@ def test_reiserfs_blocks_that_were_not_compared(monkeypatch):
     monkeypatch.setattr(linuxfs._BlockClaims, "BUDGET", 0)
     said = "not known: too many blocks to compare with those of the others"
     assert linuxfs._reiserfs_reused(fs, items) == ([(said, True), (None, False)], False)      # b has no blocks to compare
+
+    # the room ends after a node that only the journal shows was found to have had a block: the rest is not known all the same
+    items = [{"object": (2, 3), "name": "a", "blocks": [(100, 4, 7), (200, 4, 7)]}]
+    fs = SimpleNamespace(node_copies=[(8, 101)], tree_nodes=[])
+    monkeypatch.setattr(linuxfs._BlockClaims, "BUDGET", 1 << 25)
+    assert linuxfs._reiserfs_reused(fs, items) == ([("the file system's own tree", False)], True)
+    monkeypatch.setattr(linuxfs._BlockClaims, "BUDGET", 3)
+    assert linuxfs._reiserfs_reused(fs, items) == ([(f"{said}; known: the file system's own tree", True)], False)
