@@ -1,7 +1,7 @@
 # Evidence handling with Cloud Disk Explorer
 
-This page is for investigators who must explain and defend how they acquired and examined evidence with Cloud Disk
-Explorer.
+This page is for investigators. It helps you to tell others how you got and examined evidence with Cloud Disk Explorer,
+and to defend that work.
 
 ## What touches the evidence
 
@@ -33,7 +33,7 @@ cite is the disk creation by Google.
 
 ## Audit trail
 
-The cache directory of each disk contains the file `audit.jsonl`. To see the path of the directory, use `cdexp info`.
+The cache folder of each disk contains the file `audit.jsonl`. To see the path of the folder, use `cdexp info`.
 The file has one line for each HTTP request:
 
 ```json
@@ -47,7 +47,7 @@ The file has one line for each HTTP request:
   another person.
 - **`source.json`:** this file records the redacted URL, the size, the ETag and the Last-Modified time of the blob that
   was read.
-- **EBS snapshot:** the cache directory is `ebs-SNAPSHOT`. Each line names the API operation (`list_snapshot_blocks`,
+- **EBS snapshot:** the cache folder is `ebs-SNAPSHOT`. Each line names the API operation (`list_snapshot_blocks`,
   `get_snapshot_block`), its status, its duration and the block index. Block tokens are never written. `source.json`
   records the snapshot ID, the region, the size, the block size and the block count.
 - **Google Cloud reader:** the lines are the HTTP requests through the tunnel. The token is never sent: requests and
@@ -56,7 +56,7 @@ The file has one line for each HTTP request:
 
 ## Hashes and the manifest
 
-`cp`, `collect` and the export of the GUI add one row for each file to `cdexp-manifest.csv` in the output directory:
+`cp`, `collect` and the export of the GUI add one row for each file to `cdexp-manifest.csv` in the output folder:
 
 | Column | Meaning |
 |---|---|
@@ -80,13 +80,13 @@ Cloud Disk Explorer opens each output file with exclusive creation. Thus, it nev
 
 ## Deleted entries, orphans, and shared paths (NTFS)
 
-- **Deleted entries** are MFT records whose in-use flag is clear. Their names and metadata are intact. Their contents
-  may already be overwritten, so treat the extracted contents of deleted files as best effort. `ls` shows
-  these entries with an `x` flag. `cp` skips them unless you use `--deleted`.
-- **Orphans** are entries whose parent directory record was deleted or used again. Cloud Disk Explorer finds them with the
+- **Deleted entries** are MFT records whose in-use flag is clear. Their names and metadata are complete. But
+  other data can be in the place of their contents. Thus, the contents that you get from a deleted file can be
+  incorrect. `ls` shows these entries with an `x` flag. `cp` skips them unless you use `--deleted`.
+- **Orphans** are entries whose parent folder record was deleted or used again. Cloud Disk Explorer finds them with the
   sequence number of the parent, and lists them in `/$Orphan`.
 - **Shared paths:** a deleted file and its live replacement, or two orphans, can have the same path. Commands then use
-  the live entry and print a note that lists the others. To address an entry exactly, use `@N` (its MFT segment or inode
+  the live entry and print a note that lists the others. To select only one entry, use `@N` (its MFT segment or inode
   number). Exports give entries with the same path a ` (deleted, ref N)` suffix. The manifest maps each path to its
   output file.
 - **Timestomping:** NTFS keeps timestamps in `$STANDARD_INFORMATION`, which is easy to change from user mode, and in
@@ -129,7 +129,7 @@ that it does:
   error text. For example, it shows the ESC character as the four visible characters `\x1b`. Thus, a file with the name
   `evil\x1b[31mRED\x1b[0m.txt` cannot recolor or rewrite your terminal.
 - **Output paths:** Cloud Disk Explorer sanitizes each path component: it replaces `..`, `/`, `\`, NUL and control
-  characters. The result must stay in the output directory. The name on your disk can then be different from the name in
+  characters. The result must stay in the output folder. The name on your disk can then be different from the name in
   the evidence. The `path` column of the manifest keeps the original name.
 - **Parser faults:** a damaged MFT record, or a part of `$MFT` that cannot be read, costs only the records that it lies in.
   Cloud Disk Explorer counts these records (`corrupt_records`, `lost_records` in the index metadata) and does not stop the
@@ -137,11 +137,11 @@ that it does:
 - **Unusual names:** names that are not valid Unicode stay visible. A lone UTF-16 surrogate shows as `\uD83D`, and a
   non-UTF-8 byte shows as `\xff`. Invisible characters are escaped, but not a zero-width joiner between two emoji, which
   is part of an emoji sequence.
-- **Decompression bombs:** DMG chunks are never decompressed beyond their declared size. Cloud Disk Explorer refuses
+- **Decompression bombs:** DMG chunks are never decompressed to more than their declared size. Cloud Disk Explorer refuses
   compressed streams that claim more.
 - **Optical images with more than one tree:** an ISO can carry ISO 9660, Joliet, Rock Ridge and UDF trees over the same
   data. These trees can disagree: a file can be absent from one tree, or have a different name in it. Each tree is its own
-  volume. When it matters, check more than one.
+  volume. If the difference is important, examine more than one tree.
 - **Decryption sanity:** look at the counts of orphans and corrupt records. An unusual number can mean a damaged volume, a
   volume that a person tampered with, or a parsing problem. See the BitLocker finding in
   [../findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).
@@ -149,7 +149,7 @@ that it does:
 ## Timeline
 
 `cdexp timeline DISK -o disk.body` writes a Sleuth Kit **bodyfile** (`mactime -b disk.body`). Deleted entries have the mark
-`(deleted)`. Times are whole seconds, because the format requires this. The index keeps nanoseconds.
+`(deleted)`. Times are whole seconds, because the format has no smaller unit. The index keeps nanoseconds.
 
 ## Recorded and derived
 
@@ -193,8 +193,9 @@ a name or a table. Treat them as leads to check, not as findings. Each one says 
 cdexp tells you at the time (a note, a problem, a refusal, a column), and the test that shows that it does. `--caps` adds
 each bound that a reader enforces.
 
-A limit that cdexp does not report at the time would have a mark in this list, and a report should then say that the
-limit applies. In this build, each limit is reported. Two of them are said once for each volume, not file by file:
+If cdexp does not report a limit at the time, the list shows a mark for it. Your report must then say that the limit is
+applicable. In this build, cdexp reports each limit. It reports two of them one time for each volume, and not for each
+file:
 
 - ReFS 3.9 and later can compress files, and cdexp does not decode this compression.
 - cdexp does not read the block reference counts of ReFS 1.x.
@@ -237,7 +238,7 @@ and then compare the runs with `cdexp validation --compare`.
 - The verdict says only whether the listed requirements were met. Whether the method is fit for casework is the decision
   of the laboratory.
 
-`cdexp validation` also lists the functions that have no report yet.
+`cdexp validation` also lists the functions that do not have a report at this time.
 
 ## Examination record
 
@@ -249,8 +250,13 @@ this data about each command that you run:
 - The examiner, and the authority that you set with `cdexp case authority`
 - What was exported: the manifest, the rows added to it, and its SHA-256.
 
-If `cdexp gui` runs during that time, it records each view of a file, download, raw read, registry view, system view,
-export, analysis and change of state. Thus, the record is also a viewing log. The title bar of the GUI shows
+If `cdexp gui` runs during that time, it also records these actions:
+
+- Each view of a file, of the registry or of the system
+- Each download, raw read and export
+- Each analysis and each change of state.
+
+Thus, the record is also a log of what was viewed. The title bar of the GUI shows
 whether a case is open. If no case is open, nothing that the GUI does is recorded.
 
 These actions write lines in the record:
@@ -293,16 +299,16 @@ your key can check the file later, with no key and no network (`cdexp seal verif
   must hold: a seal with one signature changed or removed fails. The key is yours. You make it one time with
   `cdexp seal key`. It stays in the configuration folder, encrypted under a passphrase. Cloud Disk Explorer asks for the
   passphrase every time.
-- **Who trusts it:** give your two fingerprints (`cdexp seal fingerprints`) to the person who will verify the seal. Use a
-  route other than the seal itself, for example your report or the register of your laboratory. A seal proves only that
-  the holder of that key signed it.
+- **Who trusts it:** give your two fingerprints (`cdexp seal fingerprints`) to the person who will verify the seal. Do not
+  send them together with the seal. Use, for example, your report or the register of your laboratory. A seal proves only
+  that the holder of that key signed it.
 - **When it was made:** the time in the seal is from the clock of this computer. For a time that an outside party attests,
   add an RFC 3161 timestamp. First, name a service with `cdexp seal tsa URL`: there is no default service. Then use
   `--timestamp` with `--seal`, or `seal file --timestamp`. The service is sent only a digest of the signatures of the
   seal, and sees your address and the time. The timestamp authorities of today sign with classical keys, and the seal
   notes this. `seal verify` checks the chain of the authority only when you give its roots (`--tsa-roots`).
 - **A seal is never replaced:** if you seal a manifest again after a later export into its folder, the new seal gets its
-  own name. A seal that a person moves beside another file fails.
+  own name. If a person puts a seal with a different file, the check of the seal fails.
 
 Seals add to the examination record. They do not replace your notes, the last hash of the record in those notes, or the
 custody procedure of your laboratory. See [seal](../user-guide/cli.md#seal) and the designs in
@@ -327,4 +333,4 @@ You can also use the cache:
 
 - `cdexp index` can build the index (`index-*.sqlite`) again from the cache at any time.
 - The page cache holds the exact bytes that were read, at their disk offsets (`chunks.bin`, with a map of the pages held).
-  You can compute the hashes of extracted files again from it, and it is not necessary to contact Azure.
+  You can calculate the hashes of extracted files again from it, without a connection to Azure.
