@@ -144,6 +144,8 @@ Step 1 and an unsigned `.pkg` for testing can be built before the certificate ex
   none: yara-x, and on Windows uv, whose launchers the package uses. `release/licences.json` lists them with their source
   and SHA-256. The build stops where the locked yara-x, or the uv that builds a Windows package, is another version than the
   text's: take the text from the new version's tag then, and bring the list up to date.
+- **Line ends:** `.gitattributes` has every file checked out as it is stored, as Git for Windows' own settings turn LF into
+  CRLF. The build stops where a file has other line ends than in the commit, as in a checkout made before 2026-12-30.
 - **What it runs with:** Python's isolated mode (`-I`), so a user's own Python settings and packages don't load into
   it.
 - **What the tool checks before it wraps the folder:** cdexp's version and commit, that cdexp loads from the package
@@ -245,7 +247,8 @@ wrapper, which Apple's tools make, holds the time of the build and the account n
   `cdexp doctor` warns of it. The hashes of disks, files and exports are Windows' own instead (below, Hashing on Windows ARM64).
 - **What a signed one vouches for:** the pinned Python's files come unsigned, so they and the libraries would carry the
   owner's signature too: 93 programs and libraries of 94 on ARM64.
-- **Not done yet:** a build for x64, the signing, and SmartScreen on a downloaded file.
+- **For x64:** built on Windows 11 x64 (2026-12-30, twice, with the same bytes; 160 tests of the package passed). Not installed yet.
+- **Not done yet:** a trial install of the x64 one, the signing, and SmartScreen on a downloaded file.
 
 To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks
 and cache stay in their own folders.

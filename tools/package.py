@@ -205,7 +205,22 @@ def wheel_commit(wheel: Path) -> tuple[str, dict]:
     return version, stamp
 
 
+def as_stored(root: Path = ROOT) -> None:
+    """Stops the build where a file has other line ends here than in the commit. .gitattributes keeps them the same, but
+    not in a checkout made before it; and Git calls such a file unchanged, so the build stamp does not show it."""
+    wrong = []
+    for line in run("git", "-C", root, "ls-files", "--eol", "-z").split("\0"):
+        kinds, _, name = line.partition("\t")
+        stored, _, here = " ".join(kinds.split()[:2]).partition(" ")
+        if here in ("w/crlf", "w/mixed") and here[2:] != stored[2:]:
+            wrong.append(name)
+    if wrong:
+        raise SystemExit(f"{len(wrong):,} file(s) have other line ends here than in the commit, as {wrong[0]}: the package would "
+                         "not be the one another computer builds. Build from a new clone or worktree")
+
+
 def build_wheel(into: Path) -> Path:
+    as_stored()
     lock = ROOT / "requirements-build.lock"             # in a release commit; a test build has none
     pinned = ["--build-constraints", lock, "--require-hashes"] if lock.exists() else []
     run("uv", "build", "--quiet", "--wheel", "--out-dir", into, *pinned, cwd=ROOT)

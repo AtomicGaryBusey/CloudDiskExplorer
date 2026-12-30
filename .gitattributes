@@ -1,0 +1,6 @@
+# Every file is checked out as it is stored, whatever Git's settings on the computer: Git for Windows' own turn LF into
+# CRLF, and a package built there would hold other bytes than one built from the same commit elsewhere.
+* text=auto eol=lf
+
+# Evidence and what other programs wrote: never changed, on the way in either.
+tests/fixtures/** -text

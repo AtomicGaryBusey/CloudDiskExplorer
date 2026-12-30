@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -248,6 +249,42 @@ def test_a_licence_of_another_version_or_a_changed_text_stops_the_build(package,
     lock = tmp_path / "requirements.lock"
     lock.write_text("part-x==9 \\\n    --hash=sha256:0\npart==1.2.1 ; python_version > '3' \\\n", encoding="utf-8")
     assert package.locked("part", lock) == "1.2.1" and package.locked("part-x", lock) == "9" and package.locked("par", lock) == "none"
+
+
+def test_line_ends_are_those_of_the_commit(package, tmp_path):
+    """Git for Windows turns LF into CRLF unless told not to: .gitattributes tells it, and the build looks."""
+    def git(*args, crlf="false"):
+        subprocess.run(["git", "-c", f"core.autocrlf={crlf}", "-c", "user.name=a", "-c", "user.email=a@example.org", *map(str, args)],
+                       check=True, capture_output=True)
+
+    stored = {"a.py": b"one\ntwo\n", "b.txt": b"kept\r\nas it is\r\n", "c.bin": b"\0\r\n\n", "tests/fixtures/d.txt": b"a\r\nb\n"}
+    for name, attributes in (("with", True), ("without", False)):
+        source, clone = tmp_path / name, tmp_path / f"{name}-clone"
+        (source / "tests" / "fixtures").mkdir(parents=True)
+        for path, data in stored.items():
+            (source / path).write_bytes(data)
+        git("init", "-q", source)
+        git("-C", source, "add", "-A")
+        if attributes:
+            shutil.copy(package.ROOT / ".gitattributes", source)
+            git("-C", source, "add", "-A")
+        git("-C", source, "commit", "-qm", "x", "--no-gpg-sign")
+        git("clone", "-q", source, clone, crlf="true")
+        found = {path: (clone / path).read_bytes() for path in stored}
+        if attributes:
+            assert found == stored
+            package.as_stored(clone)
+        else:
+            assert found == stored | {"a.py": b"one\r\ntwo\r\n"}         # what a build there would have held
+            with pytest.raises(SystemExit, match=r"1 file\(s\) have other line ends here than in the commit, as a\.py"):
+                package.as_stored(clone)
+    # a file that comes in later: a fixture stays as it is, a source file gets LF in the commit
+    (tmp_path / "with" / "tests" / "fixtures" / "e.txt").write_bytes(b"x\r\n")
+    (tmp_path / "with" / "e.py").write_bytes(b"x\r\n")
+    git("-C", tmp_path / "with", "add", "-A")
+    kept = {p: subprocess.run(["git", "-C", tmp_path / "with", "show", f":{p}"], check=True, capture_output=True).stdout
+            for p in ("tests/fixtures/e.txt", "e.py")}
+    assert kept == {"tests/fixtures/e.txt": b"x\r\n", "e.py": b"x\n"}
 
 
 def test_the_version_of_uv_is_its_own_word(package, monkeypatch):

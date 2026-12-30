@@ -1479,8 +1479,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   should say where its files are, too (ZGX's cases xfs-log:1003 and xfs-log:1020).
 - [ ] tests/linuxvm: `compare.py` compares ACLs in their stored form with Linux's converted one, and reports them as different.
 - [ ] tests/linuxvm: in ext4:35 and ext4:1025 a replayed time differs from Linux's by 3 s and 61 s. Not looked into.
-- [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** (Install, upgrade and removal tried on ARM64, 2026-12-29: they work.) Build and
-  try the x64 one; the licence texts of uv's launchers and yara-x; a PATH that is very long, empty, or has `%NAME%` in it.
+- [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** (Install, upgrade and removal tried on ARM64, 2026-12-29: they work.) (Built for x64, 2026-12-30;
+  the licence texts of uv's launchers and yara-x are in, 2026-12-30.) Install the x64 one for a trial; a PATH that is very long, empty, or has `%NAME%` in it.
 - [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.
 - [ ] Windows ARM64: where `diff --hash` and mail attachments take any error as contents not read, an error of Windows' hashing
   (`BulkHashError`) is said in the same words. Name it as a fault of the computer, not of the evidence.
