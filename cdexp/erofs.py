@@ -277,6 +277,7 @@ class ErofsFS:
                 advise & ADVISE_INLINE_PCLUSTER and not self.sb["incompat"] & INCOMPAT_ZTAILPACKING:
             raise ErofsError(f"inode {nid}: its map header asks for features the volume does not have "
                              f"(advise {advise:#x})")
+        big = (bool(advise & ADVISE_BIG_PCLUSTER_1), bool(advise & ADVISE_BIG_PCLUSTER_2))
         lbits = self.sb["block_bits"] + (cluster_bits & 7)      # logical clusters of a block or more
         lsize = 1 << lbits
         total = -(-size // lsize)
@@ -287,7 +288,8 @@ class ErofsFS:
                 not advise & (ADVISE_FRAGMENT | ADVISE_INLINE_PCLUSTER):
             raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than "
                              f"{'LZ4' if lz4_only else 'its compression'} can give")
-        big = (bool(advise & ADVISE_BIG_PCLUSTER_1), bool(advise & ADVISE_BIG_PCLUSTER_2))
+        if ino["layout"] == COMPRESSED_COMPACT and big[0] != big[1]:     # Linux reads none of such a file either
+            raise ErofsError(f"inode {nid}: its map header contradicts itself (advise {advise:#x})")
         if ino["layout"] == COMPRESSED_FULL:
             clusters = self._full(header_at, total)
         else:

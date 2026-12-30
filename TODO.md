@@ -313,6 +313,12 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] The Change journal dialog has no `--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles` and `--lifecycle-reason`. The API
   takes them all, so only the dialog is missing.
 
+## EROFS, found by the comparison with Linux (2026-12-30)
+
+- [ ] Two files of 52 MB, which Linux reads, are refused as "more than LZ4 can give": the limit may be too strict.
+- [ ] Two images in which files are refused over fragment offsets past the packed inode, or a packed inode that has a fragment itself.
+- [ ] Six random images on which the comparison ran out of time, three of them also alone in a VM. Not known why.
+
 ## The product's new icon (the owner's, 2026-12-30)
 
 - [x] In the browser's tab and the GUI's title bar; in the window of the macOS installer; in the Windows package, for the row in Settings > Apps.

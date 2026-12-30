@@ -412,3 +412,18 @@ def test_an_interlaced_extent_of_each_length(held, at):
             ino = {"nid": 1, "size": 4096 + at + length}
             extents = [(4096 + at, length, "interlaced", 0, held, None)]
             assert fs.read_compressed(ino, extents, 4096 + at, length) == contents[:length], length
+
+
+@pytest.mark.parametrize("flag", [0x2, 0x4])
+def test_a_map_header_whose_two_big_cluster_flags_differ_is_said_to_be_damaged(flag):
+    """Linux reads none of such a file (-EFSCORRUPTED): mkfs.erofs 1.7.1 writes some inodes over the header of another."""
+    raw = bytearray(_image("interlaced"))
+    fs = ErofsFS(io.BytesIO(raw))
+    ino = next(i for e in fs.entries() if e.kind == "file" and (i := fs.inode(e.ref))["layout"] == 3 and i["size"] > 4096)
+    at = -(-ino["tail_at"] // 8) * 8 + 4
+    advise, = struct.unpack_from("<H", raw, at)
+    assert not advise & 6
+    struct.pack_into("<H", raw, at, advise | flag)
+    with pytest.raises(ErofsError, match="contradicts itself"):
+        fs = ErofsFS(io.BytesIO(raw))
+        fs.read_all(fs.inode(ino["nid"]))
