@@ -14,6 +14,12 @@ No folder or file that iCloud itself emptied has been examined: how cdexp tells 
 docs/stable-builds.md lists what else is known of the build that this release was made from.
 
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### tests: a small Btrfs file whose tree block is lost in both copies is refused (2026-12-30, 1e73cd36)
+What recorded its contents was in the lost part, and it was read as 292 zeros before.
+With each sector of that block lost in turn, the refusal hid no byte that a read gave.
+
+By the session on Linux ARM64.
+
 ### tests: a line that asked for a note which the release does not have (2026-12-30, 8340de62)
 A file whose attributes cannot all be read is refused, so the note beside a deleted
 file's hash was left out, and the line that tested it was not. Found by the session on
