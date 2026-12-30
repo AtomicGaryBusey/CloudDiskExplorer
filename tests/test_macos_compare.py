@@ -49,6 +49,27 @@ def test_volumes_with_no_place_for_a_macs_attributes_read_as_macos_reads_them(tm
 
 
 @ON_A_MAC
+def test_what_macos_adds_by_itself_is_no_difference(tmp_path, monkeypatch):
+    """macOS writes .fseventsd when it likes, so the comparison failed on a busy Mac alone. Any other file it did not list is one."""
+    from macos import compare
+
+    fill = compare.fill
+
+    def and_more(top, rng, steps):
+        fill(top, rng, steps)
+        for name in (".TemporaryItems", "folder"):
+            (top / name).mkdir()
+            (top / name / "one").write_bytes(b"1")
+
+    monkeypatch.setattr(compare, "fill", and_more)
+    image, entries = compare.made(tmp_path, "APFS", 3, 10)
+    assert not any(bytes.fromhex(e["path"]).startswith(b".TemporaryItems") for e in entries)
+    assert compare.compared(image, entries).differences == []
+    entries = [e for e in entries if bytes.fromhex(e["path"]) != b"folder/one"]
+    assert [d[:2] for d in compare.compared(image, entries).differences] == [("SILENT listed, not in Linux", "/folder/one")]
+
+
+@ON_A_MAC
 def test_the_resource_fork_of_a_file_no_longer_marked_compressed(tmp_path):
     """Its data is in the fork: macOS shows an empty file and lists the fork, and cdexp showed the empty file alone."""
     import os
