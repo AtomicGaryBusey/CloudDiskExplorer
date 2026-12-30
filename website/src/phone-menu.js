@@ -3,12 +3,16 @@
 if (typeof window !== "undefined") {
   let open = false;
   const behind = () => document.querySelectorAll(".navbar__inner, #__docusaurus_skipToContent_fallback, .footer");
+  const focus = (button, frames = 20) => { // the menu's button takes the focus only when its transition has shown it
+    button?.focus();
+    if (button && document.activeElement !== button && frames) requestAnimationFrame(() => focus(button, frames - 1));
+  };
   const look = () => {
     const now = document.querySelector(".navbar-sidebar--show") !== null;
     if (now === open) return;
     open = now;
     behind().forEach((part) => { part.inert = open; });
-    document.querySelector(open ? ".navbar-sidebar__close" : ".navbar__toggle")?.focus();
+    focus(document.querySelector(open ? ".navbar-sidebar__close" : ".navbar__toggle"));
   };
   new MutationObserver(look).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ["class"] });
   document.addEventListener("keydown", (event) => {

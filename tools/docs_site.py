@@ -558,10 +558,24 @@ def sidebar_of(staged) -> list:
     return top
 
 
-def front(title: str | None, position: int) -> str:
+def sidebars_of(staged) -> dict[str, list]:
+    """The three menus, one for each tab of the site: the API and the release notes are cut out of "Reference"."""
+    guides = sidebar_of(staged)
+    reference = next(c for c in guides if isinstance(c, dict) and c["label"] == "Reference")
+
+    def cut_out(label: str) -> list:
+        category = next(c for c in reference["items"] if isinstance(c, dict) and c["label"] == label)
+        reference["items"].remove(category)
+        return category["items"]
+    return {"api": cut_out("The GUI's API"), "releases": cut_out("Release notes"), "guides": guides}
+
+
+def front(title: str | None, position: int, endpoint: bool = False) -> str:
     keys = [f"sidebar_position: {position}"]
     if title:
         keys.append(f"sidebar_label: {json.dumps(title)}")
+    if endpoint:                                          # its requests are in the place of the page's contents
+        keys.append("hide_table_of_contents: true")
     return "---\n" + "\n".join(keys) + "\n---\n\n"
 
 
@@ -605,13 +619,17 @@ def main(argv: list[str] | None = None) -> int:
         target.parent.mkdir(parents=True, exist_ok=True)
         body = rewrite(text, source, page, where, anchor_page, page_top)
         written.append((page, group, title, body, source))
-        target.write_text(front(title, n) + plain_colons(body), encoding="utf-8", newline="\n")
-    (OUT / "sidebars.json").write_text(json.dumps({"docs": sidebar_of(staged)}, indent=1), encoding="utf-8", newline="\n")
+        target.write_text(front(title, n, bool(page_methods(page, text))) + plain_colons(body), encoding="utf-8", newline="\n")
+    (OUT / "sidebars.json").write_text(json.dumps(sidebars_of(staged), indent=1), encoding="utf-8", newline="\n")
     static = OUT / "static"
     static.mkdir(parents=True, exist_ok=True)
     index, full = llms(written)
     (static / "llms.txt").write_text(index, encoding="utf-8", newline="\n")
     (static / "llms-full.txt").write_text(full, encoding="utf-8", newline="\n")
+    for page, _, _, text, _ in written:                   # for the page's "Copy as Markdown" button
+        copy = static / "md" / f"{page}.md"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(text.strip() + "\n", encoding="utf-8", newline="\n")
     print(f"staged {len(staged)} pages in {OUT}")
     return 0
 

@@ -241,14 +241,19 @@ def test_each_command_is_in_one_group_and_each_page_in_the_sidebar_once(staged):
     def pages(items):
         for item in items:
             yield from [item] if isinstance(item, str) else [item["id"]] if item["type"] == "doc" else pages(item["items"])
-    sidebar = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))["docs"]
-    command_line = next(i for i in sidebar if isinstance(i, dict) and i["label"] == "Command line")
+    menus = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))
+    assert set(menus) == {"guides", "api", "releases"}
+    assert all(p.startswith("reference/gui-api/") for p in pages(menus["api"]))
+    assert all(p.startswith("release-notes/") for p in pages(menus["releases"]))
+    command_line = next(i for i in menus["guides"] if isinstance(i, dict) and i["label"] == "Command line")
     commands = command_line["items"][-1]["items"]
     assert commands[0] == "cli/commands/index"
     assert [c["label"] for c in commands[1:]] == [group for group, _ in site.COMMAND_GROUPS]
-    shown = Counter(pages(sidebar))
+    shown = Counter(p for menu in menus.values() for p in pages(menu))
     assert set(shown.values()) == {1}
     assert set(shown) == {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
+    assert set(shown) == {p.relative_to(site.OUT / "static" / "md").with_suffix("").as_posix()
+                          for p in (site.OUT / "static" / "md").rglob("*.md")}      # for "Copy as Markdown"
 
 
 def test_the_output_folder_is_the_named_one_and_no_other_folder_is_emptied(tmp_path):
@@ -280,7 +285,7 @@ def test_each_endpoint_has_a_page_with_its_methods_in_the_menu(staged):
                 shown[item["id"].removeprefix("reference/gui-api/")] = item["customProps"]["methods"]
             elif isinstance(item, dict):
                 walk(item["items"])
-    walk(json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))["docs"])
+    walk(json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))["api"])
     assert shown["disks/list-disks"] == ["GET"] and shown["disks/save-a-disk"] == ["POST"]
     assert shown["disks/remove-a-disk"] == ["DELETE"] and shown["system-information/zone-of-record"] == ["GET", "POST"]
     text = (ROOT / site.API).read_text(encoding="utf-8")

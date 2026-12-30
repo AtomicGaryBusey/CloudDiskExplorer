@@ -1,23 +1,138 @@
-/* The GUI's blue, so the site and the application look like one product. */
-:root {
-  --ifm-color-primary: #0f6cbd;
-  --ifm-color-primary-dark: #0e61aa;
-  --ifm-color-primary-darker: #0d5ca1;
-  --ifm-color-primary-darkest: #0a4c84;
-  --ifm-color-primary-light: #1077d0;
-  --ifm-color-primary-lighter: #117cd9;
-  --ifm-color-primary-lightest: #2b8ee6;
-  --ifm-code-font-size: 92%;
+/* The look that the owner chose on 2026-12-30: near a handbook, with an API page's requests beside its text. */
+html:root {
+  --ifm-font-family-base: "Segoe UI", "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --ifm-font-family-monospace: Consolas, "SF Mono", Menlo, "Liberation Mono", monospace;
+  --side: #f7f8f9; --line: #dcdcdc; --control: #858585; --on: #e6e8ea; --mute: #575757;
+  --get: #14603a; --post: #0b4f94; --delete: #a01c14;
+  --ifm-color-primary: #0b5cad; --ifm-color-primary-dark: #0a539c; --ifm-color-primary-darker: #094e93;
+  --ifm-color-primary-darkest: #084079; --ifm-color-primary-light: #0c65be; --ifm-color-primary-lighter: #0d6ac7;
+  --ifm-color-primary-lightest: #0f78e1;
+  --ifm-background-color: #fff; --ifm-font-color-base: #1a1a1a; --ifm-heading-font-weight: 600;
+  --ifm-navbar-background-color: var(--side); --ifm-navbar-shadow: none; --ifm-navbar-height: 98px;
+  --ifm-footer-background-color: var(--side); --ifm-toc-border-color: var(--line);
+  --ifm-code-font-size: 90%; --ifm-code-background: var(--on); --ifm-code-border-radius: 3px; --ifm-pre-border-radius: 0;
+  --ifm-global-radius: 3px; --ifm-button-border-radius: 2px; --ifm-alert-border-radius: 3px;
+  --ifm-menu-color: var(--ifm-font-color-base); --ifm-menu-color-active: var(--ifm-font-color-base);
+  --ifm-menu-color-background-active: var(--on); --ifm-menu-color-background-hover: var(--on);
+  --ifm-menu-link-padding-vertical: 5px; --ifm-menu-link-padding-horizontal: 8px;
+  --ifm-table-stripe-background: transparent; --ifm-table-head-background: var(--side); --ifm-table-border-color: var(--line);
+  --ifm-tabs-color-active: var(--ifm-font-color-base); --ifm-tabs-color-active-border: var(--ifm-color-primary); --ifm-tabs-padding-vertical: 8px; --ifm-tabs-padding-horizontal: 14px;
+  --ifm-breadcrumb-item-background-active: transparent; --ifm-breadcrumb-color-active: var(--mute);
+  --doc-sidebar-width: 272px;
 }
-[data-theme="dark"] {
-  --ifm-color-primary: #479ef5;
-  --ifm-color-primary-dark: #2a8ef3;
-  --ifm-color-primary-darker: #1b86f2;
-  --ifm-color-primary-darkest: #0c6ccd;
-  --ifm-color-primary-light: #64aef7;
-  --ifm-color-primary-lighter: #73b6f8;
-  --ifm-color-primary-lightest: #9fcdfa;
+html:root[data-theme="dark"] { /* stronger than html:root: the build can change their order */
+  --side: #232527; --line: #3b3d40; --control: #8d9094; --on: #383b3f; --mute: #b4b6b9;
+  --get: #8fdcae; --post: #9ccaf8; --delete: #ffb4ab;
+  --ifm-color-primary: #7fb9f2; --ifm-color-primary-dark: #61a9ef; --ifm-color-primary-darker: #52a1ed;
+  --ifm-color-primary-darkest: #2589e8; --ifm-color-primary-light: #9dc9f5; --ifm-color-primary-lighter: #acd1f7;
+  --ifm-color-primary-lightest: #d9eafb;
+  --ifm-background-color: #1b1c1e; --ifm-background-surface-color: #232527; --ifm-font-color-base: #ebebeb;
 }
+
+/* The bar at the top */
+.navbar { padding: 0; border-bottom: 1px solid var(--line); }
+.navbar__inner { display: block; width: 100%; }
+.bar { display: flex; align-items: center; gap: 4px; min-height: 51px; padding: 0 24px; }
+.bar--tabs { min-height: 46px; border-top: 1px solid var(--line); gap: 24px; }
+.bar__name { font-size: 1.06rem; font-weight: 700; }
+.bar__end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.navbar__logo { height: 24px; margin-right: 10px; }
+.navbar__title { font-weight: 600; }
+.bar .navbar__link { font-size: 0.9rem; padding: 4px 6px; }
+.bar--tabs .navbar__item { display: block; padding: 0; }
+.bar--tabs .navbar__link { padding: 10px 0; color: var(--ifm-font-color-base); }
+.bar--tabs .navbar__link--active { font-weight: 600; box-shadow: inset 0 -3px var(--ifm-color-primary); }
+.navbar .navbar__search-input { width: 250px; height: 34px; border: 1px solid var(--control); border-radius: 2px; background-color: var(--ifm-background-color); }
+@media (max-width: 996px) {
+  .navbar [class*="navbarSearchContainer"] { position: static; }
+  .navbar .navbar__search-input { width: 190px; }
+  .navbar [class*="searchHintContainer"] { display: none; } /* it covered the word "Search" */
+  .bar { padding: 0 16px; }
+}
+@media (max-width: 620px) {
+  html:root { --ifm-navbar-height: 52px; }
+  .bar--tabs { display: none; } /* they are in the menu */
+  .navbar .navbar__search-input { width: 40px; }
+  .navbar .navbar__search-input:focus { width: 150px; }
+}
+
+/* The menu of pages */
+.page-menu.menu { flex-grow: 1; padding: 18px 12px 30px 20px; background: var(--side); font-size: 0.89rem; font-weight: 400; }
+.page-menu .menu__list .menu__list, .navbar-sidebar .menu__list .menu__list { margin-left: 0; padding-left: 18px; }
+.menu-tools { margin-bottom: 12px; font-size: 0.89rem; }
+.menu-tools label { display: block; margin-bottom: 5px; font-weight: 600; }
+.menu-tools select, .menu-tools input {
+  width: 100%; margin-bottom: 10px; padding: 6px 9px; border: 1px solid var(--control); border-radius: 2px;
+  background: var(--ifm-background-color); color: var(--ifm-font-color-base); font: inherit;
+}
+.menu-tools input::placeholder { color: var(--mute); opacity: 1; }
+.menu__link { font-weight: 400; line-height: 1.4; }
+.menu__link--active { font-weight: 600; }
+.theme-doc-sidebar-item-category > .menu__list-item-collapsible:hover { background: var(--on); }
+.menu__link--sublist { justify-content: flex-start; }
+.menu__link--sublist-caret::after { order: -1; width: 0.75rem; min-width: 0.75rem; height: 0.75rem; margin: 0 6px 0 -4px !important; background-size: 1.1rem !important; }
+.menu__link:has(.menu-methods) { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.menu-methods { flex: none; }
+.method { font-family: var(--ifm-font-family-monospace); font-weight: 600; }
+.menu-methods .method { font-size: 0.72rem; }
+.method--get { color: var(--get); }
+.method--post { color: var(--post); }
+.method--delete { color: var(--delete); }
+
+/* A page */
+.markdown th { text-align: left; }
+.markdown { --ifm-h1-vertical-rhythm-top: 0; }
+.markdown h1:first-child { --ifm-h1-font-size: 2.35rem; }
+.markdown > h2 { --ifm-h2-font-size: 1.7rem; }
+.markdown > h3 { --ifm-h3-font-size: 1.3rem; }
+.page-line { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px 20px; margin-bottom: 14px; }
+.page-line nav { margin: 0; }
+.breadcrumbs__link { padding-inline: 4px; color: var(--mute); }
+.copy-button {
+  padding: 2px 12px; border: 1px solid var(--control); border-radius: 2px; background: var(--ifm-background-color);
+  color: var(--ifm-font-color-base); font: 600 0.8rem/1.6 var(--ifm-font-family-base); white-space: nowrap; cursor: pointer;
+}
+.copy-button:hover { background: var(--on); }
+.code-box.theme-code-block { border: 1px solid var(--line); border-radius: 3px; box-shadow: none; }
+.code-bar {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 36px; padding: 3px 4px 3px 14px;
+  background: var(--on); color: var(--ifm-font-color-base); font-size: 0.83rem; font-weight: 600;
+}
+.page-contents { position: sticky; top: calc(var(--ifm-navbar-height) + 1.5rem); font-size: 0.89rem; }
+.page-contents > p { margin: 0 0 6px 8px; font-size: 1rem; font-weight: 600; }
+.page-contents > div { position: static; max-height: calc(100vh - var(--ifm-navbar-height) - 6rem); }
+.table-of-contents { border-left: 0; font-size: 0.89rem; }
+.table-of-contents__link { color: var(--mute); }
+.table-of-contents__link--active { color: var(--ifm-font-color-base); font-weight: 600; box-shadow: -10px 0 var(--ifm-background-color), -12px 0 var(--ifm-color-primary); }
+.footer { border-top: 1px solid var(--line); font-size: 0.86rem; }
+@media (min-width: 997px) {
+  main > .container { max-width: 1160px; margin: 0; padding: 24px 32px 60px 48px !important; }
+}
+
+/* An endpoint's page: from 700 px, the code has a column of its own, to the page's right edge */
+@media (min-width: 700px) {
+  main > .container:has(.api-row) {
+    --words: 56%;
+    max-width: none; margin: 0; padding: 0 !important;
+    background: linear-gradient(to right, transparent var(--words), var(--line) var(--words), var(--line) calc(var(--words) + 1px), var(--side) calc(var(--words) + 1px));
+  }
+  .container:has(.api-row) .row { margin: 0; }
+  .container:has(.api-row) .col { max-width: 100% !important; flex: 0 0 100%; padding: 0; }
+  .container:has(.api-row) .page-line { width: var(--words); padding: 24px 28px 0 48px; }
+  .container:has(.api-row) .pagination-nav { width: var(--words); padding: 0 28px 40px 48px; }
+  .api-row { display: grid; grid-template-columns: var(--words) minmax(0, 1fr); }
+  .api-words { min-width: 0; padding: 0 28px 6px 48px; }
+  .api-code { min-width: 0; padding: 4px 24px 6px; }
+  .api-code > div { position: sticky; top: calc(var(--ifm-navbar-height) + 16px); }
+}
+@media (min-width: 700px) and (max-width: 1200px) {
+  .container:has(.api-row) :is(.page-line, .pagination-nav), .api-words { padding-left: 28px; padding-right: 22px; }
+  .api-code { padding-inline: 16px; }
+}
+.api-words h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
+.api-words h3 { font-size: 1.2rem; }
+.api-code .theme-code-block { margin-bottom: 18px; }
+
 /* Accessibility (WCAG 2.2 AA). The numbers are the success criteria. */
 
 /* 1.4.10, 1.3.1: a wide table scrolls in its own box (src/theme/MDXComponents) and stays a table for screen readers */
@@ -29,7 +144,7 @@
 
 /* 2.4.7, 1.4.11: one clear focus indicator */
 :focus-visible { outline: 3px solid var(--ifm-color-primary); outline-offset: 2px; }
-.footer :focus-visible { outline-color: #fff; }
+.theme-code-block pre:focus-visible { outline-offset: -3px; } /* the box would cut it off */
 
 /* 2.4.11: the bar at the top does not cover the item that has the focus */
 html { scroll-padding-top: calc(var(--ifm-navbar-height) + 1rem); }
@@ -44,10 +159,6 @@ html { scroll-padding-top: calc(var(--ifm-navbar-height) + 1rem); }
 .navbar { height: auto; min-height: var(--ifm-navbar-height); }
 .navbar__title { white-space: normal; overflow: visible; }
 .menu__link span { display: inline; overflow: visible; -webkit-line-clamp: unset; line-clamp: unset; }
-
-/* 1.4.11: code boxes are dark in the two themes: a light focus indicator, inside the box */
-.theme-code-block pre:focus-visible { outline-color: #9fcdfa; outline-offset: -3px; }
-.theme-code-block button:focus-visible { outline-color: #9fcdfa; }
 
 /* 1.4.3: a command that is also a link, on the grey of the dark theme's code */
 [data-theme="dark"] .markdown a > code { color: var(--ifm-color-primary-lightest); }
