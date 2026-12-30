@@ -95,17 +95,16 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
 
 
 def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND,
-           anchor=None, left: files.LeftOut | None = None, known_bad=None, compared: str = "no") -> str:
-    """`left`: what collect_targets left out. `known_bad`: the known-bad sets that a hash-set job matched contents of this SHA-256 to, or None. `compared`: how much of the volume such jobs looked up (App.known_bad_compared). `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
+           anchor=None, left: files.LeftOut | None = None, known_bad=None, compared=None) -> str:
+    """`left`: what collect_targets left out. `known_bad`: the known-bad sets that a hash-set job matched contents of this SHA-256 to, or None. `compared`: how much of the volume such jobs looked up, of an index build (App.known_bad_compared). `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
     file is then made relative to it, and no part of the output path is created or followed (the security review's
     H2/H3). It is closed when the export ends."""
-    job.meta["known_bad_compared"] = compared
     written = {"rows": 0, "not_whole": 0}
     failures = {"count": 0, "requests": []}
     try:
         with FAILED_REQUESTS.counted() as failures:
             return _export(job, state, targets, output, deleted, command, anchor, written, left or files.LeftOut(),
-                           known_bad or (lambda sha256: None))
+                           known_bad or (lambda sha256: None), compared or (lambda build: "no"))
     finally:
         if failures["count"]:       # as an analysis's
             job.meta["read_failures"] = failures["count"]
@@ -122,7 +121,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
 
 
 def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str, anchor,
-            written: dict, left: files.LeftOut, known_bad) -> str:
+            written: dict, left: files.LeftOut, known_bad, compared) -> str:
     disk_state = state.disk_state
     if anchor is None:
         private.make_dirs(output)
@@ -175,6 +174,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     with state.index_lock:
         index = state.get_index()
         problems = [scrub(problem) for problem in index.problems()] if index is not None else []
+        job.meta["known_bad_compared"] = compared(index.build_id() if index is not None else None)
     # how THIS disk's sources read, not every source the GUI has opened (the review of F2's note, 2026-12-04)
     manifest, write = files.open_manifest(manifest_path, anchor,
                                           sources=lambda: _not_pinned(disk_state.source, disk_state.disk),

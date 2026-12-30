@@ -1334,10 +1334,12 @@ def run_hashset(session, opts, log) -> Result:
     # how much of the volume was looked up in a known-bad set, for a client that finds no match of a file (the GUI's exports)
     if not any(s.kind == "known-bad" for s in sets):
         counts["known_bad_compared"] = "no"
-    elif opts.path or any(not h["sha256"] for h in hashed):
-        counts["known_bad_compared"] = "part"
+    elif opts.path or unproven or any(not h["sha256"] for h in hashed) or session.index.problems() or len(hashed) != \
+            session.index.db.execute("SELECT count(*) FROM entries WHERE kind = 'file' AND (? OR NOT deleted)", (deleted,)).fetchone()[0]:
+        counts["known_bad_compared"] = "part"       # (of files with one path, one is hashed; and what no index lists cannot be)
     else:
         counts["known_bad_compared"] = "all" if deleted else "live"
+    counts["index_build"] = session.index.build_id()
     result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
 
     def rows():

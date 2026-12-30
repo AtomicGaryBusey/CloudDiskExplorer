@@ -1347,7 +1347,8 @@ class Analyses:
                     stored.fill(job)
                     if kind == "hashset" and label is not None:     # asked about before a download (server.py)
                         self.app.note_known_bad(name, label, stored.rows(),
-                                                result.summary["known_bad_compared"], named_at)
+                                                result.summary["known_bad_compared"],
+                                                result.summary["index_build"], named_at)
             except (Cancelled, matching.TooSlow, fetchlimit.Reached) as ended:
                 # the rows found before the cancel are kept, said to be partial (the cdexp MCP server's eval runs of
                 # 2026-11-04: a cancelled free-search lost every hit it had found)
@@ -1473,7 +1474,7 @@ class Analyses:
                 job.update(f"Warning: {warning}", None)
             done = export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}",
                           anchor=anchor, known_bad=lambda sha256: self.app.known_bad_contents(name, label, sha256),
-                          compared=self.app.known_bad_compared(name, label))
+                          compared=lambda build: self.app.known_bad_compared(name, label, build))
             return f"{done} Warning: {warning}" if warning else done
 
         try:

@@ -211,8 +211,9 @@ class App:
         self._known_bad: dict[tuple[str, str], dict[str, str]] = {}
         # {(disk, volume): {SHA-256: the sets that matched}}: the contents of those files, for what an export says of a copy
         self._known_bad_contents: dict[tuple[str, str], dict[str, str]] = {}
-        # {(disk, volume): how much of it was looked up in a known-bad set}, and {disk: how often its name was given up}
-        self._known_bad_compared: dict[tuple[str, str], str] = {}
+        # {(disk, volume): (the index build that was read, how much of it was looked up in a known-bad set)}, and
+        # {disk: how often its name was given up}
+        self._known_bad_compared: dict[tuple[str, str], tuple] = {}
         self._forgotten: dict[str, int] = {}
 
     # -- known-bad files ------------------------------------------------------------------------
@@ -221,12 +222,15 @@ class App:
         with self.lock:
             return self._forgotten.get(name, 0)
 
-    def known_bad_compared(self, name: str, label: str) -> str:
-        """How much of the volume hash-set jobs looked up in a known-bad set since the server started: the most that one job did."""
+    def known_bad_compared(self, name: str, label: str, build: str | None) -> str:
+        """How much of the volume hash-set jobs looked up in a known-bad set since the server started: the most that one job
+        did. `build`: the index it is asked for. A job that read another one says nothing of it: the disk can have changed."""
         with self.lock:
-            return self._known_bad_compared.get((name, label), "no")
+            read, compared = self._known_bad_compared.get((name, label), (None, "no"))
+            return compared if build and read == build else "no"
 
-    def note_known_bad(self, name: str, label: str, rows, compared: str = "no", at: int | None = None) -> None:
+    def note_known_bad(self, name: str, label: str, rows, compared: str = "no", build: str | None = None,
+                       at: int | None = None) -> None:
         """A finished hash-set job's rows: each file it matched to a known-bad set, by path (a deleted file and a
         live one at the same path are both asked about: the cautious reading). `at`: times_forgotten when the job started. If the
         name was given up since, the rows are another disk's, and nothing is noted."""
@@ -239,8 +243,8 @@ class App:
             if found:
                 self._known_bad.setdefault((name, label), {}).update(found)
                 self._known_bad_contents.setdefault((name, label), {}).update(contents)
-            self._known_bad_compared[name, label] = max(self._known_bad_compared.get((name, label), "no"), compared,
-                                                        key=COMPARED.index)
+            read, before = self._known_bad_compared.get((name, label), (None, "no"))
+            self._known_bad_compared[name, label] = (build, max(before if read == build else "no", compared, key=COMPARED.index))
 
     def known_bad_contents(self, name: str, label: str, sha256: str) -> str | None:
         """The sets, if a copy with this SHA-256 has the contents of a file that a hash-set job matched. Not by the path: a deleted and a
@@ -2461,7 +2465,7 @@ class App:
             job.account.index_short(short, account.rebuild(name, label))
             return export(job, state, targets, output_path, deleted, anchor=anchor, left=left,
                           known_bad=lambda sha256: self.known_bad_contents(name, label, sha256),
-                          compared=self.known_bad_compared(name, label))
+                          compared=lambda build: self.known_bad_compared(name, label, build))
         deleted = bool(body.get("deleted", False))
         title = f"Export {len(paths)} item(s) from {name} / {label}"
         anchor = self._output_anchor(output_path, body)

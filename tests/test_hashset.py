@@ -7,10 +7,11 @@ import io
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from cdexp import cli, hashset, validation
+from cdexp import cli, hashset, ops, validation
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
@@ -292,14 +293,42 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
     other = tmp_path / "other.img"
     other.write_bytes(image.read_bytes())
     server.json("POST", "/api/disks", {"name": "kb", "url": str(other)}, expect=201)
-    assert server.app.known_bad("kb", "0", "/owned.txt") is None and server.app.known_bad_compared("kb", "0") == "no"
+    assert server.app.known_bad("kb", "0", "/owned.txt") is None and server.app._known_bad_compared == {}
     # a job that began before that, and ended after it, read the other disk
-    server.app.note_known_bad("kb", "0", [{"path": "/ea.txt", "verdict": "known-bad", "sha256": "0" * 64}], "all", at=server.app.times_forgotten("kb") - 1)
-    assert server.app.known_bad("kb", "0", "/ea.txt") is None and server.app.known_bad_compared("kb", "0") == "no"
+    server.app.note_known_bad("kb", "0", [{"path": "/ea.txt", "verdict": "known-bad", "sha256": "0" * 64}], "all", "b", at=server.app.times_forgotten("kb") - 1)
+    assert server.app.known_bad("kb", "0", "/ea.txt") is None and server.app.known_bad_compared("kb", "0", "b") == "no"
     job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     replaced = exported("replaced")[0]
     assert "known_bad" not in replaced and replaced["known_bad_compared"] == "no"
+
+
+def test_how_much_was_compared_is_said_of_the_index_that_was_read(server):  # noqa: F811
+    app = server.app
+    app.note_known_bad("d", "0", [], "all", "one")
+    assert [app.known_bad_compared("d", "0", b) for b in ("one", "two", None)] == ["all", "no", "no"]
+    app.note_known_bad("d", "0", [], "part", "one")
+    assert app.known_bad_compared("d", "0", "one") == "all"
+    app.note_known_bad("d", "0", [], "part", "two")         # another index: the earlier job read what may be gone
+    assert [app.known_bad_compared("d", "0", b) for b in ("one", "two")] == ["no", "part"]
+
+
+@pytest.mark.parametrize("spoil,said", [
+    (None, "live"),
+    ("CREATE TEMP TABLE t AS SELECT * FROM entries WHERE path = '/ea.txt'; UPDATE t SET id = NULL; INSERT INTO entries SELECT * FROM t",
+     "part"),           # two files with one path: one is hashed
+    ("INSERT OR REPLACE INTO meta VALUES ('problems', '[\"a folder was not read\"]')", "part")])
+def test_a_volume_is_not_said_to_be_compared_where_a_file_was_passed_by(volume, tmp_path, capsysbinary, spoil, said):
+    image, _ = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text("2" * 64 + "  y\n")
+    session = cli.Session(SimpleNamespace(disk=str(image), volume="0"))
+    if spoil:
+        session.index.db.executescript(spoil)
+    opts = SimpleNamespace(set_files=[("known-bad", str(listed))], sets=[], path=None, deleted=False, max_size=None, show=None)
+    result = ops.run_hashset(session, opts, lambda text: None)
+    list(result.rows)
+    assert result.summary["known_bad_compared"] == said and result.summary["index_build"] == session.index.build_id()
 
 
 def test_the_settings_file_is_its_users_alone_each_time_it_is_written(monkeypatch):
