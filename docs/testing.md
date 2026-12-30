@@ -733,6 +733,11 @@ exception chain; the Add disk field could not be read back.
 
 ## File systems compared with Linux
 
+`tests/macos/compare.py` does the same with macOS itself, on any Mac and with no virtual machine: it makes disk images with
+`hdiutil` (APFS and HFS+, each also case-sensitive), fills them with random made-up files, asks macOS for every name, size,
+time, owner, mode, extended attribute and content, and compares cdexp's answers. `tests/test_macos_compare.py` runs one
+volume of each kind; more: `PYTHONPATH=.:tests python tests/macos/compare.py --seeds 10 --steps 500`.
+
 `tests/linuxvm/` makes random ext2, ext3, ext4, XFS and Btrfs file systems with a real kernel in a throwaway virtual
 machine and compares every entry, and every deleted file, with what cdexp reads. Run it after changing one of those
 readers. It needs `/dev/kvm`, QEMU and Ubuntu's packages: see its

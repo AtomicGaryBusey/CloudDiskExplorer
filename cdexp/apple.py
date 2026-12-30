@@ -481,12 +481,19 @@ class Entry:
     streams: list = field(default_factory=list)   # XattrStream: extended attributes and the resource fork
 
 
+HFS_NOT_SET = datetime(1904, 1, 1, tzinfo=timezone.utc)     # a date of 0
+
+
 def _ns(value) -> int | None:
+    """An HFS+ catalog date in nanoseconds; None for 0, with which macOS says that there is none (it shows such a date as
+    1970, and writes 0 for that very second)."""
     if value is None:
         return None
     if isinstance(value, datetime):
         if value.tzinfo is None:
             value = value.replace(tzinfo=timezone.utc)  # HFS+ catalog dates are UTC; libfshfs returns naive
+        if value == HFS_NOT_SET:
+            return None
         return int(value.timestamp() * 1_000_000_000)
     if isinstance(value, int):
         return value
@@ -899,7 +906,8 @@ class HfsFS:
                 entry.runs = []  # libfshfs, which decompresses it, with no prefetch ranges
         entry.streams = self._xattrs(fe, entry.path, None if refused else entry, forks=not refused)
         # libfshfs gives a file whose attributes it could not read 0 bytes, with no word: its catalog record has its size
-        return entry, fe, refused or entry.ref in self._no_attributes
+        # nor does it tell of the resource fork of one with a decmpfs attribute that is not marked compressed (`embedded`)
+        return entry, fe, refused or entry.ref in self._no_attributes or entry.embedded is not None
 
     def _read_forks(self, entries: list[Entry]) -> None:
         """Size and runs of the files libfshfs refused, from their catalog records' data forks, and of the resource
@@ -921,6 +929,7 @@ class HfsFS:
                 continue
             if entry.ref not in self._forks:
                 continue
+            entry.embedded = None       # its data fork is read from the catalog too, or is said not to be
             listed = next((s for s in entry.streams if s.name == RESOURCE_FORK), None)
             if listed is not None:      # never read through libfshfs, which reads some wrongly: from here on, or not at all
                 self._resource_forks[entry.ref] = None
@@ -1351,7 +1360,8 @@ class ApfsFS:
         if kind == "symlink":
             try:   # the target is APFS's own attribute (dissect's readlink reads them all)
                 target = next(x for x in xattrs if x.name == "com.apple.fs.symlink")
-                entry.link = target.open().read(MAX_LINK).decode("utf-8", "surrogateescape").rstrip("\x00")
+                raw = target.open().read(MAX_LINK).rstrip(b"\0")
+                entry.link, entry.size = raw.decode("utf-8", "surrogateescape"), len(raw)       # the size as macOS gives it
             except Exception:
                 pass
         if kind == "dir":   # a firmlink (macOS 10.15+): this folder of the system volume is one of Data's
