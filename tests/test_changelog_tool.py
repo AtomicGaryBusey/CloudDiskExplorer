@@ -36,7 +36,7 @@ def test_the_block_is_the_commits_since_its_marker_newest_first(tmp_path):
     base = _commit(root, "a.py", "1", "start")
     (root / "CHANGELOG.md").write_text(f"# Changelog\n\n## Unreleased (0.1.1.dev0)\n\n<!-- commits since {base} -->\n"
                                        f"<!-- end of commits -->\n\n### by hand\n- kept\n", encoding="utf-8")
-    _commit(root, "cdexp/x.py", "2", "x: a fix\n\nWhy it was wrong.\n\nCo-Authored-By: Someone <s@example.invalid>")
+    _commit(root, "cdexp/x.py", "2", "x: a fix\n\nWhy it was wrong.\n\n# Conflicts:\n#\tCHANGELOG.md\n#\tTODO.md\n\nCo-Authored-By: Someone <s@example.invalid>")
     _commit(root, "TODO.md", "todo", "TODO: noted")                  # only TODO: left out
     _commit(root, "CHANGELOG.md", (root / "CHANGELOG.md").read_text(encoding="utf-8"), "changelog: written")
     _commit(root, "cdexp/y.py", "3", "y: another")
@@ -45,6 +45,7 @@ def test_the_block_is_the_commits_since_its_marker_newest_first(tmp_path):
     block = text.split(f"<!-- commits since {base} -->\n")[1].split("<!-- end of commits -->")[0]
     headings = [line for line in block.splitlines() if line.startswith("### ")]
     assert [h.split(" (")[0] for h in headings] == ["### y: another", "### x: a fix"]
+    assert "Conflicts" not in block and "TODO.md" not in block
     assert "Why it was wrong." in block and "Co-Authored-By" not in block and "TODO: noted" not in block \
         and "changelog: written" not in block
     assert text.endswith("### by hand\n- kept\n")                          # what was written by hand stays

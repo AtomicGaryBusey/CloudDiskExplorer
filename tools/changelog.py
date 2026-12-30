@@ -25,6 +25,7 @@ BEGIN = re.compile(r"<!-- commits since (?P<since>[0-9a-f]{7,40}) -->\n")
 END = "<!-- end of commits -->\n"
 QUIET = {"TODO.md", "docs/stable-builds.md", "CHANGELOG.md"}    # the block's own writing is no entry either
 TRAILER = re.compile(r"^(Co-Authored-By|Signed-off-by):", re.I)
+CONFLICTS = re.compile(r"^# Conflicts:\n(?:#\t.*(?:\n|\Z))*", re.M)       # git's own list in a merge's message: in Markdown, a title
 
 
 def _git(*args: str) -> str:
@@ -41,7 +42,7 @@ def entries(since: str) -> list[str]:
             continue
         subject, date = _git("show", "-s", "--format=%s%n%ad", "--date=short", commit).split("\n")[:2]
         body = [line for line in _git("show", "-s", "--format=%b", commit).splitlines() if not TRAILER.match(line)]
-        text = "\n".join(body).strip()
+        text = CONFLICTS.sub("", "\n".join(body)).strip()
         out.append(f"### {subject} ({date}, {commit[:8]})\n" + (f"{text}\n" if text else ""))
     return out
 
