@@ -1,8 +1,5851 @@
 # Changelog
 
-## Unreleased (0.1.1.dev0)
+## 0.1.1 (2026-12-30)
 
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### TEAM.md: the documentation session, and the three reviewers (2026-12-30, 67c94a28)
+The owner's decisions of 2026-12-30. The platform sessions have their present names.
+
+### docs: the index lists every page, and what was out of date is corrected (2026-12-30, ad682be9)
+From the documentation review of 2026-12-30 (DOC-001, DOC-002, DOC-004), and
+from what its points led to:
+
+- docs/README.md lists every page under docs/, and names the two folders that
+  it does not list page by page. A test holds it to that.
+- README.md links the index, the changelog and the backlog.
+- README.md and the API reference said that the GUI has all that the command
+  line has. It has no carving, no doctor and no reproduce.
+- The two designs of the evidence seal said that nothing of it is built.
+- The plan of the packages said that none was installed or made for x64.
+- TODO: what is left of ext-deleted, with the measure of 2026-12-29.
+
+### Packages: a file's line ends are those of the commit (2026-12-30, bca62ed9)
+Git for Windows turns LF into CRLF unless it is told not to, so a package
+built there could hold other bytes than one of the same commit built
+elsewhere. .gitattributes has every file checked out as it is stored, and
+leaves what lies under tests/fixtures alone on the way in, too.
+tools/package.py stops where a file has other line ends than in the commit,
+as in a checkout made before this.
+
+Found by the Windows x64 session.
+
+### package: the licence texts of yara-x and uv go into the packages (2026-12-30, e2b33d90)
+yara-x's wheel only names its licence, and uv's launchers, which the Windows
+package uses, bring none. Their texts, from the projects' own tags, are in
+release/licences, listed with source and SHA-256 in release/licences.json.
+tools/package.py puts them into the package's licenses folder: yara-x's on
+macOS, Linux and Windows, uv's on Windows. The build stops where the locked
+yara-x or the uv that builds is another version than the text's, or a text
+has changed.
+
+### Windows package: tried in a real Windows, and its check corrected (2026-12-29, 715298fd)
+Install over an older version, use, a refused older version and removal all
+work on Windows 11 ARM64. The check failed for a `;` that Windows Installer
+takes from the end of the PATH, which names no folder. The macOS package
+packed again was installed too, on macOS 15 and 26.
+
+### XFS: what an entry is comes from its inode (2026-12-29, efc75048)
+It came from the folder that names it, as it did on ext until 0b4e55c7. On a
+volume that was cut off the two can differ: a folder was listed as a file,
+without what is in it, and a symbolic link without its target. `stat` says
+where they differ. Indexes of XFS volumes are built again.
+
+Found by a comparison with Linux on ARM64: 37 entries on 10 of 75 volumes.
+
+### Release: the lock of the build names no folder of the computer (2026-12-29, 868ac1b9)
+uv writes the name of its input into the lock file. That was a temporary
+file. The requirements are given on standard input now.
+
+### Test: the keys over the leaves of an XFS list of extents (2026-12-29, e6a4ce79)
+
+### XFS: a tree with more extents than its inode says is read no further (2026-12-29, 71a850ba)
+
+### XFS: a damaged count of blocks leaves out one file, not the view (2026-12-29, bebb937c)
+Finishing a block map update of an inode whose count of blocks is close to
+2^64 stopped the replay with an error. The file is left as it is now, and
+counted.
+
+### Test: an XFS list of extents that fits in the inode again has no tree (2026-12-29, 398572fa)
+
+### XFS: block map updates begun in the log are finished in LABEL@replayed (2026-12-29, aafc9148)
+Linux finishes them after its replay: they decide which blocks the contents
+of a file are in. The view left them out, so files whose blocks were being
+shared or moved had their earlier contents there, and the note said so. They
+are done in memory now. An update that needs a new tree block is still left
+out, and the note gives the inode of its file.
+
+### macOS package: no name of the building account in its table of contents (2026-12-29, f2051f00)
+Apple's pkgbuild writes the owner and the times of its own files there. The
+product is packed again without them, then signed, and a package that has
+them stops the build.
+
+### GUI: a warning on the page of a disk whose source changed since it was opened (2026-12-29, 60fdcf3f)
+Only a job and its results said it. A folder and the page of the disk now ask
+the server (it reads nothing of the disk) and say so above what they show.
+
+### Test: xfs-deleted where only the later file has no time of deletion (2026-12-29, 72d22a68)
+
+### reiserfs-deleted: no hash where the room to compare ended after a first find (2026-12-29, 80eaf1c8)
+A block that a node in the journal had since does not take the hash away. Where
+the comparison ran out after such a find, the rest was not compared, and the
+hash was given all the same.
+
+### xfs-deleted: no hash of blocks that a file deleted later names too (2026-12-29, bc34e6cf)
+Two freed inodes can name the same blocks. Where the log no longer held
+the later file, both rows said "free now" and both gave a hash. The
+deleted files are now compared with each other: the one deleted first
+says "not known to be the file's blocks", with no type and no hash.
+
+On 60 volumes with a log that had been written round, 113 of 488 hashes
+were of other data before, and 57 of 425 after: the later file's inode
+was in use again there. The documentation says so.
+
+reiserfs-deleted gives no hash where there was no room to compare a
+file's blocks with the others'.
+
+### ext-deleted: no hash of blocks that two deleted files name alike (2026-12-29, f9bb54f9)
+Where no time tells which of two deleted files had a free block last,
+both were called recoverable and got a hash, though the bytes there can
+be the other one's. Asked by the MCP session.
+
+### ext-deleted: each time that a block was in use again is judged apart (2026-12-29, 65834da3)
+A block that was another file's and then a folder's was said to be used
+as metadata only, and the file got its hash. That the journal has the
+block as metadata now says something of that one time in use, and of no
+other. Found by the automatic security review.
+
+### ext-deleted: a block used as metadata since is still said to be so (2026-12-29, 46df2733)
+The journal's block bitmaps show that such a block was used again. Its
+own copy in the journal shows by what, and that is the better answer.
+
+### ext-deleted: no work on bitmaps for a list of blocks without room (2026-12-29, 8b03f3e7)
+The limit is asked where it can be used up: before a file's own list of
+blocks is compared with the journal. The row says that it was not.
+
+### ext-deleted: the work on the journal's block bitmaps is counted (2026-12-29, 9ecf3786)
+A crafted journal could have the bitmaps of its groups read again and
+again, for more work than the limit was told of (found by the automatic
+security review). The work is counted before it is done, none is begun
+without room, and only the bytes that say something are looked at.
+
+### ext-deleted: blocks that the journal's block bitmaps show used again (2026-12-29, 259a1160)
+A deleted file's blocks can have been another file's since, and free
+again now. The journal's inodes and lists of blocks show most of these.
+Its copies of the block bitmaps show others: a block that was free
+after the file had it, and in use after that, was given to another
+file. Such a file is said to be overwritten, and gets no hash.
+
+### GUI API: whether an open disk's source was seen to change (2026-12-29, 245a6e63)
+GET /api/disks/{disk}/source gives source_changed, and so does
+GET /api/disks/{disk}: for a listing, a file read or a range that a
+client exports, which run no job (an ask of the MCP session). Local
+files are looked at when it is asked; a remote source is asked for
+nothing, as each read of it finds a change itself. Null where that is
+not known.
+
+### Test: jobs on an image whose size or contents changed, and a rebuild (2026-12-29, a836ebcc)
+Beside a change of the time alone: a longer file, and one with other
+bytes. An index that a server builds from a changed file is not taken
+by one that opens that file (the Codex lead's list of controls).
+
+### Test: an index file that is gone, also where Windows holds it (2026-12-29, ea84e00d)
+Windows refuses to rename a file that is open, so the test failed there
+before its last three cases (found by the Windows x64 session).
+
+### GUI: an index refused by a job can be built again (2026-12-29, 3563379f)
+A job refused an index whose file was deleted under the running server
+as "not indexed yet", while a plain index request answered that the
+volume was indexed. The file must be there now for the index to count,
+so the request builds one. An index that is not whole is refused with
+words that say to build it again with rebuild (the MCP session's
+question).
+
+### GUI: a job uses the index in use when a local image changed (2026-12-29, b9562348)
+A local image's index is named by the file's size and time as they are
+now. The one that is open stays in use when they change, but a job
+worked the name out again, opened it where no index was, and so made
+and searched an empty one: no rows, "no file has the name, folder and
+state asked for". Jobs take the file of the index in use now, and
+refuse one that is not finished. The volume list keeps its problems,
+and the zone of record finds the indexes of the other volumes.
+
+A page of results says that the source changed: summary.source_changed
+and a note, also for the rows of a cancelled job (feature
+result-source-changed, an ask of the MCP session).
+
+### How the reads of a run's source went, in every output's provenance, job and case record (2026-12-29, 4ba7956a)
+source_failures says what a run did not get. Nothing told of the rest: tries that
+failed before one was answered, pages that came from the cache of an earlier session,
+how far the source is tied to one version, and whether it changed.
+
+- sourcereads.py: one Record per account; requests made ahead count too, though their
+  failure is in no account. Its fields are in docs/user-guide/cli.md.
+- OUTPUT.provenance.json, a job (feature source-reads) and the examination record have it.
+- A local image file whose size or time is another at the end than when it was opened
+  (the disk of a running virtual machine) is warned of. Nothing said so before.
+
+### ext: what an entry is comes from its inode (2026-12-29, 0b4e55c7)
+It came from the folder that names it. On a volume that was not unmounted the two can differ, and so they can where an
+inode was used again: a symbolic link was listed without its target, and a folder without its files. `stat` says where
+they differ. Indexes of ext volumes are built again.
+
+### ext4 fast commits: a list of blocks with an empty range is refused (2026-12-29, f0027e60)
+Such a range was kept by each edit, so it was gone through again for each tag. Linux takes the list as damaged.
+What an edit goes through counts for the limit too.
+
+### ext4 fast commits: the work of a crafted journal is bounded (2026-12-29, c38d937c)
+Tags count where they are read, those of a commit without an end and the padding too. The nodes and extents of a
+file's list of blocks count for the same limit as folders. A file's extents are edited in memory and written once, so
+that many tags of one file no longer go through its whole list each time. The search for a free block passes full
+parts of the bitmap at once.
+
+A folder that has a block past its size already gives no view: Linux makes it no new one.
+
+### ext4 fast commits in LABEL@replayed (2026-12-29, 9256c676)
+The view of an ext4 volume that was cut off was without the journal's fast commits, and there was none when only
+those were pending. They are now done over the replayed transactions, in memory (extfast.py): inodes, names, and the
+ranges of blocks of files. Where Linux refuses to mount the volume there is no view, with the reason.
+
+Not followed, with no view: folders with names in the inode, and blocks given to a file or folder without extents.
+
+### Docs: LABEL@replayed of XFS version 4 in the features row; cuts.py cleans up (2026-12-29, c6fd03e2)
+The row of replayed-view-xfs still said version 5 only. tests/linuxvm/cuts.py left its image and its mount
+folder behind where mkfs refused a combination of options.
+
+### XFS replay: that version 4 has no LSN is decided in one place (2026-12-29, 5c12cc0c)
+And tests of it: bytes that look like one, an inode cluster of another
+version, and a change where version 5 has the LSN of an inode.
+
+### XFS version 4: the volume with its log replayed, LABEL@replayed (2026-12-29, e1ed4d18)
+Until now only version 5 had this view. Version 4 has no LSN and no
+checksum in its blocks, so every logged copy is laid over the volume.
+An inode is kept where its count of writes is higher in place than in
+the log, and the root of a fork's B+tree has a shorter header in memory.
+A log record without a checksum is accepted, as Linux does there.
+
+Both versions: a logged inode whose kind, size, flags and extents do not
+go together gives no view, as Linux refuses to mount such a volume.
+
+Compared with Linux 6.8 on 265 random version 4 volumes copied while
+mounted: 222 views the same in names, sizes, times, owners, modes,
+attributes and contents, and 43 with nothing to replay, where Linux
+changed nothing. Also on 480 logs with damage put in.
+
+tests/linuxvm: btrfscuts.py is cuts.py and makes XFS volumes too;
+given.py damages the log of either version, and swaps the letters of
+names only; compare.py compares extended attributes that are not in the
+index.
+
+### Docs: what `ref` is on each file system, and that it is of one volume only (2026-12-29, a4fe3732)
+
+### diff: a test of two times within one second (2026-12-29, 7583b4db)
+
+### volinfo of a replayed Btrfs view: files and folders are not counted as blocks (2026-12-29, dcafe9b5)
+
+### diff: a number that is only a file's place in the list is not compared (2026-12-29, b7dd426b)
+On Btrfs, UDF, ISO 9660, in archives, and on SquashFS, cramfs and EROFS, a
+file that did not change was given as modified ("record 6 -> 8") where one
+was added or removed before it. There a created time that differs tells that
+another file is at the path.
+
+### ext: a volume opened by a superblock's copy says there is no view only where there is something to replay (2026-12-29, d16d33e5)
+Its journal can have a start and no whole transaction. Nothing is to be
+replayed then, and the volume list said that no view could be made.
+
+### Btrfs replay: tests of three rules that no test held; what was not compared (2026-12-29, e26f2cc6)
+
+### Btrfs replay: the work is bounded by the size of the log, and so are the bytes (2026-12-29, 1208abfa)
+The commit security review found that a crafted log could make the replay
+search all of one table for each row of another. Names, extents and ranges
+are now found by bisection or by key, each inode is compared once, and what
+is held has a limit in bytes as well as in items. Three crafted logs of
+20,000 rows are timed in the tests.
+
+### Btrfs: LABEL@replayed, the volume with its log tree replayed in memory (2026-12-29, 69e06b41)
+A disk imaged or snapshotted while in use has in its log tree the files that
+programs made sure of last. Their names were given, and their contents could
+not be read. The log's items are laid over the trees of each subvolume, by
+the rules of Linux's own replay, and nothing is written.
+
+Compared with Linux 6.8 on 200 random volumes copied while mounted: 195 were
+the same but for the time that Linux gives what its replay renames, and the
+other five Linux refuses to mount, as cdexp makes no view of them.
+
+### Copies of ext descriptors: one rule for their place; test an XFS copy past the last group (2026-12-29, 7e9ca69b)
+
+### ext: a lost superblock or group descriptor is read from its copy (2026-12-29, 55690c8c)
+A volume that lost its superblock did not open, and one that lost the first
+sector of its group descriptors listed no files. Both have copies in other
+block groups. Linux keeps only the structure current in them: the last mount,
+the state and the free counts are not given as the volume's, whether the
+journal is in place is asked of the journal itself, and every inode of a
+group read by a copy counts as in use.
+
+### XFS: a volume that lost its superblock opens by the next group's copy (2026-12-29, 7be01933)
+How long an allocation group is stands in the headers after the superblock.
+Where these are lost with it, the lengths that mkfs.xfs gives are tried. The
+copy is taken where its own numbers place it and nothing else is recognised,
+and the volume says so. check-volume reads the volume as it lies: through the
+copy it had no finding.
+
+### XFS: files are read without their group's superblock copy and AGI (2026-12-29, c4e3a36e)
+dissect.xfs reads both before any inode of an allocation group, so one lost
+sector hid every file of the group: with the root folder's group, all files
+of the volume. Where an inode lies follows from its number and the volume's
+own superblock. A volume whose first group has lost its AGI opens where
+nothing else is recognised, and says so.
+
+### Test: that names can be missing is said before each lost entry (2026-12-29, dd3e20de)
+
+### A copy tells apart what has only its name left (2026-12-29, db941e5a)
+A file whose inode or directory entry is lost was "a device, pipe, socket or
+entry of unknown type" with "no contents of its own". Its contents can still
+be on the disk, only where is not known. cp and the export give the reason for
+one asked for by name, and count those below a folder apart. The counts in
+`left_out` stay as they were.
+
+### Test: the stand-in of an exFAT volume has what the index compares (2026-12-29, cccf4f2e)
+
+### FAT and exFAT: crafted entries neither hide lost names nor end the index (2026-12-29, 7c123bef)
+Found by the commit security review of the comparison: entries whose chains
+break cancelled the warning, many entries on the same clusters took very long,
+and a FAT boot sector with no room for data ended the build. The warning
+stays, and says that some clusters can be of entries whose chain breaks; each
+cluster is set once; where entries share more than the volume has, that is
+said.
+
+### Test: a second note that is a part of the first is not said twice (2026-12-29, c4cad853)
+
+### FAT and exFAT: the index says where the end of a folder can be lost (2026-12-29, 9a0b0611)
+A folder whose last sector was overwritten with zeros looks as one that ends
+there. The names of that sector were missing, and only check-volume said that
+they can be. Where a folder ends so, the index now compares the clusters in
+use with those that the listed entries name, and has a problem when some have
+no name. Sound images and a real 14 GB stick give none.
+
+### The API gives the note of an entry on every file system (2026-12-29, 2d7c1380)
+The index had the note of a FAT entry that was lost, and `stat` gave it, but
+the API gave notes only for a list of file systems that FAT was not in. Any
+note that a row has is given now. A second note (read past damage, contents
+not checked) took the place of the first: both are given.
+
+### FAT: a long name whose 8.3 entry was lost is not an empty file of 1980 (2026-12-29, d8cc5578)
+Where a sector of zeros took the 8.3 entry after a long name, the file was listed
+with 0 bytes and a time of 1980-01-01, which no byte on the disk says. It has a
+note now, no times, and its contents are refused. The folder is said to be read
+in part, as it ends inside a name.
+
+### F2FS: names lost with a sector of their folder are said (2026-12-29, afe0d8f0)
+A sector of zeros in a folder's block took names out of the listing, and nothing
+said so: a place in use that holds no entry was passed by, and so was a block
+whose bitmap says that nothing in it is in use. Linux frees such a block. A name
+that is zeros itself has a note now, with the name in its inode.
+
+### F2FS: a lost inode, or feature bits lost from the superblock, are said (2026-12-29, afcba455)
+A sector of zeros in place of an inode left the file listed with 0 bytes and an
+unknown type, and one in the first superblock had compressed files given as they
+are stored: nothing said either. Found by losing each sector that is read for a
+file, one at a time, on 13 kinds of file system; the others said all they lost.
+
+### A download of a JFFS2 file with lost nodes says so (2026-12-29, 8e198892)
+Its header X-Cdexp-Damage-Passed has the words of the entry's note, so a hash or
+a search made through the API can say it too. `cat` says it on stderr. Asked for
+by the MCP server's session.
+
+### JFFS2 files with a damaged or lost node say so (2026-12-29, 2cb6a167)
+They were given with their own older bytes, or zeros, and no word of it. A file
+with no node left is refused, not empty. Where nothing tells whose a lost node
+was, the volume says that part of it holds no node.
+
+### One damaged file beside an empty and a whole one, on ext2, ext4 and HFS+ (2026-12-28, 84f1ec0d)
+Listed, copied and hashed together: the damaged file alone is refused. The
+controls the Codex security review asked for. Tests only.
+
+### A fragmented HFS+ resource fork is read from the catalog where it is listed already (2026-12-28, 900dd255)
+Where the attributes of its file are lost too, libfshfs read it, wrongly past the
+eighth extent (the commit security review).
+
+### The test of an unreadable HFS+ record has the reader's new fields (2026-12-28, f89e5feb)
+
+### A copy says what it leaves out as it has no contents (2026-12-28, 0ec24076)
+`cp` and the GUI's export ended with "0 of 0 files" and status 0 where a path
+given is a symlink or a device. It is an error now, with its row in the
+manifest. Those below a folder are counted, in the API as `left_out`. Asked for
+by the MCP server's session.
+
+### An ext inode that is lost has no owner, not root (2026-12-28, 5729ba84)
+`stat`, the entry route and listings with owner=1 read the owner from its zeros:
+uid 0, mode 0000, 0 links (the MCP server's check of 4209abdd).
+
+### HFS+ files whose attributes are lost are not listed, copied or hashed as empty (2026-12-28, 6fcf081e)
+One damaged node of the attributes file makes libfshfs give every file with an
+extended attribute 0 bytes, with no word. Their sizes, data and resource forks
+are read from the catalog now, symlinks' targets too, with a note on each. A
+file marked as compressed needs the lost attribute: it is refused, unless its
+data fork holds data. HFS+ and APFS volumes are indexed again.
+
+### The test of a lost ext inode has a volume with inodes of 128 bytes too (2026-12-28, 199d72c1)
+There what dissect reads as the inode ends with the next one, whose bytes are
+not zeros.
+
+### An ext file whose inode is lost is not listed, copied or hashed as empty (2026-12-28, 4209abdd)
+Where a bad sector was copied as zeros and an inode was on it, the file was
+listed as something of no type and 0 bytes with nothing said, and a copy or a
+hash of it was that of an empty file. Where the descriptor of a group of inodes
+was lost, its files had the volume's first bytes as their inodes, and other
+data as their contents. Both are listed by name and type now, with a note and
+among the index's problems. Their contents are refused, as are those of UFS,
+EROFS and QNX files whose inode holds nothing.
+
+A lost inode is told by a field of its own or by its mode, never by the note,
+which can quote names from the evidence, and an inode that lost only its mode is
+still read (the commit security reviews).
+
+Found by zeroing, one at a time, each sector that is read for a file. HFS+ and
+JFFS2 have cases left, in TODO.
+
+### burns says when nobody read its change journal whole (2026-12-28, da1fcc66)
+It answered that no burn's staging file was found, though the records of one
+could lie on the sectors that the image's acquisition could not read. No row is
+then "not read", and the notes say which bytes of the journal were lost.
+
+diff, which TODO named beside it, does not read the change journal.
+
+### check-times takes the log's word only as far as the journal reaches (2026-12-28, 26538a45)
+NTFS does not log every change of a time made through Windows' API, and the
+change journal shows them. The logfile check said that the MFT record was
+written outside NTFS where there is no change journal too, or where it does
+not reach back to the file's creation. The finding is a note then.
+
+### check-times calls no time forged over a record nobody read (2026-12-28, 1b7eac5b)
+Its usn, logfile and history checks rest on the change journal having no
+BASIC_INFO_CHANGE record. Where that record was on a sector the image's
+acquisition could not read, an ordinary change of a time was "changed
+outside NTFS". It is a note now, which says where the record can be. The
+other copies' journals and logs that nobody read whole are named.
+
+### check-volume on ReFS says how many bytes have a checksum (2026-12-28, adaf8bb3)
+Without --integrity it said only "not checked (--integrity)". It gives the
+bytes that the check would read now, from the metadata alone, as on Btrfs
+(the cdexp MCP server's ask).
+
+### recycle-bin gives no firm answer from a journal nobody read whole (2026-12-28, c7b57d85)
+folder_was_empty said yes or no from what the change journal or $LogFile
+shows. Where some of it lies on sectors the image's acquisition could not
+read, a deletion or an adding there is not shown: it says "cannot be told"
+now. check-times, recycle-bin and journal on ReFS name the lost bytes, as
+the other commands that list a journal do.
+
+### The lists of a journal say what of the journal nobody read (2026-12-28, 6503d784)
+journal, logfile, ext-journal, ext-deleted and xfs-log list what a journal
+holds. Where it lies on sectors the image's acquisition could not read, the
+bytes are zeros, mostly, which are no record: what was there was left out,
+and nothing said so.
+
+### Every replayed view says what of its journal was lost, XFS's too (2026-12-28, 35ad9518)
+The view of an XFS volume writes a note of its own, which did not say that
+its log lies partly on sectors nobody read; and both kinds still said "as
+Linux would show it". Found by the security review of c6e38fe0.
+
+### A journal on sectors nobody read is not taken for one that ends there (2026-12-28, c6e38fe0)
+Such sectors read as zeros, mostly, and the first block that is not the
+journal's own ends it. With one sector lost, cdexp said of an ext4 volume
+that all was in place and the files read as Linux would show them. The
+reads that judge or replay a journal are watched now: what they do not
+tell is said to be not known, with the disk bytes that were lost.
+
+### An index that cannot say what it was made from is told from a clean one (2026-12-28, d94194c1)
+The API's volumes have never_read_bytes (feature index-never-read) for an
+image that records sectors its acquisition could not read: how many bytes
+of what the list of files was made from lie on them, 0 where the build
+looked and found none, null for an index made before it looked. `info`
+says so of such an index, and to index the volume again.
+
+### An index says when the list itself is made from sectors nobody read (2026-12-28, d5c532e6)
+Folders, inodes, maps and the MFT can lie on sectors that the image's
+acquisition could not read. They read as zeros, mostly, and a folder of
+zeros can look like an empty one. The reads of a build are watched now,
+on every file system, and the index's problems say how many bytes of
+them were lost and where.
+
+### Btrfs: bytes that agree with their checksum are the evidence's (2026-12-28, 14fbbeaf)
+A file whose first copy is on sectors the acquisition could not read was
+said to have lost bytes and was not hashed, though cdexp reads a second
+copy that agrees with its checksum. The same for tree blocks, in which
+small files lie. Reads that a checksum proves right are no longer told
+as lost; all others are, as before.
+
+### The GUI's refusal names Btrfs as it is written (2026-12-28, d58244f1)
+check-volume takes Btrfs since c82ef06d, and the refusal of another file
+system listed it as "btrfs". A test of every such name was not in that
+change's lanes. And a test that the log tree's blocks are of the
+generation after the superblock's, so none is said to be damaged.
+
+### The names of a Btrfs log tree take bounded memory and work (2026-12-28, da70f97a)
+Items of a crafted leaf can share their bytes, so a small volume could
+give a quarter million names of 64 KiB, and names in an item that the
+volume has too were not counted as work. An empty name, one over 255
+bytes and one that goes past its item are damage now, each name read is
+counted, and only the first are kept. Found by the commit security
+review of the change before this one.
+
+### A Btrfs log tree that was not replayed is said, and what it holds (2026-12-28, adf46078)
+After a power loss the files that programs synced last are only in the
+log tree. cdexp lists the volume as it lies and said nothing of it.
+volinfo, info and the index's problems give the number of files, the
+first names that are not listed and those Linux would remove. Checked
+against what Linux 6.8 lists before and after its own replay.
+
+### Btrfs: no more copies are read than a chunk's profile has (2026-12-28, baf7121e)
+A crafted chunk can name thousands of copies of one place. check-volume
+read each block and sector in all of them and counted one read, and the
+read of a damaged sector or tree block tried them all. The profile gives
+the number now, a chunk that names more is a finding, and every copy
+read is counted. Found by the commit security review of c82ef06d.
+
+### check-volume on Btrfs checks every copy, as btrfs scrub does (2026-12-28, c82ef06d)
+Every copy of the superblock and of each tree block is checked, the log
+tree's too, and with --integrity every copy of all data that has a
+checksum. A finding names the file a sector that fails is in. Damage in
+a second copy, and in what no file is read through, was not seen.
+
+Two volumes of Linux 6.8, damaged on purpose, gave what its scrub gives.
+
+### A Btrfs file without checksums is said to have none (2026-12-28, bdcf863f)
+A file written with nodatacow or nodatasum (systemd's journals, virtual
+machines' disks) is checked against nothing, so a change in it does not
+show, and nothing said so. stat, the entry's details in the GUI and its
+API, and an export's notes say it now. It is no damage, so cat and the
+header X-Cdexp-Damage-Passed do not.
+
+Tested on a volume Linux 6.8 made.
+
+### carve gives PhotoRec a local raw image itself through the GUI too (2026-12-28, 4633ff7f)
+The GUI reads a disk through a view of it, so carve took a plain raw image
+for something to decode and copied all of it into the cache first. The view
+now names the disk whose bytes it gives. That is asked of its class alone: a
+reader that decodes a file passes on what it does not know to that file,
+whose bytes are not the disk's.
+
+### diff-root's largest files have their ref exactly, past 2^63 too (2026-12-28, 4d6273fd)
+SQLite keeps such a number rounded, and the exact one beside it; the query
+did not ask for that. A crafted ReFS volume has them. The other queries the
+TODO item named were done before, and APFS times are signed 64-bit numbers.
+
+### evtx says what Windows was set to audit, beside its Security log (2026-12-28, 22f83642)
+An empty Security log looked the same whether auditing was off, as Windows
+XP is installed, or somebody cleared the log. The note gives the setting from
+the SECURITY hive's Policy\PolAdtEv, when that key was last written, and that
+an earlier setting is not kept there. `summary.audit_policy` has every
+setting; `--ranges` says it too. Looked up for 16 logs at most, the volume's
+own installation first.
+
+Checked on the values of Windows XP, 7 and 10 images.
+
+### mail lists text in a .dbx's freed blocks that no record names (2026-12-28, e5d64d8d)
+A message deleted from an Outlook Express folder was found only by its
+freed index record. With that overwritten too, or the message's first
+block used again, its text was passed over with no word. Such text is
+listed now, marked orphan. Blocks that lead to each other in a ring are
+listed as well: none of them is a first one, so they were passed over.
+
+Checked on a public image's Inbox: with its freed records wiped, the
+deleted message is given with the same text.
+
+### An MD array whose members are logical volumes is listed and read (2026-12-28, e0ebcfaa)
+mdadm takes LVM logical volumes as members. A RAID1's array is listed as
+lvm:VG/LV:md, as a partition's is, and md:DISK finds members among a
+disk's logical volumes where the disk itself has none, or none of the
+array named. Before, the volumes were described as members and md: said
+that the disk had none.
+
+Tested on a disk Linux 6.8 made: a RAID1 of two volumes, a RAID5 of three.
+
+### udf-history says what it reads past a file's extents (2026-12-28, a60e0f94)
+Since ffabd2b4 what Linux wrote past the end of a file's extents, in the
+block they end in, is read. udf-history counted those bytes among the ones
+that "have a recorded extent", which they have not, and said nothing of them
+for a file that is otherwise whole. They are given apart now, there and in
+the entry that `@at:OFFSET` names.
+
+tests/test_cut_short.py had failed since that commit, whose lane did not
+include it.
+
+### A local source's name is its last part on Windows too (2026-12-28, 04a739d0)
+The description of a split image took the first part's name at the last "/",
+so on Windows it gave the whole path of the file on the examiner's computer;
+errors about a segment of an E01 or AD1 set did too. names.file_name takes a
+local path apart as this computer does, and a URL (without its query) or a
+name inside evidence at "/" only: a "\" can be part of a name there.
+
+Found by the MCP server's suite on Windows x64.
+
+### tests: a search by type gives its matches by path (2026-12-28, 93eaf2dd)
+A mutant that left them in the order they were read in survived: the command
+sorts its rows itself, the GUI's find takes them as files.by_type gives them.
+
+### find --type, exif and doc-meta read packed files in the order they lie in (2026-12-28, 3959b5da)
+As grep, yara, hashset and cp do since 77cf103a: in a solid .esd or 7z a
+file that lies before the last one read has its block decompressed again,
+even where only its first bytes are asked for. find gives its rows by path
+as before; a search that stops at a limit still takes its files by path, so
+that which ones it gives does not change. exif and doc-meta give their rows
+as they come, with a note.
+
+### The GUI API's find gives all matches, in pages (2026-12-28, 41d1243c)
+It stopped at 5000 with no way to go on, so a client that wanted a list of
+all deleted files had to split the search by hand. `limit` (up to 20000)
+and `offset` now go on in one stable order: by path, and by entry where two
+share a path. The answer names the build of the index it was read from,
+held for the whole read, and `index_build` refuses a page of another
+build, so a list taken in pages is not silently of two.
+
+Searches that read files' contents or inodes are as they were.
+
+Asked for by the MCP server's session. Feature `find-pages`.
+
+### Files packed together are read in the order they lie in (2026-12-28, 77cf103a)
+grep, yara, hashset, cp -r and the GUI's export read files by path. In a
+solid .esd or 7z a file that lies before the last one read has its block
+decompressed again from the start. With one chunk of an .esd kept, as is
+usual in an image larger than the three that are, a search of 980 files
+had come to the 99th after 4 minutes; in the order they lie in it takes
+about a minute and a half.
+
+ArchiveFS.packed_at says where a member lies; files.reading_order sorts by
+it, and leaves other archives and file systems as they are. hashset gives
+its rows by path as before; grep and yara give them as they come, with a
+note.
+
+### check-archive: why a part of a set cannot be opened, in the usual words (2026-12-28, 784333bb)
+tests/test_grep.py's rule for such messages had failed since 8d51cb26, whose
+lane did not include it. The case has a test now.
+
+### tests: a folder with two split sets is listed once (2026-12-28, a67968ff)
+A mutant that listed it again for each set had survived: the test's folder
+had only one.
+
+### tests: a row of solid blocks that fails is read once (2026-12-28, 54daadc8)
+A mutant that read it again for each file in it had survived.
+
+### check-archive of a split set on a volume reads the parts beside it (2026-12-28, 8d51cb26)
+With --path to the first part (X.swm, X.zip with X.z01, X.part1.rar), or
+to its folder, only that part was read: members whose data is in another
+were "unchecked", and a split zip was passed over as no archive. The parts
+beside it are joined as `inner:` joins them. In a folder, a part of a set
+that was checked is not tried again, and a part missing in the middle is
+a note.
+
+Found by the MCP server's session.
+
+### What a read of a solid block costs is counted as it is (2026-12-28, 2c2f9435)
+From the security review of the commit before. A read was charged for the
+bytes up to its end, but one match can be as long as the chunk, so a read
+of little could decompress 64 MiB for nearly nothing; bytes at hand
+already were not charged at all; and rows of blocks that fail could each
+read as many chunk tables as all may have.
+
+Long matches are now made in steps, what a step gave past the read's end
+is charged too, as are bytes at hand and the beginning of a chunk, and
+the heads of a row's blocks are looked at before any table is read.
+
+A test also shows that bytes given before a chunk is whole do not change
+later (a mutant had survived there).
+
+### A solid Windows image cannot use up what others may cost (2026-12-28, 51cbf03a)
+From the security review of the commit before:
+
+- A stored solid block can say any size of chunk, and a read of a few
+  bytes took the whole chunk into memory and kept it. Stored chunks are
+  now read only where asked for, and not kept.
+- A block that says it has more chunks than fit in it used up the number
+  that all blocks may have, so later files in good blocks were refused.
+  Only blocks that open count, and a row of blocks that fails is not tried
+  again.
+- A small list of files, or link, far into a solid block was charged by
+  its own size, not by what is decompressed to reach it. What is read and
+  decompressed is now counted where the work is done, before it.
+
+### Windows images compressed with LZMS (.esd) are read (2026-12-28, ceb600e0)
+An .esd, as Windows Update and DISM's /Compress:recovery make them, was
+refused by name. Its files lie one after the other in solid blocks, in
+chunks of up to 64 MiB compressed with LZMS: cdexp/lzms.py decompresses a
+chunk as far as a read needs it, and goes on from there for the next.
+
+Checked on what DISM on Windows 11 made: the fixture, and a 50 MB .esd of
+185 MB of programs, drivers, sounds and text, where all 978 different
+files have the SHA-1 that the image records. That is about 3 MB a second.
+
+Bounded: the chunks kept, the chunks of all blocks together, the blocks,
+and what is decompressed to say where links lead. check-archive reads the
+files in the order they lie in.
+
+### A name inside a source is never looked up on this computer (2026-12-28, f202c8b1)
+The commit security review: the joined parts of a set inside another image
+could be asked for on this computer by their names there, to tell the cache
+folder. On Windows such a name can be another host's share. They are known by
+their name and size now, the identity is made only where there is a cache
+folder, and their names are taken apart at "/" only.
+
+### A split set inside another image is read as one (2026-12-28, 400d4665)
+With inner: (and "Open inside" in the GUI) only the first part of a set was
+opened, although the others lie beside it there: X.001, a split zip, RAR
+volumes, cabinets, X.swm. They are found in the same folder of the same
+volume, never among deleted files, and the folder is listed once. A missing
+or cut part is said, as for a set on this computer. Asked for by the MCP
+server's session.
+
+### WIM: a split set (X.swm, X2.swm, ...) is read as one (2026-12-28, 134980be)
+Its first part lists all the files, and those whose data is in a later part
+were not read. The parts are found beside the first, or given as parts: in any
+order. Each is taken by its own header (the set's ID, compression and count,
+and a number that is not there yet), and data is bounded by the part whose
+table names it. A part that is missing or damaged is said, and costs only the
+files whose data it has.
+
+### WIM: the owners of many images cost no more than their tables (2026-12-28, 29b7e5cf)
+The commit security review: what is kept of the owners was added up again for
+each image, and each image past the limit had a line of its own. A file can
+claim a million small images.
+
+### WIM: the owner, the group and the access list of each file (2026-12-28, 7920964d)
+`stat` and the GUI's properties give them from the image's table of security
+descriptors: who may do what in the order Windows goes by, a missing list and
+an empty one told apart, and what is audited. As Windows gives them for the
+eight entries of a WIM that DISM made (tests/fixtures/make-wim-owners.ps1).
+
+### tests: an empty HFS+ file beside links, and a wide mode in list and stat (2026-12-28, 62175e29)
+The controls that Codex asks for with the next named build: a record without a
+link's type stays an empty file with no note, and one entry whose mode has more
+than 16 bits stops neither the GUI API's list of its folder nor `stat`.
+
+### A POSIX mode of more than 16 bits stopped the list of its folder (2026-12-28, 3186ae96)
+The commit security review: Rock Ridge, Btrfs, ZFS and some archives keep a
+mode in 32 or 64 bits, and stat.filemode raises for more than 16. One crafted
+entry, and the GUI did not list its folder. Such a mode is shown, with what is
+stored. Of two owners in one Rock Ridge record the last is taken, as Linux
+does.
+
+### Rock Ridge: the POSIX mode and owner, and all its times on a damaged disc (2026-12-28, 591c11b9)
+`stat`, the GUI's properties and `find --mode` have the mode, owner and group
+that an ISO image records (feature rock-ridge-owner). They and the times are
+taken from cdexp's own reader of the folders alone: where a disc is damaged the
+list is that reader's, which gave the ISO 9660 record's time only, and pycdlib
+passes over the fields of discs made by macOS. Mode, owner and group of 1,228
+entries on 16 discs made by xorriso are as Linux 6.8 lists them.
+
+### tests: an attributes file larger than its volume is refused for that reason (2026-12-28, 4e34d0d1)
+A mutant without the limit survived: the read past the volume's end failed too,
+and the test took any reason.
+
+### HFS+: the attributes file's records are counted in its live leaves (2026-12-28, d7f889d1)
+The commit security review: what freed nodes still hold could make up the count
+for records that are gone, and one record could count twice. All nodes are still
+looked at for a link's own attributes. The cap on nodes is back beside the one
+by the volume's size.
+
+### HFS+: a damaged attributes file is said, and costs no more than the volume (2026-12-28, f42dcfaa)
+The commit security review: extents of a crafted one could name the same blocks
+again and again, so it is not read where it claims to be larger than the volume.
+A record out of place, or fewer records than its header counts, is said: links
+could have attributes of their own that are not known.
+
+### HFS+: every node of the attributes file is looked at for a link's own (2026-12-28, de4f4ed2)
+The commit security review: the leaves' chain can be cut short, and the
+attributes past the cut passed for none. An ID is not used twice, so what a
+freed node still holds says nothing wrong of a link.
+
+### HFS+: a folder or symlink that shares its ID with a link's record stays itself (2026-12-28, 8f526593)
+The commit security review: a crafted catalog can give a folder the ID of a
+link's record. A link's record is always a file's, so anything else is kept.
+A test for Rock Ridge's long dates with blank hundredths, which a mutant
+survived without.
+
+### HFS+: a link's own attributes are looked for in the attributes file (2026-12-28, 72692393)
+The commit security review: the catalog's mark that a record has attributes can
+be cleared, and where macOS's own mark makes libfshfs follow a link, it gives
+the other file's attributes and says nothing of the record's own. On a volume
+with links, the attributes file is gone through once for theirs. Where it
+cannot be, that is said. None of 99 links that Linux and macOS made has any.
+
+### HFS+: what an entry itself holds is never replaced by a link's file (2026-12-28, 050bba4b)
+The commit security review: the facts of a link are kept by catalog ID, and a
+crafted catalog can give two records one ID. An entry with a size, extents or
+attributes of its own keeps them, whatever another record of its ID says.
+
+### HFS+: nor is a compressed file, or one with attributes, a hard link (2026-12-28, cd9482f1)
+The commit security review: a compressed file has its data in an attribute, and
+both forks empty, so with the type "hlnkhfs+" it still passed for a link and its
+contents gave way to another file's. A record that is marked compressed, or has
+attributes, keeps what it is, and its note says what it is marked as. No link
+that Linux or macOS made has either (92 of Linux's looked at).
+
+### HFS+: a file with data of its own is no hard link, whatever its Finder type (2026-12-28, 77417926)
+The commit security review: the type "hlnkhfs+" is Finder information, which any
+program can set, so a file's contents could be hidden behind another file's. A
+record with data of its own keeps it, and its note says what it is marked as.
+Where the record also has macOS's own mark, libfshfs gives the other file: the
+note says how much data the record holds, and where. A link that is not dated as
+macOS and Linux date one, which they show as an empty file, says so.
+
+### Rock Ridge: the access, change and creation times that an image records (2026-12-28, 566bd6d9)
+Only the directory record's own time, the modification time, was given. The TF
+entry holds the others. pycdlib takes its bits for access and modification for
+each other (RRIP 4.1.6 and Linux have bit 1 as modification), so its two names
+are swapped where they are read. Compared with Linux on 16 images that xorriso
+wrote: no differences.
+
+### UDF: the end of a file that Linux made longer in its last block was zeros (2026-12-28, ffabd2b4)
+Linux 6.8 writes what a file gains inside its last block without making its
+last extent longer, and reads the whole block. cdexp went by the extents, gave
+zeros for the rest and said nothing: the contents, hashes and searches of such
+files were wrong. The rest of that block is read now, never further, and the
+file's note says so.
+
+Times are exact: with microseconds they had gone through a float, and were up
+to 128 ns off (two tests had the wrong ones in them).
+
+tests/linuxvm/windowsfs.py compares HFS+, UDF and ISO 9660 volumes too, which
+is how both faults were found: seeds 9 to 24, 6,224 entries, now agree.
+
+### HFS+: hard links by Linux and older Macs, and those of folders, were empty files (2026-12-28, e33f32c0)
+A name of a file with several is a record of its own that holds a number: the
+file is iNode and that number, in a private folder of the root. libfshfs takes
+the number for the file's catalog ID, and only in the records that macOS 10.5
+and later mark. The others (Linux's, and those of earlier Macs) were listed as
+empty files, with nothing said.
+
+The catalog walk now keeps the links and the private folders' entries, and each
+name gets what its file has: size, runs, times, mode and attributes. A link
+whose file is not in the private folder says that what it holds is not known.
+
+The other names of a folder, which Time Machine makes, were empty files too.
+They are links to where the volume keeps the folder, with a note: its tree is
+not listed again under each name.
+
+Found by comparing volumes that Linux wrote with what Linux lists on them.
+
+### tests: the example of find --with compressed-end runs on an NTFS fixture (2026-12-28, ec4fbf1e)
+It was run on the archive that stands in for web01, where it is refused.
+
+### find --with compressed-end: the data of a junction or linked folder too (2026-12-28, 4c3303a2)
+Data hidden in a folder was looked at by the entry's kind, and a folder
+that is a junction or a link has another. Found by the automatic security
+review of f347527b.
+
+### find --with compressed-end: not by an editable mark; runs of negative length (2026-12-28, f347527b)
+The filter looked only at files marked as compressed, a mark that can be
+cleared without changing how the file is read, so a file could be kept off
+the list. It goes by size now: every file, and every folder or alternate
+stream, whose data ends where a cluster does.
+
+A run's length is a signed number to dissect: one below zero put the
+beginnings of the runs out of order, which the look-up of a unit relies on.
+Such a file is read up to that run, and ends in an error.
+
+Both from the automatic security review of bb2641f0.
+
+### find --with compressed-end: the compressed files that were read wrong (2026-12-28, bb2641f0)
+Lists the files of an NTFS volume, streams included, whose contents cdexp
+gave wrong before 9f449d0f, so that an earlier report can be checked. Only
+their MFT records are read. In the GUI's API: with=compressed-end (feature
+find-compressed-end).
+
+A compressed file's units are looked up as they are read: dissect made a
+list of every one when it was opened, so the size that a crafted record
+claims could fill the memory. Clusters past the end of the volume are an
+error, not zeros.
+
+The fault is in the record of stable-20261228 too.
+
+### NTFS: the last part of some compressed files was given still compressed (2026-12-28, 9f449d0f)
+A compressed file whose last unit takes as many bytes on the disk as the
+file has left in it (4,096 bytes in one cluster is the usual one) was read
+as it lies, with nothing said: dissect.ntfs never saw the hole that says the
+unit is compressed. Units are now read by their hole, with a decoder that
+gives an error for a damaged chunk rather than other bytes.
+
+Found by tests/linuxvm/windowsfs.py, which compares FAT, exFAT and NTFS
+volumes written by Linux with Linux's own reading. Checked against the
+SHA-256 Windows 11 gives for 91 files it compressed (16 of them are a new
+fixture), and on a public Windows XP image: 212 files read wrong before,
+191 now equal to an uncompressed copy, 21 to their header's checksum.
+
+### stat, find, cat --ea: EROFS's table of long prefixes of attribute names (2026-12-28, 2655baaf)
+An image made with `mkfs.erofs --xattr-prefix` keeps the first part of a name
+as a number in a table, which is in the packed inode or on the volume itself.
+It is read, once, and the names are whole. The number stood for the first part
+before, with a note, so `find --with user-ea` missed such attributes.
+
+Where the table is damaged, or in a metabox, the number stands for the prefix
+as before, and the note says why.
+
+The new image was made by mkfs.erofs 1.7.1; its attributes are compared with
+what Linux lists on it.
+
+### logfile, check-times, recycle-bin: what the $LogFile lacks, as numbers (2026-12-28, 22b2f6b7)
+The summaries give `log_damage`: null where the log was read whole, else the
+bytes, pages and records that were not, and whether the newest can be missing.
+
+check-times said that the log or the change journal was damaged or not read in
+its coverage only; a note says it now too, so the job's message has it. With
+--history, a copy whose log cannot be read is named in that note.
+
+The docs' two examples of `find --with` for extended attributes run on a Linux
+image in the examples' test: since the search is refused where it cannot be
+answered, they failed on the stand-in for web01.
+
+### find --with ea, persistence: Btrfs, F2FS and EROFS too (2026-12-28, 151e0c92)
+`find --with ea`, `user-ea` and `acl`, and the programs with file
+capabilities of `persistence`, now cover the three file systems whose
+extended attributes `stat` already gave. A search still reads 256 MiB at
+most: on Btrfs a tree block is counted when it is read from the disk, on
+F2FS each node with its table block, on EROFS the inode and each shared
+attribute.
+
+The root folder has no inode number in the index on these three, so
+`stat /`, `cat / --ea` and the API said nothing of its attributes. The
+number is taken from the file system's reader now.
+
+Feature `find-xattrs-btrfs-f2fs-erofs`.
+
+### tests: attribute names that are not UTF-8 on XFS too, and names not there (2026-12-27, df086194)
+The search and the download of an extended attribute whose name is not
+UTF-8 were tried on ext4 only. They are now tried on XFS v5 (in the inode)
+and v4 (in a block) as well, with the exact value, and a name that differs
+in one place gives 404. No program change: all passed as it was.
+
+The record of stable-20261228 gets the false missing_bytes of a volume
+opened by a copy, fixed after it.
+
+Asked for by Codex's security review.
+
+### missing_bytes: the size of the copy that opened the volume (2026-12-27, 7e523e87)
+An HFS+ volume whose header had an impossible block size was opened by its
+copy, rightly, but ownsize read the size from the header that had just been
+refused: a 4 MiB volume was said to miss 4.4 TB. NTFS did the same where
+sector 0 kept its signature and held wrong numbers. FAT32 and exFAT had
+the same reading.
+
+The size is now read with the accepted copy in the damaged one's place,
+for every kind that a copy opens. UFS, QNX6, F2FS and APFS already used
+the superblock they were opened by.
+
+Found by Codex's security review of stable-20261228 (HFS+).
+
+### stat, cat --ea: the extended attributes of files on F2FS and EROFS (2026-12-27, 3d2ee523)
+As on Btrfs since dc225829: `stat`, Properties, the API's `entry` and its
+download variant `ea`. F2FS keeps them at the end of the inode, going on
+in one node of their own; EROFS after the inode, with numbers of others in
+an area that files share.
+
+An entry that goes on past its place, a node that is another inode's, and
+more shared attributes than the inode has room for are said, beside what
+was read. EROFS's table of long prefixes is not read: the number stands
+for the prefix, with a note (TODO).
+
+New fixtures made on Linux 6.8: the 11 entries of each match Linux's own
+listxattr and getxattr. F2FS keeps an ACL in ext's form, so there its
+meaning is compared.
+
+### fat-orphans: a directory's own rows say what was tried on it (2026-12-27, 5655b4e0)
+Where no earlier boot sector places a directory of another geometry, only
+a note of the summary said they were tried, and its rows read as if
+nothing had been. They now give how many were tried and that none fits.
+
+The data start of an earlier file system stood beside no figure for the
+volume itself, and was taken for a wrong one of it. `volume_geometry` and
+a note give this volume's own cluster size and data start.
+
+### accounts: the sudo rules that name no listed account (2026-12-27, fef7609d)
+A Linux finding gave each account its rules, and the others only as part
+of the count `sudo_rules`: to see them the sudoers files had to be read.
+They are now listed (`sudo_unmatched`: file, line, who, rule), in text
+output too, with a note of what such a rule can mean. The list is null
+where the accounts, the groups or the rules were not all matched, since a
+rule could then belong to one that was missed.
+
+### journal --lifecycles: a file written over and deleted by its next record (2026-12-27, 3f0d3183)
+`wipe_renames` looks for the renames SDelete makes before it deletes a
+file. On a public Windows 10 image SDelete wiped a file without renaming
+it, so the count was 0 and the wiped file had no mark at all.
+
+New column `overwritten_before_delete`: the last change wrote over the
+contents in place, and the file's very next record is its delete, within
+2 s. It marks 31 of 65,023 files there, the wiped one among them, and 24 of
+62,624 on another public image. The others are databases, logs and
+temporary files of Windows and other programs, and the column and its note
+say so: a mark to look at, not a verdict. The summary's count is null where
+no such overwrite is listed or not every file was gathered.
+
+The note on `wipe_renames` also says what time the records listed cover,
+so a 0 can be read against when a tool ran.
+
+### stat, cat --ea: the extended attributes of files on Btrfs (2026-12-27, dc225829)
+They were not shown at all. Now `stat`, Properties, the API's `entry` and
+its download variant `ea` give them, read from the items of the inode in
+its subvolume's tree, so a snapshot's file has the values it had then. Two
+names with one hash share an item, and both are given. An ACL is put in
+words (Btrfs keeps version 2, with an ID for every entry).
+
+An item that goes on past its end, more than Linux writes, and tree blocks
+damaged in every copy are said, beside what was read.
+
+New fixture, made on Linux 6.8 by make-more-xattrs.sh: all 26 entries
+match Linux's own listxattr and getxattr. `find --with` and persistence do
+not look at Btrfs attributes yet (TODO).
+
+### gui: a name that is no UTF-8 in a header fails no answer (2026-12-27, 478c8281)
+The commit security review's finding on bde8fb83: an extended attribute's name can hold any bytes, and a search's note with
+such a name in it could not be encoded for its header, so one crafted name failed the search. The download of such an
+attribute failed the same way. All headers that hold text from evidence are now encoded in one place, which cannot fail.
+
+### find --with ea, user-ea, acl: the files of an ext or XFS volume that have them (2026-12-27, bde8fb83)
+The inodes of what the other filters leave are read, names only, under one budget for the search. A note says how many
+entries were looked at, how many could not be read whole and how many were not reached. The GUI now shows a search's note,
+and a type_mismatch search cut at 200,000 entries is marked as cut in the API.
+
+### find --with: refused where cdexp does not look for it, not an empty list (2026-12-27, 44ddcc35)
+`find --with ea` on an ext or XFS volume listed nothing, as if no file there had an extended attribute; so did every NTFS
+filter on another file system. The CLI and the API now say on which file system cdexp looks for it, as `--mode` does.
+
+### cat --ea: the whole value of an extended attribute on ext and XFS (2026-12-27, 1433f7ab)
+`stat` gives a preview, and the API a value up to 4 KiB. `cat --ea NAME` and the API's download with variant ea give any
+value whole, up to Linux's limit of 64 KiB. A value that could not be read is an error that says why, and a second attribute
+of the same name, which Linux never writes, is said.
+
+### xattrs: a value in an inode of its own is charged with its inode, before either is read (2026-12-27, 9c2fe431)
+The commit security review's finding on 64f8c0e7: a block's thousands of entries can each name such an inode, and those
+reads, and a value with no blocks, were not counted against the file's or the pass's budget. Every read is charged now,
+before it is made.
+
+### persistence: one budget for the file capabilities of all files, and no other attribute's value is read (2026-12-27, 64f8c0e7)
+The commit security review's finding on 371367a5: each file could take 32 MiB of reads, for up to 200,000 files. Now a file
+has 512 KiB and all of them 256 MiB, and only security.capability is read. Where the budget ends, a note says how many files
+were not looked at.
+
+### persistence: programs with file capabilities on ext and XFS (2026-12-27, 371367a5)
+A program with cap_setuid keeps root as well as a setuid one, with nothing in its mode. Each live executable file's inode
+is read for it. A row gives the capabilities, names those that can be made into all of root's rights, and flags a file
+outside the folders distributions use. What could not be read is counted.
+
+On a public web server image: 4,438 executable files looked at, none with capabilities.
+
+### stat, Properties: the extended attributes of files on ext and XFS (2026-12-27, 9ec4f956)
+A program with cap_setuid, or a file an ACL opens to one more user, had nothing in cdexp that said so. The attributes are
+read from the inode, its block or tree of blocks, and values in blocks or inodes of their own. Capabilities are given as
+getcap writes them and ACLs as getfacl does. What cannot be read, or is marked as not whole, is said.
+
+Checked against Linux's own list of every file's attributes on four volumes it wrote (ext4, ext2, XFS versions 5 and 4),
+and on an XFS file with 400 values scattered over the volume. All agree.
+
+### check-volume: XFS quota records are checked (2026-12-27, b8ea249a)
+Each record of a user's, group's or project's quota has a checksum, its volume's UUID, its owner's number and its kind.
+All are checked, those of IDs not in use too, as Linux fills whole blocks with them. Said as well: quota inodes the
+superblock names that were not reached, and volumes that keep quotas in a metadata folder, which are not looked for.
+
+The test volume was written by Linux 6.8 with all three kinds of quota on: its 210 records check clean, and the limits
+in them are the ones xfs_quota reports.
+
+### logfile: nothing explains an emptied page, and what broken records state is looked up once (2026-12-27, bac00e6d)
+The commit security review of b4e3c375, two findings:
+- a page with nothing in it was passed over where a whole record goes on over it. It is damage now, whatever goes on over
+  it; the record is kept. In 12 real logs, about 24,400 records go on over pages, and none fills one with one byte;
+- each record that is not whole looked at every byte of all the pages it states: 3,000 made-up ones took 15 seconds, and
+  take 0.3 now. Each page is looked at once, and the ranges are merged first.
+
+### logfile: a record that is not whole explains no emptied page, and unused pages before a stray one are in doubt (2026-12-27, b4e3c375)
+The commit security review of a7943429, two of its three findings:
+- the length a record states, which can be made up, explained the pages after it though nothing was in them;
+- unused pages before a page with no record were passed over. They were wiped, or that page was put there: either way the
+  log is not as it was written. It is said, and what they can have held counts as missing.
+
+The third is not done: a copy of a page that has contents and no record is not said to be damaged. The log of a used Windows
+machine has one, with nothing wrong. Of 12 real logs, none is said to be damaged.
+
+### logfile: no page without a record passes unsaid, and a log with every record wiped is said to be (2026-12-27, a7943429)
+Two commit security reviews of 0cceee74, seven findings (two of them the same):
+- pages without a record after the newest one, or after a damaged one, were taken for the rest of an earlier record, any
+  number of them and unsaid. Only pages a known record goes on over are explained now, as many as its length needs. Others
+  are said, count as missing, and are damage past the length of the longest record;
+- a log with no record left said nothing of the one its restart page names;
+- pages were judged by their place in the file: at the end of the log, one was judged before the page it follows;
+- a page with no record of its own made the unused pages before it look wiped;
+- a copy of a page with nothing under its header is damage.
+
+Not done: unused pages after the newest record, and among the copies of pages, are not said. Most of the real logs looked at
+have them, with nothing wrong. Of 12 real logs, none is said to be damaged.
+
+### logfile: pages wiped with 0xFF, or emptied under their header, are damage too (2026-12-27, 0cceee74)
+Two commit security reviews of 3e19abaa, three findings, on what a page has to be to count as one that nothing is
+missing from. It goes by where the page lies now, not by what fills it:
+- an unused page (0xFF) before one that was written is damage: the log is written in order;
+- a log page without a record is the rest of one that began before it. Where nothing explains it (a record known to go on
+  there, the newest page or a missing one before it), or it holds nothing at all, it is damage;
+- wiped newest pages after which nothing was written look like pages never used. Where the restart page names a later
+  record than any found, that is said. It changes no verdict, as anyone can write the restart page.
+
+Not done: calling every unused page damage in a log with records of several turns. Seven of 12 real logs are like that, with
+nothing wrong. By the rules above, nothing is said of any of the 12.
+
+### logfile: a log page wiped with zeros is damage, not the end of the log (2026-12-27, 3e19abaa)
+The commit security review of 04608635, three findings:
+- a page without a record header was taken for one that was never written, and ended the search for what can be missing
+  after the newest record. Windows fills a new log with 0xFF: only a page of that, or one of older records, ends the log
+  now. A page that holds anything else is counted as damaged and said to be. In 12 real logs (LFS 1.1 and 2.0, up to
+  64 MiB) every page is a record page or all 0xFF;
+- the same rule stands before the part of a large log that is skipped, so wiped pages no longer hide that part;
+- a damaged part was placed by multiples of the page size, not from where the pages begin. With pages of 16 KiB that was
+  the wrong page, and at the end of the log it ended the command.
+
+### logfile: what a damaged log can lack after its newest record is followed round the end of the log (2026-12-27, 04608635)
+The commit security review of ecfc319c, two findings on one cause: the log begins again at its start, and only the turn of
+the newest record left was looked at. With the first pages after that lost, a later change was not thought possible, and
+check-times could call a sound file forged. The log is written in order, so what is later than the newest record can only
+be in the damaged or skipped pages right after it: those are followed, into the next turn, up to the first page that was
+never written or holds older records.
+
+### check-times, recycle-bin: no LSN that anyone can write widens what a damaged $LogFile excuses (2026-12-27, ecfc319c)
+The commit security review of 49e410fd, four findings:
+- recycle-bin gave up its "no" for any damage. Only what was logged after the folder got its name in the bin counts;
+- the restart page's own LSN, set to an old record's, put all later records in doubt. The records that were read say
+  where the newest is, and every missing range has an end;
+- a file record that names an LSN later than the log's newest was excused by any damage. It is only where the log can
+  have held that LSN; else the finding stands and names both;
+- joining the logs of several copies compared every missing range with every other. It is one pass over each.
+
+### check-times, recycle-bin: what a damaged $LogFile lacks is placed, and only casts doubt there (2026-12-27, 49e410fd)
+The commit security review of 991cd989, three findings:
+- one changed bit in any log page made a note of every finding by the log. The LSNs a damaged page can have held are
+  worked out from where it lies, and a finding is a note only when one between the logged creation and the record's own
+  last change can be among them;
+- a copy whose log has no record left lost its mark of damage when the logs were joined, and with no live log left the
+  older ones were taken for continuous up to now;
+- recycle-bin said "no: ... not added after" by a log with pages missing. It says that it cannot be told, and why.
+
+### logfile, check-times: a bad sector in $LogFile costs its log page, not the whole log (2026-12-27, 991cd989)
+One sector that cannot be read ended the read, and with it every record of the log; a page whose sectors do not belong
+together was dropped with nothing said. Both are counted and said now. A damaged log can lack a later change, so what
+check-times finds by it is a note, and so is, by a log read in part, a file changed after the newest record read.
+
+### logfile, check-times: $LogFile is read in pieces, and an absurdly large one around its newest records (2026-12-27, 1ac3e543)
+The file was read whole, whatever size the volume states for it, and all its clusters were fetched ahead. Only its log
+pages are kept now, and of a log larger than 256 MiB the part up to the newest records is read, and said. The oldest
+records, which lie after the newest ones, are then left out: they would make the LSNs look continuous across the gap. A
+file whose MFT record was changed after all that was read is not judged by such a log.
+
+### fatcheck, exfatcheck: a sector of zeros in a folder ends it only where nothing follows (2026-12-27, c717b954)
+check-volume stopped at a sector of zeros that has entries after it, where the listing goes on, and called the clusters
+of the files after it lost. The step that goes on is now one function for the listing and the check (past_ends,
+past_zeros). When clusters are lost, the folders whose entries end where a whole sector of zeros begins are named: the
+lost names can have been there.
+
+### index: one that is finished and cannot take its place is kept (2026-12-27, dbabe23b)
+A build whose earlier index is read for longer than the 60 seconds it
+waits ended with the new one lost: hours, for a large remote disk. It now
+stays as NAME.new, also when the wait is cancelled, and the next build of
+the volume puts it in place without reading the disk again: only when it
+is whole, of this version of the source, of the readers and of this
+volume, and lacks nothing. Each build empties that file first, so what is
+whole there is the latest. It is used once: the next build makes another.
+
+### wim: what fails has a budget of its own, and a list's SHA-1 hides no data (2026-12-27, b96ed7fd)
+Damaged lists of files took from the budget of those after them, a whole
+piece for the one chunk that was tried. They now have their own. Data
+with the SHA-1 of an image's list of files was taken for data of a file
+and not listed.
+
+Found by the commit security review.
+
+### wim: each image's list of files is listed as a file, and work counts first (2026-12-27, 1a1542f3)
+What a WIM marks as an image's list of files can be other data, or hold
+more than the files it gives, so it is there as [lists of files]/N, and
+check-archive checks its SHA-1. Each piece of one counts for the budget
+before it is unpacked, a stream entry by its whole size, and a short name
+ends with its entry. Paths over the limit no longer keep the data of no
+image from being listed.
+
+Found by the commit security review.
+
+### wim: no mark, size or repeated entry in a crafted file hides its data (2026-12-27, 6020a1a3)
+An image is passed over as listed before only when its whole table entry
+is the same, and the budget counts what was unpacked, not the sizes that
+the table gives. Data with a SHA-1 of zeros, data marked as another
+part's or as an image's list of files, a reparse point's own data, and
+the files below an entry that is not marked as a folder are all listed.
+What a damaged entry made the reader walk through counts too.
+
+Found by the commit security review and by reading the rest for the same.
+
+### wim: what a crafted file marks or damages hides nothing, and its cost is bounded (2026-12-27, 0d499cba)
+Files below a folder marked as a link are listed. A damaged entry costs
+itself, not the rest of the image, and data of no listed file is listed
+then too, saying so; so is a second piece with the same SHA-1. A list of
+files that the table names again is read once, all lists have one budget,
+and so have all paths, those of named streams too. The images' names are
+found in linear time.
+
+Found by the commit security review of the WIM reader, and by looking for
+the same elsewhere in it.
+
+### archive: Windows images (WIM) are read (2026-12-27, 36d4cbba)
+winre.wim, install.wim and what DISM captured open as an archive does:
+stored, XPRESS and LZX data, every image, named streams, links, times and
+attributes, and check-archive against each file's SHA-1. Data that an
+image's deletion left in the file is listed by its SHA-1. LZMS (.esd) is
+refused by name, and so are files whose data is in another part of a set.
+
+Checked on files that DISM made, against what Windows said of each file.
+
+### cache: a disk that reads several files is kept under all their versions (2026-12-27, 3a5dd0d7)
+Its volume list and indexes were kept under the version of the file opened
+first. After a change of another one at a URL (a parent, a qcow2's data
+file, a later part) the earlier list of volumes was used, and the earlier
+index too where that file had no strong ETag. Now every file's version names
+the folder, and with one that has none it is the session's own.
+
+Found by the commit security review of the external data file change.
+test_source_files also gets the case for snapshot: that it asks for.
+
+### qcow: images whose data is in an external file are read (2026-12-27, 0023e5e3)
+Such an image keeps only its tables. The file it names is looked for by its
+name only, beside the image or in a parents: folder, as a raw backing file
+is, and the image is refused without it. Read as qemu-img reads images that
+it and qemu-io made. An index is not kept past a change of that file.
+
+### qcow: a backing file whose format is not stated is read as raw when it is (2026-12-27, 73efc6b8)
+qcow version 1 has no place for the format, and older QEMUs wrote none in
+qcow2: over a raw file such an image was refused as "not a VHD or VHDX". A
+file of that name beside it that is no disk image is now read as raw, as
+QEMU does, and info says so. Never by a path the image names.
+
+### qcow: images with extended L2 entries are read (2026-12-27, d2a121f0)
+Each entry of such an image has a second word, with two bits for each 32nd
+of its cluster: stored there, zeros, or neither (the backing file's). They
+were refused by name. Read as qemu-img reads images that it and qemu-io
+made; an entry that contradicts itself is an error, as in QEMU.
+
+### cli, gui: a set's members are split in one place, as their openers do (2026-12-27, 10fe16fd)
+From the commit security review: chain:, parts: and zpool: take a "#" as
+part of a member's name. The GUI's list of URLs to keep out of messages cut
+there, and so did what a local index is kept by: a member after such a name
+could change and the old index still be used.
+
+### gui: every URL of a disk opened for the session is kept out of messages (2026-12-27, 4359a5c5)
+From the commit security review: only a source that is one URL was held as a
+secret. A chain's, a parents: folder's, a part's or a snapshot:'s could be
+quoted by an error or a job's message. Each is now held while the disk is
+open and released with it. A snapshot opened from a saved disk is closed
+when that disk is removed.
+
+### qcow: a snapshot's ID is offered in a command only when it is plain (2026-12-27, 5195e645)
+From the commit security review: info prints how to open each snapshot, and
+the ID comes from the image. One with shell characters is now given as @N,
+its place in the list.
+
+### qcow: an image read as it was at an internal snapshot (2026-12-27, abc434d8)
+snapshot:ID#IMAGE opens a qcow2 image at one of its internal snapshots, by
+the snapshot's own L1 table and disk size: every state read as a copy that
+qemu-img took back to it. info lists the snapshots with their times and how
+to open each, whatever its ID, and says when some could not be listed.
+
+### vmdk: the count of mended sectors uses the shared bounded table (2026-12-27, bff434f9)
+
+### vmdk: what is kept of a damaged table is its own entry's, and bounded (2026-12-27, f096355c)
+From the commit security review: a table with a damaged sector is never
+shared with another entry that names the same place, whether it was mended
+or not; every file read through a mended table hears of the sectors that
+the outer image could not read; and what a crafted image can make cdexp
+keep is bounded by what each table costs, not by its entries alone.
+
+### vmdk: the second copy, after the commit security review (2026-12-27, ed72d08e)
+- A directory that names one table many times is compared no further than
+  the file's size, and 256 MiB of tables, allow.
+- A table mended from its second copy is kept for its own number: another
+  entry that names the same sector has another second copy.
+- Where a sector of the first copy cannot be read, the others of it are
+  still used.
+- The GUI goes on describing an open disk as it did, when more damage is
+  met: the MCP server tells disks apart by that text.
+
+### vmdk: a damaged grain table is read from the image's second copy (2026-12-27, 6d3e7783)
+A sparse VMDK keeps its grain directory and tables twice. Where a sector
+of the first copy held zeros, what it maps was read as zeros, or as the
+parent's data in a snapshot, with no word. Such a sector, one that cannot
+be read, or one that names a place past the file's end is now taken from
+the second copy where that is better, and a warning says so. check-disk
+compares the two copies whole.
+
+An image that VMware made (384 tables) and those of qemu-img agree, and
+nothing is said of them.
+
+### check-image: a DMG is checked against its own CRC-32s (2026-12-27, 3d2d9295)
+A DMG keeps a CRC-32 of each partition's data, one of those, and in some
+images one of the data fork. check-image compares them all, on any system,
+and names damaged chunks with the files in them. The verdicts agree with
+hdiutil verify on whole and damaged images; hdiutil does not compare the
+data fork's. An image that keeps no checksum is not called verified.
+
+info and the GUI say how many checksums the image keeps, and the GUI
+offers the check (feature check-image-dmg).
+
+Also written down why a UFS superblock copy of a later cylinder group is
+not looked for: nothing more would open by it.
+
+### volumes: QNX6 and UDF sizes are compared too, and check-disk says it (2026-12-27, 8ce18221)
+A QNX6 image that lacks its end was not opened at all, as its second
+superblock lies there: the first is read, and it is said to be able to be
+the older one. check-disk has an "incomplete" line where a volume goes on
+past the image's end.
+
+### ci: the test that needs 4 GB of memory runs alone, last (2026-12-27, 703c0546)
+It unpacks a RAR 7 member with a 4,224 MiB dictionary. Dealt by test times
+it could run beside three other parts: 14.2 GB together on Linux ARM64.
+
+### volumes: a file system larger than its image is said to be (2026-12-27, 7ef9914f)
+An image cut short, of a file system with no partition table, was listed
+as a whole volume with no word. The size that the file system records is
+compared with what is there: in the description, and as missing_bytes in
+the API. A split set is judged by numbers too, no longer by words in a
+description, which a partition's name could give.
+
+### dmg: one that was cut short is said to be (2026-12-27, 2982d3d6)
+Its trailer, at the end, tells where the disk lies. Without it the file
+passed for an empty raw disk, or for the xz or bzip2 data of its first
+chunk. A plain, partitioned or locked disk named .dmg is what it is.
+
+### split images: missing last parts are said where a partition goes on past them (2026-12-27, 1ad0aa3a)
+A set X.001, X.002, ... without its last parts passed for a whole, shorter
+disk: only the volume said that it runs past the end. info and check-disk
+now name the next part. TODO: the MBR in 4096-byte sectors was done already.
+
+### gui: an index job gives why each directory it names was not read (2026-12-27, accbf144)
+Asked by the MCP server, which had to list each of them to learn it.
+Feature `unreadable-why`.
+
+### tests: the ReiserFS stand-in has a number of blocks; a TODO item (2026-12-27, b2da7899)
+
+### ufs: a superblock number of 0 is named, not "division by zero" (2026-12-27, ef06d4f1)
+Asked by the MCP server's evaluation: the reason said nothing to a reader.
+
+### reiserfs: bitmaps that cannot be read are counted in one note (2026-12-27, d9ff99ad)
+The commit security review of 0485b4b5: a crafted number of blocks gave a
+million notes, each compared with all before it. The counts are also given
+where the scan of free space stops at its limit.
+
+### reiserfs: what was not read is told whatever the tree's notes; no bytes past the volume (2026-12-27, 0485b4b5)
+The commit security review of ef1f118c: the notes on unread journal blocks
+could be crowded out by those on the live tree, or left out on a second
+run. They have a list of their own. A deleted file's block number past the
+volume gives no bytes, as a live one's.
+
+### reiserfs: nameless files are where `ls` shows them; unread journal blocks are said (2026-12-27, ef1f118c)
+The commit security review of a958efb9: the given name held a slash, so the
+index put it in a folder there is not. It is "(object D-N)" now, and told
+from a file of that name. Its note holds at most 400 characters of a path.
+Blocks of the journal and of free space that cannot be read are counted,
+and reiserfs-deleted says so. A block number past the volume gives no
+bytes from what lies after it.
+
+### reiserfs: what a damaged tree loses is said, and files no folder names are listed (2026-12-27, a958efb9)
+With one leaf of the tree lost, up to 309 of 309 files and folders of the
+Linux-made test volume were not listed, and nothing counted those still in
+the tree. They are listed at the root as "(object D/N)", with the folder
+they were made in. A file whose contents the tree lost read as zeros with
+no word on it. A folder that can lack names is read in part. A sector of
+the tree that cannot be read no longer refuses the volume. ReiserFS volumes
+are indexed again.
+
+### tests: a whole volume beside one with a damaged superblock is listed (2026-12-27, 6d96a89b)
+On stable-20261227 a UFS superblock with a number of 0 ends the listing of
+the whole one too: 4 of these 8 cases fail there.
+
+### qnx: entries that are not read count toward the entry limit (2026-12-27, e039367f)
+A folder of nothing but damaged entries was listed past it (the commit
+security review of f4a55861; those of an unreadable inode were so before).
+
+### qnx: a file whose long name or inode number is damaged is listed (2026-12-27, f4a55861)
+On QNX6 a directory entry whose long name could not be read, or whose
+inode is past the inode table, was left out, though the file itself could
+be whole. It is listed now with a note: as "(inode N)" where the name is
+lost. A long name is compared with the checksum its entry keeps. On QNX4 a
+link to a place that holds no inode was left out with no word, and one
+long name that could not be read hid the whole folder. One unreadable
+block no longer hides the rest of a folder. QNX volumes are indexed again.
+
+### case: a share that gives no locks is said at once (Windows) (2026-12-27, 05049388)
+Every refusal of the record's lock was taken for one that another cdexp holds,
+and each command waited 60 seconds for it. proclock tells the two apart.
+
+### f2fs: a folder's inode is read once for the listing (2026-12-27, 6aab459c)
+The commit security review of 391cba72: another read of it, for the level of its
+hash table, was outside the guard. Where it met the limit of nodes read, the
+whole volume was refused.
+
+### f2fs: names in a block that is another folder's are said to be so (2026-12-27, 391cba72)
+A changed address in a folder led to another folder's block, or to another of
+its own, and the names there were listed with no word. A name's hash says which
+block it belongs in, and its inode which folder: checked on all 14 images that
+Linux wrote. The names are listed all the same, with a note.
+
+### disk: a volume whose own superblock is there is listed as any other (2026-12-27, 7ab9b923)
+The commit security review of 88ccf584. Whether a volume is less sure was asked
+in four places, and an exception made in one. There is one rule now: it is less
+sure only where nothing but a copy says that it is there. What is wrong with
+its superblock, and the marks of something else, are said.
+
+A superblock that is only tried is not read ahead by: 683 false copies cost 2 MB.
+
+### ufs, hfs+, qnx6: every copy of a superblock is tried, and the volume stays listed (2026-12-27, 88ccf584)
+The commit security review of 31dda18b. What makes a volume opened by a copy
+less sure can be planted, and an old GPT then took its place on the disk. The
+first copy found was the only one tried, and the UFS superblock at its own
+place was not tried where a false one at 64 KiB went before it.
+
+### ufs, hfs+, qnx6: marks of something else do not keep the copy from being used (2026-12-27, 31dda18b)
+The commit security review of 80011d93. The mark of a swap area, or a UDF
+volume, both of which can be planted, kept a volume with a damaged superblock
+from being opened by its copy, and nothing said so. A volume opened so is not
+less sure only where its own superblock has its signature at its place. A
+false UFS superblock at 64 KiB, which is looked at first, hid a whole one: the
+one that a copy belongs to is read now.
+
+### disk: the copy of a superblock is asked for after all that is there now (2026-12-27, 80011d93)
+The commit security review of d46c3c5a: a damaged HFS+ header left from
+before, with its whole copy, could go before the volume made over it; and a
+volume opened by the copy of a superblock whose signature is there gave way to
+an old GPT, as if it were not known by its own start.
+
+### hfs+, ufs, qnx6: a superblock with impossible numbers gives way to its copy (2026-12-27, d46c3c5a)
+One that kept its signature was used, or refused, though the volume keeps a
+second copy. The copy now opens the volume where the first does not, or where
+a UFS volume opens without its root folder, and that is said. Of each field
+of the first superblock damaged in turn on four volumes, 66 cases failed or
+listed less; one does now, and says so.
+
+### disk: a reader that fails on one volume does not stop the listing (2026-12-27, 01ddf11d)
+One damaged number in a UFS superblock, that its reader divides by, kept
+every volume of the disk from being listed. Such an error is now said of
+the volume it is about.
+
+### ntfs: a volume opened without its journal says where it is looked for (2026-12-27, e7b8928f)
+The index said only "not read, the change journal" where the folder $Extend
+is damaged, though `journal` then reads it by its own file record (the MCP
+server's list).
+
+### apfs: a test that the newest checkpoint is the one taken (2026-12-27, 00a50b40)
+None failed with the first one taken in its place (the lane).
+
+### apfs: the test of an unanswered listing covers the listing itself (2026-12-27, 5e7a6c69)
+It passed without the guard, as disk.volumes has one of its own (the lane).
+
+### api: journal-absence-known (2026-12-27, c0593042)
+A program that reads the message of a failed journal job could not tell which
+cdexp it talks to: before 060839f8 "this volume has no change journal" was also
+said of a damaged one. The feature says that the message can be relied on
+(the Codex review of the MCP server).
+
+### apfs: a container whose block 0 is damaged is opened by a checkpoint (2026-12-27, 8654d7f8)
+Block 0 of an APFS container is a copy of its newest superblock. With it
+damaged, none of the container's volumes was listed. The superblocks of
+the checkpoints that follow it are now looked at: the newest whose
+checksum holds and that is where its own numbers have it opens the
+container, and the container and each volume say so. Only where nothing
+else is recognised, as checkpoints outlast a format.
+
+An error without words of its own no longer leaves a message that ends
+in ": ".
+
+Found by damaging each block that cdexp reads of four APFS images. The
+same survey of six ZFS images found nothing left out.
+
+### hfs+, ufs, qnx6, f2fs: opened by the superblock's second copy (2026-12-26, 1c69c4dd)
+Each keeps one, but only the first was asked for: a volume with that sector
+damaged was not recognised. HFS+, UFS and QNX6 are opened by the copy as FAT32,
+exFAT and NTFS are by their boot sector's: only where nothing else is
+recognised, where the copy's own numbers place it, and said. F2FS went by the
+first with its signature: now by the first whose numbers can be right.
+
+### jffs2: a sort that changed nothing is out (2026-12-26, 4f768316)
+The names that only nodes inside others give are added after the rest already.
+
+### index: the root folder's note and earlier attributes are kept too (2026-12-26, a915335f)
+The root's row was written apart from the others, without them. JFFS2 also finds
+once for each inode, not for each name, whether an attribute of it comes from a
+node inside another.
+
+### jffs2: what nodes inside others add is told apart everywhere (2026-12-26, 024c63eb)
+A folder's time and an attribute's value are not taken from such a node where a
+node outside gives them, and the note is there for attributes, deleted names,
+names in folders that nothing reaches, and the name said of an inode that no
+folder reaches.
+
+### jffs2: nodes inside other nodes only add what no other node gives (2026-12-26, 8520972a)
+The nodes that lie in what another says is its own are read apart, after the
+others. They can be the flash's, behind a made-up header, or part of a flash
+image that a file holds, so they never replace a name or an inode that a node
+outside gives. What they add has a note. Names are read whatever the allowance
+for checking damaged data, which was the one way left to have them passed by.
+
+### jffs2: a node's false size does not hide the nodes after it (2026-12-26, 4f625159)
+The scan went on after a node by the size that its header gives, as Linux does,
+though nothing else of the node held. A header alone could so have whole nodes
+passed by. Only what a node's CRCs cover is passed now; the nodes in the rest
+are read, and that there were some is said.
+
+### jffs2, ufs: what is counted as read is what was read (2026-12-26, ba00b71e)
+UFS: a folder is read in whole blocks of 512 bytes, so a crafted size inside
+one cannot have the rest of it taken for read.
+JFFS2 after a damaged start: where whole nodes of both byte orders are there,
+the order is the one that the reader takes more names and inodes of.
+
+### jffs2, ufs: no allowance that a crafted volume could use up (2026-12-26, 62c420ef)
+JFFS2 after a damaged start: nodes are counted by their header's and node's
+CRCs, at the same cost each, so none can end the count before the others. The
+order found holds for a NAND dump too, once its out-of-band bytes are out.
+UFS: of a folder's block that a shorter folder read in part, a longer one reads
+what is after that part, however many folders there are.
+
+### jffs2, ufs: crafted nodes and blocks neither hide files nor cost much (2026-12-26, 38107aa9)
+JFFS2 after a damaged start: only what is put through a CRC counts toward the
+limit of the search, and a search that ends early says so. The byte order is
+the one that most whole nodes of the entire image have.
+UFS: a folder's block is read again for a longer folder a limited number of
+times, not once for each length that a crafted volume can give.
+
+### hfs+: damaged catalog records are said; jffs2, ufs: the review's findings (2026-12-26, 4f489172)
+HFS+: libfshfs passes by the catalog records it cannot read, and nothing said
+that names were missing. Our own walk of the catalog checks each record.
+JFFS2 after a damaged start: a whole directory entry or inode is asked for, the
+byte order is the one most of them have, and the volume counts as less sure, as
+one opened by its boot sector's copy does.
+UFS: a folder's block that was not read again is said, and one that a shorter
+folder read in part is read whole.
+UDF: the recognition sequence is read in one read, not in 48.
+
+### ufs: the shared limits; erofs, jffs2: damage said or read past (2026-12-26, ca52dc29)
+UFS: a file named "." or ".." was passed by, whatever it named; it is listed.
+Every entry counts toward the limit, deleted ones too, a folder is not read
+past the room left, and a block that folders share is read only so many times.
+EROFS: an inode of zeros under a live name was something empty: it has a note.
+JFFS2: a volume whose first node is damaged is read from its first sound one,
+where nothing else is recognised, and that is said.
+journal.seek is look_for: it is no stream's seek, which a test looks for.
+
+### ufs, qnx, f2fs: an overwritten folder is not an empty one (2026-12-26, cadf481b)
+A folder's block of zeros, as damage leaves it, had the folder listed as empty,
+or without the names after the damage, and nothing said so. A folder without
+its own "." entry is now said to be read in part. UFS folders are read by our
+own code, which goes on after the damage and lists both of two files of one
+name and names of deleted files. A UFS or QNX4 inode of zeros under a live name
+was an empty file: it has a note. QNX6 takes the superblock whose checksum
+holds, and says where the other is damaged.
+
+### udf: a damaged disc is read by the second copies that it keeps (2026-12-26, 9bcff316)
+One damaged sector of the anchor at sector 256, of the volume descriptor
+sequence, or of the metadata file's file entry had the whole disc refused.
+UDF keeps a copy of each: at the volume's end, in the reserve sequence, and
+as the mirror. They are used now, with a note. The copies at the end count
+only where the volume still begins as UDF's do.
+
+### journal: read by its own file record where $Extend is damaged (2026-12-26, 447c003c)
+A damaged $Extend, or a damaged list in it, kept every analysis from the
+change journal, though the journal's own file record was whole. The lookup
+is now one function: by path, else by the record in the volume's index that
+says it lies in $Extend, with a note. journal, check-times, recycle-bin and
+burns use it.
+
+### journal: a file elsewhere with the journal's name is not the journal (2026-12-26, e38f1606)
+From the commit security review: any file called $UsnJrnl with a stream $J
+was taken for a volume's change journal that $Extend does not list. The
+journal's own record names $Extend as its folder; another file is named
+beside "no change journal", and more of them than are looked at make the
+answer "not known".
+
+### journal: "no change journal" only where that was read (2026-12-26, 060839f8)
+Any error in looking up $Extend\$UsnJrnl was said to be a volume that never
+had a journal: a damaged file record of either, or a damaged list of the
+folder. 8 of 11 damaged copies of a test disk got that sentence, though the
+journal lay there whole. Now it is said only where the folder does not list
+the journal and no file record in use is a change journal's (the MCP
+server's list).
+
+### tests: damaged descriptors of a disc, and notes after a flood (2026-12-26, 1a1f6942)
+
+### isowalk: of two sizes the one that systems read, so none hides contents (2026-12-26, 380a9db6)
+From the commit security review: a file whose little-endian size runs past
+the image and whose big-endian size is 0 was listed as empty. The size that
+Linux, Windows and pycdlib take is taken, and both are said.
+
+### optical: files of one name, or of one place, are listed as the disc has them (2026-12-26, 15a02bcf)
+pycdlib marks the first of two records of one name as going on in the next,
+so two files were listed as one, of both contents; and it gives files that
+start at one place the size of the first. The list read from the records
+themselves now decides, and an entry of pycdlib's is kept only where it
+leads to a place that list does not have under its name (from the commit
+security review of a folder marked as a file).
+
+### optical, disk: two files of one name are both kept; at:OFFSET sees end labels (2026-12-26, 00cf9383)
+From the security reviews: what the tolerant reader finds is compared with
+pycdlib's list by what each entry leads to, and by count, not by path; and
+`at:OFFSET` finds a ZFS pool by the labels at its end as a listing does. A
+source that does not answer ends the search for a pool again.
+
+### disk: what only a disk's end tells is listed beside, flagged, and last (2026-12-26, a80f8126)
+From the commit security reviews. Labels left at the end of a disk by a pool
+or a dynamic disk could take the place of the partitions of a whole GPT,
+and were left out in silence where the start had a file system's mark, which
+anyone can write. They are looked for after the GPT, listed either way, and
+said to be from the end. A raw CD image at the start does not keep a GPT
+or another volume there from being said.
+
+### rawcd: a raw CD image is known by sectors 16 to 18 where its first are damaged (2026-12-26, 72649491)
+The sync patterns of the first three sectors decided it, and a file system
+does not use those: one damaged byte in them, and nothing was listed.
+
+### ldm, zfs: read by the copies at the disk's end where its start is damaged (2026-12-26, 4b774c09)
+A dynamic disk's private header has two copies, in the database at the
+disk's end; the first whose checksum holds is used, also with no partition
+table left. Its table of contents gives way to its copies too, and with
+ldm: the database is taken from another disk of the group. A ZFS pool is
+found by labels 2 and 3 alone. What was read instead is said, and a file
+system made there since is still what the volume is.
+
+A test expected an optical disc whose first descriptor cannot be read not
+to open: its Joliet tree now does (isowalk.py).
+
+### optical: only a plain file goes on in the next record, and no flood hides damage (2026-12-26, db66e56d)
+From the second commit security review. An entry that stands for a moved
+folder, and a folder marked as a file, still took the record after them;
+and a thousand odd names could fill the notes before the one that says the
+disc is damaged.
+
+### optical: no crafted ISO record hides another, bends a path or grows without end (2026-12-26, 54a459d6)
+From the commit security review of the tolerant reader. A folder marked as
+going on in the next record took that record with it; an entry that stands
+for a moved folder, met late, was not listed; a name of dots or none was put
+in a path as it is; and link targets were not counted. The first and third
+were in the older reader too.
+
+### optical: a damaged ISO 9660 disc is read as far as it can be (2026-12-26, 2363fb11)
+pycdlib refuses a whole disc for one bad byte in a folder's record, a folder
+that leads back, or a missing terminator, and takes some damaged lengths for
+the end of a folder, so that files were missing and nothing said so.
+isowalk.py reads the folders itself: where pycdlib refuses, and beside it to
+find what it passed over. Only the damaged record is lost, folders that only
+the path table names are found, and the volume's problems say all of it.
+
+### optical: a damaged last record of the root folder hides no tree (2026-12-26, 1aff201b)
+The commit security review of 61b74157: the look for Rock Ridge names could end with an IndexError on a crafted
+record, and the disc was then listed as one without trees.
+
+### optical: Joliet is volume 0 where the Rock Ridge tree has no names (2026-12-26, 61b74157)
+macOS's hdiutil writes the Rock Ridge mark without names, so its images opened on the ISO 9660 names: accents lost,
+letters in upper case. Also: a test that --hash-max-size holds inside images, and two items of the backlog that were done.
+
+### udf-history: when a file or folder got another name (2026-12-26, 7f270b2f)
+From the versions of its folder, as its removal is: the first version with the new name and the one before it. The
+MCP server's evaluation of stable-20261224d.
+
+### index: why a folder was not read whole is said in words, without the exception's Python name (2026-12-26, d9d6299c)
+The MCP server's round r1229.
+
+### tests: the web servers of the tests let 128 connections wait, not 5: a busy Mac reset some, and a count of requests was off by one (2026-12-26, 37b35958)
+
+### fat-orphans: where much is written outside the partitions, its first part is looked at for an earlier boot sector, and the rest said (2026-12-26, 3ef5f53c)
+The MCP server's round r1229: 2.7 GiB after the one partition, and the earlier format's boot sector at byte 16384.
+
+### tests: an image that fails after it was counted in the estimate takes its counts out (2026-12-26, ad1a27c1)
+
+### gcp: the reader has been tested on Google Cloud, and what that did and did not show; two tests of fat-orphans (2026-12-26, 0318acab)
+
+### diff --hash-estimate: an image not looked into takes only its own counts out of the plan (2026-12-26, 246a34ab)
+The commit security review of 6bb5bebe.
+
+### fat-orphans: more boot sectors of one place than are named are said, in the row and in the note (2026-12-26, 7356856c)
+The commit security review of f4a98c07.
+
+### diff --into-images: of several entries at one path, only the one that is opened counts as compared (2026-12-26, 6bb5bebe)
+The commit security review of c9437ad3.
+
+### fat-orphans: every directory that an earlier boot sector places is given one, whatever else was put there (2026-12-26, f4a98c07)
+The commit security review of ec90a8b3: ranked by how many they place, crafted ones could push out the real one.
+
+### diff --hash-changed: an image's outcome is its own entry's, not another's of the same path (2026-12-26, c9437ad3)
+The commit security review of ba2a9320.
+
+### fat-orphans: of many earlier boot sectors that fit, those that place the most are kept, and the rest are said (2026-12-26, ec90a8b3)
+The commit security review of 67e41593.
+
+### diff --hash-changed: an image that was not compared inside is not said to have been (2026-12-26, ba2a9320)
+The commit security review of c8d81e8a: a name alone made a file pass as compared.
+
+### fat-orphans: earlier boot sectors are tried in one pass, as they are found, and what was not looked at is said (2026-12-26, 67e41593)
+The commit security review of 42e72ada: crafted headers could slow the survey, and decoys fill its list.
+
+### diff --hash-changed: compares the contents of only the files that already show a change, inside images too (2026-12-26, c8d81e8a)
+A whole hashed comparison can cost too much to run; a modified file inside an image then rested on size and time.
+
+### fat-orphans: the boot sectors of earlier FAT file systems are tried on directories that do not fit the volume (2026-12-26, 42e72ada)
+They were pointed to and not applied; one that fits now names the volume that opens the folder's files.
+
+### clock-changes: what each row rests on, in fields, and a short verdict for each stretch (2026-12-26, c2846b80)
+A step back in a log's records that a logged change explains was counted as a second change by its readers.
+
+### gcp: a running reader proves itself again before it gets more evidence; earlier versions' readers are refused (2026-12-26, 5ee9e0a0)
+A VM keeps Google's number when it starts again, perhaps from the evidence.
+
+### gcp: a reader VM starts without the evidence, which is attached once the VM has proved itself (2026-12-26, 8fe761ed)
+Evidence made from the public image that the reader starts from has the same partition IDs, and
+Linux could start the evidence's system in place of the reader's. The reader's key is in memory
+only now, and Google does not restart the VM.
+
+### srum --clock-corrected: a time written on a wrong clock gets the corrected one beside it (2026-12-26, ffa1f4b8)
+
+### gui: a download limit that cannot be kept has an error code of its own (2026-12-26, 5fef5918)
+
+### The fetch limit ends the run where an AWS client's requests cannot be counted (2026-12-26, 5cde1e2f)
+
+### tests: the manifest's formula test does not depend on what other tests opened (2026-12-26, e303fed7)
+
+### gui: a carve's manifest names only the carved disk's own source (2026-12-26, 95aae4fb)
+
+### gui: the download limit of one comparison is not kept for the next (2026-12-26, dd1f791b)
+
+### unified-log counts the events a time window leaves out for want of a time (2026-12-26, 0df6a778)
+From the commit security review of 0d14ca08: with the timesync record of
+one boot missing, that boot's events were left out with no word.
+
+### The fetch limit counts each send that botocore makes by itself (2026-12-26, 31975849)
+From the review of 35d3314b: botocore tries a failed GetSnapshotBlock
+again inside one call, and only the call was counted. Each send is now
+counted before it goes out. diff closes both disks when the limit ends it.
+
+### The last five analyses say why they give no row (2026-12-26, 0d14ca08)
+packages, persistence, webapps, crypto-inventory and unified-log. A
+reader's notes count as something not read unless marked as a remark, so
+one that nobody marked never lets a volume be called empty. unified-log
+--grep with no match says when messages had no text to look in.
+
+### Damaged files and cut logs are named, not left out unsaid (2026-12-26, a9b3faba)
+From the commit security review of c4e87a13. doc-meta --by-content and
+exif name the files whose first bytes could not be read because of
+damage: such a file may be a document or a photo. text-logs, and the
+account changes read from logs, say when a log has more lines, or longer
+ones, than are read.
+
+### doc-meta, text-logs and systemd-journal say why they give no row (2026-12-26, c4e87a13)
+Logs that were read and whose lines a filter left out are told from logs
+that were not read, and from a volume with none.
+
+### grep, yara and exif say why they give no row (2026-12-26, 4f1bdbe2)
+As most analyses do: files that could not be read, files left out by a
+limit, none of the name asked for, or files read whole with no match.
+
+### tests: the made-up AWS disk has a block size, which each request now counts (2026-12-26, 9a63d88f)
+
+### diff: a limit on the bytes asked of remote sources (2026-12-26, 35d3314b)
+A hash estimate is a count made before: a page that the cache could not
+keep is fetched again, and so is a request that failed, so a run can
+fetch more than it said. --fetch-limit BYTES (API fetch_limit, feature
+diff-fetch-limit, a field in the GUI) counts each request for bytes of a
+remote disk before it is made, and the run ends, with an error of its
+own, before the one that would go over.
+
+### logins and recycle-bin say why they give no row (2026-12-26, f3fb4b41)
+What was looked for, how much of it was found, and not read, left out, not
+found or empty, as most analyses do. And a shadow copy that does not open is
+named: recycle-bin passed over it with no word.
+
+### diff: a hash estimate judges the readers it used, and again at its end (2026-12-26, 2a0ff168)
+Whether pages are kept was asked once, before the first file, of the readers
+found by a look through the disk that took 64 of a list. A cache disk that
+filled up meanwhile, or a remote part further on, was not said (a commit's
+security review).
+
+### diff: a hash estimate says whether what is fetched is kept (2026-12-26, c8835c32)
+A page that several files share is fetched once only where the cache keeps it.
+The summary has it as fetch_pages_kept (feature diff-estimate-kept), so that a
+client need not read it from a note; a full cache disk now has a note too.
+
+### mdraid: where an array begins is told from one reading of its superblock (2026-12-26, c0dfdee0)
+The note on a member's partition table read it a second time, and an error then
+was taken for byte 0: the table was called the array's (Codex's review). And
+LVM says so where that place cannot be read, not that the bytes differ.
+
+### tests: the made-up ZIP has the same bytes at each call (2026-12-26, 59895284)
+Its time was the clock's, so a test that made it twice could fail (Codex, on
+Windows ARM64).
+
+### gcp: nothing of a reader's start stays in the temporary folder (2026-12-26, 6e1348e1)
+The folder with the token went, and the empty one around it stayed (the Linux
+ARM64 engineer). And the start script and its service were run in a Debian 12 VM.
+
+### tests: the time limit that gcloud is run with is looked at, not only what is said of it (2026-12-26, b63fb8f5)
+
+### gcp: a look for a reader's certificate that hangs is stopped within the wait (2026-12-26, 6ec14234)
+The wait of 300 seconds did not hold for the calls in it: each could take
+gcloud's half hour (Codex, on acf_f0cc9856).
+
+### tests: the member's own size is part of the room asked for a decrypted copy (2026-12-26, c0598d6e)
+
+### index: the names of deleted files' streams count with the claims kept (2026-12-26, 3b33f5fe)
+Many attributes of a crafted record can name one long name, which was kept for
+each and not counted (the commit security review of 117ad7db).
+
+### rar: the room asked for a decrypted copy counts its headers and the member (2026-12-26, b7a89934)
+It was twice the packed data: 64 bytes for a copy of 101 (Codex, the rest of
+acf_a478ac64). The copy is never written past it, and nothing is unpacked where
+the free space cannot be told.
+
+### index: runs that a deleted file's claims name in vain are counted too (2026-12-26, 117ad7db)
+Sparse runs and those of no cluster were decoded without a limit, and the claims
+kept from $MFT had none (Codex, the rest of acf_9e591f27). Past either, whether
+files share clusters is said to be not known.
+
+### mft-search: no other search takes a folder whose search stood still before its lock (2026-12-26, b153e276)
+Only the folder's age, a minute, kept another cdexp from taking a folder just
+made for one that a killed search had left (Codex, the rest of acf_7be71543).
+One lock covers the making and the looking now, as for the sessions' caches.
+
+### tests: a relay passes on the end of each way by itself; gcp: what the reader's limits do not promise (2026-12-26, b6c07863)
+The test's relay closed both ways when one ended. The reader's refusal was then lost with a reset on Windows, now
+and then, and a test failed (Codex, Windows ARM64). The reader's own description said that nobody could fill the VM
+with threads, which a flood of new connections can for moments, and that its key is in the metadata, which it no
+longer is.
+
+### tests: a folder is made read-only on Windows whoever's entries it has (2026-12-26, ee75c387)
+On build 26200 the entries of OWNER RIGHTS, SYSTEM and Administrators are the folder's own, so icacls /inheritance:r
+kept them and the folder could still be written in: the test's own check stopped it. Found by ASUS.
+
+### docs: a diff's held sizes limit contents, not what is fetched for them (2026-12-26, 36e762e0)
+The security reviews showed that an archive's member can need any number of stored bytes, by its format's own ways
+(solid blocks, hard links, empty blocks). A check for each would never be whole, so the reference says what the
+limit is of, and when a client still has to ask.
+
+### diff: the held sizes count inside images too, and packed bytes are not fetched past them (2026-12-26, afba145d)
+The security review of 1ce2b3de: a diff held to its index builds did not keep to the sizes in the index of an
+image inside, and a compressed file's stored bytes were fetched ahead whole, whatever its size. What is fetched
+ahead of a compressed file is now a little more than its contents at most, for every reader.
+
+### diff: with the index builds it is held to, no file is read past its size there (2026-12-26, 1ce2b3de)
+A client that starts a hashed diff for given index builds reckons from their sizes what it will read. What opens as a
+file's contents can be longer than its entry says: an MFT record whose attribute list could not be read when the
+index was built, or a crafted one. With expect_builds a file is now read to one byte past that size at most; one
+that goes on has no digest, and the row says why. A diff without expect_builds reads as before.
+
+### gcp: a reader's startup script keeps its line ends on Windows (2026-12-26, b0b301e5)
+Path.write_text writes CRLF there, and bash on the VM refuses a script with them.
+
+### gcp: a reader makes its own key, and Google's API brings its certificate (2026-12-26, d207b492)
+A reader VM's private key was made on this computer and reached the VM in its metadata, so whoever could read
+that in the project could pass for the reader. Now the VM makes the key at its first start and keeps it, and
+publishes only the certificate, as a guest attribute. This computer reads it by Google's API with its own
+sign-in, never by the tunnel, checks its form and then that the VM of that name is still the one made here,
+and trusts it alone. Without it no reader is opened, and the VM and disk that were made are deleted, also when
+the user stops the wait. Readers of earlier versions are refused. Not run on a real VM.
+
+### docs: an image's size is no limit on what a hashed diff reads in it (2026-12-25, 9dbc8bc3)
+Files inside can be sparse, compressed or share clusters, and each is hashed at
+its own size. The API's reference said "up to that much".
+
+### tests: the two readers left without a client certificate have one (2026-12-25, c953d17b)
+
+### tests: a client that a reader refuses can read why (2026-12-25, 1b1fc315)
+
+### gcp: an answer's body does not wait for its head's acknowledgement (2026-12-25, 50830e26)
+The reader writes headers and body apart, so with Nagle's algorithm and a
+delayed ACK each read could take 40 ms more: 42 ms against 1 ms on one computer
+(found and measured on Linux ARM64).
+
+### sources: a page that the cache cannot keep is read all the same (2026-12-25, dad4d1d5)
+With the cache on ext4 or NTFS, a remote disk could not be read past 16 TiB: the
+cache's file ends there, and its error failed the read. Now the page is given and
+not kept, and the audit log says so; a write that a full disk takes in part is
+no page either. On Windows a file's new size was written out as zeros, gigabytes
+for one page of them; it gets its size from its last byte now, in exports too.
+(Found on Linux ARM64, Windows ARM64 and Windows x64.)
+
+### gcp: a reader answers only the computer that made it (2026-12-25, 360b17eb)
+The token and the reader's key are in the VM's metadata, so whoever may read
+that could read the disk through a tunnel of their own (the Daybreak review,
+acf_f0cc9856, the first of two steps). A client certificate is made for each
+reader now; its key stays here, and the reader requires it. A reader's listen
+queue is longer too: behind 300 connections a client waited for seconds.
+
+### tests: a deleted file's own streams are not another file's (2026-12-25, 3bcd9d71)
+
+### index: what deleted files claim is kept small, whatever their paths (2026-12-25, cddec2ca)
+The path of every deleted FAT and exFAT entry was kept, with no limit, to
+compare their clusters: 472 MiB from 1.25 MiB of directories (the Daybreak
+review, acf_9e591f27). A claim is a fixed few bytes now, the other entry's path
+is read from the index when it is told, and past 2,000,000 the entries say that
+not all were compared. NTFS claims are packed the same way.
+
+### tests: a connection that ends gives its place back (2026-12-25, 1a0b60a3)
+
+### gcp: a reader's connections have a deadline and a number (2026-12-25, 789d0076)
+Every connection to the reader VM had a thread for as long as it liked, also
+one that never proved the token (the Daybreak review, acf_ebabf294). It has 20
+seconds in all for that now; of those that wait, the oldest gives way to a new
+one, so that they cannot keep the client out. One that holds the token is
+closed when it is idle for 15 minutes.
+
+### tests: no decrypted copy of a RAR member goes into a full disk (2026-12-25, cb4037b0)
+
+### sources: a sweep never takes a cache folder just made for an ended one (2026-12-25, 6ecd41e8)
+A session's lock file was made and then held; another cdexp's sweep in between
+found it held by nobody, and emptied the live folder (the Daybreak review, the
+rest of acf_7be71543). One lock covers both now.
+
+### sources: the size that a server claims costs nothing by itself (2026-12-25, 55a986c0)
+The map of the pages kept was built whole in memory for a new cache: 389 MiB
+and 3.7 s at 64 TiB claimed, before a byte was read (the Daybreak review,
+acf_49ec5457). It is a file of holes now, and an older cache is taken over a
+piece at a time. Pages of a source larger than any cloud's disk are not kept,
+Azure's list of written ranges is not asked for a size that Azure does not
+have, and the ranges kept have an end.
+
+### rar: only the wanted member is decrypted for an outside tool (2026-12-25, 914e71b7)
+A member of an encrypted archive that cdexp does not unpack itself had the
+whole archive decrypted for the tool, once for each password, each member
+whole in memory, and the copies stayed until the archive was closed (the
+Daybreak review, acf_a478ac64). Only the member and those that it is unpacked
+from are decrypted now, in pieces, and the copy goes after the tool. Nothing
+is decrypted when no tool is there, nor unpacked into a disk nearly full.
+
+### sources: a redirect's name that only the proxy knows is refused again (2026-12-25, dc75ab44)
+An https server of the proxy's own network has a certificate that proves its
+name too. A name such as 8.8.8.8%x.example was taken for the address before
+the per cent sign; only an IPv6 address has a zone.
+
+### sources: through a proxy, a redirect to a name is followed with https only (2026-12-25, aadff591)
+The proxy looks the name up again, and its owner can answer it otherwise than
+this computer was answered; with https the server has to prove the name first.
+How near the first server is, is no longer taken from a look-up of its name.
+
+### sources: what a redirect's name stands for is looked up, also for a proxy (2026-12-25, 3292bb35)
+A proxy looks names up itself, so a redirect through one could still lead into
+its own network: the name is looked up here first, and one not known here is
+refused. Addresses in every form that a system takes (127.1, 2130706433),
+Azure's own address for its machines, this computer's own public address and
+its IPv6 network count as near. Where a redirect led is apart from the error's
+text, which can go into a report.
+
+### sources: a redirect leads no nearer than the server that gives it (2026-12-25, 60f9829c)
+A disk's server on the internet could send a read on to a server of the
+examiner's own network, to this computer or to a cloud's metadata service
+(the Daybreak review, acf_71c018b5). Redirects are followed by hand now: the
+address is looked at before a connection is made and once it is, https never
+leads to http, and no password goes to another server. What changes something
+in Azure, and a request for a timestamp, is not sent on.
+
+### api: the process that matches a pattern ends with cdexp (2026-12-25, 99487aeb)
+Killed during a match without end, cdexp left it behind, and it kept a
+processor core busy for ever: it sees that its stdin has ended only between
+two matches (found on Windows x64, asked on Linux, confirmed on macOS). On
+POSIX it now has an alarm of its own, 10 seconds after the pattern's limit; on
+Windows a job object holds it, which ends with cdexp.
+
+### tests: an image inside is not held to the builds of the volumes around it (2026-12-25, fd0a8787)
+
+### api: a diff can be asked for of the indexes that were looked at (2026-12-25, 446e998e)
+A client works out what a hashed diff would read from one build of the
+indexes, and is allowed that much. A volume indexed again just after it had
+looked could make the diff read far more (Codex on acf_920e6326). The job now
+takes the build of each side (expect_builds), looks before anything of the
+volumes is read, and holds both indexes to its end: a new one is put in the
+place of an open index too.
+
+### sources: a read whose time is up still has its one short try (2026-12-25, a089a371)
+The limit for a whole answer was the read's own deadline, so the first try of
+a read with no time left was cut off at its first byte, whatever the server
+did. It has a second at least, as its timeouts have.
+
+### tests: an answer that begins fast and then drips (2026-12-25, c8cc1bb1)
+
+### tests: the request that meets answers without end has a time limit (2026-12-25, 597a5cd5)
+
+### sources: the limits hold for every byte of an answer (2026-12-25, 95b1e717)
+requests read a redirect's whole body, unpacked, before it went on, and
+http.client reads the first line, the headers, interim answers and the lengths
+between chunks itself, with a time limit only between two bytes (the commit
+security review of the change before). A redirect's body is dropped, and pace
+and length are held to where the bytes leave the socket (paced.py), for the
+Google Cloud reader's connection too.
+
+### gcp: a new snapshot with no record of which one was made is not read (2026-12-25, d7d4b19e)
+With no receipt it was opened when it was of the disk asked for. Another
+snapshot of the same disk, put in its place, can be of another moment of it
+(Codex's review of acf_b56e9f2f, 2026-12-25). It now stops, reads nothing and
+deletes nothing, and says how to open the snapshot by its name once a person
+has looked at it.
+
+SECURITY.md still said that the way to the reader is plain HTTP.
+
+### sources: an answer is read no further than what was asked for (2026-12-25, 62078180)
+requests reads a whole body into memory before its status or length can be
+looked at, so a server decided how much a small read took (the Daybreak review,
+2026-12-25). blob.ask looks at the status and the length first, reads at most
+the bytes asked for, unpacks nothing, and gives up a body that comes slower
+than 64 KiB in 30 seconds. An answer of another byte range, or one that does
+not say its range, is refused: its bytes were taken for those asked for.
+
+### tests: the sessions made for a test have a matcher, and its thread is known (2026-12-25, c82ca96a)
+
+### tests: the time between two texts is not the pattern's (2026-12-25, f7248f19)
+
+### api: a request's regular expression has a time limit (2026-12-25, fb5c3358)
+Python's re cannot be stopped inside a match and holds the interpreter's lock,
+so a pattern that takes without end held the whole server, and the check of
+patterns turns away only those it knows (the Daybreak review, 2026-12-25). The
+patterns of grep, text-logs, systemd-journal, search-index and unified-log are
+matched in a process of their own, which is ended after 10 seconds on one text
+or 60 on one piece of a file, or by a cancel. The job ends with the error code
+pattern_timeout, keeps the rows it had, and says that the search did not end.
+
+### tests: the reader without an allocation map has a record of TLS (2026-12-25, e821f95d)
+
+### gcp: one check less that changed nothing (2026-12-25, 1333d54c)
+The session takes nothing from the environment and the adapter's cert_verify
+checks the certificate whatever the caller says; overriding send as well did
+nothing more (no test could tell).
+
+### tests: that no public authority is trusted is asked of a real connection (2026-12-25, 70a5b091)
+
+### gcp: a reader speaks TLS with a certificate made for it alone (2026-12-25, 4d36d961)
+What a Google Cloud reader sent was authenticated and in plain HTTP inside
+gcloud's tunnel, so another user's program that held the tunnel's local port
+could pass it on and read the evidence (the Daybreak review's acf_f0cc9856).
+Each reader gets a key and a certificate made here before it is created; that
+certificate is the only one trusted, for that reader's name, with nothing from
+the environment. There is no plain HTTP on either side. What is kept of a
+reader is bound to its project, zone and number; one of an earlier version is
+refused.
+
+### tests: the firewall rule's receipt is made from its number (2026-12-25, a06e9864)
+
+### docs: what gcp open cannot tell of a new snapshot without its operation (2026-12-25, 1bd8b1e7)
+
+### case report: hashed again is said only of the copies that were (2026-12-25, 412e7dd1)
+The statement to be signed said that each copy was hashed again whenever the
+manifests were read in full, also with copies that were not found or could
+not be read (Codex's review of 689d20c7). It gives how many were hashed now, a
+warning at the top says that the others are not certified, and copies of
+several exports into one folder are counted once.
+
+### gcp: a new snapshot whose name was made twice is not opened (2026-12-25, ce28b149)
+With no receipt a new snapshot was opened when it was of the disk asked for,
+also where Google listed two operations that made one of its name, which is
+what a swap looks like (commit security review of b4e19d0c). That, and an
+operation that says it failed, stop the open now. That Google lists none does
+not: its reference says that such an operation may name the disk instead.
+
+### gcp: the reader, its disk's past and a new snapshot are checked too (2026-12-25, b4e19d0c)
+Three gaps left by the check of a reader's disk (commit security reviews of
+e5f687e9 and c3ce18e4): the VM was known by its name; a disk that another VM
+had could have been written to; and the number of a snapshot made here was
+asked for by its name. The reader's own number, device, mode and only user
+are compared now, a disk that was detached before is refused, and a new
+snapshot must be of the disk with the number that was asked for.
+
+### gcp: nothing is read from a reader until its disk is shown to be ours (2026-12-25, c3ce18e4)
+The reader's disk is made first and attached by its name, so another could be
+put there in between (commit security review of 4bf16814; a disk added to a
+running reader had this before). Once it is attached, when Google does not
+delete it, its number, its user and the snapshot it was made from are
+compared; if any is not as asked, the open stops and deletes what it made.
+
+### gcp: a resource is known by the operation that made it (2026-12-25, 4bf16814)
+The number kept as proof that a snapshot, disk, reader or firewall rule was
+made here was that of what had its name afterwards, so another put there in
+between was taken for ours and could be deleted (Codex's review of
+acf_b56e9f2f). It comes from Google's record of the operation that made it;
+none, or more than one, keeps nothing and nothing is deleted. The reader's
+disk is made by a call of its own, so that it has such an operation, and
+names made here end in a random part.
+
+### gui api: which build of a volume's index an answer is from (2026-12-25, 59ceab13)
+A client that keeps what it worked out from an index could not tell that the
+command line had built that index again (asked by the MCP server). Each build
+has a random ID now, given on the volume and for both sides of a diff.
+
+### damaged areas: a good sector is not lost with the bad one beside it (2026-12-25, 689d20c7)
+A read of up to 512 bytes that lies in two sectors was remembered as bad
+whole (the commit security review of 02421366), and one of less than two
+sectors was not divided where they meet.
+
+### case report: a copy that is there and cannot be read is not called missing (2026-12-25, 337686be)
+One held by another program was "not found" (the Windows x64 run). Such a
+copy, and one that is a link, is `unreadable` now and counted apart.
+
+### winat: the held folder's test covers one held for reading too (2026-12-25, e0279c91)
+A case report holds the export's folder with DIR_READ, and the skipped
+swap in test_manifest_custody.py rests on Windows refusing the rename
+then as well. Only the hold for writing was asserted.
+
+### damaged areas: a sector that cannot be read is asked for once (2026-12-25, 02421366)
+Every folder or tree block that named one damaged place had it read again,
+sector by sector, and past the limit on failed reads one more read each (the
+Daybreak review). Bad sectors are remembered for the run, what lies beside
+them is still read, and past twice the limit nothing more is.
+
+### gui api: a regular expression that is not one is refused as that (2026-12-25, 12fbe0a6)
+A content search told of a nested repetition where the pattern only lacked a
+parenthesis, or had an escape that a search of bytes does not know (found by
+the Linux run on Python 3.14).
+
+### case report: an export in a folder that is read-only is checked too (2026-12-25, 61381b8b)
+On Windows the manifest's folder was opened with the right to add files to
+it, so an export this account may only read was reported as not found or not
+readable (found by the Windows ARM64 run of 351bf7ce). A folder that is only
+read from is now opened with the rights to list and read it.
+
+### account: a build in a part that no path names yet is counted too (2026-12-25, 351bf7ce)
+Since effbb535 (in no stable build, never pushed) a read that failed there
+raised an error of our own, which was taken for a folder that is not listed:
+an index of a disk whose source was gone was kept, in place of the one made
+before.
+
+### gui api: a set of letters and what is not in it share nothing in any case (2026-12-25, a0aba731)
+[a-z]*[^a-z]* of either case was refused: what a negated set leaves out had
+not the Kelvin sign, which the engine takes for a k. The engine is asked
+which letters it takes for one another (found by the MCP server's session).
+
+### gui api: what two parts of a pattern share is told for all of Unicode (2026-12-25, 02c4e195)
+From the commit security review of e1536a07: the sample of characters missed
+ranges that begin where a class does, letters with another case inside a
+range, and what is in no class. It has now every letter with another case,
+by the engine's own list, and the next run of each kind past every end; tests
+hold both against the engine.
+
+### gui api: a range of characters is compared by all it holds, not its ends (2026-12-25, e1536a07)
+From the commit security review of 92caf151: [\u2010-\u9fff]*\w*z passed, as
+neither end is a letter. The first character of each class from every end on
+is compared too, and the letters with an irregular other case. Compared with
+the engine: of 2,278 random pairs of ranges and classes none is missed.
+
+### gui api: a repeat's inside, escaped characters and empty options are checked (2026-12-25, 92caf151)
+From the commit security review of 6486c255: what a repeat of a varying number
+holds was no longer looked into; characters past Latin-1 written as escapes
+were not among those compared; and a part that takes nothing, there or not,
+passed however often it came. TODO says what still passes, as measured.
+
+### gui api: ordinary alternations are not refused, and turns of nothing are (2026-12-25, 6486c255)
+With the MCP server's session, which took the same rule: (server|signature)
+counted as two ways to take one text, where the second letters tell them
+apart. Refused now: an exact repeat whose body can take nothing, in others,
+which did not end on two letters; the same alternative twice; and many short
+repeats that share a character. A repeat of too many times is an answer, not
+an error.
+
+### tests: the failing reads of the free space are always among those tried (2026-12-25, b5c0fc06)
+One in ten of xfs-deleted's reads was tried, and eb5617a8, which reads a
+little more, moved the sample past the 8 that read the free space.
+
+### gui api: the check of a pattern has the engine's classes, and alternations (2026-12-25, 15de30c3)
+From the commit security review of 51a7e83b: alternations that can take the
+same text in more ways than one, one after another, passed; and what \s, a
+negated set and either case take over bytes was Python's idea of characters,
+not the engine's. Compared with the engine over 53,000 random pairs of
+repeats: none that share a character passes.
+
+### docs: what gcp cleanup's comparison of numbers does not cover (2026-12-25, 65915a92)
+Google deletes by name, so the comparison and the deletion are two calls
+(Codex's review of 0d344ab0).
+
+### gui api: the check of a pattern follows short repeats, lookaheads and bytes (2026-12-25, 51a7e83b)
+From the commit security review of 365555dc: an open repeat inside a short
+one, and repeats in nested lookaheads, passed; grep's patterns, which run
+over bytes, were checked as text; and the check's limit counted steps, not
+what they take, for each pattern of a request anew. What it still passes that
+can be slow needs a time limit, which is in TODO.
+
+### case report: a manifest is hashed and read through one open file (2026-12-25, 00b01c05)
+It was hashed by its path and opened again to be read, so a folder put there
+in between had its own rows certified by the hash of the one before (Codex's
+review of 0d344ab0). Its folder is held open and the manifest opened once;
+what is read as rows is hashed itself, and nothing is certified where that is
+not what an export recorded. Copies below the folder are read through it.
+
+### gui api: every regular expression of a caller's is checked before its job (2026-12-25, 365555dc)
+A job cannot be stopped inside one match. The API checked the patterns of
+unified-log and grep for nested repeats only, so a*a*a*a*b passed, and those
+of text-logs, systemd-journal and search-index not at all (the Daybreak
+review, and the MCP server's session, whose rule for repeats in a row this
+is). The check has a limit of its own.
+
+### account: files that were not read are counted without searching a list (2026-12-25, effbb535)
+Each failed file was looked for in the list of all before it, and every path
+was kept twice, for a run over as many files as the evidence lists (the
+Daybreak review). The first 100 are kept by name, up to a million are told
+apart by a digest, and past that the count says "at least".
+
+### ewf: what error sections list is counted, not what is new in it (2026-12-25, c648ca4a)
+Sections of an Ex01 can name the same bytes, so one table of ranges could be
+read again for each of many sections and never pass the limit on distinct
+ranges (the commit security review of e9867589). The count each section
+gives is added up and refused before its entries are read.
+
+### ewf, mft-search: lists from the evidence are sorted and searched once (2026-12-25, e9867589)
+An E01 or Ex01 sorted all its unread ranges again after each error section,
+and mft-search looked for each name of a continuing record in the list of all
+names before it (the Daybreak review): files of 4 to 5 MiB took minutes. The
+ranges are sorted after the last segment, with one limit for the set, and
+names are looked up in a set.
+
+### tests: the check of a ZIP inside an array says how many it looked at (2026-12-25, b3e5fff2)
+all() over no rows is true (the Daybreak review): the RAID1 case has to
+list one ZIP inside its array, and the others none.
+
+### journal: files past the most gathered do not make "no file was wiped" (2026-12-25, c5f06e05)
+--lifecycles gathers a million files. The renames of files past those were
+dropped, and the summary said wipe_renames 0, with a note that no file was
+renamed as a wiping tool does (the Daybreak review): enough made-up files
+first hid the wiping. It is null then, or said to be the least there are.
+Renames past the most held for renamed_from and recycled are counted too.
+
+### luks: an old second header does not make another volume a locked one (2026-12-25, 78c54a3c)
+A Storage Spaces member, or a file system that is only named by its
+superblock, with a whole LUKS2 header left in it read as a locked LUKS
+volume and was not looked at further (the Daybreak review).
+
+### lvm: two physical volumes with one id on a disk are not taken for one (2026-12-25, 7e253432)
+A member of a RAID1 with its superblock at the end begins as the array does,
+and is one physical volume seen twice. An array that begins further on holds
+another one: vg: read that and said nothing of the one at the disk's start
+(the Daybreak review). It names both and refuses, as for two disks.
+
+### md: a table in front of the array is not called the array's (2026-12-25, 8a4a7d5b)
+With metadata 1.1 and 1.2 the array begins behind the disk's first sectors,
+so a partition table there is the disk's own. The listing said it was most
+likely the array's, and of a striped array that the partitions do not show
+their data (the Daybreak review). It gives the byte the array begins at.
+
+### winat: a test that a held output folder is neither renamed nor removed (2026-12-25, 8e918e1c)
+test_manifest_custody.py skips its three folder swaps on Windows because
+Windows refuses them, but no test held it to that: the one in
+test_winat.py only prints which renames were refused. This one asserts
+it for the folder and the one above it, and that the folder can be
+renamed once it is closed. With FILE_SHARE_DELETE added to winat.SHARE
+it fails, and the other seven tests still pass.
+
+### xfs: a block's own header no longer takes a deleted file's hash away (2026-12-25, eb5617a8)
+A deleted file with a block that begins with a header of XFS's own, naming
+another inode, had no file type and no hash, and was said to be used again
+(the Daybreak review): 64 bytes its writer could have put there. Both are
+given, and the claim is said after what the volume and its log show, in place
+of nothing. Blocks past the end of the volume read as zeros without a word:
+the row says how many bytes.
+
+An index of a remote XFS disk was refused whole when one read of the log got
+no answer (since bccfce8e, in no stable build): the log's state only words
+what is wrong with an inode.
+
+### recovered files: one that is cut short says how many of its bytes there are (2026-12-25, de498b1d)
+udf-history hashed and wrote the bytes a file's extents gave, and called it
+recorded, with its full size in the manifest (the Daybreak review). The bytes
+are counted: the row, runs_complete, the manifest and a note say it.
+fat-orphans and ext-deleted read through the same reader and say it too.
+
+### case report: a replaced manifest's export accounts for no row of the new one (2026-12-25, 0d344ab0)
+Its recorded row count hid as many rows put in by something else (the commit
+security review). Only exports shown to be in the manifest there now are
+counted. The GUI sweep also looks at the Google panel's leftover disks: one
+only labelled as cdexp's is named, and said not to be deleted.
+
+### case report: rows put in before a recorded export are said too (2026-12-25, ad6c1dbb)
+An export hashes the whole manifest as it ends, rows that were there before it
+included, so those read as this record's (the commit security review). The
+draft compares the rows listed with those its exports say they added, and says
+how many more there are; which ones cannot be known.
+
+### case report: rows no recorded export added are said, not certified (2026-12-25, b4f77aa1)
+A manifest that began with what was recorded had all its rows checked, so
+rows put after them, true of files put beside them, read as this record's
+exports (the commit security review). The draft checks the part that some
+recorded export hashed; what follows is counted, said at the top, and
+certified by nothing.
+
+### gcp: only a resource this computer made is deleted, shown by Google's number (2026-12-25, 5c6c4960)
+gcp cleanup deleted any unattached disk with the reader's labels; gcp close,
+the temporary disk of gcp preserve and the firewall rule went by a label or a
+description. Whoever may edit the project can write those, so a disk of
+evidence could be made to look like a leftover (Daybreak acf_b56e9f2f).
+
+Google's number of each resource is kept when it is made (gcp-made.json, with
+its kind, project, zone and name) and compared just before every deletion. No
+record, a damaged one or another number: nothing is deleted, and the message
+gives the gcloud command. A reader is shared only when it is the VM made here.
+Leftovers not shown to be ours are listed apart in the CLI and the GUI.
+
+### exports: a held folder's manifest is hashed through it, never by its path (2026-12-25, a9b2d79a)
+A carve or an export into a folder held open hashed its manifest by the
+folder's path as it ended, so a folder put there in the moment between had
+its own manifest recorded in the case (Daybreak acf_16f796c5; the export has
+the same window, which the report does not name). It is read through the held
+folder now; the record has the folder's identity, whether the path still
+named it, and the manifest's size.
+
+case report took any changed manifest for one with rows added later, and
+checked the copies against it. It checks that the manifest still begins with
+what was recorded, and certifies nothing from one that does not.
+
+A carve into a held folder names its files below it, and one stopped part way
+is recorded with the rows it wrote.
+
+### sqlite: a -wal whose header is damaged has its frames read (2026-12-25, 5ee80c90)
+Found by their checksums, and given as older rows, never as live: SQLite
+uses nothing of such a log.
+
+### evtx: a chunk whose header is lost has its records read (2026-12-25, 2fd894f1)
+One bad sector at a chunk's start lost all of its records, each of which
+has a header of its own.
+
+### fat-orphans: the geometry that directories of an earlier format agree on (2026-12-25, 7bd57f33)
+And "no known FAT geometry" was said where only this volume's was tried.
+
+### clock-changes: a session whose end reads earlier than its boot says so (2026-12-25, f48637d1)
+The sessions are in the order of the log's records, not by time.
+
+### 0 rows: a folder that could not be read is told by every analysis that uses the index (2026-12-25, 77a95c1f)
+Thirteen gave no row and no word of it. What they look for may be there.
+
+### The examination record says when a command's output was cut (2026-12-25, f81f0984)
+Where the program that reads it stops early (| head), the status is 0.
+
+### XFS: an inode or folder block that fails its checksum is said of the file or folder (2026-12-25, bccfce8e)
+Only check-volume looked at them. The index, ls, stat, cat, hashes,
+exports and the GUI say it now of what they read through one.
+
+### fsevents: a deleted folder of page files is told from none (2026-12-25, 30880b13)
+
+### A zeroed FAT or exFAT root is said to be overwritten, by the index and volinfo alike (2026-12-25, 64c4d704)
+The index called it damaged on the disk; volinfo said that no file system
+is left, which is not so of a volume formatted with no label.
+
+### ext-deleted: blocks that deleted files name through lists of blocks are compared too (2026-12-25, 5b47778a)
+A larger file that had a smaller one's blocks later names them through an
+indirect block, so the smaller one was called recoverable, with a hash.
+And a file whose own list of blocks is another's by now has none.
+
+### Btrfs: the notes on a file's sectors say "is" and "fails its" of one (2026-12-25, 2022facc)
+Asked by the Linux session. The words were agreed with the MCP server, which tells the three cases apart by them.
+
+### GUI sweep: a picture, and the check after it, waits for a folder still being listed (2026-12-25, 1f691c1c)
+A fixed 1.5 s was too short once on Linux ARM64, and what was not listed yet looked absent. With the listing made 4 s
+slow in the page the old check fails the same way, and this one passes.
+
+### What a large download found late is in the entry read again: tested and in the API's reference (2026-12-25, 9d5ee9a4)
+Asked by the MCP server's session.
+
+### A download of no volume asks for no file system (2026-12-25, e9a1adac)
+
+### Btrfs: the limit of an extent's length does not rest on the superblock's sector size (2026-12-25, 2f5cfc93)
+From the commit security review: a made-up sector size raised it.
+
+### Btrfs: no extent longer than Btrfs allows is read, encrypted ones and links too (2026-12-25, bec7fd62)
+From the commit security review: the check of the length is where every stream is opened, a symlink's target among them.
+The checked reader's seek refuses a negative position, as every other does. TODO: the wishes from the MCP server's
+evaluation of stable-20261225.
+
+### Btrfs contents: a note is never lost, the lock is held, lengths are bounded (2026-12-25, a929e0b9)
+From the commit security review of the change before: what was found of a file still being read is not dropped for
+others read meanwhile, and of earlier files the words are kept; the record's line asks for it with the volume's lock
+held; a compressed extent longer than Btrfs allows is refused before it is read, and a read past a bad sector ends
+where the volume's data does.
+
+### Btrfs: the checksums of the files' contents are checked (2026-12-25, 21a3f26a)
+Each sector is held against the checksum tree as it is read, and read from another copy where the first is wrong
+and that one is sound. Where none is, the bytes are given and cat, hash, exports, the API and the case report say so.
+A changed sector was given with nothing said.
+
+### A file of no volume has no place that was damaged (2026-12-25, 37a90a7b)
+Two download tests with a stand-in for the volume ended in status 500.
+
+### owner: a table made before long ext symlinks had an owner is built again (2026-12-25, 28a92f40)
+
+### Damage that a file or folder was read past is said over the API (2026-12-25, 9c84d85d)
+A file of a damaged MFT record or of Btrfs tree blocks damaged in every copy
+has the header X-Cdexp-Damage-Passed beside its bytes, and the viewer shows
+it. Folders read in part are counted apart from those not read (partial_dirs),
+and are no longer said to be missing from the index. Asked by the MCP server.
+
+### owner: a long ext symlink's block has an owner, and unreadable inodes count as places not known (2026-12-25, 90b62280)
+The commit security review: ext-deleted's hash of a file deleted while open
+rests on no live entry having its blocks, and these two were not told of.
+
+### ext-deleted: every block that is hashed is looked up, also those of indirect blocks (2026-12-25, f0537c89)
+The commit security review: only the blocks the inode names itself were
+looked up, and a live folder whose place is not known was not counted. The
+owner table now counts the live entries it has no place for.
+
+### ext-deleted: blocks in use are hashed only where shown to be the file's own (2026-12-25, 4450001f)
+The commit security review: that a deleted file's inode is in use does not
+show whose its blocks are. The hash now needs a file on the orphan list whose
+blocks no other deleted inode names and no live file has, all of them looked up.
+
+### ext-deleted: no hash where a block's owner is not known, and the journal's later use always said (2026-12-25, b3377683)
+The commit security review: another deleted inode's claim kept the journal's
+later use unsaid, a hash hung on a holder being named, and many claims could
+use up the scan's checks.
+
+### ext-deleted: two deleted inodes that name the same blocks are told apart (2026-12-25, c397bd02)
+Both were called recoverable, with a hash each, though one file had the
+blocks after the other.
+
+### Merge zgx/btrfs-copies: Btrfs tree blocks are checked, and read from their other copy where the first is damaged (2026-12-25, 87e2f46f)
+# Conflicts:
+#	CHANGELOG.md
+
+### check-volume on XFS: every block named is charged to the bound, also again (2026-12-25, 74151126)
+The commit security review: a crafted volume's repeated blocks, group count
+and folder block size were outside every bound on work and memory.
+
+### check-volume on XFS: the checksum of every block of its own structures (2026-12-25, f5f5a81d)
+Nothing here looked at the checksums Linux writes, so a damaged or edited
+inode or folder block was read with nothing said.
+
+### A file's note on data errors asks nothing of a volume that has no stream (2026-12-25, 5fc7e37a)
+The download tests of a stand-in volume ended with status 500.
+
+### Analyses: why a file was not read names an error nobody expected (2026-12-25, d035d36a)
+The bare words of a TypeError read like something said of the file.
+A guard keeps str(exc) out of "not read" notes.
+
+### Merge zgx/ext2-names: a folder with two names, and a link whose target was never written, are said as what they are (2026-12-25, 8a7d4f50)
+# Conflicts:
+#	CHANGELOG.md
+
+### grep, yara: an error nobody expected is not taken for an unreadable file (2026-12-25, bc5b1ed7)
+A fault of cdexp's own inside a read was noted in its bare words, as if
+said of the file. It has its name now, and such files are counted.
+
+### Floppy images: a file on sectors read with a data error says so (2026-12-25, 117b9a58)
+ImageDisk and Teledisk images record which sectors had a wrong checksum.
+Only the disk's description counted them. The bytes may be right, so the
+file is still hashed, with the note beside the hash.
+
+### Merge zgx/ext2-cut: deleted XFS files whose blocks say they are another's, and cut-off ext2 volumes compared (2026-12-25, de977f96)
+# Conflicts:
+#	CHANGELOG.md
+#	TODO.md
+
+### GUI sweep: the check of a FAT volume's dialog looks at the dialog only (2026-12-25, fed4f67a)
+It found $MFTMirr in the results that the mft_search step leaves open
+behind the dialog, so the whole sweep failed though each step alone passed.
+
+### tests: a short query of a disk that is open is not taken out of numbers, nor of texts (2026-12-24, 6c9c5baf)
+
+### GUI: a saved URL's short query is not taken out of numbers; mft-search: a folder another program holds is removed later (2026-12-24, d10c5e84)
+The server's last check for secrets replaced a saved disk's query in the
+reply's bytes, whatever its length: .../disk.tar?2 cut every 2 out of sizes
+and times. On Windows a search's folder whose database another program had
+open lost its lock file, so no later search removed what was left. Both
+found by the Windows x64 session.
+
+### Merge zgx/mft-search-2: a search does not remove the folder of one that has just begun (2026-12-24, 1e1794dc)
+
+### Feature names and changelog for a source that does not answer (2026-12-24, e4f55937)
+
+### Merge zgx/dead-source: a cancel is heard while a disk's source does not answer, and its trouble is said at once (2026-12-24, 29e69472)
+
+### diff as CSV, a feature name for floppies' missing sectors, and daylight saving time said beside a zone's name (2026-12-24, ba47d8a6)
+diff had only text and JSON, so its list could not be handed over as a
+table. browser-history gave a daylight offset beside a zone's standard
+name with no word on it.
+
+### Say whether wiping renames were looked for, and which damaged MFT records hold no files (2026-12-24, 4780926d)
+journal --lifecycles left wipe_renames empty both where none was found and
+where the records listed had no renames. The warning for MFT records that
+could not be parsed now counts those among 12 to 23.
+
+### Merge zgx/mft-search-2: names, sizes and paths from records that continue a file, and a killed search's folder (2026-12-24, 9bf4b127)
+
+### Floppy images: a file on sectors that the container lacks says so (2026-12-24, 51b4f21e)
+ImageDisk, Teledisk and MSA images give zeros for what they do not hold.
+Only the disk's description counted them, and such a file was hashed.
+
+### NTFS: a file is read from the sound part of its damaged MFT record (2026-12-24, 4f2eb92e)
+A record whose second sector is bad was refused whole, with contents that
+its first sector holds or tells the place of. What it was read past is said.
+
+### NTFS: a file whose MFT record is damaged is refused by name (2026-12-24, 836b200f)
+cat, cp and the GUI said "Fixup mismatch". The stable record named small
+files on lost sectors as a gap: tried, such a record is never used.
+
+### Never read: a view of a disk does not take the disk's own mark for itself (2026-12-24, 7edef11f)
+A commit security review found it in the commit before: the list kept on
+the disk was found through the GUI's view of it, and its None (the disk)
+was then the view, so a file whose place is not known went unmarked.
+
+### Never read: an image that a file was looked at on does not hold itself (2026-12-24, 5b4fe09f)
+Dropped without close(), it kept its file open until Python's garbage
+collector ran, and on Windows an open file cannot be deleted (found there).
+
+### Remote files: the pages kept in memory have one limit for all files together (2026-12-24, bdb56462)
+Each file kept up to 256 MiB of its own, so a scan of an image split into 8
+parts held 2.7 GB (measured on a real one; 0.45 GB now, the same output in
+the same time), and a set of many parts could take all of the memory.
+
+### Merge zgx/mft-search: the NTFS file records that lie anywhere on a volume, on the command line and in the GUI (2026-12-24, d47f30c2)
+cdexp mft-search is for a volume whose $MFT is lost and for what is left of
+one from before a format. The GUI's Analyze menu was disabled as a whole on
+a volume with no index or no file system, where this is needed most: it now
+opens there, with what needs neither.
+
+### Merge zgx/kept-blocks: what readers keep in memory tells which lost sectors it was made from (2026-12-24, 46a4f212)
+A file of an image inside another image, or on a RAID, could go unmarked
+when what it lies on was already in memory. The guide in architecture.md
+says what a new reader has to call.
+
+### Never read: a test of touching places (2026-12-24, ce63e69c)
+
+### Never read: the places named of a file by the shared helper (2026-12-24, 33e83f68)
+
+### Merge zgx/missing-sectors-2: files on sectors the acquisition could not read say so (2026-12-24, 790f9f72)
+With the built frontend, the feature never-read, the changelog, the limit
+of two volumes over one RAID in the guide and in TODO, and the sweep's
+look at Properties and the viewer.
+
+### clock notes: a test of the session whose records ran past a corrected one's boot (2026-12-24, b31d7dcf)
+
+### clock-changes: a test of the session order through the whole analysis (2026-12-24, 42e76b81)
+
+### clock-changes: the sessions in the order the logs wrote them (2026-12-24, 5409e0e7)
+summary.sessions took the boots by their times. A boot on a wrong clock
+has a time before or after its neighbours', so a session was given
+another's end, a change could go to another session, and check_times,
+which goes by the records, named a different one. Boots, their start
+events and their changes are now placed by record number, the System and
+Security logs merged. Two boots within five minutes are two where a start
+event comes again. For a time past another boot's, the clock notes look
+at the session whose records ran on.
+
+### NTFS shared clusters: the streams' limit by the shared helper (2026-12-24, cc5f0fb6)
+
+### NTFS index: a new reader number for the marks' new form (2026-12-24, 95e09c5f)
+The commit security review of 895f939f: 2b8c8616 kept the other file's path
+under the same number, so an index it made would be read wrongly. Neither
+commit was pushed before this one.
+
+### NTFS shared clusters: past the limits it is not known, and marks are small (2026-12-24, 895f939f)
+The commit security review of 2b8c8616. Where the deleted files name more
+runs than are compared, a file was read as if none claimed its clusters:
+each deleted file's entry now says that it is not known, and stat, cat, cp,
+hashset and the GUI say so. The other file is kept by its record's number,
+not its path, and for 64 streams of a record at most, so a crafted volume
+cannot swell the index. clusters_shared_with is given by the entry's details
+only.
+
+### Advise indexing again only for folders the disk's source did not give (2026-12-24, 03df82ce)
+Of a folder damaged on the disk the index job said that indexing again would
+not bring it back, while the volume list's problems, ls, find, diff and the
+index warning said to index the volume again (the MCP server's evaluation).
+The words now come from one place, index.try_again, and an older index's
+recorded problems are given with them too.
+
+### NTFS: a deleted file says when another deleted file names its clusters (2026-12-24, 2b8c8616)
+Deleting a file frees its clusters. The next file is written over them, and
+deleting that one frees them again, so $Bitmap has them as free and nothing
+said that the bytes read may be the other file's. FAT and exFAT were marked
+on 2026-12-23; the index now compares the clusters that deleted MFT records
+name, with those of deleted folders' indexes, named streams and extension
+records. On a public Windows 7 image 236 of 887 deleted files with a size are
+marked, the same 236 that dissect's own run lists give, and 207 of them had
+been read with no word of doubt.
+
+stat, the GUI's properties and doc-meta give the other's path; cat, cp,
+hashset and downloads say the bytes may be another file's. stat also says
+whether a deleted NTFS file's clusters are in use again, as the GUI did.
+Indexes of NTFS volumes with deleted files are built again at the next use.
+
+### Merge asus/lock-held (ea02fea9): on Windows a lock that is refused is not one that another holds (2026-12-24, a129cb57)
+
+### Merge zgx/index-source-gone (41d714f7): an index build whose source goes away, that waits for a reader, or that meets another (2026-12-24, 39af93dc)
+
+### FAT: stat, hashset, a bookmark's hash and the GUI say when a chain was read from the second FAT, a folder's too (2026-12-24, 386dd030)
+
+### damaged reads: nothing past the end of a range is asked for, and exFAT's check reads no more of a chain than its length needs (2026-12-24, 22785dc4)
+Both from the commit security review of 7c704746.
+
+### check-volume: FAT and exFAT go on past a FAT, folder or bitmap that cannot be read, and say what is not known (2026-12-24, 7c704746)
+
+### blob: on Windows a failed read has its own Windows error number, never one an earlier call left (2026-12-24, c7f5d05e)
+The C runtime keeps the number of its last failed call. An error that did not come through it was given that one: with the 2
+of an absent file, a source that did not answer became a file not found. Found and the fix tried by the Windows x64 session.
+
+### tests: the local file that is moved away is closed first, as Windows needs it (2026-12-24, 88d6df7b)
+Found by the Windows ARM64 run of 84c9ce86.
+
+### gui: an index job says how many of its unread directories the source did not give (2026-12-24, 84c9ce86)
+unanswered_dirs beside unreadable_dirs, absent where the reader does not tell the two apart. At 0 the message no longer
+asks for another build, which would not bring damaged directories back. Asked for by the MCP server.
+
+### account: the error that ended a run after a read got no answer is said too, not only the source's (2026-12-24, cef4176c)
+An analysis that passed over a file its source did not give, and then met damage elsewhere, ended with the source's error
+alone: reading it again would show the same, and the damage was nowhere. The command's last line and source_failures
+(later_error) have it now.
+
+### Merge zgx/analyses-failures: what the disk's source did not give is said by every analysis, and a source that is gone ends the run (2026-12-24, 623ca737)
+
+### pcap, persistence: every row has every column, so CSV does not end with a KeyError; the suite checks it of every analysis (2026-12-24, 313b7d26)
+Found by the Linux session in stable-20261224b.
+
+### registry: of a list of subkeys only what it counts is read (2026-12-24, a8a4140d)
+The commit security review of cde69c25: an empty list in a cell as large as the hive was read whole each time.
+
+### tasks: only what is read is charged, entries that lead nowhere are, and a GUID is compared whole (2026-12-24, af6618e7)
+The commit security review of 83ea1434: its three findings. Also lists of subkeys that name none, bounded per hive.
+
+### tasks: no key's values cost another key its reading, and what one key hides is said where that key is (2026-12-24, 83ea1434)
+The commit security review of 6d4890a3: its four findings.
+
+### tasks: a task key's own values are read by name, so no other value can take their place, and all that is looked at is counted (2026-12-24, 6d4890a3)
+The commit security review of c8b13982: its three findings.
+
+### tasks: a decoy key cannot take another's tasks, a twin cannot cover one, and what was not read is not called visible (2026-12-24, c8b13982)
+The commit security review of 3b3b8ef6: its four findings.
+
+### tasks: the registry's task tree is walked once, counted, and read past a key that cannot be (2026-12-24, 3b3b8ef6)
+
+### Merge rtx/sweep-race: two GUI sweeps started at once in a new folder both make their sheets (2026-12-24, 90575a89)
+
+### fat: a file that was read through the second FAT says so, in cat, an export and a download (2026-12-24, e6049205)
+
+### mail: a freed block of .dbx text is not a deleted message's record (2026-12-24, d80d0e81)
+Both have the same three words where the next block's offset ends in 0x80.
+A record has an entry that points into its data; text does not read as one.
+
+### VHDX: the log's walk and its zeroed ranges take one pass (2026-12-24, a2405c3c)
+The commit security review of fdf0ef1e: a start that led into a sequence
+already found not to hold its tail walked it again to its end, and each
+zeroed range was put into a sorted list on its own. A walk ends where it
+joins such a sequence, and the ranges are sorted once. A log of up to
+64 MiB is replayed.
+
+### VHDX: a crafted log cannot keep a reader busy (2026-12-24, fdf0ef1e)
+Every 4 KiB of the log could claim an entry as long as the log, and each was
+checksummed whole; valid entries were checksummed again from every start.
+Each entry is read once now, their claimed lengths are bounded, and the
+writes are applied from the last one back, with the zeroed ranges joined.
+
+### Merge review-fixes: cp and collect copy what can be read when the prefetch fails (2026-12-24, 2108a855)
+
+### A feature flag for volumes read as Linux reads them (2026-12-24, 00382b2f)
+
+### Merge zgx/volume-gaps-2 and review-fixes: the LVM reader's second review (2026-12-24, 17856630)
+Two metadata texts of one disk count as copies of each other only when they are the same text, not when their length and
+CRC-32 are.
+
+### docs: what the LVM reader says and refuses since the second review (2026-12-24, 9d9b6ad5)
+
+### spaces: a member that ends early fails a rebuilt read as any other, and a failed read moves nothing (2026-12-24, 1d5bd324)
+A cell rebuilt from parity whose other members end before it raised an error that is no OSError, so a file system's
+reader took it for something else than a damaged place. And VirtualDisk.read left its position in the middle of what it
+had been asked for when it failed: the next read, without a seek, began there.
+
+### lvm: sound volumes that were refused: a merge gone invalid, unused caches, an error segment, a mirror's member (2026-12-24, cfd6c969)
+- The origin of a merge whose snapshot Linux marked invalid is read without it (the kernel: "Snapshot is invalid: can't
+  merge", and gives the origin).
+- A cache or write cache whose superblock is all zeros was attached and never started: it is read as empty, as the kernel
+  makes a new one then, and that is said.
+- One error segment refused the whole volume. Reads fail there alone now, as in Linux, and the listing says where.
+- vg: with one member of an md RAID1 whose superblock is at its end (0.90, 1.0): the disk shows the physical volume as
+  itself and as the array's, which was "two of the disks are the same physical volume". The array's is taken.
+
+Compared with Linux in the VM, all four.
+
+### lvm: what Linux would not use, or would not read alone, is said (2026-12-24, 9718c3ea)
+- A physical volume that the group's metadata has as missing was used as if it were current: a mirror was read from it.
+  A mirror's other copy is read first now, a RAID's image there is left out, and what has nothing else says so. (Linux,
+  in the VM: a RAID1 starts without that image; a mirror or linear volume on it is not started.)
+- A thin pool whose transaction number is not the one in the group's metadata. (Linux starts it when they are equal,
+  when the metadata is one ahead, and when it has 0; one behind, two behind and two ahead it does not.)
+- Integrity with a journal: committed blocks can lie in the journal alone (81 of 46,080 in the VM's case). The journal
+  is not read, and that is said.
+- A physical volume whose metadata area is marked as not in use belongs to a group whose metadata is on its other disks;
+  it was said to belong to none.
+- vg:DISK without a volume's name says which volumes did not open when it takes the only one that does; the volume
+  behind a cache says that the newest data can be in the cache; thin-pool+ATTRIBUTE keeps its label; a metadata header
+  of another version is not read; a text that Linux refuses whole (another number of segments than it says, or two
+  volumes on the same extents) is read with that said.
+
+### lvm: segments, metadata texts, cache lists and snapshot lists are bounded by what can be there (2026-12-24, 58ddadfe)
+Four places where a small text asked for much. A volume of 2,000 segments named by 400 segments of another opened
+800,000 (212 KiB of text: 2.6 s and 583 MiB; now refused after 65,536 for one volume, 262,144 for all of a group:
+0.2 s, 119 MiB). A metadata area listed 24 times in the label was parsed 24 times (5 MiB: 13.3 s and 1.3 GiB; now
+once, 0.5 s and 144 MiB), and a second copy of the same text is not parsed either; two copies of the longest text is
+all that is read of one disk. Many entries of a cache's list could name one array block (652 KiB: 2.1 s; now 0.02 s,
+and such a list is damaged). And a snapshot's list was read to the end of its store: it ends now at the number of
+blocks the volume has (16 GiB of store: 0.16 s, and longer for a larger one; now four reads).
+
+### lvm: metadata that disagree are named, not chosen between without a word (2026-12-24, e986adde)
+Two disks of one group, each used without the other, hold two texts with the same number. Linux takes the one it sees
+first and warns; cdexp took the one of the disk named first, silently, so the order of the disks decided what a volume
+held. Such a group is refused with the two disks named; each disk alone is read as before. The same for two metadata
+areas of one disk.
+
+Metadata areas of different groups on one disk (what an earlier use left): Linux, asked in the VM, goes by the higher
+number even then, so the group there is now can be hidden by an older one. That stays as it is here, and is now said,
+in the listing, by vg: and when the group asked for is not found.
+
+And a disk that says itself that it belongs to another group than the one that names it (it left while the other disk
+was away): Linux reads the old group's volumes there all the same; read here too, with the doubt said.
+
+### lvm: RAID volumes after lvconvert --stripes, --stripesize and a changed layout (2026-12-24, d31dbb0d)
+LVM reshapes a RAID volume in room it adds to each image and keeps there (reshape_count). Asked of Linux in the VM, for
+14 reshapes and 7 takeovers: that room is no part of the volume; an image's data begins where its own superblock says
+(data_offset, 1 MiB on after a new stripe size), not where the text does; and a RAID10's text has one copy afterwards,
+while the RAID still has two. cdexp gave the volume too long, and its bytes from the wrong place, with no word.
+
+Refused with the reason: superblocks with another level, layout, chunk or number of images than the text (LVM writes
+that first, so a RAID stopped between the two still lies as before; Linux does not start one with fewer stripes
+either), a data_offset asked for in the text and not in the superblocks, and a reshaped RAID with no superblock. One
+stopped halfway was refused before.
+
+### lvm: a segment that pvmove has finished is read from its new place (2026-12-24, 4dec262c)
+pvmove moves a volume segment by segment. Stopped in a later one, Linux uses the finished ones in their new place alone
+(extents_moved == extent_count), and what is written then is only there; cdexp read all of them from the old place.
+Asked of Linux in the VM: a pvmove of two segments stopped after the first, written to then (lvm-pvmove-one-segment-done
+and the fixture lvm-small-pvmove-segments). Without the disk that has the new place the volume is refused.
+
+### lvm: a name that a physical and a logical volume share is the physical one's (2026-12-24, a79aebc2)
+LVM calls the physical volumes of its text pv0, pv1 and so on, and a logical volume may be called pv1. A place on "pv1"
+in a segment is then the physical volume's, for LVM (text_import_areas) looks there first; cdexp looked among the
+logical volumes first. A striped volume read that volume instead of the disk, with no word; one called pv0 on a single
+disk made every volume of the group "made of each other without end". Fixture lvm-small-names-of-pvs, from the VM.
+With it five more small cases as fixtures, for the commits after this one.
+
+### tests/linuxvm: names shared with physical volumes, moves, reshapes, leftovers and disks that disagree (2026-12-24, 5b09cdb4)
+The 450 cases had no volume named as LVM names its physical volumes, no pvmove past its first segment, no reshape or
+takeover, no group whose disks were changed apart, and no cache that was never used. 60 cases of those kinds, 24 of
+them random, and 17 damaged ones. A damage case is compared in the listing of each disk and in both orders too, and a
+case can name the volumes that Linux does not start. What does not agree yet is mended in the commits after this one.
+
+### Merge zgx/volume-gaps: LVM, MD RAID, DDF and LUKS volumes read as Linux reads them, and what is in doubt said (2026-12-24, 9970a35e)
+With it, one way of choosing a LUKS2 header copy (luksfix.choose) for recognising, opening and the inventory. Found in the
+second review and fixed here:
+- a key slot's own key size is bounded: PBKDF2 makes a longer key at the whole cost again for each piece, so a crafted
+  header kept `unlock` busy without end
+- an MD array of more members than Linux has is refused: a forged RAID10 counted through 65,025 copies at each read
+
+### Test: a journal's note comes before the build's warnings (2026-12-24, d3e0cd7e)
+
+### What the index build warns of is kept with the index, for every file system (2026-12-24, 14171cbe)
+Damaged NTFS records, folders that could not be read, the second FAT used: only the build's own output said it, so info, ls,
+an export's manifest and the API gave a clean index (the MCP server's session found it on NTFS).
+
+### open_luks: without a guard that soft reads already give (2026-12-24, c959bcf4)
+
+### A LUKS2 volume with one of its two headers damaged is unlocked by the other, as cryptsetup does (2026-12-24, c46d09a7)
+dissect goes by the second header, whole or not: with it damaged the right key did not unlock the volume. It is given the
+one that is whole now, or the newer of two, and the choice is said when one is damaged.
+
+### volinfo of a replayed view or a shadow copy opened by its place (2026-12-24, 06be48bd)
+It added to an offset such a volume does not have (the MCP server's session found it). The place is its label's.
+
+### A LUKS2 header of an impossible size is refused with that reason first (2026-12-24, f92685b1)
+
+### unlock checks the size of the LUKS header that is really used (2026-12-24, d7f502ff)
+With both headers there, dissect goes by the second wherever it is; its size was checked only at the place the first one
+says (the commit security review's finding). A second header at another place is refused, with the reason.
+
+### crypto-inventory checks a LUKS header's sizes before it reads by them; a second header that is not whole is refused (2026-12-24, 84745689)
+A crafted header size read the whole volume to memory (the commit security review's finding).
+
+### A LUKS2 volume whose first header is written over is known and opened by its second (2026-12-24, 699e2c8b)
+Listed as empty before. Asked only where no file system is found; the second header's place, size and SHA-256 must be right.
+Also: flag slack-inode-fields, CHANGELOG and TODO for the merge of zgx/ext-deleted-names.
+
+### Merge zgx/ext-deleted-names (7bfd3567): a deleted name's row no longer has its inode's size, target or times as its own (2026-12-24, 540de1df)
+
+### Sweep: the replayed view is looked for on the tab that is seen, for XFS too (2026-12-24, 43e68b59)
+
+### The replayed XFS view: flag, CHANGELOG, TODO (2026-12-24, 918dc7ca)
+
+### Merge zgx/replayed-xfs (6c71efe6): LABEL@replayed for XFS version 5 (2026-12-24, d7bf8e6b)
+
+### disk.py: a comment on one line (2026-12-24, 7ababbb1)
+
+### Two ZIPs on one disk no longer hide its file system: the last is not taken for a member of the first (2026-12-24, 87202cc2)
+
+### The replayed view on the page: its reason where there is none, and no second telling of what it is; flag, CHANGELOG, sweep (2026-12-23, 4c15fc47)
+
+### Merge zgx/replayed (f2212304): LABEL@replayed, an ext3 or ext4 volume with its journal replayed in memory (2026-12-23, bc272b6f)
+
+### Test: the least number of links that must be checked (2026-12-23, f37183e2)
+
+### Merge the record of stable-20261223c on all four machines (2026-12-23, 1b3a499e)
+
+### Docs: the passage on deleted files that read as zeros is a heading, so other pages can link to it; a quick test of all such links (2026-12-23, 982fb8c5)
+
+### A journal that was not replayed comes first among a volume's problems, and has a field of its own in the volume list (2026-12-23, 4c822ad3)
+The list gives the first 20: after 20 others the note was counted and not shown (the MCP session's finding).
+
+### Merge zgx/line2 (e0f1fc0f): a volume opened by its boot sector's copy is volume 0, and an archive over its start is beside it (2026-12-23, 5bbc8efb)
+
+### disk-start-beside, copies-not-whole: the feature flags, the CHANGELOG and the rebuilt page (2026-12-23, 6401ebe1)
+
+### Merge zgx/line2 (dc58b143): what an earlier use left at a disk's start hides nothing; copies that are not whole are said (2026-12-23, 1f20197f)
+
+### only-zeros: the feature flag and the CHANGELOG (2026-12-23, 003528d8)
+
+### Merge zgx/only-zeros (be7d4ded): deleted files that read as only zeros say so; F2FS and ReiserFS readers (2026-12-23, 965a719f)
+
+### GUI: what the index noted of a volume has a row of its own, open when there are few (2026-12-23, ccaf5a1c)
+It stood in the Index column, a few words wide and closed. The sweep looks for it.
+
+### A journal that was not replayed: a source that does not answer is an error, not a problem kept in the index (2026-12-23, a6f5fd06)
+Also the feature flags, the rebuilt page, and what an examiner can do with such a volume.
+
+### Merge zgx/dirty-journal (71a30f1a): a journal that was not replayed is said, with figures (2026-12-23, 0ebd1db0)
+
+### Merge the record of stable-20261223c's pair (2026-12-23, 1e88a6a4)
+
+### Test: which rows may be of SQLite's list of tables (2026-12-23, f40fb827)
+
+### sqlite: a cut record of the list of tables says what it may be; tests no longer depend on how SQLite was built (2026-12-23, 4bb1b62f)
+Found by the ZGX's run, whose SQLite does not wipe what it deletes. Two tests of other files follow the NTFS boot sector's
+copy and exFAT's damage argument.
+
+### docs: what a macOS package says of its build, and a TODO to take it out (2026-12-23, 1acf8db5)
+
+### Merge rtx/package (e5c18ce2): a Windows package for one user, unsigned and not yet tried in an install (2026-12-23, a81a12fc)
+
+### Merge rtx/clock-bounds (40524641): no quadratic time on crafted input (2026-12-23, b6b44127)
+
+### Merge the record of stable-20261223c (2026-12-23, 6519482c)
+
+### Merge swarm/hashplan3: sqlite gives every row in use, and an edited header or page hides none (2026-12-23, ecacb96e)
+
+### blob asks the platform layer whether it is on Windows; find --type's examples run (2026-12-23, 846149a2)
+
+### Test: the API says that a volume was opened by its boot sector's copy (2026-12-23, 3fb2f656)
+
+### Merge rtx/sweep-unroute (already here) (2026-12-23, 3b147168)
+
+### API note: the description says that a volume was opened by its copy (2026-12-23, a6d3aeb4)
+
+### Damaged volumes: flags, changelog, what is left (2026-12-23, cf7d9d60)
+
+### Merge swarm/fixfs: NTFS, FAT32 and exFAT by their boot sector's copy; a damaged part of a FAT or exFAT folder costs only itself (2026-12-23, 4501ecbe)
+
+### unread: a refused read is no answer, on Windows too (2026-12-23, 47816b21)
+
+### Merge asus/windows-read-errors: a damaged sector on Windows is said as damage (2026-12-23, 4ba0a146)
+
+### owner: no table is kept from a source that stopped answering (2026-12-23, 07feb90d)
+
+### Findings: deleted files on a TRIM-enabled virtual disk, Windows 11 (2026-12-23, 52586f8f)
+Measured by the Windows x64 session: no deleted cluster of an NTFS, exFAT or ReFS dynamic VHDX read as zeros because of TRIM.
+
+### Merge rtx/package-paths: packages hold neither the path nor the time of their build (2026-12-23, 548271db)
+
+### Jobs say their failed reads however they end (2026-12-23, 48d04402)
+
+### Registry text: flag, changelog, what is left (2026-12-23, 2155dd2f)
+
+### Merge swarm/regtext: registry names and values decoded as Windows gives them, damaged hives say what is lost (2026-12-23, a1a35bbc)
+
+### Merge swarm/cautions: doc-meta carries each source's caution, mail says what is cut short, Windows.db (2026-12-23, 4a884b39)
+
+### ReFS: the browser and the API show the note of an entry the log changes after the checkpoint (2026-12-23, 2c97b54a)
+
+### Merge asus/refs-after-checkpoint: an entry the ReFS log changes after the checkpoint says so (2026-12-23, 82d82f2e)
+
+### Find by type ends when its source is gone; notes and flags of ext-deleted, account logs, zipscan and ReFS (2026-12-23, 1c71aa54)
+
+### Merge swarm/links: ext-deleted by file, account changes tied to the logs, zipscan offsets, find by type (2026-12-23, cafeaba1)
+
+### Merge asus/refs-logonly-deletes: files deleted within ReFS's metadata log are listed (2026-12-23, 7daf86f8)
+
+### Merge the stable's candidate: archives cut short, check-disk on damaged images, Btrfs sources (2026-12-23, 2392e899)
+
+### Test: a WebCache's copy of a search is no visit of its own (2026-12-23, 831957c5)
+
+### Merge rtx/lnk-limit: a shortcut's string over the format's 260 characters is said (2026-12-23, 698c2e37)
+
+### NTFS damage: flag and changelog (2026-12-23, 1ffd1ab6)
+
+### Merge swarm/fixfs: a damaged MFT record costs that record (2026-12-23, cd835eb2)
+
+### Merge swarm/hashplan: 0 rows with a reason for 26 more analyses, and SQLite's write-ahead log read as SQLite does (2026-12-23, 8d7c9369)
+
+### A test's stub has all that holds_note asks (2026-12-23, 84bd6321)
+
+### Web searches, Recycle Bin, ReFS sizes: flags and changelog; a test's stub has what holds_note asks (2026-12-23, 35d08857)
+
+### Merge swarm/reflow: more of a deleted file's recovery in Properties (2026-12-23, 4a15eaa9)
+
+### Merge swarm/traces: one row per web search, moves into the Recycle Bin, whether a recycled folder was empty (2026-12-23, 1a55a3a7)
+
+### Merge asus/refs-sizes-on-deletes: each ReFS file has the size logged in its own life (2026-12-23, 0ff34d4b)
+
+### Sweep: wait for a pretended answer before its route goes (2026-12-23, 28ced2bd)
+
+### Partition tables: what is said of a refused or repaired table is on the volume list again (2026-12-23, a2eaf780)
+The list gave dissect a window onto the disk, and partfix's words stayed on the window.
+
+### Merge zgx/damaged-area: one damaged area of a disk costs only what lies in it, and a failed request is an error (2026-12-23, 4a76584c)
+
+### Event logs, Btrfs, contrast themes: page rebuilt, flag, changelog (2026-12-23, 51ea01a2)
+
+### Merge rtx/gui-contrast: what is pressed, focused and current shows in contrast themes (2026-12-23, f5a08976)
+
+### Merge rtx/evtx: event values as Windows reads them, records behind a damaged header, stale copies told apart (2026-12-23, 04929eb1)
+
+### Merge zgx/btrfs-damage: one damaged sector no longer keeps a Btrfs volume from being listed (2026-12-23, 63bee756)
+
+### FAT, exFAT, HFS+, APFS and ISO against their own systems: flags, changelog, what is left (2026-12-23, 92a45354)
+
+### Merge swarm/truthfs: FAT, exFAT, HFS+, APFS, ISO and archives compared with the systems that write them (2026-12-23, 46fd05b5)
+
+### A RAID member on a disk partitioned before is listed as the member, not by the old partitions (2026-12-23, 12edbd80)
+With no table in sector 0, a backup GPT left at the disk's end is used for the listing unless something else is recognized
+on the disk. A Linux MD member was not recognized there. Found on the Linux machine (50e54308); no release did this. A
+failed request while the superblock is looked for is an error, not "no member".
+
+### Merge asus/exact-refs: ReFS folder IDs and times past 64 bits are exact in mlog, journal and check-times (2026-12-23, 0e38691b)
+
+### Merge asus/logfile-reuse: a log row from before an MFT record's reuse is not given its present folder (2026-12-23, 20db8977)
+
+### Merge swarm/fixfs: QNX and JFFS2 folders still in use are not listed as deleted (2026-12-23, ef211243)
+
+### Partition tables: flag, changelog (2026-12-23, b0f7bd4c)
+
+### Merge zgx/partition-fixes: every partition the table names is listed (2026-12-23, d71f83d2)
+
+### xfs-deleted: xfs-log is called through ops, as every analysis is (2026-12-23, a0f3432f)
+
+### casework: no unused name from ops; the hashed diff's example has its pair (2026-12-23, 993d8d34)
+
+### index: one made before schema 22 opens, and is built again; every reader's version is read (2026-12-23, 38971cee)
+An index without the column `exact` failed at SCHEMA's own index on it, so its volume did not open at all (since
+68bb7822). And `complete` compared Btrfs's reader version without reading it: every Btrfs volume would have been
+indexed again at each opening.
+
+### docs: the four values of no_rows (2026-12-23, b5269632)
+
+### Merge swarm/reflow: the Explorer tree by keyboard, the systemd journal in the Analyze menu (2026-12-23, 68080ea9)
+
+### Linux, damaged volumes, clocks, Windows artifacts: flags, changelog, what is left; a live entry's note in Properties (2026-12-23, 3093ff64)
+
+### Merge rtx/doc-examples: the documentation's examples are run, and a closed pipe is no error on Windows (2026-12-23, a10cc4be)
+
+### tests: usb.summary's stand-in takes the examined disk (2026-12-23, 4650fa1e)
+
+### Merge swarm/winart (2026-12-23, 6dceee82)
+
+### Merge swarm/hashplan: what a hashed diff would read, and why there are no rows (2026-12-23, faf9c25a)
+
+### Merge swarm/times (2026-12-23, d09bef5b)
+
+### Merge swarm/fixfs: damaged file systems list what is left, within bounds (2026-12-23, 6230008b)
+
+### Merge zgx/kernel-compare: ext, XFS and Btrfs read as Linux reads them (2026-12-23, b3fc4dbc)
+
+### btrfs: an extent marked encrypted is refused before it is decoded (2026-12-23, 4de7758c)
+Btrfs has no extent encryption yet, and such an extent was refused already, but only after dissect.btrfs had decoded it
+whole. It is now refused first, with the same reason.
+
+### btrfs, squashfs: damaged LZO data is an error of that file (2026-12-23, 67423078)
+One wrapper (cdexp/lzodata.py) now decompresses LZO for both. Whatever the decoder makes of damaged data comes out as
+"damaged LZO data (...)" for that file, and the volume's other files read as before; no block gives more than its format
+allows. SquashFS now uses dissect.util's native decoder, as Btrfs did: 280 MB/s where the Python one made 36, and of
+1,200 real blocks with one bit changed it refused 42 that the Python one gave wrong bytes for. LZO has no checksum of its
+own, so most such blocks still decode, to wrong bytes.
+
+### tests/linuxvm: F2FS, EROFS, ReiserFS, JFFS2, CramFS, UFS and QNX against Linux (2026-12-23, 52f72dd1)
+`run.py` compares these too: F2FS, ReiserFS and JFFS2 (as NOR flash, on a simulated NAND chip and from mkfs.jffs2) after
+random operations, with their deleted files; EROFS, CramFS and SquashFS from random folders with varied mkfs options;
+and images no tool here makes, only looked at: CramFS with direct block pointers, and the tests' own UFS1, UFS2, QNX4
+and QNX6 images. `mutants.py` breaks each reader on purpose and sees each fault (14 of 14), and takes `--only TYPE`.
+
+CramFS (48 cases, 9,778 files; 751 more with direct block pointers) and UFS (4 images, 2,390 files) read as Linux
+reads them. Linux 6.8 shows the older of QNX6's two snapshots though it says it uses the newer: with the newer in both
+places the two agree.
+
+### tests/linuxvm: cases written by hand, images made on the host, and more file systems' ways (2026-12-23, e44843e6)
+Additions only, for file systems beyond ext, XFS and Btrfs: `--cases` runs cases with their own mkfs command and shell
+commands in place of the random operations, to find the least that shows a fault; an image can be made before the VM
+starts and only looked at; a file system can name folders Linux hides, and a copy whose log is wiped where no mount
+option stops its replay; the times of each sync are recorded, and what the kernel said when it did not mount an image.
+Names that are not UTF-8 are compared as cdexp's index spells them for each type.
+
+### squashfs: a damaged inode no longer stops the disk from opening (2026-12-23, 693a928d)
+An inode of a type SquashFS does not have, or not of its directory entry's type, raised an error the reader did not
+expect. In the root it stopped the whole disk from opening, with its other volumes; elsewhere it stopped the volume
+from being listed. Such a volume is now named as recognised but not read, and such a file is listed as "other" with the
+reason, its neighbours as before. Of 40 images with 1 to 6 bytes changed at random, 7 failed so; of 440 others, none
+does now.
+
+### squashfs: images with 4 KiB blocks open with LZ4 and Zstandard (2026-12-23, 6329b60f)
+A SquashFS metadata block holds 8 KiB whatever the image's data block size, but dissect.squashfs decompresses it to
+no more than a data block. With mksquashfs -b 4096 that is half of it: an LZ4 image was not opened at all ("Decompressed
+size exceeds uncompressed_size"), and a Zstandard one was not either where cdexp's own decoder reads it (Python 3.13),
+as the second half was missing. Both now read as gzip, XZ and LZO images of the same tree did: 250 of 250 files.
+
+Found by comparing with the Linux kernel (tests/linuxvm, SquashFS seed 52).
+
+### tests: Linux file systems compared with Linux itself, in a throwaway VM (2026-12-23, 22889349)
+tests/linuxvm makes random ext2, ext3, ext4, XFS and Btrfs file systems with a real kernel (6.8) under KVM, from a
+seed: mkfs options, up to 300 operations (odd names, sparse, fragmented, preallocated and punched files, links,
+attributes, reflinks, subvolumes, renames over files, a full disk, remounts), a clock that jumps, and an ending that
+is an unmount or a cut. Linux's own view of each is then compared with cdexp's, entry by entry, through the functions
+the CLI uses; deleted files are compared with a record kept as they were deleted, and wrong answers with no warning
+are counted apart from flagged ones and from gaps.
+
+It needs no root and no network and mounts nothing on the host. 24 cases take about 10 seconds. mutants.py breaks the
+readers on purpose, one line at a time, and checks that the comparison sees each fault. It is not run by pytest;
+README.md there says how to set it up and how to add a file system.
+
+### docs: damaged and joined tars, hard links, and what is refused for its compression (2026-12-23, 207fc171)
+Says where a tar's listing goes on after damage, which members get a caution, how members after the end mark and hard
+links are shown, and which Zstandard and encrypted data is refused; and how to run the new comparison for longer.
+
+### tests: the archive readers against the tools that write the archives (2026-12-23, 19ec4066)
+Trees of files made from a fixed seed (sparse, long and non-ASCII names, links, odd modes, times to 2072) are packed
+by GNU tar, bsdtar, cpio, zip, 7-Zip, gzip, bzip2, xz and zstd with their options, and cdexp must give back each
+file's name, contents, size, time, mode and link, and the same bytes at random offsets. A tar with damaged headers
+is compared with what GNU tar still lists. One seed by default, a few seconds; CDEXP_ARCHIVE_TOOLS_SEEDS=N runs N.
+Each part is skipped where its tool is missing.
+
+### zip: a zip written by `zip -fz` to a pipe is read (2026-12-23, 659d87b6)
+Info-ZIP writes FFFFFFFF there for the central directory's offset, with no Zip64 record that would give the real one.
+unzip and 7-Zip read such a zip, as the directory ends where the end record starts; cdexp refused it as truncated
+or damaged.
+
+### check-archive: an encrypted member in a method cdexp does not decompress is unchecked, not bad (2026-12-23, 96e5b3c2)
+PPMd and Deflate64 (and BCJ2 in a 7z) are read through bsdtar or 7-Zip, which get no password, so such a member
+under encryption cannot be read. check-archive called it "bad" with "a wrong password, or damaged data", though
+nothing was wrong with either; for a 7z both programs were run first only to fail. It is now "unchecked", and says to
+extract it with 7-Zip and its password.
+
+### check-archive: bytes after the end of a 7z are named (2026-12-23, 4e82d7b6)
+7-Zip gives them as the archive's "Tail Size" with a warning; check-archive called such an archive ok. They are a
+warning row with their number, as for a zip.
+
+### check-archive: zip members the central directory does not list, and bytes after the end, are named (2026-12-23, e2ff26d4)
+A zip can hold a member whose local header is there and whose entry in the central directory is not: tools that read
+a zip from its start (bsdtar from a pipe, streaming unzippers) show it, and those that go by the directory (unzip,
+7-Zip, cdexp) do not. check-archive now looks through the bytes that belong to no listed member and gives a warning
+row for each such header, with the name and offset (20 by name, the rest counted), and one for bytes after the end
+of the archive. A zip with another appended to it was "ok", though half its members are not listed. The bytes looked
+through are read once.
+
+### zip: a member that starts before a cut-off front is an error of that member, not of the program (2026-12-23, 1661d508)
+In a zip whose first bytes are missing the first member's data starts before the file does. Opening it raised a bare
+OSError ("Invalid argument"), and check-archive ended there without checking the others. It is now said to be cut
+off, and the rest are listed, read and checked.
+
+### zip: comments in UTF-8 are read as UTF-8 (2026-12-23, 0d406ba4)
+zip and 7-Zip on Linux and macOS write a comment's bytes as UTF-8, with no flag to say so: cdexp showed the archive's
+and the members' comments in code page 437 ("r├⌐sum├⌐"). They are now read as names are: as UTF-8 when flagged or when
+they are UTF-8, by Info-ZIP's Unicode comment field when it belongs to them, and in code page 437 otherwise.
+
+### zip: times after January 2038 are not shown as before 1970 (2026-12-23, 315c8532)
+zip, 7-Zip and bsdtar put a later time in the 32 bits the extended timestamp field has, and cdexp read those as
+signed only: a file of October 2096 was dated 1960. Such a value is now a late time when the member's own MS-DOS date
+says 2038 or later, as unzip reads it, and an early one otherwise. The old Info-ZIP Unix field (0x5855), read as
+unsigned only, follows the same rule, so its times before 1970 are right too.
+
+### zip: Zip64 end records beside plain values, and exactly 65,535 members, are read (2026-12-23, 8d4aca89)
+- bsdtar's zip:zip64 option writes the Zip64 end records and gives the real values in the plain end record as well.
+  cdexp looked for the central directory right before the plain record and refused such a zip: "no zip central
+  directory".
+- A zip of 65,535 members with no Zip64 record, which Python's zipfile writes, was refused too: that count is also
+  the mark for "see the Zip64 record".
+
+### check-archive: bytes after a compressed tar's stream are reported (2026-12-23, 15bbc496)
+For a plain .gz, .bz2, .xz or .zst the bytes after its compressed data were noted and the archive was "bad"; for a
+tar in one of them check-archive said "ok" and nothing of them. It now gives the same row for both.
+
+### zstd: data that needs a dictionary, or a window over 128 MiB, is refused with that reason (2026-12-23, 09235e48)
+Whole files made with `zstd -D` or `zstd --long=28` and more were said to hold "corrupt compressed data". They are
+still not read, and the message says why and, for the second, what decompresses them. No limit is changed.
+
+### gzip: the stored name is UTF-8 when it reads as UTF-8, and is found after a long extra field (2026-12-23, 96ccd649)
+gzip stores the file's name as the bytes the system has, which is UTF-8 on Linux and macOS, though the format says
+ISO 8859-1: "résumé.txt" was listed as "rÃ©sumÃ©.txt". A name that is not UTF-8 is still read as ISO 8859-1. Only
+the first 1024 bytes of the header were looked at, so a name after a longer extra field was replaced by the
+archive's own.
+
+### xz: a stream after 12 or more bytes of padding is read (2026-12-23, f3dd33e0)
+The xz format lets zeros stand between streams and after the last one, any multiple of four bytes. In a file under
+8 MiB cdexp looked at the next 16 bytes only, so a second stream after more than a few of them was left out, with a
+note of "N bytes after the compressed data"; in a tar.xz the members in it were missing. All of the padding is now
+passed over, and zeros after the last stream are no longer noted as left-over data. Checked against xz 5.4.5.
+
+### tar: an empty file whose name ends in a slash is the directory tar and bsdtar take it for (2026-12-23, a9f81e61)
+Tars from before POSIX mark a directory by its name's last slash alone. cdexp saw that for members of the oldest type
+only, and not when a pax or GNU long-name record gives the name: such a directory was listed as an empty file.
+
+### tar: a member whose time, owner or device field holds no number is listed (2026-12-23, d4bbb891)
+Python's tarfile refuses a header with anything but a number in one of these fields, though its checksum holds, and
+the member was missing. It is listed and read, as tar and bsdtar do, with a caution naming the field; a time that is
+none is left out, not given as 1970. A size that is no number is still a damaged header.
+
+### tar: members after an archive's end mark are listed, and said to be there (2026-12-23, 760b6c7c)
+After `cat a.tar b.tar`, or behind a stray zero block, tar and bsdtar list the first archive only, and so did cdexp,
+without a word about the rest. The headers after the zeros (up to 16 MiB of them) are now looked at: when one is
+there, its members are listed with a caution, and the archive has a note of where the second one starts. A name both
+hold belongs to the first archive's copy, the one an extraction gives; the other is NAME;1.
+
+### tar: the listing goes on after a damaged header (2026-12-23, b786d70e)
+One damaged header ended a tar's listing: the members after it were missing, with a note of where it stopped. A
+damaged pax record or sparse map did the same, or, as the first thing in the archive, had the whole of it refused.
+The listing now goes on at the next header, as tar and bsdtar do: where the size in the damaged header says it is, or
+else at the next one found within 16 MiB. Each place is noted with its offset, what is wrong and the name the damaged
+header gives; members found by looking say that they may be from inside the damaged member's contents (a tar in a
+tar). A note on an archive cut short inside a header says that.
+
+### tar: a hard link that holds the file's contents is read, and the members after it listed (2026-12-23, ec3116eb)
+POSIX lets a pax archive store a hard link with the contents of the file. cdexp took those contents for the next
+header and stopped the listing there. Whether a hard link that gives a size holds that much is now seen from what
+follows it: old tars give the size and store nothing, and are read as before.
+
+### tar: a sparse member whose stored size has a pax record keeps the file's size (2026-12-23, 2251285d)
+GNU tar gives a member's stored size in a pax record when it does not fit the header (8 GiB and more). For a sparse
+member that is the size of the data stored, not of the file: cdexp took it for the file's, so the member was cut
+short, and the listing went on at the wrong place and lost the members after it.
+
+### tar: a pax record with no value, or a size or time that is no number, leaves the header's own field (2026-12-23, b5331cbf)
+A pax record with an empty value takes back an earlier one (POSIX). cdexp showed such a member with an empty name, or
+with 0 for its time. A size record that is no number was taken as 0: the member's contents and every member after it
+were lost. The header's own field is used, as GNU tar and bsdtar do.
+
+### archives: a hard link stands for the member an extraction links it to (2026-12-23, d08f91ed)
+In a tar or RAR 5 that stores a name twice, a hard link to it was read as the first copy and shown with the last
+copy's size. It now is the last copy before the link, which is what is on the disk when tar makes the link, and its
+size is that copy's. A link to a link, and a link to "a" in an archive that stores "./a", were "not in the archive":
+both are found. The links of an archive are resolved in one pass, not by a search for each.
+
+### tar: FIFOs and devices show their type, and the type bits of a mode field are not added to it (2026-12-23, e5dba8c7)
+The mode of a FIFO, character or block device had no type ("?rw-r--r--"); it is shown as "prw-r--r--", "crw-..." and
+"brw-...", as tar and ls do. A writer that puts the whole st_mode in the mode field, with type bits that are not the
+member's, gave a directory the mode of a socket: the type is now always the header's own.
+
+### tar: GNU tar's own member types, and unknown ones, are listed with their contents (2026-12-23, af3c3fc7)
+- An incremental archive's directories (type D) are directories; they were "other", beside a made-up directory of
+  the same path.
+- The rest of a file continued from an earlier volume (type M) is read: it was listed with 0 bytes. Its note says
+  from which byte of the file it goes on.
+- A volume label (type V) says what it is and is the archive's label.
+- A member of a type cdexp does not know was listed with 0 bytes and no word of it: POSIX says to take it for an
+  ordinary file, as GNU tar does, so its size and contents are given, with the type in its note.
+
+Checked against archives GNU tar 1.35 wrote (--listed-incremental, --multi-volume, --label).
+
+### tar: members of a GNU incremental archive keep their own names (2026-12-23, de4a9c9a)
+GNU tar's --listed-incremental writes each member's access and change times into the header where ustar has its name
+prefix. Python's tarfile takes that place for a prefix, so every file of such a backup was listed in a folder named
+after its access time in octal ("/15313035121/etc/passwd"), hard links did not find their targets, and the folders
+themselves stood apart. The times are now read as what they are and shown as accessed and changed. Checked against
+GNU tar 1.35's own --listed-incremental archives, which tar and bsdtar 3.7.2 list as cdexp now does.
+
+### docs: the index schema is 22 (2026-12-23, ba1d530d)
+
+### index: times and refs past 64 bits read back exactly (2026-12-23, 68bb7822)
+A time outside 1677-2262 (NTFS holds 1601 to 30828) or a ref of 2^63 or more was meant to be stored as decimal
+text, but the INTEGER columns' affinity turns such text into a float. So `stat` printed 9999-12-31T23:59:59,
+set by SetFileTime on Windows 11, as 23:59:58.999986176Z and 1601-01-01T00:00:00.0000001 as a whole second, with
+no warning, and two refs past 2^63 that round to one float named one file.
+
+The columns keep the rounded value, so that sorting and ranges in SQL work as before. A new column, `exact`,
+NULL in nearly every row, holds the exact values as JSON text. The index's row factory gives them back as ints
+in every row read with SELECT *, and lookup_ref finds a ref past 2^63 by its exact value. An index with no such
+value keeps sqlite3.Row, so other volumes pay nothing. Schema 22: older indexes are built again.
+
+Measured on 300,000 entries, 12 runs each against main 29c45212: build 3.81 s (3.82 s), children of a
+10,000-entry folder 0.087 s (0.095 s), every row read back 0.83 s (0.90 s).
+
+### filetype: the end check's file refuses a negative position, as cdexp's other files do (2026-12-23, 997bad15)
+
+### tests: the GUI takes raw:PATH for an existing file (2026-12-23, 1c85d2c1)
+
+### tests: a zip item's two string ends, and what follows a custom list's last category, are each checked (2026-12-23, 1b5970ae)
+Two checks could be taken out with every test passing: the name's end in a zip's file item (the one test damaged both
+ends at once), and that a customDestinations-ms ends with its last category.
+
+### shell items, jumplists: half a surrogate pair in a Control Panel file's item or a stream's name is escaped (2026-12-23, 4abbb3de)
+A volume's opening makes cstruct keep such halves (names.patch_wchar), and these two texts still came from cstruct as
+they were: a crafted item or jump list then stopped the writing of a CSV or JSON with UnicodeEncodeError. They are
+written \uD83D now, as every other name is. In a seeded run of 14,248 damaged items, shortcuts and lists 37 had such text
+before; none of 7,125 has one now.
+
+### shell items, lnk: an ANSI name keeps every byte, and the docs say its code page is assumed (2026-12-23, 9f6b0100)
+The five bytes Windows-1252 does not define (0x81, 0x8D, 0x8F, 0x90, 0x9D) were each U+FFFD: a Japanese or other
+name lost them, where shell items had kept them before (as halves of surrogate pairs). They are the control characters
+of the same numbers now, as MultiByteToWideChar gives them, so such a name can be read again in its own code page.
+
+That the code page is an assumption was said by lnk alone. The shellbags, explorer and jumplists notes say it now, and
+the guide's shellbags and explorer sections; the guide also says that explorer's note tells what a damaged item lost.
+
+### jumplists: a damaged entry inside a compound file's directory is said (2026-12-23, ba98091b)
+The root entry was checked, and no other: an entry of zeros, or of a type that is neither a stream nor a storage, was
+passed over with no note, with every stream after it in the directory's tree. With the first of them so, the list gave
+no rows and no note, as an empty one does.
+
+The installed app's test names its property by its own GUID and number, so that on code without the fix it fails for
+the name given and not for a missing constant.
+
+### jumplists: a DestList property store is followed to its end, not passed over by its size alone (2026-12-23, dd5c0d93)
+A store's size that is wrong, by damage or on purpose, set the next entry's start: 20 bytes too many gave a row for
+entry 4294967295 with no path in the place of the real one, and no note of it. The store is storages, each with its
+own size, ended by a size of 0 (MS-PROPSTORE 2.1), and that end must be where the size says. Where it is not, the store's
+own end is used, so the entries after it are kept, and the note gives both numbers; where the storages cannot be
+followed, the size is used and the note says the store is damaged. A store with nothing in it (a size of 4) is one: it
+was taken for a number that is no store's, and the next entry read 4 bytes early.
+
+The 8 stores in one Windows 11 machine's lists (build 28000, of 223 entries) hold 10 storages each and end at
+their size.
+
+### lnk: an environment block that names the shell items' target is not said to name another (2026-12-23, f3151446)
+With no LinkInfo the target is the shell items' path, which starts above the drive (My Computer\C:\...), and a block
+naming the same C:\... file got the note that it names another target. So did one with a variable inside its path
+(C:\Users\%USERNAME%\a.exe) or two at its start (%HOMEDRIVE%%HOMEPATH%\a.exe). The other way about, a block whose text
+after the variable is only the end of a file's name (%x%e) was taken for the target it is not shown to be. All the
+text around the variables is compared now, in order.
+
+A target taken from the block alone says so where the header's flag for the block is not set. The block's tests build
+it with its own number, so that on code without the fix they fail for the value, not for a missing name.
+
+### lnk: a tracker or environment block too short to read is said (2026-12-23, 41ddee58)
+A TrackerDataBlock shorter than its 0x60 bytes was passed over with no note: no machine_id or droid_mac, as in a
+shortcut that never had one. So was a short EnvironmentVariableDataBlock, and a block whose signature is past
+MS-SHLLINK's last (0xA000000D to 0xA00000FF). Each is in the note now.
+
+### lnk: LinkInfo's own sizes and offsets are not read as its strings (2026-12-23, 885e034f)
+An offset that points into LinkInfo's header, or into the VolumeID's or the network share's fields, had those numbers
+read as text, with no note: a path suffix at offset 0 put LinkInfo's size on the end of target_path as a character,
+and a local path there replaced the target. Such a string is left empty and said, as one outside LinkInfo is.
+
+### shell items: a profile folder's UTF-16 name with no end does not stop the command (2026-12-23, c6c4c360)
+The name of a 0x74 item whose file entry's name is UTF-16 was looked for to the item's end. With no NUL and an odd
+length the look-up raised EOFError, not when the item was read, where it is caught, but when its name was asked for:
+the shortcut was "not read", and shellbags stopped with no more rows. With no NUL and an even length the name ran on
+into the bytes after the entry. The entry's own size bounds it now.
+
+### explorer: what a list's shell items could not be read for is in the note (2026-12-23, c24da1a4)
+RecentDocs, OpenSavePidlMRU and LastVisitedPidlMRU gave a shell item list's path and dropped what its items said of
+themselves, so a damaged item's short name stood for its long one with no word of it. lnk and shellbags give the same
+problems in their notes.
+
+### jumplists: a compound file's damaged directory or short stream is said (2026-12-23, b1b7f0dd)
+An automaticDestinations-ms whose first directory sector is zeros, as a copy of a bad sector is, gave no rows and no
+note, as an empty list does. A stream whose sector chain ends before its size was read short with none either. Both
+are noted now.
+
+60 compound files Windows' own StgCreateStorageEx wrote, of up to 121 streams, DestList versions 1, 3, 4 and 6 and both
+sector sizes, are read the same as what was put in them. Of 3,060 damaged copies of them (cut, bytes changed, a sector
+of zeros), 61 lost rows with no note before, none now.
+
+### jumplists: a custom list that holds fewer shortcuts than it counts says so (2026-12-23, 4d921288)
+A customDestinations-ms cut where a category ends, whose last four bytes are a footer all the same, gave the rows
+before the cut and no note; so did one with a shortcut's header damaged, passed over as no shortcut. The categories'
+own counts are followed now and a difference is reported. They were thought unreliable; in 86 lists Windows 11 wrote
+(38 of them made for this through ICustomDestinationList) every one is right.
+
+A list with no category, which Windows writes as 12 bytes, is an empty list: it was "not read: too short for a
+customDestinations-ms header".
+
+### shell items: an installed app is named by its AppUserModelID (2026-12-23, fbb78262)
+A shortcut to a Store app, or to any entry of the Applications folder, named its target Applications\<UNKNOWN0 0x53f>:
+the item's kind ("APPS") was not known. Its property store holds the AppUserModelID, the name the Shell itself parses
+(Applications\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App). The title Explorer shows is not in the item.
+
+### jumplists: Windows 11's DestList version 6 read whole (2026-12-23, f9daca96)
+The four bytes after an entry's path are the size of a property store that follows it. They were taken for padding,
+so after the first entry with a store its bytes were read as the next entries: rows with an entry number, time and
+access count made of them, and the real entries left as streams "no DestList entry names", without their last access,
+position, pin or count. The store is passed over by its size now, and a note counts those not decoded.
+
+Version 6 (Windows 11 build 28000) is known, not "unknown format version 6; read as version 3" in every list, and its
+DestListPropertyStore stream is no longer listed as an entry that is not a shortcut.
+
+On the 25 version 6 lists of one Windows 11 machine: every one now has as many entries as its header counts, ends at
+its stream's end, has the header's number of pins and is newest first; one had lost 7 of its 8 entries' records, with
+2 rows made of a store's bytes, and all 25 had the two wrong notes.
+
+### lnk: what a damaged shortcut loses is said (2026-12-23, b87b4f3f)
+A shortcut cut between two of its extra data blocks gave no machine_id or droid_mac, and no note: it looked like one
+that never had a tracker. So did LinkInfo whose VolumeID, path or share lies outside it (no volume serial, no note),
+a block list past the 64 blocks read, a shell item list ended before its size or past 512 items, and a string of
+LinkInfo's with no end. Each is in the note now, as are a block of no known kind and bytes other than zeros after the
+end mark (which are not read, and where crafted shortcuts carry their payload).
+
+Over the 1,474 cuts of a shortcut Windows 11 wrote, 12 lost the tracker unsaid, now none; over 20,000 copies with one
+field changed, a field was empty and unsaid 417 times in one seeded run, 28 in another after (a changed signature or
+an emptied string, which nothing in the file shows). 339 shortcuts on a Windows 11 machine get no new note.
+
+### lnk: the target a shortcut's environment variable block names (2026-12-23, a92788db)
+A shortcut made for %windir%\notepad.exe keeps that text in an EnvironmentVariableDataBlock, which was not read. One
+with no other target (no shell items and no LinkInfo, as crafted shortcuts have) gave an empty target_path and no
+note, where IShellLinkW gives the block's path; it is target_path now. Where the block names another file than the
+shell items and LinkInfo do, IShellLinkW's GetPath gives the block's with SLGP_RAWPATH: the note says so and names it.
+What follows the variable is compared, since the machine's values are not in the shortcut; Windows' own such shortcuts
+get no note.
+
+### shell items: ANSI names in Windows-1252, and a file entry with a CLSID known in each of its forms (2026-12-23, d728d4cf)
+An item's ANSI name was read as UTF-8, any other byte kept as half a surrogate pair: "café" (a FAT or XP item with no
+long name, a share, a URI) came out caf\uDCE9, though the docs say ANSI strings are read as Windows-1252, as the
+shortcut's own are. SHGetNameFromIDList gives café for the same item.
+
+The 0x80 bit (the folder has a CLSID) was known only with a folder's ANSI name, 0xB1: a file's (0xB2) and those with a
+UTF-16 name, as where the file system keeps no short names (0xB5, 0xB6), were <UNKNOWN size=... type=0xb5>. The Shell
+names all of them.
+
+### shell items: a folder in the user's profile has its long name (2026-12-23, 380ed421)
+Windows writes C:\Users\NAME\Project Data as "Users Files" and an item of its own kind (0x74, signature CFSF), whose
+file entry holds the short name and whose BEEF0004 block the long one. The block was read, for its times and MFT
+reference, but the name given was the short one: PROJEC~1 in lnk's id_list_path (and target_path, where there is no
+LinkInfo), jumplists', shellbags' paths with every folder below, and the Open dialogs' lists. Nothing said so.
+
+Compared with SHGetNameFromIDList over 300 shortcuts the Shell wrote: 135 of 137 such items named otherwise before, 0
+now.
+
+### shell items: a file inside a zip is named, not only a folder (2026-12-23, 74a6dd0f)
+Explorer's item for a file in a zip has the file's number in the zip where a folder's has 0xFFFF, which was the only
+form known, so a shortcut to such a file (or an Open dialog's list) ended in <UNKNOWN size=...>. Worse, its third byte
+is left over from other data: by it the item was read as a root folder with a GUID made of its own bytes, or as a
+folder with no name and a wrong time. It is known by the layout now: its time as text, and both strings' ends.
+
+Compared with SHGetNameFromIDList: of the 18 items inside zips in one run of 300 shortcuts, 8 were named
+before (the folders), all 18 now.
+
+### shell items: a name with half a surrogate pair, and a damaged extension block (2026-12-23, 7a3961ec)
+Windows allows half a surrogate pair in a file's name. In a command, whose volume's opening makes cstruct keep such
+halves, the item's name held a raw one: other than the index's \uD83D for the same folder, and a CSV of it, written
+with -o or downloaded from the GUI, stops with UnicodeEncodeError. Read without a volume, the name lost the item its
+BEEF0004 block: short name for long, no created or accessed time, no MFT reference, no note. The item's UTF-16 is read
+here now, escaped as the index escapes it.
+
+A BEEF0004 block cut inside its names keeps the times and reference before the cut, and the item's note says what is
+missing; one whose size does not fit is said too (both were silent). The BEEF0003 block (a folder's CLSID) was read
+as if it were BEEF0004, its GUID's first eight bytes given as a created and an accessed time wherever no whole
+BEEF0004 came before it.
+
+Compared with SHGetNameFromIDList and GetFileInformationByHandle over 1,284 file and folder items of shortcuts the
+Shell wrote: 66 names differed before, 0 now.
+
+### lnk: a shortcut's strings read as Windows writes them (2026-12-23, e212fe13)
+The string data was decoded as Python's "utf-16", which refuses half a surrogate pair and takes a first character
+U+FEFF or U+FFFE for a byte order mark. One such half in a description, relative path, working folder, arguments or
+icon lost all five and the tracker block after them (machine_id, droid_mac), with a note; a string that began with
+U+FFFE came out with every character's bytes swapped, and no note. A shortcut cut in its strings lost the whole ones
+before the cut too.
+
+Read here now, always little-endian, half a pair written \uD83D as the index writes it (so target_path and a jump
+list's destlist_path match the index's path for such a file; they had U+FFFD), and a cut string kept as far as it
+goes and said. Found by comparing 172 shortcuts IShellLinkW wrote, with random names, against what it reads back:
+144 had a problem noted before, 4 after (each of those a shell item's name).
+
+### FAT folders of another geometry, fills by sector: features, changelog (2026-12-23, 29c45212)
+
+### check-disk: a last sector of a byte or two is no fill, and stops nothing (2026-12-23, 0559a643)
+_fill_unit took a one-byte tail (an image of 512*n+1 bytes) for a fill;
+fill_pattern found no pattern in it, and check-disk raised.
+
+### owner: a shared note reads on its first row; bytes live entries share are said so (2026-12-23, 58fd313b)
+"[2: first words …]" read as a note cut short. The first row with a clause
+now has it whole, later rows say it is the same as [N]. An offset in more
+than one live entry's data names them.
+
+### check-disk: a fill's patterns counted by sector; regions placed in an unlisted FAT or exFAT (2026-12-23, f367459d)
+A fill region named only its first sector's pattern. A region inside a file
+system the partition table does not list (a reformatted disk's earlier one)
+now says which of its areas and clusters it covers, by its boot sector.
+
+### fat-orphans: whether each recovered file ends as its type does (end_check) (2026-12-23, 3bd61328)
+JPEG, PNG, GIF, PDF and ZIP have an end of their own; other types say they
+are not checked. The reading as one contiguous run is an assumption, and a
+file cut or overwritten shows here.
+
+### fat-orphans: directories that fit no known geometry are listed, nothing read by them (2026-12-23, f719cc7f)
+A free cluster that begins with "." naming another cluster was passed over.
+It is listed now, with its entries' names and times; the cluster numbers
+they record are not followed, by fat-orphans, stat or cat.
+
+### GPT copies, damaged images and logs: features, changelog; a ZIP hides no backup GPT (2026-12-23, 76b03051)
+
+### tests: the last mutants of the GPT, VHD and VHDX damage checks; a table past the file's end is said first (2026-12-23, f51a1479)
+
+### vhd: the footer's copy at the start is believed only with all it leads to; raw:PATH opens a file as it is (2026-12-23, 7a159da9)
+From the automated review of 4970510b: a raw disk whose first sector looks like a footer opened as a VHD. Now its
+reserved bytes must be zero and its dynamic header and block table whole; a differencing disk known by the copy alone
+looks for no parent; and the message says how to read the file's own bytes.
+
+### gptcheck: check-disk names no GPT entry the volume list leaves out, and a damaged copy only where it is (2026-12-23, 3321488e)
+From the automated review of 0ea62c47: an entry with a type and no first LBA was called known and listed nowhere, and a
+damaged backup found where the old, smaller disk ended was named at the end of this one. In a copy that fails its
+checks, an entry unlike the good copy's is unexplained too.
+
+### parts: a split set with a part missing in the middle says so (2026-12-23, 54913c5c)
+X.001, X.002 and X.004 were read as a whole, shorter disk of two parts.
+
+### udif: a damaged chunk table is refused, not skipped (2026-12-23, 3c108659)
+A blkx table without its magic was left out, and its part of the disk read as zeros.
+
+### vdi: a block map or data area not at a whole sector is refused (2026-12-23, 04896bc6)
+A flipped bit in the header's data offset shifted every byte of the disk. QEMU refuses both.
+
+### qcow: a qcow2 table or cluster not at a whole cluster is an error (2026-12-23, cbc21e1e)
+A flipped bit in an L1 entry read its table from inside another cluster: up to all the disk it maps came out as zeros.
+QEMU calls such an image corrupt.
+
+### vhdx: a damaged block table is an error, not zeros or the parent's older bytes (2026-12-23, 36cd81c1)
+Blocks past a BAT region too short for the disk, in an undefined state, or partly present with no parent read as zeros;
+a partly present block whose sector bitmap is missing or past the end of a cut file read as the parent's. Short
+metadata items and parent locators raised struct.error; they are refused in words.
+
+### gptcheck: sizes only from a GPT copy that passes its checks; what no GPT keeps is reported (2026-12-23, 36516c16)
+From the automated review of d90e6904: an entry size of 0 in the primary lost the backup's partitions; check-disk took
+the entry array's length from an unchecked header, so what lay there was called known; and with sector 0 gone too,
+neither the primary's fault nor the entries only it has were said. Bytes in unused entries and past the header are now
+unexplained regions, a partition at an LBA past any file's end no longer stops the disk from being listed.
+
+### vhd: a dynamic VHD whose end is cut off or damaged is read by the footer's copy at its start (2026-12-23, 87906f26)
+Only the end was looked at, so a VHD cut short opened as a raw disk of the file's own bytes, without a word.
+
+### gptcheck: a damaged or missing primary GPT is read from its backup, and said (2026-12-23, 9255b980)
+Neither CRC of a GPT was checked: with the primary header or the first sectors gone the disk showed no partitions, and
+a flipped bit in an entry moved its volume without a word. A backup that passes all its checks is read in its place
+(512- and 4096-byte sectors), entries only the damaged primary has are named, and check-disk places both copies.
+
+### partfix: a hybrid MBR's disk lists its GPT partitions again (2026-12-23, 1082c871)
+Sizing each GPT entry by its last LBA (e1d62c33) asked an MBR's own entry for one, which raised, so a disk with a
+hybrid MBR (a Mac with Boot Camp) was read as its MBR alone: every partition only the GPT names was missing.
+
+### tests: a unified log's chunk tag far ahead is not searched for again from each damaged place (2026-12-23, f4498a90)
+
+### evtx: a record that cannot be decoded does not take the rest of its chunk with it (2026-12-23, 56ffb6f6)
+dissect.eventlog stops a 64 KiB chunk at the first record it cannot decode, so one bad byte lost every record after
+it. Reading now goes on at the next record, where the bad one's header leads to it. A record that needs a template or a
+name the bad one holds is still not decoded, unless the chunk passes its checksum: those bytes may be the damaged
+ones, and would give wrong field names. The note says how many records of the chunk were not decoded.
+
+On a Windows 7 System log with random damage, the chunks with a bad record gave 4,975 of their 5,622 records (2,354
+before), none different from the undamaged log's.
+
+### unified-log: what a crafted log can make the reader do is bounded in four more places (2026-12-23, 845387b9)
+From a review of the commit before. What is said once for a file (chunksets not read, --fast skips, oversize records
+not kept, no header) no longer goes unsaid behind a hundred damaged chunks. Each chunk tag is searched for once over
+the data, not from every damaged place to its end, and reading goes on past 10,000 damaged places at most, which is
+said. A chunkset that fails late counts for what was decompressed of it. An LZ4 block that gives its contents as 0
+bytes is refused before it is decoded, and one that gives another length than it says is not used.
+
+### unified-log: a cut or damaged log gives every event that can still be read (2026-12-23, 9fcbd937)
+One wrong chunk size, a file cut short by 8 bytes or one damaged catalog lost every event of the file. The chunks
+before the damage are now read, a chunk cut short as far as it goes, and reading goes on at the next chunk, found by
+its tag; a note says where. Where a catalog is damaged or lost, a process is taken from the catalog before by its
+unique ID, without subsystem or euid, as those were seen to differ between two catalogs. An event cut in the middle
+says so.
+
+The work and memory a crafted file can take are bounded, each limit said when reached: a catalog's names are kept once
+(105 KB took 906 MB); a file's chunksets are held up to 128 MiB, the rest decompressed again when reached, and 2 GiB
+read in all; oversize records up to 64 MiB. A uuidtext file's ranges are found by bisection, not searched from the
+first for every record (2,000 events took 32 s).
+
+Undamaged logs give the same events: 1.2 million events of four files of a macOS 27 archive, compared with the code
+before.
+
+### xfs: a log record is read no further than the next record's header (2026-12-23, 51cfbe7f)
+Any block of a log can claim to start a record of 256 KiB. Each such record was read whole and put through its
+checksum before it was found overwritten, so a log of nothing but headers took 6 s for each MiB (521 MB read for
+1 MB). The cycle stamps are now looked at first, a few blocks at a time. A cycle number equal to the header's magic,
+which XFS never uses, is refused, as with it a header could pass for a stamp.
+
+A record whose data the log ends inside is now noted and passed by; it stopped the reading of the whole log.
+
+### mail: a .dbx folder's deleted text is found past 200,000 blocks, and its records share their text (2026-12-23, c348fc6f)
+After 200,000 message blocks no more were looked at for text whose record is gone, and nothing said so: 3 MB of empty
+blocks ahead of a deleted message hid it. The limit is now as many whole blocks as the largest file read holds, empty
+blocks that lead nowhere do not count toward it, and what is past it is said.
+
+Index records that lie inside one another each kept their own copy of the text they name: an 840 KB file took 1.4 GB.
+A text is now read once and shared, what is read is counted against the size of the file, and a field is cut at
+16,384 characters; both limits are said when reached. Real folders give the same rows as before.
+
+### mail: a recovered Outlook value with a missing block is not read again for each property (2026-12-23, 91962129)
+A value kept in several blocks, one of them no longer in the file, was read up to the missing block and dropped, once
+for each property and message that names it, and none of it counted toward the most read of a store: 15 messages of
+200 properties in a 66 KB file took 23 s and 603 MB. Such a value is now known at once, a value that fails is tried
+once, and what was read for it counts.
+
+Blocks not read because that limit was reached are now said in a note: the message itself says only that its body or
+recipients were not recovered, as it does where they are overwritten.
+
+### volumes: an EnCase L01's volume says its type, so the GUI takes its index for its own (2026-12-23, ba02c6e0)
+
+### ZIP beside a volume: feature, changelog (2026-12-23, cf635218)
+
+### tests: a ZIP in the UFS2 image is tried again among the containers in file systems (2026-12-23, fa31c727)
+The pair (UFS2, ZIP) was left out because the ZIP, near the end of the small image, hid the file system. It passes now.
+
+### open: a DMG or VHD that is the last file of a disk is not taken for the disk (2026-12-23, 013a1ed5)
+A DMG's koly block and a VHD's footer are the last 512 bytes of their file. A disk whose last sector held one was
+refused, partitioned or not ("DMG: unreadable property list", "VHD: no dynamic disk header"), or with a fixed VHD's
+footer read as only as long as that VHD (a 2 MiB ext4 as 64 KiB). When what the trailer places is not there and the disk
+starts with partitions or a volume of its own, it is opened as it is, and the image line names the file at its end. A
+damaged DMG or VHD, with nothing known at its start, is refused as before.
+
+### archive: a ZIP near the end of an Amiga or Commodore disk does not hide it (2026-12-23, 394585b2)
+ADF, HDF, D64, D71 and D81 images have no signature at their start, and a ZIP was looked for from the end before their
+structures were checked. They are checked first now, and the ZIP opens as 0:zip.
+
+### owner: a table built from a ZIP's index is not used for the file system's (2026-12-23, 0343411a)
+The table's key counts the index's entries, so an index of another type with as many entries took the old table. The type
+it was built for is compared too.
+
+### index: one built when the volume was taken for something else is not used (2026-12-23, e50efa87)
+An index was matched to its volume by label and offset, which are the same for the ZIP an earlier build listed as
+volume 0 and the file system there now: `ls` would have shown the ZIP's members as the file system's. The type the index
+recorded is compared too, in the CLI, the GUI (`indexed` is false, so the volume is indexed again) and the disk-wide
+lookups. A type in volumes.json that says archive for what is no archive is dropped and probed again; an APFS
+container's partition was otherwise picked as the volume to open.
+
+### volumes: a ZIP near the end of an unpartitioned disk no longer hides its file system (2026-12-23, 600807b4)
+A ZIP is found from its end record, so in an image without a partition table one in the last 64 KiB (a ZIP or an Office
+document on a full stick) was taken for a self-extracting archive: `info` listed "[0] archive" and said nothing of the
+ext4, FAT, exFAT, NTFS, XFS, UFS, ReiserFS, Btrfs, SquashFS or LUKS volume it lay in.
+
+What the image starts with decides now (cdexp/archive/tail.py). A volume there is volume 0, as it is without the ZIP,
+and its description names the ZIP, which opens as volume 0:zip; without -v no command picks 0:zip. A file system whose
+first structure is there but which its reader refuses is said too. A ZIP behind a program or other bytes is volume 0 as
+before. On a disk with partitions the image line said "zip archive": it says where the ZIP is and how to copy it out.
+
+An image with no ZIP at its end is asked nothing more: over HTTP, info's requests and bytes on seven fixtures are the
+same as before (ext4 2, NTFS 3, exFAT 4, Btrfs 6 requests).
+
+### systemd-journal, narrow GUI: features, changelog; an open journal is no problem; the sweep uses no cloud sign-in (2026-12-23, 663d85e5)
+
+### gui: a cloud row names whose key encrypts it, and shows the listing's warning (2026-12-23, 7c62d726)
+The Google Cloud view called every customer's key customer-managed, which is
+wrong for a customer-supplied one. It now says which, or that the kind is not
+known. Both it and the AWS view show the listing's warning under the row, and
+the Open button is described by it for a screen reader.
+
+The sweep's cloud_search step checks both, on lists handed to the browser.
+
+### gui: the file list's dates are whole under wider text spacing (2026-12-23, c3ee9734)
+With the letter and word spacing of WCAG 2.2 1.4.12, a date needed 173 pixels
+in a column of 160 and, in a column of both clocks, 214 in 190: the end of the
+time was cut off. The date columns are 184 and 232 now; Kind and Deleted, cut
+too, are 120 and 100.
+
+The sweep's new text_spacing step fails at the old widths.
+
+### gui: one pane at a time in a narrow window, so 400% zoom is usable (2026-12-23, 8ea6f69a)
+Under 1000 CSS pixels wide (the three panes' least width) the GUI shows the
+Explorer, Files, Properties or Activities pane alone, with buttons to move
+between them; the focus goes with the pane shown. Only the file list and tables
+scroll sideways at 320 pixels (WCAG 2.2, 1.4.10). A disk's chevron opens it in
+the tree without leaving it. Nothing changes from 1000 pixels up: screenshots at
+1000, 1100 and 1280 differ only in the title bar's version text.
+
+The sweep's new reflow step fails on the old build.
+
+### system: a journald-only Linux root's note names systemd-journal (2026-12-23, ebfda678)
+The note said that its boots are in /var/log/journal, not read here. systemd-journal reads it now.
+
+### systemd-journal: list the entries of a Linux system's journal (2026-12-23, 01190ed1)
+`cdexp systemd-journal`, and the same analysis in the API: one row per entry of /var/log/journal and /run/log/journal
+(or the files given), with its UTC time, its monotonic time and boot, host, unit, sender, priority and message, the file
+and the sequence number. --unit, --grep, --after, --before and --limit narrow it; --fields gives every field as JSON.
+An entry no list in its file leads to has listed false. A value not read is said in its row, a file not closed or
+damaged in the notes, and entries left out by a filter that could not read them are counted.
+
+On a synthetic 128 MiB file in an ext4 image (254,788 entries), on a machine with other work running: 6.2 s to CSV and
+3.0 s with --unit, 180 MB of memory at most; journalctl -o json took 3.8 s.
+
+### systemd-journal: a reader for systemd's journal files (2026-12-23, 311d665d)
+Written from systemd's Journal File Format document; no code taken. Both layouts (regular, compact), keyed and
+Jenkins-hashed files, and values in zstd, xz and LZ4 are read. Entries are read from the file's lists, then every object is
+walked for entries no list leads to, which are marked. A file not closed or cut short is read as far as it goes, and
+said so. Arrays and entries must go forward through the file, so no loop is followed; a value is read to 1 MiB, an
+entry to 16 MiB, and a file's values to a bound set by its size.
+
+Checked against journalctl (systemd 255) on 100 journal files of a running system: 3,899,570 entries and 97,474,097
+fields, all the same. Those were all compact, keyed and zstd. The other forms, unlinked entries and damage are checked on
+synthetic files made by the tests; journalctl --verify passes the undamaged ones in all 16 combinations.
+
+### ReFS log and logfile names: features, changelog (2026-12-23, eb861133)
+
+### logfile: a folder keeps its long name in the paths below it (2026-12-23, 3cf5b3b9)
+The logfile analysis names each MFT record by the last $FILE_NAME index entry the log adds for it. Windows logs
+a file's 8.3 entry (DOS namespace) after its long one, so on a volume with 8.3 names a folder took its short
+name in the paths of everything below it: /COMPRE~1/lznt1/text.txt for /compressed/lznt1/text.txt. The
+decoder now keeps each name's namespace; an 8.3 name no longer replaces a record's long name, and the row of
+the 8.3 entry itself still shows it.
+
+On an NTFS volume built and recorded on Windows 11 Pro 26300 (2026-12-23), 423 of the 5,366 rows with a path
+named a folder above by its 8.3 name; now none do. 227 of the volume's 229 recorded entries have their name's
+addition in the log under their path; the other 2 were added under a folder renamed since.
+
+### ReFS: a log-only file's times are the latest it logs (2026-12-23, f449de2b)
+A file listed under /$LogOnly had the times of the insert that named it. A file written after that has newer
+ones in its table's later root (0x04's record: created, modified, changed and accessed at +0x00), which is what
+Windows shows. timeline() keeps them as each event's latest_times, as it keeps the latest size; the index uses
+them for the log-only entries. The mlog analysis still shows each event's own times.
+
+On the Windows 11 Dev Drive of 2026-12-23, 7 of the 14 log-only files had a modified time up to 18 ms older than
+Windows'; now all 14 have Windows' created, modified and accessed times. The record's first, second and fourth
+times matched Windows' created, modified and accessed times for each of the 108 live files with such a row.
+
+### ReFS: a log-only file's size from its table's new root (2026-12-23, b0293498)
+A file created after the checkpoint is listed under /$LogOnly with the size the metadata log gives. The log
+gave it only from a 40-byte 0x03 row, which ReFS writes for a file whose data is kept in its record. A file
+whose data is not (anything past a few hundred bytes) logs its size only in the 124-byte record of its table's
+new root (0x04): times, attributes, size at +0x30, allocated size at +0x38.
+
+On a Windows 11 Dev Drive (ReFS 3.14) built and recorded on Windows 11 Pro 26300 on 2026-12-23, 11 of the 14
+log-only files were shown as 0 bytes; now all 14 have the size Windows gave. +0x30 held the size Windows gave
+for each of the 108 live files with such a row.
+
+### at:OFFSET containers: feature, changelog, whose key a merged volume needs (2026-12-23, e59a312f)
+
+### at:OFFSET: the volumes of an APFS container or ZFS pool there (2026-12-23, 9cc24047)
+A file system the partition table does not list opened as at:OFFSET with no APFS or ZFS container tree, so an encrypted
+volume in one could not be opened. Its volumes are now listed by the same code as a partition's, labelled
+at:OFFSET[:SIZE]:apfsN and :zfsID (@snapN and @txgN after them), and unlocked with the same options and messages; each
+key opens its own label only. `info -v at:OFFSET` lists a place, and the API's metadata route gives its volumes. A
+locked volume at an offset is 423 in the API, as a listed one is, not 404.
+
+An APFS container whose volumes cannot be listed (a failed checksum) says so, at an offset or in a partition: it was
+listed as if it were nothing. So does one longer than the room it has. A command given the container itself names the
+volumes in it. A merged Mac volume is unlocked by its own label too, with its Data volume's password, and the API
+opens a listed dataset's LABEL@txgN.
+
+### logins, packages: the layout note is no problem, dpkg's journal files bounded together (2026-12-23, 25b6c6ab)
+
+### tests: login records and dpkg's database against the system's own tools (2026-12-23, 0f3e2f21)
+Files made from fixed seeds are read by cdexp and by utmpdump, last, lastlog
+and dpkg-query, and the two compared: every record type, IPv4, IPv6 and
+IPv4-mapped addresses, full-length fields, bytes that are not UTF-8, clock
+steps, times past 2038, a cut last record, both record sizes; package
+states, Multi-Arch, odd field spelling and versions, and dpkg's journal.
+The usual run takes a second and a half; CDEXP_LINUX_TOOLS_SEEDS=2000 runs
+8,000 cases in 39 s, all agreeing.
+
+### packages: an apt history line of up to 4 MiB is read (2026-12-23, ccb3b895)
+A line over 65,536 characters was not read, only said to be there, and one
+large upgrade passes that: a real history has a line of 85,221, whose
+packages cdexp did not list. Each name is matched on its own, so the time
+grows with the length alone: 800,000 names in two 4 MiB lines take 0.8 s.
+That real history now gives as many packages of each action as a separate
+count does (2,443 installed, 2,119 upgraded).
+
+### packages: apt's failed, cut-short and disappeared runs (2026-12-23, 3a923c02)
+apt ends a failed run with an Error line in its history. Its packages were
+listed as any other run's; each row's note now gives the error. The packages
+apt lists as Disappeared (another took over their files) are rows too. A run
+a crash cut short, with no empty line after it, no longer gives the next run
+its Requested-By, and a name not in apt's form is counted in a note, not
+skipped without a word.
+
+### packages: dpkg.log's disappearances are listed, and lines not read counted (2026-12-23, d1188dd7)
+When a package takes over all of another's files, dpkg drops the other one
+and logs "disappear": how it left the system, and not listed until now. A
+line of dpkg.log that is cut short, damaged or longer than 4,096 characters
+was skipped without a word; a note now gives how many and the first one's
+number. A line ends at a line feed alone, so a form feed no longer makes two
+lines of one. Checked against the log of a real dpkg 1.22.6 run.
+
+### packages: the changes an interrupted dpkg left are read (2026-12-23, 0db0aab6)
+dpkg writes each change of a package to /var/lib/dpkg/updates and merges
+them into status as it ends. After a crash or a power cut the files stay,
+and dpkg and dpkg-query read them over status. cdexp read status alone, so
+it gave the state before the interrupted run with no warning. `packages`,
+`webapps` and accounts' packages_by_name now read them too; each such row's
+source names the file and its note what status says, and a note counts them.
+
+### packages: each architecture of a package has its own state (2026-12-23, 7821d9de)
+dpkg keeps one record per architecture of a Multi-Arch package, and cdexp
+kept one state per name, the last read: with libc6:i386 removed and
+libc6:amd64 installed, every libc6 row said installed_now false and a
+"state now" row said it was removed; the other way round, a removed one
+read as installed. installed_now and the "state now" rows now go by package
+and architecture, and those rows name it. An "all" package, which apt's
+history names by the system's own architecture, is one package still.
+`webapps` no longer lets a removed architecture hide the installed one.
+
+### packages: a package with triggers still to run is installed (2026-12-23, 48eb45cc)
+dpkg's triggers-pending and triggers-awaited states are of packages
+unpacked and configured, which dpkg -l shows as it and iW. cdexp gave them
+installed_now false and a "state now" row under "not installed now";
+`webapps` left out such a web server, and accounts' packages_by_name such
+a package. The note on packages not installed now names the part-installed
+ones too, which it called removed.
+
+### packages: dpkg's status is read by dpkg's own rules (2026-12-23, 488951ae)
+A stanza was split at every line end Python knows (form feed, U+2028 and
+others), so a Maintainer line holding one could give its package another
+Status than dpkg reads. A field name in another case or with no space after
+its colon was not seen, and stanzas parted by CR LF ran together. Each is
+now read as dpkg-query 1.22.6 reads it.
+
+### logins: 64-bit ARM login records are read at their own size (2026-12-23, 40022fd3)
+glibc on 64-bit ARM (and RISC-V and LoongArch) writes utmp, wtmp and btmp
+records of 400 bytes and lastlog records of 296, with 64-bit times. cdexp
+read every file as the x86 sizes, 384 and 292, so on such a server's disk
+the records were wrong without a word: of the 675 records in one real
+wtmp, 607 came out as EMPTY with no note and 67 as an unknown type, and
+the one login in lastlog was given to another uid.
+
+Nothing in the file says which size it has, so the records do: the size
+that gives known types, microseconds under a second and clean text wins.
+A note says when the 64-bit ARM size is used, and when both fit equally.
+With the fix all 675 records agree with utmpdump in pid, user, line,
+host, address and time.
+
+The boots `system` and `text-logs` take from wtmp are right with it. A
+64-bit time can lie past year 9999: such a boot is left out of
+`text-logs`' check of the years, and does not stop it.
+
+### QNX and CramFS, Google Cloud's reader lock, pairs of formats: features, changelog and backlog (2026-12-23, c52a3456)
+One cap in qnxfs.py is written as a slice, as test_bounded asks.
+
+### tests: inner: over every way a file system or an archive hands over bytes (2026-12-23, 6a8bd7ca)
+The tests opened chosen pairs of file system and container. A container
+reader asks inner: only for a size, seeks and reads, so two sets cover the
+pairs without a full cross product:
+
+- 45 files, each a different way of handing bytes over (runs, fragments,
+  holes, unwritten extents, inline and resident data, tails, each
+  compression, deduplication): scattered reads through inner: match the
+  whole file, and the whole has the SHA-256 its writing system recorded.
+- ZIP, tar.gz, solid 7z, qcow2 and E01 (and VHDX where it fits) inside 11
+  file systems, ISO and UDF discs and 11 kinds of archive read the same as
+  the same bytes in a local file.
+
+161 cases, committed fixtures only, 62 to 75 s on the ZGX at load 13 to 14,
+under 0.9 GB of temporary files. With InnerDisk.readinto's seek removed all
+161 fail.
+
+Not made here: NTFS LZNT1 and WOF, EFS, ext4 inline data (no committed
+image holds them), containers in file systems whose files are compressed or
+checksummed (the bytes are checked, not a container), RAR as the outer
+archive.
+
+### gcp: a reader whose close was cut short is not shared (2026-12-23, 6bfa98be)
+A `gcp close` that was killed, or stopped with Ctrl-C, after it asked Google to delete the reader leaves its
+entry in the list, and Google goes on deleting. A `gcp open` right after could still see the reader running,
+attach its disk and lose it. The close now marks its entry `closing` in gcp.json before it asks, and `gcp open`
+starts a reader of its own instead. Running the close again finishes it, as before.
+
+`closing` is also in GET /api/gcp/opened. The cost: after a close that failed before it deleted anything, the
+next open makes a new e2-small reader where it could have shared the old one.
+
+### gcp: open, close and cleanup take turns in a project, across processes (2026-12-23, efe5a711)
+`gcp close` decided from the list of opened disks whether another disk still used the reader, then deleted the
+VM. A `gcp open` in another process that attached a disk to the same reader meanwhile lost its reader, and its
+saved name read from a VM that was gone. The lock there was held in one process only.
+
+- gcp.readers_held: a lock file per project, held from choosing the reader until gcp.json says who uses it. The
+  system lets it go when its holder is killed. Threads of one GUI take turns by it too.
+- Per project, since two more races were found that a lock per reader would leave: a close that found no reader
+  left deleted the firewall rule under an open in another zone, and `cleanup --yes` deleted a disk an open had
+  made but not attached yet.
+- One that waits says so every 10 seconds and gives up after 30 minutes, with no reader changed. Taking the
+  snapshot and waiting for the reader to boot are outside the lock, so nobody waits for those.
+- After a wait, open checks again that its name is free, and close that the entry is the one it was asked for.
+- The GUI's cleanup is a request, not a job: it waits 20 seconds, then answers 409 gcp_busy.
+- `gcp preserve --sha256` or `--compare` still writes its custody record when its reader cannot be closed because
+  another command has the readers, and says which name to close.
+- Google Cloud commands in the GUI no longer wait for Azure and AWS ones, or they for these.
+
+Tested with two real cdexp processes and a stand-in for gcloud, stopped in the middle of a call: without the lock
+all five orders lose a reader, a disk or the rule. Not run against Google Cloud.
+
+### cramfs: a block that starts with XZ's magic is read as XZ (2026-12-23, 0c7aa633)
+Patched kernels compressed CramFS blocks otherwise than with zlib, and such a
+file was refused. A block that starts with XZ's magic, which no zlib stream
+does, says what it is: it is decompressed as one XZ stream, to 4 KiB at most,
+with at most 128 MiB for its dictionary. LZO and LZ4 blocks carry no mark, so
+they stay refused, and the message now says that is one thing a block that
+does not inflate may be.
+
+Tried only on images the tests build: no patched kernel's image was read, and
+which patches wrote XZ streams is not established.
+
+### cramfs: direct block pointers (images made to be run in place) are read (2026-12-23, ff05e98b)
+A file with a block pointer marked direct was refused. The mainline format is
+now read: bit 30 set gives where the block starts (times 4), a stored block is
+4 KiB (a last one what is left), a compressed one has its length in 2 bytes
+first, and a block without the bit starts where the one before it ended.
+
+One case stays refused: a direct, stored last block of a file whose size is a
+whole number of 4 KiB blocks. The kernel's cramfs_read_folio takes its length
+from the size's remainder, 0, and reads zeros although the pointer names data;
+the message gives where that data is.
+
+Checked against the kernel's header (flags, shift) and the code of
+cramfs_read_folio in the 7.0.0-1028 cramfs module, and on images the tests
+build: mkfs.cramfs writes no direct pointer and util-linux 2.39.3's fsck.cramfs
+refuses such images, so no other tool's image was read.
+
+### qnx6: a name a cleared directory slot still holds is listed, by name alone (2026-12-23, a250f7c3)
+A slot cleared (inode number 0, or name length 0) was passed over, name and
+all. It is now listed as a deleted entry of kind "other", as JFFS2's and
+UDF's names with nothing left are: no inode, size, times or contents are
+claimed, reading it is refused, and the note says which tree's folder held
+it (the current one or the earlier snapshot's). A long name's slot holds no
+name itself and is not listed; nor is a name already listed as deleted with
+its contents.
+
+The test slots are made by clearing fields in Fox-IT's images: how QNX
+itself clears a slot was not seen on a volume it wrote.
+
+### qnx4: a deleted file's blocks looked up in /.bitmap (2026-12-23, c7dbfa8b)
+Whether a deleted file's bytes may be a later file's was "unknown" on QNX4.
+The volume's bitmap (/.bitmap, the file Linux's qnx4 driver takes) tells: the
+recovery field and header now give (blocks, in use now), and the note says it,
+as on QNX6 and UDF. It stays unknown where there is no bitmap, it cannot be
+read, it does not cover the file's blocks, the extents do not hold the file's
+size, or the bitmap has its own blocks or the root folder's as free.
+
+The bit order (bit b is block b from 0, least significant first) was checked
+on the one QNX4 image QNX made: its highest set bit, 52, is its highest live
+block, and every live file's block is set. The deleted files are made by
+editing that image; none was seen on a volume where QNX itself deleted.
+
+### qnx6: a deleted file's note says free only when the bitmap covers it (2026-12-23, 0406398f)
+Its note counted a block past the end of the block bitmap as free, so a
+bitmap too short (or of no bytes, as a crafted superblock gives) read as
+"free in the current snapshot", where the recovery field already said
+unknown. The note now says it is not known.
+
+### check-image samples and cloud key notes: features, changelog and backlog (2026-12-23, b41819e0)
+
+### docs: the cloud key notes in the architecture and test tables (2026-12-23, 255d388e)
+
+### gcp open: a customer-supplied key is refused before anything is made (2026-12-23, d47917e6)
+A disk or snapshot under a customer-supplied key (CSEK) went on: with --snapshot cdexp asked for a snapshot, and for a
+snapshot it made the firewall rule and then asked for the reader, which Google refuses without the key. `gcp open`,
+and the GUI's job, now stop first, say why and give the way on: someone with the key makes a disk from it and a
+snapshot of that disk under other keys. With a Cloud KMS key (CMEK) it warns, names the key and goes on: Compute
+Engine's service agent uses that key, not the reader VM, and whether it may is not known until Google tries.
+
+Neither was tried on a live encrypted disk.
+
+### gcp: the listing says whose key encrypts a disk or snapshot (2026-12-23, c2ef23be)
+`gcp disks` said nothing of a customer's encryption key, and the GUI API's `encrypted` did not say which kind. A row
+under one now has a line on what reading it takes: a customer-supplied key (CSEK) cannot be opened, since Google does
+not keep the key and `gcp open` cannot give it; a Cloud KMS key (CMEK) is named, and whether Compute Engine may
+decrypt with it is said to be not known. So is a snapshot that names no key although its source disk had one. The API
+rows gain `customer_key`, `kms_key`, `source_customer_key` and `warning`. A supplied key's SHA-256 is not shown.
+
+It reads fields the two lists already return (diskEncryptionKey, snapshotEncryptionKey, sourceDiskEncryptionKey); no
+call is added. Checked on answers made up from the Compute API's field names, not on a live encrypted disk.
+
+### aws: a KMS key that cannot be used is said with the way on (2026-12-23, 6d6ef7fe)
+When a snapshot's key refused the sign-in, `aws open` and any command reading the snapshot gave only EBS's own error.
+They now add the two ways on: the key's owner allows kms:Decrypt, or a sign-in that can use the present key makes a
+copy under another key with `aws preserve NAME --kms-key KEY`. The copy needs the present key too, and that is said,
+so nobody expects it to get round a refusal.
+
+A refusal is known by the Reason in EBS's error (DEPENDENCY_ACCESS_DENIED, DEPENDENCY_RESOURCE_NOT_FOUND,
+INVALID_CUSTOMER_KEY), not by its text. A key not found also came as ResourceNotFoundException, which `aws open` took
+for a new snapshot EBS did not see yet and waited on for 5 minutes; it now stops at the first answer.
+
+Checked with botocore's own parser and EBS service model on answers made up here, not against AWS.
+
+### aws: the listing says what an encrypted snapshot needs to be read (2026-12-23, f04bf93b)
+`aws disks` said only "encrypted". It now adds, once under the list, that this is encryption at rest, which EBS
+undoes as it is read if the sign-in may use the KMS key (kms:Decrypt), and that BitLocker or LUKS inside the guest is
+separate and opens with `cdexp unlock`. An encrypted snapshot another account shared gets a line of its own: sharing
+it does not share its key. `aws open` names the key's ARN first. The GUI API's rows gain `kms_key` and `warning`.
+
+Only what the listing proves is said: whether this sign-in may use the key, and whether AWS or the customer manages
+it, are not in it, and asking (kms:DescribeKey) would need another permission. No call is added.
+
+### check-image: --sample reads a share of the chunk checksums, and an interrupted sample resumes (2026-12-23, a994f1fc)
+A sample is never said to verify: no whole-image hash is computed, verified is false, and the report says
+how many of how many chunks were read. E01, Ex01 and AFF4 with block hashes; AFF is refused. The chunks
+are spread and fixed by a seed. Progress is kept in the cache, and a changed image is not continued.
+The whole-image check is unchanged: the state of a hash cannot be saved, so it does not resume.
+
+### usb: an XP setupapi.log section whose header has no words after its numbers (2026-12-23, 4f9ee45a)
+A real XP log (NIST CFReDS's Hacking Case) opens 78 of its 190 sections so,
+three of them with an install that finished. The format is now checked on that
+log, which has no USB storage device in it; the docs and note say both.
+
+### usb: Windows XP's setupapi.log read for devices' first installs (2026-12-23, 0556ad4c)
+Where an installation has no Windows/inf/setupapi.dev.log, usb now reads XP's
+Windows/setupapi.log. A time is given to a device only by a section that names
+its instance: setupapi_first_install_local is the first that says the install
+finished, and setupapi_unfinished_local with setupapi_unfinished says of an
+earlier one that does not. setupapi_log names the log. Output for Vista and
+later is unchanged. A null setupapi no longer says XP's format is not read.
+
+The parser was written from the format Microsoft documents ("Interpreting a Sample
+SetupAPI Log File"). It was not checked against
+a real XP log, only against samples made up from that format (the one XP image
+at hand lists no USB storage device); the output and the docs say so. The log
+is read up to 64 MiB and its lines up to 4096 characters, as before.
+
+### tests: the platforms table's Windows on Arm gaps checked against the locks (2026-12-23, 5965b1c0)
+The table's list of packages with no win_arm64 wheel must match the
+locks' markers and the pyproject extras' markers. The versions the
+table names for locked wheels must match the locks, and every locked
+pin carries hashes. The locks cannot say which wheel exists for which
+platform (a hash names no file), so the per-release wheel rows stay
+manual.
+
+### sqlite: known rows' types worked out once, each comparison charged (2026-12-23, 5d8a47a9)
+The commit security review of 7aa90692: many cut rows of one key, each
+compared with every known row, encoded the same long texts again.
+
+### sqlite: a cut row is compared by its types too, and free pages keep their doubt (2026-12-23, 7aa90692)
+The commit security review of a9d66cf7: a text's length or a number that
+differs from the known row's makes it another row; a free page may have
+held a long value; the free list has a budget of its own.
+
+### sqlite: what deleted WITHOUT ROWID rows leave out is said (2026-12-23, a9d66cf7)
+The commit security review of 22147afd: a page outside the free list may
+be part of a long value in use, and is said to be; a cut row is a copy
+only when its whole key and all that is left agree, and copies are
+counted; tables past the cap are told of, dropped ones keep half of it.
+Names in notes are bounded, and kept rows are charged to the budget.
+
+### tests: an index in use has entries of the table's shape (2026-12-23, 0faf8307)
+
+### sqlite: deleted rows of WITHOUT ROWID tables (2026-12-23, 22147afd)
+Found in the free space of the table's own pages and on pages nothing
+uses now. SQLite writes over a freed cell's first types: the freed
+space's size gives them, and a value with more than one reading is null
+with a note of what it may be.
+
+### mail: a message's parts, and a truer note (2026-12-23, 66a77d68)
+mime_parts names the types of the parts each mbox or .dbx message has,
+so a copy that never had an attachment is told from one stripped of it.
+multipart/alternative does not rule an attachment out: a real one holds
+two files.
+
+### diff: categories for what Windows writes itself (2026-12-23, 63080341)
+Windows upkeep, event logs, registry, browser history, NTFS metadata:
+told by a file's own form, not its folder, and never noise. Windows
+XP's Internet Explorer cache is noise, as later Windows' is.
+
+### udf: only a file's own moved packets make its blocks unknown (2026-12-23, 3970cc03)
+
+### Deleted files on UDF, QNX6 and JFFS2: blocks in use again (2026-12-23, 52ba3a2d)
+Whether a deleted file's bytes may be a later file's was always unknown
+there. UDF's space bitmap and QNX6's tell; a JFFS2 piece names its file.
+Any doubt stays unknown: a disc not closed, moved packets, no bitmap.
+
+### journal: --exclude finds a deleted file's folder (2026-12-23, 5049fb09)
+Windows 10 deletes a file by renaming it into /$Extend/$Deleted, so an
+exclude of its folder did not match its last records, while --under did.
+A note counts those left out. Found by the MCP server's replay.
+
+### tests: the older rows' search spends its own budget (2026-12-23, e780f436)
+
+### tests: tables ruled out by their types alone (2026-12-23, f26b17b0)
+
+### sqlite: a cell pointer at a page's end; the older rows' own budget (2026-12-23, 33fa3e19)
+The commit security review of f8629521: a crafted pointer ended the
+reading with an error, and the search for rows from before a column was
+added could use up that for freed cells, or be used up by it.
+
+### sqlite: one rule for a cut piece on another table's page (2026-12-23, f8629521)
+
+### sqlite: deleted rows from before a column was added are found (2026-12-23, ae06d88a)
+They hold fewer values than their table has columns, and were looked for
+with all of them. Taken only where lengths confirm them. A cut piece on
+one table's page is no longer another's row. Of 16,813 deleted rows made
+at random, 1,268 were found before and nearly all are now.
+
+### sqlite: a skipped table is named where it is skipped (2026-12-23, e5db1399)
+The commit security review of 61d22c8e: the search of the texts takes
+fewer forms of a statement than the schema's records do.
+
+### tests: a dropped table of SQLite's own is named too (2026-12-23, 370a0631)
+
+### sqlite: one place names the tables not looked for everywhere (2026-12-23, 61d22c8e)
+
+### sqlite: tables whose deleted rows are not looked for everywhere are named (2026-12-23, 0f2bc701)
+The commit security review of d111d0c9.
+
+### tests: the stray schema page is one that reads (2026-12-23, 50a65590)
+
+### sqlite: no name keeps a table's rows out; SQLite's own are listed (2026-12-23, d111d0c9)
+The commit security review of 245a6e8b. SQLite's own tables were passed
+by for their names, which the evidence can forge: their rows are given
+too now. Only sqlite_master's own pages choose between two encodings.
+
+### sqlite: only SQLite's own tables are passed by; encoding by the schema (2026-12-23, 245a6e8b)
+The commit security review of 2e97980d. A table is taken for SQLite's own
+only by its exact name in both places. Of two encodings named, the one
+sqlite_master's records read in is used, or the note says it is a guess.
+
+### sqlite: the notes' capped lists use the shared helper (2026-12-23, 02b97b9a)
+
+### sqlite: rows of two tables of one name kept apart; names; encoding (2026-12-23, 2e97980d)
+The commit security review of ade15d17. A name in sqlite_master that its
+statement does not have is said and hides no table; where two headers
+name two encodings, the one the schema is written in is used.
+
+### google-drive: a time with a fraction of a second is read again (2026-12-23, 6ec3379f)
+7ee44318 refused it as no whole number, and the row's time was lost
+(found by the MCP server on a real image).
+
+### sqlite: a new table hides no earlier one of its name; bounds; encoding (2026-12-23, ade15d17)
+The commit security review of f371a424. An earlier table's deleted rows
+are looked for though a WITHOUT ROWID table has its name now. A -wal does
+not change the encoding the database's own header names. Overlapping
+cells and repeated statements are read within a budget.
+
+### sqlite: WITHOUT ROWID tables, and every way to declare a table (2026-12-23, f371a424)
+Their rows are read from the index they are kept in. Computed columns are
+not stored, so no longer shift the values after them; keys declared in
+other ways give their value. Long CREATE TABLEs are followed, and an
+encoding named only in the -wal is used. Checked against SQLite on 2,520
+random databases.
+
+### tests: the manifest's two new columns in the black-box list (2026-12-23, 328bd2b6)
+
+### sqlite: free space cannot spend the schema budget of tables in use (2026-12-23, c8e58f2d)
+The commit security review of 7ee44318. Tables in use have a parsing
+budget of their own, and one it does not reach is named. google-drive:
+no column's bytes reach the output.
+
+### tests: an earlier page copy whose present owner has the same columns (2026-12-23, 8e8dfa7e)
+
+### sqlite: an earlier page copy's table is not assumed; bounds; odd types (2026-12-23, 7ee44318)
+The commit security review of b63cdeb0. An earlier copy of a page is tried
+as every table that fits it whole before its present owner, and says its
+table is a guess. Schema texts are parsed once within a budget, notes are
+short, values are capped. google-drive takes a value of any type.
+
+### sqlite: a row in use is its own table's, and none is lost (2026-12-23, b63cdeb0)
+Rows were given to the first table whose columns they fitted: those of one
+table came back as another's with the same columns. Rows older than an
+ADD COLUMN, or of an undeclared type, were not given. The page's own table
+decides now, as in SQLite. 105 real tables, 1,567 rows: 8 counts were
+wrong, none is now.
+
+### cat, the viewer and Properties say a deleted file's clusters are in use again (2026-12-23, f070a0d9)
+The header, hash rows and manifest said it; a person reading the file in the
+GUI or with cat did not see it. Checked in the browser at two sizes.
+
+### tests: the download tests' stand-in entry has a deleted flag, as every entry does (2026-12-23, ab422f2b)
+
+### Export manifest: a deleted file's clusters in use again, in its row (2026-12-23, 62fd5d5b)
+An exported copy of a deleted file can hold a later file's bytes, and its
+row did not say so: clusters and clusters_in_use, and a note. On a real
+Windows 10 disk 321 of 400 deleted files have clusters in use again.
+
+### tests: clusters in use counted for runs that start inside a bitmap byte (2026-12-23, e5003e47)
+
+### A deleted file's download and hash row say its clusters are in use again (2026-12-23, f21a11b9)
+The bytes of a deleted file read by path or @N can be a later file's, and
+only the entry route said so. X-Cdexp-Recovery gives the clusters read and
+how many are in use now, or unknown on any doubt. ntfs_recovery no longer
+counts clusters it could not look up as free.
+
+### sqlite: only a real schema record is passed by unsaid; failed checks counted (2026-12-23, b957b495)
+The commit security review of e57a3248. A cell is a schema record only on
+sqlite_master's own pages and as SQLite writes one. Header bytes are charged
+to a page's budget whether or not they make a record.
+
+### sqlite: a crafted cell hides no deleted row, and the check is bounded (2026-12-23, e57a3248)
+The commit security review of dca6589b. Only a cell laid as SQLite lays one
+is passed by, one that is no plain schema record is told of, and the headers
+read are bounded by the page's size.
+
+### sqlite: tables not read are said, and no schema text among deleted rows (2026-12-23, dca6589b)
+A WITHOUT ROWID table was listed as read, with none of its rows. A piece of
+a CREATE TABLE statement in use could be given as a deleted row: a whole
+record in use is not carved now (6 of 2,813 rows of 25 real databases, all
+such pieces). Notes say why there are no rows; --table ignores case.
+
+### browser-history: a WebDAV share's server named, not its port (2026-12-23, 0fed0727)
+The commit security review of 7620a9b7. SERVER@SSL@8443 was given as 8443, a
+name before @localhost as this computer's, and a server of one letter as a
+drive.
+
+### browser-history: url_kind, what a URL points at (2026-12-23, 7620a9b7)
+file:, outlook: and a browser's own pages were listed among the web sites.
+A file opened from another computer names it in host, Firefox's form too; a
+res://C:... page no longer has the host "c".
+
+### --clock-corrected: time_estimated, the estimated time as a field (2026-12-23, a055c3fa)
+Where nothing is corrected but the session's offset was estimated or
+measured, the time less that offset was only words in clock_note.
+clock-changes' summary.sessions has the number, estimate_seconds.
+
+### ext-deleted: generation, a column of its own (2026-12-23, 311a1bb2)
+With the inode number it tells the files that held it apart; it was only in
+earlier_file's text.
+
+### persistence: web scripts newest change first over all web roots (2026-12-23, 95b6844b)
+By root, a script changed last came after 25 untouched ones of a root earlier
+by path.
+
+### reg --clock-corrected: a corrected time no calendar holds no longer ends it (2026-12-23, 8a42564e)
+The commit security review of f3a56e49. The key keeps its note, which says
+the corrected time cannot be read.
+
+### reg --clock-corrected: a check the shared correction already makes, removed (2026-12-23, f3a56e49)
+A mutant showed it did nothing: ops.clock_corrected refuses a volume that is
+not NTFS.
+
+### reg --clock-corrected: key times written on a wrong clock (2026-12-23, 92b2dcd5)
+Beside each key's time, the corrected one or a numbered note on why there is
+none; written_corrected and clock_note in --json. A corrected time keeps its
+100 ns: cli._when dropped what was past the microsecond.
+
+### A symbolic link given as a path is said, not passed by (2026-12-23, b118a098)
+Nineteen analyses that take PATHs skipped a link, a device or a socket with
+no note, and the other paths' rows hid it. Read in the code by the MCP
+server's session.
+
+### clock_checked: a line that did nothing removed; TODO: a symbolic link given as a path (2026-12-23, 2d3dad1a)
+
+### --clock-corrected: a row's first time keeps its own warning (2026-12-23, 87c1d8f0)
+A note on a second time (one of Prefetch's run times, a download's end) took
+the first one's away: that its clock is not known, or an estimate. One check
+for both callers. Found by the commit security review of 19915f8a.
+
+### --clock-corrected: one time that cannot be read no longer ends the run (2026-12-23, 19915f8a)
+A time past the year 9999, which evidence can hold, ended evtx, prefetch,
+browser-history, lnk and journal with an error. The row is listed with a
+note. Found by the commit security review of a6da1186.
+
+### lnk, journal: times written on a wrong clock, corrected beside them (2026-12-23, a6da1186)
+--clock-corrected (API clock_corrected), as evtx and prefetch have it.
+
+### Windows: a disk and its volume are not taken for one path (2026-12-23, 98790e39)
+os.path.exists can say on Windows 11 24H2 and later that IMAGE:VOLUME, which
+names a stream of IMAGE, is there when it is not, so check-times --also took
+the whole text for the disk. Such a path counts only where GetFileAttributesW
+finds it too.
+
+### Windows: read a settings file again when a save is putting it in place (2026-12-23, 1e28dfbd)
+Windows refuses to open a file at the moment another process replaces it. The
+save tried again; the readers did not, so cdexp add could end with an error,
+and the examiner's zones, the placements, the open case and the GUI's settings
+read as none set. All go through private.read_text now.
+
+### journal: where a deleted file was, and where a file is now (2026-12-22, 33f115b2)
+Windows 10 deletes a file by renaming it into $Extend\$Deleted under a name
+of digits. path_before_delete gives where it was, and --under and a lifecycle's
+deleted_as go by it: --under left such deletes out, and a file deleted from the
+Recycle Bin that way read as moved out of it. path_now is the path of a file
+still on the volume.
+
+### packaged-builds: Windows signing is set up (2026-12-22, b279a1d0)
+
+### launched, packages: a CSV that ended with a KeyError; an impossible run time (2026-12-22, a92d5961)
+A jump list's own row in launched had no per_path, and a package gone from
+dpkg's status had no by_hand: JSON did not show it, the CSV stopped there. Each
+row has every column now. The new note on first runs compares only times that
+are dates, so a planted prefetch time cannot end the listing.
+
+### launched: say why a first run can be later than the last (2026-12-22, 64f67037)
+Windows writes a prefetch file some seconds after the program starts, so a
+program run once has a prefetch_first later than its last_run, which read as
+an error. A note counts such rows and says which the delay does not explain.
+
+### journal: lifecycles mark the renames of a wiping tool (2026-12-22, 6de6f90c)
+SDelete and Eraser rename a file many times before they delete it, and a
+lifecycle said so only in its names. wipe_renames marks five or more quick
+renames in one folder, each to a new name of the same length: the 10 files
+Eraser wiped on the CFReDS Data Leakage PC, and none on a Windows 10 image.
+
+### workflows: ci.yml and docs.yml are YAML again (2026-12-22, ea6a3eb7)
+A colon and a space in an unquoted command. GitHub could not read ci.yml and
+recorded a failed run at every push.
+
+### docs workflow: install what cdexp needs before staging the pages (2026-12-22, 66aac7f7)
+The workflow had never been run: tools/docs_site.py imports cdexp.
+
+### deps: Pillow dropped, domutils 4.1.2 for the docs site (advisories) (2026-12-22, faa41a51)
+Pillow (GHSA-rr9w-vmjp-9cg9) has no fixed release. The tests used it for three
+small pictures and the GUI sweep's contact sheets: made by tests/pictures.py
+and by the sweep's own browser now.
+domutils up to 4.0.2 has five advisories (GHSA-42h4-gpjh-8xhf, high) and no
+fixed 2.x or 3.x. Its users are written for those, so a small local wrapper
+gives them 4.1.2 with the names it no longer passes on. The built site is
+the same but for one number the bundler gives a module.
+
+### owner: one build of a volume's extent table at a time (2026-12-22, acc944c1)
+Two processes built it in one file, and the second took the first's away:
+both ended with an SQLite error. The second waits and uses the first's.
+
+### tests: each change of a settings file waits for another process's (2026-12-22, 5d68b23c)
+
+### Settings: a change is read, made and saved under one lock (2026-12-22, b8bbf68f)
+Two cdexp processes that changed the disk list, the placements, the
+examiner's zones, the unlock keys or a cloud's list of open disks at the same
+moment each saved a whole list, and one change was lost.
+
+### tests: a remote disk and an image inside it, read in one process (2026-12-22, 3ab4e850)
+The way the page cache's blanked pages came about in practice. On the store
+before ea38e1d4 this test finds 11 blanked pages on macOS.
+
+### diff: a hashed diff no longer ends on a name used twice (2026-12-22, c83c9183)
+A moved file's old digest took the name of side A's listing, and the note on
+accessed files that of --under's path: the run ended with a TypeError, or a
+note said a path that is there is not. Found by the MCP server's round.
+
+### Settings saved by two cdexp processes at once: a temporary file each (2026-12-22, a0f8205e)
+The disk list, a SAS address, the open case and the timestamp service each
+went through one fixed temporary name, so the second process took the
+first's file away. private.write_text replaces the four copies.
+
+### Page cache: Windows' cut ends are named in the platform layer (2026-12-22, ff8e8eb4)
+The audit of platform checks failed on blob.py in the candidate's run.
+
+### Page cache: the notes say Windows blanked pages too; a test's rule named (2026-12-22, 5e6647b0)
+The Windows x64 engineer's rounds, run on the old code this time, left two
+blanked pages. The test of a short bitmap checks the rule of systems that
+cut no ends.
+
+### Page cache: an older cache is gone through whole before it is used (2026-12-22, d2a3813c)
+The commit security review of 7b561cf3: a page already short at the data
+file's end was adopted, and the next write gave it a zero for its last
+byte; and a process killed during the adoption left a map that counted as
+checked. Pages past the file's end are dropped, and the map's last byte,
+written last, says the adoption is done.
+
+### Page cache: open its files as bytes on Windows (2026-12-22, 7b561cf3)
+Opened for reading and writing as text, Windows' C runtime takes a last
+byte of 0x1A off a file at each open. A cached page that ended so came
+back with zeros at its end once a later page was written, one process
+alone included. An older cache's pages that end in a zero byte are read
+again there. Found and traced by the Windows x64 engineer.
+
+### Page cache: the fix's notes say Linux was affected too (2026-12-22, f31d7ca0)
+The Linux ARM64 engineer reproduced a rarer race there with the old code:
+pages of zeros left in the cache. A test adopts a bitmap two writers cut
+short, which the old code failed on.
+
+### Page cache: processes that share one never blank each other's pages (2026-12-22, ea38e1d4)
+On macOS a write gives back the gap behind it, by the process's own map of
+the pages held: pages another process had just stored there read as zeros
+and still counted as held, in later runs too. The map is now one file
+every process shares, writes are made under a lock on it, and a held page
+of zeros is believed only if stored as zeros, so blanked ones in older
+caches are read again. Two opens at one instant also failed on a temporary
+file's name, which read as an E01 segment missing.
+
+### ext-deleted: what deleted_again holds is limited by size too (2026-12-22, 1a8d0221)
+The commit security review of bf2b83fb: only the number of paths was
+limited, so long crafted paths, or one path with every deleted file, could
+take memory without bound. The characters held have a limit, and a path
+keeps its count and its newest files.
+
+### ext-deleted: the paths deleted more than once, in the summary (2026-12-22, bf2b83fb)
+The generations of one name were scattered among 15,835 rows. On the web
+server six paths had more than one deleted file, /etc/passwd, group and
+gshadow among them, replaced within four minutes of the attack. Only by a
+whole path; the rows are unchanged.
+
+### text-logs: a log's name orders only nicks equally likely (2026-12-22, 4dbfdde8)
+The commit security review of 01ee9e8c: a log named for a nick like the one
+set moved it below unrelated nicks, and with enough of those past the ten
+listed. The name orders nicks within their own tier only now.
+
+### text-logs: a planted log name or an unread mirc.ini never misplaces a nick (2026-12-22, 01ee9e8c)
+The commit security review of e9726f68: a log named for the user's own nick
+left it out (it is said now, never left out), and a second mirc.ini that was
+empty or unreadable was not counted, so its user's logs went to the first's.
+
+### text-logs: the nicks an mIRC user spoke as, beside the one mirc.ini sets (2026-12-22, e9726f68)
+mirc.ini's nick can be one never used: Mr, while mrevilrulez and mrevil
+speak. Each identity lists the nicks in its own logs that are likely its
+user's, with their lines, logs and why, as mIRC never says which is.
+
+### browser-history: the accounts URLs name, in a column and the summary (2026-12-22, c53a3361)
+A sign-up page's address held the account ID, and only reading every URL
+found it. A strict list of parameter names, values that are email addresses
+and the URL's own user name; never its password. On three real disks: two
+accounts in 1,226 rows, both right, and nothing else.
+
+### tests: the Kelvin sign's lower case is k, a drive's letter (2026-12-22, e72249f8)
+
+### launched: a drive letter that only folds to an ASCII one never ends the run (2026-12-22, 26f3ddac)
+The commit security review of c79320b4: COMMAND_FILE, ignoring case, took a
+long s or a dotless i for a drive letter that _windows_path then refused,
+so a crafted UninstallString stopped launched.
+
+### launched: an Uninstall entry found by its uninstaller's folder (2026-12-22, c79320b4)
+Most entries on Windows XP give no InstallLocation, so agent.exe, Network
+Stumbler and Look@LAN were listed as run with no Uninstall key. With none,
+the folder a file of its UninstallString or DisplayIcon is in is used, under
+the same allowlist, and said as an inference. system's programs give both.
+
+### text-logs --address: a crafted time, long lines and other spellings (2026-12-22, e67054ef)
+The commit security review of 587a3326: a login record's time past what a
+clock can show ended the run (kept now, last, and said when a window
+leaves it out); the sort was capped by rows and not by their size; and an
+IPv6 address written another way in a line's text was missed unsaid (each
+form in the text is compared as an address now).
+
+### text-logs --address: one address across every Linux log (2026-12-22, 587a3326)
+One attacker's events took three jobs and a merge by hand. --address lists
+the text logs' lines and the login records naming an address, in time
+order, with counts for each file; a line that only names it in its text is
+kept and says so. An Apache error line's address is now the client Apache
+names. On the OSDFCon webserver its 2,501 rows equal a separate count.
+
+Also recorded: the Developer ID Installer certificate exists.
+
+### GUI: the Clock changes form checks given times (2026-12-22, 0a576838)
+A field for --check-time's times, one per line, sent as check_times; the
+results already give each verdict. The sweep types two times and reads
+the answers; it fails on the GUI built before this.
+
+### ops: a name of its own for the reader of printed times (2026-12-22, 07931d30)
+linuxfs.py has another _ns_or_none, and tests/test_split_ops.py, which
+goes by name, could not tell them apart. No result changes.
+
+### browser-history: reach measured_session through ops (2026-12-22, 8228a869)
+A test that replaces it on ops could not reach the copy records.py had
+taken (tests/test_split_ops.py, found by the Windows x64 run of the next
+stable's candidate).
+
+### Hold dissect.cstruct below 5 until cdexp is ported to it (2026-12-22, 53a4474a)
+The dissect libraries are moving to cstruct 5, and cdexp set no upper
+limit, so their next releases would have been installed with it. On the
+pre-releases cdexp's hooks break and some answers are wrong with no
+error. TODO.md has what the port needs. Also records stable-20261222b's
+deployment on Windows ARM64.
+
+### clock-changes: the guest clock, with the times it stands for (2026-12-22, 71985680)
+system gave the offset of a virtual machine's clock at its last shutdown
+and clock-changes its sessions, apart, and the two were read as
+contradicting each other. summary.guest_clock now has that offset with
+the session it covers, or why it covers none. Asked by the MCP server,
+round r1224.
+
+### clock-changes: a log read past its header was read whole (2026-12-22, bbe12266)
+A machine imaged while it ran has records its log's file header does not
+count yet. They were read, but the log was listed in
+logs_not_read_whole, which also refused the measured last session of a
+virtual machine.
+
+### --clock-corrected: count damaged change records and only unexplained steps (2026-12-22, 82135e41)
+After the commit security review of e21146d0: a logged change with no
+time of its own or a size not read was not counted, and steps a logged
+change explains hid as many unexplained ones past those listed.
+
+### clock-changes: a doubtful reading never replaces a firm one (2026-12-22, 4e044a82)
+After the commit security review of 7debb660: one step in two logs, read
+as a slow start in one, took the other's firm flag off by row order.
+
+### --clock-corrected: note changes and steps that flag no time (2026-12-22, e21146d0)
+After the commit security review of ad259652: a large logged change with
+no known start of the wrong clock, and steps back past those listed,
+flagged no time and were said nowhere in the results that use them.
+
+### timeline --clock-corrected: count each inferred stretch apart (2026-12-22, ebb0d5ae)
+An inferred stretch has no record number, and the note counted by it, so
+each was said to have the times of all of them.
+
+### clock-changes: a slow start keeps the other reading, as not known (2026-12-22, 7debb660)
+After the commit security review of ec8ac10a: one later record of a
+change forward took the flag off the whole session before a boot. Such a
+time is now said to be not known, most likely right, with what it would
+be had the clock been set back; it is never corrected.
+
+### --clock-corrected: say what the logs cannot show (2026-12-22, ad259652)
+A step back at a log's first boot flags no time, and a System or
+Security log that is not there was said nowhere: evtx, prefetch,
+browser-history and timeline read as if the clock were known to have
+been right. Each result now has a note. After the commit security review
+of 3b549474.
+
+### clock-changes: a slow start flags its own stretch, not the session before (2026-12-22, ec8ac10a)
+On the Windows 10 image a boot's step back read, in its own reason, as
+that session's clock beginning slow, while --clock-corrected flagged the
+evening before as 17554 s fast. The stretch until the logged change set
+the clock forward is flagged now, as slow. Windows 10's Security log has
+14 to 22 records of a boot before its own start, so its step is now
+known to be at one.
+
+After the commit security review of 3b549474: --check-time answers
+not_known, not no_wrong_clock_shown, where a step back has no logged
+change, a log's first boot included.
+
+### clock-changes: what the logs cannot show is said, not guessed (2026-12-22, 3b549474)
+A log that begins at a boot has no session before to compare its late
+records with: on the Data Leakage PC the installed image's records of
+2010 made every time read as one on a clock four years fast. That step
+is now "not known", counted, and flags no other time.
+
+After the commit security review of bc64b126, --check-time answers slow
+inside a clock a logged change set forward, not_known where the logs
+have another large change or a log is not there or not read whole, and
+not_checked where the check fails, with the rows kept. A time no date
+can hold no longer ends the analysis, and a set-back with no record
+number explains no step.
+
+### clock-changes: a change's records are grouped before any step takes one (2026-12-22, bc64b126)
+After the commit security review of 78ec5d21: a second record of one
+change in the other log explained a second step, a change logged long
+after a step explained it, and each candidate was searched for its
+copies at every step. The records of one set-back are now one change
+from the start; it explains one step of a log, and where that log has
+its record, only the step the record is at.
+
+### clock-changes --check-time: was this time written on a wrong clock? (2026-12-22, f7bea428)
+--clock-corrected judges the rows of a few commands; a time from the
+registry, a file or a mail had to be judged by hand from the sessions
+and windows. clock-changes now takes up to 200 times (GUI API
+check_times) and answers each by the same rules, in
+summary.checked_times: a fixed verdict, the corrected time only where a
+logged change gives it, and the note. Asked by the MCP server, round
+r1224.
+
+### clock-changes: a change logged before a step does not explain it (2026-12-22, 78ec5d21)
+After the commit security review of 64f43afb: a set-back the same log
+has before the step's earlier record, or the other log's record of that
+change, explained a later set-back of the same size to the same time.
+It is now counted as one no change logged.
+
+### tests: an earlier session's change only the Security log has (2026-12-22, 64f43afb)
+
+### clock-changes: a step an earlier session's own change explains (2026-12-22, d54b0f42)
+After the commit security review of f9df2095: a step back in the last
+session that a change of the same log's earlier session fits has no
+place either, and refuses the last session's offset.
+
+### clock-changes: written late needs a session before to compare with (2026-12-22, 2993fa1d)
+After the commit security review of 29395c00: a log that begins at the
+boot has no earlier session for the late records to carry on, so its
+step back stays one no change logged (one on the Data Leakage PC). The
+records are read by index, not walked from the log's start for each
+boot.
+
+### clock-changes: more of what refuses the last session's offset (2026-12-22, f9df2095)
+After the commit security review of ce451a83. A clock change whose old
+time is not read now starts the session's one clock, as a large one
+does. A step back in the Security log that a System change explains has
+that change's place, which can be in an earlier session, so it refuses
+the offer there. A System or Security log that is not there counts as
+one not read whole.
+
+### clock-changes: records written late must carry on the session before (2026-12-22, 29395c00)
+After the commit security review of 88f2d4a5: a boot's start record put
+in the log made any step back near the service's start read as write
+order. Every record between must now be stamped no earlier than the
+session before's end and before that start, a logged change that fits
+the step explains it first, and the reason says it is an inference from
+records that can be altered. The rows stay listed and counted.
+
+### clock-changes: one change explains one step, and the last session's gaps (2026-12-22, ce451a83)
+After the commit security reviews of the two commits before. A step onto
+a set-back's own record took a change an earlier step had already been
+explained by, hiding an unlogged step: such steps now claim their change
+first, for the log and for the other log's record of it. A change with
+no record number, or whose other record is of an earlier session, was
+passed over in the last session: it now refuses the offer, as does a log
+not read whole (summary.last_session.logs_not_read_whole). Each log's
+last start is found once, not for each change.
+
+### clock-changes: records written late at a boot are no clock change (2026-12-22, 88f2d4a5)
+At its start the event log service writes its own 6005 and 6013, then
+the last records of the session before, which waited for it, then the
+boot's Kernel-General 12. The step back was read as the clock set back
+with no change logged, and the session before as one that ran fast. On
+the 2012 USB scenario's virtual machine that was all 12 such steps, on
+the Data Leakage PC 7 of 8, and --clock-corrected marked those
+sessions' times with it. The pattern is recognised by the boot's own
+start record, and the step is listed as what it is.
+
+### clock-changes: a step onto a logged change's own record is that change (2026-12-22, 2a62e923)
+
+### clock-changes: the last session is claimed only where the log shows it (2026-12-22, 54b12b13)
+After the commit security review of 51938fdf. The guest clock's offset
+at ShutdownTime was offered for the last session with no shutdown logged
+in it: ShutdownTime is an earlier session's after a crash, or in an
+image of a running machine. A clock change only the Security log has
+was not seen, so times before it were offered the offset too. And past
+the cap on events kept, the later boots were not seen. The last session
+now needs a shutdown at ShutdownTime after its last start and clock
+change, a change without a place in the System log's order refuses the
+offer, and starts and stops are read uncapped. The reason is said.
+
+### --clock-corrected: a virtual machine's measured last session is offered (2026-12-22, 51938fdf)
+The offset measured at a guest's last shutdown, offered since 2026-12-17
+beside the last session's times, was never offered on evidence: the
+summary it read is filled as the rows are read, and they were not. Its
+test gave a ready summary. With that fixed, the latest boot by time
+could be one on a fast clock, after the shutdown (the 2012 USB
+scenario's virtual machine), and a session whose clock was set right
+was offered the offset for the times before that too. The last session
+is now the last boot by record number (summary.last_session), and the
+offer starts at the last time the clock was set in it.
+
+### tests: a multipart/mixed part inside another has room for an attachment (2026-12-22, c1114251)
+
+### mail: whether a message without its attachment ever had one (2026-12-22, 3d2afcd7)
+A Sent copy whose text says "Here are those documents", with none, had a
+note that none was attached or it was taken out, and no way to tell. In
+an mbox the message's own MIME structure says which is likelier: one
+that is not multipart/mixed has no part for an attachment. The note says
+so, not as certain, and names Thunderbird's index, which lists
+attachment names. On the 2012 NGDC scenario's virtual machine the
+message is text/plain and the index has none for it. The MCP server's
+round r1224, a repeat.
+
+### tests: wait for a job's end in the case record (2026-12-22, 22463b8b)
+A GUI job's status is seen before its "gui job ended" line is written,
+so two tests that read the record at once could fail on a busy machine,
+as one did. They wait for the line now. With the line delayed 1.5 s the
+old test fails and the new one passes.
+
+### journal --lifecycles --under: files are followed out of the folder (2026-12-22, 04446e5b)
+A file moved out of the folder and then deleted had a lifecycle that
+stopped at the folder's edge. It is followed from then on, and the files
+of a recycled folder into the bin. On the Africa DFIR 2021 Windows 10
+image, 579 files that read "no delete record" have their deletion, as
+Windows moves a file it deletes to $Extend\$Deleted first; on the Data
+Leakage PC's Desktop, nine more. A file whose folder was recycled after
+its last record says so. The MCP server's round r1224.
+
+### evtx: a named session with no matching record is counted apart (2026-12-22, 3ef39d74)
+The note and summary.linked_logons called every row with linked_logon one
+of two records of a logon, also where a Windows 10 record names a session
+that no record beside it matches. Those are linked_logons_unmatched now,
+with a note of their own. The MCP server's finding.
+
+### evtx, clock-changes: a logon's two records are paired strictly (2026-12-22, 5d68b1ef)
+The commit security review: a crafted log could chain records alike, or
+have one name another that did not name it back, and clock-changes then
+left logons out of a clock change's window. A pair is now one to one,
+its record numbers follow, the account, type and process agree, and each
+names the other (or, before Windows 10, the times are equal). The second
+record is listed, marked, and only counted apart. Both real logs give
+the same pairs as before: 12 and 26.
+
+### clock-changes: a logon with two records is one event (2026-12-22, 810d297e)
+events_in_window listed and counted both 4624 records of a logon with
+two sessions. The second is left out now, and a note counts those. On
+the Data Leakage PC the window setup's clock change made holds 172
+events, not 182; nothing else in its report changed.
+
+### evtx: the two records of one logon name each other (2026-12-22, 51107d05)
+Windows can give one logon two sessions, one elevated and one not, and
+logs a 4624 for each, so an administrator's every logon was there twice
+with nothing to say why. linked_logon names the other session and its
+record: from the event's own TargetLinkedLogonId on Windows 10 and
+later, and before that from the next record with the same time, account,
+type and process, said to be likely. Checked on a real Windows 7 log (12
+pairs) and a real Windows 10 one (52 rows). The MCP server's round r1224.
+
+### ls: an empty exFAT folder is said to be empty (2026-12-22, bb399b16)
+ls of a live exFAT folder that lists nothing said which clusters were
+read and not whether it is empty. Its own first entries tell, read then:
+empty (and whether bytes are left after the end marker), not empty, or
+not known where the acquisition could not read them. In the API a page
+past the end no longer has the note of a folder that lists nothing. The
+MCP server's round r1224, a repeat.
+
+### journal --lifecycles: a recycled file's other names have a column (2026-12-22, e7f5b055)
+A file one hard link of which was recycled listed its names outside the
+bin inside deleted_as's sentence, up to 16 paths long. names_outside_bin
+holds them, a JSON list with when each was last seen; the sentence gives
+their count, and says when that is the most kept. The MCP server's round
+r1224.
+
+### diff: files whose accessed time alone changed are named (2026-12-22, e56089a7)
+accessed_only was a number: finding the files took a second diff with
+--atime. The note names the first 5 and summary.accessed_only_files the
+first 20. With --hash, a file of the same size and modified time but
+other contents was counted there too, as if only read: the count is
+taken after the contents are compared now. The MCP server's round r1224.
+
+### udf-history: a file that went with its folder says so (2026-12-22, 45b2b8fc)
+A deleted folder's files said only that no later version of their folder
+was found, though the folder's own removal is on the disc. removed and
+removal name the nearest folder above with a removal found and its time,
+as an inference: not where a folder above is in the current tree, or the
+removal is dated before the file was last named. The MCP server's round
+r1224, a repeat.
+
+### ext-deleted: held_now_by, and data_runs of inline data (2026-12-22, 7d1c2d2d)
+The MCP server's round r1224: a deleted file whose blocks a live file
+holds now said so only in recovery's words, and data held in an inode
+had a sha256 and no place. held_now_by names the live file holding the
+first block in use; data_runs gives inline data's ranges, in the inode
+or the journal's copy of it, checked to hold those bytes, and nothing
+where the journal is on another volume.
+
+### tests: exFAT's forged cluster count leaves no false note (2026-12-22, 182809bc)
+
+### free space: an allocation map cut short is said, or refused (2026-12-22, f353a9c7)
+The commit security review of the four file systems' free space: a
+$Bitmap, exFAT bitmap or ext block bitmap that ends too soon left the
+clusters past it out with no word (NTFS's note could never show), and
+exFAT's cluster count was believed whatever the boot sector said. The
+notes count what is not searched, an empty map is refused, and nothing
+past the volume's end is looked at. evtx --free says so too.
+
+The sweep expects Search free space under Any volume.
+
+### free-search and carve --free-only on NTFS, FAT and exFAT (2026-12-22, a9928b42)
+free-search read ext alone and carve --free-only ext and NTFS. Both use
+freesearch.free_space now: $Bitmap, exFAT's allocation bitmap, and the
+FAT kept current. An exFAT volume whose bitmap cannot be read is refused,
+not reported as no hits; a cluster whose FAT entry was overwritten is
+searched, with a note, as nothing says it is in use.
+
+Tests: no live file's data, found in the image by its bytes, lies in the
+free ranges, and a planted phrase is found in free clusters alone.
+
+### tests: text-logs' out-of-range time, raised where it is now made (2026-12-22, 8ea58ddc)
+It stood in Windows' clock, which evidence times no longer use: a file
+made in 1938 dates its lines on every platform, as it did on macOS.
+
+### Evidence times: one conversion, the same on every platform (2026-12-22, 86b4cdc6)
+Windows' datetime.fromtimestamp refuses times before 1970 and past
+January 3001, so one crafted zfs-history record stopped the report there
+(found by the Windows run of dda88887). A forged time in a ZFS label or
+an Ex01 header raised everywhere, and the image did not open. Every time
+from evidence goes through bounded.utc or utc_text now, which count from
+the epoch; a number no clock holds is shown as it is.
+
+tools/package.py: archive members in one order and INSTALL with forward
+slashes on Windows too.
+
+### Wildcard patterns with many stars no longer hang (2026-12-22, bdef9869)
+find's and journal's --exclude, and find's search of stream names, built
+a regex with ".*" for every star, which backtracks: each further star
+took about ten times longer on a path that does not match (5 s for one
+46-character path at six). They share bounded.wildcard now, whose pieces
+between stars are atomic; it agrees with the old form on 20,000 random
+cases, and a test keeps the old form from coming back.
+
+### gui: the tab strip as a keyboard tab list (2026-12-22, 685a9194)
+The tab list held the Close buttons too, which its role does not allow,
+so a screen reader could miscount the tabs; every tab and button was a
+Tab stop, and closing one dropped the focus. The list owns the tabs
+alone now. Left, Right, Home and End move between them, Delete closes
+one, and the focus goes to the tab then shown.
+
+### gui: the current row stays the selected file when the list is sorted (2026-12-22, b4c736ab)
+It stayed at its place in the list, so after a sort Enter opened, and the
+menu key acted on, another file than the selected one. It follows its
+entry now, also when the list is filtered or loaded further.
+
+Ctrl or Cmd with the arrow keys moves the current row alone, and Space
+adds it to the selection or takes it out: separate files could be
+selected only with a mouse.
+
+### gui: usable without a mouse, zoomed in and in a contrast theme (2026-12-22, 468c793e)
+The first accessibility audit of the GUI (WCAG 2.2, axe-core on 188
+screens in both themes, and by hand). Fixed: deleted entries were in a
+grey of under 2:1 on the background; the file list never named its
+current row to a screen reader; at 200% zoom the list had no size and
+could not be scrolled to; a contrast theme showed no selected or current
+row; results and the viewer did not scroll by keyboard; pane dividers and
+column widths needed a mouse; Enter on a column's heading opened a file
+instead of sorting. The sweep's new accessibility step checks these.
+
+ACCESSIBILITY.md says what was checked, by what, and what does not work
+yet: no screen reader has been tried. An issue form takes reports.
+
+### Code of conduct: the Contributor Covenant 2.1 (2026-12-22, 51fd0659)
+Its text unchanged, with the address for reports. CONTRIBUTING points to
+it.
+
+### Pull request template (2026-12-22, 05a89479)
+It asks what changes for the people using it and how the author knows it
+is right, with a short checklist from CONTRIBUTING.md.
+
+### Issue forms: a bug, a feature or format, a question (2026-12-22, fea01f9f)
+Each asks for what an answer needs (the version, the system, the command
+and its output) and says first that an issue is public: no evidence,
+secrets or case names, and a vulnerability is reported privately. Blank
+issues are off, so every report passes that. CONTRIBUTING points to them;
+its clone commands name this repository, and it no longer asks for
+CHANGELOG lines, which are written from the commit messages.
+
+### zfs-history: a crafted record hides nothing and stops nothing (2026-12-22, dda88887)
+The commit security review of fb6a9f1a. A value of another kind than its
+name says (a host that is a list) stopped the report, as did a time past
+the year 9999; pairs with no column were left out without a word; and an
+array of empty lists passed the limit on pairs. Now whatever no column
+holds is in the detail as JSON, values of the wrong kind are counted in
+the notes, and every list of an array counts towards the limit. The
+dataset's ID, dropped until now, has a column: a dataset destroyed and
+made again under its name has another.
+
+### zfs-history: the time, uid and host of calls made to ZFS (2026-12-22, fb6a9f1a)
+A pool's history also records the calls programs make to ZFS (ioctl
+records: a dataset or snapshot made without the zfs command shows only
+there). Their arguments are name-value lists inside the record's list,
+and the decoder stopped at the first inner list's end, so the record's
+time, uid, zone and host were lost and its event was empty: 6 of 65
+records of the tank1 fixture. The lists are read (bounded in depth and
+in pairs over the whole record), the event is `ioctl NAME`, as `zpool
+history -i` heads it, and the arguments are its detail. An old pool's
+numbered event and a record of an unknown kind are named too.
+
+Found by the first tests of the whole zfs-history and pageranges
+analyses, added here.
+
+### tests: every analysis's columns stay as recorded (2026-12-21, 496d0223)
+The lists are the CSV headers, the JSON keys and the MCP server's field
+names. Emptying logfile's list passed its own tests. tests/columns.json
+records all 73; a change that is meant is written there by the test file
+itself, so it shows in the commit.
+
+### package: only a verified release's wheel is signed (2026-12-21, a32ffa12)
+The commit security review of 6c57e5ce: the signing step took any wheel,
+or built one with an unpinned backend, and skipped the clean-commit check
+for a wheel with no stamp. It takes --release FOLDER now: the release is
+verified in full, the checkout must be its commit with nothing changed
+(so the libraries' lock and the Python's pin are the release's), and the
+wheel must be stamped a clean build of that commit. The commit and the
+wheel's SHA-256 are shown before the owner is asked.
+
+### package: the macOS signing and notarization step, for its owner to run (2026-12-21, 6c57e5ce)
+tools/package.py macos --sign HASH --sign-installer HASH
+--notary-profile NAME signs every program and library with the hardened
+runtime and no exceptions to it, checks the signed copy again, signs the
+package, has Apple notarize it, staples the ticket and judges it as a
+user's Mac will. It takes only a Developer ID certificate of each kind,
+of one team, and asks for the version to be typed on a terminal before
+it signs: a script, an agent's shell or a scheduled job has none, and
+stops. Not run yet: its tests use stand-ins for Apple's tools.
+
+### doctor: free space measured before the cache folder is made (2026-12-21, 8f5efc9d)
+On a computer where cdexp has not indexed anything yet, its cache folder
+does not exist, and doctor warned that the free space was not measured:
+a warning on every new user's first run. It is measured where the folder
+will be. Seen installing the macOS package on clean machines, whose
+results are recorded in the packaging plan.
+
+### package: the home folder of a build machine names no one (2026-12-21, fa16e769)
+After the libraries, their parts lists (SBOMs) held /Users/runner too,
+so the macOS package was still refused on GitHub's machines. The check
+keeps a person's name out of the package: /Users/runner and /home/runner
+name no one, as /root did not, and are left out of it there. On any other
+computer every file is checked again, libraries included, and the
+repository's and the package's own folders are checked everywhere.
+
+### gui: a FAT listing's times are no longer headed UTC (2026-12-21, 5edc1da5)
+The file list's headings were fixed, "Modified (UTC)" and "Created
+(UTC)", over the times as recorded. FAT records the writer's local time
+with no zone, as an exFAT entry with no offset does, so those lists gave
+local times as UTC, hours off for anyone who copied them. The Properties
+pane, stat and the API's `times` were right. The headings now say which
+clock they show: UTC, local, or "UTC or local" with each local time
+marked. Once a zone of record is set the list shows the converted UTC,
+and it is read again when the zone is set or cleared in Properties.
+
+### stat: what a desktop.ini says Explorer shows its folder as (2026-12-21, 3bf2f7c0)
+A desktop.ini's [.ShellClassInfo] section can name a CLSID, and Explorer
+then shows the folder as that: a Recycle Bin's own has one, and on any
+other folder it hides the files from someone looking in Explorer. cdexp
+gave only the raw text. `cdexp stat`, the API's single entry
+(folder_classes, feature folder-classes) and the properties pane now name
+each CLSID, from the table shell items already use.
+
+### package: a home folder inside a compiled library is its maker's (2026-12-21, 30feb977)
+The check for this computer's own paths refused the macOS package on
+GitHub's machines: their home folder is /Users/runner, and wheels built
+on GitHub hold that path in their libraries. Nothing is compiled to
+machine code here, so there the check now looks only for the repository
+and the package's folder; in every other file it still looks for the
+home folder too. The workflow no longer asks for macOS 14, which GitHub
+does not offer any more.
+
+### packages: a hand-started check that installs them on clean machines (2026-12-21, 5f87ebd9)
+.github/workflows/packages.yml builds the macOS package on GitHub's
+macOS 14, 15 and 26 machines and tools/package_install_check.sh installs
+it there as a user would: over an older version, found and run by a new
+terminal, its files root's and closed to others, the system folders'
+owners and modes as before, and removed by the documented steps. The
+Linux archive is built and unpacked on x86_64 and ARM64. It signs,
+uploads and publishes nothing, and its token can only read.
+
+### docs: Intel Macs: what fails, what works, and why no package (2026-12-21, f72b356d)
+cryptography has published no build for Intel Macs since 48.0.1 (June
+2026), and requirements.lock pins a later one, so the README's locked
+install fails there, while the platform page said nothing known stops
+it. An install without the locks takes 48.0.1 and passed the black-box
+tests (161, Intel code under Rosetta), with a library that gets no more
+fixes. So there is no packaged build for Intel Macs, and its Python's
+pin is gone. The x86_64 Linux archive's results are recorded beside the
+aarch64 one's.
+
+### package: a Linux archive, and the oldest system each package runs on (2026-12-21, 7055fbeb)
+`python tools/package.py linux --out DIR`, on Linux, makes one folder in
+a .tar.gz that runs from wherever it is unpacked, with the same pinned
+Python and locked libraries as the macOS package and the same checks;
+the same folder always makes the same bytes. The libraries are asked
+for by a baseline, manylinux_2_28: without it uv took the builds for the
+machine that built the archive (Debian 12), which failed on Ubuntu
+20.04, Debian 11 and AlmaLinux 8. With it the aarch64 archive ran on all
+three and on Fedora 45.
+
+The macOS package said macOS 13, and yara-x's arm64 build needs 14: it
+says 14 now, and the tool reads every program and library in it and
+stops when one needs a later version.
+
+The check for this computer's paths leaves out /root: it names no one,
+and wheels built as root in a container hold it.
+
+### doctor: a required library that is installed and does not load is missing (2026-12-21, 05e58776)
+Found with the Linux archive: on Ubuntu 20.04, Debian 11 and AlmaLinux
+8, cryptography's compiled part asked for a newer C library, so no
+command that reads a disk ran, and doctor said cryptography was fine: it
+looked only whether the package was installed. It loads the compiled
+part now, and says why when that fails (exit status 1, as for any
+required library that is missing).
+
+### sqlite: a freed row written over in part is not said to go on elsewhere (2026-12-21, 54f42abf)
+A deleted row whose space a later row took in part was noted as "cut at
+the page's end" and its other columns as "on overflow pages, which are
+not followed". Neither is so: the rest was written over, and there is
+nowhere to look for it. The note says that now, and that the last bytes
+shown may be the later row's. The guide said only rows other than the
+last one written lose their first bytes; that depends on the version.
+
+### sqlite: rows deleted beside a page's free space are recovered (2026-12-21, 381da212)
+Found running the black-box tests in a Debian container: SQLite 3.40.1
+writes a freeblock header over a deleted cell's first four bytes even
+when the cell then joins the page's unallocated space (3.51.0 does not;
+the pages differ in nothing else). Such a row is on no freeblock chain
+and its own header is broken, so it was lost: the last row written, and
+every row deleted back from it (0 of 5 in one test database, now 5).
+It is read now where the size in that header fits the record. On 95,407
+rows of five real databases nothing changes; on 150 churned databases
+3.40.1 wrote, 83 more whole rows.
+
+The same step had a cost found on the way, there before for freeblocks
+on a chain: every table was decoded in full at every byte that could be
+a header, 24 s for a crafted 64 KiB page. The serial types are read once
+now, values only for a table they fit, and the tries are counted for
+the whole file, with a note when they run out: 32 MiB of such pages
+take two minutes, not over two hours.
+
+### release: rebuild, and a workflow for GitHub to attest a release (2026-12-21, f8556cae)
+Route 2 of docs/strategy/packaged-builds.md, open since the repository
+became public (2026-12-21). `tools/release.py rebuild DIR --out OUT`
+checks a signed release in full, builds its wheel and sdist again from
+its commit with its locked backend, and keeps them only if they are the
+release's byte for byte. .github/workflows/attest-release.yml, started
+by hand on the release's tag, does that on GitHub's machine and has
+GitHub attest the result. The job that runs our code cannot sign; the
+one that signs runs none of it. It takes no input, and every action is
+pinned to a commit. The first release it can attest is 0.1.1.
+
+Rehearsed on a test commit with a build lock: the same wheel and sdist
+on macOS arm64 and on Linux arm64 and x86_64, from another folder and
+with another umask. The workflow passes actionlint; it has not run.
+
+### package: an unsigned macOS package with its own Python (tools/package.py) (2026-12-21, ae2fd15f)
+The first packaged build of docs/strategy/packaged-builds.md, which the
+owner asked to start on 2026-12-21. `python tools/package.py macos --out
+DIR` puts the pinned Python (release/interpreters.json, by SHA-256), the
+locked libraries (requirements.lock, by hash, wheels only) and the cdexp
+wheel in /opt/clouddiskexplorer, with launchers that run that Python in
+isolated mode, and wraps it in a .pkg that runs no script. The PATH
+comes from /etc/paths.d: /usr/local's folders are Homebrew's on Intel
+Macs. Before wrapping, it checks the packaged program itself: version
+and commit, that it loads no other cdexp, doctor, the 161 black-box
+tests, no path of the build machine in any file, no link out, and that
+running it changes none of its files. It signs nothing: signing is the
+owner's step.
+
+The black-box tests take the program from CDEXP_TEST_COMMAND when it is
+set. The guide for defenders names what the package will install.
+
+### deps: vite 8.3.7 and parse5 8.1.1 (security advisories) (2026-12-21, cbbf2dd5)
+Dependabot, turned on with the repository public, named two with fixes:
+- vite < 8.3.7, GHSA-p4f5-76q4-ffq7 (critical): remote code execution
+  through a development server exposed to the network. cdexp ships only
+  the built files, and the project never exposes that server.
+- parse5 < 8.1.1, GHSA-wp8c-jm64-5g84 (high): denial of service. Only
+  the documentation site's build uses it, on our own pages.
+Only vite, the bundler release it requires and parse5 (an override, as
+its users ask for 7) change. The GUI is rebuilt: sweep 310 of 310 at
+1400x900; the site builds. A third, Pillow <= 13.0.0's ImageMath
+(GHSA-rr9w-vmjp-9cg9, medium), has no fix yet: Pillow is a test
+dependency and nothing here calls ImageMath.
+
+### docs site: links to files not on the site open on GitHub (2026-12-21, 06acfa59)
+The site turned them into plain text because the repository was private;
+it is public since 2026-12-21. A link to a file or folder that is there
+now goes to it on main; one to nothing stays plain text. Its test
+checks that every such link names a real file. Edit links stay off
+until the hosting decision (docs-site-plan.md).
+
+The design and packaging notes that said "private" now give the date it
+changed. GitHub's build attestations, which the packaging plan held for
+a public repository, are open to us now; not built yet.
+
+### SECURITY: link the private vulnerability report form (2026-12-21, 68ba84e0)
+The repository is public and private reporting is on (2026-12-21), so
+the placeholder left for its URL is now the link. The version named
+under "Supported versions" is the current one.
+
+### docs: detecting and blocking cdexp, a guide for defenders (2026-12-21, f2bad98e)
+Asked by the owner now that the repository is public: cdexp can be
+misused, so network administrators and security teams need its
+signature. docs/detecting-cdexp.md gives the traces it leaves on
+Windows, macOS and Linux, on the network and in Azure, AWS and Google
+Cloud logs, how hard each is to avoid, the matching ATT&CK techniques,
+rules (KQL, CloudTrail SQL, Google Cloud Logging, Sigma, YARA), and
+controls that block the access and not only the name. It says what was
+measured, what comes from vendor documentation and what was not tested.
+Linked from the README, the docs index and the docs site.
+
+tests/test_detection_guide.py compares each name in the guide with the
+code that makes it (User-Agent, folders, GUI header, cloud tags, labels
+and rules, the live script's SHA-256) and runs the YARA rules, so a
+rename cannot leave defenders with a dead rule. The site's link test
+now names this repository exactly: CloudDiskExplorer-MCP is another.
+
+### gui: declare the text-logs-no-kernel feature (2026-12-21, ed816680)
+Asked by the MCP server: an older cdexp's API reads only the text-logs
+options it knows, so it would ignore no_kernel and leave out no line
+with nothing to say so. The feature lets a client refuse the option
+where it is not honoured, as for text-logs-collapse and -group.
+
+### text-logs: --no-kernel leaves out only kernel-shaped lines, never by the tag alone (2026-12-21, a5ac2353)
+The commit security review of 94516e98: --no-kernel left out every line
+tagged "kernel", and any program can write that tag (logger -t kernel),
+so an attacker could hide a line from an examiner who used it. A line
+is now left out only with the kernel's shape: tagged kernel, no pid,
+and starting with the printk stamp ("[    0.120000]"). A tagged line
+without it is kept and flagged in its note (summary.kernel_tagged_kept),
+and a note says the shape too is text: a line forged in it is left
+out, so the whole log is seen without --no-kernel.
+
+### text-logs: --no-kernel leaves out the kernel's own lines, counted (2026-12-21, 94516e98)
+The MCP server's round r1224: a boot writes hundreds of kernel lines
+(hardware, drivers) that bury the rest of a syslog. --no-kernel (the
+GUI API's no_kernel, which the MCP server passes) leaves out lines
+whose program is "kernel", and summary.kernel_left_out counts them, so
+nothing is dropped unsaid.
+
+### README: how to run cdexp safely on hostile evidence (2026-12-21, cc4e47c3)
+Before the repository goes public (the owner's choice, 2026-12-21): the
+"Handling hostile evidence" section now opens with what an examiner
+should do, before what cdexp does itself: run it in an isolated
+analysis VM or machine, as a crafted image can target a parser; give
+the cloud commands least-privilege credentials; review what an AI
+assistant proposes, as evidence it reads can carry prompt injection;
+report security problems privately, as SECURITY.md describes.
+
+### volinfo: FAT's label_written_local has its meaning beside it, label_written_basis (2026-12-21, 357527d2)
+The MCP server's round r1224 asked what label_written_local means: the
+value alone was read as the volume's creation time in UTC. A field
+beside it now says: when the root directory's label entry was last
+written, by the writer's clock with no zone; formatting writes it, so
+it is often the format's time, but a relabel writes it again. A field,
+not a note: a clean volume's notes stay findings only.
+
+### mail: the headline counts news apart from mail (2026-12-21, 4395bf96)
+The MCP server's round r1224: an XP case's Outlook Express stores held
+mostly news headers, and the headline's one total ("N message(s)")
+hid it. With news among the messages, the headline now reads "N
+message(s) (M mail, K news)", as summary.kinds already counted.
+
+### evtx: each log file's records read and shown, as summary.per_file (2026-12-21, 242c9a44)
+The MCP server's round r1224: an XP case's .evt files came back as one
+total, and which log held how many records was asked. The summary now
+lists each file read (and free space with --free) with its records read
+and the records shown after the filters, beside the totals.
+
+### owner: each offset is looked up on its own; a bad one gets a row saying why (2026-12-21, 3cd3a577)
+The MCP server's round r1224: one offset past the end of the volume,
+among good ones, ended the whole run. Now an offset past the end,
+outside the volume, outside the data area or not a number gets a row
+("not looked up: ...", the value in its own column: offset, disk_offset
+or cluster) and the rest are answered. Only when none can be looked up
+does the run end, with every reason, as before.
+
+### ops: crypto-inventory, sqlite, explorer and owner moved to cdexp/analyses/inventory.py (2026-12-21, d20d7d1f)
+The seventeenth and last group of the ops.py split, verbatim
+(tools/split_ops.py). Every analysis is now in cdexp/analyses (17
+modules); ops.py keeps the shared helpers, column lists and caps the
+analyses use, and re-exports every moved name, so callers are
+unchanged.
+
+### ops: launched, ps-history and clock-changes moved to cdexp/analyses/winruns.py (2026-12-21, bd135c25)
+The sixteenth group of the ops.py split, verbatim with the private
+helpers only they use. These three were left in ops by the third group
+(73e72530): they call run_execution, run_prefetch and run_jumplists,
+which tests replace on ops. tools/split_ops.py now looks those calls
+up through ops (_ops.run_prefetch ...), as they were in ops, so they
+move with the patches still reaching them; four caps tests patch are
+looked up so too.
+
+### ops: diff, timeline, collect's dry run and hashset moved to cdexp/analyses/casework.py (2026-12-21, f8945956)
+The fifteenth group of the ops.py split, verbatim with the private
+helpers only they use (tools/split_ops.py). run_diff, which tests
+replace on ops, calls itself for inner images: that call is looked up
+through ops (_ops.run_diff), as it was, so the tests' replacement still
+reaches it.
+
+### ops: zfs-history, nonzero-map, free-search and pageranges moved to cdexp/analyses/volumes.py (2026-12-21, 9217e97a)
+The fourteenth group of the ops.py split, verbatim (tools/split_ops.py).
+Two gaps found on the way, queued in TODO: no test fixes an analysis's
+column list (emptying logfile's survived its tests, 09929ab0's lane),
+and zfs-history and pageranges have no test of their own.
+
+### ops: journal, mlog, logfile, index-slack and dedup moved to cdexp/analyses/ntfs.py (2026-12-21, 09929ab0)
+The thirteenth group of the ops.py split, verbatim with the private
+helpers only they use (tools/split_ops.py). run_journal, which tests
+replace on ops for burns, is re-exported there; ops re-exports the
+five helpers tests reach as ops.NAME too.
+
+### ops: the five check-* analyses moved to cdexp/analyses/checks.py (2026-12-21, 8323b33b)
+The twelfth group of the ops.py split, verbatim with the private helpers
+only they use (tools/split_ops.py): check-archive, check-volume,
+check-times, check-image and check-disk. ops re-exports their names and
+_duration, which tests reach as ops._duration.
+
+### ops: exif, zipscan, doc-meta, yara and grep moved to cdexp/analyses/content.py (2026-12-21, bdc281c7)
+The eleventh group of the ops.py split, verbatim with the private
+helpers only they use (tools/split_ops.py). Three names tests patch on
+ops are looked up through ops (ZIPSCAN_OVERLAP, _artifact_files,
+_read_capped).
+
+### ops: recycle-bin, fat-orphans, udf-history and burns moved to cdexp/analyses/recovery.py (2026-12-21, d5e187b7)
+The tenth group of the ops.py split, verbatim with three private
+helpers only they use. Eight names tests patch on ops are looked up
+through ops, among them run_evtx and run_journal, which burns calls.
+
+tools/split_ops.py's first try imported run_evtx straight from
+cdexp.analyses.records (where the ninth group moved it, as ops' own
+re-export line names it), so the six tests that replace run_evtx on ops
+would no longer have reached burns. A name a module moved before now
+comes through ops like any other, and tests/test_split_ops.py checks
+imports from moved modules as it does those from ops.
+
+### ops: evtx, pcap and browser-history moved to cdexp/analyses/records.py (2026-12-21, 2413e227)
+The ninth group of the ops.py split, verbatim with eight private
+helpers only they use (tools/split_ops.py). Four caps tests patch on
+ops are looked up through ops (MAX_EVENT_PAIRS, MAX_PCAP_FILES,
+MAX_SORTED_BYTES, MAX_SORTED_EVENTS); run_evtx, which tests replace on
+ops for the analyses that call it, is re-exported there.
+
+### ops: text-logs, logins, installs and persistence moved to cdexp/analyses/linuxsys.py (2026-12-21, 1a1d8c54)
+The eighth group of the ops.py split, verbatim with seven private
+helpers only they use (tools/split_ops.py). Four names tests patch on
+ops are looked up through ops (MAX_COLLAPSED_PORTS, MAX_MIRC_LOGS,
+MAX_TEXT_GROUPS, _read_capped).
+
+### ops: six Windows application analyses moved to cdexp/analyses/winapps.py (2026-12-21, fbcfa3ed)
+The seventh group of the ops.py split, verbatim: srum, tasks,
+sticky-notes, google-drive, forte-agent and search-index, with the
+_OnVolume class only they use. Four names tests patch on ops are
+looked up through ops (MAX_FORTE_ARTICLES, MAX_UNPLACED_ROWS,
+_artifact_files, _read_capped).
+
+tools/split_ops.py's first try also took _search_person, which in ops
+only this group uses but which the mail module (moved before) imports
+from ops: mail's import broke, and tests/test_split_ops.py, importing
+ops, failed. The tool now leaves in ops every name a module moved
+before takes from it.
+
+### ops: mail and mail-diff moved to cdexp/analyses/mail.py (2026-12-21, f5bbaaa6)
+The sixth group of the ops.py split, verbatim with seven private
+helpers only they use. Two names tests patch on ops are used by this
+group: _store_owner (a helper of run_mail) and run_mail itself (called
+by run_mail_diff). tools/split_ops.py refused both, which kept the
+patches working but would have kept mail in ops for good; it now
+leaves a patched helper in ops, re-exports a patched moving name, and
+looks both up through ops in the moved code (_ops._store_owner,
+_ops.run_mail), as the calls did in ops. tests/test_split_ops.py adds
+the rule that no moved module calls a patched name it defines directly.
+
+### ops: six Linux file-system recovery analyses moved to cdexp/analyses/linuxfs.py (2026-12-21, c658f7b8)
+The fifth group of the ops.py split, verbatim (tools/split_ops.py):
+ext-deleted, ext-journal, xfs-deleted, xfs-log, reiserfs-deleted and
+f2fs-deleted, with sixteen private helpers and classes only they use.
+ops re-exports the run functions and the six helpers tests reach as
+ops.NAME. The six caps tests patch on ops (MAX_COPIES_PER_INODE,
+MAX_EARLIER_FILES, MAX_NAMES_PER_INODE, MAX_PARENT_RANGES,
+MAX_TOTAL_BITMAP_CHECKS, MAX_TOTAL_HASHED) are looked up through ops,
+so those tests still reach the code.
+
+### split: names tests patch on ops are looked up through ops in moved code (2026-12-21, 9f1bb9c7)
+The three groups moved so far imported _read_capped and _artifact_files
+from ops by value, but tests replace both on ops (53 patches): a test
+patching them and calling a moved analysis would run the real function
+and pass without testing what it says. Found when the fifth group's
+lane failed (its caps, patched the same way, no longer reached it).
+
+tools/split_ops.py now looks every name a test patches on ops (any
+spelling: ops, an alias, "cdexp.ops.NAME") up through ops at call
+time in a moved module (`_ops.NAME`, rewritten token by token, never
+inside strings or after a dot), as the code did in ops; --through-ops
+applies it to the modules moved already (linuxsoftware, winexec,
+winshell; macos took none). tests/test_split_ops.py holds the rule:
+no moved module imports a patched name by value, and every moved run
+function is still reached through ops.
+
+### ops: lnk, jumplists, shellbags and recent moved to cdexp/analyses/winshell.py (2026-12-21, b221c17d)
+The fourth group of the ops.py split, verbatim with four private
+helpers only they use (tools/split_ops.py). run_jumplists, which
+tests replace on ops for launched (still in ops), is used by nothing
+in the group, so it moves: launched's call looks up ops' re-exported
+name, where the patch lands.
+
+### ops: prefetch and execution moved to cdexp/analyses/winexec.py (2026-12-21, 73e72530)
+The third group of the ops.py split, verbatim with two helpers only they
+use (ops.py 14,308 -> 13,925 lines). launched and ps-history stay in
+ops: they call run_prefetch and run_execution by ops' names, and tests
+replace those there (monkeypatch.setattr(ops, ...)); left in ops, those
+calls still look up the re-exported names, so the patches reach them.
+
+tools/split_ops.py refused the first two tries, as it should: a name a
+test patches on ops may move only where every use of it stays in ops,
+and run_launched, then run_ps_history, used it from inside the group.
+Its guard was narrowed from "never move a patched name" to that.
+
+### ops: seven macOS analyses moved to cdexp/analyses/macos.py (2026-12-21, e9e23984)
+The owner's lifecycle choice of 2026-12-19, the second group: unified
+logs, quarantine, Biome, Spotlight, .DS_Store, FSEvents and TCC, with
+five private helpers only they use, moved verbatim (ops.py 15,059 ->
+14,308 lines). tools/split_ops.py does a group's move from the syntax
+tree: the named analyses and every constant and private helper only
+they use; the new module imports what the code still needs from ops;
+ops re-exports the run functions and every moved name referred to as
+ops.NAME elsewhere (here _one_copy and _seconds_text, which tests use);
+it refuses a name a test monkeypatches on ops.
+
+### ops: webapps and packages moved to cdexp/analyses/linuxsoftware.py (2026-12-21, 524a1b18)
+The owner's lifecycle choice of 2026-12-19: ops.py (15,259 lines) split
+into a module per analysis, a group at a time, with no change of
+behaviour. The first group: run_webapps, run_packages and their
+WEBAPP_COLUMNS, PACKAGE_COLUMNS and PACKAGE_LOGS, moved verbatim (the
+names each needs from ops found from the syntax tree: Result,
+_simple_result, _read_capped, cli; relative imports one level up). ops
+re-exports all five names at its end, so cli, the GUI, the MCP server
+and the tests call them as before. hatch ships the whole cdexp folder,
+so the subpackage is in the wheel.
+
+### gui: Open inside offered by a file's first bytes in the viewer (2026-12-21, 3ca9d2e8)
+TODO (the owner's GUI requests of 2026-12-18): Open inside was offered
+by file name only (archive and image extensions), so a renamed archive
+or image needed the command line's inner:. inner.openable_as reads what
+a file's first bytes say (EWF, EWF2, L01, VHDX, VHD, VMDK, QCOW, VDI,
+GPT, ISO 9660 and an MBR whose four entries are a partition table; and
+through filetype the archives: ZIP and its packages, 7-Zip, RAR, gzip,
+bzip2, xz, Zstandard, cabinet, tar). The viewer's response says it
+(X-Cdexp-Openable, from the bytes it reads anyway), and the viewer
+offers "Open inside (ZIP archive)" whatever the name. A fixed VHD or a
+DMG, known only from their end, is not seen this way.
+
+Tests: openable_as on real zip and gzip bytes, signatures, an MBR and
+boot code where a table would be; the view route says "" for a plain
+file and the download says nothing; a sweep check that a renamed zip
+gets no Open inside by its name and gets it in the viewer (34 of 34).
+
+### webapps: an access log is read no further than the byte budget (2026-12-21, 17ec4d7a)
+The commit security review of 74041888: each access log was joined
+whole from its stream before the 512 MiB budget cut it, so a planted
+log of any size was held in memory. The stream is now left once the
+budget is read, and a note names the log whose rest was not counted.
+Tested with a stream of 1000 chunks against a budget of three lines:
+one chunk pulled, three requests counted, the note given.
+
+### webapps: each application's URL and its requests in the access logs (2026-12-21, 74041888)
+The MCP server's round r1215: the applications webapps found were not
+linked to the requests the web server's access logs hold. Each row now
+has its URL where the configuration gives one (a DocumentRoot or root
+serves its folder at "/", an Apache Alias or ScriptAlias at its first
+word, a linked folder below its root's URL by the link's name; an
+nginx alias's location and a usual root no configuration names are not
+guessed), and from Apache's and nginx's access logs (rotated and
+gzipped ones too, 512 MiB in all, 64 files) its request count, first
+and last request in UTC, and distinct addresses (capped with a note).
+A request counts for the longest URL beginning its path. With no access
+log, the counts are null and a note says why; folders sharing a URL
+(other virtual hosts) are said, as the log does not name the host.
+
+Checked on the OSDFCon 2019 web server: Drupal 7.26 at /jabc, 3,308
+requests from 3 addresses, 2016-04-16 to 2019-10-05T11:17:54Z;
+OpenDocMan 1.2.7 at /jabcd0cs, 570; both counts and the address count
+the same as grep's over the two logs.
+
+### info, volinfo: a Linux swap area is named, a hibernation image said (2026-12-21, 0176218a)
+The MCP server's round r1215: a Linux swap volume showed fs_type null
+with no word. disk.describe_swap reads the swap header (linux/swap.h:
+the signature ending the first page, on 4K to 64K pages; version 1's
+pages, UUID and label): `info` lists it as "linux swap (4 KiB pages;
+1024 pages; UUID ...; label 'evid')", `volinfo` gives it as a field
+with a note. A hibernation signature (S1SUSPEND, S2SUSPEND, ULSUSPEND,
+LINHIB0001) in place of SWAPSPACE2 is said: the area then holds the
+memory the system was hibernated with.
+
+Checked against real areas from mkswap (util-linux 2.39.3, Ubuntu
+24.04 in the cdexp-zfs VM) with -p 4096 and -p 65536: read as above,
+the same as the test's built headers.
+
+### gui: an inner disk's title never shows a composite source's URL or SAS token (2026-12-21, ffd9f3be)
+The commit security review of 1b83e435, confirmed: inner_title named
+"a URL" only for an outer starting http(s)://, so a composite outer
+(chain:, parents:, md: ...) holding SAS URLs fell to its last path
+segment, and a title read "x.zip (inside d.vhd?sv=1&sig=SECRET)". 1b83e435
+had dropped the _describe redaction 7b9044a4 used. Any outer with "://"
+anywhere is now "a URL"; only a plain local path gives its file name.
+Tested with chain: and parents: outers holding sig= queries.
+
+### gui: an inner disk inside a URL is titled "inside a URL"; "#" in names kept (2026-12-21, 1b83e435)
+The commit security review of 7b9044a4: a transient URL's file name can
+carry a case identifier too, so a job title naming an inner disk's outer
+by the URL's last path segment still said too much; and splitting the
+source at its last "#" moved the boundary where a file's name holds one.
+An outer read from a URL is now named "a URL"; the source is split with
+inner.split_outer, as inner.py itself splits it ("x#y.zip (inside
+rm#2.dd)").
+
+### gui: an inner disk's jobs are titled by its file and the file it was in (2026-12-21, 7b9044a4)
+TODO (the owner's GUI requests of 2026-12-18): Activities titled an
+image or archive opened inside another by its saved name, only a hash
+("Index inner-48e9bbdb4e5b / 0"), though the tree names it by its file
+and where it was. state.inner_title gives job titles "inner.zip (inside
+meta.img)": the outer by its file alone, never a URL's query (a SAS
+token), host or folders, as a job's title goes further than the tree
+(the job list, the MCP server, logs: the commit security review of
+this change); index and analysis job titles use it. A unit test (the
+blob URL case gives "b.zip (inside d.vhd)"), and a sweep check that
+Activities shows the inner disk's index job by its file.
+
+### tests/gui/sweep: a CSV saved with the button starts with a BOM (D-1001) (2026-12-21, 7c5eb939)
+The results step also runs the Recycle Bin analysis (CSV results), saves
+them with the Save as CSV button, and checks the file starts with
+UTF-8's byte order mark and that its provenance file's SHA-256 is of
+those bytes (D-1001, the owner's choice). Shown to fail: with the
+button's bom flag off and the bundle rebuilt, the file began b'ori'
+(no BOM); restored, the results step passes 30 of 30. (It switches to
+the folder tab by its own tab: open_volume left the results in front.)
+
+### tests/gui/sweep: Alt+Left and Alt+Right are kept from the browser (D-820) (2026-12-21, 5a763c44)
+The first sweep check that drives a frontend fix of the engineering
+review's batch 27 itself: a cancelable Alt+ArrowLeft and Alt+ArrowRight
+keydown, with a folder tab open, comes back defaultPrevented (D-820:
+where Alt+Left is Back it also left the app). Shown to fail: with the
+two preventDefault calls removed and the bundle rebuilt, it gave
+[False, False]; restored, the folder step passes 31 of 31.
+
+### tests/gui/sweep: Open inside waits for its result, not a fixed time (2026-12-21, ee6ecaef)
+Windows x64's Azure VM run of 02975175 (stock Windows, Defender on, a
+cold VM): "Open inside opens an archive in the folder as a disk" failed
+at both sizes; the inner disk's index job was still at "Starting" 4 s
+in, past the step's fixed waits of 2.5 s and 3 s, so its files were not
+yet listed. It passed on the same VM the day before. The step now waits
+for the Build index button or the listing (up to 30 s), then for the
+listing (up to 60 s). The viewer step: 38 of 38.
+
+### bounded: the two raw caps added since the ratchet use its forms (2026-12-21, 04e5a866)
+ZGX's tier 2 of 02975175: tests/test_bounded.py's ratchet counted 179
+raw `len(x) < MAX_` caps against its 177, failing on every OS; edeb6e70
+(accounts' packages_by_name) and f9e5d438 (RecentFileCache.bcf) each
+added one, and their lanes did not run that whole-tree test. The
+packages are now the first MAX_PACKAGES_BY_NAME from where the user's
+name would sort, kept while they still start with it (a slice: the
+matching names lie together); the cache's paths are a bounded.Capped,
+whose add says when it is full. Behaviour unchanged.
+
+### tests/gui/sweep: exact Unlock locators, and a check for the image key file (2026-12-21, 02975175)
+With the sweep at last running its own checkout (8cbad629), it found
+D-823's new "Unlock with key file" button made name="Unlock" match two
+buttons (Playwright matches a name as a substring), failing the unlocks
+and disks steps. The eight Unlock locators are exact, and the unlocks
+step checks that a locked image offers a key file as well as a
+password (D-823). Those two steps: 40 of 40.
+
+### tests/gui/sweep: the GUI swept is this checkout's (2026-12-21, 8cbad629)
+The sweep started the environment's cdexp console script, which imports
+whatever checkout its editable install names (here the main checkout),
+not the checkout the sweep is in: a worktree's frontend change was swept
+against the main checkout's previous bundle. Found 2026-12-21: the build
+stamp in the sweeps of D-819 and later named the commit before the
+change. It now runs `python -m cdexp` from this checkout with
+PYTHONPATH set to it.
+
+### gui: an encrypted image can be unlocked with a key file, not only a password (2026-12-21, 8d8b29d6)
+The engineering review's D-823 (partly, low): DiskOverview's ImageUnlock
+offered only a password, though App.unlock_image takes keyfile_base64
+(an encrypted AFF4 container's certificate private key), so such an
+image could not be unlocked from the GUI. A second row takes a key file
+(64 KiB at most, the volume dialog's fileToBase64 and limit), and a
+refusal says to check the key file or the password, whichever was used.
+The build type-checks; the GUI check is the sweep run after this.
+
+### gui: the analysis dialog resets every field for each request (2026-12-20, 13d787ad)
+The engineering review's D-824 (partly, low): AnalysisDialog's reset
+effect (deps [request, home]) left 22 of its 96 fields unreset
+(AllRegions to YaraRules), so one request's choices carried into the
+next. Each is now reset to its useState start, and a source guard
+(tests/test_frontend_source.py) holds every setter of the dialog to
+that effect, so a field added without its reset fails. The GUI sweep
+passed (305 of 305).
+
+### gui: open Azure accounts and containers load when browsing turns on (2026-12-20, 1d13647a)
+The engineering review's D-818 (confirmed, low): ExplorerTree loaded an
+account's containers and a container's blobs only when the node was
+opened while browsing was on, and the effect that runs when browsing
+turns on loaded subscriptions alone; an account or container already
+open with "added disks only" stayed "Loading..." for good once browsing
+was turned on. That effect now loads open accounts and containers whose
+data is not yet read too. (The review's other suggestion, grouping
+saved disks per blob, is a presentation change, left out.) No unit test
+(the frontend has none); the GUI sweep with the cloud views passed (308
+of 308), though it does not open an account before turning browsing on.
+
+### gui: an open folder reloads when an index job ends or its volume is unlocked (2026-12-20, 73aee934)
+The engineering review's D-821 (partly, low): FolderView reloaded after
+an index job only when its listing had failed as not_indexed, and App's
+reloadKey (bumped when an index job ends and on an unlock) went to the
+ExplorerTree alone; so after a rebuild, or an unlock of a volume whose
+listing had failed with 423 "locked", the open folder stayed stale until
+the user moved. FolderView now takes reloadKey and reads its listing
+again when it changes (not on its first render), in place of the
+not_indexed effect; FileGrid's columns depend on fsType too, whose
+stream noun changes once an unlock shows the file system. No unit test
+(the frontend has none); the GUI sweep passed (305 of 305).
+
+### gui: sizes past 2^53 summed and compared as exact integers (2026-12-20, 6bf481df)
+The engineering review's D-803 (confirmed, low): the server sends an
+integer past 2^53-1 as a decimal string (_js_exact), but FolderView's
+selection total added sizes with +, joining such a string as text
+("5" and 2^64-1 gave 5184467440737095516150), and PropertiesPane
+compared valid_data_length < size as text ("9" after "10"). Both now
+go through exactSize (a BigInt, null where none): the total is exact
+(18446744073709551620) and the comparison holds, still only where both
+values are known. Only crafted metadata gives such sizes. No unit test
+(the frontend has none); checked in Node, and the GUI sweep passed (305
+of 305).
+
+### gui: cloud panels drop a previous listing's leftovers and region; cleanup reloads disks (2026-12-20, c84ed0a0)
+The engineering review's D-819 (confirmed, low): GcpPanel's
+loadResources cleared the resources but not the leftovers, so after a
+failed listing the previous project's leftover disks stayed on screen
+beside the new project; AwsPanel's load kept the previous region on an
+error; and a Google Cloud cleanup, which forgets the deleted disks'
+saved names, did not reload the app's disk list. Each load now clears
+both, and the cleanup calls the app's loadDisks. No unit test covers
+these (the frontend has none); the GUI sweep with the cloud views
+passed (308 of 308) and the build type-checks.
+
+### gui: removing a disk moves the active tab; Alt+Arrow stays in the app; partial results open (2026-12-20, 0807efbc)
+The engineering review's D-820 (partly, low): removeDisk dropped the
+disk's tabs but left activeId on a removed one (closeTab moves it); the
+Alt+Left/Right handler did not preventDefault, so where Alt+Left is
+Back it also left the single-page app; and a cancelled analysis that
+kept its rows (the server's partial_rows, served as results) was never
+offered in Activities or opened in its results view. Each is fixed:
+the active tab moves to one still open, the keys are kept from the
+browser, and hasResults offers a cancelled job's partial rows, whose
+first note already says they are not the whole result. No unit test
+covers these: the frontend has none; the full GUI sweep passed (305 of
+305) and the build type-checks.
+
+### gui: the Download button's CSV carries a BOM for Excel; API downloads stay plain (2026-12-20, ccc1aa32)
+The engineering review's D-1001 (partly, low), as the owner chose
+(2026-12-20): CSV results saved from the GUI's Download button had no
+UTF-8 byte order mark, so Excel could misread non-English names; the
+CLI's -o files get one (the owner's choice of 2026-12-14). The button
+now asks for it (bom=1 on the download and on the provenance, so the
+provenance still hashes the bytes saved); the API's and the MCP
+server's downloads, which programs parse, stay plain UTF-8. GUI sweep
+(results step): 29 of 29. Also: D-604's TODO line ticked, done in
+be5b88e5.
+
+### parttable: a 4Kn GPT disk is read as GPT, in 4096-byte sectors (2026-12-20, 541b5619)
+The engineering review's D-501 (low, display only): the partition
+table display assumed 512-byte sectors, so a disk of 4096-byte sectors
+(its GPT header at 4096) was not shown as GPT. The header is looked for
+at LBA 1 in either size, and a 4Kn table's block numbers are counted in
+4096-byte sectors, with a note; a 512-byte disk reads as before.
+
+### build: the wheel hook removes its _build.json folder once the wheel is written (2026-12-20, fd01ecc8)
+The engineering review's D-705 (partly, low): hatch_build.py wrote
+_build.json into tempfile.mkdtemp() and never removed it, one temporary
+folder per wheel build. The hook remembers the folder and removes it in
+finalize, which hatch calls once the wheel is written.
+
+### gui: a NUL in a static path is refused before it is resolved (2026-12-20, d529bc05)
+Windows ARM64's evening run of 3885abf2: 22332eea (D-802) relied on
+Path.resolve() raising on a NUL, which POSIX does and Windows does not
+(it returns a path no file has), so GET /%00 got the page shell with a
+200 there. A NUL is now refused with the 400 before resolving, on every
+OS.
+
+### tools: changelog and release read git's output as UTF-8 (2026-12-20, d0641314)
+Windows ARM64's evening run of 3885abf2: tools/changelog.py's _git and
+tools/release.py's rev-parse read git's output in the locale's encoding
+(cp1252 on Windows), which test_windows_platform's source check refuses.
+Both now read UTF-8, errors replaced, as the other tools do.
+
+### tsp: the ESS binding uses SHA-2 only; a SHA-1-only one is not checked (2026-12-20, dfaede52)
+Windows ARM64's evening run of 3885abf2: 89c87450 (D-202) accepted
+signingCertificate v1 by computing SHA-1, which test_legacy_hashes
+refuses (this module holds to SHA-2, as the SHA-384 seal does); it
+failed on every OS, and its own lane did not run that test. The ESS
+binding is now signingCertificateV2 only (SHA-256 by default, or SHA-2
+from DIGESTS); a token with only v1 says that check is not checked, and
+why, rather than failing a TSA that sends only v1. The table counts
+tsp.py's two SHA-2 calls, and the SHA-2 guard covers the new one.
+
+### unlock: at:OFFSET says it unlocks BitLocker and LUKS only (2026-12-20, ddc132de)
+The engineering review's D-817 (partly, low): an APFS or ZFS passphrase
+for a volume found at an offset reached the BitLocker/LUKS path and was
+refused as plainly "not encrypted". Tracing it, the CLI has the same
+limit: at:OFFSET gets no file-system tree, so an encrypted APFS or ZFS
+volume there is not opened as one at all. The refusal now says so, in
+the CLI and the GUI alike; opening and unlocking APFS and ZFS at an
+offset is queued in TODO as a feature.
+
+### gui: storage keys read and changed under the app's lock (2026-12-20, 3885abf2)
+The engineering review's D-807 (low): every JSON reply's redaction
+iterated storage_keys (the held secondary keys it removes from the
+body) while another request could add or forget one: a rare
+RuntimeError that dropped the reply. Each read and change now holds
+the app's lock (held_key, held_keys, forget_key, take_storage_key),
+and the redaction takes a snapshot.
+
+### gui: a result file held open neither fails DELETE /api/jobs nor stays (2026-12-20, ea7733a2)
+The engineering review's D-812 (partly, low): on Windows, deleting a
+result while a page of it is being read raises PermissionError
+(WinError 32), which path.unlink(missing_ok=True) does not catch, so
+forget stopped and DELETE /api/jobs answered 500. StoredResult.delete
+now gives False for an OSError; forget goes on and keeps that file for
+close, which tries it again (and clean_stale_results removes a dead
+server's leftovers at the next start).
+
+### gui: an index job that ends at once leaves no stale index_job (2026-12-20, 690cc0f4)
+The engineering review's D-801 (partly, low): start_index started the
+job and only then recorded its id, while the job's finally cleared it;
+a job ending at once (a volume with no file system) cleared it first,
+and the id recorded after pointed at a finished job. The finally now
+clears under the lock start_index holds while it starts and records,
+and only its own id; an id no longer listed counts as finished, so a
+new build starts.
+
+### index: a ref past SQLite's 64-bit integers is not found (2026-12-20, a6a0996a)
+The engineering review's D-802's last part: @N with N past 2^63-1
+reached SQLite, which raised OverflowError. lookup_ref now gives None
+(not found) for a ref no 64-bit integer holds, for the GUI and the CLI
+alike.
+
+### gui: a bad static path is a 400, HEAD has no body, the shell is never immutable (2026-12-20, 22332eea)
+The engineering review's D-802 (partly, low): _static runs outside
+_dispatch's guard, so GET /%00 (a NUL in the path) raised ValueError and
+dropped the connection; the 503 for an unbuilt frontend wrote its body
+on HEAD too; and a missing /assets/x.js got the page shell marked
+immutable for a year. A path no file system takes is now a 400; a HEAD
+gets no body; only an asset actually served is immutable. Left: the
+@N range check against 2^63-1.
+
+### gui: a bad unified-log time is a 400, not a dropped connection (2026-12-20, 7801e0dd)
+The engineering review's D-806 (partly, low): the unified-log branch of
+Analyses._options called cli._when without catching its SystemExit,
+which the request handler (catching Exception only) let leave the
+handler thread: the client got a dropped connection instead of a 400.
+It is caught and given as the API's 400, as the other branches already do.
+
+### sparse: an empty range holds no data (2026-12-20, 7cd40681)
+The engineering review's D-526 (low): holds_data said an empty
+[start, end) held data when a range covered start. An empty range now
+holds nothing. It is kept: its callers are the tests' own checks.
+
+### archives: on stock Windows a PPMd member bsdtar cannot read names 7-Zip (2026-12-20, 769efd2f)
+Windows x64's Azure VM baseline (stock Windows 11 25H2, no 7-Zip):
+System32\tar.exe (bsdtar 3.8.9) skips a PPMd 7z member whose name it
+cannot convert ("empty or unreadable filename"), and does not read a
+PPMd zip member from a pipe; the laptop passed only because NanaZip's 7z
+was there to fall back to. No name passed another way reaches such a
+member: only 7-Zip reads it. The error now says 7-Zip reads it when
+none is installed; the two tests that need it skip on Windows without
+7-Zip; docs/platforms.md records the difference.
+
+### diff: a root that matches several folders but for case is refused by name (2026-12-20, c4114e44)
+The commit security review of 8dfaa016: the case-insensitive root lookup
+took the first match, so where a volume holds folders that differ only
+in case (a case-sensitive folder on NTFS, or a crafted image) one was
+picked silently. An exact match is now taken first; otherwise several
+matches are refused, each named, and the examiner gives one exactly.
+
+### diff: --root-a/--root-b found by the volume's case rule (2026-12-20, 8dfaa016)
+The engineering review's D-719 (partly, low): _diff_root looked the
+given root up by its exact path, so on NTFS, FAT or APFS a wrong-case
+--root-a /users failed with "not a folder" (a loud refusal, never a
+wrong comparison). It is now looked up as every other path is, by the
+volume's own case rule, and given back as stored, so the comparison's
+paths are the volume's; where case counts (ext), the wrong case is still
+not the folder.
+
+### refs: a checkpoint checksum that cannot be checked is None, not a mismatch (2026-12-20, 8c7acfd3)
+The engineering review's D-510 (low): _checkpoint_checksum bounded the
+checkpoint's own page reference by the whole page, not by the clusters
+its checksum covers. A reference outside them, or a page read short of
+them, was zeroed past the body's end and read as a mismatch: False
+where None (not checked) is meant. Both now give None; a real mismatch
+is still False.
+
+### tsp: the signer and its chain held to RFC 3161 and 5280's rules (2026-12-20, 89c87450)
+The engineering review's D-202 (partly, low): a timestamp's chain was
+checked for signatures, CA flags, keyCertSign, path length and validity,
+but not for a CA certificate signing as the TSA, an intermediate's
+extendedKeyUsage, NameConstraints or other critical extensions, and the
+token's ESS signing-certificate attribute was not bound to the signer.
+Each is now a check: the TSA's certificate must not be a CA's and must
+carry no critical extension cdexp does not process; an issuer with
+such an extension, or an extendedKeyUsage without timeStamping (or any),
+may not issue; and signingCertificateV2's (SHA-256, -384, -512) or
+signingCertificate's (SHA-1) hash must be the signer certificate's.
+Revocation is said not to be checked. Both OpenSSL tokens still pass
+every check, their ESS v2 hash included. Reaching any of these needed a
+CA under a root the examiner passed in --tsa-roots.
+
+### preserve: blob metadata kept ASCII, and its failure never costs the custody record (2026-12-20, 529f2d0a)
+The engineering review's D-208 (partly, low): a disk's saved name can
+be any Unicode, which an HTTP header cannot hold, so azure preserve's
+copy failed before it began; and on a resumed --compare run the
+metadata PUT, after the full hash, could fail before the custody record
+was saved, which was then lost. Metadata values are now percent-encoded
+as UTF-8 (non-ASCII, control characters and "%"; ASCII kept as is), and
+a failed metadata PUT is recorded in the custody record
+(destination.metadata_error) and logged, the record still saved and
+uploaded.
+
+### mail: the fields taken from Windows Search's index named as a column (2026-12-20, 97103471)
+The MCP server's round r1221 (the Data Leakage PC): a message recovered
+from the store's unused space had its attachment filled from Windows
+Search's index, and the note said so only at its end, so the attachment
+read as the store's. filled_from_index now names those fields (to, cc,
+attachments, body_preview) as a column; a message only in the index
+gives "every field (only in the index)".
+
+### execution: Windows 7's RecentFileCache.bcf read, as source recentfilecache (2026-12-20, f9e5d438)
+The MCP server's round r1221 (the Data Leakage PC): execution and
+launched named Windows 7's RecentFileCache.bcf and left it unread. It
+is now a fifth execution source: the programs the Application
+Experience service saw start since its last inventory run, in the
+file's order. Its entries carry no time, so time is the cache file's
+own last write and time_is says so. A wrong magic, an impossible length
+or a cut-off entry is said and never read past (10,000 entries, 32,767
+characters, 16 MiB at most). On the Data Leakage PC it lists 21
+programs, CCleaner's two among them; launched counts it in each
+program's sources.
+
+### system: the GUI API compares with another volume (against=, system-against) (2026-12-20, e36c632b)
+The MCP server's round r1221 (the Data Leakage PC): iCloud's removal was
+found by reading the shadow copy's registry by hand; system --against
+computes it, but was CLI-only, so the MCP server could only offer the
+call. The system route now takes against=LABEL (feature system-against)
+and gives each installation's programs_against as the CLI does, from
+one shared function. The other volume is opened after this one's locks
+are let go, never two at once; the same volume is refused.
+
+### system: where a program with no Uninstall key is found is said (2026-12-20, f704f412)
+The MCP server's round r1221 (the Data Leakage PC): system gave no time
+for CCleaner, installed, run and uninstalled, which was found only
+through launched. A note now says programs are those the Uninstall
+keys list now, so one uninstalled since (or one that never wrote a
+key) is not there, and points to launched's ran_not_installed and to
+system compared with a shadow copy. (compare_with's difference is
+computed already; offering the call is the MCP server's.)
+
+### recycle-bin: a file's other names said as a count and the newest (2026-12-20, f4d344b1)
+The MCP server's round r1221 (the Data Leakage PC): a binned file's note
+listed every other name the journal saw outside the bin, eight a row,
+which made a long note. The note now gives their count and the newest
+three by when last seen, every one still in other_names.
+
+### shellbags: the shell item's times said as UTC, and how a FAT volume's got there (2026-12-20, 8358d3d5)
+The MCP server's round r1221 (the Data Leakage PC, two runs): item_*
+was described as "FAT times, 2-second steps", and whether they were
+local or UTC was unclear, with a modified time before the created time
+on the USB folders. They are MS-DOS date-times in UTC, rounded up to 2
+seconds: libfwsi's format documents it, and on the Data Leakage PC
+C:\Windows's NTFS created 03:20:08.96Z reads 03:20:10Z in its shell
+item (not the machine's -04:00 clock). The note now says so; that a
+FAT or exFAT volume's local times were converted by the machine's zone
+when Windows read them; and that a modified time before the created
+time is a copy's.
+
+### pcap: a flow's MAC that a remembered network has is named (2026-12-20, cb785c75)
+The MCP server's round r1221 (the Hacking Case, three runs): the
+capture's gateway MAC was matched to the remembered SpeedStream
+network's BSSID by hand, comparing MACs across tools. A flow's
+mac_known_as now names each of its MACs that a network this volume's
+Windows remembered has: a wireless network's access point (WZC's
+BSSID) or a network's gateway (NetworkList), said as the capture
+likely made on that network. On the Hacking Case, 36 of interception's
+37 conversations go through SpeedStream's BSSID, 00:c0:02:b9:00:78.
+
+### check-archive: each phase said, and progress at least every 5 s (2026-12-20, 1a45863e)
+The MCP server's round r1221 (the USB case): check-archive on a 6-member
+zip inside a VM's disk ran 85 s, 60 of them with no progress shown, as
+progress came only every 200 members. It now says each phase (opening
+the archive where it lies, listing its members, checking N of them)
+and a progress line at least every 5 s as well as every 200 members.
+The time itself was not reproduced here: both jobs ran at once on one
+inner disk, read through nested images; queued to measure.
+
+### check-archive: each member's recorded time and where it comes from (2026-12-20, 436ec145)
+The MCP server's round r1221 (the Hacking Case, the USB case): whether
+check-archive lists members, and when they were written, could not be
+told. Each member's row now has modified and time_basis: a zip's MS-DOS
+time, the writer's local clock with no zone, is given without Z and
+says so; a UTC extra field's time with Z. --all's help says it lists
+every member, and its text gives each one's time.
+
+### system: an empty service_pack says why (2026-12-20, b7c481f2)
+The MCP server's round r1221 (the Hacking Case): service_pack came back
+null, read either as "no service pack" or "not read". A note now says
+which: no CSDVersion value in the key (no service pack recorded:
+installing one writes it), an empty one, or one that is not text (not
+read). TODO: r1221's group 8 ticked.
+
+### lnk, jumplists: how a USB volume was paired, as its own field (2026-12-20, 23ed1c08)
+The MCP server's round r1221 (W10): "paired by label only, likely, not
+proven" came at the end of usb_volume's text and was cut off where the
+text was, and HACKPLANET's pairing to the LGE device read as more than
+it is. usb_pairing now says how in a few words of its own: by serial,
+with a device; by serial, no device; by label only: likely, not
+proven; or this volume's own serial (the strongest of a serial's
+records).
+
+### exif: a file read for its type and not an image is named (2026-12-20, ffc07225)
+The MCP server's round r1221 (W10): exif read a .qce (Quick Crypto's
+ciphertext) and only said "1 file without an image extension … none is
+an image", without naming it. The note now names the files read for
+their type that are not images, each with what it was read as (ten,
+then a count).
+
+### ps-history: a line with no likely run says why; Prefetch's read is said (2026-12-20, 92c4e04f)
+The MCP server's round r1221 (W10, three runs): ps-history left the 4th
+nmap line with no likely run and no word of why, and ran over 60 s on a
+564-byte history without saying it reads Prefetch. A line whose program
+Prefetch has but which is not paired with a run now gives
+why_no_likely_run, in the counts' own terms: more lines than Prefetch
+counts runs, more runs than lines, several histories run it, its run
+times cut to Prefetch's eight, entries shared with another form of the
+program, or a history not read whole. The job logs that it is reading
+Prefetch, most of its time.
+
+### tests: winpath's POSIX check no longer leans on the host's environment (2026-12-20, 18b20337)
+Windows x64's tier 1 of 1872f0db, its first run started by the Task
+Scheduler: test_a_program_is_never_taken_from_the_current_folder_on_windows
+failed. Its last check runs the POSIX rules (shutil.which) from the folder
+holding the planted prog.exe; on a Windows host shutil.which looks in the
+current folder first unless NoDefaultCurrentDirectoryInExePath is set,
+which the Claude app sets for every process it starts and a scheduled
+task does not. That check now runs from a folder with no planted copy,
+the variable cleared. The product is not affected: on Windows it never
+takes that branch.
+
+### owner: a shared clause's reference keeps its first words (2026-12-20, 7932985a)
+The MCP server's round r1221 (the media case): rows read "block 33 of
+partition 8192: [2]; [1]", unclear until the summary was read. Each
+reference to a clause many rows share now keeps its first six words,
+"[2: a write-once partition keeps no space …]", so a row reads on its
+own; the notes still give each clause whole as "[N] in K rows' notes".
+
+### volinfo: a volume found at an offset names the partitions over it (2026-12-20, c3f4177e)
+The MCP server's round r1221 (the media case): volume_info on rm2's old
+FAT at:16384 gave its old FSInfo free count and said its root was zeroed,
+but not how much of it the current partition lay over; that was worked
+out from check-disk. A volume read at an offset now names each partition
+the table lists over it, from which of its bytes and how many
+(listed_partitions_over_it, bytes_under_listed_partitions), with a note
+that this is where they may have written, not what they wrote. The CLI
+and the GUI API alike.
+
+### check-disk: a fill region's pattern named, set beside Gutmann's passes (2026-12-20, 944ecc02)
+The MCP server's round r1221 (the media case): check-disk called the
+cc33 region "likely a wipe tool's" without naming the pattern, and the
+examiner could not attribute it. Each fill region's row now has
+fill_pattern: the first sector's repeated unit, and where it is one of
+the single-byte passes of Gutmann's method (5, 6, 10 to 25), that pass,
+as the same bytes and never an attribution (one byte repeated is a
+common fill). A pattern on no such pass, such as cc 33, is said to match
+none: not attributed.
+
+### fat-orphans: an unnamed orphan's row points to its rows, folders counted (2026-12-20, 744d1d00)
+The MCP server's round r1221 (the media case): an orphaned directory
+whose name is lost said only "directory of 5 entries", and matching
+those to the 5 folder rows took decoding its bytes. An entry's row
+already pointed to its directory's rows; the orphan's own row now does
+too ("listed as the rows of orphan@CLUSTER"), and counts the folders
+among its entries.
+
+### doc-meta: recovered files looked at and left out are named (2026-12-20, d486c1f5)
+The MCP server's round r1221 (the media case): doc-meta --recovered said
+"18 looked at" against 17 rows, and the 18th (desktop.ini) was named
+nowhere. Each recovered file looked at and left out is now named in a
+note, by why: not a document by its first bytes, a zip that is not an
+OOXML package, or not readable from its data runs (50 named, the rest
+counted). The summary counts them as recovered_not_documents and
+recovered_unread.
+
+### exFAT: an "accessed before created" flag names each time's writer (2026-12-20, b0e744b7)
+The MCP server's round r1221 (the USB case): a Mac-written accessed time
+was flagged "accessed before it was created" beside a Windows-written
+created time, with no word of the writers, and read as a clock or offset
+mix-up. Where the two times' writers differ (macOS, its inverted offset
+identified or inferred from the volume, against a writer that keeps the
+sign), the flag now names both and says the times compared are UTC,
+which both keep right, so the order holds across the two writers.
+
+### diff: each image's inner comparison gives its own side order (2026-12-20, 4217532f)
+The MCP server's round r1221 (the USB case): with --into-images, the
+inner disks' order was left to infer, though the outer images are
+ordered. The inner comparison worked its order out and kept it to
+itself: summary.inside_images gave each image's counts only. Each image
+there now also gives the inner comparison's sides_order: older (empty
+where the times cannot order inner disks for certain), images_older
+(which image was acquired first) and likely_older where the contents
+suggest it, an inference, with the basis.
+
+### diff: the moved file's shared cluster said as what the entries name (2026-12-20, d19bb3f2)
+The commit security review of dac3c3cc: "the same data, moved, not
+copied" claimed more than the evidence holds. A directory entry's first
+cluster and size are the evidence's own, editable, and the contents are
+not compared. The hash column now says the old deleted entry names the
+same first cluster and size as the moved file, as a move leaves it, from
+the directory entries, contents not compared.
+
+### diff: a moved file's old entry on its own clusters, said as the move (2026-12-20, dac3c3cc)
+The MCP server's round r1221 (the USB case, exFAT): with --hash, a file
+made after A and moved before B read "its old deleted entry in B
+unreadable", though that entry's clusters were exactly the moved
+file's: in use again because the moved file holds them. On exFAT,
+where the old entry's first cluster (kept in its recovery state) and
+size are the moved file's (read from its directory entry), the hash
+column now says the old entry names the moved file's own first cluster
+and size: the same data, moved, not copied. Elsewhere it reads as before.
+
+### accounts: packages by name found by bisection, not account by package (2026-12-20, edeb6e70)
+The commit security review of 2fbeeea5: packages_by_name compared every
+account with every installed package, both from the evidence, then
+sorted each account's whole match. The package names are sorted once,
+each account's range found by bisection, and the walk stops at
+MAX_PACKAGES_BY_NAME.
+
+### accounts: an account's packages by name, and whether its home is there (2026-12-20, 2fbeeea5)
+The MCP server's round r1221 (the webserver): no analysis said whether a
+service account in /etc/passwd (webmin) was actually installed, and the
+agent guessed at file names. Each Linux account now gives
+packages_by_name, the packages dpkg's status lists as installed whose
+name begins with the account's (mysql: mysql-server and its kin;
+postgres: postgresql), an empty list for none and null where the status
+was not read, a match by name, said as an inference; and home_exists.
+An exact name match was tried first and dropped: it called mysql and
+postgres not installed. On the image webmin has no package, and its
+home is there: installed some other way.
+
+### accounts: what a changed passwd field was in the backup (2026-12-20, f9486902)
+The MCP server's round r1221 (the Linux case): accounts said mail's
+"shell" had changed since /etc/passwd-, but not what it had been, and
+the agent never established the old shell. Each account now gives
+backup_values, the backup's value of each changed passwd field (uid,
+gid, gecos, home, shell), and the command line prints it. Never a
+password field nor anything from shadow: a password is still said only
+as changed. On the webserver image, mail's shell was /usr/sbin/nologin.
+
+### ext-deleted: why deleted is whole seconds, said (2026-12-20, 092b85b3)
+The MCP server's round r1221 (the Linux case): "the deleted column holds
+whole seconds while created has nanoseconds", read as a loss, and a time
+filter at the job's start asked for. The filter already exists
+(--after/--before, API after/before, on the deletion time: the MCP
+server offers it; the agent filtered afterwards). A note now says the
+times are UTC, the others to the nanosecond where ext4 keeps them, and
+deleted whole seconds because ext keeps i_dtime to the second, and
+names the filter.
+
+### google-drive: each database's state and the shadow copies as fields (2026-12-20, cdbbc8bb)
+The fourth of the MCP server's list of notes it still matched by their
+words (2026-12-19): google-drive's deleted / not-SQLite note, and the
+shadow hint's "LABEL@vssN (made TIME)" tail. The summary now gives
+databases_state, by account folder, each database's present, deleted
+and sqlite (its first bytes SQLite's header or not, null where none was
+read: a deleted one whose clusters were used again is both deleted and
+not SQLite, which one word could not say), and shadows, each shadow
+copy the hint names as {label, made}, looked up once per run.
+
+### evtx ranges: why the numbers may not be the log's, as names (2026-12-20, 2fae2e90)
+The sixth of the MCP server's list of notes it still matched by their
+words (2026-12-19): its shadow check read an evtx ranges row's record
+numbers as unknown where the note said the file was cut short, a chunk's
+last record had no header, a chunk header failed its checksum, or there
+was no file header. Each ranges row now gives doubt: those as names,
+space-separated (cut_short, last_record_header_missing,
+chunk_checksum_failed, no_file_header), set where record_range finds
+each, empty where there is none. A stale next_record and times out of
+order say nothing of the numbers and are not among them.
+
+### jobs: event-log chunks not decoded, counted as a field (2026-12-20, 59ac9dde)
+The seventh of the MCP server's list of notes it still matched by their
+words (2026-12-19): it counted a job's notes saying "a record could not
+be decoded", which evtx.py writes per chunk from every analysis that
+reads a log. The job's result summary now gives chunks_not_decoded,
+counted once where the job's result is finished, left out where there
+are none. The note's words are evtx.UNDECODED_MARK, kept as they are.
+
+### volmeta: whether an ext volume was unmounted cleanly, as a field (2026-12-19, 4168a4da)
+The eighth of the MCP server's list of notes it still matched by their
+words (2026-12-19): it told an ext volume not unmounted cleanly, whose
+superblock free counts can lag, by the note's words. volinfo's ext
+fields now give clean_unmount, from the superblock's s_state clean bit.
+
+### jobs: an analysis's progress phase as fields (2026-12-19, e47e4eb4)
+The third of the MCP server's list of notes it still matched by their
+words (2026-12-19): its estimates parsed fat-orphans' and udf-history's
+progress lines ("checked N of M free clusters", "read N of M entries ...
+B of T bytes"). A job now gives progress_phase (feature
+job-progress-phase), read from any analysis's "checked/read N of M"
+line: name, done, total, bytes_done, bytes_total, phase and phases from
+a "(phase K of P)" marker, and part ("partition N": udf-history scans
+each partition on its own, so done starts again on purpose). It is null
+between such lines and once the job ends. fat-orphans and udf-history
+mark their scan as phase 1 of 2 and the reading of what it found as
+phase 2 of 2; launched's "(source K of 4)" counts as phases too. The
+shape was agreed with the MCP session before it was built.
+
+### journal: the records listed and in the journal as fields (2026-12-19, c7e95fc1)
+The fifth of the MCP server's list of notes it still matched by their
+words (2026-12-19): "N of M records listed" is now summary.listed and
+summary.journal_records too (listed is left out with --summary, which
+lists none). The docs also give --ref's ref_records counts.
+
+### packages: whether a command was run outside the installer, as a field (2026-12-19, a6725b0a)
+The second of the MCP server's list of notes it still matched by their
+words (2026-12-19): a package row typed outside the installer was told
+only by its note, "by a command run outside the installer". Each row now
+gives by_hand: true for a command run outside the installer, false for
+the installer's own, empty where no command line was recorded (dpkg.log
+keeps none). The note stays for a reader.
+
+### mail: the store numbers a field, the note short (2026-12-19, 592fb49e)
+The first of the MCP server's list of notes it still matched by their
+words (2026-12-19): mail's note "stores by number (...): 1 = A; 2 = B;
+..." was cut out of its status message by its wording. The numbers are
+a field now, summary.store_numbers ({number, store}, named from
+per_store_folder where the stores share one), and the note only says
+how many there are and where; the command line prints the list from the
+field, "store N = NAME", one a line, so a reader there keeps it.
+
+### changelog: the newest entries written from the commit messages (2026-12-19, d67967d4)
+The owner's lifecycle choice of 2026-12-19: every commit edited the
+CHANGELOG by hand, saying again what its message says. tools/changelog.py
+writes a block at the top of `## Unreleased` from the commits since its
+marker, newest first: the subject as the heading (with the date and the
+commit), the message as the text, the co-author trailer left out, and
+commits that touch only TODO.md or the stable record left out. --check
+says whether the block is current. tools/release.py prepare writes the
+block before it dates the section, and next-version starts a new block
+after the release commit. The entries written by hand before it stay.
+
 <!-- end of commits -->
 
 ### Why a search of files found nothing (2026-12-26)
@@ -10,6 +5853,9 @@
 - **Fixed, can affect results:** on XFS, what an entry is came from the folder that names it, not from its inode. The two can differ on
   a volume that was not unmounted, or where an inode was used again: a folder was then listed as a file, without what is in it, and a symbolic
   link without its target. The inode decides now, as in Linux and as on ext, and `stat` says where the two differ. Indexes are built again.
+- **Fixed, can affect results:** in `LABEL@replayed` of an XFS volume, block map updates that the log had begun are finished, as Linux does. Files whose
+  blocks were being shared or moved had their earlier contents there; the note said that updates were left out. Where a file's list of extents would
+  need a new block it is still so, and the note names the inodes.
 - **New:** the GUI warns above a folder, and on the disk's page, that the source of the disk changed after it was opened. Only the results of a
   job said it there.
 - **Fixed, can affect results:** `xfs-deleted` gave a hash and a file type of free blocks that a file deleted later names too: they can be of that

@@ -422,6 +422,7 @@ dissect-cstruct==4.7 \
     --hash=sha256:0427621ce67baa3106df2dc63a320d0a7f5c2da88ba3faf2ef5886a1a6b458fd \
     --hash=sha256:4bf821a381312b9b2fdefea307f7e33548158d39d7d154f1b3007472c51a1fc4
     # via
+    #   clouddiskexplorer (pyproject.toml)
     #   dissect-apfs
     #   dissect-btrfs
     #   dissect-database
@@ -1051,8 +1052,8 @@ urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
     # via
-    #   botocore
     #   clouddiskexplorer (pyproject.toml)
+    #   botocore
     #   requests
 yara-x==1.24.0 \
     --hash=sha256:01d1358c297165daef13db1a8c2761606ca9a4ab8f0c2fb8a8da57991a4021b6 \
